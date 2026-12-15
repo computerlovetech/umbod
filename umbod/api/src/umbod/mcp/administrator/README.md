@@ -15,6 +15,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [group_operations.py](./group_operations.py) — Group lifecycle and mandatory elicitation before revision-checked deletion.
 - [operation_inputs.py](./operation_inputs.py) — Typed administrator operation requests.
 - [operation_results.py](./operation_results.py) — Operation-tagged results, including connector-compatible and typed group grant inspection.
+- [setup_tools.py](./setup_tools.py) — Connector setup routing and access-specific schemas for administrator inspection and changes.
 - [operation_registration.py](./operation_registration.py) — Observed registration, authorization and agent-visible operation guidance.
 
 # Related decisions

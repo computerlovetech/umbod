@@ -32,15 +32,11 @@ from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.logging import McpAuditIdentityAdapter
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
-from umbod.mcp.connector_setup_contracts import CONNECTOR_SETUP_TOOL_NAMES
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES as ADMINISTRATOR_SENSITIVE_TOOL_NAMES
 from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.telemetry import McpTelemetryDependencies
-
-
-ADMINISTRATOR_SENSITIVE_TOOL_NAMES = PORTABLE_DRAFT_TOOL_NAMES | CONNECTOR_SETUP_TOOL_NAMES
 
 
 def _resolve_author(settings: MCPAppSettings, caller: CallerContext) -> AdministratorDraftAuthor:
@@ -130,6 +126,7 @@ async def build_administrator_mcp(
                 identity_source=McpAuditIdentityAdapter(),
                 exposure_mode=settings.mcp.connector_tool_exposure_mode,
                 sensitive_tool_names=ADMINISTRATOR_SENSITIVE_TOOL_NAMES,
+                administrator_tools_enabled=settings.feature_toggles.mcp_administrator_enabled,
             ),
         ],
     )

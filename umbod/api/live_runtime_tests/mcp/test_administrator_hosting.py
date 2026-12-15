@@ -33,20 +33,23 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
     with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
         token = proxy_token(url, runtime_endpoints.bearer_token, identity)
         async with mcp_client(url, token) as author:
-            inspection = await author.call_tool("connector_inspect_setup", {"request": {
+            inspection = await author.call_tool("admin_inspect", {"request": {
                 "operation": "inspect_existing", "connector": CONNECTOR,
             }})
             assert inspection.structured_content is not None
-            snapshot = inspection.structured_content["result"]
+            snapshot = inspection.structured_content["result"]["result"]
             assert snapshot["configuration_saved"]
             assert snapshot["fields"] == [{"name": "instance_name", "type": "string", "required": True, "secret": False}]
             key = str(uuid4())
-            prepared = await author.call_tool("connector_prepare_setup", {"request": {
-                "operation": "configure", "connector": CONNECTOR, "expected_revision": snapshot["revision"],
-                "configuration": {"settings": {"instance_name": "Suggested"}}, "idempotency_key": key,
+            prepared = await author.call_tool("admin_apply", {"request": {
+                "operation": "prepare_connector_setup",
+                "proposal": {
+                    "operation": "configure", "connector": CONNECTOR, "expected_revision": snapshot["revision"],
+                    "configuration": {"settings": {"instance_name": "Suggested"}}, "idempotency_key": key,
+                },
             }})
             assert prepared.structured_content is not None
-            proposal = prepared.structured_content["result"]
+            proposal = prepared.structured_content["result"]["result"]
             setup_id = proposal["setup_id"]
             origin = proposal["review_url"].removesuffix(f"/setup/native/{setup_id}")
             headers = {
@@ -61,11 +64,11 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
                 assert approved.raise_for_status().json() == {"status": "ready", "connector_id": "test"}
                 saved = browser.get("/api/admin/connectors/catalog/test/configuration").raise_for_status().json()
                 assert saved["configuration"] == {"instance_name": "Kind"}
-            status = await author.call_tool("connector_get_setup_status", {"request": {
+            status = await author.call_tool("admin_inspect", {"request": {
                 "operation": "recover_setup", "idempotency_key": key,
             }})
             assert status.structured_content is not None
-            assert status.structured_content["result"]["status"] == "ready"
+            assert status.structured_content["result"]["result"]["status"] == "ready"
 
 
 @pytest.mark.asyncio
@@ -82,15 +85,18 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
                 "tool_name_prefix": "reviewtest", "public_path": f"/mcp/proxies/review-{uuid4().hex}",
             }
             endpoint = "https://review.example/mcp"
-            prepared = await author.call_tool("connector_prepare_setup", {"request": {
-                "operation": "create", "connector": {"connector_kind": "downstream_mcp"},
-                "configuration": {
-                    "endpoint_url": endpoint, **metadata, "authentication": {"auth_type": "oauth", "authorization_mode": "personal"},
-                }, "idempotency_key": str(uuid4()),
+            prepared = await author.call_tool("admin_apply", {"request": {
+                "operation": "prepare_connector_setup",
+                "proposal": {
+                    "operation": "create", "connector": {"connector_kind": "downstream_mcp"},
+                    "configuration": {
+                        "endpoint_url": endpoint, **metadata, "authentication": {"auth_type": "oauth", "authorization_mode": "personal"},
+                    }, "idempotency_key": str(uuid4()),
+                },
             }})
             assert prepared.structured_content is not None
-            assert prepared.structured_content["operation"] == "create"
-            proposal = prepared.structured_content["result"]
+            assert prepared.structured_content["result"]["operation"] == "prepare_connector_setup"
+            proposal = prepared.structured_content["result"]["result"]
             setup_id = proposal["setup_id"]
             origin = proposal["review_url"].removesuffix(f"/setup/mcp/{setup_id}")
             headers = {
@@ -108,12 +114,12 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
                 connector_id = created["connector_id"]
                 try:
                     assert created["publication_status"] == "unpublished"
-                    status = await author.call_tool("connector_get_setup_status", {"request": {
+                    status = await author.call_tool("admin_inspect", {"request": {
                         "operation": "read_setup", "setup_id": setup_id,
                     }})
                     assert status.structured_content is not None
-                    assert status.structured_content["result"]["status"] == "registered"
-                    assert status.structured_content["result"]["connector_id"] == connector_id
+                    assert status.structured_content["result"]["result"]["status"] == "registered"
+                    assert status.structured_content["result"]["result"]["connector_id"] == connector_id
                 finally:
                     browser.delete(f"{path}/{connector_id}").raise_for_status()
 
@@ -128,7 +134,7 @@ async def test_verified_administrator_tools_remain_authorized_only_on_administra
         pytest.skip("Requires the verified-user runtime stage")
     request = ADMINISTRATOR_REQUESTS[tool_name]
     arguments: dict[str, Any] = {"request": request}
-    administrator_tools = set(ADMINISTRATOR_REQUESTS) | {"connector_prepare_setup", "connector_get_setup_status", "connector_inspect_setup"}
+    administrator_tools = set(ADMINISTRATOR_REQUESTS)
     context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     with httpx.Client(
         base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30,

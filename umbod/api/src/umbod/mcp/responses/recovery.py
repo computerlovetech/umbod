@@ -2,7 +2,7 @@ from collections.abc import Callable
 from typing import Any
 
 from umbod.core.responses import OperationState
-from umbod.mcp.connector_setup_contracts import PREPARE_SETUP, RECOVER_PREPARE
+from umbod.mcp.connector_setup_contracts import RECOVER_PREPARE
 
 
 _CREATE_INSPECTION = (
@@ -55,25 +55,14 @@ def _diagnostic_recovery(state: OperationState) -> tuple[str, ...]:
     return ("Correct the submission before retrying; reload and reassess stale instructions rather than relabeling old evidence.",)
 
 
-def _prepare_setup_recovery(state: OperationState) -> tuple[str, ...]:
-    return (RECOVER_PREPARE,) if state != OperationState.NOT_STARTED else ()
-
-
-_EARLY_STRATEGIES: dict[str, Callable[[OperationState], tuple[str, ...]]] = {
-    "report_diagnostic": _diagnostic_recovery,
-    PREPARE_SETUP: _prepare_setup_recovery,
-}
-
-
 def _operation_recovery(
     tool_name: str,
     arguments: dict[str, Any],
     error_code: str,
     state: OperationState,
 ) -> tuple[str, ...]:
-    early_strategy = _EARLY_STRATEGIES.get(tool_name)
-    if early_strategy is not None:
-        return early_strategy(state)
+    if tool_name == "report_diagnostic":
+        return _diagnostic_recovery(state)
     if error_code == "filesystem_delete_approval_unavailable":
         return ("Do not retry automatically. Start a new direct deletion only on renewed explicit user request, using an MCP client that can deliver a confirmation prompt if required.",)
     if error_code == "filesystem_delete_approval_denied":
@@ -96,6 +85,7 @@ def _operation_recovery(
 
 _NAMESPACE_RECOVERY = "The namespace change may have committed. Call admin_discover with request.operation list_namespaces and check the namespace and revisions before retrying."
 _ADMIN_WRITE_RECOVERY = {
+    "prepare_connector_setup": RECOVER_PREPARE,
     "update_connector_configuration": "The configuration may already have changed. Call admin_inspect with request.operation read_connector_configuration and the same connector reference before retrying.",
     "update_group_permissions": "The grants may already have changed. Call admin_inspect with request.operation read_group_permissions and the same group ID before retrying.",
     "create_namespace": _NAMESPACE_RECOVERY,

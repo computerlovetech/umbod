@@ -175,12 +175,12 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                 authentication = f"{connector}/http-authentication"
                 slots = {"key": "X-API-Key", "secret": "X-API-Secret"}
                 assert checked(admin.get(authentication))["targets"][0]["token_headers"] == slots
-                inspected = await author.call_tool("connector_inspect_setup", {"request": {
+                inspected = await author.call_tool("admin_inspect", {"request": {
                     "operation": "inspect_existing",
                     "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
                 }})
                 assert inspected.structured_content is not None
-                assert inspected.structured_content["result"]["token_headers"] == {"api": slots}
+                assert inspected.structured_content["result"]["result"]["token_headers"] == {"api": slots}
                 await _review_http_setup(author, receipt, {"origin": "https://items.example", "authentication_type": "header_token"}, "api", slots)
                 tokens = {slot: f"kind-{slot}-not-for-egress" for slot in slots}
                 assert admin.put(f"{authentication}/api", json={
@@ -322,15 +322,18 @@ async def test_portable_http_target_binding_is_required_to_publish(
 async def _review_http_setup(
     author: Client[Any], receipt: dict[str, Any], metadata: dict[str, str], target: str, token_headers: dict[str, str],
 ) -> None:
-    prepared = await author.call_tool("connector_prepare_setup", {"request": {
-        "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
-        "expected_revision": receipt["active_revision_id"],
-        "configuration": {"http_targets": [{"target_id": target, **metadata}]},
-        "idempotency_key": str(uuid4()),
+    prepared = await author.call_tool("admin_apply", {"request": {
+        "operation": "prepare_connector_setup",
+        "proposal": {
+            "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
+            "expected_revision": receipt["active_revision_id"],
+            "configuration": {"http_targets": [{"target_id": target, **metadata}]},
+            "idempotency_key": str(uuid4()),
+        },
     }})
     assert prepared.structured_content is not None
-    assert prepared.structured_content["operation"] == "configure"
-    proposal = prepared.structured_content["result"]
+    assert prepared.structured_content["result"]["operation"] == "prepare_connector_setup"
+    proposal = prepared.structured_content["result"]["result"]
     setup_id = proposal["setup_id"]
     origin = proposal["review_url"].removesuffix(f"/setup/{setup_id}")
     path = f"{_CATALOG}/http-setup/{setup_id}"
@@ -355,11 +358,11 @@ async def _review_http_setup(
             "http_targets": {target: {**metadata, **credentials}}, "configuration": {},
         })
         assert checked(approved) == {"status": "ready", "connector_id": str(managed_id_from_permission_id(receipt["connector_id"]))}
-    status = await author.call_tool("connector_get_setup_status", {"request": {
+    status = await author.call_tool("admin_inspect", {"request": {
         "operation": "read_setup", "setup_id": setup_id,
     }})
     assert status.structured_content is not None
-    assert status.structured_content["result"]["status"] == "ready"
+    assert status.structured_content["result"]["result"]["status"] == "ready"
 
 
 async def _find_listed_draft(client: Client[Any], draft_id: str) -> dict[str, Any]:

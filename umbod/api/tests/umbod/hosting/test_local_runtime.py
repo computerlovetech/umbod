@@ -307,11 +307,11 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 saved = (await rest.post(f"{path}/approve", json={**body, "configuration": values})).raise_for_status()
                 assert saved.json() == {"status": "ready", "connector_id": review["connector_id"]}
                 assert (await rest.get(path)).raise_for_status().json() == saved.json()
-                status = await agent.call_tool("connector_get_setup_status", {
+                status = await agent.call_tool("admin_inspect", {
                     "request": {"operation": "read_setup", "setup_id": setup_id},
                 })
-                assert status.structured_content["operation"] == "read_setup"
-                assert status.structured_content["result"]["status"] == "ready"
+                assert status.structured_content["result"]["operation"] == "read_setup"
+                assert status.structured_content["result"]["result"]["status"] == "ready"
                 assert secret not in repr(status) and approved["origin"] not in repr(status)
                 bindings = (await rest.get(f"{connector}/http-authentication")).raise_for_status().json()
                 assert bindings["targets"][0]["authentication"] == approved
@@ -338,6 +338,10 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
             async with Client(transport) as agent:
                 switch = "/api/admin/system-settings/portable-connectors"
                 (await rest.patch(switch, json={"enabled": False})).raise_for_status()
+                inspection = await agent.call_tool("admin_inspect", {"request": {
+                    "operation": "inspect_new", "connector_kind": "downstream_mcp",
+                }})
+                assert inspection.structured_content["result"]["result"]["prepare_operation"] == "create"
                 key = str(uuid4())
                 request = {
                     "operation": "create", "connector": {"connector_kind": "downstream_mcp"}, "idempotency_key": key,
@@ -347,9 +351,11 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
                         "public_path": "/mcp/proxies/real-estate",
                     },
                 }
-                prepared = await agent.call_tool("connector_prepare_setup", {"request": request})
-                assert prepared.structured_content["operation"] == "create"
-                proposal = prepared.structured_content["result"]
+                prepared = await agent.call_tool("admin_apply", {"request": {
+                    "operation": "prepare_connector_setup", "proposal": request,
+                }})
+                assert prepared.structured_content["result"]["operation"] == "prepare_connector_setup"
+                proposal = prepared.structured_content["result"]["result"]
                 setup_id = proposal["setup_id"]
                 assert proposal["review_url"] == f"{origin}/setup/mcp/{setup_id}"
                 page = (await rest.get(proposal["review_url"])).raise_for_status()
@@ -376,10 +382,10 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
                 }
                 assert (await rest.get(path)).json() == saved
                 assert (await rest.post(path + "/cancel")).json() == saved
-                recovered = await agent.call_tool("connector_get_setup_status", {
+                recovered = await agent.call_tool("admin_inspect", {
                     "request": {"operation": "recover_setup", "idempotency_key": key},
                 })
-                assert recovered.structured_content["result"] == {
+                assert recovered.structured_content["result"]["result"] == {
                     **saved, "setup_id": setup_id, "expires_at": proposal["expires_at"],
                 }
                 assert "corrected.example" not in str(recovered.content)
@@ -492,10 +498,13 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
     request = {"operation": "configure", "connector": connector, "expected_revision": submitted["active_revision_id"]}
 
     async def prepare(configuration: dict[str, object]) -> str:
-        result = await agent.call_tool("connector_prepare_setup", {"request": {
-            **request, "configuration": configuration, "idempotency_key": str(uuid4()),
+        result = await agent.call_tool("admin_apply", {"request": {
+            "operation": "prepare_connector_setup",
+            "proposal": {
+                **request, "configuration": configuration, "idempotency_key": str(uuid4()),
+            },
         }})
-        return f"/api/admin/connectors/portable/http-setup/{result.structured_content['result']['setup_id']}"
+        return f"/api/admin/connectors/portable/http-setup/{result.structured_content['result']['result']['setup_id']}"
 
     first = await prepare({"settings": {"region": "Europe"}})
     initial = (await rest.get(first)).raise_for_status().json()
@@ -530,9 +539,9 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
     assert {item["target_id"]: item["authentication"] for item in bindings["targets"]} == targets
     configuration = (await rest.get(f"{endpoint}/configuration")).raise_for_status().json()
     assert configuration["configuration"] == {**values, "region": "Americas"}
-    inspected = await agent.call_tool("connector_inspect_setup", {"request": {"operation": "inspect_existing", "connector": connector}})
+    inspected = await agent.call_tool("admin_inspect", {"request": {"operation": "inspect_existing", "connector": connector}})
     assert "from-browser" not in repr(inspected)
-    assert inspected.structured_content["result"]["replaceable_target_ids"] == ["calendar", "listings"]
+    assert inspected.structured_content["result"]["result"]["replaceable_target_ids"] == ["calendar", "listings"]
     (await rest.put(f"{endpoint}/publication")).raise_for_status()
     assert (await rest.get(replacement)).raise_for_status().json()["status"] == "ready"
 
@@ -546,18 +555,21 @@ async def _prepare_listings_review(agent: Client, authentication_type: str) -> d
     assert submitted["status"] == "inactive"
     assert managed_id_from_permission_id(submitted["connector_id"]).version == 4
     assert submitted["eligible_target_ids"] == ["listings"]
-    prepared = await agent.call_tool("connector_prepare_setup", {"request": {
-        "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": submitted["connector_id"]},
-        "expected_revision": submitted["active_revision_id"],
-        "configuration": {
-            "settings": {"workspace": "suggested-team", "region": "Europe"},
-            "http_targets": [{"target_id": "listings", "origin": "https://listings.example", "authentication_type": authentication_type}],
+    prepared = await agent.call_tool("admin_apply", {"request": {
+        "operation": "prepare_connector_setup",
+        "proposal": {
+            "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": submitted["connector_id"]},
+            "expected_revision": submitted["active_revision_id"],
+            "configuration": {
+                "settings": {"workspace": "suggested-team", "region": "Europe"},
+                "http_targets": [{"target_id": "listings", "origin": "https://listings.example", "authentication_type": authentication_type}],
+            },
+            "idempotency_key": str(uuid4()),
         },
-        "idempotency_key": str(uuid4()),
     }})
-    assert prepared.structured_content["operation"] == "configure"
-    assert prepared.structured_content["result"]["status"] == "waiting_for_user"
-    return prepared.structured_content["result"]
+    assert prepared.structured_content["result"]["operation"] == "prepare_connector_setup"
+    assert prepared.structured_content["result"]["result"]["status"] == "waiting_for_user"
+    return prepared.structured_content["result"]["result"]
 
 
 async def _check_local_diagnostics(mcp: Client, rest: httpx2.AsyncClient) -> None:

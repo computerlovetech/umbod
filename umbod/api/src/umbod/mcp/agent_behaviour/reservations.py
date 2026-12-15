@@ -6,7 +6,12 @@ from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES
 
 
 DIAGNOSTIC_TOOL_NAME = "report_diagnostic"
-_RESERVED_BUILTIN_TOOL_NAMES = PORTABLE_DRAFT_CHANGE_TOOL_NAMES | FILESYSTEM_TOOL_NAMES | {DIAGNOSTIC_TOOL_NAME}
+_ADMIN_TOOL_NAMES = {"admin_discover", "admin_inspect", "admin_apply"}
+_RETIRED_SETUP_NAMES = {"connector_inspect_setup", "connector_prepare_setup", "connector_get_setup_status"}
+_RESERVED_BUILTIN_TOOL_NAMES = (
+    PORTABLE_DRAFT_CHANGE_TOOL_NAMES | FILESYSTEM_TOOL_NAMES | {DIAGNOSTIC_TOOL_NAME}
+    | _ADMIN_TOOL_NAMES | _RETIRED_SETUP_NAMES
+)
 
 
 def connector_tool_name_available(prefix: str, operation: str, *, additional_reserved_names: frozenset[str]) -> bool:

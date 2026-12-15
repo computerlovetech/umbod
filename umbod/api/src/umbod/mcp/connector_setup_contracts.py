@@ -1,7 +1,7 @@
-from typing import Annotated, Literal
+from typing import Any, Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, TypeAdapter
+from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field
 
 from umbod.core.administrator.models import PortableReference
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
@@ -20,18 +20,24 @@ from umbod.mcp.administrator.operation_results import OperationResult
 from umbod.proxies import Model
 
 
-INSPECT_SETUP = "connector_inspect_setup"
-PREPARE_SETUP = "connector_prepare_setup"
-GET_SETUP_STATUS = "connector_get_setup_status"
-CONNECTOR_SETUP_TOOL_NAMES = frozenset({INSPECT_SETUP, PREPARE_SETUP, GET_SETUP_STATUS})
 TARGET_ID_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
 PRESENT_REVIEW_LINK = "Offer the user Umbod's returned review URL unchanged as Finish connector setup. Never ask for a token in chat."
 RECOVER_PREPARE = (
-    "If the prepare response is lost, call connector_get_setup_status with request.operation recover_setup using the original idempotency_key first. "
+    "If the prepare response is lost, call admin_inspect with request.operation recover_setup using the original idempotency_key first. "
     "Retry only when that read confirms no record and less than 15 minutes have passed since the original attempt, "
     "with the same key and identical inputs. Never retry while the read outcome is unknown. "
     "After 15 minutes inspect the connector and ask before starting again with a fresh key."
 )
+
+
+def is_setup_operation(name: str, arguments: dict[str, Any]) -> bool:
+    request = arguments.get("request")
+    if not isinstance(request, dict):
+        return False
+    operation = request.get("operation")
+    if name == "admin_inspect":
+        return operation in ("inspect_new", "inspect_existing", "read_setup", "recover_setup")
+    return name == "admin_apply" and operation == "prepare_connector_setup"
 
 
 class SetupContract(Model):
@@ -186,8 +192,15 @@ class RecoverSetup(SetupContract):
 
 
 PrepareNonPortableInput = PrepareDownstreamMcp | ConfigureDownstreamMcp | ConfigureNative
-type PrepareSetupInput = PreparePortableHttp | PrepareNonPortableInput
-type SetupStatusInput = Annotated[ReadSetup | RecoverSetup, Field(discriminator="operation")]
+PrepareSetupInput = PreparePortableHttp | PrepareNonPortableInput
+
+
+class PrepareConnectorSetup[Proposal](SetupContract):
+    operation: Literal["prepare_connector_setup"] = Field(description="Prepare browser review without applying changes.")
+    proposal: Proposal
+
+
+SetupStatusInput = Annotated[ReadSetup | RecoverSetup, Field(discriminator="operation")]
 
 
 class SetupOutput(SetupContract):
@@ -229,12 +242,9 @@ class NativeAttentionOutput(SetupOutput):
 
 
 SharedStatusOutput = WaitingOutput | RegisteredOutput | DownstreamAttentionOutput | ReadyOutput
-type SetupStatusOutput = SharedStatusOutput | AttentionOutput
+type SetupStatusOutput = SharedStatusOutput | NativeAttentionOutput | AttentionOutput
 
-PREPARE_INPUT = TypeAdapter(SetupRequest[PrepareSetupInput])
-STATUS_INPUT = TypeAdapter(SetupRequest[SetupStatusInput])
-NON_PORTABLE_INPUT = TypeAdapter(SetupRequest[PrepareNonPortableInput])
-NON_PORTABLE_OUTPUT = OperationResult[Literal["create", "configure"], SharedStatusOutput | NativeAttentionOutput]
+NON_PORTABLE_OUTPUT = OperationResult[Literal["prepare_connector_setup"], SharedStatusOutput | NativeAttentionOutput]
 NON_PORTABLE_STATUS_OUTPUT = OperationResult[Literal["read_setup", "recover_setup"], SharedStatusOutput | NativeAttentionOutput]
-PREPARE_OUTPUT = OperationResult[Literal["configure", "create"], SetupStatusOutput]
+PREPARE_OUTPUT = OperationResult[Literal["prepare_connector_setup"], SetupStatusOutput]
 STATUS_OUTPUT = OperationResult[Literal["read_setup", "recover_setup"], SetupStatusOutput]
