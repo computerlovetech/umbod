@@ -47,9 +47,6 @@ sdk:
   - 'codecov.yml'
   - 'packages/umbod-sdk/**'
 installers:
-  - '.github/workflows/**'
-  - '.github/actions/**'
-  - '.github/ci-paths.yml'
   - 'umbod/api/src/umbod/rest/install/**'
   - 'umbod/api/src/umbod/core/harness_plugins/**'
   - 'umbod/api/tests/umbod/core/harness_plugins/**'

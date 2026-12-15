@@ -41,6 +41,14 @@ def filters() -> dict[str, list[str]]:
     return yaml.safe_load((REPOSITORY / ".github/ci-paths.yml").read_text())
 
 
+def selected_components(filters: dict[str, list[str]], path: str) -> set[str]:
+    return {
+        component
+        for component, patterns in filters.items()
+        if any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+    }
+
+
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
@@ -86,17 +94,34 @@ def filters() -> dict[str, list[str]]:
 def test_changed_inputs_select_only_their_consumers(
     filters: dict[str, list[str]], path: str, expected: set[str]
 ) -> None:
-    selected = {
-        component
-        for component, patterns in filters.items()
-        if any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
-    }
-    assert selected == expected
+    assert selected_components(filters, path) == expected
 
 
-@pytest.mark.parametrize("path", [".github/ci-paths.yml", ".github/workflows/umbod-ci.yml", ".github/workflows/website-ci.yml"])
-def test_pipeline_changes_select_every_component(filters: dict[str, list[str]], path: str) -> None:
-    assert all(any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns) for patterns in filters.values())
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/ci-paths.yml",
+        ".github/workflows/umbod-ci.yml",
+        ".github/workflows/website-ci.yml",
+        ".github/actions/setup/action.yml",
+    ],
+)
+def test_pipeline_changes_select_all_but_installers(filters: dict[str, list[str]], path: str) -> None:
+    assert selected_components(filters, path) == set(filters) - {"installers"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "umbod/api/src/umbod/rest/install/assets/install.sh",
+        "umbod/api/src/umbod/core/harness_plugins/installers.py",
+        "umbod/api/tests/umbod/core/harness_plugins/test_installers.py",
+        "umbod/scripts/tests/test_plugin_installers.py",
+        "umbod/scripts/tests/conftest.py",
+    ],
+)
+def test_installer_inputs_select_platform_tests(filters: dict[str, list[str]], path: str) -> None:
+    assert "installers" in selected_components(filters, path)
 
 
 def test_main_pushes_always_produce_exact_commit_ci(workflow: dict[str, Any]) -> None:
