@@ -61,18 +61,6 @@ class NativeCapabilityCatalog:
         return cls(tuple(_binding_from_mapping(mapping) for mapping in mappings))
 
     @classmethod
-    def from_operation_names(
-        cls, connector_tools: Mapping[str, Sequence[str]]
-    ) -> "NativeCapabilityCatalog":
-        return cls(
-            tuple(
-                _binding_from_operation_name(connector_id, operation_name)
-                for connector_id, operation_names in connector_tools.items()
-                for operation_name in operation_names
-            )
-        )
-
-    @classmethod
     def from_registry(cls, registry: ConnectorRegistry) -> "NativeCapabilityCatalog":
         return cls.from_filtered_registry(
             registry, ConnectorDefinitionFilter(availability="available")
@@ -117,21 +105,6 @@ class NativeCapabilityCatalog:
             binding.capability.identity.connector_id for binding in self._bindings
         )
 
-    def replace_connector_operations(
-        self, connector_id: str, operation_names: Sequence[str]
-    ) -> None:
-        retained = tuple(
-            binding
-            for binding in self._bindings
-            if binding.capability.identity.connector_id != connector_id
-            or binding.capability.identity.capability_kind != "tool"
-        )
-        replacements = tuple(
-            _binding_from_operation_name(connector_id, operation_name)
-            for operation_name in operation_names
-        )
-        self.__init__(retained + replacements)
-
 
 class NativeCapabilityActivation:
     def __init__(self, runtime_states: ConnectorToolRuntimeStateReader) -> None:
@@ -167,26 +140,6 @@ class NativeCapabilityReadiness:
         except ValidationError:
             return False
         return True
-
-
-def _binding_from_operation_name(
-    connector_id: str, operation_name: str
-) -> NativeCapabilityBinding:
-    capability = _capability(
-        _NativeCapabilityFields(
-            connector_id,
-            operation_name,
-            operation_name,
-            operation_name,
-            {"properties": {}, "type": "object"},
-            AbsentCapabilityOutputSchema(),
-        )
-    )
-    return NativeCapabilityBinding(
-        capability,
-        None,
-        mangle_public_tool_name(connector_id, operation_name),
-    )
 
 
 def _binding_from_mapping(mapping: ConnectorToolMapping) -> NativeCapabilityBinding:
