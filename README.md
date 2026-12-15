@@ -29,7 +29,7 @@ Connect your internal APIs and MCP servers to the agents your teams use. Umbod g
 Try the Umbod beta in a fresh Python 3.14 virtual environment:
 
 ```bash
-pip install 'umbod==0.2.0b2'
+pip install 'umbod==0.2.0b3'
 umbod local serve
 ```
 
@@ -48,7 +48,7 @@ kubectl --context kind-umbod create secret generic umbod-secrets \
 
 helm upgrade --install umbod \
   oci://ghcr.io/computerlovetech/charts/umbod \
-  --version 0.2.0-beta.2 \
+  --version 0.2.0-beta.3 \
   --kube-context kind-umbod \
   --set existingSecret=umbod-secrets \
   --set config.profile=local \
@@ -78,7 +78,7 @@ Need a custom integration? **[Build a connector →](https://umbod.ai/docs/exten
 | --- | --- |
 | [Try it locally](https://umbod.ai/docs/self-host/local/) | Run the packaged app in Local mode or try Umbod on a local Kubernetes cluster. |
 | [Install for a team](https://umbod.ai/docs/self-host/install/) | Set up sign-in, HTTPS, and storage on a shared cluster. |
-| [Codex CLI plugin](umbod/docs/use/connect-agents.md) | Install Umbod's MCP connection and `run-diagnostics` skill through a local marketplace. |
+| [Codex CLI plugin](umbod/docs/use/connect-agents.md) | Install Umbod's MCP connection and the `run-diagnostics` and `create-portable-connector` skills through a local marketplace. |
 | [Files](https://umbod.ai/docs/use/files/) | Upload, share, and access files through the workspace or MCP. |
 | [Architecture](https://umbod.ai/docs/self-host/operate/) | Understand the services, data flow, and storage. |
 | [Configuration](https://umbod.ai/docs/self-host/install/) | Configure authentication, public origins, and persistence. |

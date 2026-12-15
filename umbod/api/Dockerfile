@@ -23,6 +23,7 @@ COPY umbod/api/README.md ./
 COPY umbod/api/src ./src
 COPY LICENSE /workspace/LICENSE
 COPY skills/integrations/run-diagnostics/SKILL.md /workspace/skills/integrations/run-diagnostics/SKILL.md
+COPY skills/integrations/create-portable-connector/SKILL.md /workspace/skills/integrations/create-portable-connector/SKILL.md
 COPY --from=frontend /workspace/umbod/frontend/build /frontend
 RUN python -c 'from pathlib import Path; import sys; Path("src/umbod/build_identity.py").write_text(f"from typing import Final\n\nUMBOD_RELEASE: Final[str] = {sys.argv[1]!r}\nUMBOD_REVISION: Final[str] = {sys.argv[2]!r}\n", encoding="utf-8")' "$UMBOD_RELEASE" "$UMBOD_REVISION"
 RUN if [ -n "$UMBOD_PACKAGE_VERSION" ]; then \

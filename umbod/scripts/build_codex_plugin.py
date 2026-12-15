@@ -17,13 +17,14 @@ from umbod.core.harness_plugins.rendering import (
     render_package as render_harness_package,
 )
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+CREATE_PORTABLE_CONNECTOR_SKILL_PATH = REPOSITORY_ROOT / "skills/integrations/create-portable-connector/SKILL.md"
 RUN_DIAGNOSTICS_SKILL_PATH = REPOSITORY_ROOT / "skills/integrations/run-diagnostics/SKILL.md"
 
 
 def render_package(
-    endpoint: str, license_text: str, run_diagnostics_skill: str,
+    endpoint: str, license_text: str, run_diagnostics_skill: str, create_portable_connector_skill: str,
 ) -> Mapping[str, str]:
-    return render_harness_package(endpoint, license_text, "codex", run_diagnostics_skill)
+    return render_harness_package(endpoint, license_text, "codex", run_diagnostics_skill, create_portable_connector_skill)
 
 
 def write_package(destination: Path, files: Mapping[str, str]) -> None:
@@ -36,7 +37,7 @@ def write_package(destination: Path, files: Mapping[str, str]) -> None:
         for name, content in files.items():
             path = destination / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+            path.write_bytes(content.encode("utf-8"))
     except OSError:
         shutil.rmtree(destination)
         raise
@@ -46,7 +47,8 @@ def build_package(endpoint: str, destination: Path) -> str:
     files = render_package(
         endpoint,
         (REPOSITORY_ROOT / "LICENSE").read_text(encoding="utf-8"),
-        RUN_DIAGNOSTICS_SKILL_PATH.read_text(encoding="utf-8"),
+        RUN_DIAGNOSTICS_SKILL_PATH.read_bytes().decode("utf-8"),
+        CREATE_PORTABLE_CONNECTOR_SKILL_PATH.read_bytes().decode("utf-8"),
     )
     write_package(destination, files)
     return marketplace_name(endpoint)

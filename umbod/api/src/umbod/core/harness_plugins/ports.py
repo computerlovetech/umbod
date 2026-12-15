@@ -11,6 +11,7 @@ class PackageResources(Model):
     model_config = ConfigDict(frozen=True)
 
     run_diagnostics_skill: ResourceText
+    create_portable_connector_skill: ResourceText
     license_text: ResourceText
 
 
