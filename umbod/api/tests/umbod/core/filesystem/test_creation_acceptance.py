@@ -195,7 +195,6 @@ class FailingOwnershipTransactions:
             policies = create_autospec(AccessControlDriver, instance=True)
             policies.list_namespace_policies.side_effect = session.access_control.list_namespace_policies
             policies.find_owner.side_effect = session.access_control.find_owner
-            policies.get_owner.side_effect = session.access_control.get_owner
             policies.list_grants.side_effect = session.access_control.list_grants
             policies.set_owner.side_effect = self._failure
             yield FilesystemSession(namespace=session.namespace, access_control=policies)

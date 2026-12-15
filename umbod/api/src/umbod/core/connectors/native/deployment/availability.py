@@ -35,8 +35,6 @@ class DeploymentConnectorAvailability(Model):
 class DeploymentConnectorAvailabilitySource(Protocol):
     def load(self) -> DeploymentConnectorAvailability: ...
 
-    def _availability_contract(self) -> None: ...
-
 
 class JsonFileDeploymentConnectorAvailabilityDeclaration:
     def __init__(self, path: str | Path) -> None:
@@ -60,9 +58,6 @@ class JsonFileDeploymentConnectorAvailabilitySource:
 
     def load(self) -> DeploymentConnectorAvailability:
         return self._declaration.load()
-
-    def _availability_contract(self) -> None:
-        return None
 
 
 def _connector_availability_payload_from_text(payload_text: str) -> Any:

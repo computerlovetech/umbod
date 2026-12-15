@@ -478,6 +478,7 @@ async def test_prompt_notification_ignores_discovery_time_but_tracks_listed_meta
     assert fixture.notifier.prompt_notifications == 0
     await fixture.coordinator.refresh_connector('weather')
     assert fixture.notifier.prompt_notifications == 1
+    assert fixture.notifier.resource_notifications == 0
 
 @pytest.mark.asyncio
 async def test_catalog_reconciliation_notifies_connected_session_and_updates_exposure() -> None:

@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from umbod.core.filesystem import (
-    AccessControlDriver, MissingNode, NamespaceDriver, Node, NodeId, NodeKind, Ownership, PrincipalType,
+    AccessControlDriver, MissingNode, NamespaceDriver, Node, NodeId, NodeKind, PrincipalType,
     RootParent, StorageFailure,
 )
 from umbod.core.filesystem.authorization import (
@@ -48,7 +48,6 @@ class BreadcrumbMocks:
 def context() -> BreadcrumbMocks:
     namespace = create_autospec(NamespaceDriver, instance=True, spec_set=True)
     policies = create_autospec(AccessControlDriver, instance=True, spec_set=True)
-    policies.list_namespace_policies.return_value = []
     resolver = create_autospec(FilesystemIdentityResolver, instance=True, spec_set=True)
     outside_namespace = create_autospec(NamespaceDriver, instance=True, spec_set=True)
     user = principal("alice", PrincipalType.USER, "issuer")
@@ -59,7 +58,6 @@ def context() -> BreadcrumbMocks:
     target = root.model_copy(update={"id": uuid4(), "parent_id": root.id, "name": "target", "kind": NodeKind.FILE})
     nodes = {anchor.id: anchor, root.id: root, target.id: target}
     namespace.get_node.side_effect = nodes.__getitem__
-    policies.find_owner.side_effect = lambda node_id: Ownership(node_id=node_id, owner=user)
     transactions = SuppliedTransactions(FilesystemSession(namespace, policies))
     service = BrowsingService(
         outside_namespace, create_autospec(FilesystemAuthorization, instance=True), resolver, transactions,

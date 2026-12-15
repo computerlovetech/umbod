@@ -9,8 +9,6 @@ from umbod.core.usage.config import PersonalUsageConfig
 from umbod.hosting.config import DeploymentMode, validate_collector_base_url
 from umbod.infrastructure import PostgreSQLOperatorFields, validate_telemetry_analytics_sqlite_path
 
-Profile = str
-AuthRecipe = str
 PersonalConnectionsMode = bool | Literal["auto"]
 
 
