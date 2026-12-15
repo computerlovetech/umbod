@@ -81,34 +81,8 @@ fi
 helm template umbod "${chart_directory}" --is-upgrade --set "${cluster_db},${shared_files}" \
   --set-string 'config.filesystem.s3.prefix=files/$(UMBOD_DEPLOYMENT_MODE)' > "${workspace_directory}/literal-prefix.yaml"
 test "$(grep -Fc 'value: "files/$$(UMBOD_DEPLOYMENT_MODE)"' "${workspace_directory}/literal-prefix.yaml")" = 4
-pair="${cluster_db},${shared_files},core.replicaCount=2,config.profile=local,existingSecret=shared"
-pair_render="${workspace_directory}/pair.yaml"
-helm template umbod "${chart_directory}" --set "${pair}" --show-only templates/core-deployment.yaml > "${pair_render}"
-kubeconform -strict -summary "${pair_render}"
-grep -q '^  replicas: 2$' "${pair_render}"
-grep -q 'type: Recreate' "${pair_render}"
-grep -q 'emptyDir: {}' "${pair_render}"
-test "$(grep -c 'key: UMBOD_ROOT_SECRET' "${pair_render}")" = 2
-test "$(grep -A1 'name: UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED' "${pair_render}" | grep -c 'value: "false"')" = 2
-grep -A1 'name: UMBOD_MCP_STATELESS_HTTP' "${pair_render}" | grep -q 'value: "true"'
-for flag in '' --skip-schema-validation; do
-  if [[ -n "${flag}" ]] && ! helm template --help | grep -q -- "${flag}"; then continue; fi
-  for invalid in deploymentMode=standalone config.profile=production core.replicaCount=0 core.replicaCount=3 \
-      core.replicaCount=1.5 existingSecret= ingress.enabled=true persistence.enabled=true config.telemetryAnalytics.enabled=true \
-      telemetry.enabled=true,telemetry.bearerTokenSecret.name=test; do
-    if helm template umbod "${chart_directory}" ${flag} --set "${pair},${invalid}" >/dev/null 2>&1; then
-      echo "Unsafe replica configuration accepted: ${invalid}" >&2
-      exit 1
-    fi
-  done
-done
-for key in mcp.env.umbod_mcp_stateless_http mcp.env.UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED \
-    api.env.UMBOD_TELEMETRY_ANALYTICS_ENABLED api.env.umbod_root_secret mcp.env.UMBOD_PROFILE; do
-  if helm template umbod "${chart_directory}" --set "${pair}" --set-string "core.${key}=other" >/dev/null 2>&1; then
-    echo "Replica override accepted: ${key}" >&2
-    exit 1
-  fi
-done
+bash "${chart_directory}/scripts/validate-replicas.sh" "${workspace_directory}"
+kubeconform -strict -summary "${workspace_directory}"/core-replicas-*.yaml
 for mode in standalone cluster; do
   pg_render="${workspace_directory}/${mode}-postgresql.yaml"
   helm template umbod "${chart_directory}" --is-upgrade \

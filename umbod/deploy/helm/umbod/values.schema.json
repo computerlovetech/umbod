@@ -183,7 +183,7 @@
       "properties": {
         "replicaCount": {
           "type": "integer",
-          "enum": [1, 2]
+          "minimum": 1
         },
         "image": {
           "$ref": "#/definitions/image"
@@ -902,7 +902,7 @@
   },
   "allOf": [
     {
-      "if": { "properties": { "core": { "properties": { "replicaCount": { "const": 2 } } } } },
+      "if": { "properties": { "core": { "properties": { "replicaCount": { "minimum": 2 } } } } },
       "then": {
         "required": ["existingSecret"],
         "properties": {

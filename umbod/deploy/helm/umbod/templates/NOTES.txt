@@ -7,8 +7,8 @@ PostgreSQL is external. This chart does not provision or back up the database.
 {{- if eq .Values.config.filesystem.contentBackend "s3" }}
 File contents use external S3-compatible storage.
 {{- end }}
-{{- if eq (int .Values.core.replicaCount) 2 }}
-Two-replica test only. Periodic discovery is disabled. Shared connector browser sign-in is unavailable.
+{{- if gt (int .Values.core.replicaCount) 1 }}
+Multi-replica test only ({{ .Values.core.replicaCount }} replicas). Periodic discovery is disabled. Shared connector browser sign-in is unavailable.
 {{- else }}
 The core runs one replica.
 {{- end }}

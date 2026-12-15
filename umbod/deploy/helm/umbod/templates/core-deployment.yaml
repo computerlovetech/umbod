@@ -1,14 +1,14 @@
 {{- $replicas := toJson .Values.core.replicaCount }}
-{{- if not (has $replicas (list "1" "2")) }}
-{{- fail "core.replicaCount must be 1 or 2" }}
+{{- if not (regexMatch "^[1-9][0-9]*$" $replicas) }}
+{{- fail "core.replicaCount must be a positive integer" }}
 {{- end }}
-{{- $pair := eq $replicas "2" }}
-{{- if $pair }}
+{{- $multipleReplicas := ne $replicas "1" }}
+{{- if $multipleReplicas }}
 {{- if or (ne .Values.deploymentMode "cluster") (ne .Values.config.profile "local") (empty (.Values.existingSecret | trim)) }}
-{{- fail "Two-replica testing requires cluster mode, config.profile=local and a shared existingSecret" }}
+{{- fail "Multi-replica testing requires cluster mode, config.profile=local and a shared existingSecret" }}
 {{- end }}
 {{- if or .Values.ingress.enabled .Values.persistence.enabled .Values.telemetry.enabled .Values.config.telemetryAnalytics.enabled }}
-{{- fail "Two-replica testing requires per-Pod emptyDir storage and disabled ingress, telemetry and analytics" }}
+{{- fail "Multi-replica testing requires per-Pod emptyDir storage and disabled ingress, telemetry and analytics" }}
 {{- end }}
 {{- end }}
 {{- if or (hasKey .Values.podAnnotations "umbod.io/application-database") (hasKey .Values.podAnnotations "umbod.io/file-content") }}
@@ -164,7 +164,7 @@ spec:
             - name: UMBOD_INTERNAL_API_ORIGIN
               value: http://127.0.0.1:{{ $.Values.core.api.port }}
             {{- include "umbod.storageEnvironment" $ | nindent 12 }}
-            {{- if $pair }}
+            {{- if $multipleReplicas }}
             - name: UMBOD_ROOT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -231,8 +231,8 @@ spec:
             {{- end }}
             {{- range $key, $value := $container.env }}
             {{- $setting := upper $key }}
-            {{- if and $pair (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_STATELESS_HTTP" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
-            {{- fail (printf "Two-replica testing reserves core.%s.env.%s" $name $key) }}
+            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_STATELESS_HTTP" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
+            {{- fail (printf "Multi-replica testing reserves core.%s.env.%s" $name $key) }}
             {{- end }}
             {{- if and (eq $.Values.config.filesystem.contentBackend "s3") (or (hasPrefix "UMBOD_FILESYSTEM_S3_" $setting) (hasPrefix "UMBOD_FILESYSTEM_CONTENT_" $setting) (has $setting (list "AWS_ENDPOINT_URL" "AWS_ENDPOINT_URL_S3"))) }}
             {{- fail (printf "Shared file storage cannot be overridden through core.%s.env.%s" $name $key) }}

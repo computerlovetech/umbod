@@ -7,7 +7,7 @@ description: Install Umbod on a shared Kubernetes cluster with OIDC sign-in, HTT
 Install Umbod on a Kubernetes cluster with your identity provider, HTTPS, and persistent storage. To try it first, [run it locally](local.md).
 
 !!! warning "Early beta"
-    The chart defaults to one core replica in both modes. Two replicas are restricted to isolated local-profile tests without ingress. Cluster mode requires external PostgreSQL and S3-compatible file storage but does not enable high availability.
+    The chart defaults to one core replica in both modes. Standalone requires exactly one replica. Multiple replicas are restricted to isolated cluster tests with the local profile and ingress disabled. Cluster mode requires external PostgreSQL and S3-compatible file storage but does not enable high availability.
 
 ## Before you start
 
