@@ -229,7 +229,9 @@ For updates, inspect first. Omit authentication and leave `configuration.credent
 
 For settings-only review, omit `http_targets`. Prefill `configuration.settings` with declared non-secret, single-line strings respecting field lengths and choices. Leave unknown fields for the browser. Supply only changed settings on existing connectors; the browser merges them with saved values. An empty `configuration` opens the declared settings for browser entry.
 
-Include up to 16 distinct entries in `configuration.http_targets`, each with `target_id`, `origin` and `authentication_type` (`none` or `bearer`). Omit `action` or use `configure` for `eligible_target_ids`. Only use `replace` for an explicitly requested change to an ID from `replaceable_target_ids`. A bearer replacement needs a new token in the browser. Unlisted bindings are unchanged. Approval saves all reviewed changes together.
+Include up to 16 distinct entries in `configuration.http_targets`, each with `target_id`, `origin` and `authentication_type`. Use `header_token` for targets listed in `token_headers`. Otherwise, choose a provider based on the inspected `http_targets` requirement: `none` for no authentication, `oauth2` for OAuth, `bearer` or `oauth2` for Bearer, or any of those three providers if unspecified.
+
+Omit `action` or use `configure` for `eligible_target_ids`. Only use `replace` for an explicitly requested change to an ID from `replaceable_target_ids`. The administrator enters all required credentials, OAuth token endpoints and approved scopes in the [browser](../self-host/operate.md#portable-connector-http-credentials). Replacements never reuse saved credentials. Unlisted bindings are unchanged. Approval saves all reviewed changes together.
 
 The origin must be a public HTTPS DNS origin without credentials, port, path, query, or fragment. A trailing slash and ASCII host case are normalized. Never send or request a token in chat. Preparation creates only a review request; it does not configure, publish, activate, test, grant access, or contact the service.
 
