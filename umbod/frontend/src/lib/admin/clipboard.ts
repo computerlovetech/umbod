@@ -29,8 +29,6 @@ export class BrowserNavigatorClipboardWriter implements ClipboardWriter {
   }
 }
 
-export class BrowserClipboardWriter extends BrowserNavigatorClipboardWriter {}
-
 export class InMemoryClipboardWriter implements ClipboardWriter {
   text = "";
 

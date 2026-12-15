@@ -6,13 +6,13 @@ const nativeResourceAvailableActionSchema = z.enum(['activate']);
 const promptAvailableActionSchema = z.enum(['activate', 'invoke_prompt', 'edit']);
 const resourceAvailableActionSchema = z.enum(['activate', 'read_resource', 'edit']);
 
-export const promptArgumentSchema = z.object({
+const promptArgumentSchema = z.object({
   name: z.string(),
   description: z.string(),
   required: z.boolean()
 }).strict();
 
-export const promptSchema = z.object({
+const promptSchema = z.object({
   name: z.string(),
   description: z.string(),
   arguments: z.array(promptArgumentSchema),
@@ -47,34 +47,23 @@ export const downstreamResourceCatalogWireSchema = z.object({
   available_actions: z.array(resourceAvailableActionSchema)
 }).strict();
 
-export const resourceSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('resource'),
-    name: z.string(),
-    description: z.string(),
-    uri: z.string(),
-    activationStatus: activationStatusSchema
-  }).strict(),
-  z.object({
-    kind: z.literal('resource_template'),
-    name: z.string(),
-    description: z.string(),
-    uriTemplate: z.string(),
-    activationStatus: activationStatusSchema
-  }).strict()
-]);
-
-export const resourceCatalogSchema = z.object({
-  resources: z.array(resourceSchema),
-  availableActions: z.array(resourceAvailableActionSchema)
-}).strict();
+type CatalogResource = {
+  name: string;
+  description: string;
+  activationStatus: CapabilityActivationStatus;
+} & (
+  | { kind: 'resource'; uri: string }
+  | { kind: 'resource_template'; uriTemplate: string }
+);
 
 export type PromptCatalog = {
   prompts: z.infer<typeof promptSchema>[];
   available_actions: z.infer<typeof promptAvailableActionSchema>[];
 };
-export type ResourceCatalog = z.infer<typeof resourceCatalogSchema>;
-export type ResourceCatalogWire = z.infer<typeof resourceCatalogWireSchema>;
+export type ResourceCatalog = {
+  resources: CatalogResource[];
+  availableActions: z.infer<typeof resourceAvailableActionSchema>[];
+};
 
 type ResourceCatalogWireInput = {
   resources: z.infer<typeof resourceWireSchema>[];

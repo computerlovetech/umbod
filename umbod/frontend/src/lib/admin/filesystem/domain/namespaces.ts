@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { fileNameSchema } from '#lib/files/domain/schemas.js';
 
-export const namespaceGroupSchema = z.strictObject({
+const namespaceGroupSchema = z.strictObject({
   group_id: z.string().refine((value) => value.trim().length > 0),
   access: z.enum(['read', 'read_write'])
 });

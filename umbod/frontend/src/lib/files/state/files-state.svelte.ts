@@ -26,7 +26,7 @@ export function filesTarget(url: URL): { node: string | null; sharedEntry: strin
   return { node: url.searchParams.get('node'), sharedEntry: url.searchParams.get(sharedWithMeParam) };
 }
 
-export interface FilesLocation {
+interface FilesLocation {
   readonly id: string;
   readonly label: string;
   readonly href: FilesHref;

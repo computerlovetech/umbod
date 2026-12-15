@@ -4,21 +4,20 @@ import type { ToolOutputSchemaState, ToolParameter } from '#lib/components/share
 import { nullishOptional } from './infrastructure/schema';
 import { mapJsonSchemaToToolParameters } from '#lib/components/shared/tools/json-schema-tool-parameters.js';
 
-export const connectorSourceSchema = z.enum(['built-in', 'user-supplied']);
-export const connectorPublicationStatusSchema = z.enum(['unconfigured', 'draft', 'published', 'unpublished']);
+const connectorSourceSchema = z.enum(['built-in', 'user-supplied']);
+const connectorPublicationStatusSchema = z.enum(['unconfigured', 'draft', 'published', 'unpublished']);
 export const connectorPublicationResponseSchema = z.object({
   connector_id: z.string().min(1),
   publication_status: z.enum(['published', 'unpublished'])
 });
-export const connectorAvailableActionSchema = z.enum(['configure', 'publish', 'unpublish']);
-export const connectorToolActivationStatusSchema = z.enum(['enabled', 'disabled']);
+const connectorAvailableActionSchema = z.enum(['configure', 'publish', 'unpublish']);
+const connectorToolActivationStatusSchema = z.enum(['enabled', 'disabled']);
 
-export type ConnectorSource = z.infer<typeof connectorSourceSchema>;
-export type ConnectorPublicationStatus = z.infer<typeof connectorPublicationStatusSchema>;
-export type ConnectorAvailableAction = z.infer<typeof connectorAvailableActionSchema>;
+type ConnectorSource = z.infer<typeof connectorSourceSchema>;
+type ConnectorPublicationStatus = z.infer<typeof connectorPublicationStatusSchema>;
 export type ConnectorToolActivationStatus = z.infer<typeof connectorToolActivationStatusSchema>;
 
-export const connectorApiItemSchema = z.object({
+const connectorApiItemSchema = z.object({
   id: z.string(),
   display_name: z.string(),
   description: z.string(),
@@ -52,27 +51,16 @@ export const connectorConfigurationApiResponseSchema = z.object({
   configuration: z.record(z.string(), z.unknown()).nullable()
 });
 
-export const connectorToolParameterApiPropertySchema = z.object({
+const connectorToolParameterApiPropertySchema = z.object({
   type: nullishOptional(z.string()),
   description: nullishOptional(z.string())
 }).strict();
 
-export const connectorToolParametersApiSchema = z.object({
+const connectorToolParametersApiSchema = z.object({
   type: z.string(),
   properties: nullishOptional(z.record(z.string(), connectorToolParameterApiPropertySchema)),
   required: nullishOptional(z.array(z.string()))
 }).strict();
-
-export const connectorToolOutputSchemaStateSchema = z.discriminatedUnion('output_schema_status', [
-  z.object({
-    output_schema_status: z.literal('absent'),
-    output_schema: z.never().optional()
-  }).strict(),
-  z.object({
-    output_schema_status: z.literal('present'),
-    output_schema: z.record(z.string(), z.unknown())
-  }).strict()
-]);
 
 export const connectorDetailApiResponseSchema = z.object({
   id: z.string(),
@@ -149,8 +137,6 @@ export const connectorToolActivationBatchResponseSchema = z.object({
   tools: z.array(connectorToolActivationBatchResponseItemSchema)
 });
 
-export const connectorToolActivationApiResponseSchema = connectorToolActivationBatchResponseSchema;
-
 export const saveConnectorConfigurationRequestSchema = z.object({
   configuration: z.record(z.string(), z.string())
 });
@@ -162,16 +148,11 @@ export const connectorConfigurationCheckResultSchema = z.object({
 });
 
 export type ConnectorApiItem = z.infer<typeof connectorApiItemSchema>;
-export type ConnectorApiResponse = z.infer<typeof connectorApiResponseSchema>;
-export type ConnectorConfigurationApiField = z.infer<typeof connectorConfigurationApiFieldSchema>;
+type ConnectorConfigurationApiField = z.infer<typeof connectorConfigurationApiFieldSchema>;
 export type ConnectorConfigurationApiResponse = z.infer<typeof connectorConfigurationApiResponseSchema>;
-export type ConnectorToolParameterApiProperty = z.infer<typeof connectorToolParameterApiPropertySchema>;
-export type ConnectorToolParameterApiSchema = z.infer<typeof connectorToolParametersApiSchema>;
 export type ConnectorDetailApiResponse = z.infer<typeof connectorDetailApiResponseSchema>;
 export type ConnectorToolActivationBatchRequest = z.infer<typeof connectorToolActivationBatchRequestSchema>;
 export type ConnectorToolActivationBatchResponse = z.infer<typeof connectorToolActivationBatchResponseSchema>;
-export type ConnectorToolActivationApiResponse = z.infer<typeof connectorToolActivationApiResponseSchema>;
-export type ConnectorToolOutputSchemaState = z.infer<typeof connectorToolOutputSchemaStateSchema>;
 export type SaveConnectorConfigurationRequest = z.infer<typeof saveConnectorConfigurationRequestSchema>;
 export type ConnectorConfigurationCheckResult = z.infer<typeof connectorConfigurationCheckResultSchema>;
 
@@ -219,7 +200,7 @@ export type ConnectorConfigurationPageData =
   | ConnectorConfigurationReadyPageData
   | ConnectorConfigurationFailedPageData;
 
-export type ConnectorTool = {
+type ConnectorTool = {
   operationName: string;
   label: string;
   description: string;
@@ -241,20 +222,12 @@ export type ConnectorDetailReadyPageData = {
   tools: ConnectorTool[];
 };
 
-export type ConnectorDetailFailedPageData = {
-  status: 'failed';
-  message: string;
-  backHref: string;
-};
-
-export type ConnectorDetailPageData = ConnectorDetailReadyPageData | ConnectorDetailFailedPageData;
-
-export const connectorSourceLabels: Record<ConnectorSource, string> = {
+const connectorSourceLabels: Record<ConnectorSource, string> = {
   'built-in': 'Built-in',
   'user-supplied': 'User supplied'
 };
 
-export const connectorPublicationStatusLabels: Record<ConnectorPublicationStatus, string> = {
+const connectorPublicationStatusLabels: Record<ConnectorPublicationStatus, string> = {
   unconfigured: 'Unconfigured',
   draft: 'Draft',
   published: 'Published',
@@ -281,7 +254,7 @@ export function mapConnectorApiItem(connector: ConnectorApiItem): ConnectorListI
 
 export function mapConnectorDetailApiResponse(
   response: ConnectorDetailApiResponse,
-  activationResponse?: ConnectorToolActivationApiResponse
+  activationResponse?: ConnectorToolActivationBatchResponse
 ): ConnectorDetailReadyPageData {
   const activationStatusByOperationName = new Map(
     activationResponse?.tools.map((tool) => [tool.tool_id, tool.activation_status]) ?? []

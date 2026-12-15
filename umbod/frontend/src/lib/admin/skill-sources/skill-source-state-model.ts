@@ -13,7 +13,7 @@ export type SkillSourceDraft = Readonly<{
 
 export type SkillSourceField = keyof SkillSourceDraft;
 export type EditableSkillSourceField = Exclude<SkillSourceField, 'access'>;
-export type FieldIssues = Readonly<Partial<Record<SkillSourceField, string>>>;
+type FieldIssues = Readonly<Partial<Record<SkillSourceField, string>>>;
 
 export type SkillSourceIssues = { readonly kind: 'invalid'; readonly fields: FieldIssues; readonly unmapped: boolean };
 

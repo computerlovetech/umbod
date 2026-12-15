@@ -12,7 +12,7 @@ import { hasAsciiControlCharacters } from '#lib/text-validation.js';
 
 import type { McpRegistration, McpWizardHandoff } from './mcp-handoff.js';
 
-export interface McpEndpointSetupApi {
+interface McpEndpointSetupApi {
   search(query: McpRegistrySearch): Promise<McpRegistryPage>;
   checkAccess(endpointUrl: string): Promise<McpEndpointAccessResult>;
 }

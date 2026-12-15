@@ -330,6 +330,10 @@ jobs:
         working-directory: umbod/frontend
         run: bun install --frozen-lockfile
 
+      - name: Run frontend Knip checks
+        working-directory: umbod/frontend
+        run: bun run knip
+
       - name: Run complete frontend test suite
         working-directory: umbod/frontend
         run: bun run test --coverage

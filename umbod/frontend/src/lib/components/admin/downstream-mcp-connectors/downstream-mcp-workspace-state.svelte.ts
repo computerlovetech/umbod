@@ -318,6 +318,6 @@ async function loadDownstreamBundle(connectorId: string, signal?: AbortSignal): 
   return { mode: 'shared', connector, catalog, promptCatalog, resourceCatalog: mapResourceCatalog(resources), invocationPolicies: activation.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) };
 }
 
-export function publicPathSlug(publicPath: string): string {
+function publicPathSlug(publicPath: string): string {
   return publicPath.startsWith('/mcp/proxies/') ? publicPath.slice('/mcp/proxies/'.length) : publicPath.replace(/^\/+/, '');
 }

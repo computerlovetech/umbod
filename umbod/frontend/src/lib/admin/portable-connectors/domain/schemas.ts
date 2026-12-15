@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { connectorToolActivationBatchRequestSchema, connectorToolActivationBatchResponseSchema } from '../../connectors.js';
 import { invocationPolicyModeSchema } from '../../invocation-policy.js';
 
-export const portableConnectorSummarySchema = z.object({
+const portableConnectorSummarySchema = z.object({
   connector_id: z.uuid(),
   name: z.string(),
   description: z.string(),

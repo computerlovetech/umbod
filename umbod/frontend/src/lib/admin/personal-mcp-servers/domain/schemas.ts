@@ -5,7 +5,7 @@ import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorSchema }
 export const scopesSchema = z.array(z.string().min(1).max(256).regex(/^[\x21\x23-\x5b\x5d-\x7e]+$/)).max(64)
   .refine((scopes) => new Set(scopes).size === scopes.length && scopes.join(' ').length <= 4096)
   .transform((scopes) => [...scopes].sort());
-export const clientTextSchema = z.string().min(1).max(4096).refine((value) => value.trim().length > 0 && !hasAsciiControlCharacters(value));
+const clientTextSchema = z.string().min(1).max(4096).refine((value) => value.trim().length > 0 && !hasAsciiControlCharacters(value));
 export const issuerSchema = z.string().min(1).max(4096).refine((value) => {
   try {
     const url = new URL(value);
@@ -13,7 +13,7 @@ export const issuerSchema = z.string().min(1).max(4096).refine((value) => {
     return /^https:\/\//i.test(value) && url.protocol === 'https:' && !!url.hostname && !authority.includes('@') && !url.username && !url.password && !/[?#\\]|[^!-~]/.test(value) && !authority.includes('%') && url.port !== '0' && !/%(?:0[\da-f]|1[\da-f]|7f)/i.test(value);
   } catch { return false; }
 });
-export const confidentialAuthMethodSchema = z.enum(['client_secret_basic', 'client_secret_post']);
+const confidentialAuthMethodSchema = z.enum(['client_secret_basic', 'client_secret_post']);
 export const dynamicConfidentialClientSchema = z.object({ kind: z.literal('dynamic_confidential'), approved_issuers: z.array(issuerSchema).max(1).optional(), token_endpoint_auth_method: confidentialAuthMethodSchema }).strict();
 export const dynamicClientSchema = z.object({ kind: z.literal('dynamic_public'), approved_issuers: z.array(issuerSchema).max(1).optional() }).strict();
 const publicClientSchema = z.object({ kind: z.literal('preconfigured_public'), issuer_url: issuerSchema, client_id: clientTextSchema }).strict();

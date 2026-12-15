@@ -26,7 +26,7 @@ export const endpointDiscoveryRequestSchema = z.object({
   ])
 }).strict();
 
-export const automaticClientSchema = z.discriminatedUnion('kind', [dynamicClientSchema, dynamicConfidentialClientSchema, z.object({ kind: z.literal('unavailable') }).strict()]);
+const automaticClientSchema = z.discriminatedUnion('kind', [dynamicClientSchema, dynamicConfidentialClientSchema, z.object({ kind: z.literal('unavailable') }).strict()]);
 export type AutomaticClient = z.infer<typeof automaticClientSchema>;
 
 export const endpointDiscoveryResultSchema = z.discriminatedUnion('kind', [

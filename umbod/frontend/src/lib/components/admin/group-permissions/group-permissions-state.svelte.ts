@@ -1,14 +1,8 @@
-import { capabilityKindSections, capabilityPermissionId, permissionSetDifference, type CapabilityKind, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionSnapshot, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
+import { capabilityKindSections, capabilityPermissionId, permissionSetDifference, type CapabilityKind, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionCapabilityRef, type GroupPermissionSnapshot, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import { AuthenticationRequiredError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { BrowserGroupPermissionsLoader, type GroupPermissionsLoader, type ConnectorPresentationSummary } from './group-permissions-loader';
 import { BrowserGroupPermissionsSaver, type GroupPermissionsSaver } from './group-permissions-saver';
-
-export type GroupPermissionCapabilityRef = {
-  connectorId: string;
-  kind: CapabilityKind;
-  key: string;
-};
 
 export type GroupPermissionToolRef = {
   connectorId: string;
@@ -19,12 +13,6 @@ export type GroupPermissionSet = {
   groupId: string;
   connectorIds: string[];
   capabilities: GroupPermissionCapabilityRef[];
-};
-
-export type ConnectorTool = {
-  operationName: string;
-  label: string;
-  description: string;
 };
 
 export type GroupPermissionsInitialData = {
@@ -100,7 +88,7 @@ const normalizePermissionSet = (permissionSet: GroupPermissionSet): GroupPermiss
   };
 };
 
-export const grantPermissionInState = (
+const grantPermissionInState = (
   pageData: Record<string, unknown>,
   groupId: string,
   capability: { connectorId: string; kind?: CapabilityKind; key?: string }
@@ -130,14 +118,14 @@ export const grantPermissionInState = (
   return withStagedPermissionSet(pageData, permissionSet);
 };
 
-export const revokeConnectorFromState = (pageData: Record<string, unknown>, groupId: string, connectorId: string): Record<string, unknown> => {
+const revokeConnectorFromState = (pageData: Record<string, unknown>, groupId: string, connectorId: string): Record<string, unknown> => {
   const permissionSet = permissionSetForStaging(pageData, groupId);
   permissionSet.connectorIds = permissionSet.connectorIds.filter((existing) => existing !== connectorId);
   permissionSet.capabilities = permissionSet.capabilities.filter((capability) => capability.connectorId !== connectorId);
   return withStagedPermissionSet(pageData, permissionSet);
 };
 
-export const revokeCapabilityFromState = (
+const revokeCapabilityFromState = (
   pageData: Record<string, unknown>,
   groupId: string,
   capability: GroupPermissionCapabilityRef
@@ -155,19 +143,7 @@ export const revokeCapabilityFromState = (
   return withStagedPermissionSet(pageData, permissionSet);
 };
 
-export const revokeToolFromState = (
-  pageData: Record<string, unknown>,
-  groupId: string,
-  tool: GroupPermissionToolRef
-): Record<string, unknown> => {
-  return revokeCapabilityFromState(pageData, groupId, {
-    connectorId: tool.connectorId,
-    kind: 'tool',
-    key: tool.operationName
-  });
-};
-
-export const stagedPermissionSetFromState = (pageData: Record<string, unknown>, groupId: string): GroupPermissionSet | null => {
+const stagedPermissionSetFromState = (pageData: Record<string, unknown>, groupId: string): GroupPermissionSet | null => {
   const permissionSet = stagedFromState(pageData)[groupId];
   return permissionSet === undefined ? null : clonePermissionSet(permissionSet);
 };
@@ -177,12 +153,12 @@ const persistedSnapshotFromState = (pageData: Record<string, unknown>, groupId: 
   return Array.isArray(snapshot?.connectorIds) && Array.isArray(snapshot.capabilities) ? snapshot : undefined;
 };
 
-export const persistedPermissionSetFromState = (pageData: Record<string, unknown>, groupId: string): GroupPermissionSet | null => {
+const persistedPermissionSetFromState = (pageData: Record<string, unknown>, groupId: string): GroupPermissionSet | null => {
   const snapshot = persistedSnapshotFromState(pageData, groupId);
   return snapshot === undefined ? null : clonePermissionSet(snapshot);
 };
 
-export const hasUnsavedChangesInState = (pageData: Record<string, unknown>, groupId: string): boolean => {
+const hasUnsavedChangesInState = (pageData: Record<string, unknown>, groupId: string): boolean => {
   const stagedPermissionSet = stagedPermissionSetFromState(pageData, groupId);
   if (stagedPermissionSet === null) {
     return false;
@@ -191,7 +167,7 @@ export const hasUnsavedChangesInState = (pageData: Record<string, unknown>, grou
   return !permissionSetsAreEqual(stagedPermissionSet, persistedPermissionSetFromState(pageData, groupId));
 };
 
-export const stageGroupSelectionWithUnsavedChanges = (pageData: Record<string, unknown>, groupId: string): Record<string, unknown> => {
+const stageGroupSelectionWithUnsavedChanges = (pageData: Record<string, unknown>, groupId: string): Record<string, unknown> => {
   return {
     ...pageData,
     pendingGroupId: groupId,
@@ -199,7 +175,7 @@ export const stageGroupSelectionWithUnsavedChanges = (pageData: Record<string, u
   };
 };
 
-export const resolveUnsavedChangesInState = (pageData: Record<string, unknown>, decision: UnsavedChangesDecision): ResolveUnsavedChangesResult => {
+const resolveUnsavedChangesInState = (pageData: Record<string, unknown>, decision: UnsavedChangesDecision): ResolveUnsavedChangesResult => {
   if (decision === 'cancel') {
     return {
       pageData: {

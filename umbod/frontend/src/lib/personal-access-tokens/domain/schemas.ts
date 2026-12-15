@@ -5,7 +5,7 @@ const timestamp = z.iso.datetime({ offset: true });
 const ownerText = z.string().min(1).max(4096).refine((value: string): boolean => value.trim().length > 0);
 const scope = z.string().min(1).max(128).regex(/^[^\s*]+$/);
 export const tokenIdSchema = z.string().regex(/^[0-9a-f]{32}$/);
-export const tokenMetadataSchema = z.strictObject({
+const tokenMetadataSchema = z.strictObject({
   token_id: tokenIdSchema,
   owner: z.strictObject({ issuer: ownerText, subject: ownerText }),
   name: boundedText,

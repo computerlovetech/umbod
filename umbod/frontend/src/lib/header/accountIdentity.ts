@@ -7,7 +7,7 @@ export const currentUserIdentitySchema = z.object({
   picture: z.string().nullish()
 });
 
-export type CurrentUserIdentity = z.infer<typeof currentUserIdentitySchema>;
+type CurrentUserIdentity = z.infer<typeof currentUserIdentitySchema>;
 
 export type HeaderAccountIdentityState =
   | {

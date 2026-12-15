@@ -1,9 +1,9 @@
 import { publicConfigurationProvider, type PublicConfigurationProvider } from './public-configuration';
 import { z } from 'zod';
 
-export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
 
-export type TransportRequestBody =
+type TransportRequestBody =
   | { kind: 'absent' }
   | { kind: 'json'; value: unknown; schema: z.ZodType<unknown> }
   | { kind: 'raw'; value: File; schema: z.ZodType<File>; headers: Record<string, string> }
