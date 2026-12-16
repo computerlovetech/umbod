@@ -19,6 +19,7 @@ description: Test-only adapters and acceptance drivers for backend behavior test
 - [generators.py](./generators.py) — Test generators that fail before producing their first value.
 - [groups.py](./groups.py) — In-memory group catalogue with transactional rollback.
 - [icons.py](./icons.py) — Scripted favicon HTTP and discovery adapters.
+- [local_mcp.py](./local_mcp.py) verifies Local mode OAuth and the first tool calls on a fresh instance.
 - [mcp_metrics.py](./mcp_metrics.py) — Test-only in-memory invocation metric aggregation.
 - [messaging.py](./messaging.py) — In-memory event stream, factory, and database event append failure injection.
 - [native_tool_states.py](./native_tool_states.py) — Native tool state test support.

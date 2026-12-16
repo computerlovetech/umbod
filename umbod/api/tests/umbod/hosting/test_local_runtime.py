@@ -1,13 +1,10 @@
 import asyncio
 import socket
-from base64 import urlsafe_b64encode
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from functools import partial
-from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
-from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx2
@@ -19,6 +16,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 from pytest import MonkeyPatch
 
+from tests.support.local_mcp import authorize_local_mcp
 from umbod.config import AppConfig, defaults
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.hosting import create_rest_app, local_runtime, mcp_server
@@ -202,32 +200,6 @@ async def _running_local_http_runtime(
                 raise
 
 
-async def _authorize_local_mcp(client: httpx2.AsyncClient, mcp_origin: str) -> str:
-    metadata = (await client.get(f"{mcp_origin}/.well-known/oauth-authorization-server")).raise_for_status().json()
-    redirect_uri = "http://127.0.0.1:49152/callback"
-    registration = await client.post(metadata["registration_endpoint"], json={
-        "redirect_uris": [redirect_uri], "token_endpoint_auth_method": "none",
-        "grant_types": ["authorization_code"], "response_types": ["code"],
-    })
-    client_id = registration.raise_for_status().json()["client_id"]
-    verifier = token_urlsafe(48)
-    state = token_urlsafe(24)
-    authorization = await client.get(metadata["authorization_endpoint"], params={
-        "response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri,
-        "resource": f"{mcp_origin}/mcp", "state": state, "code_challenge_method": "S256",
-        "code_challenge": urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("="),
-    }, follow_redirects=False)
-    assert authorization.is_redirect
-    query = parse_qs(urlsplit(authorization.headers["location"]).query)
-    assert query["state"] == [state]
-    code, = query["code"]
-    token = await client.post(metadata["token_endpoint"], data={
-        "grant_type": "authorization_code", "client_id": client_id, "redirect_uri": redirect_uri,
-        "code": code, "code_verifier": verifier, "resource": f"{mcp_origin}/mcp",
-    })
-    return token.raise_for_status().json()["access_token"]
-
-
 async def _upload_from_files(rest: httpx2.AsyncClient, parent_id: str, data: bytes) -> str:
     started = await rest.post(f"{_FILESYSTEM}/nodes/{parent_id}/uploads", json={
         "name": "from-files.txt", "metadata": {"content_type": "text/plain", "attributes": {}},
@@ -265,7 +237,7 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
     async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
         origin = settings.endpoints.site_base_url
         async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
-            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            token = await authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
             transport = StreamableHttpTransport(
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )
@@ -331,7 +303,7 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
     async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
         origin = settings.endpoints.site_base_url
         async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
-            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            token = await authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
             transport = StreamableHttpTransport(
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )
@@ -398,7 +370,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
     async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
         origin = settings.endpoints.site_base_url
         async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
-            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            token = await authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
             transport = StreamableHttpTransport(
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )
@@ -478,7 +450,7 @@ async def test_local_settings_review_then_combined_update_preserves_omitted_valu
     async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
         origin = settings.endpoints.site_base_url
         async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
-            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            token = await authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
             transport = StreamableHttpTransport(
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )
@@ -610,7 +582,7 @@ async def test_packaged_local_mcp_oauth_and_files_rest_share_the_same_private_ho
             config = (await rest.get("/app-config.json")).raise_for_status().json()
             assert config["mcpBaseUrl"] == settings.endpoints.mcp_base_url
             assert (await rest.get(f'{config["mcpBaseUrl"]}/system/health')).status_code == 200
-            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            token = await authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
             transport = StreamableHttpTransport(
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )

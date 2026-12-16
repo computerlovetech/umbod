@@ -199,7 +199,9 @@ jobs:
           set -euo pipefail
           unset PYTHONPATH
           cd "${RUNNER_TEMP}"
+          cp "${GITHUB_WORKSPACE}/umbod/api/tests/support/local_mcp.py" .
           release-smoke/bin/python - <<'PY'
+          import asyncio
           import json
           import socket
           import subprocess
@@ -210,6 +212,7 @@ jobs:
           from urllib.request import urlopen
 
           from umbod.hosting.frontend import validate_frontend_assets
+          from local_mcp import check_first_calls
 
           def fetch_when_ready(url: str, server: subprocess.Popen[str], deadline: float) -> bytes:
               while server.poll() is None:
@@ -246,6 +249,7 @@ jobs:
                       assert profile["user"]["name"] == "Local mode", profile
                       health = json.loads(fetch_when_ready(f"{mcp_origin}/system/health", server, deadline))
                       assert health["status"] == "ok", health
+                      asyncio.run(check_first_calls(ui_origin, mcp_origin))
                   except Exception:
                       log.seek(0)
                       sys.stderr.write(log.read())
