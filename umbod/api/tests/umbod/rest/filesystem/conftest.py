@@ -166,10 +166,16 @@ def filesystem_http(filesystem_unseeded_http: FilesystemHttp) -> SeededFilesyste
     return SeededFilesystemHttp(http.client, http.app, http.root, http.runtime, home_id)
 
 
-@pytest.fixture
-def filesystem_full_http(filesystem_settings: AppConfig) -> Iterator[FilesystemHttp]:
-    root = create_app(filesystem_settings, [], user_verifier=AcceptedTestVerifier())
+@contextmanager
+def _filesystem_client(root: FastAPI) -> Iterator[FilesystemHttp]:
     with _unseeded_filesystem_client(root) as http:
         assert http.client.get("/api/me/filesystem/namespaces").status_code == 200
         http.client.portal.call(_seed_groups, http.runtime.persistence_runtime.database)
+        yield http
+
+
+@pytest.fixture
+def filesystem_full_http(filesystem_settings: AppConfig) -> Iterator[FilesystemHttp]:
+    root = create_app(filesystem_settings, [], user_verifier=AcceptedTestVerifier())
+    with _filesystem_client(root) as http:
         yield http
