@@ -6,11 +6,11 @@ from umbod.core.user_catalogue import UserCatalogue, UserCatalogueReader
 
 from .dependencies import get_user_catalogue
 
-router = APIRouter(tags=["user-catalogue"])
+router = APIRouter(tags=["user-connectors"])
 
 
-@router.get("/catalogue", response_model=UserCatalogue)
-async def read_catalogue(
+@router.get("/connectors", response_model=UserCatalogue)
+async def list_user_connectors(
     response: Response,
     catalogue: Annotated[UserCatalogueReader, Depends(get_user_catalogue)],
 ) -> UserCatalogue:

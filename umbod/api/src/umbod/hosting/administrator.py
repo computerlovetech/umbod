@@ -17,7 +17,7 @@ from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, CallerContext
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DraftAuthorRequired, require_draft_author
-from umbod.core.connectors.portable.managed.exposure import PORTABLE_SHARED_TOOL_EXPOSURE_MODES
+from umbod.core.connectors.portable.managed.exposure import supports_portable_tools
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import create_system_settings_service_with_defaults
@@ -78,10 +78,7 @@ async def register_configured_administrator_tools(
     )
 
     def portable_execution_available() -> bool:
-        return (
-            settings.mcp.connector_tool_exposure_mode in PORTABLE_SHARED_TOOL_EXPOSURE_MODES
-            and settings.mcp.auth_mode != "none"
-        )
+        return supports_portable_tools(settings.mcp.connector_tool_exposure_mode, settings.mcp.auth_mode)
 
     return await register_administrator_tools(
         server, publisher, runtime, database,

@@ -82,6 +82,7 @@ describe('connector catalogue presentation', () => {
 
   test.each([
     { ...sharedConnector, kind: 'native' as const, label: 'Native' },
+    { ...sharedConnector, kind: 'portable' as const, label: 'Portable' },
     { ...sharedConnector, label: 'MCP server' },
     { ...personalConnector, label: 'MCP server' }
   ])('connector detail preserves $kind terminology without administrative controls', ({ label, ...connector }): void => {

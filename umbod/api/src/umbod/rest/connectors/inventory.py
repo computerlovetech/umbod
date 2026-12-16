@@ -35,6 +35,7 @@ from umbod.rest.system_settings.dependencies import require_settings_administrat
 from .dependencies import (
     get_connector_capability_description_override_store,
     get_connector_publishing_store,
+    get_inventory_definitions,
 )
 from .downstream_mcp.dependencies import (
     get_downstream_connector_inventory_reader,
@@ -100,8 +101,9 @@ class Inventory:
         return await (await self.native_reader()).list_connectors()
 
     async def downstream(self) -> tuple[ConnectorSummaryResponse, ...]:
-        stores = await get_downstream_stores(self.factories)
-        reader = get_downstream_connector_inventory_reader(stores.definitions, await self.publishing(), self.factories)
+        reader = get_downstream_connector_inventory_reader(
+            get_inventory_definitions(self.factories), await self.publishing(), self.factories,
+        )
         return tuple(summary_response(item) for item in await reader.read())
 
     async def portable(self) -> tuple[ManagedConnectorSummary, ...]:

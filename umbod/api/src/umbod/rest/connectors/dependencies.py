@@ -4,6 +4,7 @@ from fastapi import Depends
 
 from umbod.core.activation import ActivationStore
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionOverrideStore
+from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore
 from umbod.core.invocation import (
     ConnectorInvocationPolicyStore,
     DatabaseConnectorInvocationPolicyStore,
@@ -11,6 +12,12 @@ from umbod.core.invocation import (
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
+
+
+def get_inventory_definitions(
+    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+) -> ConnectorDefinitionStore:
+    return factories.downstream_mcp_definition_store.create()
 
 
 async def get_connector_publishing_store(

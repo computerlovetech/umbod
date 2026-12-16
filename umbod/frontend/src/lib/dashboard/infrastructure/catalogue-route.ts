@@ -7,7 +7,7 @@ export class CatalogueRoute implements CataloguePort {
 
   list = (signal?: AbortSignal): Promise<UserCatalogue> => this.transport.request({
     method: 'GET',
-    path: '/me/catalogue',
+    path: '/me/connectors',
     outputSchema: userCatalogueSchema,
     signal
   });

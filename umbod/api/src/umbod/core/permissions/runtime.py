@@ -5,6 +5,7 @@ from typing import Protocol
 
 from umbod.core.callers import GroupMembership
 from umbod.core.capabilities.domain import CapabilityKind
+from umbod.core.permissions.domain import GroupPermissionSet
 
 
 @dataclass(frozen=True)
@@ -12,6 +13,31 @@ class ConnectorCapabilityPermission:
     connector_id: str
     capability_kind: CapabilityKind
     capability_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorGrants:
+    connector_ids: frozenset[str]
+    capabilities: frozenset[ConnectorCapabilityPermission]
+
+    def allows_portable_tool(self, connector_id: str, operation: str) -> bool:
+        return (
+            connector_id in self.connector_ids
+            or ConnectorCapabilityPermission(connector_id, "tool", operation)
+            in self.capabilities
+        )
+
+    @classmethod
+    def from_groups(cls, grants: Iterable[GroupPermissionSet]) -> "ConnectorGrants":
+        connectors: set[str] = set()
+        capabilities: set[ConnectorCapabilityPermission] = set()
+        for grant in grants:
+            connectors.update(grant.connector_ids)
+            capabilities.update(
+                ConnectorCapabilityPermission(ref.connector_id, ref.capability_kind, ref.capability_key)
+                for ref in grant.capabilities
+            )
+        return cls(frozenset(connectors), frozenset(capabilities))
 
 
 @dataclass(frozen=True)

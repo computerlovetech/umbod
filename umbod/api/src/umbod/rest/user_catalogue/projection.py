@@ -45,7 +45,7 @@ def gateway_tools_unavailable(
 ) -> bool:
     configured = {
         identity: name for identity, name in names.items()
-        if identity[0] in ("native", "downstream_mcp") and identity[2] == "tool"
+        if identity[2] == "tool"
     }
     return bool(duplicate_names(configured)) or any(
         not namespace.allows(name, identity[1], identity[1] in personal_ids)

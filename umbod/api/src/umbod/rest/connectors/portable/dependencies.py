@@ -22,7 +22,7 @@ from umbod.core.connectors.portable.managed.catalog_store import (
     DatabaseManagedConnectorCatalogStore,
 )
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
-from umbod.core.connectors.portable.managed.exposure import PORTABLE_SHARED_TOOL_EXPOSURE_MODES
+from umbod.core.connectors.portable.managed.exposure import supports_portable_tools
 from umbod.core.connectors.portable.managed.factory import compose_managed_portable_administration
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import (
@@ -142,8 +142,9 @@ async def get_portable_connector_administration(
         database, runtime, http_authentication,
         catalog=catalog, pins=pins,
         activation=await factories.capability_activation_store.create(),
-        supported_deployment=factories.settings.mcp.connector_tool_exposure_mode in PORTABLE_SHARED_TOOL_EXPOSURE_MODES
-        and factories.settings.mcp.auth_mode != "none",
+        supported_deployment=supports_portable_tools(
+            factories.settings.mcp.connector_tool_exposure_mode, factories.settings.mcp.auth_mode,
+        ),
     )
 
 

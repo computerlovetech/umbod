@@ -101,7 +101,7 @@ async def seed_shared_tools(factories: ConnectorApiDependencyFactories, tool_cou
 
 def read_catalogue(client: TestClient, counts: QueryCounts) -> UserCatalogue:
     counts.reset()
-    response = client.get("/api/me/catalogue")
+    response = client.get("/api/me/connectors")
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
     return UserCatalogue.model_validate(response.json())

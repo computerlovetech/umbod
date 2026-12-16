@@ -44,12 +44,12 @@ def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation
         patch_connector_grants(client, "umbod-admins", {"connectors": [{
             "connector_id": connector_id, "permission_status": "enabled",
         }]})
-        assert client.get("/api/me/catalogue").json()["connectors"] == []
+        assert client.get("/api/me/connectors").json()["connectors"] == []
         patch_connector_grants(client, "umbod-admins", {"capabilities": [{
             "connector_id": connector_id, "capability_kind": "tool", "capability_key": "echo",
             "permission_status": "enabled",
         }]})
-        response = client.get("/api/me/catalogue")
+        response = client.get("/api/me/connectors")
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["personal_enabled"] is False
@@ -66,4 +66,4 @@ def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation
             **expected_icon,
         }]
         client.patch(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools", json={"operations": [activate("tool", "echo", "disabled")]}).raise_for_status()
-        assert client.get("/api/me/catalogue").json()["connectors"] == []
+        assert client.get("/api/me/connectors").json()["connectors"] == []

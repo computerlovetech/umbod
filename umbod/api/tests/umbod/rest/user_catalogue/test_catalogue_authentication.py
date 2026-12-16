@@ -26,6 +26,6 @@ def test_tokenless_catalogue_simulation_is_limited_to_local_development(
         personal_connections={"enabled": False},
     )
     with TestClient(create_app(settings, [])) as client:
-        response = client.get("/api/me/catalogue")
+        response = client.get("/api/me/connectors")
         assert response.status_code == expected
         assert response.headers["cache-control"] == "no-store"

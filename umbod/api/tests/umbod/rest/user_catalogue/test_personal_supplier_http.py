@@ -88,7 +88,7 @@ def test_ineligible_identity_does_not_create_personal_stores_but_retains_shared_
     app.dependency_overrides[get_personal_catalogue_store_supplier] = provide_supplier
     app.dependency_overrides[get_verified_access_claims] = unmapped_claims
     try:
-        response = client.get("/api/me/catalogue")
+        response = client.get("/api/me/connectors")
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["personal_enabled"] is enabled
@@ -121,7 +121,7 @@ def test_resolved_requests_create_fresh_stores_and_recheck_current_groups_and_gr
     api = personal_api
     assert api.settings.personal_connections.oauth_enabled is False
     for subject, expected_count in (("alice", 1), ("bob", 1), ("administrator", 0)):
-        response = api.client.get("/api/me/catalogue", headers=api.headers(subject))
+        response = api.client.get("/api/me/connectors", headers=api.headers(subject))
         assert response.status_code == 200
         assert len(response.json()["connectors"]) == expected_count
     assert len(recorded_stores) == 3
@@ -129,12 +129,12 @@ def test_resolved_requests_create_fresh_stores_and_recheck_current_groups_and_gr
     assert recorded_stores[0].personal_connections is not recorded_stores[1].personal_connections
     api.client.portal.call(recorded_stores[0].publishing.publish_connector, "supplier-write")
     assert api.client.portal.call(recorded_stores[1].publishing.is_published, "supplier-write")
-    response = api.client.get("/api/me/catalogue", headers=api.headers("unmapped"))
+    response = api.client.get("/api/me/connectors", headers=api.headers("unmapped"))
     assert response.status_code == 200
     assert response.json()["connectors"] == []
     assert len(recorded_stores) == 3
     patch_connector_grants(api.client, "team", {"connectors": [{"connector_id": api.connector_id, "permission_status": "disabled"}]}, headers=api.admin_headers)
-    response = api.client.get("/api/me/catalogue", headers=api.headers("alice"))
+    response = api.client.get("/api/me/connectors", headers=api.headers("alice"))
     assert response.status_code == 200
     assert response.json()["connectors"] == []
     assert len(recorded_stores) == 4
@@ -170,7 +170,7 @@ def test_owner_revocation_is_visible_on_next_catalogue_without_cross_caller_meta
         return PersonalOAuthPolicy(enabled=True)
 
     monkeypatch.setitem(api.personal_app.dependency_overrides, get_personal_oauth_policy, provide_policy)
-    api.client.get("/api/me/catalogue", headers=api.headers("alice")).raise_for_status()
+    api.client.get("/api/me/connectors", headers=api.headers("alice")).raise_for_status()
     transport = InMemoryPersonalMcpTransport()
     for subject in ("alice", "bob"):
         api.client.put(api.url + "/enablement", headers=api.headers(subject), json={"enabled": True}).raise_for_status()
@@ -191,7 +191,7 @@ def test_owner_revocation_is_visible_on_next_catalogue_without_cross_caller_meta
     try:
         for subject in ("alice", "bob"):
             api.client.post(api.url + "/tools/discovery", headers=api.headers(subject), json={}).raise_for_status()
-        alice = api.client.get("/api/me/catalogue", headers=api.headers("alice"))
+        alice = api.client.get("/api/me/connectors", headers=api.headers("alice"))
         assert alice.status_code == 200
         assert alice.json()["connectors"][0]["capabilities"][0]["name"] == "alice private title"
         assert "bob private" not in alice.text
@@ -199,8 +199,8 @@ def test_owner_revocation_is_visible_on_next_catalogue_without_cross_caller_meta
             api.client.put(api.url + "/enablement", headers=api.headers("alice"), json={"enabled": False}).raise_for_status()
         else:
             api.client.delete(api.url + "/authorization", headers=api.headers("alice")).raise_for_status()
-        alice = api.client.get("/api/me/catalogue", headers=api.headers("alice"))
-        bob = api.client.get("/api/me/catalogue", headers=api.headers("bob"))
+        alice = api.client.get("/api/me/connectors", headers=api.headers("alice"))
+        bob = api.client.get("/api/me/connectors", headers=api.headers("bob"))
         assert alice.status_code == bob.status_code == 200
         assert alice.json()["connectors"][0]["capabilities"] == []
         assert bob.json()["connectors"][0]["capabilities"][0]["name"] == "bob private title"
@@ -226,7 +226,7 @@ def test_personal_supplier_failure_is_not_partial_success_or_retried(
         async def request() -> httpx.Response:
             transport = httpx.ASGITransport(app=api.client.app, raise_app_exceptions=False)
             async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-                return await client.get("/api/me/catalogue", headers=api.headers("alice"))
+                return await client.get("/api/me/connectors", headers=api.headers("alice"))
 
         response = asyncio.run(request())
         assert response.status_code == 500
@@ -236,6 +236,6 @@ def test_personal_supplier_failure_is_not_partial_success_or_retried(
         assert supplier.calls == 1
     finally:
         del api.personal_app.dependency_overrides[get_personal_catalogue_store_supplier]
-    response = api.client.get("/api/me/catalogue", headers=api.headers("alice"))
+    response = api.client.get("/api/me/connectors", headers=api.headers("alice"))
     assert response.status_code == 200
     assert len(response.json()["connectors"]) == 1

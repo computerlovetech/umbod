@@ -13,4 +13,4 @@ description: "Authenticated read-only projections of shared and eligible persona
 - [ports.py](./ports.py) — Lazy personal catalogue store supply contract.
 - [projection.py](./projection.py) — Public naming and collision filtering.
 - [store_supplier.py](./store_supplier.py) — Fresh personal stores over application-owned persistence.
-- [routes.py](./routes.py) — Catalogue endpoint.
+- [routes.py](./routes.py) — GET `/api/me/connectors` for the caller’s authorized connector inventory.

@@ -21,15 +21,21 @@ from umbod.core.connectors.downstream_mcp.user_catalogue import (
 )
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog, NativeCapabilityReadiness
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
+from umbod.core.connectors.portable.managed.exposure import supports_portable_tools
+from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
+from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
+from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import ReadPlan, TransactionMode
 from umbod.core.user_catalogue import CatalogueSource, UserCatalogueReader, UserCatalogueService
 from umbod.core.user_catalogue.in_memory import InMemoryCatalogueSource
+from umbod.core.user_catalogue.portable import PortableCatalogueSource
 from umbod.core.user_catalogue.read_state import CatalogueReadState, plan_catalogue_state
 from umbod.core.user_catalogue.readiness import RequestConnectorReadiness
 from umbod.core.user_catalogue.shared import IndexedCapabilityPermissions, SharedCatalogueSource
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import OAuthPolicy
-from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store
+from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store, get_inventory_definitions
+from umbod.rest.connectors.portable.dependencies import get_portable_http_authentication
 from umbod.rest.connectors.native.dependencies import get_connector_current_configuration_store, get_connector_registry
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -37,6 +43,13 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 from .caller import CatalogueCaller, get_catalogue_caller
 from .ports import PersonalCatalogueStoreSupplier
 from .projection import CapabilityNameKey, CollisionSafeSource, duplicate_names, gateway_tools_unavailable
+
+
+def get_portable_projection(
+    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+) -> DatabasePortableToolProjection:
+    database = factories.persistence_runtime.database
+    return DatabasePortableToolProjection(database, get_portable_http_authentication(database, factories))
 
 
 def get_personal_catalogue_store_supplier(
@@ -47,7 +60,7 @@ def get_personal_catalogue_store_supplier(
 
 async def _project_personal_catalogue(
     resolution: ResolvedPersonalIdentity,
-    group_ids: tuple[str, ...],
+    granted_connectors: frozenset[str],
     definitions: tuple[ConnectorDefinitionModel, ...],
     state: CatalogueReadState,
     supplier: PersonalCatalogueStoreSupplier,
@@ -55,9 +68,6 @@ async def _project_personal_catalogue(
     oauth_policy: OAuthPolicy,
 ) -> tuple[InMemoryCatalogueSource, dict[CapabilityNameKey, str]]:
     stores = await supplier.create()
-    granted_connectors: set[str] = set()
-    for group_id in group_ids:
-        granted_connectors.update((await state.permissions.list_group_permissions(group_id)).connector_ids)
     selected_definitions = tuple([
         definition for definition in sorted(definitions, key=lambda item: item.connector_id)
         if uses_personal_oauth(definition) and definition.connector_id in granted_connectors
@@ -89,12 +99,13 @@ async def get_user_catalogue(
     captured: Annotated[CatalogueCaller, Depends(get_catalogue_caller)],
     supplier: Annotated[PersonalCatalogueStoreSupplier, Depends(get_personal_catalogue_store_supplier)],
     registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
+    portable: Annotated[DatabasePortableToolProjection, Depends(get_portable_projection)],
     configurations: Annotated[ConnectorCurrentConfigurationStore, Depends(get_connector_current_configuration_store)],
     descriptions: Annotated[ConnectorCapabilityDescriptionOverrideStore, Depends(get_connector_capability_description_override_store)],
 ) -> UserCatalogueReader:
     settings = factories.settings
     groups = captured.groups
-    definition_list = await factories.downstream_mcp_definition_store.create().list()
+    definition_list = await get_inventory_definitions(factories).list()
     definitions = InMemoryConnectorDefinitionReader(definition_list)
     credentials = factories.downstream_mcp_credential_store.create()
     catalogs = factories.downstream_mcp_catalog_store.create()
@@ -148,9 +159,18 @@ async def get_user_catalogue(
             if identity.capability_kind == "prompt" else identity.capability_key
         )
         names[("downstream_mcp", identity.connector_id, identity.capability_kind, identity.capability_key)] = name
+    descriptors = await portable.read_tools() if supports_portable_tools(
+        settings.mcp.connector_tool_exposure_mode, settings.mcp.auth_mode,
+    ) else ()
+    sources.append(PortableCatalogueSource(descriptors, policy.grants))
+    for entry in descriptors:
+        operation = entry.tool.operation_name
+        names[("portable", portable_permission_id(entry.connector_id), "tool", operation)] = portable_public_tool_name(
+            entry.connector_id, operation,
+        )
     if settings.personal_connections.enabled and isinstance(resolution := captured.personal_identity, ResolvedPersonalIdentity):
         personal_source, personal_names = await _project_personal_catalogue(
-            resolution, groups.group_ids, definition_list.definitions, state, supplier, descriptions, oauth_policy,
+            resolution, policy.grants.connector_ids, definition_list.definitions, state, supplier, descriptions, oauth_policy,
         )
         sources.append(personal_source)
         names.update(personal_names)
