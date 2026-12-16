@@ -697,15 +697,17 @@ async def test_draft_list_continues_after_the_returned_draft_id(monkeypatch: pyt
         assert last["next_after_draft_id"] is None
 
 
-@pytest.mark.parametrize("arguments", [{"limit": 0}, {"limit": 101}, {"limit": True}, {"limit": "25"}, {"after_draft_id": "not-a-uuid"}])
 async def test_draft_list_rejects_invalid_page_arguments(
-    arguments: dict[str, int | str], monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with _harness(monkeypatch) as harness:
         await harness.set_enabled(True)
-        result = await client.call_tool(_LIST, arguments, raise_on_error=False)
-        assert _failure(result)["error"]["code"] == "invalid_arguments"
-        assert await harness.authoring_state() == ([], [], [])
+        for arguments in ({"limit": 0}, {"limit": 101}, {"limit": True}, {"limit": "25"}, {"after_draft_id": "not-a-uuid"}):
+            with subtests.test(arguments=arguments):
+                async with harness.connect("admin") as client:
+                    result = await client.call_tool(_LIST, arguments, raise_on_error=False)
+                assert _failure(result)["error"]["code"] == "invalid_arguments"
+                assert await harness.authoring_state() == ([], [], [])
 
 
 async def test_google_verified_subject_can_author_without_an_issuer_claim(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -726,23 +728,22 @@ async def test_google_verified_subject_can_author_without_an_issuer_claim(monkey
         assert verify.await_count > 0
 
 
-@pytest.mark.parametrize(
-    ("arguments", "expected_code"),
-    [
-        ({"source": "   "}, "invalid_draft_source"),
-        ({"source": "🙂" * 16385}, "invalid_draft_source"),
-        ({"source": "0", _PRIVATE_SOURCE: _PRIVATE_SOURCE}, "invalid_arguments"),
-    ],
-)
 async def test_create_rejects_bad_arguments_without_echoing_values(
-    arguments: dict[str, str], expected_code: str, monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with _harness(monkeypatch) as harness:
         await harness.set_enabled(True)
-        result = await client.call_tool(_CREATE, arguments, raise_on_error=False)
-        assert _failure(result)["error"]["code"] == expected_code
-        assert _PRIVATE_SOURCE not in repr(result)
-        assert await harness.authoring_state() == ([], [], [])
+        for case, arguments, expected_code in (
+            ("blank", {"source": "   "}, "invalid_draft_source"),
+            ("oversized", {"source": "🙂" * 16385}, "invalid_draft_source"),
+            ("unknown-field", {"source": "0", _PRIVATE_SOURCE: _PRIVATE_SOURCE}, "invalid_arguments"),
+        ):
+            with subtests.test(case=case):
+                async with harness.connect("admin") as client:
+                    result = await client.call_tool(_CREATE, arguments, raise_on_error=False)
+                assert _failure(result)["error"]["code"] == expected_code
+                assert _PRIVATE_SOURCE not in repr(result)
+                assert await harness.authoring_state() == ([], [], [])
 
 
 async def test_draft_tools_are_not_exposed_on_a_connector_scoped_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1236,17 +1237,18 @@ async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.Mon
             assert _PRIVATE_SOURCE not in repr(result)
 
 
-@pytest.mark.parametrize("tool", [_APPLY, _INSPECT])
 async def test_packaged_setup_rejects_non_string_operations_privately(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tool: str,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests,
 ) -> None:
     async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
-        for operation in ([_PRIVATE_SOURCE], {"name": _PRIVATE_SOURCE}):
-            result = await client.call_tool(tool, {"request": {"operation": operation}}, raise_on_error=False)
-            assert _failure(result)["error"]["code"] == "invalid_arguments"
-            assert _failure(result)["operation_state"] == "not_started"
-            assert _PRIVATE_SOURCE not in repr(result)
-        assert _PRIVATE_SOURCE not in repr(harness.logs.invocation_records())
+        for tool in (_APPLY, _INSPECT):
+            for operation in ([_PRIVATE_SOURCE], {"name": _PRIVATE_SOURCE}):
+                with subtests.test(tool=tool, kind=type(operation).__name__):
+                    result = await client.call_tool(tool, {"request": {"operation": operation}}, raise_on_error=False)
+                    assert _failure(result)["error"]["code"] == "invalid_arguments"
+                    assert _failure(result)["operation_state"] == "not_started"
+                    assert _PRIVATE_SOURCE not in repr(result)
+                    assert _PRIVATE_SOURCE not in repr(harness.logs.invocation_records())
 
 
 async def test_packaged_setup_rejects_and_does_not_echo_input(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

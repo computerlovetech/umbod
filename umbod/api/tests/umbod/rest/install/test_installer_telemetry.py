@@ -45,6 +45,17 @@ PAYLOAD = encode(json.dumps({"endpoint": LOGS_ENDPOINT, "token": TOKEN}))
 CLAIM = "A" * 43
 
 
+FAKE_CURL = r"""#!/bin/bash
+set -eu
+[[ -z ${umbod_telemetry_payload+x} && -z ${UMBOD_INSTALL_CLAIM+x} ]] || exit 90
+[[ "$0 $*" != *umbod_pat_v1_* && "$(export -p)" != *umbod_pat_v1_* ]] || exit 90
+if ( : <&3 ) 2>/dev/null; then exit 90; fi
+while [[ "$1" != --output ]]; do shift; done
+url=${!#}
+exec /bin/cp "$HOME/artifacts/${url##*/}" "$2"
+"""
+
+
 FAKE_CLIENT = '''
 import os
 import sys
@@ -63,11 +74,6 @@ else:
 home = os.environ["HOME"]
 args = sys.argv[1:]
 program = os.path.basename(sys.argv[0])
-if program == "curl":
-    artifact = os.path.join(home, "artifacts", args[-1].rsplit("/", 1)[-1])
-    with open(artifact, "rb") as source, open(args[args.index("--output") + 1], "wb") as destination:
-        destination.write(source.read())
-    sys.exit(0)
 if program == "codex" and (not args or args[0] == "--config"):
     from pathlib import Path
 
@@ -308,7 +314,7 @@ def _installation(bash_installers: Mapping[Harness, BashInstallerAssets], home: 
         interpreter = "#!/usr/bin/env python3"
     for name in ("claude", "codex", "curl"):
         executable = commands / name
-        executable.write_text(interpreter + FAKE_CLIENT)
+        executable.write_text(FAKE_CURL if name == "curl" else interpreter + FAKE_CLIENT)
         executable.chmod(0o700)
     (home / "artifacts").mkdir()
     codex_home = home / "codex-config"
