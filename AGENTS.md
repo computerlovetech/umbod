@@ -39,7 +39,8 @@ Run the checks applicable to the changed area.
 
 ### API/MCP runtime
 
-- For API or MCP application changes, run `bash umbod/tests/kind-runtime/run.sh` to verify running services in a disposable Kind cluster.
+- During development, narrow `bash umbod/tests/kind-runtime/run.sh` with `--feature DIRECTORY` or `--test FILE[::NODE]` relative to `umbod/api/live_runtime_tests/`, optionally with `--stage STAGE`. Use `--help` for stage names.
+- Before completing API or MCP application changes, run `bash umbod/tests/kind-runtime/run.sh` without selection flags. Targeted runs skip unrelated stages and suite-wide checks.
 - If Kind service integration tests fail, inspect the runner's pod diagnostics, inspect the failing assertions resolve issues. The connector fixture and test-only values under `umbod/tests/kind-runtime/` must not enter the published chart or application images.
 
 ### Tests and static checks

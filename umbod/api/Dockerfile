@@ -1,9 +1,15 @@
+FROM --platform=$BUILDPLATFORM scratch AS frontend-source
+COPY umbod/frontend/ /
+
 FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS frontend
 
-WORKDIR /workspace/umbod/frontend
-COPY umbod/frontend/package.json umbod/frontend/bun.lock ./
+WORKDIR /app
+COPY --from=frontend-source package.json bun.lock ./
 RUN bun install --frozen-lockfile
-COPY umbod/frontend/ ./
+
+COPY --from=frontend-source tsconfig.json vite.config.ts vite.setup.config.ts ./
+COPY --from=frontend-source src ./src
+COPY --from=frontend-source static ./static
 RUN bun run build
 
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
@@ -24,7 +30,7 @@ COPY umbod/api/src ./src
 COPY LICENSE /workspace/LICENSE
 COPY skills/integrations/run-diagnostics/SKILL.md /workspace/skills/integrations/run-diagnostics/SKILL.md
 COPY skills/integrations/create-portable-connector/SKILL.md /workspace/skills/integrations/create-portable-connector/SKILL.md
-COPY --from=frontend /workspace/umbod/frontend/build /frontend
+COPY --from=frontend /app/build /frontend
 RUN python -c 'from pathlib import Path; import sys; Path("src/umbod/build_identity.py").write_text(f"from typing import Final\n\nUMBOD_RELEASE: Final[str] = {sys.argv[1]!r}\nUMBOD_REVISION: Final[str] = {sys.argv[2]!r}\n", encoding="utf-8")' "$UMBOD_RELEASE" "$UMBOD_REVISION"
 RUN if [ -n "$UMBOD_PACKAGE_VERSION" ]; then \
         uv version --frozen "$UMBOD_PACKAGE_VERSION" && uv add --frozen "umbod-sdk==$UMBOD_PACKAGE_VERSION" || exit 1; \

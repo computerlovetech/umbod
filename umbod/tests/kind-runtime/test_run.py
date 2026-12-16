@@ -83,12 +83,19 @@ if [[ "$1" == create ]]; then
     exit "$CREATE_STATUS"
 fi
 if [[ "$1" == load && "$FAIL_LOAD" == true ]]; then sleep "$LOAD_DELAY"; exit 41; fi''',
-        "kubectl": "true",
+        "kubectl": '''if [[ "$3" == port-forward ]]; then exec sleep 15; fi
+if [[ "$3" == exec ]]; then printf '%s\\n' "$*" >> "$COMMAND_LOG"; fi''',
         "helm": 'printf "helm %s\\n" "$*" >> "$COMMAND_LOG"\n'
         'if [[ "$3" == test ]]; then exit 43; fi',
         "curl": "true",
-        "uv": "true",
+        "uv": '''case "$4" in
+    */select_tests.py) printf '%s\\n' "$STAGES" ;;
+    */setup_personal_runtime.py)
+        for name in bearer-a bearer-b bearer-member; do echo test > "$5/$name"; done ;;
+    *) if [[ "$3" == pytest ]]; then printf '%s\\n' "$*" >> "$COMMAND_LOG"; fi ;;
+esac''',
         "python3": 'if [[ "$*" == *CLOCK_MONOTONIC* && "$FAIL_CLOCK" == true ]]; then exit 90; fi\n'
+        'if [[ "$1" == */bootstrap.py || "$1" == */wait_for_forwards.py ]]; then exit 0; fi\n'
         'exec "$HOST_PYTHON3" "$@"',
     }
     for command, script in commands.items():
@@ -111,6 +118,31 @@ if [[ "$1" == load && "$FAIL_LOAD" == true ]]; then sleep "$LOAD_DELAY"; exit 41
         "FAIL_CLOCK": "false",
         "UMBOD_TEST_KIND_CLUSTER_NAME": "umbod-runtime-unit-test",
     }
+
+
+@pytest.mark.parametrize("stages", [("development",), ("unmapped_identity",), ("signed_identity", "codemode")])
+def test_targeted_run_executes_only_collected_stages_and_required_setup(
+    runner_environment: dict[str, str], stages: tuple[str, ...],
+) -> None:
+    runner_environment.update(FAIL_LOAD="false", STAGES="\n".join(stages))
+    result = run_runtime("--feature", "connectors", environment=runner_environment)
+    commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
+
+    assert result.returncode == 0, result.stderr
+    assert [line.split(" -m ")[1] for line in commands if " pytest " in line] == [
+        f"live_{stage} live_runtime_tests/connectors" for stage in stages
+    ]
+    assert ("phase=signed_identity_setup " in result.stderr) == (stages != ("development",))
+    assert ("phase=signed_identity_bootstrap " in result.stderr) == ("signed_identity" in stages)
+    assert not any(" test umbod " in line or "switch deferred" in line for line in commands)
+    assert "kind delete cluster --name umbod-runtime-unit-test" in commands
+
+
+def test_empty_selection_fails_before_build_or_cluster_creation(runner_environment: dict[str, str]) -> None:
+    result = run_runtime("--feature", "missing", environment=runner_environment)
+
+    assert result.returncode == 2
+    assert not Path(runner_environment["COMMAND_LOG"]).exists()
 
 
 def test_conflicting_readiness_profiles_fail_before_cluster_creation(runner_environment: dict[str, str]) -> None:

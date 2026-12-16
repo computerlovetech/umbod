@@ -20,6 +20,14 @@
 !umbod/frontend/tsconfig.json
 !umbod/frontend/vite.config.ts
 !umbod/frontend/vite.setup.config.ts
+umbod/frontend/**/*.test.*
+umbod/frontend/**/*.spec.*
+umbod/frontend/**/*.test-support.*
+umbod/frontend/**/test-fixtures.*
+umbod/frontend/**/*test-helper.*
+umbod/frontend/**/.env*
+umbod/frontend/**/*.pem
+umbod/frontend/**/*.key
 **/__pycache__
 **/*.pyc
 **/*.pyo

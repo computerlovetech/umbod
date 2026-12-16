@@ -1,11 +1,12 @@
-FROM --platform=$BUILDPLATFORM oven/bun:1 AS builder
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS builder
 
 WORKDIR /app
-
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
-COPY . .
+COPY tsconfig.json vite.config.ts vite.setup.config.ts ./
+COPY src ./src
+COPY static ./static
 RUN bun run build
 
 FROM nginx:1.30.9-alpine-slim

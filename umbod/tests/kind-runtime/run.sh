@@ -15,12 +15,19 @@ connector_repository=umbod-kind-test-connector
 image_tag=ci
 image_mode=source
 readiness_profile=""
+selection=()
+pytest_target=live_runtime_tests
+stage_filter=""
+selected_stages=""
 prebuilt_image_ids=()
 temporary_images=()
 
 usage() {
     printf '%s\n' \
         "Usage: $0 [--fast-readiness | --standard-readiness] [--prebuilt-images CORE_ID FRONTEND_ID CONNECTOR_ID]" \
+        '       [--feature DIRECTORY | --test FILE[::NODE]] [--stage STAGE]' \
+        'Paths are relative to umbod/api/live_runtime_tests. Targeted runs do not replace full verification.' \
+        'Stages: development, unmapped_identity, signed_identity, deferred, codemode.' \
         'Kind uses fast readiness by default. Use --standard-readiness for chart defaults.' \
         "By default, builds ${core_repository}:ci, ${frontend_repository}:ci and ${connector_repository}:ci." \
         'To reuse tagged local builds, pass their full sha256 image IDs (shown by docker image ls --no-trunc).'
@@ -32,6 +39,18 @@ if [[ $# -eq 1 && ( "$1" == --help || "$1" == -h ) ]]; then
 fi
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --feature|--test)
+            if [[ $# -lt 2 || -z "$2" || "${pytest_target}" != live_runtime_tests ]]; then usage >&2; exit 2; fi
+            pytest_target="live_runtime_tests/$2"
+            selection+=("$1" "$2")
+            shift 2
+            ;;
+        --stage)
+            if [[ $# -lt 2 || -z "$2" || -n "${stage_filter}" ]]; then usage >&2; exit 2; fi
+            stage_filter="$2"
+            selection+=("$1" "$2")
+            shift 2
+            ;;
         --fast-readiness|--standard-readiness)
             if [[ -n "${readiness_profile}" ]]; then usage >&2; exit 2; fi
             readiness_profile="${1%-readiness}"
@@ -84,17 +103,42 @@ start_phase() {
     phase_started_ms="${now_ms}"
 }
 
-run_pytest() {
-    (cd "${app_directory}/api" && uv run --locked pytest --durations=10 -n 0 --tb=short -m "live_$1" live_runtime_tests)
+includes_stage() {
+    [[ ${#selection[@]} -eq 0 ]] || grep -Fxq -- "$1" <<< "${selected_stages}"
 }
 
-api_b_forward_pid=""
-api_forward_pid=""
-otlp_forward_pid=""
-mcp_forward_pid=""
-admin_mcp_forward_pid=""
-mcp_b_forward_pid=""
-fixture_forward_pid=""
+run_pytest() {
+    (cd "${app_directory}/api" && uv run --locked pytest --durations=10 -n 0 --tb=short -m "live_$1" "${pytest_target}")
+}
+
+forward_pids=()
+forward_arguments=()
+
+start_forward() {
+    local name="$1" resource="$2" ports="$3" url="$4"
+    local log="${host_temporary_directory}/forward-${phase}-${name}.log"
+    kubectl --context "${kube_context}" port-forward "${resource}" "${ports}" --address 127.0.0.1 9>&- >"${log}" 2>&1 &
+    local pid=$!
+    forward_pids+=("${pid}")
+    forward_arguments+=(--forward "${name}" "${pid}" "${url}")
+}
+
+stop_forwards() {
+    local pid
+    if [[ -n "${forward_pids[0]:-}" ]]; then
+        for pid in "${forward_pids[@]}"; do
+            kill "${pid}" 2>/dev/null || true
+            wait "${pid}" 2>/dev/null || true
+        done
+    fi
+    forward_pids=()
+    forward_arguments=()
+}
+
+wait_for_forwards() {
+    python3 "${script_directory}/wait_for_forwards.py" "${forward_arguments[@]}" "$@"
+}
+
 host_temporary_directory=""
 
 create_pid=""
@@ -129,12 +173,15 @@ finish() {
         fi
         join_cluster_creation || true
     fi
-    for forward_pid in "${api_forward_pid}" "${otlp_forward_pid}" "${api_b_forward_pid}" "${mcp_forward_pid}" "${mcp_b_forward_pid}" "${admin_mcp_forward_pid}" "${fixture_forward_pid}"; do
-        if [[ -n "${forward_pid}" ]]; then
-            kill "${forward_pid}" 2>/dev/null || true
-            wait "${forward_pid}" 2>/dev/null || true
-        fi
-    done
+    stop_forwards
+    if [[ ${exit_status} -ne 0 && -n "${host_temporary_directory}" ]]; then
+        local log
+        for log in "${host_temporary_directory}"/forward-*.log; do
+            [[ -f "${log}" ]] || continue
+            printf 'Kind runtime port-forward: %s\n' "${log##*/}" >&2
+            tail -n 20 "${log}" | python3 "${script_directory}/check_secret_logs.py" --diagnostics >&2 || true
+        done
+    fi
     if [[ "${cluster_created}" == "true" ]]; then
         if [[ ${exit_status} -ne 0 ]]; then
             kubectl --context "${kube_context}" get pods,deployments,services -o wide || true
@@ -143,14 +190,13 @@ finish() {
             kubectl --context "${kube_context}" logs --all-containers --prefix --tail=150 -l "app.kubernetes.io/instance=${release_name}" \
                 | python3 "${script_directory}/check_secret_logs.py" --diagnostics || true
         fi
-        if [[ "${UMBOD_TEST_KIND_KEEP_CLUSTER:-false}" != "true" ]]; then
-            if ! kind delete cluster --name "${cluster_name}"; then
-                printf 'Failed to clean up Kind cluster: %s\n' "${cluster_name}" >&2
-                cleanup_status=1
-            fi
-        else
+        if [[ "${UMBOD_TEST_KIND_KEEP_CLUSTER:-false}" == "true" ]]; then
             printf 'Retained Kind cluster: %s. Use kind export kubeconfig --name %s to access it.\n' "${cluster_name}" "${cluster_name}"
         fi
+    fi
+    if [[ -n "${cluster_registration:-}" ]] && ! cleanup_registration "${cluster_registration}" "${cluster_created}"; then
+        printf 'Failed to clean up Kind cluster: %s\n' "${cluster_name}" >&2
+        cleanup_status=1
     fi
     if [[ -n "${temporary_images[0]:-}" ]]; then
         for temporary_image in "${temporary_images[@]}"; do
@@ -208,6 +254,15 @@ for command_name in docker helm kind kubectl curl uv openssl python3; do
     command -v "${command_name}" >/dev/null
 done
 
+if [[ ${#selection[@]} -gt 0 ]]; then
+    selected_stages="$(cd "${app_directory}/api" && uv run --locked python "${script_directory}/select_tests.py" "${selection[@]}")"
+    if [[ -z "${selected_stages}" ]]; then
+        printf '%s\n' 'No live test stages selected' >&2
+        exit 2
+    fi
+    printf 'Targeted Kind run: %s (%s)\n' "${pytest_target}" "${selected_stages//$'\n'/, }"
+fi
+
 lock_directory="${HOME}/.cache/umbod"
 mkdir -p "${lock_directory}"
 exec 9>>"${lock_directory}/kind-runtime.lock"
@@ -221,7 +276,14 @@ except BlockingIOError:
     sys.exit("Another Umbod Kind runtime run is active. Wait for it to finish before retrying; host ports and image tags are shared.")
 '
 
-docker info >/dev/null
+docker_daemon_id="$(docker info --format '{{.ID}}')"
+if [[ ! "${docker_daemon_id}" =~ ^[a-zA-Z0-9:-]+$ ]]; then
+    printf '%s\n' 'Cannot identify the Docker daemon for Kind cluster recovery' >&2
+    exit 1
+fi
+export KIND_EXPERIMENTAL_PROVIDER=docker
+source "${script_directory}/cluster_lifecycle.sh"
+recover_clusters
 if [[ "${image_mode}" == prebuilt ]]; then
     for image_id in "${prebuilt_image_ids[@]}"; do
         if ! tag_count="$(docker image inspect --format '{{len .RepoTags}}' "${image_id}")" || [[ "${tag_count}" == 0 ]]; then
@@ -268,11 +330,18 @@ tag_runtime_image() {
     prepare_image image tag "${source_image}" "${target_image}"
 }
 
+if [[ "${UMBOD_TEST_KIND_KEEP_CLUSTER:-false}" != true ]]; then
+    register_cluster
+fi
+
 create_cluster() {
     set +m
+    if [[ -n "${cluster_registration}" ]]; then
+        set -- --config "${host_temporary_directory}/kind.json"
+    fi
     local status=0 cancelled=false
     trap 'cancelled=true' TERM
-    kind create cluster --name "${cluster_name}" --image "${UMBOD_KIND_NODE_IMAGE:-kindest/node:v1.32.2}" --wait 2m || status=$?
+    kind create cluster --name "${cluster_name}" --image "${UMBOD_KIND_NODE_IMAGE:-kindest/node:v1.32.2}" --wait 2m "$@" || status=$?
     if [[ "${cancelled}" == true ]]; then status=143; fi
     report_phase kind_create "${phase_started_ms}" "$(monotonic_ms)" "${status}"
     return "${status}"
@@ -331,59 +400,48 @@ helm --kube-context "${kube_context}" install "${release_name}" "${chart_directo
     --set "config.filesystem.previewMaxBytes=${UMBOD_TEST_FILESYSTEM_PREVIEW_MAX_BYTES}" \
     --set-string "core.mcp.administrator.baseUrl=${UMBOD_TEST_ADMIN_MCP_URL%/mcp}" \
     --wait --timeout 5m
-start_phase helm_test
-helm --kube-context "${kube_context}" test "${release_name}" --logs --timeout 2m
+if [[ ${#selection[@]} -eq 0 ]]; then
+    start_phase helm_test
+    helm --kube-context "${kube_context}" test "${release_name}" --logs --timeout 2m
+fi
 
 if [[ "${UMBOD_TEST_CONTENT_BACKEND}" == "s3" ]]; then
     start_phase s3_setup
     (cd "${app_directory}/api" && uv run --locked python "${script_directory}/setup_s3_runtime.py")
 fi
 
-start_phase development_health
-kubectl --context "${kube_context}" port-forward service/umbod-api "${api_port}:8000" --address 127.0.0.1 &
-api_forward_pid=$!
-kubectl --context "${kube_context}" port-forward service/umbod-mcp "${mcp_port}:8011" --address 127.0.0.1 &
-mcp_forward_pid=$!
-kubectl --context "${kube_context}" port-forward service/umbod-mcp-administrator "${admin_mcp_port}:8017" --address 127.0.0.1 &
-admin_mcp_forward_pid=$!
+start_shared_forwards() {
+    start_forward api service/umbod-api "${api_port}:8000" "${UMBOD_TEST_API_BASE_URL}/system/health"
+    start_forward mcp service/umbod-mcp "${mcp_port}:8011" "${UMBOD_TEST_MCP_URL%/mcp}/system/health"
+    start_forward admin-mcp service/umbod-mcp-administrator "${admin_mcp_port}:8017" "${UMBOD_TEST_ADMIN_MCP_URL%/mcp}/system/health"
+    start_forward otlp service/umbod-telemetry "${otlp_port}:4318" "${UMBOD_TEST_OTLP_BASE_URL}/ready"
+}
 
-kubectl --context "${kube_context}" port-forward service/umbod-telemetry "${otlp_port}:4318" --address 127.0.0.1 &
-otlp_forward_pid=$!
+start_development_forwards() {
+    start_phase development_health
+    start_shared_forwards
+    wait_for_forwards
+}
 
-for attempt in $(seq 1 30); do
-    if curl --fail --silent "${UMBOD_TEST_API_BASE_URL}/system/health" >/dev/null \
-        && curl --fail --silent "${UMBOD_TEST_MCP_URL%/mcp}/system/health" >/dev/null \
-        && curl --fail --silent "${UMBOD_TEST_ADMIN_MCP_URL%/mcp}/system/health" >/dev/null \
-        && curl --fail --silent "${UMBOD_TEST_OTLP_BASE_URL}/ready" >/dev/null; then
-        break
+if includes_stage development; then
+    start_development_forwards
+    start_phase development_bootstrap
+    python3 "${script_directory}/bootstrap.py"
+    start_phase pytest_development
+    run_pytest development
+    start_phase development_checks
+    if [[ "${pytest_target}" == live_runtime_tests ]]; then
+        kubectl --context "${kube_context}" logs deployment/umbod-core --container api \
+            | python3 "${script_directory}/check_telemetry_logs.py"
+        kubectl --context "${kube_context}" exec -i deployment/umbod-core --container api -- python - \
+            < "${script_directory}/check_analytics.py"
     fi
-    if [[ ${attempt} -eq 30 ]]; then
-        printf '%s\n' 'Kind runtime port-forwards did not become healthy' >&2
-        exit 1
-    fi
-    sleep 1
-done
+    kubectl --context "${kube_context}" logs deployment/umbod-core --container mcp \
+        | python3 "${script_directory}/check_secret_logs.py"
+    stop_forwards
+    if [[ "${selected_stages}" == development ]]; then exit 0; fi
+fi
 
-start_phase development_bootstrap
-python3 "${script_directory}/bootstrap.py"
-start_phase "pytest_development"
-run_pytest development
-start_phase development_checks
-kubectl --context "${kube_context}" logs deployment/umbod-core --container api \
-    | python3 "${script_directory}/check_telemetry_logs.py"
-kubectl --context "${kube_context}" exec -i deployment/umbod-core --container api -- python - \
-    < "${script_directory}/check_analytics.py"
-kubectl --context "${kube_context}" logs deployment/umbod-core --container mcp \
-    | python3 "${script_directory}/check_secret_logs.py"
-
-for forward_pid in "${api_forward_pid}" "${mcp_forward_pid}" "${admin_mcp_forward_pid}" "${otlp_forward_pid}"; do
-    kill "${forward_pid}" 2>/dev/null || true
-    wait "${forward_pid}" 2>/dev/null || true
-done
-api_forward_pid=""
-mcp_forward_pid=""
-admin_mcp_forward_pid=""
-otlp_forward_pid=""
 start_phase signed_identity_setup
 (cd "${app_directory}/api" && uv run --locked python "${script_directory}/setup_personal_runtime.py" "${host_temporary_directory}")
 IFS= read -r UMBOD_TEST_BEARER_TOKEN < "${host_temporary_directory}/bearer-a"
@@ -391,38 +449,16 @@ IFS= read -r UMBOD_TEST_BEARER_TOKEN_B < "${host_temporary_directory}/bearer-b"
 IFS= read -r UMBOD_TEST_MEMBER_BEARER_TOKEN < "${host_temporary_directory}/bearer-member"
 export UMBOD_TEST_BEARER_TOKEN UMBOD_TEST_BEARER_TOKEN_B UMBOD_TEST_MEMBER_BEARER_TOKEN
 start_phase signed_identity_health
-kubectl --context "${kube_context}" port-forward service/umbod-api "${api_port}:8000" --address 127.0.0.1 &
-api_forward_pid=$!
-kubectl --context "${kube_context}" port-forward service/umbod-mcp "${mcp_port}:8011" --address 127.0.0.1 &
-mcp_forward_pid=$!
-kubectl --context "${kube_context}" port-forward service/umbod-mcp-administrator "${admin_mcp_port}:8017" --address 127.0.0.1 &
-admin_mcp_forward_pid=$!
-kubectl --context "${kube_context}" port-forward deployment/umbod-core "${UMBOD_TEST_MCP_B_PORT:-28013}:8013" --address 127.0.0.1 &
-mcp_b_forward_pid=$!
-kubectl --context "${kube_context}" port-forward deployment/umbod-core "${UMBOD_TEST_API_B_PORT:-28015}:8015" --address 127.0.0.1 &
-api_b_forward_pid=$!
-kubectl --context "${kube_context}" port-forward service/umbod-telemetry "${otlp_port}:4318" --address 127.0.0.1 &
-otlp_forward_pid=$!
-kubectl --context "${kube_context}" port-forward deployment/personal-runtime "${UMBOD_TEST_PERSONAL_PORT:-28443}:8443" --address 127.0.0.1 &
-fixture_forward_pid=$!
-for attempt in $(seq 1 60); do
-    if curl --fail --silent "${UMBOD_TEST_API_BASE_URL}/system/health" >/dev/null \
-        && curl --fail --silent "${UMBOD_TEST_MCP_URL%/mcp}/system/health" >/dev/null \
-        && curl --fail --silent "${UMBOD_TEST_ADMIN_MCP_URL%/mcp}/system/health" >/dev/null \
-        && curl --fail --silent "${UMBOD_TEST_API_B_BASE_URL}/system/health" >/dev/null \
-        && curl --fail --silent "${UMBOD_TEST_OTLP_BASE_URL}/ready" >/dev/null \
-        && curl --fail --silent "${UMBOD_TEST_MCP_B_URL%/mcp}/system/health" >/dev/null \
-        && curl --fail --silent --cacert "${UMBOD_TEST_PERSONAL_CA}" "${UMBOD_TEST_PERSONAL_URL}/health" >/dev/null; then
-        break
-    fi
-    if [[ ${attempt} -eq 60 ]]; then
-        printf '%s\n' 'Personal runtime port-forwards did not become healthy' >&2
-        exit 1
-    fi
-    sleep 1
-done
-start_phase "pytest_unmapped_identity"
-run_pytest unmapped_identity
+start_shared_forwards
+start_forward mcp-b deployment/umbod-core "${UMBOD_TEST_MCP_B_PORT:-28013}:8013" "${UMBOD_TEST_MCP_B_URL%/mcp}/system/health"
+start_forward api-b deployment/umbod-core "${UMBOD_TEST_API_B_PORT:-28015}:8015" "${UMBOD_TEST_API_B_BASE_URL}/system/health"
+start_forward personal deployment/personal-runtime "${UMBOD_TEST_PERSONAL_PORT:-28443}:8443" "${UMBOD_TEST_PERSONAL_URL}/health"
+wait_for_forwards
+if includes_stage unmapped_identity; then
+    start_phase pytest_unmapped_identity
+    run_pytest unmapped_identity
+    if ! includes_stage signed_identity && ! includes_stage deferred && ! includes_stage codemode; then exit 0; fi
+fi
 bootstrap_signed_identity() {
     (cd "${app_directory}/api" && uv run --locked python -c '
 import os
@@ -440,8 +476,10 @@ bootstrap["seed_signed_group_mappings"](os.environ["UMBOD_TEST_API_BASE_URL"])
 }
 start_phase signed_identity_bootstrap
 bootstrap_signed_identity all
-start_phase "pytest_signed_identity"
-run_pytest signed_identity
+if includes_stage signed_identity; then
+    start_phase pytest_signed_identity
+    run_pytest signed_identity
+fi
 check_core_logs() {
     local container_name
     for container_name in api api-b mcp mcp-b; do
@@ -449,8 +487,11 @@ check_core_logs() {
             | python3 "${script_directory}/check_secret_logs.py"
     done
 }
-start_phase signed_identity_checks
-check_core_logs
+if includes_stage signed_identity; then
+    start_phase signed_identity_checks
+    check_core_logs
+fi
+if ! includes_stage deferred && ! includes_stage codemode; then exit 0; fi
 
 core_container_ids() {
     kubectl --context "${kube_context}" get pods \
@@ -459,24 +500,12 @@ core_container_ids() {
 }
 signed_container_ids="$(core_container_ids)"
 for exposure in deferred codemode; do
+    if ! includes_stage "${exposure}"; then continue; fi
     start_phase "${exposure}_worker_restart"
     kubectl --context "${kube_context}" exec deployment/umbod-core --container mcp -- \
         python /runner/mcp_exposure.py switch "${exposure}"
     start_phase "${exposure}_health"
-    for attempt in $(seq 1 60); do
-        if curl --fail --silent "${UMBOD_TEST_API_BASE_URL}/system/health" >/dev/null \
-            && curl --fail --silent "${UMBOD_TEST_API_B_BASE_URL}/system/health" >/dev/null \
-            && curl --fail --silent "${UMBOD_TEST_MCP_URL%/mcp}/system/health" >/dev/null \
-            && curl --fail --silent "${UMBOD_TEST_ADMIN_MCP_URL%/mcp}/system/health" >/dev/null \
-            && curl --fail --silent "${UMBOD_TEST_MCP_B_URL%/mcp}/system/health" >/dev/null; then
-            break
-        fi
-        if [[ ${attempt} -eq 60 ]]; then
-            printf '%s runtime port-forwards did not become healthy\n' "${exposure}" >&2
-            exit 1
-        fi
-        sleep 1
-    done
+    wait_for_forwards --core-only
     start_phase "${exposure}_bootstrap"
     bootstrap_signed_identity mappings
     start_phase "${exposure}_pytest"
