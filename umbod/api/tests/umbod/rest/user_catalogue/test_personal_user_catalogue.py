@@ -16,7 +16,7 @@ from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_person
 
 
 def test_user_catalogue_exposes_safe_personal_selection_without_tools(personal_api: PersonalApi) -> None:
-    response = personal_api.client.get("/api/me/catalogue", headers=personal_api.headers("alice"))
+    response = personal_api.client.get("/api/me/connectors", headers=personal_api.headers("alice"))
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
@@ -29,11 +29,16 @@ def test_user_catalogue_exposes_safe_personal_selection_without_tools(personal_a
     }]
 
 
+def test_authenticated_user_cannot_access_retired_catalogue_route(personal_api: PersonalApi) -> None:
+    response = personal_api.client.get("/api/me/catalogue", headers=personal_api.headers("alice"))
+    assert response.status_code == 404
+
+
 def test_catalogue_identity_is_stable_and_changes_between_verified_subjects(personal_api: PersonalApi) -> None:
     client = personal_api.client
-    alice = client.get("/api/me/catalogue", headers=personal_api.headers("alice")).json()["identity_key"]
-    repeated = client.get("/api/me/catalogue", headers=personal_api.headers("alice")).json()["identity_key"]
-    bob = client.get("/api/me/catalogue", headers=personal_api.headers("bob")).json()["identity_key"]
+    alice = client.get("/api/me/connectors", headers=personal_api.headers("alice")).json()["identity_key"]
+    repeated = client.get("/api/me/connectors", headers=personal_api.headers("alice")).json()["identity_key"]
+    bob = client.get("/api/me/connectors", headers=personal_api.headers("bob")).json()["identity_key"]
     assert alice == repeated
     assert alice != bob
     assert len(alice) == 64
@@ -41,7 +46,7 @@ def test_catalogue_identity_is_stable_and_changes_between_verified_subjects(pers
 
 
 def test_personal_identity_mapping_failure_does_not_deny_general_catalogue(personal_api: PersonalApi) -> None:
-    response = personal_api.client.get("/api/me/catalogue", headers=personal_api.headers("unmapped"))
+    response = personal_api.client.get("/api/me/connectors", headers=personal_api.headers("unmapped"))
     assert response.status_code == 200
     assert response.json()["connectors"] == []
 
@@ -74,8 +79,8 @@ def test_owner_catalogue_reads_private_observations_without_discovery_or_invocat
     api.personal_app.dependency_overrides[get_personal_tool_transport] = provide_transport
     api.client.post(api.url + "/tools/discovery", headers=api.headers("alice"), json={}).raise_for_status()
     discovery_count = len(transport.list_requests)
-    alice = api.client.get("/api/me/catalogue", headers=api.headers("alice")).json()
-    bob = api.client.get("/api/me/catalogue", headers=api.headers("bob")).json()
+    alice = api.client.get("/api/me/connectors", headers=api.headers("alice")).json()
+    bob = api.client.get("/api/me/connectors", headers=api.headers("bob")).json()
     assert alice["connectors"][0]["capabilities"] == [{
         "kind": "tool", "key": "lookup", "name": "Alice display title",
         "description": "Alice private description",
@@ -89,7 +94,7 @@ def test_owner_catalogue_reads_private_observations_without_discovery_or_invocat
 
 
 def test_anonymous_catalogue_and_documentation_require_authentication(personal_api: PersonalApi) -> None:
-    for path in ("/catalogue", "/docs", "/openapi.json"):
+    for path in ("/connectors", "/docs", "/openapi.json"):
         response = personal_api.client.get("/api/me" + path)
         assert response.status_code == 401
         assert response.headers["cache-control"] == "no-store"

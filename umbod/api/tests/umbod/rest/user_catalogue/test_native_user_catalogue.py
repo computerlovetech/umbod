@@ -23,20 +23,20 @@ def test_native_catalogue_requires_configuration_publication_activation_and_expl
         admin_authentication={"mode": "simulation", "simulated_admin": True},
     )
     with TestClient(create_app(settings, connector_registrations=[TestConnectorPlugin.registration()])) as client:
-        assert client.get("/api/me/catalogue").json()["connectors"] == []
+        assert client.get("/api/me/connectors").json()["connectors"] == []
         client.put("/api/admin/connectors/native/test/configuration", json={"configuration": {
             "instance_name": "Demo", "api_key": "test-key",
             "default_response": "hello",
         }}).raise_for_status()
         client.post("/api/admin/connectors/native/test/publish").raise_for_status()
         client.patch("/api/admin/connectors/native/test/capabilities?include=tools", json={"operations": [activate("tool", "echo", "enabled")]}).raise_for_status()
-        assert client.get("/api/me/catalogue").json()["connectors"] == []
+        assert client.get("/api/me/connectors").json()["connectors"] == []
         register_group(client, "umbod-admins")
         patch_connector_grants(client, "umbod-admins", {"capabilities": [{
             "connector_id": "test", "capability_kind": "tool", "capability_key": "echo",
             "permission_status": "enabled",
         }]})
-        response = client.get("/api/me/catalogue")
+        response = client.get("/api/me/connectors")
         assert response.status_code == 200
         connector = response.json()["connectors"][0]
         assert connector["kind"] == "native"
@@ -51,4 +51,4 @@ def test_native_catalogue_requires_configuration_publication_activation_and_expl
         assert "configuration" not in tool["input_schema"]["properties"]
         assert tool["output_schema"] == {"status": "absent"}
         client.post("/api/admin/connectors/native/test/unpublish").raise_for_status()
-        assert client.get("/api/me/catalogue").json()["connectors"] == []
+        assert client.get("/api/me/connectors").json()["connectors"] == []

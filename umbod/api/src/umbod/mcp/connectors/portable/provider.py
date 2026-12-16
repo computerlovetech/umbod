@@ -10,6 +10,7 @@ from mcp.types import TextContent
 from pydantic import JsonValue
 
 from umbod.core.connectors.portable import PortableToolFailure
+from umbod.core.permissions.runtime import ConnectorGrants
 from umbod.core.connectors.portable.managed.runtime_projection import (
     DatabasePortableToolProjection,
     PortableToolDescriptor,
@@ -25,10 +26,7 @@ from umbod.mcp.connectors.portable.execution import (
     PortableToolExecution,
     PortableToolRuntimePool,
 )
-from umbod.mcp.connectors.portable.permissions import (
-    CachedPortableToolAuthority,
-    PortableToolGrants,
-)
+from umbod.mcp.connectors.portable.permissions import CachedPortableToolAuthority
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
 from umbod.mcp.connectors.portable.responses import portable_failure_details
 from umbod.mcp.responses.adapter import GuidedToolResponseAdapter
@@ -45,10 +43,10 @@ class PortableToolVisibility:
         self._authority = authority
         self._pool = pool
 
-    def capture(self) -> PortableToolGrants:
+    def capture(self) -> ConnectorGrants:
         token = self._caller.current_token()
         if token is None or isinstance(self._pool.runtime, PortableToolIneligible):
-            return PortableToolGrants(frozenset(), frozenset())
+            return ConnectorGrants(frozenset(), frozenset())
         return self._authority.capture(token)
 
 
@@ -76,7 +74,7 @@ class ManagedPortableTool(Tool):
 
     def is_visible(self) -> bool:
         ref = self._operation.permission_ref
-        return self._visibility.capture().allows(ref.connector_id, ref.capability_key)
+        return self._visibility.capture().allows_portable_tool(ref.connector_id, ref.capability_key)
 
     async def run(self, arguments: dict[str, JsonValue]) -> ToolResult:
         adapter = GuidedToolResponseAdapter(self._response_factory, self)
@@ -143,8 +141,8 @@ class ManagedPortableToolProvider(Provider):
         )
 
     @staticmethod
-    def _allows(grants: PortableToolGrants, descriptor: PortableToolDescriptor) -> bool:
-        return grants.allows(portable_permission_id(descriptor.connector_id), descriptor.tool.operation_name)
+    def _allows(grants: ConnectorGrants, descriptor: PortableToolDescriptor) -> bool:
+        return grants.allows_portable_tool(portable_permission_id(descriptor.connector_id), descriptor.tool.operation_name)
 
     async def _list_tools(self) -> Sequence[Tool]:
         return tuple(

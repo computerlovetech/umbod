@@ -111,7 +111,7 @@ async def test_catalogue_gateway_collision_suppresses_unrelated_tools_but_preser
         await _shared_collision(stores, datetime.now(timezone.utc))
         with TestClient(app) as client:
             _prepare_http(client, publish_alpha)
-            response = client.get("/api/me/catalogue")
+            response = client.get("/api/me/connectors")
             response.raise_for_status()
             capabilities = [capability for connector in response.json()["connectors"] for capability in connector["capabilities"]]
             assert any(capability["kind"] == "prompt" for capability in capabilities)

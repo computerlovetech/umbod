@@ -7,6 +7,7 @@ from umbod.core.capabilities.descriptions import (
 )
 from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.ports import GroupPermissionLookup
+from umbod.core.permissions.runtime import ConnectorCapabilityPermission, ConnectorGrants
 
 from .models import CatalogueCapability, CatalogueConnector, CatalogueToolCapability
 
@@ -27,22 +28,21 @@ class ExplicitCapabilityPermissions:
 
 
 class IndexedCapabilityPermissions:
-    def __init__(self, capabilities: frozenset[ConnectorCapabilityRef]) -> None:
-        self._capabilities = capabilities
+    def __init__(self, grants: ConnectorGrants) -> None:
+        self.grants = grants
 
     @classmethod
     async def capture(
         cls, permissions: GroupPermissionLookup, groups: tuple[str, ...],
     ) -> "IndexedCapabilityPermissions":
-        capabilities: set[ConnectorCapabilityRef] = set()
-        for group in dict.fromkeys(groups):
-            capabilities.update((await permissions.list_group_permissions(group)).capabilities)
-        return cls(frozenset(capabilities))
+        return cls(ConnectorGrants.from_groups([
+            await permissions.list_group_permissions(group) for group in dict.fromkeys(groups)
+        ]))
 
     async def allows(self, identity: CapabilityIdentity) -> bool:
-        return ConnectorCapabilityRef(
+        return ConnectorCapabilityPermission(
             identity.connector_id, identity.capability_kind, identity.capability_key,
-        ) in self._capabilities
+        ) in self.grants.capabilities
 
 
 class SharedCatalogueSource:

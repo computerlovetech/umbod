@@ -10,8 +10,8 @@ description: "Shared chart projections and connector catalogue contracts and sta
 - [chart-projections.test.ts](./chart-projections.test.ts) — Category separation, cancellation denominators, zero snapshots and varied periods.
 - [api.ts](./api.ts) — Connector catalogue port.
 - [domain/](./domain/) — Catalogue validation; tool schema changes require coordinated backend/frontend deployment.
-- [infrastructure/](./infrastructure/) — Catalogue HTTP and in-memory adapters.
-- [presentation.ts](./presentation.ts) — Connector labels and sidebar identities.
+- [infrastructure/](./infrastructure/) — Workspace connector catalogue adapters for GET `/me/connectors` and in-memory tests.
+- [presentation.ts](./presentation.ts) — Native, MCP server and Portable labels and kind-qualified sidebar identities.
 - [state/](./state/) — Connector selection, identity fencing and capability search.
 - [MCP usage schema](../usage/usage-schemas.ts) — Validated personal UTC usage snapshots.
 - [Personal activity](../insights/activity/README.md) — Dashboard activity contracts, state, and account lifecycle.

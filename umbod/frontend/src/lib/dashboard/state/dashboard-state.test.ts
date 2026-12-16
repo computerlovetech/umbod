@@ -45,6 +45,15 @@ describe('dashboard controller contract', () => {
     expect(state.selectedConnector).toEqual(sharedConnector);
   });
 
+  test('portable selection survives a catalogue refresh with its permission identity', async (): Promise<void> => {
+    const portable = { ...sharedConnector, kind: 'portable' as const, connector_id: 'portable:4937f0f3-b5a3-4ee0-a02f-4efb01ceeec3' };
+    const { state } = setup({ ...catalogue, connectors: [sharedConnector, portable] });
+    await state.initialize(`portable:${portable.connector_id}`);
+    expect(state.selectedConnector).toEqual(portable);
+    await state.loadCatalogue();
+    expect(state.selectedConnector).toEqual(portable);
+  });
+
   test('an unavailable recovery target is not selected when later granted', async (): Promise<void> => {
     const { state, api } = setup({ ...catalogue, connectors: [sharedConnector] });
     await state.initialize('downstream_mcp:calendar');

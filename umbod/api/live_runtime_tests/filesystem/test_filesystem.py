@@ -602,7 +602,7 @@ def test_structural_root_is_not_a_user_namespace(
 
 
 @pytest.mark.parametrize("path", [
-    "/api/me/profile", "/api/admin/openapi.json", "/api/me/catalogue",
+    "/api/me/profile", "/api/admin/openapi.json", "/api/me/connectors",
     "/api/me/filesystem/browse", "/api/me/openapi.json", "/api/future-protected-route",
 ])
 def test_signed_rest_boundary_requires_authentication(

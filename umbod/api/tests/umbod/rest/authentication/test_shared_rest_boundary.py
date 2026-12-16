@@ -158,7 +158,7 @@ def test_simulation_is_not_accepted_without_every_local_condition(
             assert client.get(path, headers={"Authorization": "Bearer forged"}).status_code == 401
 
 
-@pytest.mark.parametrize("path", ["/api/probe", "/api/admin/groups", "/api/me/catalogue"])
+@pytest.mark.parametrize("path", ["/api/probe", "/api/admin/groups", "/api/me/connectors"])
 def test_root_cookie_safeguard_precedes_authentication(local_settings: AppConfig, path: str) -> None:
     settings = local_settings.model_copy(update={
         "admin_authentication": local_settings.admin_authentication.model_copy(update={"mode": "jwt"}),
