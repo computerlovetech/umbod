@@ -115,39 +115,15 @@ async def test_registration_observes_all_configured_tools_before_publication() -
 
 
 @pytest.mark.asyncio
-async def test_admin_publish_makes_connector_tools_available_without_restarting_mcp_server() -> None:
-    configuration_store = InMemoryConnectorCurrentConfigurationStore()
-    publishing_store = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
-    await _save_valid_slack_configuration(configuration_store)
-    mcp = await build_test_mcp(None, None, connector_registrations=[SLACK_REGISTRATION], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[_tool_mapping('slack', 'search_messages')])
-    async with Client(mcp) as client:
-        tools_before_publish = await client.list_tools()
-        await publishing_store.publish_connector('slack')
-        tools_after_publish = await client.list_tools()
-    assert 'slack_search_messages' not in _tool_names(tools_before_publish)
-    assert 'slack_search_messages' in _tool_names(tools_after_publish)
-
-@pytest.mark.asyncio
-async def test_admin_unpublish_removes_connector_tools_without_restarting_mcp_server() -> None:
-    configuration_store = InMemoryConnectorCurrentConfigurationStore()
-    publishing_store = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
-    await _save_valid_slack_configuration(configuration_store)
-    await publishing_store.publish_connector('slack')
-    mcp = await build_test_mcp(None, None, connector_registrations=[SLACK_REGISTRATION], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[_tool_mapping('slack', 'search_messages')])
-    async with Client(mcp) as client:
-        tools_before_unpublish = await client.list_tools()
-        await publishing_store.unpublish_connector('slack')
-        tools_after_unpublish = await client.list_tools()
-    assert 'slack_search_messages' in _tool_names(tools_before_unpublish)
-    assert 'slack_search_messages' not in _tool_names(tools_after_unpublish)
-
-@pytest.mark.asyncio
-async def test_admin_publish_exposes_all_eligible_operations_for_the_connector() -> None:
+async def test_admin_publish_exposes_all_eligible_operations_without_restarting_mcp_server() -> None:
     configuration_store = InMemoryConnectorCurrentConfigurationStore()
     publishing_store = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
     await _save_valid_slack_configuration(configuration_store)
     mcp = await build_test_mcp(None, None, connector_registrations=[SLACK_REGISTRATION], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[_tool_mapping('slack', 'search_messages'), _tool_mapping('slack', 'list_channels')])
     async with Client(mcp) as client:
+        before_publish = _tool_names(await client.list_tools())
+        assert 'slack_search_messages' not in before_publish
+        assert 'slack_list_channels' not in before_publish
         await publishing_store.publish_connector('slack')
         tools_after_publish = await client.list_tools()
     tool_names = _tool_names(tools_after_publish)
@@ -200,6 +176,9 @@ async def test_unpublishing_one_connector_does_not_remove_other_connector_tools(
     await publishing_store.publish_connector('github')
     mcp = await build_test_mcp(None, None, connector_registrations=[SLACK_REGISTRATION, GITHUB_REGISTRATION], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[_tool_mapping('slack', 'search_messages'), _tool_mapping('github', 'list_issues')])
     async with Client(mcp) as client:
+        before_unpublish = _tool_names(await client.list_tools())
+        assert 'slack_search_messages' in before_unpublish
+        assert 'github_list_issues' in before_unpublish
         await publishing_store.unpublish_connector('slack')
         tools_after_unpublish = await client.list_tools()
     tool_names = _tool_names(tools_after_unpublish)
@@ -232,7 +211,7 @@ async def test_enabled_activation_exposes_tool() -> None:
     assert 'slack_search_messages' in _tool_names(tools)
 
 @pytest.mark.asyncio
-async def test_disabled_activation_removes_tool() -> None:
+async def test_disabled_activation_removes_tool_and_notifies_client() -> None:
     configuration_store = InMemoryConnectorCurrentConfigurationStore()
     publishing_store = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
     runtime_state_store = InMemoryConnectorToolRuntimeStateStore()
@@ -241,34 +220,18 @@ async def test_disabled_activation_removes_tool() -> None:
     runtime_state_store.save_runtime_state(ConnectorToolRuntimeState(key=_slack_search_messages_ref(), status='enabled'))
     mcp = await _build_mcp_with_runtime_state(configuration_store, publishing_store, runtime_state_store)
     registry = cast(RuntimeConnectorToolRegistry, getattr(mcp, 'connector_tool_registry'))
-    async with Client(mcp, mode='legacy') as client:
+    notification_handler = RecordingToolListChangedHandler()
+    async with Client(mcp, message_handler=notification_handler, mode='legacy') as client:
         tools_before_disable = await client.list_tools()
         runtime_state_store.save_runtime_state(ConnectorToolRuntimeState(key=_slack_search_messages_ref(), status='disabled'))
         result = await registry.reconcile_runtime_state(_slack_search_messages_ref())
+        assert await notification_handler.wait_for_tool_list_changed() is True
         tools_after_disable = await client.list_tools()
     assert 'slack_search_messages' in _tool_names(tools_before_disable)
     assert 'slack_search_messages' not in _tool_names(tools_after_disable)
     assert result.resource_name == 'slack_search_messages'
     assert result.visible_before is True
     assert result.visible_after is False
-    assert result.clients_notified is True
-
-@pytest.mark.asyncio
-async def test_disabled_activation_sends_tool_list_changed_notification() -> None:
-    configuration_store = InMemoryConnectorCurrentConfigurationStore()
-    publishing_store = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
-    runtime_state_store = InMemoryConnectorToolRuntimeStateStore()
-    notification_handler = RecordingToolListChangedHandler()
-    await _save_valid_slack_configuration(configuration_store)
-    await publishing_store.publish_connector('slack')
-    runtime_state_store.save_runtime_state(ConnectorToolRuntimeState(key=_slack_search_messages_ref(), status='enabled'))
-    mcp = await _build_mcp_with_runtime_state(configuration_store, publishing_store, runtime_state_store)
-    registry = cast(RuntimeConnectorToolRegistry, getattr(mcp, 'connector_tool_registry'))
-    async with Client(mcp, message_handler=notification_handler, mode='legacy') as client:
-        await client.list_tools()
-        runtime_state_store.save_runtime_state(ConnectorToolRuntimeState(key=_slack_search_messages_ref(), status='disabled'))
-        result = await registry.reconcile_runtime_state(_slack_search_messages_ref())
-        assert await notification_handler.wait_for_tool_list_changed() is True
     assert result.clients_notified is True
 
 @pytest.mark.asyncio

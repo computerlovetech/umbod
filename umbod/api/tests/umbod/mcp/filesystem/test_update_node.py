@@ -149,38 +149,40 @@ async def test_node_update_partial_metadata_preserves_attributes_and_placement(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("arguments", [
-    {"description": "legacy", "expected_revision": 1},
-    {"metadata": None, "expected_revision": 1},
-    {"metadata": {}, "expected_revision": 1},
-    {"metadata": {"attributes": {}}, "expected_revision": 1},
-    {"metadata": {"attributes": None}, "expected_revision": 1},
-    {"metadata": {"content_type": None}, "expected_revision": 1},
-    {"metadata": {"attributes": {"description": 3}}, "expected_revision": 1},
-    {"metadata": {"extra": "unsupported"}, "expected_revision": 1},
-    {"metadata": {"attributes": {"description": "x"}}, "expected_revision": 0},
-    {"metadata": {"attributes": {"description": "x"}}, "expected_revision": True},
-    {"metadata": {"attributes": {"description": "x"}}, "expected_revision": 10_000_000_000_000_000_000},
-    {"metadata": {"attributes": {"description": "x"}}},
-    {"metadata": {"attributes": {"description": "x"}}, "name": {}, "expected_revision": 1},
-    {"metadata": {"attributes": {"description": "x"}}, "parent_id": {}, "expected_revision": 1},
-])
 async def test_node_update_rejects_invalid_metadata_and_structural_values(
-    update_validation_mcp: FilesystemMcp, arguments: dict[str, object],
+    update_validation_mcp: FilesystemMcp, subtests: pytest.Subtests,
 ) -> None:
+    cases: list[dict[str, object]] = [
+        {"description": "legacy", "expected_revision": 1},
+        {"metadata": None, "expected_revision": 1},
+        {"metadata": {}, "expected_revision": 1},
+        {"metadata": {"attributes": {}}, "expected_revision": 1},
+        {"metadata": {"attributes": None}, "expected_revision": 1},
+        {"metadata": {"content_type": None}, "expected_revision": 1},
+        {"metadata": {"attributes": {"description": 3}}, "expected_revision": 1},
+        {"metadata": {"extra": "unsupported"}, "expected_revision": 1},
+        {"metadata": {"attributes": {"description": "x"}}, "expected_revision": 0},
+        {"metadata": {"attributes": {"description": "x"}}, "expected_revision": True},
+        {"metadata": {"attributes": {"description": "x"}}, "expected_revision": 10_000_000_000_000_000_000},
+        {"metadata": {"attributes": {"description": "x"}}},
+        {"metadata": {"attributes": {"description": "x"}}, "name": {}, "expected_revision": 1},
+        {"metadata": {"attributes": {"description": "x"}}, "parent_id": {}, "expected_revision": 1},
+    ]
     filesystem = update_validation_mcp
     caller = filesystem.callers.capture()
     home = await filesystem.services.homes().get_or_provision(caller)
-    node = await filesystem.services.creation().create_file(
-        caller, home.id, "node", NodeMetadata(content_type=UnspecifiedContentType(), attributes={}),
-    )
     async with Client(filesystem.server) as client:
-        result = await client.call_tool(TOOL, {"node_id": str(node.id), **arguments}, raise_on_error=False)
-    assert result.is_error
-    assert result.content[0].text.startswith("filesystem_invalid_update:")
-    stored = await filesystem.services.browsing().get_node(caller, node.id)
-    assert stored.revision == 1
-    assert stored.metadata.attributes == {}
+        for index, arguments in enumerate(cases):
+            with subtests.test(arguments=arguments):
+                node = await filesystem.services.creation().create_file(
+                    caller, home.id, f"node-{index}", NodeMetadata(content_type=UnspecifiedContentType(), attributes={}),
+                )
+                result = await client.call_tool(TOOL, {"node_id": str(node.id), **arguments}, raise_on_error=False)
+                assert result.is_error
+                assert result.content[0].text.startswith("filesystem_invalid_update:")
+                stored = await filesystem.services.browsing().get_node(caller, node.id)
+                assert stored.revision == 1
+                assert stored.metadata.attributes == {}
 
 
 @pytest.mark.asyncio

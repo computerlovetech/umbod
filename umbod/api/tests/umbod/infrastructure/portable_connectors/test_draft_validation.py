@@ -19,12 +19,15 @@ from umbod.core.connectors.portable.draft_validation import (
     ValidationChecks,
     ValidationOutcome,
 )
-from umbod.core.connectors.portable.draft_validation.models import AbsentOutputSchema, DeclaredOutputSchema, ValidatedSource
+from umbod.core.connectors.portable.draft_validation.models import (
+    AbsentOutputSchema, DeclaredOutputSchema, ValidatedManifestSnapshot, ValidatedSource, ValidatedToolSnapshot,
+)
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevisionNotFound, PortableConnectorDrafts,
 )
 from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, portable_sdk_mount
 from umbod.infrastructure.portable_connectors import draft_validator
+from umbod.infrastructure.portable_connectors.handler_signatures import handler_signature_errors
 
 pytestmark = pytest.mark.asyncio
 
@@ -230,6 +233,14 @@ async def test_invalid_or_oversized_output_schema_is_not_silently_dropped(
     assert result.status == expected_status
 
 
+def _offline_handler_source(handler: str, signature: str) -> str:
+    source = (_FIXTURES / "hallo_world.py").read_text(encoding="utf-8")
+    return source.replace(
+        f"async def {handler}(*, configuration: dict[str, str], context: HttpContext)",
+        signature.format(handler=handler),
+    )
+
+
 @pytest.mark.parametrize("handler", ["check", "hallo_world"])
 @pytest.mark.parametrize(
     "signature",
@@ -241,21 +252,50 @@ async def test_invalid_or_oversized_output_schema_is_not_silently_dropped(
     ],
     ids=["synchronous", "missing-context", "missing-configuration", "extra-required"],
 )
+async def test_draft_signatures_locate_incompatible_offline_handlers(handler: str, signature: str) -> None:
+    source = _offline_handler_source(handler, signature)
+    tool = ValidatedToolSnapshot(
+        operation_name="hallo_world", description="Return a greeting.",
+        input_schema={"type": "object", "additionalProperties": False},
+        output_schema=DeclaredOutputSchema(state="declared", json_schema={"type": "string"}),
+    )
+    manifest = ValidatedManifestSnapshot(
+        manifest_version=2, connector_id="hallo_world", display_name="Hallo World", description="Returns a greeting.",
+        capability_description="Greets the caller.", configuration_schema_json="{}", tools=(tool,), http_targets={},
+    )
+
+    diagnostic, = handler_signature_errors(source, manifest)
+
+    assert diagnostic.code == "invalid_handler_signature"
+    position, = diagnostic.positions
+    assert source.splitlines()[position.line - 1].startswith(signature.format(handler=handler))
+
+
+@pytest.mark.parametrize(
+    "handler, signature",
+    [
+        ("check", "def {handler}(*, configuration: dict[str, str], context: HttpContext)"),
+        ("hallo_world", "async def {handler}(*, configuration: dict[str, str], context: HttpContext, extra: str)"),
+        ("check", "async def {handler}(*, configuration: dict[str, str])"),
+        ("hallo_world", "async def {handler}(*, context: HttpContext)"),
+    ],
+    ids=["synchronous-check", "extra-required-tool", "missing-context-check", "missing-configuration-tool"],
+)
 async def test_draft_worker_rejects_incompatible_offline_handlers_without_execution(
     validator: MontyDraftSourceValidator, handler: str, signature: str,
 ) -> None:
-    source = (_FIXTURES / "hallo_world.py").read_text(encoding="utf-8")
-    incompatible = source.replace(
-        f"async def {handler}(*, configuration: dict[str, str], context: HttpContext)",
-        signature.format(handler=handler),
-    )
+    source = _offline_handler_source(handler, signature)
 
-    result = await validator.validate(incompatible)
+    result = await validator.validate(source)
 
     assert not isinstance(result, ValidatedSource)
     assert result.status == "invalid"
-    assert result.diagnostics[0].code == "invalid_handler_signature"
-    assert result.checks.handler_execution == "not_checked"
+    assert result.checks == ValidationChecks("passed", "failed", "not_checked", "not_checked")
+    diagnostic, = result.diagnostics
+    assert diagnostic.code == "invalid_handler_signature"
+    assert diagnostic.stage == "manifest"
+    position, = diagnostic.positions
+    assert source.splitlines()[position.line - 1].startswith(signature.format(handler=handler))
 
 
 async def test_draft_rejects_decorators_that_replace_the_registered_handler(

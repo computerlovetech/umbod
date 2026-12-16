@@ -219,7 +219,6 @@ def _logged_client(workspace_app: FastAPI, logs: MemoryAccessLogSink) -> Iterato
         inaccessible_access_observation,
     )
     with _enabled_client(logged_app) as client:
-        logs.records.clear()
         yield client
 
 
@@ -363,6 +362,7 @@ def test_setup_approval_passes_canonical_authentications_and_settings_together(
         },
     }
 
+    log_start = len(logs.records)
     response = logged_workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
 
     assert response.status_code == 200
@@ -376,7 +376,7 @@ def test_setup_approval_passes_canonical_authentications_and_settings_together(
     assert listings.origin == "https://new.example"
     assert listings.bearer_token.get_secret_value() == _SECRET
     assert authentications["maps"] == UnauthenticatedPortableHttp(origin="https://maps.example", authentication_type="none")
-    record, = logs.records
+    record, = logs.records[log_start:]
     assert record.route_template == _PROPOSAL_TEMPLATE + "/approve"
     assert _SECRET not in repr(record)
 
@@ -439,41 +439,48 @@ def test_setup_reports_configuration_changed(workspace: TestClient, service: Set
     assert response.json() == {"status": "needs_attention", "reason": "configuration_changed"}
 
 
-@pytest.mark.parametrize("target,field", [
-    ({"origin": "https://api.example", "authentication_type": "oauth2", "client_secret": _SECRET, "client_id": "id",
-      "token_endpoint": f"https://token.example/path?secret={_SECRET}", "scopes": []}, "token_endpoint"),
-    ({"origin": "https://bad.example/private", "authentication_type": "bearer", "bearer_token": _SECRET}, "origin"),
-    ({"origin": "https://api.example", "authentication_type": "none", "bearer_token": _SECRET}, "bearer_token"),
-    ({"origin": "https://api.example", "authentication_type": "bearer"}, "bearer_token"),
-    ({"origin": "https://api.example", "authentication_type": "bearer", "bearer_token": "x" * 4097}, "bearer_token"),
-    ({"origin": "https://api.example", "authentication_type": "header_token", "header_tokens": {"key": _SECRET + " "}}, "header_tokens"),
-    ({"origin": "https://api.example", "authentication_type": "header_token", "header_tokens": {_SECRET: "valid"}}, "header_tokens"),
-    ({"authentication_type": _SECRET}, "authentication_type"),
-    ({"origin": _SECRET}, "authentication_type"),
-])
 def test_approval_errors_identify_only_known_target_and_field(
-    validation_workspace: TestClient, service: SetupService, target: dict[str, str], field: str,
+    validation_workspace: TestClient, service: SetupService, subtests: pytest.Subtests,
 ) -> None:
-    body = {"configuration": {}, "http_targets": {"listings": target, "untrusted": target}}
+    cases = (
+        ({"origin": "https://api.example", "authentication_type": "oauth2", "client_secret": _SECRET, "client_id": "id",
+          "token_endpoint": f"https://token.example/path?secret={_SECRET}", "scopes": []}, "token_endpoint"),
+        ({"origin": "https://bad.example/private", "authentication_type": "bearer", "bearer_token": _SECRET}, "origin"),
+        ({"origin": "https://api.example", "authentication_type": "none", "bearer_token": _SECRET}, "bearer_token"),
+        ({"origin": "https://api.example", "authentication_type": "bearer"}, "bearer_token"),
+        ({"origin": "https://api.example", "authentication_type": "bearer", "bearer_token": "x" * 4097}, "bearer_token"),
+        ({"origin": "https://api.example", "authentication_type": "header_token", "header_tokens": {"key": _SECRET + " "}}, "header_tokens"),
+        ({"origin": "https://api.example", "authentication_type": "header_token", "header_tokens": {_SECRET: "valid"}}, "header_tokens"),
+        ({"authentication_type": _SECRET}, "authentication_type"),
+        ({"origin": _SECRET}, "authentication_type"),
+    )
+    for index, (target, field) in enumerate(cases):
+        with subtests.test(case=index, field=field):
+            body = {"configuration": {}, "http_targets": {"listings": target, "untrusted": target}}
+            call_start = len(service.calls)
+            approval_count = len(service.approvals)
 
-    response = validation_workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
+            response = validation_workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
 
-    assert response.status_code == 422
-    assert response.json() == {"detail": [{"loc": ["body", "http_targets", "listings", field]}]}
-    assert not service.approvals
+            assert response.status_code == 422
+            assert response.json() == {"detail": [{"loc": ["body", "http_targets", "listings", field]}]}
+            assert service.calls[call_start:] == [("status", _SETUP_ID)]
+            assert len(service.approvals) == approval_count
 
 
-@pytest.mark.parametrize("configuration", [{_SECRET: 42}, {"region": "x" * 1025}, None])
 def test_approval_configuration_errors_hide_keys_and_values(
-    validation_workspace: TestClient, service: SetupService, configuration: object,
+    validation_workspace: TestClient, service: SetupService, subtests: pytest.Subtests,
 ) -> None:
-    body = {"configuration": configuration, "http_targets": {}}
+    for case, configuration in (("non-string", {_SECRET: 42}), ("oversized", {"region": "x" * 1025}), ("null", None)):
+        with subtests.test(case=case):
+            body = {"configuration": configuration, "http_targets": {}}
+            call_count = len(service.calls)
 
-    response = validation_workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
+            response = validation_workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
 
-    assert response.status_code == 422
-    assert response.json() == {"detail": [{"loc": ["body", "configuration"]}]}
-    assert not service.calls
+            assert response.status_code == 422
+            assert response.json() == {"detail": [{"loc": ["body", "configuration"]}]}
+            assert len(service.calls) == call_count
 
 
 @pytest.mark.parametrize("count,status", [(16, 200), (17, 422)])
@@ -572,25 +579,36 @@ def test_setup_cancel_requires_no_body_and_returns_terminal_reason(
     assert service.calls == [("cancel", _SETUP_ID)]
 
 
-@pytest.mark.parametrize("suffix,body", [
-    ("/approve", b'{"authentication_type":"bearer","bearer_token":"unique-token-dont-echo","origin":"https://bad.example/private"}'),
-    ("/approve", b'{"authentication_type":"none","bearer_token":"unique-token-dont-echo","origin":"https://api.example"}'),
-    ("/approve", b'{"authentication_type":"unique-token-dont-echo"}'),
-    ("/approve", b'{"authentication_type":"none","unique-token-dont-echo":"extra-field"}'),
-    ("/approve", b'{"authentication_type":"none","authentication_type":"unique-token-dont-echo"}'),
-    ("/approve", b'{"configuration":{},"http_targets":{"maps":{},"maps":{"authentication_type":"unique-token-dont-echo"}}}'),
-    ("/approve", b'{"configuration":{},"http_targets":{},"unique-token-dont-echo":true}'),
-    pytest.param("/approve", b'{"configuration":{},"http_targets":{}}' + b" " * 7_000_000, id="oversized"),
-    ("/approve", b'{"configuration":{}}'),
-    ("/approve", b'{"http_targets":{}}'),
-    ("/cancel", b'{"bearer_token":"unique-token-dont-echo"}'),
-    ("/publish", f'{{"connector_id":"{_SECRET}","connector_id":"{_CONNECTOR_ID}","active_revision_id":"{_REVISION_ID}"}}'.encode()),
-    ("/publish", b" " * 1025),
-])
+@pytest.mark.parametrize("suffix,cases", [
+    ("/approve", (
+        ("private-origin", b'{"authentication_type":"bearer","bearer_token":"unique-token-dont-echo","origin":"https://bad.example/private"}'),
+        ("unexpected-bearer", b'{"authentication_type":"none","bearer_token":"unique-token-dont-echo","origin":"https://api.example"}'),
+        ("unknown-authentication", b'{"authentication_type":"unique-token-dont-echo"}'),
+        ("extra-field", b'{"authentication_type":"none","unique-token-dont-echo":"extra-field"}'),
+        ("duplicate-authentication", b'{"authentication_type":"none","authentication_type":"unique-token-dont-echo"}'),
+        ("duplicate-target", b'{"configuration":{},"http_targets":{"maps":{},"maps":{"authentication_type":"unique-token-dont-echo"}}}'),
+        ("extra-key", b'{"configuration":{},"http_targets":{},"unique-token-dont-echo":true}'),
+        ("oversized", b'{"configuration":{},"http_targets":{}}' + b" " * 7_000_000),
+        ("missing-targets", b'{"configuration":{}}'),
+        ("missing-configuration", b'{"http_targets":{}}'),
+    )),
+    ("/cancel", (
+        ("cancel-body", b'{"bearer_token":"unique-token-dont-echo"}'),
+    )),
+    ("/publish", (
+        ("duplicate-connector", f'{{"connector_id":"{_SECRET}","connector_id":"{_CONNECTOR_ID}","active_revision_id":"{_REVISION_ID}"}}'.encode()),
+        ("oversized", b" " * 1025),
+    )),
+], ids=["approve", "cancel", "publish"])
 def test_setup_invalid_bodies_never_reach_service_or_echo_data(
-    invalid_body_workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink, suffix: str, body: bytes,
+    invalid_body_workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink, publish_setup: AsyncMock,
+    suffix: str, cases: tuple[tuple[str, bytes], ...], subtests: pytest.Subtests,
 ) -> None:
-    _assert_private_rejection(invalid_body_workspace, service, logs, suffix, body)
+    for case, body in cases:
+        with subtests.test(case=case):
+            publish_count = publish_setup.await_count
+            _assert_private_rejection(invalid_body_workspace, service, logs, suffix, body)
+            assert publish_setup.await_count == publish_count
 
 
 def test_mounted_setup_redacts_malformed_credentials(
@@ -603,6 +621,8 @@ def _assert_private_rejection(
     client: TestClient, service: SetupService, logs: MemoryAccessLogSink, suffix: str, body: bytes,
 ) -> None:
     template = _PUBLISH_TEMPLATE if suffix == "/publish" else _PROPOSAL_TEMPLATE + suffix
+    log_start = len(logs.records)
+    call_count = len(service.calls)
     response = client.post(
         template.format(setup_id=_SETUP_ID), content=body, headers={**_HEADERS, "Content-Type": "application/json"},
     )
@@ -611,8 +631,8 @@ def _assert_private_rejection(
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert _SECRET not in response.text
-    assert service.calls == []
-    record, = logs.records
+    assert len(service.calls) == call_count
+    record, = logs.records[log_start:]
     assert record.route_template == template
     assert _SECRET not in repr(record)
 

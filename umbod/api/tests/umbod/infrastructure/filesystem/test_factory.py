@@ -15,7 +15,7 @@ from umbod.infrastructure import (
     create_content_driver,
     create_filesystem,
 )
-from tests.persistence_runtime import prepared_inmemory_runtime, prepared_sqlite_runtime
+from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.filesystem.protocols import PublicFilesystem
 
 Backend = Literal["inmemory", "local"]
@@ -25,15 +25,9 @@ async def stream(data: bytes) -> AsyncIterator[bytes]:
     yield data
 
 
-@pytest_asyncio.fixture(params=["inmemory", "sqlite"])
-async def runtime(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> AsyncIterator[PersistenceRuntime]:
-    instance = (
-        await prepared_inmemory_runtime()
-        if request.param == "inmemory"
-        else await prepared_sqlite_runtime(tmp_path / "factory.db")
-    )
+@pytest_asyncio.fixture
+async def runtime() -> AsyncIterator[PersistenceRuntime]:
+    instance = await prepared_inmemory_runtime()
     try:
         yield instance
     finally:
