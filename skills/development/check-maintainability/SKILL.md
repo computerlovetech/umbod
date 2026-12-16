@@ -18,16 +18,16 @@ Identify code the change made obsolete or duplicated, including in untouched fil
 
 ## Rules
 
-- R1: Treat findings as advisory. Check callers, framework registration, public contracts and domain boundaries before deleting or merging code.
+- R1: Use the Single Responsibility Principle as the primary criterion for Slopo findings. Similarity alone never justifies consolidation. Share code only when it has the same responsibility and reason to change.
 - R2: Keep embeddings local. Never send source to remote embedding services.
-- R3: Do not suppress findings just to clear a report.
+- R3: Treat findings as advisory. Never suppress them just to clear a report.
 
 ## Workflow
 
 1. For API changes, run `uv run --locked vulture` in `umbod/api`. Keep the 100% minimum confidence configured in `pyproject.toml`. Do not lower it, even after refactors.
 2. For frontend changes, run `bun run knip` in `umbod/frontend` for unused files, exports, types and dependencies.
 3. For Python or TypeScript changes, run `uvx --python 3.14 slopo@0.9.1 agent-review --config-version=1` from the repository root for similar logic. Append `--base=<ref>` for branch reviews. Slopo does not scan Svelte markup.
-4. Trace removed callers and compare old and new implementations. Separate regressions from existing findings and rerun affected checks after fixes.
+4. Check callers, registration, contracts and domain boundaries. For each Slopo match, ask what change would require both implementations to change together. Keep independent policies separate. If only a mechanism is shared, extract just that mechanism through composition. Rerun affected checks after fixes.
 
 ## Decisions
 
@@ -41,7 +41,7 @@ Identify code the change made obsolete or duplicated, including in untouched fil
 ## Output
 
 Return:
-- Findings attributable to the change, with file locations and recommended actions.
+- Findings attributable to the change, with locations and actions. Justify Slopo recommendations by shared or independent reasons to change.
 - Checks run and their results.
 - Any gaps in coverage.
 
