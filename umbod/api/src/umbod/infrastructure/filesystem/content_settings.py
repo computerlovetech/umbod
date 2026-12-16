@@ -1,13 +1,10 @@
-import ipaddress
-import re
 from pathlib import Path
 from typing import Annotated, Literal, Union
-from unicodedata import category
-from urllib.parse import urlsplit
 
 from pydantic import ConfigDict, Field, field_validator
 
 from umbod.config.base import ConfigModel
+from umbod.infrastructure.filesystem import s3_validation
 
 
 class InMemoryFilesystemContentConfig(ConfigModel):
@@ -30,67 +27,20 @@ class S3FilesystemContentConfig(ConfigModel):
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["s3"] = "s3"
-    bucket: str
-    region: str
+    bucket: Annotated[str, s3_validation.bucket(
+        invalid="Invalid general-purpose S3 bucket name",
+        unsupported="Invalid general-purpose S3 bucket name",
+    )]
+    region: Annotated[str, s3_validation.region("S3 region must be nonblank without whitespace")]
     endpoint_url: str
-    prefix: str
+    prefix: Annotated[str, s3_validation.prefix("S3 prefix must contain canonical relative path segments")]
     addressing_style: Literal["auto", "virtual", "path"]
-
-    @field_validator("bucket")
-    @classmethod
-    def validate_bucket(cls, value: str) -> str:
-        if (
-            not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", value)
-            or any(sequence in value for sequence in ("..", ".-", "-."))
-            or value.startswith(("xn--", "sthree-", "amzn-s3-demo-"))
-            or value.endswith(("-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3"))
-        ):
-            raise ValueError("Invalid general-purpose S3 bucket name")
-        try:
-            ipaddress.ip_address(value)
-        except ValueError:
-            return value
-        raise ValueError("Invalid general-purpose S3 bucket name")
-
-    @field_validator("region")
-    @classmethod
-    def validate_region(cls, value: str) -> str:
-        if not value.strip() or any(character.isspace() for character in value):
-            raise ValueError("S3 region must be nonblank without whitespace")
-        return value
 
     @field_validator("endpoint_url")
     @classmethod
     def validate_endpoint_url(cls, value: str) -> str:
-        if value == "":
-            return value
-        parsed = urlsplit(value)
-        _ = parsed.port
-        if (
-            parsed.scheme not in ("http", "https")
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-            or "?" in value
-            or "#" in value
-            or "\\" in value
-            or any(character.isspace() or category(character) == "Cc" for character in value)
-        ):
+        if not s3_validation.valid_endpoint(value):
             raise ValueError("S3 endpoint must be HTTP(S) without credentials, query, or fragment")
-        return value
-
-    @field_validator("prefix")
-    @classmethod
-    def validate_prefix(cls, value: str) -> str:
-        if value == "":
-            return value
-        if (
-            "\\" in value
-            or any(category(character) == "Cc" for character in value)
-            or any(segment in ("", ".", "..") for segment in value.split("/"))
-            or len(value.encode("utf-8")) > 991
-        ):
-            raise ValueError("S3 prefix must contain canonical relative path segments")
         return value
 
 

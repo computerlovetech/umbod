@@ -67,6 +67,27 @@ def test_cluster_rejects_unshared_content_even_with_postgresql(content: dict[str
         )
 
 
+@pytest.mark.parametrize("prefix,accepted", [("é" * 495 + "a", True), ("é" * 496, False)])
+def test_both_s3_models_limit_prefix_by_utf8_bytes(
+    s3_payload: dict[str, str], prefix: str, accepted: bool,
+) -> None:
+    s3_payload["prefix"] = prefix
+    for model in (S3FilesystemContentConfig, S3ContentConfig):
+        if accepted:
+            assert model.model_validate(s3_payload).prefix == prefix
+        else:
+            with pytest.raises(ValidationError, match="prefix"):
+                model.model_validate(s3_payload)
+
+
+def test_reserved_bucket_errors_remain_specific_to_each_model(s3_payload: dict[str, str]) -> None:
+    s3_payload["bucket"] = "bucket--table-s3"
+    with pytest.raises(ValidationError, match="Invalid general-purpose S3 bucket name"):
+        S3FilesystemContentConfig.model_validate(s3_payload)
+    with pytest.raises(ValidationError, match="Unsupported S3 bucket name"):
+        S3ContentConfig.model_validate(s3_payload)
+
+
 def test_cluster_requires_a_valid_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UMBOD_DEPLOYMENT_MODE", "cluster")
     monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "postgresql")

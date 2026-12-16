@@ -25,6 +25,7 @@ assert PostgreSQLConnectorStoreConfig is AssembledConfig is OwnedConfig
 
 configuration_modules = {{
     'umbod.infrastructure.filesystem.content_settings',
+    'umbod.infrastructure.filesystem.s3_validation',
     'umbod.infrastructure.metrics.collector.config',
     'umbod.infrastructure.persistence.settings',
     'umbod.infrastructure.persistence.postgresql.config',
