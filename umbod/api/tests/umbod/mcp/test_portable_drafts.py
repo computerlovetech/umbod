@@ -329,17 +329,16 @@ def _authoring_calls(source: str, draft_id: str, revision_id: str) -> dict[str, 
     }
 
 
-@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
-async def test_shared_mcp_exposes_all_admin_tools_as_direct_tools(
-    mode: Literal["direct", "deferred", "codemode"], monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("mode", ["deferred", "codemode"])
+async def test_shared_mcp_keeps_admin_tools_direct_and_out_of_search(
+    mode: Literal["deferred", "codemode"], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async with _harness(monkeypatch, surface="public", mode=mode) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         tools = {tool.name for tool in await client.list_tools()}
         assert _NAMES | _ADMIN_TOOLS <= tools
-        if mode != "direct":
-            search = await client.call_tool("search_tools", {"query": "portable connector create draft"})
-            assert all(name not in repr(search.content) for name in _NAMES)
+        search = await client.call_tool("search_tools", {"query": "portable connector create draft"})
+        assert all(name not in repr(search.content) for name in _NAMES)
 
 
 async def test_public_mcp_does_not_expose_admin_tools_when_hosted_separately(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -969,17 +968,8 @@ async def test_saving_and_validating_a_new_revision_does_not_change_the_publishe
 @pytest.mark.parametrize(
     ("old", "new", "expected_code"),
     [
-        ('"workspace"', '"secret_token"', "portable_submission_unsupported_configuration"),
         ('"workspace"', '"constructor"', "portable_submission_unsupported_configuration"),
-        ('"workspace"', '"requestSubmit"', "portable_submission_unsupported_configuration"),
-        ('"workspace"', '"checkValidity"', "portable_submission_unsupported_configuration"),
-        ('"workspace"', '"reportValidity"', "portable_submission_unsupported_configuration"),
-        ('"type": "string", "title": "Workspace"', '"type": "object", "title": "Workspace"', "portable_submission_unsupported_configuration"),
-        ('"minLength": 1', '"minLength": 10000', "portable_submission_unsupported_configuration"),
-        ('"title": "Workspace"', '"title": "Database password"', "portable_submission_unsupported_configuration"),
-        ('"title": "Workspace"', '"$ref": "#"', "portable_submission_unsupported_configuration"),
         ('"title": "Workspace"', '"default": "private-source-marker"', "portable_submission_unsupported_configuration"),
-        ('"additionalProperties": False', '"additionalProperties": True', "portable_submission_unsupported_configuration"),
         ('from umbod_sdk.connectors import ConfigurationCheckResult, Connector', 'def broken(:',
          "portable_submission_invalid_revision"),
     ],

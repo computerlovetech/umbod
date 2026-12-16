@@ -10,35 +10,47 @@ from .test_tools import METADATA, root_id
 NODE_ID = "00000000-0000-0000-0000-000000000001"
 
 
+def _undeclared_fields() -> dict[str, Any]:
+    return {"owner": "injected", "caller": {}, "grants": [], "content": "SECRET"}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["create_filesystem_file", "create_filesystem_directory"])
-@pytest.mark.parametrize("extra", [
-    {"owner": "injected"}, {"caller": {}}, {"grants": []}, {"content": "SECRET"},
-])
-async def test_otherwise_valid_creation_rejects_authority_extras_without_creating_nodes(
-    filesystem_invocation_mcp: FilesystemMcp, tool: str, extra: dict[str, Any],
+@pytest.mark.parametrize("location", ["arguments", "metadata"])
+async def test_creation_rejects_undeclared_fields_without_creating_nodes(
+    filesystem_invocation_mcp: FilesystemMcp, tool: str, location: str, subtests: pytest.Subtests,
 ) -> None:
+    fields = _undeclared_fields()
+    if location == "metadata":
+        fields["key"] = "/private/path"
+
     async with Client(filesystem_invocation_mcp.server) as client:
         parent = await root_id(client)
-        captures_before = filesystem_invocation_mcp.callers.count
-        result = await client.call_tool(tool, {
-            "parent_id": parent, "name": "must-not-exist", "metadata": METADATA, **extra,
-        }, raise_on_error=False)
-        assert result.is_error
-        assert filesystem_invocation_mcp.callers.count == captures_before
-        children = await client.call_tool("list_filesystem_children", {"parent_id": parent})
-        assert children.structured_content == {"nodes": []}
+        for field, value in fields.items():
+            verified = False
+            with subtests.test(field=field):
+                arguments: dict[str, Any] = {
+                    "parent_id": parent, "name": f"must-not-exist-{field}", "metadata": dict(METADATA),
+                }
+                target = arguments["metadata"] if location == "metadata" else arguments
+                target[field] = value
+                captures_before = filesystem_invocation_mcp.callers.count
+                result = await client.call_tool(tool, arguments, raise_on_error=False)
+                assert result.is_error
+                assert filesystem_invocation_mcp.callers.count == captures_before
+                children = await client.call_tool("list_filesystem_children", {"parent_id": parent})
+                assert children.structured_content == {"nodes": []}
+                verified = True
+            if not verified:
+                return
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", [
     "filesystem_browse", "get_filesystem_node", "list_filesystem_children",
 ])
-@pytest.mark.parametrize("extra", [
-    {"owner": "injected"}, {"caller": {}}, {"grants": []}, {"content": "SECRET"},
-])
 async def test_browsing_rejects_extras_before_invocation(
-    input_validation_mcp: FilesystemMcp, tool: str, extra: dict[str, Any],
+    input_validation_mcp: FilesystemMcp, tool: str, subtests: pytest.Subtests,
 ) -> None:
     async with Client(input_validation_mcp.server) as client:
         root = await root_id(client)
@@ -47,31 +59,13 @@ async def test_browsing_rejects_extras_before_invocation(
             "get_filesystem_node": {"node_id": root},
             "list_filesystem_children": {"parent_id": root},
         }[tool]
-        captures_before = input_validation_mcp.callers.count
-        result = await client.call_tool(tool, {**arguments, **extra}, raise_on_error=False)
-        assert result.is_error
-        assert input_validation_mcp.callers.count == captures_before
+        for field, value in _undeclared_fields().items():
+            with subtests.test(field=field):
+                captures_before = input_validation_mcp.callers.count
+                result = await client.call_tool(tool, {**arguments, field: value}, raise_on_error=False)
+                assert result.is_error
+                assert input_validation_mcp.callers.count == captures_before
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("tool", ["create_filesystem_file", "create_filesystem_directory"])
-@pytest.mark.parametrize("extra", [
-    {"owner": "injected"}, {"caller": {}}, {"grants": []},
-    {"content": "SECRET"}, {"key": "/private/path"},
-])
-async def test_creation_metadata_rejects_undeclared_fields(
-    filesystem_invocation_mcp: FilesystemMcp, tool: str, extra: dict[str, Any],
-) -> None:
-    async with Client(filesystem_invocation_mcp.server) as client:
-        parent = await root_id(client)
-        captures_before = filesystem_invocation_mcp.callers.count
-        result = await client.call_tool(tool, {
-            "parent_id": parent, "name": "must-not-exist", "metadata": {**METADATA, **extra},
-        }, raise_on_error=False)
-        assert result.is_error
-        assert filesystem_invocation_mcp.callers.count == captures_before
-        children = await client.call_tool("list_filesystem_children", {"parent_id": parent})
-        assert children.structured_content == {"nodes": []}
 
 
 @pytest.mark.asyncio

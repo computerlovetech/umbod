@@ -1,3 +1,4 @@
+import json
 from asyncio import CancelledError
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -405,10 +406,33 @@ def test_manifest_snapshot_rejects_unsupported_versions(version: int, targets: d
         ValidatedManifestSnapshot.model_validate(manifest)
 
 
+def _configuration_schema(name: str, definition: dict[str, object]) -> dict[str, object]:
+    return {"configuration_schema_json": json.dumps({
+        "type": "object", "properties": {name: definition}, "required": [name], "additionalProperties": False,
+    })}
+
+
 @pytest.mark.parametrize("updates,error", [
     ({"http_targets": {"https://example.invalid": "Read issues"}}, UnsupportedManagedManifest),
     ({"display_name": " "}, UnsupportedManagedManifest),
     ({"configuration_schema_json": '{"type":"array"}'}, UnsupportedManagedConfiguration),
+    *[
+        pytest.param(_configuration_schema(name, {"type": "string", "title": "Workspace"}), UnsupportedManagedConfiguration, id=name)
+        for name in ("secret_token", "requestSubmit", "checkValidity", "reportValidity")
+    ],
+    *[
+        pytest.param(_configuration_schema("workspace", definition), UnsupportedManagedConfiguration, id=case)
+        for case, definition in (
+            ("object-field", {"type": "object"}),
+            ("excessive-minimum", {"type": "string", "minLength": 10000}),
+            ("credential-label", {"type": "string", "title": "Database password"}),
+            ("reference", {"type": "string", "$ref": "#"}),
+        )
+    ],
+    pytest.param(
+        {"configuration_schema_json": '{"type":"object","properties":{},"additionalProperties":true}'},
+        UnsupportedManagedConfiguration, id="open-schema",
+    ),
 ])
 @pytest.mark.asyncio
 async def test_submission_rejects_unsupported_managed_manifest_without_writing(

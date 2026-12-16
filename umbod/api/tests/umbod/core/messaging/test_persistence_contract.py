@@ -73,7 +73,8 @@ async def test_event_stream_rejects_negative_inputs(
 ) -> None:
     stream, _ = messaging_services
 
-    with pytest.raises(ValueError, match="cannot be negative"):
+    field = "sequence" if sequence < 0 else "limit"
+    with pytest.raises(ValueError, match=f"{field} cannot be negative"):
         await stream.list_after(sequence, limit)
 
 

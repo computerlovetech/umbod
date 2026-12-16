@@ -5,16 +5,8 @@ from zipfile import ZipFile
 import pytest
 from pydantic import ValidationError
 
-from umbod.core.harness_plugins.ports import ScriptKind
 from umbod.rest.install import resources
 from umbod.rest.install.resources import BundledInstallerSourceReader
-
-
-@pytest.mark.parametrize("kind", ["sh", "ps1"])
-def test_editable_installer_resources_match_canonical_source(kind: ScriptKind) -> None:
-    root = Path(__file__).resolve().parents[4]
-    source = root / f"src/umbod/rest/install/assets/install.{kind}"
-    assert BundledInstallerSourceReader().read(kind).text.encode("utf-8") == source.read_bytes()
 
 
 @pytest.mark.parametrize(

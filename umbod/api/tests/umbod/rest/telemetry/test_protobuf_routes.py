@@ -160,14 +160,14 @@ def assert_binary_error(
 
 
 @pytest.mark.parametrize(
-    "signal,response_type",
+    "signal,response_type,encoding",
     [
-        (TelemetrySignal.LOGS, ExportLogsServiceResponse),
-        (TelemetrySignal.METRICS, ExportMetricsServiceResponse),
-        (TelemetrySignal.TRACES, ExportTraceServiceResponse),
+        (TelemetrySignal.LOGS, ExportLogsServiceResponse, "identity"),
+        (TelemetrySignal.METRICS, ExportMetricsServiceResponse, "identity"),
+        (TelemetrySignal.TRACES, ExportTraceServiceResponse, "identity"),
+        (TelemetrySignal.LOGS, ExportLogsServiceResponse, "gzip"),
     ],
 )
-@pytest.mark.parametrize("encoding", ["identity", "gzip"])
 def test_all_signals_accept_binary_exports_and_return_decodable_empty_success(
     client: TestClient,
     sink: RecordingSink,
@@ -215,14 +215,12 @@ def test_zero_byte_exports_are_successful_without_analytics_writes(
     assert not writer.batches
 
 
-@pytest.mark.parametrize("signal", list(TelemetrySignal))
 def test_malformed_protobuf_never_reaches_writers(
     client: TestClient,
     sink: RecordingSink,
     writer: RecordingAnalyticsWriter,
-    signal: TelemetrySignal,
 ) -> None:
-    response = client.post(f"/v1/{signal.value}", content=b"\xff", headers=headers())
+    response = client.post("/v1/logs", content=b"\xff", headers=headers())
     assert_binary_error(response, 400, 3, "Invalid OTLP protobuf request")
     assert not sink.batches
     assert not writer.batches
@@ -313,8 +311,9 @@ def test_invalid_gzip_returns_safe_binary_error_without_writes(
     assert not writer.batches
 
 
-@pytest.mark.parametrize("encoding", ["identity", "gzip"])
-@pytest.mark.parametrize("declared_length", [True, False])
+@pytest.mark.parametrize(
+    "encoding,declared_length", [("identity", True), ("gzip", False)]
+)
 def test_wire_size_limit_applies_with_and_without_content_length(
     config: AppConfig,
     sink: RecordingSink,

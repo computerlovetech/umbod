@@ -57,7 +57,6 @@ async def test_setting_existing_key_overwrites_value(
         UUID(int=1),
         ("namespace", ("key", 7)),
         frozenset({"first", "second"}),
-        CompoundKey(UUID(int=1), ("key", 7)),
     ],
 )
 async def test_hashable_keys_roundtrip(

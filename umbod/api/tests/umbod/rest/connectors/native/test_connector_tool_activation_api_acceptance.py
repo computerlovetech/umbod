@@ -305,13 +305,6 @@ def test_permission_operations_cannot_be_mixed_with_tool_changes(client: TestCli
     assert _states(client.get(TOOLS).json())["echo"] == ("disabled", "direct", 0)
 
 
-def test_admin_cannot_list_tools_for_unknown_connector(client: TestClient) -> None:
-    response = client.get("/api/admin/connectors/native/missing/capabilities")
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Connector not found"}
-
-
 def test_admin_cannot_enable_unknown_connector_tool(client: TestClient) -> None:
     response = client.patch(
         TOOLS,

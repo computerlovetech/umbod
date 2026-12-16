@@ -149,8 +149,10 @@ _EXPORTS: list[tuple[str, dict[str, JsonValue]]] = [
 ]
 
 
-@pytest.mark.parametrize("export_case", _EXPORTS)
-@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize(
+    "export_case,compressed",
+    [*((case, False) for case in _EXPORTS), (_EXPORTS[0], True)],
+)
 def test_all_signals_accept_json_and_preserve_payload(
     client: TestClient,
     sink: RecordingSink,

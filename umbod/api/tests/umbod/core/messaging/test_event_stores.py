@@ -39,26 +39,12 @@ async def test_checkpoint_persists_across_store_instances(database: Database) ->
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('sequence', [-1, -10])
-async def test_checkpoint_rejects_negative_sequence(database: Database, sequence: int) -> None:
-    with pytest.raises(ValueError, match='cannot be negative'):
-        await DatabaseEventCheckpointStore(database).save_last_processed_sequence('consumer', sequence)
-
-
-@pytest.mark.asyncio
 async def test_checkpoint_rejects_regression_across_store_instances(database: Database) -> None:
     await DatabaseEventCheckpointStore(database).save_last_processed_sequence('consumer', 7)
     with pytest.raises(ValueError, match='lower checkpoint'):
         await DatabaseEventCheckpointStore(database).save_last_processed_sequence(
             'consumer', 6
         )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('limit', [-1, -10])
-async def test_event_stream_rejects_negative_limit(database: Database, limit: int) -> None:
-    with pytest.raises(ValueError, match='limit cannot be negative'):
-        await DatabaseEventStream(database).list_after(0, limit)
 
 
 @pytest.mark.asyncio
