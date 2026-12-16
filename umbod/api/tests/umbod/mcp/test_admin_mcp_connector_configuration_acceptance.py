@@ -4,6 +4,7 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import asdict, dataclass, replace
@@ -14,7 +15,6 @@ import httpx2
 import jwt
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
 from fastmcp import Client
 from umbod.core.connectors.downstream_mcp.probe import (
     DiscoveredCapabilities,
@@ -26,6 +26,10 @@ from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_con
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.tools import ToolResult
 from starlette.applications import Starlette
+from starlette.types import Receive, Scope, Send
+
+from tests.support.admin_applications import admin_application
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 
 from umbod.config import AppConfig, McpConfig
 from tests.mcp_fixtures import empty_connector_plugins
@@ -39,7 +43,11 @@ from umbod.mcp.metrics import CompletedToolInvocation, InvocationOutcome, Invoca
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.mcp.context import PublicAppConfig
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.main import create_app_with_dependency_factories
+from umbod.rest.connectors import downstream_mcp_router
+from umbod.rest.connectors.capabilities import router as capabilities_router
+from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
+from umbod.rest.groups import router as groups_router
+from umbod.rest.mcp_permissions.grant_routes import router as group_grant_router
 from umbod.rest.settings import APISettings
 
 READ_TOOL = "admin_inspect"
@@ -267,11 +275,13 @@ class ConnectorIsolationArrangement:
 
 class AdminConnectorConfigurationJourneyFactory:
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: AsyncExitStack
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: AsyncExitStack,
+        seed_routes: FastApiTestApplicationFactory,
     ) -> None:
         self._tmp_path = tmp_path
         self._monkeypatch = monkeypatch
         self._stack = stack
+        self._seed_routes = seed_routes
 
     def prepare_settings(
         self,
@@ -310,20 +320,29 @@ class AdminConnectorConfigurationJourneyFactory:
 
     @asynccontextmanager
     async def admin_client(self, config: PublicAppConfig) -> AsyncIterator[httpx2.AsyncClient]:
-        runtime = AppPersistenceRuntime(
-            database=config.persistence_runtime.database, readiness=config.persistence_runtime.readiness,
-        )
+        runtime = config.persistence_runtime
         seed_settings = APISettings.model_validate(config.settings.model_dump())
         seed_settings.admin_authentication.simulated_admin = True
-        factories = ConnectorApiDependencyFactories.from_settings(seed_settings, runtime, [])
-        app = create_app_with_dependency_factories(factories)
-        mounted_admin = next(route.app for route in app.routes if route.path == "/api/admin")
-        assert isinstance(mounted_admin, FastAPI)
-        mounted_admin.dependency_overrides[get_downstream_connector_probe] = inventory_probe
-        async with app.router.lifespan_context(app), httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), base_url="http://testserver",
-        ) as admin:
-            yield admin
+
+        @asynccontextmanager
+        async def seed_runtime(settings: APISettings) -> AsyncIterator[dict[str, object]]:
+            await runtime.readiness.ensure_ready()
+            factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+            yield {DEPENDENCY_FACTORIES_STATE_KEY: factories}
+
+        admin = self._seed_routes.create()
+        admin.dependency_overrides[get_downstream_connector_probe] = inventory_probe
+        app = admin_application(admin, seed_settings, runtime=seed_runtime)
+        async with app.router.lifespan_context(app) as state:
+            assert state is not None
+
+            async def seed_app(scope: Scope, receive: Receive, send: Send) -> None:
+                await app({**scope, "state": dict(state)}, receive, send)
+
+            async with httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=seed_app), base_url="http://testserver",
+            ) as client:
+                yield client
 
     async def __call__(
         self,
@@ -417,12 +436,20 @@ async def close_application_lifespan(
     await task
 
 
+@pytest.fixture(scope="module")
+def seed_routes() -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(
+        downstream_mcp_router, capabilities_router, groups_router, group_grant_router,
+        reuse_routes=os.environ.get("UMBOD_TEST_DISABLE_ROUTE_REUSE") != "1",
+    )
+
+
 @pytest_asyncio.fixture
 async def create_journey(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed_routes: FastApiTestApplicationFactory,
 ) -> AsyncIterator[AdminConnectorConfigurationJourneyFactory]:
     async with AsyncExitStack() as stack:
-        yield AdminConnectorConfigurationJourneyFactory(tmp_path, monkeypatch, stack)
+        yield AdminConnectorConfigurationJourneyFactory(tmp_path, monkeypatch, stack, seed_routes)
 
 
 @pytest.mark.asyncio

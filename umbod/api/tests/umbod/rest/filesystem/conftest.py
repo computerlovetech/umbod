@@ -4,7 +4,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from umbod.core.filesystem import Principal, PrincipalType
+from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
 from umbod.core.groups.models import RegisterGroup
+from umbod.core.persistence import Database
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
@@ -45,6 +48,11 @@ class FilesystemHttp:
     app: FastAPI
     root: FastAPI
     runtime: FilesystemRestRuntime
+
+
+@dataclass
+class SeededFilesystemHttp(FilesystemHttp):
+    home_id: str
 
 
 def create_shared_namespace(http: FilesystemHttp, access: Literal["read", "read_write"]) -> SharedNamespaceView:
@@ -129,22 +137,20 @@ def _unseeded_filesystem_client(root: FastAPI) -> Iterator[FilesystemHttp]:
         yield FilesystemHttp(client, app, root, runtime)
 
 
-def _seed_filesystem(http: FilesystemHttp) -> None:
-    assert http.client.get("/api/me/filesystem/namespaces").status_code == 200
-    database = http.runtime.persistence_runtime.database
-    http.client.portal.call(create_group_management(database).register_group, RegisterGroup(group_id="team"))
-    http.client.portal.call(
-        create_provider_group_mappings_service(database).replace,
+async def _seed_groups(database: Database) -> None:
+    await create_group_management(database).register_group(RegisterGroup(group_id="team"))
+    await create_provider_group_mappings_service(database).replace(
         "administrator",
         (ProviderGroupMapping(external_value="team", group_id="team"),),
     )
 
 
-@contextmanager
-def _filesystem_client(root: FastAPI) -> Iterator[FilesystemHttp]:
-    with _unseeded_filesystem_client(root) as http:
-        _seed_filesystem(http)
-        yield http
+async def _seed_filesystem(database: Database) -> str:
+    home = await DatabaseNamespaceRegistry(database).provision_personal(
+        Principal(type=PrincipalType.USER, issuer="issuer", id="alice"),
+    )
+    await _seed_groups(database)
+    return str(home.root_node_id)
 
 
 @pytest.fixture
@@ -154,13 +160,16 @@ def filesystem_unseeded_http(filesystem_settings: AppConfig) -> Iterator[Filesys
 
 
 @pytest.fixture
-def filesystem_http(filesystem_unseeded_http: FilesystemHttp) -> FilesystemHttp:
-    _seed_filesystem(filesystem_unseeded_http)
-    return filesystem_unseeded_http
+def filesystem_http(filesystem_unseeded_http: FilesystemHttp) -> SeededFilesystemHttp:
+    http = filesystem_unseeded_http
+    home_id = http.client.portal.call(_seed_filesystem, http.runtime.persistence_runtime.database)
+    return SeededFilesystemHttp(http.client, http.app, http.root, http.runtime, home_id)
 
 
 @pytest.fixture
 def filesystem_full_http(filesystem_settings: AppConfig) -> Iterator[FilesystemHttp]:
     root = create_app(filesystem_settings, [], user_verifier=AcceptedTestVerifier())
-    with _filesystem_client(root) as http:
+    with _unseeded_filesystem_client(root) as http:
+        assert http.client.get("/api/me/filesystem/namespaces").status_code == 200
+        http.client.portal.call(_seed_groups, http.runtime.persistence_runtime.database)
         yield http

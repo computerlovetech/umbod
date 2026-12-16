@@ -46,7 +46,9 @@ from umbod.mcp.filesystem.argument_errors import FilesystemArgumentErrorsTool
 from umbod.mcp.filesystem.browsing.tool import FilesystemBrowseTool
 from umbod.mcp.filesystem.deletion import McpFilesystemDeletionApproval
 from umbod.mcp.filesystem.deletion.tool import FilesystemDeleteFileTool
+from umbod.mcp.filesystem.update import FilesystemUpdateNodeTool
 from umbod.mcp.filesystem.uploads.one_shot import FilesystemUploadTool
+from umbod.mcp.filesystem.uploads.sessions import FilesystemBeginUploadTool, FilesystemCompleteUploadTool
 from umbod.mcp.filesystem.sharing import FilesystemSearchSharingRecipientsTool, FilesystemShareTool
 from umbod.mcp.filesystem.discovery import FilesystemToolVisibility, FilesystemVisibilityMiddleware
 from tests.support import InMemoryMcpMetricsRecorder
@@ -166,6 +168,18 @@ def _upload(state: FilesystemState) -> Tool:
     return _bind(state, FilesystemUploadTool(state.callers, state.services))
 
 
+def _begin_upload(state: FilesystemState) -> Tool:
+    return _bind(state, FilesystemBeginUploadTool(state.callers, state.services))
+
+
+def _complete_upload(state: FilesystemState) -> Tool:
+    return _bind(state, FilesystemCompleteUploadTool(state.callers, state.services))
+
+
+def _update(state: FilesystemState) -> Tool:
+    return _bind(state, FilesystemUpdateNodeTool(state.callers, state.services))
+
+
 def _delete(state: FilesystemState) -> Tool:
     return _bind(state, FilesystemDeleteFileTool(state.callers, state.services, state.approval))
 
@@ -180,6 +194,10 @@ def _share(state: FilesystemState) -> Tool:
 
 BROWSING = FastMcpTestApplicationFactory((BuiltinTool(_browse, frozenset({"ls", "tree", "stat", "home", "namespaces"})),))
 UPLOAD = FastMcpTestApplicationFactory((*BROWSING.tools, BuiltinTool(_upload, frozenset())))
+UPLOAD_SESSIONS = FastMcpTestApplicationFactory((
+    BuiltinTool(_begin_upload, frozenset()), BuiltinTool(_complete_upload, frozenset()),
+))
+UPDATE = FastMcpTestApplicationFactory((BuiltinTool(_update, frozenset()),))
 DELETION = FastMcpTestApplicationFactory((BuiltinTool(_delete, frozenset()),))
 SHARING = FastMcpTestApplicationFactory((BuiltinTool(_search, frozenset()), BuiltinTool(_share, frozenset())))
 
@@ -224,6 +242,28 @@ def _validation_server(
     if os.environ.get("UMBOD_TEST_FULL_MCP_REGISTRATION") == "1":
         return create_filesystem_server(state, filtered=False)
     return create_filesystem_server(state, filtered=False, focused=factory)
+
+
+@pytest.fixture
+def input_validation_mcp(filesystem_state: FilesystemState, tool: str) -> FilesystemMcp:
+    factory = {
+        "filesystem_browse": BROWSING,
+        "update_filesystem_node": UPDATE,
+        "filesystem_upload": UPLOAD,
+        "filesystem_begin_upload": UPLOAD_SESSIONS,
+        "filesystem_complete_upload": UPLOAD_SESSIONS,
+        "filesystem_delete_file": DELETION,
+        "filesystem_search_sharing_recipients": SHARING,
+        "filesystem_share": SHARING,
+    }.get(tool)
+    if factory is None:
+        return create_filesystem_server(filesystem_state, filtered=False)
+    return _validation_server(filesystem_state, factory)
+
+
+@pytest.fixture
+def update_validation_mcp(filesystem_state: FilesystemState) -> FilesystemMcp:
+    return _validation_server(filesystem_state, UPDATE)
 
 
 @pytest.fixture

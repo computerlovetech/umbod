@@ -12,6 +12,7 @@ from mcp.types import ResourceLink
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.infrastructure import create_access_control_driver, create_filesystem_transactions
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
+from umbod.core.filesystem.models import NodeMetadata, UnspecifiedContentType
 from umbod.core.filesystem.transactions import FilesystemSession
 from umbod.core.filesystem.updates import NodeUpdateService
 from .conftest import FilesystemMcp
@@ -165,15 +166,19 @@ async def test_node_update_partial_metadata_preserves_attributes_and_placement(
     {"metadata": {"attributes": {"description": "x"}}, "parent_id": {}, "expected_revision": 1},
 ])
 async def test_node_update_rejects_invalid_metadata_and_structural_values(
-    filesystem_invocation_mcp: FilesystemMcp, arguments: dict[str, object],
+    update_validation_mcp: FilesystemMcp, arguments: dict[str, object],
 ) -> None:
-    async with Client(filesystem_invocation_mcp.server) as client:
-        node_id = await create_node(client, await root_id(client), "node", "file")
-        result = await client.call_tool(TOOL, {"node_id": node_id, **arguments}, raise_on_error=False)
-    assert result.is_error
-    stored = await filesystem_invocation_mcp.services.browsing().get_node(
-        filesystem_invocation_mcp.callers.capture(), UUID(node_id),
+    filesystem = update_validation_mcp
+    caller = filesystem.callers.capture()
+    home = await filesystem.services.homes().get_or_provision(caller)
+    node = await filesystem.services.creation().create_file(
+        caller, home.id, "node", NodeMetadata(content_type=UnspecifiedContentType(), attributes={}),
     )
+    async with Client(filesystem.server) as client:
+        result = await client.call_tool(TOOL, {"node_id": str(node.id), **arguments}, raise_on_error=False)
+    assert result.is_error
+    assert result.content[0].text.startswith("filesystem_invalid_update:")
+    stored = await filesystem.services.browsing().get_node(caller, node.id)
     assert stored.revision == 1
     assert stored.metadata.attributes == {}
 

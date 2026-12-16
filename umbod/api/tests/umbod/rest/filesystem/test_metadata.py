@@ -2,15 +2,15 @@ from uuid import uuid4
 
 import pytest
 
-from .conftest import FilesystemHttp
+from .conftest import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_file
 from .test_http_contract import BASE
 
 
 @pytest.fixture(params=["file", "directory"])
-def described_node(filesystem_http: FilesystemHttp, request: pytest.FixtureRequest) -> dict[str, object]:
+def described_node(filesystem_http: SeededFilesystemHttp, request: pytest.FixtureRequest) -> dict[str, object]:
     client = filesystem_http.client
-    root = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root = filesystem_http.home_id
     if request.param == "file":
         response = upload_file(client, f"{BASE}/nodes/{root}/uploads", "file", b"bytes")
     else:

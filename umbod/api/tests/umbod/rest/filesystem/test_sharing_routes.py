@@ -26,26 +26,25 @@ from umbod.rest.authentication.verifiers import SimulatedJwtVerifier
 from umbod.rest.filesystem import deps
 from umbod.rest.filesystem.deps import get_filesystem_sharing
 
-from .conftest import FilesystemHttp
+from .conftest import FilesystemHttp, SeededFilesystemHttp
 from .test_http_contract import BASE, BODY
 
 OPAQUE = '"' + "a" * 64 + '"'
 
 
 @pytest.fixture
-def sharing_http(filesystem_http: FilesystemHttp) -> FilesystemHttp:
+def sharing_http(filesystem_http: SeededFilesystemHttp) -> SeededFilesystemHttp:
     filesystem_http.runtime.settings.admin_authentication.mode = "jwt"
     return filesystem_http
 
 
 @pytest.fixture
-def private_node(sharing_http: FilesystemHttp) -> dict[str, object]:
-    return create_private_node(sharing_http)
+def private_node(sharing_http: SeededFilesystemHttp) -> dict[str, object]:
+    return create_private_node(sharing_http, sharing_http.home_id)
 
 
-def create_private_node(sharing_http: FilesystemHttp) -> dict[str, object]:
-    root = sharing_http.client.get(BASE + "/browse").json()["node"]
-    response = sharing_http.client.post(f"{BASE}/nodes/{root['id']}/directories", json=BODY)
+def create_private_node(sharing_http: FilesystemHttp, home_id: str) -> dict[str, object]:
+    response = sharing_http.client.post(f"{BASE}/nodes/{home_id}/directories", json=BODY)
     assert response.status_code == 201
     return response.json()
 
@@ -288,7 +287,8 @@ def test_nonadmin_owner_can_select_registered_groups_without_admin_catalogue_acc
 ) -> None:
     sharing_http = filesystem_full_http
     sharing_http.runtime.settings.admin_authentication.mode = "jwt"
-    private_node = create_private_node(sharing_http)
+    home_id = sharing_http.client.get(BASE + "/browse").json()["node"]["id"]
+    private_node = create_private_node(sharing_http, home_id)
 
     def reject_admin_token(self: SimulatedJwtVerifier, token: str) -> JwtClaims:
         raise JwtVerificationError()

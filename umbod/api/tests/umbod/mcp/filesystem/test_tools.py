@@ -14,7 +14,7 @@ from umbod.core.callers import AuthenticationProvenance
 from umbod.mcp.tools.registration import ObservedFunctionTool
 from tests.support.fastmcp_applications import FastMcpTestApplicationFactory
 from .conftest import (
-    BROWSING, DELETION, SHARING, UPLOAD, FilesystemMcp, FilesystemState, caller_snapshot,
+    BROWSING, DELETION, SHARING, UPDATE, UPLOAD, UPLOAD_SESSIONS, FilesystemMcp, FilesystemState, caller_snapshot,
     create_filesystem_server, open_filesystem_state,
 )
 
@@ -74,6 +74,8 @@ async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: Fi
     (BROWSING, {"filesystem_browse"}),
     (DELETION, {"filesystem_delete_file"}),
     (UPLOAD, {"filesystem_browse", "filesystem_upload"}),
+    (UPLOAD_SESSIONS, {"filesystem_begin_upload", "filesystem_complete_upload"}),
+    (UPDATE, {"update_filesystem_node"}),
     (SHARING, {"filesystem_search_sharing_recipients", "filesystem_share"}),
 ])
 async def test_focused_tools_match_full_registration_and_own_their_schemas(
@@ -105,6 +107,9 @@ async def test_focused_tools_match_full_registration_and_own_their_schemas(
     ("filesystem_browse", "filesystem_invalid_browse"),
     ("filesystem_delete_file", "filesystem_invalid_delete"),
     ("filesystem_upload", "filesystem_invalid_upload"),
+    ("filesystem_begin_upload", "filesystem_invalid_upload"),
+    ("filesystem_complete_upload", "filesystem_invalid_upload"),
+    ("update_filesystem_node", "filesystem_invalid_update"),
     ("filesystem_search_sharing_recipients", "filesystem_invalid_sharing"),
     ("filesystem_share", "filesystem_invalid_sharing"),
 ])

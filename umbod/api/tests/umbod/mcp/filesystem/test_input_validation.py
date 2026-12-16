@@ -38,19 +38,19 @@ async def test_otherwise_valid_creation_rejects_authority_extras_without_creatin
     {"owner": "injected"}, {"caller": {}}, {"grants": []}, {"content": "SECRET"},
 ])
 async def test_browsing_rejects_extras_before_invocation(
-    filesystem_invocation_mcp: FilesystemMcp, tool: str, extra: dict[str, Any],
+    input_validation_mcp: FilesystemMcp, tool: str, extra: dict[str, Any],
 ) -> None:
-    async with Client(filesystem_invocation_mcp.server) as client:
+    async with Client(input_validation_mcp.server) as client:
         root = await root_id(client)
         arguments = {
             "filesystem_browse": {"operation": "home"},
             "get_filesystem_node": {"node_id": root},
             "list_filesystem_children": {"parent_id": root},
         }[tool]
-        captures_before = filesystem_invocation_mcp.callers.count
+        captures_before = input_validation_mcp.callers.count
         result = await client.call_tool(tool, {**arguments, **extra}, raise_on_error=False)
         assert result.is_error
-        assert filesystem_invocation_mcp.callers.count == captures_before
+        assert input_validation_mcp.callers.count == captures_before
 
 
 @pytest.mark.asyncio
@@ -122,11 +122,11 @@ async def test_authority_named_metadata_attributes_are_only_data(filesystem_invo
     ("filesystem_share", {"node_id": NODE_ID, "group_id": "writers", "permissions": ["SECRET_VALUE"]}, "permissions"),
 ])
 async def test_argument_errors_identify_safe_fields_without_echoing_input_or_performing_io(
-    filesystem_invocation_mcp: FilesystemMcp, tool: str, arguments: dict[str, Any], field: str,
+    input_validation_mcp: FilesystemMcp, tool: str, arguments: dict[str, Any], field: str,
     caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server) as client:
+    captures = input_validation_mcp.callers.count
+    async with Client(input_validation_mcp.server) as client:
         result = await client.call_tool(tool, arguments, raise_on_error=False)
 
     assert result.is_error
@@ -143,5 +143,5 @@ async def test_argument_errors_identify_safe_fields_without_echoing_input_or_per
     assert "SECRET" not in caplog.text
     captured = capsys.readouterr()
     assert "SECRET" not in captured.out + captured.err
-    assert filesystem_invocation_mcp.callers.count == captures
-    assert filesystem_invocation_mcp.content.put_count == 0
+    assert input_validation_mcp.callers.count == captures
+    assert input_validation_mcp.content.put_count == 0

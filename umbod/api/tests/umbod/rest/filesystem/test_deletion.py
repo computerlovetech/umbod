@@ -6,15 +6,15 @@ from umbod.infrastructure import create_access_control_driver
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.filesystem.deps import get_filesystem_content_driver
 
-from .conftest import FilesystemHttp
+from .conftest import FilesystemHttp, SeededFilesystemHttp
 from .test_content import RecordingContentDriver, begin_upload, upload_file
 from .test_http_contract import BASE, BODY
 
 
 @pytest.fixture
-def published_file(filesystem_http: FilesystemHttp) -> dict[str, object]:
+def published_file(filesystem_http: SeededFilesystemHttp) -> dict[str, object]:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     response = upload_file(client, f"{BASE}/nodes/{root_id}/uploads", "file.bin", b"payload")
     assert response.status_code == 201
     return response.json()

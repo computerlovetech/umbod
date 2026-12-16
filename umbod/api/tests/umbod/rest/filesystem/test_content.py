@@ -12,13 +12,13 @@ from umbod.infrastructure import InMemoryContentConfig, create_content_driver
 from umbod.rest.filesystem.deps import get_filesystem_content_driver, get_filesystem_upload_clock
 from tests.umbod.core.filesystem.test_upload_sessions import Clock
 
-from .conftest import FilesystemHttp
+from .conftest import FilesystemHttp, SeededFilesystemHttp
 from .test_http_contract import BASE
 
 
 @pytest.fixture
-def upload_path(filesystem_http: FilesystemHttp) -> str:
-    root_id = filesystem_http.client.get(f"{BASE}/browse").json()["node"]["id"]
+def upload_path(filesystem_http: SeededFilesystemHttp) -> str:
+    root_id = filesystem_http.home_id
     return f"{BASE}/nodes/{root_id}/uploads"
 
 

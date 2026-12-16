@@ -10,7 +10,7 @@ from umbod.core.persistence import Database
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.filesystem.deps import get_filesystem_database
 
-from .conftest import FilesystemHttp
+from .conftest import FilesystemHttp, SeededFilesystemHttp
 
 BASE = "/api/me/filesystem"
 METADATA = {"content_type": {}, "attributes": {"label": "safe"}}
@@ -75,10 +75,10 @@ def test_all_paths_deny_untrusted_or_ungranted_callers(
     {**BODY, "caller": {}}, {**BODY, "content": {"key": "secret"}},
 ])
 def test_creation_rejects_invalid_or_authority_injecting_bodies(
-    filesystem_http: FilesystemHttp, body: dict[str, object],
+    filesystem_http: SeededFilesystemHttp, body: dict[str, object],
 ) -> None:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     response = client.post(f"{BASE}/nodes/{root_id}/directories", json=body)
     assert response.status_code == 422
     assert client.get(f"{BASE}/nodes/{root_id}/children").json() == {"nodes": []}
@@ -86,10 +86,10 @@ def test_creation_rejects_invalid_or_authority_injecting_bodies(
 
 @pytest.mark.parametrize("field", ["owner", "content", "caller", "grants", "unexpected"])
 def test_creation_rejects_nested_metadata_extras(
-    filesystem_http: FilesystemHttp, field: str,
+    filesystem_http: SeededFilesystemHttp, field: str,
 ) -> None:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     response = client.post(f"{BASE}/nodes/{root_id}/directories", **creation_payload("directories", {
         **BODY, "metadata": {**METADATA, field: "injected"},
     }))
