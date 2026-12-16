@@ -26,47 +26,40 @@ codes: dict[str, dict[str, str]] = {}
 tokens: dict[str, str] = {}
 refresh_tokens: dict[str, dict[str, str]] = {}
 registered_clients: dict[str, dict[str, Any]] = {}
-counters: dict[str, int] = {"calls": 0, "exchanges": 0, "token_requests": 0, "refreshes": 0, "unauthorized": 0, "discoveries": 0, "registrations": 0, "authorizations": 0}
+counters: dict[str, int] = {"calls": 0, "forwarded": 0, "exchanges": 0, "token_requests": 0, "refreshes": 0, "unauthorized": 0, "discoveries": 0, "registrations": 0, "authorizations": 0}
 modes: dict[str, str] = {}
 refresh_release: dict[str, asyncio.Event] = {}
 
 
-def owner_server(owner: str) -> FastMCP:
+def owner_server(owner: str, mode: str) -> FastMCP:
     server = FastMCP("Controlled personal resource")
 
-    @server.tool(description=f"Private inventory for {owner}")
-    def echo_owner(message: str) -> dict[str, str]:
+    def respond(message: str) -> dict[str, str]:
         counters["calls"] += 1
         return {"owner": owner, "message": message}
 
+    def revised(message: Annotated[str, Field(min_length=1)]) -> dict[str, str]:
+        return respond(message)
+
+    if mode != "lose_echo":
+        description = "Edited inventory" if mode == "editorial" else f"Private inventory for {owner}"
+        server.tool(name="echo_owner", description=description)(revised if mode == "change_echo" else respond)
     if owner == "alice":
-        @server.tool(description="Private Alice inventory")
-        def exclusive_alice(message: str) -> dict[str, str]:
-            counters["calls"] += 1
-            return {"owner": owner, "message": message}
+        server.tool(name="exclusive_alice", description="Private Alice inventory")(respond)
+    if mode == "add_tool":
+        server.tool(name="post_invoice", description="Post an invoice")(respond)
     return server
 
 
-servers = {owner: owner_server(owner) for owner in ("alice", "bob")}
-apps = {owner: server.http_app(path="/mcp", stateless_http=True, json_response=True) for owner, server in servers.items()}
-
-
-def add_inventory_tool(description: str, changed_schema: bool) -> None:
-    if changed_schema:
-        @servers["alice"].tool(name="added_alice", description=description)
-        def changed_added_alice(message: Annotated[str, Field(min_length=1)]) -> dict[str, str]:
-            counters["calls"] += 1
-            return {"owner": "alice", "message": message}
-        return
-
-    @servers["alice"].tool(description=description)
-    def added_alice(message: str) -> dict[str, str]:
-        counters["calls"] += 1
-        return {"owner": "alice", "message": message}
+apps = {
+    (owner, mode): owner_server(owner, mode).http_app(path="/mcp", stateless_http=True, json_response=True)
+    for owner in ("alice", "bob")
+    for mode in ("normal", "add_tool", "change_echo", "lose_echo", "editorial")
+}
 
 
 @asynccontextmanager
-async def lifespan(app: Starlette) -> AsyncIterator[None]:
+async def lifespan(_app: Starlette) -> AsyncIterator[None]:
     async with AsyncExitStack() as stack:
         for downstream in apps.values():
             await stack.enter_async_context(downstream.lifespan(downstream))
@@ -184,7 +177,7 @@ async def authorize(request: Request) -> Response:
     registered = registered_clients.get(client_id)
     valid_client = client_id == "kind-personal-client" or registered is not None
     if (
-        owner not in apps or not valid_client
+        (owner, "normal") not in apps or not valid_client
         or parameters.get("code_challenge_method") != "S256"
         or not parameters.get("code_challenge") or not parameters.get("state")
         or parameters.get("response_type") != "code"
@@ -276,9 +269,6 @@ async def control(request: Request) -> Response:
         payload = await request.json()
         owner = payload["owner"]
         modes[owner] = payload["mode"]
-        if owner == "alice" and payload["mode"] in ("add_tool", "change_tool"):
-            description = "New private Alice inventory" if payload["mode"] == "add_tool" else "Changed private Alice inventory"
-            add_inventory_tool(description, changed_schema=payload["mode"] == "change_tool")
         if payload["mode"] == "refresh_hold":
             refresh_release[owner] = asyncio.Event()
         elif owner in refresh_release:
@@ -302,9 +292,13 @@ async def application(scope: dict[str, Any], receive: Any, send: Any) -> None:
             response = JSONResponse({"error": "insufficient_scope"}, status_code=403)
             await response(scope, receive, send)
             return
+        app = apps.get((owner, modes.get(owner, "normal")), apps[owner, "normal"])
         if scope["method"] == "POST":
             body = await Request(scope, receive).body()
-            if json.loads(body).get("method") == "tools/list":
+            method = json.loads(body).get("method")
+            if method == "tools/call":
+                counters["forwarded"] += 1
+            if method == "tools/list":
                 counters["discoveries"] += 1
 
             body_delivered = False
@@ -316,9 +310,9 @@ async def application(scope: dict[str, Any], receive: Any, send: Any) -> None:
                 body_delivered = True
                 return {"type": "http.request", "body": body, "more_body": False}
 
-            await apps[owner](scope, replay_body, send)
+            await app(scope, replay_body, send)
             return
-        await apps[owner](scope, receive, send)
+        await app(scope, receive, send)
         return
     await router(scope, receive, send)
 

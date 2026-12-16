@@ -26,6 +26,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
     validate_contract_schema,
 )
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalAuthorizationHealthUnavailable
+from umbod.mcp.connector_scope import current_request_connector_scope
 from umbod.mcp.signals.diagnostics import invocation_failure
 from typing import Any, Literal
 
@@ -215,11 +216,17 @@ class AuthorizedPersonalTool(AuthorizedDownstreamTool):
     def same_discovery_identity(self, other: "AuthorizedPersonalTool") -> bool:
         return self._command == other._command
 
+    def _in_request_scope(self) -> bool:
+        scope = current_request_connector_scope()
+        return not scope or scope == self._command.identity.connector_id
+
     async def is_authorized(self) -> bool:
-        return await self._discovery.is_authorized(self._command, self._scope)
+        return self._in_request_scope() and await self._discovery.is_authorized(self._command, self._scope)
 
     async def _invoke_downstream(self, arguments: dict[str, Any]) -> ToolResult:
         try:
+            if not self._in_request_scope():
+                raise PersonalRuntimeUnavailable("Personal tool unavailable")
             result = await self._runtime.execute(self._command.model_copy(update={"arguments": arguments}))
             downstream = CallToolResult(
                 content=result.result["content"],

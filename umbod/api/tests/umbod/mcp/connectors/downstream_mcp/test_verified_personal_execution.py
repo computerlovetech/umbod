@@ -9,7 +9,7 @@ from pydantic import SecretStr
 
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
-from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
+from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool, replace_policy
 from tests.umbod.mcp.test_personal_caller import _settings
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled
@@ -51,11 +51,22 @@ async def test_retained_tool_cannot_cross_owner_inventory_and_fresh_tool_uses_ow
     marker = auth_context_var.set(AuthenticatedUser(bob_token))
     try:
         assert (await held.run({"value": "same"})).is_error
+        assert await provider.get_tool("Personal_read") is None
+        assert await provider.eligible_search_candidates() == []
+        await replace_policy(runtime_case, (bob_tool,))
+        await provider.reconcile_runtime()
         bob_held = await provider.get_tool("Personal_read")
         assert bob_held.parameters["properties"]["value"]["type"] == "integer"
         candidates = await provider.eligible_search_candidates()
         assert candidates[0].input_schema["properties"]["value"]["type"] == "integer"
         assert (await bob_held.run({"value": 7})).structured_content == {"owner": "bob"}
+    finally:
+        auth_context_var.reset(marker)
+    marker = auth_context_var.set(AuthenticatedUser(alice_token))
+    try:
+        assert await provider.get_tool("Personal_read") is None
+        assert await provider.eligible_search_candidates() == []
+        assert (await held.run({"value": "same"})).is_error
     finally:
         auth_context_var.reset(marker)
     assert [call.target.access_token.get_secret_value() for call in execution.transport.calls] == ["owner-token", "bob-only-token"]

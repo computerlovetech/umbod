@@ -308,6 +308,7 @@ async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettin
     discovery = create_downstream_mcp_discovery(infrastructure_settings, create_downstream_mcp_probe(infrastructure_settings, stores.credentials))
     discovery_runtime = create_downstream_discovery_runtime(
         DownstreamRuntimeStores(
+            personal_policies=stores.personal_tool_policies,
             definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs,
             publishing=stores.publishing, activations=stores.activations,
             descriptions=mcp.capability_description_overrides,

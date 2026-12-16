@@ -15,11 +15,12 @@ from tests.support.personal_discovery_events import events
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_audit import KeyT, ResultT, RowT
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import InventoryTransport, approved_tool, replace_policy
+from umbod.core.capabilities import CapabilityIdentity
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.models import DiscoveredTool, DiscoveredToolWithOutputSchema, ToolIdentity
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeTarget, PersonalRuntimeUnavailable, PersonalToolInventory
-from umbod.core.connectors.downstream_mcp.personal.tools import MissingInventoryRevision, PersonalToolDiscoveryService, PersonalToolObservation, PresentInventoryRevision, SavePersonalToolObservation
+from umbod.core.connectors.downstream_mcp.personal.tools import AdmitPersonalTool, MissingInventoryRevision, PersonalToolDiscoveryService, PersonalToolObservation, PresentInventoryRevision, SavePersonalToolObservation
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE, PersonalToolObservationRecord, PersonalToolObservationRecordKey
 from umbod.core.persistence import AllFields, DatabaseSession, NoFilter, PersistenceDecodingError, PersistenceOperationError, Query, Table, TransactionMode, Unordered, UpsertCommand
@@ -44,7 +45,7 @@ async def replace_document(case: RuntimeCase, document: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_new_tools_require_explicit_rediscovery_without_admin_tool_policy(runtime_case: RuntimeCase) -> None:
+async def test_rediscovery_adds_private_tools_but_does_not_authorize_execution(runtime_case: RuntimeCase) -> None:
     access = runtime_case.bundle.personal_tool_access
     assert (await access.admit_discovery(runtime_case.query)).inventory_revision == MissingInventoryRevision(kind="missing")
     assert await read_available(runtime_case.bundle, runtime_case.query) == ()
@@ -58,6 +59,13 @@ async def test_new_tools_require_explicit_rediscovery_without_admin_tool_policy(
     assert tuple(record.tool.identity.downstream_name for record in after) == ("read", "future")
     assert after[0].inventory_revision != before[0].inventory_revision
     assert not (await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))).found
+    for record in after:
+        with pytest.raises(PersonalRuntimeUnavailable):
+            await access.admit(AdmitPersonalTool(
+                query=runtime_case.query,
+                identity=CapabilityIdentity(connector_kind="downstream_mcp", connector_id="personal", capability_kind="tool", capability_key=record.tool.identity.downstream_name),
+                inventory_revision=record.inventory_revision, fingerprint=record.fingerprint,
+            ))
 
 
 @pytest.mark.asyncio

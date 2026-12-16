@@ -1,4 +1,4 @@
-from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import personal_discovery_with_policy
+from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import personal_discovery_with_policy, personal_policies
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -139,7 +139,7 @@ async def _provider(
         await publishing.publish_connector(connector_id)
         for capability_kind, capability_key in (("tool", "forecast"), ("prompt", "weather_prompt"), ("resource", f"data://{connector_id}/weather"), ("resource_template", f"data://{connector_id}/{{city}}")):
             await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind=capability_kind, capability_key=capability_key), ActivationStatus.ENABLED)
-    discovery = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
+    discovery = create_downstream_discovery_runtime(DownstreamDiscoveryStores(personal_policies=personal_policies(database), definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery.reconcile()
     factory = InMemoryServerClientFactory(servers)
     signals = invocation_signals(InMemoryMcpMetricsRecorder())

@@ -5,6 +5,7 @@ from umbod.core.activation import ActivationStatus, ActivationStore, CapabilityR
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, ConnectorCapabilityDescriptionOverrideStore, OverriddenCapabilityDescription
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamCapabilityRecord, normalize_catalog
 from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
+from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolPolicyStore
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, ConnectorIdQuery, CredentialFound, EncryptedCredentialStore, ToolCatalogFound, ToolCatalogStore
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.mcp.connectors.downstream_mcp.runtime.models import DownstreamDiscoverySnapshot
@@ -13,6 +14,7 @@ from umbod.mcp.connectors.downstream_mcp.namespaces import PersonalToolNamespace
 
 @dataclass(frozen=True)
 class DownstreamDiscoveryStores:
+    personal_policies: PersonalToolPolicyStore
     definitions: ConnectorDefinitionStore
     credentials: EncryptedCredentialStore
     catalogs: ToolCatalogStore
@@ -36,11 +38,15 @@ class StoreBackedDownstreamDiscoveryLoader:
         published: list[DownstreamCapabilityRecord] = []
         available: list[DownstreamCapabilityRecord] = []
         catalogs: list[tuple[str, ToolCatalogFound]] = []
+        personal_contracts: dict[tuple[str, str], str] = {}
         for definition in definitions:
-            if uses_personal_oauth(definition):
-                continue
             connector_id = definition.connector_id
             query = ConnectorIdQuery(connector_id=connector_id)
+            if uses_personal_oauth(definition):
+                if connector_id in published_ids:
+                    active = await self._stores.personal_policies.active_contracts(query)
+                    personal_contracts.update({(connector_id, name): fingerprint for name, fingerprint in active.items()})
+                continue
             catalog = await self._stores.catalogs.get(query)
             if not isinstance(catalog, ToolCatalogFound):
                 continue
@@ -58,4 +64,4 @@ class StoreBackedDownstreamDiscoveryLoader:
                 ref = CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind=identity.capability_kind, capability_key=identity.capability_key)
                 if await self._stores.activations.get_status(ref) == ActivationStatus.ENABLED:
                     available.append(record)
-        return DownstreamDiscoverySnapshot(definitions=definitions, published_connector_ids=published_ids, records=tuple(all_records), namespaces=namespaces, published_records=tuple(published), available_records=tuple(available), catalogs=tuple(catalogs), descriptions=descriptions)
+        return DownstreamDiscoverySnapshot(personal_contracts=MappingProxyType(personal_contracts), definitions=definitions, published_connector_ids=published_ids, records=tuple(all_records), namespaces=namespaces, published_records=tuple(published), available_records=tuple(available), catalogs=tuple(catalogs), descriptions=descriptions)

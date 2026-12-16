@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
 
+from .activation import ActivatePersonalTools, PersonalToolReview, PersonalTools
 from .runtime_models import PersonalRuntimeAuthorizationQuery, PersonalToolResult
 from .models import (
     AdmitPersonalTool,
@@ -25,8 +26,6 @@ if TYPE_CHECKING:
 
 
 class PersonalToolDiscoveryReader(Protocol):
-    async def read(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]: ...
-
     async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]: ...
 
 
@@ -34,7 +33,15 @@ class PersonalToolRuntime(Protocol):
     async def execute(self, command: InvokePersonalTool) -> PersonalToolResult: ...
 
 
+class PersonalToolAdministration(Protocol):
+    async def review(self, query: PersonalToolReview) -> PersonalTools: ...
+
+    async def activate(self, command: ActivatePersonalTools) -> PersonalTools: ...
+
+
 class PersonalToolPolicyStore(Protocol):
+    async def active_contracts(self, query: ConnectorIdQuery) -> dict[str, str]: ...
+
     async def get(self, query: ConnectorIdQuery) -> PersonalToolPolicy | UnconfiguredPersonalToolPolicy: ...
 
     async def replace(self, command: ReplacePersonalToolPolicy) -> PersonalToolPolicyReplacement: ...

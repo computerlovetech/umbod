@@ -5,7 +5,7 @@ from tests.umbod.core.connectors.downstream_mcp.personal_caller_support import c
 from dataclasses import dataclass
 
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase
-from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
+from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool, enable_tool, replace_policy
 from umbod.core.capabilities import CapabilityIdentity
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import InMemoryPersonalMcpTransport
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalToolInventory, PersonalToolResult
@@ -28,6 +28,8 @@ def runtime_for_caller(execution: ExecutionCase, caller: PersonalCaller | Unavai
 
 async def execution_case(case: RuntimeCase) -> ExecutionCase:
     tool = approved_tool("read")
+    await replace_policy(case, (tool,))
+    await enable_tool(case, "read")
     admission = await case.bundle.personal_tool_access.admit_discovery(case.query)
     await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(tool,), expires_at=admission.binding.inventory_expires_at), lambda: case.query.now)
     record = (await read_available(case.bundle, case.query))[0]

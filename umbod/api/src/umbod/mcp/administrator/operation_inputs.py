@@ -12,6 +12,7 @@ from umbod.core.administrator.grant_assignments import GrantSelection
 from umbod.core.administrator.connector_configuration import (
     ConnectorDesiredState,
 )
+from umbod.core.connectors.downstream_mcp.personal.tools.activation import PersonalToolActivation
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     SaveSharedNamespace,
@@ -37,6 +38,8 @@ __all__ = [
     "ListPermissionTargets",
     "ReadConnector",
     "ReadGroupPermissions",
+    "ReadPersonalTools",
+    "UpdatePersonalTools",
     "SearchMcpRegistry",
     "SearchUsers",
     "SetPortablePublication",
@@ -107,6 +110,26 @@ class ReadConnector(_OperationInput):
     )
     connector: InventoryReference = Field(
         description="Exact connector kind and ID returned by list_connectors."
+    )
+
+
+class ReadPersonalTools(_OperationInput):
+    operation: Literal["read_personal_tools"] = Field(
+        description="Review discovered contracts, availability, activation and the current policy revision without owner details."
+    )
+    connector_id: str = Field(min_length=1, description="Exact connector_id from list_connectors with authorization_mode personal.")
+
+
+class UpdatePersonalTools(_OperationInput):
+    operation: Literal["update_personal_tools"] = Field(
+        description="Activate or deactivate specific personal tool revisions. Does not grant connector or tool access."
+    )
+    connector_id: str = Field(min_length=1, description="Personal connector_id used for read_personal_tools.")
+    expected_revision: str = Field(min_length=1, max_length=128, description="Exact revision returned by read_personal_tools.")
+    operations: tuple[PersonalToolActivation, ...] = Field(
+        min_length=1, max_length=256,
+        description="One change per tool name. Use contract.identity.downstream_name as capability_key and the candidate fingerprint. "
+        "Enable an available revision to replace the previous one, or disable the approved revision. Omitted tools stay unchanged.",
     )
 
 
@@ -274,11 +297,11 @@ DiscoverOperation = Annotated[
     Field(discriminator="operation"),
 ]
 InspectOperation = Annotated[
-    ReadConnector | ReadGroupPermissions,
+    ReadConnector | ReadGroupPermissions | ReadPersonalTools,
     Field(discriminator="operation"),
 ]
 ApplyOperation = Annotated[
-    UpdateConnector | SetPortablePublication | UpdateGroupPermissions | CreateGroup | UpdateGroup | DeleteGroup
+    UpdateConnector | UpdatePersonalTools | SetPortablePublication | UpdateGroupPermissions | CreateGroup | UpdateGroup | DeleteGroup
     | CreateNamespace | UpdateNamespace,
     Field(discriminator="operation"),
 ]

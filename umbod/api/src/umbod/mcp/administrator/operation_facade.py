@@ -38,12 +38,13 @@ from umbod.mcp.responses.progress import (
     operation_rejected_before_work,
     operation_started,
 )
-from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, BuiltinToolRejected
+from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, BuiltinToolRejected, operation_rejected
 
 from . import operation_inputs as inputs
 from . import operation_results as results
 from .connector_configuration.errors import configuration_rejection_error
 from .group_operations import AdministratorGroupOperations
+from .personal_tools import PersonalToolOperations
 from .portable import PortableOperations
 from .principal import current_administrator_principal
 
@@ -69,17 +70,9 @@ def _configuration(result: ConfigurationResult) -> ConnectorConfigurableState:
     return result.state
 
 
-def _rejected(code: str, message: str, retry: RetryAdvice) -> BuiltinToolRejected:
-    return BuiltinToolRejected(
-        message,
-        details=ToolErrorDetails(code=code, message=message, issues=()),
-        retry=retry,
-    )
-
-
 def _namespace_written(result: NamespaceWriteResult) -> SharedNamespaceView:
     if isinstance(result, UnknownNamespaceGroup):
-        raise _rejected(
+        raise operation_rejected(
             "namespace_invalid",
             "Check the namespace name and registered group assignments.",
             RetryAdvice.AFTER_CORRECTION,
@@ -96,6 +89,7 @@ class AdministratorOperationFacade:
         group_operations: AdministratorGroupOperations,
         membership_claim: str,
         portable: PortableOperations,
+        personal: PersonalToolOperations,
     ) -> None:
         self._discovery = discovery
         self._inspection = inspection
@@ -103,6 +97,7 @@ class AdministratorOperationFacade:
         self._group_operations = group_operations
         self._membership_claim = membership_claim
         self._portable = portable
+        self._personal = personal
 
     @contextmanager
     def _operation(self) -> Iterator[AdministratorPrincipal]:
@@ -120,25 +115,25 @@ class AdministratorOperationFacade:
                 ),
             ) from None
         except ManagedCatalogUnavailable:
-            raise _rejected(
+            raise operation_rejected(
                 "portable_catalog_unavailable",
                 "The portable catalog is temporarily unavailable. Inspect connector inventory again before applying changes.",
                 RetryAdvice.INSPECT_BEFORE_RETRY,
             ) from None
         except PolicyRevisionConflict:
-            raise _rejected(
+            raise operation_rejected(
                 "namespace_revision_conflict",
                 "The namespace changed. List namespaces again and reconcile the latest revisions before updating.",
                 RetryAdvice.AFTER_CORRECTION,
             ) from None
         except PolicyConflict:
-            raise _rejected(
+            raise operation_rejected(
                 "namespace_conflict",
                 "The namespace change conflicts with existing state. List namespaces before trying again.",
                 RetryAdvice.AFTER_CORRECTION,
             ) from None
         except PolicyUnavailable:
-            raise _rejected(
+            raise operation_rejected(
                 "namespace_unavailable",
                 "Shared namespace policy is unavailable.",
                 RetryAdvice.INSPECT_BEFORE_RETRY,
@@ -170,7 +165,7 @@ class AdministratorOperationFacade:
                         principal, RegistrySearch(term=request.term, limit=request.limit, cursor=request.cursor)
                     )
                     if isinstance(page, RegistryUnavailable):
-                        raise _rejected(
+                        raise operation_rejected(
                             "mcp_registry_unavailable",
                             "The public MCP registry is unavailable. Check registry availability before repeating the search.",
                             RetryAdvice.INSPECT_BEFORE_RETRY,
@@ -196,6 +191,10 @@ class AdministratorOperationFacade:
     ) -> results.InspectResult:
         with self._operation() as principal:
             match request:
+                case inputs.ReadPersonalTools():
+                    review = await self._personal.review(principal, request)
+                    operation_completed()
+                    return results.PersonalToolsReviewed(operation=request.operation, result=review)
                 case inputs.ReadConnector(connector=PortableReference() as connector):
                     portable = await self._portable.inspect(principal, connector)
                     operation_completed()
@@ -230,6 +229,10 @@ class AdministratorOperationFacade:
     ) -> results.ApplyResult | SkipJsonSchema[InputRequiredResult]:
         with self._operation() as principal:
             match request:
+                case inputs.UpdatePersonalTools():
+                    updated = await self._personal.activate(principal, request)
+                    operation_completed()
+                    return results.PersonalToolsUpdated(operation=request.operation, result=updated)
                 case inputs.SetPortablePublication():
                     portable = await self._portable.publish(principal, request.connector, request.publication_state)
                     operation_completed()
@@ -257,7 +260,7 @@ class AdministratorOperationFacade:
                         principal, request
                     )
                     if change.status == "rejected":
-                        raise _rejected(
+                        raise operation_rejected(
                             "group_permission_update_rejected",
                             "The group permission patch was rejected. Check assignable targets and the exact grant keys.",
                             RetryAdvice.AFTER_CORRECTION,

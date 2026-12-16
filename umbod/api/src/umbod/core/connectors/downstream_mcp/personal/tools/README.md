@@ -7,6 +7,7 @@ description: "Private tool inventory discovery, validation and owner-bound execu
 # Files
 
 - [__init__.py](./__init__.py) — Public module exports.
+- [activation.py](./activation.py) — Connector-wide contract candidates, revision selection and activation commands.
 - [contract_validation.py](./contract_validation.py) — Private contract validation and fingerprints.
 - [models.py](./models.py) — Owner-snapshot discovery queries, inventories and admission commands.
 - [ports.py](./ports.py) — Separate read-only discovery, authoritative admission and runtime contracts.

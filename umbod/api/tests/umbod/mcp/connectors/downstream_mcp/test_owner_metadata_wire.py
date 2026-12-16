@@ -42,7 +42,7 @@ def _assert_owner(observation: dict[str, Any], subject: str, exposure: str) -> N
         assert "Personal:" in search["description"]
         assert "1 operations" in search["description"]
     assert matches[0]["description"] == f"Private {subject} description"
-    assert schema["properties"]["value"]["type"] == ("string" if subject == "owner" else "integer")
+    assert schema["properties"]["value"]["type"] == "string"
 
 
 @pytest.mark.asyncio
@@ -88,9 +88,6 @@ async def test_later_public_discovery_rechecks_owner_availability(runtime_case: 
         async with public.downstream_mcp_tool_provider.discovery_operation() as operation:
             operation.owner.clock = lambda: runtime_case.query.now + timedelta(days=1)
     observation = await _observe(public, "owner", exposure)
-    if change == "expiry":
-        _assert_owner(observation, "owner", exposure)
-        return
     if exposure == "direct":
         assert observation["tools"] == []
     else:

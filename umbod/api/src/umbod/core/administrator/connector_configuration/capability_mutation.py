@@ -25,6 +25,9 @@ from umbod.core.capabilities.descriptions.overrides import (
     OverrideRevisionConflictError,
     SystemCapabilityDescription,
 )
+from umbod.core.connectors.downstream_mcp.stores.ports import CONNECTOR_DEFINITION_ADAPTER
+from umbod.core.connectors.downstream_mcp.stores.queries import query_all
+from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE
 from umbod.core.connectors.portable.managed.pinned_source import (
     require_managed_permission_target,
 )
@@ -36,7 +39,7 @@ from umbod.core.invocation import (
 )
 from umbod.core.invocation.events import connector_invocation_policy_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import Database, DatabaseSession, TransactionMode
+from umbod.core.persistence import Database, DatabaseSession, Equals, TransactionMode
 
 from .models import CapabilityOperation
 
@@ -108,6 +111,14 @@ class CapabilityMutation:
             ))
         if key.kind == "portable":
             await require_managed_permission_target(session, key.connector_id)
+        if key.kind == "downstream_mcp" and any(
+            isinstance(op, SetCapabilityActivation) and op.capability_kind == "tool" for op in operations
+        ):
+            row = await session.find_one(CONNECTOR_DEFINITION_TABLE, query_all(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, key.connector_id)))
+            if row is not None and CONNECTOR_DEFINITION_ADAPTER.validate_python(row.document).is_personal:
+                return ConfigurationRejected(error=ConfigurationError(
+                    code="personal_tool_revision_required", message="Select a personal tool revision for activation",
+                ))
         description = self._description_operation(operations)
         if description is not None:
             current = await self._descriptions.get_in_session(session, key)

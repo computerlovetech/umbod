@@ -19,7 +19,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
     PersonalToolDiscoveryReader,
     PersonalToolRecord,
 )
-from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
+from umbod.core.permissions import ConnectorCapabilityPermission, InMemoryGroupConnectorToolPermissions
 from umbod.mcp.connectors.downstream_mcp.permissions import DownstreamToolPermissionPolicy, DownstreamToolPermissionPolicySource
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoverySnapshot
 
@@ -43,13 +43,23 @@ class PersonalDiscoveryOperation:
         permissions = self.owner.permissions
         return connector_id in permissions.explicitly_granted_connector_ids(self.caller.groups)
 
+    def _allows_tool(self, connector_id: str, name: str, fingerprint: str) -> bool:
+        return (
+            isinstance(self.caller, PersonalCaller)
+            and self.allows(connector_id)
+            and self.snapshot.personal_contracts.get((connector_id, name)) == fingerprint
+            and ConnectorCapabilityPermission(connector_id, "tool", name)
+            in self.owner.permissions.allowed_capabilities(self.caller.groups)
+            and self.permission_policy.allows(connector_id, name)
+        )
+
     async def _read(self) -> tuple[PersonalToolRecord, ...]:
         if not isinstance(self.caller, PersonalCaller):
             return ()
         definitions = tuple(definition for definition in self.snapshot.definitions if uses_personal_oauth(definition) and definition.connector_id in self.snapshot.published_connector_ids and (not self.scope or definition.connector_id == self.scope) and self.allows(definition.connector_id))
         if not definitions:
             return ()
-        records = await self.owner.reader.read(PersonalToolDiscoveryQuery(principal=self.caller.principal, definitions=definitions, now=self.owner.clock()))
+        records = await self.owner.reader.read_available(PersonalToolDiscoveryQuery(principal=self.caller.principal, definitions=definitions, now=self.owner.clock()))
         selected = {definition.connector_id: definition for definition in definitions}
         records = tuple(record for record in records if selected.get(record.definition.connector_id) == record.definition)
         self._index = MappingProxyType({self.record_key(record): record for record in records})
@@ -67,12 +77,12 @@ class PersonalDiscoveryOperation:
         return await self._load
 
     async def records(self) -> tuple[PersonalToolRecord, ...]:
-        return tuple(record for record in await self._loaded_records() if self.allows(record.definition.connector_id))
+        return tuple(record for record in await self._loaded_records() if self._allows_tool(record.definition.connector_id, record.tool.identity.downstream_name, record.fingerprint))
 
     async def contains(self, command: InvokePersonalTool) -> bool:
         await self._loaded_records()
         identity = command.identity
-        return identity.connector_kind == "downstream_mcp" and identity.capability_kind == "tool" and self.allows(identity.connector_id) and (identity.connector_id, identity.capability_key, command.inventory_revision, command.fingerprint) in self._index
+        return identity.connector_kind == "downstream_mcp" and identity.capability_kind == "tool" and self._allows_tool(identity.connector_id, identity.capability_key, command.fingerprint) and (identity.connector_id, identity.capability_key, command.inventory_revision, command.fingerprint) in self._index
 
     async def close(self) -> None:
         self.active = False

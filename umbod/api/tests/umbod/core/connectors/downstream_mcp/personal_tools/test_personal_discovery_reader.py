@@ -38,8 +38,7 @@ async def discovery_query(case: RuntimeCase) -> PersonalToolDiscoveryQuery:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("executable_only", [False, True])
-async def test_discovery_reads_one_snapshot_and_never_reads_or_decrypts_credentials(runtime_case: RuntimeCase, executable_only: bool) -> None:
+async def test_discovery_reads_one_snapshot_and_never_reads_or_decrypts_credentials(runtime_case: RuntimeCase) -> None:
     policy = await replace_policy(runtime_case, (approved_tool("first"), approved_tool("second")))
     await save_matches(runtime_case, policy)
     permitted: set[str] = set()
@@ -52,8 +51,7 @@ async def test_discovery_reads_one_snapshot_and_never_reads_or_decrypts_credenti
     reader = PersonalToolDiscoveryStore(database, cipher, SavedOAuthPersonalBindingPolicy(cipher))
     query = await discovery_query(runtime_case)
     selected = query.definitions + (query.definitions[0].model_copy(update={"connector_id": "another"}),)
-    read = reader.read_available if executable_only else reader.read
-    records = await read(query.model_copy(update={"definitions": selected}))
+    records = await reader.read_available(query.model_copy(update={"definitions": selected}))
     assert tuple(record.tool.identity.downstream_name for record in records) == ("first", "second")
     assert database.read_sessions == 1
     assert database.write_sessions == 0
@@ -64,7 +62,7 @@ async def test_discovery_reads_one_snapshot_and_never_reads_or_decrypts_credenti
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change,visible", [("display_name", True), ("tool_name_prefix", True), ("endpoint_url", False), ("foreign_owner", False), ("expired", True), ("future", False)])
+@pytest.mark.parametrize("change,visible", [("display_name", True), ("tool_name_prefix", True), ("endpoint_url", False), ("foreign_owner", False), ("expired", False), ("future", False)])
 async def test_discovery_checks_security_binding_not_display_metadata(runtime_case: RuntimeCase, change: str, visible: bool) -> None:
     await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
     query = await discovery_query(runtime_case)
@@ -76,7 +74,7 @@ async def test_discovery_checks_security_binding_not_display_metadata(runtime_ca
         query = query.model_copy(update={"principal": CanonicalPrincipal(namespace="trusted", subject="foreign")})
     else:
         query = query.model_copy(update={"now": query.now + (timedelta(hours=2) if change == "expired" else -timedelta(hours=2))})
-    records = await runtime_case.bundle.personal_tool_discovery.read(query)
+    records = await runtime_case.bundle.personal_tool_discovery.read_available(query)
     assert bool(records) is visible
     if visible:
         assert records[0].definition == definition
@@ -111,8 +109,7 @@ async def test_missing_corrupt_or_foreign_discovery_row_is_omitted(
     healthy_key = await second_connector(runtime_case)
     query = await discovery_query(runtime_case)
     reader = runtime_case.bundle.personal_tool_discovery
-    for read in (reader.read, reader.read_available):
-        assert [record.definition.connector_id for record in await read(query)] == [healthy_key.connector_id]
+    assert [record.definition.connector_id for record in await reader.read_available(query)] == [healthy_key.connector_id]
 
 
 class FailingSnapshotReadAudit(DiscoveryReadAudit):
@@ -144,21 +141,18 @@ class FailingSnapshotDatabase(AuditedDatabase):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("executable_only", [False, True])
 @pytest.mark.parametrize("failure", ["entry", PERSONAL_DISCOVERY_IDENTITY, PERSONAL_TOOL_OBSERVATION_IDENTITY, "exit"], ids=["entry", "availability", "observation", "exit"])
 async def test_failed_snapshot_aborts_discovery_without_exposing_database_error(
     runtime_case: RuntimeCase,
-    executable_only: bool,
     failure: TableIdentity | Literal["entry", "exit"],
 ) -> None:
     await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
     await second_connector(runtime_case)
     database = FailingSnapshotDatabase(runtime_case, failure, PersistenceOperationError("private database failure sentinel"))
     reader = saved_oauth_reader(database)
-    read = reader.read_available if executable_only else reader.read
     query = await discovery_query(runtime_case)
     with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal tools are temporarily unavailable$") as failure_info:
-        await read(query)
+        await reader.read_available(query)
     assert type(failure_info.value) is PersonalRuntimeUnavailable
     assert failure_info.value.__cause__ is None
     assert failure_info.value.__context__ is None
@@ -175,8 +169,7 @@ async def test_undecodable_row_does_not_hide_healthy_connector(
     database = FailingSnapshotDatabase(runtime_case, table.identity, failure)
     reader = saved_oauth_reader(database)
     query = await discovery_query(runtime_case)
-    for read in (reader.read, reader.read_available):
-        assert [record.definition.connector_id for record in await read(query)] == [query.definitions[0].connector_id]
+    assert [record.definition.connector_id for record in await reader.read_available(query)] == [query.definitions[0].connector_id]
 
 
 @pytest.mark.asyncio
@@ -185,7 +178,7 @@ async def test_cancelled_snapshot_read_propagates_cancellation(runtime_case: Run
     reader = saved_oauth_reader(FailingSnapshotDatabase(runtime_case, "entry", cancellation))
     query = await discovery_query(runtime_case)
     with pytest.raises(CancelledError) as failure_info:
-        await reader.read(query)
+        await reader.read_available(query)
     assert failure_info.value is cancellation
 
 
@@ -197,7 +190,7 @@ async def test_unexpected_discovery_query_error_is_not_translated(runtime_case: 
     database = FailingSnapshotDatabase(runtime_case, PERSONAL_DISCOVERY_IDENTITY, error)
     reader = saved_oauth_reader(database)
     with pytest.raises(RuntimeError) as failure_info:
-        await reader.read(await discovery_query(runtime_case))
+        await reader.read_available(await discovery_query(runtime_case))
     assert failure_info.value is error
 
 
@@ -267,7 +260,7 @@ async def test_two_selected_connectors_share_snapshot_despite_interleaved_commit
 
     database = InterleavedDatabase(runtime_case, disable_second)
     reader = saved_oauth_reader(database)
-    records = await reader.read(await discovery_query(runtime_case))
+    records = await reader.read_available(await discovery_query(runtime_case))
     assert {record.definition.connector_id for record in records} == {"personal", "second"}
     assert database.read_sessions == 1
     assert database.write_sessions == 0

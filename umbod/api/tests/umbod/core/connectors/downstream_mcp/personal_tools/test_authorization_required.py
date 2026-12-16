@@ -13,7 +13,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import F
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.ports import PersonalRefreshStore
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalAuthorizationRequired, PersonalInventoryRefreshRequired, PersonalRuntimeUnavailable
-from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolDiscoveryQuery, PersonalToolDiscoveryService, PersonalToolRuntimeService, SavePersonalToolObservation
+from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolDiscoveryService, PersonalToolRuntimeService, SavePersonalToolObservation
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationQuery, ReplacePersonalOAuthConfiguration, PersonalOAuthSettings
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE
@@ -31,11 +31,9 @@ async def reject_authorization(case: RuntimeCase) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("block,reason", [("expired", "expired"), ("rejected", "rejected"), ("preparing", "refresh_in_progress"), ("exchanging", "refresh_in_progress"), ("exchange_expired", "refresh_blocked"), ("refresh_uncertain", "refresh_blocked"), ("refresh_denied", "refresh_blocked")])
-async def test_known_authorization_block_retains_descriptors_without_downstream_call(runtime_case: RuntimeCase, refresh_store: PersonalRefreshStore, block: str, reason: str) -> None:
+async def test_known_authorization_block_hides_descriptors_without_downstream_call(runtime_case: RuntimeCase, refresh_store: PersonalRefreshStore, block: str, reason: str) -> None:
     execution = await execution_case(runtime_case)
-    previous = await read_available(runtime_case.bundle, runtime_case.query)
-    definitions = (await runtime_case.bundle.definitions.list()).definitions
-    assert len(await runtime_case.bundle.personal_tool_discovery.read_available(PersonalToolDiscoveryQuery(principal=runtime_case.query.key.principal, definitions=definitions, now=runtime_case.query.now))) == 1
+    assert len(await read_available(runtime_case.bundle, runtime_case.query)) == 1
     now = runtime_case.query.now
     if block == "expired":
         now += timedelta(hours=2)
@@ -50,8 +48,7 @@ async def test_known_authorization_block_retains_descriptors_without_downstream_
         elif block in ("refresh_uncertain", "refresh_denied"):
             await refresh_store.fail(FailPersonalRefresh(**command(runtime_case).model_dump(), reason=block))
     query = runtime_case.query.model_copy(update={"now": now})
-    assert await read_available(runtime_case.bundle, query) == previous
-    assert await runtime_case.bundle.personal_tool_discovery.read_available(PersonalToolDiscoveryQuery(principal=query.key.principal, definitions=definitions, now=now)) == ()
+    assert await read_available(runtime_case.bundle, query) == ()
     runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now)
     for _ in range(2):
         with pytest.raises(PersonalAuthorizationRequired) as caught:
@@ -75,26 +72,22 @@ async def test_expected_inventory_requires_loading_tools_after_staleness_without
         current = (await read_available(runtime_case.bundle, runtime_case.query))[0]
         invocation = invocation.model_copy(update={"inventory_revision": current.inventory_revision})
         now += timedelta(seconds=11)
-    previous = await read_available(runtime_case.bundle, runtime_case.query)
     if staleness == "reconnected":
         now += timedelta(hours=2)
         for token in ("replacement-one", "replacement-two"):
             grant = runtime_case.grant.model_copy(update={"access_token": SecretStr(token), "issued_at": now, "lifetime": runtime_case.grant.lifetime.model_copy(update={"expires_at": now + timedelta(hours=1)})})
             await install_authorization(runtime_case, authorize_personal_grant(grant))
-            assert await read_available(runtime_case.bundle, runtime_case.query.model_copy(update={"now": now})) == previous
+            assert await read_available(runtime_case.bundle, runtime_case.query.model_copy(update={"now": now})) == ()
     query = runtime_case.query.model_copy(update={"now": now})
-    assert await read_available(runtime_case.bundle, query) == previous
+    assert await read_available(runtime_case.bundle, query) == ()
     runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now)
-    definitions = (await runtime_case.bundle.definitions.list()).definitions
-    discovery_query = PersonalToolDiscoveryQuery(principal=query.key.principal, definitions=definitions, now=now)
-    assert await runtime_case.bundle.personal_tool_discovery.read_available(discovery_query) == ()
     with pytest.raises(PersonalInventoryRefreshRequired):
         await runtime.execute(invocation)
     assert execution.transport.calls == []
     assert execution.transport.list_requests == []
     discovery = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: now)
     await discovery.discover(query)
-    assert len(await runtime_case.bundle.personal_tool_discovery.read_available(discovery_query)) == 1
+    assert len(await read_available(runtime_case.bundle, query)) == 1
     assert execution.transport.calls == []
 
 

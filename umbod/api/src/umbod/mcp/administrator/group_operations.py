@@ -26,7 +26,7 @@ from umbod.core.groups.models import (
     UpdateGroupMetadata,
 )
 from umbod.core.groups.service import GroupManagementService
-from umbod.core.responses import RetryAdvice, ToolErrorDetails
+from umbod.core.responses import RetryAdvice
 from umbod.mcp.auth.caller import get_caller_context
 from umbod.mcp.elicitation import (
     ConfirmationDecision,
@@ -38,7 +38,7 @@ from umbod.mcp.responses.progress import (
     operation_rejected_before_work,
     operation_started,
 )
-from umbod.mcp.tools.errors import BuiltinToolRejected
+from umbod.mcp.tools.errors import BuiltinToolRejected, operation_rejected
 
 from .principal import current_administrator_principal
 
@@ -59,11 +59,7 @@ class GroupDeletionBinding(GroupInstance):
 
 def _rejected(code: str, message: str, retry: RetryAdvice) -> BuiltinToolRejected:
     operation_rejected_before_work()
-    return BuiltinToolRejected(
-        message,
-        details=ToolErrorDetails(code=code, message=message, issues=()),
-        retry=retry,
-    )
+    return operation_rejected(code, message, retry)
 
 
 def _group_rejection(result: GroupDeletionRejection) -> BuiltinToolRejected:

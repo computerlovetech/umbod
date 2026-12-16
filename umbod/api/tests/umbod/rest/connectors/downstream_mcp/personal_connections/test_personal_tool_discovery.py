@@ -82,6 +82,87 @@ async def stores_with_grants(api: DiscoveryApi) -> DownstreamMcpStores:
     return stores
 
 
+def test_activation_selects_a_current_revision_and_retains_it_when_unavailable(discovery_api: DiscoveryApi) -> None:
+    api = discovery_api
+    api.client.portal.call(stores_with_grants, api)
+    transport = InMemoryPersonalMcpTransport()
+
+    def provide_transport() -> InMemoryPersonalMcpTransport:
+        return transport
+
+    api.personal_app.dependency_overrides[get_personal_tool_transport] = provide_transport
+    url = f"/api/admin/connectors/mcp/{api.connector_id}/personal-tools"
+    capabilities = f"/api/admin/connectors/downstream_mcp/{api.connector_id}/capabilities?include=tools"
+    tool = DiscoveredToolWithoutOutputSchema(
+        identity=ToolIdentity(connector_id=api.connector_id, downstream_name="lookup"),
+        title="alice", description="private", meta={"owner": "alice"}, input_schema={"type": "object"},
+    )
+
+    def discover(subject: str, *tools: DiscoveredToolWithoutOutputSchema) -> None:
+        transport.inventories[query(api, subject).key] = PersonalToolInventory(tools=tools)
+        api.client.post(api.url + "/tools/discovery", headers=api.headers(subject), json={}).raise_for_status()
+
+    discover("alice", tool)
+    discover("bob", tool.model_copy(update={"title": "bob"}))
+    initial = api.client.get(url, headers=api.admin_headers)
+    assert initial.headers["cache-control"] == "no-store"
+    assert all(value not in initial.text for value in ("alice", "bob", "private", "test-user-token", "owner"))
+    candidate, = initial.json()["candidates"]
+    assert candidate["activation_status"] == "disabled"
+    assert candidate["available"] is True
+    assert initial.json()["tools"] == []
+    operation = {"capability_key": "lookup", "fingerprint": candidate["fingerprint"], "activation_status": "enabled"}
+    body = {"expected_revision": initial.json()["revision"], "operations": [operation]}
+    checkpoint = api.client.get("/system/events?after_sequence=0&limit=100").json()[-1]["sequence"]
+    saved = api.client.put(url, headers=api.admin_headers, json=body)
+    assert saved.status_code == 200
+    assert saved.json()["candidates"] == [{**candidate, "activation_status": "enabled"}]
+    assert api.client.put(url, headers=api.admin_headers, json=body).status_code == 409
+    body["expected_revision"] = saved.json()["revision"]
+    assert api.client.put(url, headers=api.admin_headers, json=body).json() == saved.json()
+    events = api.client.get(f"/system/events?after_sequence={checkpoint}&limit=100").json()
+    assert [entry["event"]["event_type"] for entry in events] == [
+        "connector.configuration.changed", "connector.capability_activation.changed",
+    ]
+    patch_connector_grants(api.client, "team", {"capabilities": [{
+        "connector_id": api.connector_id, "capability_kind": "tool", "capability_key": "lookup", "permission_status": "enabled",
+    }]}, headers=api.admin_headers)
+    grants_url = "/api/admin/permissions/group-grants?group_id=team"
+    grants = api.client.get(grants_url, headers=api.admin_headers).json()["grants"]
+    assert len(grants) == 2
+    discover("bob", tool.model_copy(update={"execution": {"taskSupport": "optional"}}))
+    pending = api.client.get(url, headers=api.admin_headers).json()
+    assert pending["revision"] == saved.json()["revision"]
+    assert len(pending["candidates"]) == 2
+    new, = [item for item in pending["candidates"] if item["activation_status"] == "disabled"]
+    operation["fingerprint"] = new["fingerprint"]
+    discover("bob")
+    assert api.client.put(url, headers=api.admin_headers, json=body).status_code == 409
+    discover("bob", tool.model_copy(update={"execution": {"taskSupport": "optional"}}))
+    switched = api.client.put(url, headers=api.admin_headers, json=body).json()
+    assert switched["tools"] == [new["contract"]]
+    active, = [item for item in switched["candidates"] if item["activation_status"] == "enabled"]
+    assert active["fingerprint"] == new["fingerprint"]
+    discover("bob")
+    retained = api.client.get(url, headers=api.admin_headers).json()
+    assert {**active, "available": False} in retained["candidates"]
+    discover("bob", tool.model_copy(update={"execution": {"taskSupport": "optional"}}))
+    assert api.client.get(url, headers=api.admin_headers).json() == switched
+    discover("bob")
+    operation["activation_status"] = "disabled"
+    body["expected_revision"] = retained["revision"]
+    disabled = api.client.put(url, headers=api.admin_headers, json=body).json()
+    assert disabled["revision"] != retained["revision"]
+    assert disabled["tools"] == retained["tools"]
+    assert all(item["activation_status"] == "disabled" for item in disabled["candidates"])
+    patch = {"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": "lookup", "activation_status": "enabled"}
+    bypass = api.client.patch(capabilities, headers=api.admin_headers, json={"operations": [patch]})
+    assert bypass.status_code == 422
+    assert bypass.json()["detail"]["code"] == "personal_tool_revision_required"
+    assert api.client.get(url, headers=api.admin_headers).json() == disabled
+    assert api.client.get(grants_url, headers=api.admin_headers).json()["grants"] == grants
+
+
 def test_verified_discovery_is_private_and_does_not_approve_or_execute(discovery_api: DiscoveryApi) -> None:
     api = discovery_api
     policy_url = f"/api/admin/connectors/mcp/{api.connector_id}/personal-tools"

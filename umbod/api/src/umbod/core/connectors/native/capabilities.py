@@ -27,10 +27,27 @@ from umbod.core.connectors.native.registry.domain import (
 )
 from umbod.core.connectors.native.runtime.tools import ConnectorToolMapping
 from umbod.core.connectors.native.tools.descriptions import ConnectorToolDescriptionState, ConnectorToolParameterDescription
-from umbod.core.capabilities.tools.names import mangle_public_tool_name
+from umbod.core.capabilities.tools.names import PublicToolIdentity, mangle_public_tool_name
 from umbod.core.capabilities.tools.output_schema import PresentConnectorToolOutputSchema
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
+
+
+@dataclass(frozen=True)
+class RegistryPublicToolIdentitySource:
+    registry: ConnectorRegistry
+
+    async def identities(self) -> tuple[PublicToolIdentity, ...]:
+        available = ConnectorDefinitionFilter(availability="available")
+        return tuple(
+            PublicToolIdentity(
+                connector_id=definition.metadata.id,
+                tool_name_prefix=definition.tool_name_prefix,
+                operation_name=name,
+            )
+            for definition in self.registry.list_connector_definitions(available)
+            for name in definition.tool_descriptions
+        )
 
 
 class ConnectorToolRuntimeStateReader(Protocol):

@@ -82,6 +82,7 @@ async def register_configured_administrator_tools(
 
     return await register_administrator_tools(
         server, publisher, runtime, database,
+        personal_connections=settings.personal_connections,
         identity=identity, workspace_origin=validate_site_origin(settings.endpoints.site_base_url),
         draft_settings=partial(
             create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings),

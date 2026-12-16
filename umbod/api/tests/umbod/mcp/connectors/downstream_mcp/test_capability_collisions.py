@@ -53,7 +53,7 @@ def collision_snapshot() -> DownstreamDiscoverySnapshot:
     beta = ToolCatalogSnapshot(connector_id=_OWNER_BETA, discovered_at=discovered_at, tools=(),
                                resources=(uri,), resource_templates=(template,))
     return DownstreamDiscoverySnapshot(
-        definitions=(), published_connector_ids=frozenset({_OWNER_ALPHA, _OWNER_BETA}), records=(),
+        personal_contracts={}, definitions=(), published_connector_ids=frozenset({_OWNER_ALPHA, _OWNER_BETA}), records=(),
         published_records=(), available_records=(), namespaces={}, descriptions={},
         catalogs=((_OWNER_ALPHA, ToolCatalogFound(snapshot=alpha)), (_OWNER_BETA, ToolCatalogFound(snapshot=beta))),
     )

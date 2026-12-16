@@ -36,7 +36,7 @@ from umbod.mcp.auth.group_scope import AllMcpGroups
 from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
-from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, BuiltinToolRejected
+from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, operation_rejected as _rejected
 from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_is_error
 
 from .portable_authoring import PORTABLE_AUTHORING_GUIDE_URI, register_portable_authoring_resources
@@ -170,10 +170,6 @@ class PortableDraftValidationRuntime:
         if self._validation is None:
             raise DraftValidationUnavailable("Could not start draft validation")
         return self._validation
-
-
-def _rejected(code: str, message: str, retry: RetryAdvice) -> BuiltinToolRejected:
-    return BuiltinToolRejected(message, details=ToolErrorDetails(code=code, message=message, issues=()), retry=retry)
 
 
 class PortableDraftTool[Command: PydanticModel](Tool):

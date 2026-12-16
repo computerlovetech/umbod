@@ -1,6 +1,6 @@
 from psycopg_pool import PoolTimeout
 
-from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery
+from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery, personal_policies
 from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.capabilities.tools.names import PublicToolIdentity
@@ -116,6 +116,7 @@ class InMemoryClientFactory:
 class CoordinatorFixture:
 
     def __init__(self, database: Database, activations: ActivationStore, maximum_concurrency: int=2, refresh_interval_seconds: float=10) -> None:
+        self.personal_policies = personal_policies(database)
         self.definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
         self.credentials = EncryptedCredentialStoreService(database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('test-key'))
         self.catalogs = ToolCatalogStoreService(database, TOOL_CATALOG_TABLE)
@@ -496,7 +497,7 @@ async def test_catalog_reconciliation_notifies_connected_session_and_updates_exp
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
     from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryStores as RuntimeDiscoveryStores, create_downstream_discovery_runtime
 
-    discovery_runtime = create_downstream_discovery_runtime(RuntimeDiscoveryStores(definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), fixture.application_failures)
+    discovery_runtime = create_downstream_discovery_runtime(RuntimeDiscoveryStores(personal_policies=fixture.personal_policies, definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), fixture.application_failures)
     await discovery_runtime.reconcile()
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(), definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, client_factory=InMemoryClientFactory(downstream), execution_permissions=UnrestrictedCapabilityPermissionPolicy(), connector_scope='', signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), reserved_tool_names=frozenset())
     public.add_provider(provider)

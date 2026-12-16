@@ -10,7 +10,12 @@ from pydantic import SecretStr
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.umbod.core.connectors.downstream_mcp.personal_caller_support import captured_personal_caller
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
+from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities import CapabilityIdentity
+from umbod.core.connectors.downstream_mcp.personal.tools import ReplacePersonalToolPolicy
+from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.permissions.factories import create_group_permission_store
+from tests.support.connector_permissions import permission_grants
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import InMemoryPersonalMcpTransport
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinitionModel, NoAuthConnectorDefinition, OAuthConnectorDefinition
@@ -41,8 +46,8 @@ from umbod.core.connectors.downstream_mcp.stores.personal_runtime_credentials im
 from umbod.core.connectors.downstream_mcp.stores.personal_tool_access import EncryptedPersonalToolAccessStore
 from umbod.core.connectors.downstream_mcp.stores.personal_tool_discovery import PersonalToolDiscoveryStore
 from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_TABLE
-from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, GroupConnectorPermissionKey, GroupConnectorPermissionRecord
-from umbod.core.persistence import Database, DatabaseSession, DeleteQuery, NoFilter, ReadSession, TransactionMode, UpsertCommand
+from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE
+from umbod.core.persistence import Database, DatabaseSession, DeleteQuery, NoFilter, ReadSession, TransactionMode
 
 
 class FakeBindingPolicy:
@@ -123,14 +128,18 @@ async def _enable_owner(database: Database, query: PersonalRuntimeAuthorizationQ
     stores = await create_downstream_mcp_stores(cipher, database, oauth_application_encryption_available=True)
     await stores.definitions.save(SaveConnectorDefinition(definition=definition))
     await stores.publishing.publish_connector(definition.connector_id)
+    await stores.personal_tool_policies.replace(ReplacePersonalToolPolicy(
+        connector_id=definition.connector_id, expected_revision="unconfigured",
+        tools=(approved_tool("read"),), native_identities=(),
+    ))
+    await stores.activations.set_status(CapabilityRef("downstream_mcp", definition.connector_id, "tool", "read"), ActivationStatus.ENABLED)
+    permissions = await create_group_permission_store(database)
+    await permissions.update_group_permissions(permission_grants(
+        "team", (definition.connector_id,), (ConnectorCapabilityRef(definition.connector_id, "tool", "read"),),
+    ))
     await stores.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=query.key, enabled=True))
     connection = await stores.personal_connections.get(query.key)
     assert connection.enabled and isinstance(connection.authorization, Unauthorized)
-    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await session.upsert(CONNECTOR_PERMISSION_TABLE, UpsertCommand(
-            key=GroupConnectorPermissionKey(group_id="team", connector_id=definition.connector_id),
-            row=GroupConnectorPermissionRecord(group_id="team", connector_id=definition.connector_id),
-        ))
 
 
 @pytest_asyncio.fixture
@@ -239,7 +248,6 @@ async def test_shared_connector_is_not_admitted_or_listed_even_if_the_binding_po
     with pytest.raises(PersonalRuntimeUnavailable):
         await case.runtime.execute(_invocation(record))
     listing = case.listing.model_copy(update={"definitions": (shared_definition,)})
-    assert await case.reader.read(listing) == ()
     assert await case.reader.read_available(listing) == ()
 
     assert len(case.policy.bind_requests) == bind_count
@@ -250,13 +258,12 @@ async def test_shared_connector_is_not_admitted_or_listed_even_if_the_binding_po
 
 
 @pytest.mark.asyncio
-async def test_rotated_binding_keeps_recognized_inventory_visible_but_not_executable(binding_case: BindingCase) -> None:
+async def test_rotated_binding_hides_inventory_and_requires_rediscovery(binding_case: BindingCase) -> None:
     case = binding_case
     await case.discovery.discover(case.query)
     record, = await case.reader.read_available(case.listing)
     case.policy.projection = case.policy.projection.model_copy(update={"authorization_revision": "binding-2"})
 
-    assert await case.reader.read(case.listing) == (record,)
     assert await case.reader.read_available(case.listing) == ()
     with pytest.raises(PersonalInventoryRefreshRequired):
         await case.runtime.execute(_invocation(record))
@@ -275,7 +282,7 @@ async def test_mismatched_deferred_credential_target_is_not_dispatched(binding_c
         await case.discovery.discover(case.query)
 
     assert case.transport.list_requests == []
-    assert await case.reader.read(case.listing) == ()
+    assert await case.reader.read_available(case.listing) == ()
 
 
 @pytest.mark.asyncio
@@ -295,4 +302,4 @@ async def test_connector_revoked_during_deferred_acquisition_is_not_dispatched(
 
     assert len(case.credential_strategy.prepared) == 1
     assert case.transport.list_requests == []
-    assert await case.reader.read(case.listing) == ()
+    assert await case.reader.read_available(case.listing) == ()

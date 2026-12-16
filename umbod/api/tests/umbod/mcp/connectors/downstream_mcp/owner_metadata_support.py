@@ -37,8 +37,8 @@ async def _install_bob(case: RuntimeCase) -> RuntimeCase:
     return bob
 
 
-async def _discover(execution: ExecutionCase, case: RuntimeCase, value_type: str) -> None:
-    tool = approved_tool("read").model_copy(update={"description": f"Private {case.query.key.principal.subject} description", "input_schema": {"type": "object", "properties": {"value": {"type": value_type}}, "required": ["value"], "additionalProperties": False}})
+async def _discover(execution: ExecutionCase, case: RuntimeCase) -> None:
+    tool = approved_tool("read").model_copy(update={"description": f"Private {case.query.key.principal.subject} description"})
     execution.transport.inventories[case.query.key] = PersonalToolInventory(tools=(tool,))
     await PersonalToolDiscoveryService(case.bundle.personal_runtime_credentials, case.bundle.personal_tool_access, execution.transport, lambda: case.query.now).discover(case.query)
 
@@ -46,8 +46,8 @@ async def _discover(execution: ExecutionCase, case: RuntimeCase, value_type: str
 async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
     application_failures = create_application_failure_signal()
     execution = await execution_case(case)
-    await _discover(execution, case, "string")
-    await _discover(execution, await _install_bob(case), "integer")
+    await _discover(execution, case)
+    await _discover(execution, await _install_bob(case))
     settings = _settings(namespace="trusted")
     settings = settings.model_copy(update={"mcp": settings.mcp.model_copy(update={"permission_group_claim": "groups"})})
     runtime = McpPersonalToolRuntime(McpPersonalCallerProvider(settings, FastMCP()), case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, execution.transport, lambda: case.query.now, "https://umbod.example")

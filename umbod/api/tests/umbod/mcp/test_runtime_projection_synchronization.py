@@ -574,7 +574,7 @@ async def test_nested_projection_failure_is_safe_in_the_event_and_single_error_r
 @pytest.mark.asyncio
 async def test_scoped_routing_uses_snapshot_publication_without_persistence() -> None:
     definition = NoAuthConnectorDefinition(connector_id='connector', display_name='Connector', tool_name_prefix='connector', endpoint_url='https://example.test/mcp', public_path='/mcp/proxies/connector')
-    snapshot = DownstreamDiscoverySnapshot(definitions=(definition,), published_connector_ids=frozenset({'connector'}), records=(), namespaces={}, published_records=(), available_records=(), catalogs=(), descriptions={})
+    snapshot = DownstreamDiscoverySnapshot(personal_contracts={}, definitions=(definition,), published_connector_ids=frozenset({'connector'}), records=(), namespaces={}, published_records=(), available_records=(), catalogs=(), descriptions={})
     runtime = Mock(spec=DownstreamDiscoveryRuntime)
     runtime.capture.return_value = snapshot
 
@@ -586,7 +586,7 @@ async def test_scoped_routing_uses_snapshot_publication_without_persistence() ->
     dispatcher = DynamicPublicMcpDispatcher(application, runtime, health)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=dispatcher), base_url='http://test') as client:
         response = await client.get('/mcp/proxies/connector/extra')
-        runtime.capture.return_value = DownstreamDiscoverySnapshot(definitions=(definition,), published_connector_ids=frozenset(), records=(), namespaces={}, published_records=(), available_records=(), catalogs=(), descriptions={})
+        runtime.capture.return_value = DownstreamDiscoverySnapshot(personal_contracts={}, definitions=(definition,), published_connector_ids=frozenset(), records=(), namespaces={}, published_records=(), available_records=(), catalogs=(), descriptions={})
         unpublished = await client.get('/mcp/proxies/connector')
 
     assert response.json() == {'path': '/mcp/extra'}

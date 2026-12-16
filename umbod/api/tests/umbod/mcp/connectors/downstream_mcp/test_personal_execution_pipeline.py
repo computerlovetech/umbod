@@ -1,3 +1,4 @@
+from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import replace_policy
 from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
@@ -16,6 +17,7 @@ from fastmcp.tools import ToolResult
 
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import ExecutionCase, execution_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
+from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities.descriptions import SystemConnectorCapabilityDescriptionOverrideStore
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithOutputSchema
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalToolInventory, PersonalToolResult
@@ -60,11 +62,13 @@ class ApprovalMutation:
 async def provider_for(execution: ExecutionCase, policy: ConnectorInvocationPolicy, log: Callable[[McpToolInvocationCompleted], None], metrics_recorder: Optional[InMemoryMcpMetricsRecorder]=None) -> ConnectorAwareDownstreamMcpToolProvider:
     stores = execution.case.bundle
     signals = invocation_signals(metrics_recorder or InMemoryMcpMetricsRecorder(), log)
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
+    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(personal_policies=stores.personal_tool_policies, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery_runtime.reconcile()
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     for group in execution.case.query.group_ids:
         permissions.grant_connector(group, "personal")
+        for tool in execution.transport.inventories[execution.case.query.key].tools:
+            permissions.grant_tool(group, "personal", tool.identity.downstream_name)
     personal_discovery = PersonalDiscoveryOperations(discovery_runtime, execution.contexts, stores.personal_tool_discovery, permissions, lambda: execution.case.query.now, UnrestrictedDownstreamToolPermissionPolicy())
     return ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=RejectingDownstreamFactory(), execution_permissions=UnrestrictedCapabilityPermissionPolicy(), connector_scope="", signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, policy), personal_runtime=execution.runtime, reserved_tool_names=frozenset())
 
@@ -191,6 +195,7 @@ async def test_shared_and_personal_listing_preserve_same_descriptor_without_trus
         tool = DiscoveredToolWithOutputSchema(**tool.model_dump(exclude={"output_schema_status"}), output_schema={})
     execution.transport.inventories[runtime_case.query.key] = PersonalToolInventory(tools=(tool,))
     await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now).discover(runtime_case.query)
+    await replace_policy(runtime_case, (tool,))
     personal_policy = RecordingInvocationPolicy([])
     personal = await provider_for(execution, personal_policy, InvocationLog())
     shared_policy = RecordingInvocationPolicy([])
@@ -234,7 +239,7 @@ async def test_held_personal_tool_resolves_new_owner_after_approval(runtime_case
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("revocation", ("disable", "disconnect", "publication", "connector_grant", "membership"))
+@pytest.mark.parametrize("revocation", ("disable", "disconnect", "publication", "connector_grant", "tool_grant", "activation", "policy", "membership"))
 async def test_authority_withdrawn_during_approval_prevents_call(runtime_case: RuntimeCase, revocation: str) -> None:
     execution = await execution_case(runtime_case)
 
@@ -247,11 +252,16 @@ async def test_authority_withdrawn_during_approval_prevents_call(runtime_case: R
             await runtime_case.bundle.publishing.unpublish_connector("personal")
         elif revocation == "membership":
             execution.contexts.contexts[:] = [captured_personal_caller(runtime_case.query.key.principal, ())]
+        elif revocation == "activation":
+            await runtime_case.bundle.activations.set_status(CapabilityRef("downstream_mcp", "personal", "tool", "read"), ActivationStatus.DISABLED)
+        elif revocation == "policy":
+            await replace_policy(runtime_case, ())
         else:
-            from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE
+            from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE
             from umbod.core.persistence import DeleteQuery, NoFilter, TransactionMode
             async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                await session.delete(CONNECTOR_PERMISSION_TABLE, DeleteQuery(NoFilter()))
+                table = CONNECTOR_PERMISSION_TABLE if revocation == "connector_grant" else CAPABILITY_PERMISSION_TABLE
+                await session.delete(table, DeleteQuery(NoFilter()))
 
     policy = ApprovalMutation(revoke)
     held = await (await provider_for(execution, policy, InvocationLog())).get_tool("Personal_read")
@@ -276,8 +286,13 @@ async def test_authoritative_component_type_ignores_cached_allow_and_deny(runtim
 async def test_connector_scope_prevents_personal_cross_connector_dispatch(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
+    held = await provider.get_tool("Personal_read")
+    assert isinstance(held, AuthorizedPersonalTool)
     token = set_request_connector_scope("other")
     try:
+        assert not await held.is_authorized()
+        assert (await held.run({"value": "same"})).is_error
+        assert execution.transport.calls == []
         assert await provider.list_tools() == []
         assert await provider.eligible_search_candidates() == []
         assert not await provider.owns_tool("Personal_read")

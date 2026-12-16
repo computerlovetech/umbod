@@ -279,11 +279,14 @@ class _RegistryGateway:
         arguments: Mapping[str, Any],
         authorization_scope: ConnectorToolAuthorizationScope,
     ) -> ToolResult:
-        await self.eligible_search_candidates(authorization_scope)
+        candidates = await self.eligible_search_candidates(authorization_scope)
         result = await self._state.native.execute(tool_name, arguments, authorization_scope)
         if result is not None:
             return result
         for provider in self._state.gateway_providers:
+            if isinstance(provider, PersonalToolNamespace) and await provider.is_personal_tool_name(tool_name):
+                if not any(candidate.tool_name == tool_name for candidate in candidates):
+                    raise ToolError("Tool is not available")
             if await provider.owns_tool(tool_name):
                 return await provider.execute_tool(tool_name, arguments)
         raise ToolError(f"Unknown tool: '{tool_name}'")
@@ -295,7 +298,12 @@ class _RegistryGateway:
         candidates = await self._state.search.candidates(authorization_scope)
         await self._validate_configured_name_claims()
         for provider in self._state.gateway_providers:
-            candidates.extend(await provider.eligible_search_candidates())
+            for candidate in await provider.eligible_search_candidates():
+                ref = ConnectorToolRef(candidate.connector_id, candidate.operation_name)
+                if not authorization_scope.allows(ref) and isinstance(provider, PersonalToolNamespace):
+                    if await provider.is_personal_tool_name(candidate.tool_name):
+                        continue
+                candidates.append(candidate)
         ensure_unique_candidates(candidates)
         return candidates
 

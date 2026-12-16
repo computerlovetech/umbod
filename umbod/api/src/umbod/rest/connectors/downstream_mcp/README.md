@@ -14,7 +14,7 @@ description: "Downstream MCP administration with separately mounted personal-use
 - [personal_connections/](./personal_connections/README.md) — Personal selection and durable OAuth.
 - [personal_oauth_metadata.py](./personal_oauth_metadata.py) — Administrator-only bounded, no-store creation discovery with request-scoped provider composition.
 - [personal_oauth_setup.py](./personal_oauth_setup.py) — Administrator-only bounded discovery and validation endpoints.
-- [personal_tools.py](./personal_tools.py) — Administrator tool-contract approval.
+- [personal_tools.py](./personal_tools.py) — Administrator review and activation of discovered personal tool revisions.
 - [personal_validation.py](./personal_validation.py) — Secret-safe write validation.
 - [registry.py](./registry.py) — Administrator search of the official MCP registry.
 - [preview_validation.py](./preview_validation.py) — Bounded request bodies and sanitized errors for no-store previews.

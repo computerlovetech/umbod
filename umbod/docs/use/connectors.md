@@ -31,7 +31,7 @@ First choose how users reach the server:
 | | Shared | Personal |
 | --- | --- | --- |
 | Account on the server | One, set up by you | Each user signs in with their own |
-| Tools | You choose which are active | Everything the server offers that user |
+| Tools | You choose which are active | You activate one revision per tool. Each user's account must offer that revision |
 | User setup | None | **Enable access**, then **Sign in** |
 
 ### Shared
@@ -57,14 +57,16 @@ First choose how users reach the server:
     With an existing client, register the callback URI Umbod shows you with the provider.
 
 4. Publish the connector.
-5. In **Administration → Access → Permissions**, grant a group the connector.
+5. In **Administration → Access → Permissions**, grant the group access to the connector. This lets members connect, but does not grant any tools.
+6. Have a group member open **Connectors**, choose **Enable access**, and sign in. Umbod discovers tools through that member's account. You do not need your own account on the server to review them.
+7. In **Administration → Connectors**, review the tools discovered across accounts and activate the ones you want to offer. New tools start disabled.
+8. In **Administration → Access → Permissions**, grant each group the tools it may use. A tool grant does not replace the connector grant.
 
-!!! warning "A Personal grant covers every tool"
-    Users in the group can use all tools the server exposes to them, including tools it adds later. Only register servers you trust.
+**Check:** as a connected group member, list tools through your agent. You should only see active tools your groups may use and your account supplies.
 
-Each user then opens **Connectors**, chooses **Enable access**, and signs in to the server.
+If accounts offer different versions of a tool, review the contracts before switching. Activating a new revision replaces the old one for everyone but keeps group permissions. Users whose accounts still offer the old revision lose access to that tool. Changes to a title or description alone do not require reactivation.
 
-**Check:** as a group member, the connector shows **Tools available** after sign-in.
+If a tool disappears from every account, it is unavailable. Its settings are preserved in case the same revision returns.
 
 Self-hosting? Personal connectors need [one extra setting](../self-host/operate.md#personal-connectors).
 
@@ -86,8 +88,8 @@ Check in this order:
 
 1. The connector is published.
 2. The user's group has a grant in **Administration → Access → Permissions**.
-3. For Shared: the tool is activated.
-4. For Personal: the user chose **Enable access** and signed in, and the connector shows **Tools available**. If not, they choose **Retry loading tools**.
+3. For MCP servers: the tool is active and the user's groups have permission to use it.
+4. For Personal: the user also has explicit connector access, chose **Enable access**, signed in and discovered the active revision. If discovery failed, choose **Retry loading tools**.
 5. The sign-in has not expired. Umbod does not renew it silently: the user chooses **Renew access** or signs in again.
 
 **Disconnect** removes a user's saved sign-in from Umbod. It does not revoke the token at the provider. Do that in the provider's own connected-apps settings.

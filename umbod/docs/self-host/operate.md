@@ -53,6 +53,15 @@ To upgrade:
 
 If the Job fails, leave the core stopped and inspect `kubectl -n umbod logs job/umbod-migrate`. For an init container failure, use `kubectl -n umbod logs deployment/umbod-core -c migrate-database`. Resolve the cause and retry the upgrade. Allow enough time for large indexes with Helm's `--timeout`. Do not automatically roll back to an older image: Helm cannot reverse database changes.
 
+### Breaking change: personal MCP tool access
+
+Personal MCP tools are denied by default. Upgrading preserves explicit approvals, activation settings and group grants. Past use, discovery and connector access alone no longer make a tool available. Upgrade all MCP workers before relying on the new checks.
+
+1. Grant personal connector access explicitly to the groups whose members may connect. A tool grant alone does not let someone connect.
+2. If no tools appear for review, have an eligible user connect and discover tools. They do not need tool permissions for this step.
+3. Activate the contract you want to allow for each tool, then grant that tool to the groups that may use it. Activation does not grant access to every connected user.
+4. Check with a connected user that only permitted tools appear. Their enabled, authorized connection must supply the active contract. If two users have different revisions of the same tool, activating one revision replaces the other without changing group permissions.
+
 ### Application database migrations
 
 Standalone servers default to file-backed SQLite. The in-memory adapter is for tests only; API and MCP servers reject `UMBOD_CONNECTOR_STORE=inmemory` and temporary SQLite databases.

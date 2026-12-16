@@ -10,28 +10,20 @@ def tool(connector_id: str) -> dict[str, object]:
     return {"identity": {"connector_id": connector_id, "downstream_name": "lookup"}, "title": "Lookup", "description": "Approved lookup", "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}}, "output_schema_status": "absent"}
 
 
-def test_admin_replaces_personal_tool_contracts_with_cas_without_enabling_runtime(personal_api: PersonalApi) -> None:
+def test_admin_cannot_activate_an_invented_revision_or_submit_a_contract(personal_api: PersonalApi) -> None:
     client, headers = personal_api.client, personal_api.admin_headers
     url = f"/api/admin/connectors/mcp/{personal_api.connector_id}/personal-tools"
-    initial = client.get(url, headers=headers)
-    assert initial.status_code == 200
-    assert initial.json()["tools"] == []
-    existing_events = client.get("/system/events?after_sequence=0&limit=100").json()
-    checkpoint = existing_events[-1]["sequence"]
-    request = {"expected_revision": initial.json()["revision"], "tools": [tool(personal_api.connector_id)]}
-    changed = client.put(url, headers=headers, json=request)
-    assert changed.status_code == 200
-    assert len(changed.json()["tools"]) == 1
-    assert changed.json()["revision"] != initial.json()["revision"]
-    assert client.put(url, headers=headers, json=request).status_code == 409
-    same = client.put(url, headers=headers, json={"expected_revision": changed.json()["revision"], "tools": changed.json()["tools"]})
-    assert same.status_code == 200
-    assert same.json()["revision"] == changed.json()["revision"]
-    events = client.get(f"/system/events?after_sequence={checkpoint}&limit=100").json()
-    assert [entry["event"]["event_type"] for entry in events] == [
-        "connector.configuration.changed", "connector.capability_activation.changed",
-    ]
-    assert client.get(personal_api.url, headers=personal_api.headers("alice")).json()["runtime_available"] is False
+    initial = client.get(url, headers=headers).json()
+    assert initial["tools"] == initial["candidates"] == []
+    request = {"expected_revision": initial["revision"], "tools": [tool(personal_api.connector_id)]}
+    assert client.put(url, headers=headers, json=request).status_code == 422
+    operation = {"capability_key": "lookup", "fingerprint": "a" * 64, "activation_status": "enabled"}
+    body = {"expected_revision": initial["revision"], "operations": [operation]}
+    assert client.put(url, headers=headers, json=body).status_code == 409
+    assert client.put(url, headers=headers, json={**body, "operations": [operation, operation]}).status_code == 422
+    user = {"X-Access": '{"signature":"trusted","claims":{"sub":"alice","groups":["team"]}}'}
+    assert client.put(url, headers=user, json=body).status_code == 403
+    assert client.get(url, headers=headers).json() == initial
 
 
 def test_admin_rejects_invalid_tool_contracts_without_reflecting_documents(

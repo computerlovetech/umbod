@@ -12,6 +12,8 @@ from ..personal.tools import (
     PersonalToolDiscoveryReader,
     PersonalToolPolicyStore,
 )
+from ..personal.tools.ports import PersonalToolAdministration
+from .personal_tool_administration import PersonalToolAdministrationStore
 from .personal_tool_discovery import PersonalToolDiscoveryStore
 
 from ..personal.oauth.refresh import PersonalRefreshStore
@@ -78,6 +80,7 @@ class DownstreamMcpStores:
     activations: ActivationStore
     unit_of_work: DownstreamConnectorUnitOfWork
     personal_tool_policies: PersonalToolPolicyStore
+    personal_tool_administration: PersonalToolAdministration
     personal_tool_access: PersonalToolAccessStore
     personal_tool_discovery: PersonalToolDiscoveryReader
     personal_runtime_credentials: PersonalRuntimeCredentialSource
@@ -98,6 +101,7 @@ async def create_downstream_mcp_stores(
 ) -> DownstreamMcpStores:
     personal_binding_policy = SavedOAuthPersonalBindingPolicy(cipher)
     personal_tool_access = EncryptedPersonalToolAccessStore(database, cipher, personal_binding_policy)
+    policies = PersonalToolPolicyStoreService(database, utc_clock, no_downstream_connector_mutation_fault)
     return DownstreamMcpStores(
         personal_oauth_applications=(
             EncryptedPersonalOAuthApplicationStore(database, cipher, utc_clock)
@@ -107,7 +111,8 @@ async def create_downstream_mcp_stores(
         personal_oauth_setup=PersonalOAuthSetupStoreService(database, cipher, utc_clock),
         personal_refresh=EncryptedPersonalRefreshStore(database, cipher, utc_clock),
         personal_authorization_health=EncryptedPersonalAuthorizationHealthStore(database, cipher),
-        personal_tool_policies=PersonalToolPolicyStoreService(database, utc_clock, no_downstream_connector_mutation_fault),
+        personal_tool_policies=policies,
+        personal_tool_administration=PersonalToolAdministrationStore(database, cipher, personal_binding_policy, policies, utc_clock),
         personal_tool_access=personal_tool_access,
         personal_tool_discovery=PersonalToolDiscoveryStore(database, cipher, personal_binding_policy),
         personal_runtime_credentials=RevalidatedPersonalCredentialSource(

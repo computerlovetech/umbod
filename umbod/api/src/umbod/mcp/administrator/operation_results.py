@@ -7,6 +7,7 @@ from umbod.core.administrator import ConnectorInventoryEntry, ObservedUserMatche
 from umbod.core.administrator.connector_configuration import ConnectorConfigurableState
 from umbod.core.administrator.models import PortableReference
 from umbod.core.administrator.connector_configuration.models import CapabilityState
+from umbod.core.connectors.downstream_mcp.personal.tools.activation import PersonalTools
 from umbod.core.connectors.portable.managed.administration import PortableRuntimeDiagnostic
 from umbod.core.publishing import PublishState
 from umbod.core.administrator.grant_assignments import GroupGrantAssignments
@@ -88,8 +89,10 @@ NamespaceUpdated = OperationResult[Literal["update_namespace"], SharedNamespaceV
 DiscoverResult = (
     ConnectorList | GroupList | PermissionTargets | RegistryMatches | UserMatches | NamespaceList
 )
-InspectResult = ConnectorConfiguration | GroupPermissions
+PersonalToolsReviewed = OperationResult[Literal["read_personal_tools"], PersonalTools]
+PersonalToolsUpdated = OperationResult[Literal["update_personal_tools"], PersonalTools]
+InspectResult = ConnectorConfiguration | GroupPermissions | PersonalToolsReviewed
 ApplyResult = (
-    ConnectorUpdated | PortablePublication | PermissionsUpdated | GroupCreated | GroupUpdated | GroupDeleted
+    ConnectorUpdated | PersonalToolsUpdated | PortablePublication | PermissionsUpdated | GroupCreated | GroupUpdated | GroupDeleted
     | NamespaceCreated | NamespaceUpdated
 )

@@ -11,8 +11,25 @@ from umbod.core.connectors.downstream_mcp.models import (
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalToolInventory
 from umbod.rest.connectors.downstream_mcp.personal_connections.tools import get_personal_tool_transport
 
+from tests.support.connector_grant_http import patch_connector_grants
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api as personal_api
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_tool_discovery import discovery_api as discovery_api, query, stores_with_grants
+
+
+def activate_and_grant_lookup(api: PersonalApi) -> None:
+    url = f"/api/admin/connectors/mcp/{api.connector_id}/personal-tools"
+    review = api.client.get(url, headers=api.admin_headers).json()
+    api.client.put(url, headers=api.admin_headers, json={
+        "expected_revision": review["revision"],
+        "operations": [{
+            "capability_key": "lookup", "fingerprint": review["candidates"][0]["fingerprint"],
+            "activation_status": "enabled",
+        }],
+    }).raise_for_status()
+    patch_connector_grants(api.client, "team", {"capabilities": [{
+        "connector_id": api.connector_id, "capability_kind": "tool", "capability_key": "lookup",
+        "permission_status": "enabled",
+    }]}, headers=api.admin_headers)
 
 
 def test_user_catalogue_exposes_safe_personal_selection_without_tools(personal_api: PersonalApi) -> None:
@@ -74,6 +91,8 @@ def test_owner_catalogue_reads_private_observations_without_discovery_or_invocat
     api.personal_app.dependency_overrides[get_personal_tool_transport] = provide_transport
     api.client.post(api.url + "/tools/discovery", headers=api.headers("alice"), json={}).raise_for_status()
     discovery_count = len(transport.list_requests)
+    assert api.client.get("/api/me/connectors", headers=api.headers("alice")).json()["connectors"][0]["capabilities"] == []
+    activate_and_grant_lookup(api)
     alice = api.client.get("/api/me/connectors", headers=api.headers("alice")).json()
     bob = api.client.get("/api/me/connectors", headers=api.headers("bob")).json()
     assert alice["connectors"][0]["capabilities"] == [{

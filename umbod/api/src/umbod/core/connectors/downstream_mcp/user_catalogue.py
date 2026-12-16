@@ -1,6 +1,7 @@
 from datetime import datetime
 from collections.abc import Callable
 
+from umbod.core.permissions.runtime import ConnectorCapabilityPermission, ConnectorGrants
 from umbod.core.capabilities import (
     AbsentCapabilityOutputSchema, CapabilityIdentity, CapabilityNotFoundError,
     NormalizedCapability, PresentCapabilityOutputSchema,
@@ -13,6 +14,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalP
 from umbod.core.connectors.downstream_mcp.personal.tools import (
     PersonalToolDiscoveryQuery,
     PersonalToolDiscoveryReader,
+    PersonalToolPolicyStore,
 )
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, EncryptedCredentialStore
 from umbod.core.user_catalogue import CatalogueConnector, CatalogueToolCapability
@@ -58,20 +60,31 @@ class PersonalCatalogueSource:
     def __init__(
         self, definitions: tuple[ConnectorDefinitionModel, ...], reader: PersonalToolDiscoveryReader,
         principal: CanonicalPrincipal, runtime_enabled: bool,
+        policies: PersonalToolPolicyStore, grants: ConnectorGrants,
         clock: Callable[[], datetime],
     ) -> None:
         self._definitions = definitions
         self._reader = reader
         self._principal = principal
         self._runtime_enabled = runtime_enabled
+        self._policies = policies
+        self._grants = grants
         self._clock = clock
 
     async def list_connectors(self) -> tuple[CatalogueConnector, ...]:
         connectors: list[CatalogueConnector] = []
-        records = await self._reader.read(PersonalToolDiscoveryQuery(principal=self._principal, definitions=self._definitions, now=self._clock())) if self._runtime_enabled else ()
+        records = await self._reader.read_available(PersonalToolDiscoveryQuery(principal=self._principal, definitions=self._definitions, now=self._clock())) if self._runtime_enabled else ()
         by_connector = {definition.connector_id: [] for definition in self._definitions}
+        approved: dict[str, dict[str, str]] = {}
         for record in records:
-            by_connector[record.definition.connector_id].append(record)
+            connector_id = record.definition.connector_id
+            name = record.tool.identity.downstream_name
+            if ConnectorCapabilityPermission(connector_id, "tool", name) not in self._grants.capabilities:
+                continue
+            if connector_id not in approved:
+                approved[connector_id] = await self._policies.active_contracts(ConnectorIdQuery(connector_id=connector_id))
+            if approved[connector_id].get(name) == record.fingerprint:
+                by_connector[connector_id].append(record)
         for selection in self._definitions:
             tools = by_connector[selection.connector_id]
             connectors.append(CatalogueConnector(

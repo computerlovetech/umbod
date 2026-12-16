@@ -155,7 +155,7 @@ async def install_bob(execution: ExecutionCase, principal: CanonicalPrincipal) -
 async def inventory_records(execution: ExecutionCase) -> tuple[PersonalToolRecord, ...]:
     case = execution.case
     definition = await case.bundle.definitions.get(ConnectorIdQuery(connector_id="personal"))
-    return await case.bundle.personal_tool_discovery.read(
+    return await case.bundle.personal_tool_discovery.read_available(
         PersonalToolDiscoveryQuery(
             principal=case.query.key.principal,
             definitions=(definition.definition,),
@@ -171,6 +171,7 @@ async def projected_provider(
     stores = execution.case.bundle
     discovery = create_downstream_discovery_runtime(
         DownstreamDiscoveryStores(
+            personal_policies=stores.personal_tool_policies,
             definitions=stores.definitions,
             credentials=stores.credentials,
             catalogs=stores.catalogs,
@@ -325,6 +326,7 @@ async def test_alice_revocation_concurrent_with_bob_call_preserves_bob_state_and
     bob = await install_bob(alice, bob_principal)
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     permissions.grant_connector("team", "personal")
+    permissions.grant_tool("team", "personal", "read")
     gated = GatedPersonalTransport(bob.transport)
     bob = replace(bob, runtime=McpPersonalToolRuntime(
         bob.contexts, bob.case.bundle.personal_tool_access, bob.case.bundle.personal_runtime_credentials, gated, lambda: bob.case.query.now, "https://umbod.example",

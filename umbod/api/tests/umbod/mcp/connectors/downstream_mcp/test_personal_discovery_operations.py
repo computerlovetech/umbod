@@ -14,11 +14,14 @@ from umbod.core.persistence.query import Table, Query
 
 import pytest
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
+from umbod.core.capabilities.tools.refs import ConnectorToolRef
+from umbod.mcp.connectors.native.tools.infrastructure.authorization import RestrictedConnectorTools
 from fastmcp.server.middleware import AuthMiddleware
 
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
-from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
+from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool, enable_tool, replace_policy
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
 from tests.umbod.mcp.connectors.downstream_mcp.signal_support import invocation_signals
@@ -45,11 +48,6 @@ class CountingReader:
         self.reader = reader
         self.queries: list[PersonalToolDiscoveryQuery] = []
 
-    async def read(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
-        self.queries.append(query)
-        return await self.reader.read(query)
-
-
     async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
         self.queries.append(query)
         return await self.reader.read_available(query)
@@ -62,7 +60,7 @@ class PausedReader(CountingReader):
         self.resume = asyncio.Event()
         self.cancelled = asyncio.Event()
 
-    async def read(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
+    async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
         self.queries.append(query)
         self.started.set()
         try:
@@ -70,7 +68,7 @@ class PausedReader(CountingReader):
         except asyncio.CancelledError:
             self.cancelled.set()
             raise
-        return await self.reader.read(query)
+        return await self.reader.read_available(query)
 
 
 class PausedReadSession:
@@ -95,6 +93,10 @@ class PausedReadSession:
 async def test_public_discovery_reads_one_inventory_with_outer_authorization(runtime_case: RuntimeCase, tool_count: int, exposure: str, monkeypatch: pytest.MonkeyPatch) -> None:
     execution = await execution_case(runtime_case)
     execution.transport.inventories[runtime_case.query.key] = PersonalToolInventory(tools=tuple(approved_tool(f"read_{index}") for index in range(tool_count)))
+    tools = execution.transport.inventories[runtime_case.query.key].tools
+    await replace_policy(runtime_case, tools)
+    for tool in tools:
+        await enable_tool(runtime_case, tool.identity.downstream_name)
     await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now).discover(runtime_case.query)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     async with provider.discovery_operation() as operation:
@@ -297,6 +299,24 @@ async def test_personal_discovery_denies_individual_tool_grants_without_connecto
     assert len(await provider.list_tools()) == 1
 
 
+@pytest.mark.asyncio
+async def test_connector_grant_cannot_substitute_for_current_tool_grant(runtime_case: RuntimeCase) -> None:
+    execution = await execution_case(runtime_case)
+    provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
+    async with provider.discovery_operation() as operation:
+        assert await operation.contains(execution.command)
+        permissions = operation.owner.permissions
+        permissions.replace_group_permissions({"team": ("personal",)}, {})
+        permissions.grant_tool("other", "personal", "read")
+        permissions.grant_tool("team", "personal", "write")
+        assert not await operation.contains(execution.command)
+        assert await provider.list_tools() == []
+        assert await provider.eligible_search_candidates() == []
+        with pytest.raises(ToolError, match="not available"):
+            await provider.execute_tool("Personal_read", {"value": "same"})
+        assert execution.transport.calls == []
+
+
 class PausedInvocationPolicy:
     def __init__(self) -> None:
         self.started = asyncio.Event()
@@ -331,6 +351,30 @@ async def test_public_execution_rechecks_admission_after_discovery_authorization
             assert (await call).is_error
     finally:
         auth_context_var.reset(marker)
+    assert execution.transport.calls == []
+
+
+@pytest.mark.asyncio
+async def test_gateway_scope_cannot_find_or_invoke_an_excluded_personal_tool(runtime_case: RuntimeCase) -> None:
+    execution = await execution_case(runtime_case)
+    provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
+    public = FastMCP("personal-restricted")
+    signals = invocation_signals(InMemoryMcpMetricsRecorder())
+    await register_connector_tools(
+        public, signals=signals,
+        execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
+        connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
+        connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[],
+        **native_tool_options(enabled_native_tool_states()), connector_tool_exposure_mode="deferred",
+    )
+    registry = cast(RuntimeConnectorToolRegistry, public.connector_tool_registry)
+    registry.add_gateway_provider(provider)
+    allowed = RestrictedConnectorTools(frozenset({ConnectorToolRef("personal", "read")}))
+    denied = RestrictedConnectorTools(frozenset({ConnectorToolRef("other", "read")}))
+    assert [candidate.tool_name for candidate in await registry.eligible_search_candidates(allowed)] == ["Personal_read"]
+    assert await registry.eligible_search_candidates(denied) == []
+    with pytest.raises(ToolError, match="not available"):
+        await registry.execute_tool("Personal_read", {"value": "same"}, denied)
     assert execution.transport.calls == []
 
 

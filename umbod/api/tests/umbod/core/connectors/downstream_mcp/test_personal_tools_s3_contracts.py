@@ -99,6 +99,29 @@ async def test_metadata_schema_change_preserves_tool_grants_activation_and_priva
 
 
 @pytest.mark.asyncio
+async def test_active_revision_distinguishes_boolean_and_numeric_schema_constants(runtime_case: RuntimeCase) -> None:
+    tool = approved_tool("read")
+    boolean = tool.model_copy(update={"input_schema": {"type": "object", "properties": {"flag": {"const": True}}}})
+    numeric = tool.model_copy(update={"input_schema": {"type": "object", "properties": {"flag": {"const": 1}}}})
+    first = await replace_policy(runtime_case, (boolean,))
+    query = ConnectorIdQuery(connector_id="personal")
+    policies = runtime_case.bundle.personal_tool_policies
+    assert await policies.active_contracts(query) == {}
+    await enable_tool(runtime_case, "read")
+    assert await policies.active_contracts(query) == {"read": contract_fingerprint(boolean)}
+    second = await replace_policy(runtime_case, (numeric,))
+    assert first.revision != second.revision
+    assert await policies.active_contracts(query) == {"read": contract_fingerprint(numeric)}
+
+
+@pytest.mark.asyncio
+async def test_retained_policy_can_span_more_than_one_inventory(runtime_case: RuntimeCase) -> None:
+    tools = tuple(approved_tool(f"tool_{index}") for index in range(257))
+    policy = await replace_policy(runtime_case, tools)
+    assert policy.tools == tools
+
+
+@pytest.mark.asyncio
 async def test_policy_compare_and_swap_and_explicit_empty_contract(runtime_case: RuntimeCase) -> None:
     policy = await replace_policy(runtime_case, ())
     assert policy.tools == ()
@@ -154,7 +177,7 @@ async def assert_stale_observation_save_rejects_revocation(runtime_case: Runtime
     with pytest.raises(PersonalRuntimeUnavailable):
         await runtime_case.bundle.personal_tool_access.save_observation(command, lambda: command.query.now)
     records = await read_available(runtime_case.bundle, runtime_case.query)
-    assert len(records) == (1 if revocation in ("unpublish", "connector_grant", "rotate") else 0)
+    assert len(records) == (1 if revocation in ("unpublish", "connector_grant") else 0)
 
 
 @pytest.mark.asyncio

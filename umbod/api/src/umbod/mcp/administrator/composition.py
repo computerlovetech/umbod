@@ -31,7 +31,8 @@ from umbod.core.configuration.persistence.factories import create_encrypted_conn
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, create_downstream_mcp_stores
-from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
+from umbod.core.connectors.downstream_mcp.personal.config import PersonalConnectionsConfig
+from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog, RegistryPublicToolIdentitySource
 from umbod.core.connectors.native.configuration_adapter import ConnectorConfigurationSchemaRegistryAdapter
 from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
 from umbod.core.connectors.native.runtime import ConnectorRuntime
@@ -87,6 +88,7 @@ from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .group_operations import AdministratorGroupOperations
 from .operation_facade import AdministratorOperationFacade
 from .portable import PortableOperations
+from .personal_tools import PersonalToolOperations
 from .operation_registration import register_administrator_operation_tools
 from .setup_actions import register_setup_actions
 from .setup_app import register_setup_app
@@ -160,6 +162,7 @@ async def register_administrator_tools(
     *,
     identity: AdministratorIdentityPolicy,
     workspace_origin: str,
+    personal_connections: PersonalConnectionsConfig,
     draft_settings: Callable[[], PortableDraftSettings],
     portable_execution_available: Callable[[], bool],
     ciphers: ConnectorCiphers,
@@ -212,6 +215,7 @@ async def register_administrator_tools(
     inspector = ConnectorSetupInspector(database, native_setup, access.check_access)
     visibility = await _register_administrator_operations(
         registrar, identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
+        personal_connections=personal_connections,
         setup=ConnectorSetup(access, inspector, setup, workspace_origin),
         portable_administration=portable_administration,
     )
@@ -235,6 +239,7 @@ async def _register_administrator_operations(
     native: ConnectorRegistry,
     downstream: DownstreamMcpStores,
     setup: ConnectorSetup,
+    personal_connections: PersonalConnectionsConfig,
     portable_administration: Callable[[], AbstractAsyncContextManager[ManagedPortableAdministration]],
 ) -> ConnectorAuthoringVisibility:
     group_permissions = await create_group_permission_store(database)
@@ -295,5 +300,9 @@ async def _register_administrator_operations(
         ),
         identity.membership_claim,
         PortableOperations(access, database, portable_administration),
+        PersonalToolOperations(
+            access, personal_connections, downstream.personal_tool_administration,
+            RegistryPublicToolIdentitySource(native),
+        ),
     )
     return register_administrator_operation_tools(registrar, facade, setup, identity.membership_claim, identity.required_membership)

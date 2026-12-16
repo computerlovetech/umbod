@@ -148,6 +148,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         Mock(),
         "groups",
         Mock(),
+        Mock(),
     )
     server = FastMCP("configuration-test")
     register_administrator_operation_tools(

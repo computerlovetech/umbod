@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
-from contextlib import contextmanager
-from collections.abc import Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator, Iterator
 import json
 import os
 from typing import Any
@@ -16,13 +16,8 @@ from tests.support.connector_grant_http import patch_connector_grants
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 
-pytestmark = pytest.mark.live_signed_identity
-
 ISSUER = "https://personal-runtime.kind.invalid"
-
-
-def contract(connector_id: str, name: str) -> dict[str, Any]:
-    return {"identity": {"connector_id": connector_id, "downstream_name": name}, "title": "Approved public tool", "description": "Administrator approved public contract", "input_schema": {"additionalProperties": False, "properties": {"message": {"type": "string"}}, "required": ["message"], "type": "object"}, "output_schema_status": "present", "output_schema": {"additionalProperties": {"type": "string"}, "type": "object"}}
+INITIAL_TOOLS = ("echo_owner", "exclusive_alice")
 
 
 @contextmanager
@@ -41,7 +36,7 @@ def personal_clients(
             before = checked(fixture.get("/control"))
             validate_setup(alice, connector_id)
             checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish"))
-            grant(alice, connector_id, "enabled", connector=True)
+            grant_connector(alice, connector_id, "enabled")
             for client in (alice, bob):
                 checked(client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": True}))
             assert checked(fixture.get("/control")) == before
@@ -49,7 +44,7 @@ def personal_clients(
         finally:
             patch_connector_grants(alice, "admin", {
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
-                "capabilities": tool_grants(connector_id, "disabled"),
+                "capabilities": tool_grants(connector_id, "disabled", (*INITIAL_TOOLS, "post_invoice")),
             })
             checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish"))
             checked(alice.delete(admin), 204)
@@ -63,16 +58,21 @@ def validate_setup(client: httpx.Client, connector_id: str) -> None:
     assert result["state"]["result"]["returned_scopes"] == []
 
 
-def tool_grants(connector_id: str, status: str) -> list[dict[str, str]]:
+def tool_grants(connector_id: str, status: str, names: tuple[str, ...]) -> list[dict[str, str]]:
     return [
         {"connector_id": connector_id, "capability_kind": "tool", "capability_key": name, "permission_status": status}
-        for name in ("echo_owner", "exclusive_alice")
+        for name in names
     ]
 
 
-def grant(client: httpx.Client, connector_id: str, status: str, connector: bool = False) -> None:
-    body = {"connectors": [{"connector_id": connector_id, "permission_status": status}]} if connector else {"capabilities": tool_grants(connector_id, status)}
-    patch_connector_grants(client, "admin", body)
+def grant_connector(client: httpx.Client, connector_id: str, status: str) -> None:
+    patch_connector_grants(client, "admin", {
+        "connectors": [{"connector_id": connector_id, "permission_status": status}],
+    })
+
+
+def grant_tools(client: httpx.Client, connector_id: str, status: str, *names: str) -> None:
+    patch_connector_grants(client, "admin", {"capabilities": tool_grants(connector_id, status, names)})
 
 
 def authorize(
@@ -109,14 +109,39 @@ def authorize(
     return parse_qs(authorization.query)["client_id"][0]
 
 
-def approve(client: httpx.Client, connector_id: str, tools: list[dict[str, Any]]) -> None:
-    url = f"/api/admin/connectors/mcp/{connector_id}/personal-tools"
+def policy_url(connector_id: str) -> str:
+    return f"/api/admin/connectors/mcp/{connector_id}/personal-tools"
+
+
+def candidates(client: httpx.Client, connector_id: str) -> list[dict[str, Any]]:
+    response = client.get(policy_url(connector_id))
+    result = checked(response)
+    for private_value in ("kind-ci", "kind-member", "kind-personal-downstream-token-", "kind-personal-refresh-token-"):
+        if private_value in response.text:
+            pytest.fail("Personal candidate review leaked a user identity or OAuth credential")
+    return result["candidates"]
+
+
+def candidate_name(candidate: dict[str, Any]) -> str:
+    return candidate["contract"]["identity"]["downstream_name"]
+
+
+def activate(client: httpx.Client, connector_id: str, status: str, *names: str) -> None:
+    url = policy_url(connector_id)
     current = checked(client.get(url))
-    checked(client.put(url, json={"expected_revision": current["revision"], "tools": tools}))
+    operations = []
+    for name in names:
+        candidate, = [
+            item for item in current["candidates"]
+            if candidate_name(item) == name and item["activation_status"] != status
+        ]
+        operations.append({"capability_key": name, "fingerprint": candidate["fingerprint"], "activation_status": status})
+    checked(client.put(url, json={"expected_revision": current["revision"], "operations": operations}))
 
 
-def activate(client: httpx.Client, connector_id: str, status: str) -> None:
-    checked(client.patch(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools", json={"operations": [{"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": name, "activation_status": status} for name in ("echo_owner", "exclusive_alice")]}))
+def enable_initial_tools(client: httpx.Client, connector_id: str) -> None:
+    activate(client, connector_id, "enabled", *INITIAL_TOOLS)
+    grant_tools(client, connector_id, "enabled", *INITIAL_TOOLS)
 
 
 def discovery_authorization_state(client: httpx.Client, personal: str) -> str:
@@ -161,28 +186,17 @@ async def wait_until_tool_hidden(client: Client[Any], name: str) -> None:
 
 
 async def denied(client: Client[Any], name: str, fixture: httpx.Client) -> None:
-    before = checked(fixture.get("/control"))["calls"]
-    result = await client.call_tool(name, {"message": "same-arguments"}, raise_on_error=False)
-    assert result.is_error is True
-    assert checked(fixture.get("/control"))["calls"] == before
-
-
-async def recovery_required(client: Client[Any], name: str, fixture: httpx.Client, connector_id: str, instruction: str) -> None:
-    before = checked(fixture.get("/control"))
-    assert any(tool.name == name for tool in await client.list_tools())
+    before = checked(fixture.get("/control"))["forwarded"]
     result = await client.call_tool(name, {"message": "same-arguments"}, raise_on_error=False)
     assert result.is_error is True
     assert result.structured_content is None
-    message = " ".join(item.text for item in result.content if item.type == "text")
-    assert instruction in message
-    destination = urlsplit(message.split("Open ", 1)[1].split(" ", 1)[0])
-    assert destination.scheme in ("https", "http")
-    assert destination.hostname
-    assert destination.username is None
-    assert destination.password is None
-    assert destination.path == "/connectors"
-    assert parse_qs(destination.query) == {"connector": [f"downstream_mcp:{connector_id}"]}
-    assert destination.fragment == ""
+    assert checked(fixture.get("/control"))["forwarded"] == before
+
+
+async def recovery_required(client: Client[Any], name: str, fixture: httpx.Client) -> None:
+    before = checked(fixture.get("/control"))
+    await denied(client, name, fixture)
+    await wait_until_tool_hidden(client, name)
     after = checked(fixture.get("/control"))
     for counter in ("calls", "refreshes", "exchanges", "discoveries"):
         assert after[counter] == before[counter]
@@ -197,11 +211,11 @@ async def owner_result(client: Client[Any], name: str, owner: str) -> None:
 
 
 async def assert_private_inventory(client: Client[Any], owner: str, expected: tuple[str, ...]) -> None:
-    tools = [tool for tool in await client.list_tools() if tool.name.endswith(("echo_owner", "exclusive_alice", "added_alice"))]
+    tools = [tool for tool in await client.list_tools() if tool.name.endswith((*INITIAL_TOOLS, "post_invoice"))]
     assert len(tools) == len(expected)
     for suffix in expected:
         tool = next(tool for tool in tools if tool.name.endswith(suffix))
-        description = {"echo_owner": f"Private inventory for {owner}", "exclusive_alice": "Private Alice inventory", "added_alice": "New private Alice inventory"}[suffix]
+        description = {"echo_owner": f"Private inventory for {owner}", "exclusive_alice": "Private Alice inventory"}[suffix]
         assert tool.description == description
         assert tool.input_schema["properties"]["message"]["type"] == "string"
         assert tool.input_schema["required"] == ["message"]
@@ -209,59 +223,239 @@ async def assert_private_inventory(client: Client[Any], owner: str, expected: tu
         assert tool.output_schema["type"] == "object"
 
 
-async def assert_added_tool(
+async def assert_live_revocation(
     alice: httpx.Client, fixture: httpx.Client, connector_id: str, a: Client[Any], b: Client[Any],
 ) -> None:
-    before = checked(fixture.get("/control"))
-    checked(fixture.post("/control", json={"owner": "alice", "mode": "add_tool"}))
-    assert not any(tool.name.endswith("added_alice") for tool in await a.list_tools())
-    discover(alice, connector_id)
-    added = await find_tool(a, "added_alice")
-    assert checked(fixture.get("/control"))["calls"] == before["calls"]
-    await owner_result(a, added, "alice")
-    assert checked(fixture.get("/control"))["calls"] == before["calls"] + 1
-    assert not any(tool.name == added for tool in await b.list_tools())
-    await denied(b, added, fixture)
-    checked(fixture.post("/control", json={"owner": "alice", "mode": "change_tool"}))
-    await denied(a, added, fixture)
-    discover(alice, connector_id)
-    assert await find_tool(a, "added_alice") == added
-    await owner_result(a, added, "alice")
-    checked(fixture.post("/control", json={"owner": "alice", "mode": "add_tool"}))
-    await denied(a, added, fixture)
-    discover(alice, connector_id)
-    assert await find_tool(a, "added_alice") == added
-    await owner_result(a, added, "alice")
-    assert checked(alice.get(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools"))["tools"] == []
-    assert checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/personal-tools"))["revision"] == "unconfigured"
-    checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
-
-
-async def assert_legacy_policy_is_metadata(
-    alice: httpx.Client, fixture: httpx.Client, connector_id: str, a: Client[Any], b: Client[Any],
-) -> None:
-    tools = [contract(connector_id, name) for name in ("echo_owner", "exclusive_alice")]
     name = await find_tool(a, "echo_owner")
-    before = checked(fixture.get("/control"))
-    approve(alice, connector_id, tools)
-    activate(alice, connector_id, "enabled")
-    grant(alice, connector_id, "enabled")
-    await owner_result(a, name, "alice")
-    activate(alice, connector_id, "disabled")
-    grant(alice, connector_id, "disabled")
+    for change in (activate, grant_tools):
+        change(alice, connector_id, "disabled", "echo_owner")
+        await denied(a, name, fixture)
+        await denied(b, name, fixture)
+        await wait_until_tool_hidden(a, name)
+        await wait_until_tool_hidden(b, name)
+        change(alice, connector_id, "enabled", "echo_owner")
+        assert await find_tool(a, "echo_owner") == name
+        assert await find_tool(b, "echo_owner") == name
+        await owner_result(a, name, "alice")
+        await owner_result(b, name, "bob")
+    grant_connector(alice, connector_id, "disabled")
+    await denied(a, name, fixture)
+    await denied(b, name, fixture)
+    await wait_until_tool_hidden(b, name)
+    personal = f"/api/me/connectors/mcp/{connector_id}"
+    assert alice.put(personal + "/enablement", json={"enabled": True}).status_code == 404
+    grant_connector(alice, connector_id, "enabled")
+    assert await find_tool(a, "echo_owner") == name
+    assert await find_tool(b, "echo_owner") == name
     await owner_result(a, name, "alice")
     await owner_result(b, name, "bob")
-    tools[0]["input_schema"]["properties"]["message"]["minLength"] = 100
-    approve(alice, connector_id, tools)
-    await owner_result(a, name, "alice")
-    await owner_result(b, name, "bob")
-    approve(alice, connector_id, [])
-    await owner_result(a, name, "alice")
-    await owner_result(b, name, "bob")
-    assert checked(fixture.get("/control"))["calls"] == before["calls"] + 7
-    assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
-    await assert_private_inventory(a, "alice", ("echo_owner", "exclusive_alice", "added_alice"))
-    await assert_private_inventory(b, "bob", ("echo_owner",))
+
+
+@asynccontextmanager
+async def shared_tool(
+    endpoints: RuntimeEndpoints, fixture: httpx.Client,
+) -> AsyncIterator[tuple[httpx.Client, httpx.Client, str, Client[Any], Client[Any], str]]:
+    with personal_clients(endpoints, fixture) as (alice, bob, connector_id), ExitStack() as cleanup:
+        for client, owner in ((alice, "alice"), (bob, "bob")):
+            cleanup.callback(fixture.post, "/control", json={"owner": owner, "mode": "normal"})
+            authorize(client, fixture, connector_id, owner)
+            discover(client, connector_id)
+        enable_initial_tools(alice, connector_id)
+        second = os.environ["UMBOD_TEST_MCP_B_URL"]
+        alice_token = proxy_token(endpoints.mcp_url, endpoints.bearer_token, fixture)
+        bob_token = proxy_token(second, os.environ["UMBOD_TEST_BEARER_TOKEN_B"], fixture)
+        async with mcp_client(endpoints.mcp_url, alice_token) as a, mcp_client(second, bob_token) as b:
+            name = await find_tool(a, "echo_owner")
+            assert await find_tool(b, "echo_owner") == name
+            await owner_result(a, name, "alice")
+            await owner_result(b, name, "bob")
+            yield alice, bob, connector_id, a, b, name
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_signed_identity
+async def test_switching_revision_rejects_cached_calls_only_for_the_superseded_inventory(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    async with shared_tool(runtime_endpoints, fixture) as (alice, bob, connector_id, a, b, name):
+        checked(fixture.post("/control", json={"owner": "bob", "mode": "editorial"}))
+        discover(bob, connector_id)
+        await owner_result(b, name, "bob")
+        original, = [item for item in candidates(alice, connector_id) if candidate_name(item) == "echo_owner"]
+        assert original["activation_status"] == "enabled"
+
+        checked(fixture.post("/control", json={"owner": "bob", "mode": "change_echo"}))
+        await denied(b, name, fixture)
+        discover(bob, connector_id)
+        await denied(b, name, fixture)
+        await wait_until_tool_hidden(b, name)
+        await owner_result(a, name, "alice")
+        revisions = [item for item in candidates(alice, connector_id) if candidate_name(item) == "echo_owner"]
+        assert len(revisions) == 2
+        pending, = [item for item in revisions if item["activation_status"] == "disabled"]
+        assert pending["fingerprint"] != original["fingerprint"]
+        assert pending["contract"]["input_schema"]["properties"]["message"]["minLength"] == 1
+        activate(alice, connector_id, "enabled", "echo_owner")
+        await denied(a, name, fixture)
+        await wait_until_tool_hidden(a, name)
+        assert await find_tool(b, "echo_owner") == name
+        await owner_result(b, name, "bob")
+        active = [item["fingerprint"] for item in candidates(alice, connector_id)
+                  if candidate_name(item) == "echo_owner" and item["activation_status"] == "enabled"]
+        assert active == [pending["fingerprint"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_signed_identity
+async def test_rediscovery_restores_unavailable_tool_without_new_approval_or_grants(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    async with shared_tool(runtime_endpoints, fixture) as (alice, bob, connector_id, a, b, name):
+        checked(fixture.post("/control", json={"owner": "alice", "mode": "lose_echo"}))
+        discover(alice, connector_id)
+        await denied(a, name, fixture)
+        await wait_until_tool_hidden(a, name)
+        await owner_result(b, name, "bob")
+        checked(bob.delete(f"/api/me/connectors/mcp/{connector_id}/authorization"), 204)
+        await denied(b, name, fixture)
+        missing, = [item for item in candidates(alice, connector_id) if candidate_name(item) == "echo_owner"]
+        assert missing["available"] is False
+        assert missing["activation_status"] == "enabled"
+        checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
+        discover(alice, connector_id)
+        assert await find_tool(a, "echo_owner") == name
+        await owner_result(a, name, "alice")
+        checked(fixture.post("/control", json={"owner": "alice", "mode": "add_tool"}))
+        discover(alice, connector_id)
+        assert await find_tool(a, "echo_owner") == name
+        await owner_result(a, name, "alice")
+        added = name.removesuffix("echo_owner") + "post_invoice"
+        await denied(a, added, fixture)
+        await assert_private_inventory(a, "alice", INITIAL_TOOLS)
+        current = candidates(alice, connector_id)
+        assert sorted(map(candidate_name, current)) == sorted((*INITIAL_TOOLS, "post_invoice"))
+        assert [candidate_name(item) for item in current if item["activation_status"] == "disabled"] == ["post_invoice"]
+        activate(alice, connector_id, "enabled", "post_invoice")
+        await denied(a, added, fixture)
+        grant_tools(alice, connector_id, "enabled", "post_invoice")
+        assert await find_tool(a, "post_invoice") == added
+        await owner_result(a, added, "alice")
+
+
+@contextmanager
+def mapped_member(admin: httpx.Client, connector_id: str) -> Iterator[tuple[httpx.Client, str]]:
+    group = "sales-" + uuid4().hex[:12]
+    groups = "/api/admin/groups"
+    mappings = "/api/admin/system-settings/provider-group-mappings"
+    original = checked(admin.get(mappings))["mappings"]
+    updated = [*original, {"external_value": "members", "group_id": group}]
+    with ExitStack() as cleanup:
+        checked(admin.post(groups, json={"group_id": group}), 204)
+        cleanup.callback(delete_group, admin, group)
+        set_mappings(admin, updated)
+        cleanup.callback(set_mappings, admin, original)
+        cleanup.callback(patch_connector_grants, admin, group, {
+            "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
+            "capabilities": tool_grants(connector_id, "disabled", ("echo_owner",)),
+        })
+        member = cleanup.enter_context(httpx.Client(
+            base_url=admin.base_url, timeout=30,
+            headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]},
+        ))
+        yield member, group
+
+
+def delete_group(admin: httpx.Client, group: str) -> None:
+    checked(admin.request("DELETE", "/api/admin/groups", json={"group_id": group}), 204)
+
+
+def set_mappings(admin: httpx.Client, mappings: list[dict[str, str]]) -> None:
+    checked(admin.patch("/api/admin/system-settings/provider-group-mappings", json={"operation": "set", "mappings": mappings}))
+
+
+async def search(client: Client[Any], operation: str) -> set[str]:
+    response = await client.call_tool("search_tools", {"query": operation})
+    assert response.structured_content is not None
+    return {match["tool_name"] for match in response.structured_content["matches"]
+            if match["operation_name"] == operation}
+
+
+async def wait_for_match(client: Client[Any], operation: str) -> str:
+    async with asyncio.timeout(10):
+        while not (matches := await search(client, operation)):
+            await asyncio.sleep(0.25)
+    name, = matches
+    return name
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_deferred
+async def test_deferred_search_and_calls_require_independent_connector_and_tool_grants(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    with (
+        personal_clients(runtime_endpoints, fixture) as (admin, _, connector_id),
+        mapped_member(admin, connector_id) as (member, group),
+        ExitStack() as cleanup,
+    ):
+        for owner in ("alice", "bob"):
+            checked(fixture.post("/control", json={"owner": owner, "mode": "add_tool"}))
+            cleanup.callback(fixture.post, "/control", json={"owner": owner, "mode": "normal"})
+        authorize(admin, fixture, connector_id, "alice")
+        discover(admin, connector_id)
+        activate(admin, connector_id, "enabled", "echo_owner", "post_invoice")
+        grant_tools(admin, connector_id, "enabled", "echo_owner", "post_invoice")
+        patch_connector_grants(admin, group, {"capabilities": tool_grants(connector_id, "enabled", ("echo_owner",))})
+        personal = f"/api/me/connectors/mcp/{connector_id}"
+        assert member.put(personal + "/enablement", json={"enabled": True}).status_code == 404
+        patch_connector_grants(admin, group, {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]})
+        checked(member.put(personal + "/enablement", json={"enabled": True}))
+        authorize(member, fixture, connector_id, "bob")
+        discover(member, connector_id)
+
+        current = checked(admin.get(policy_url(connector_id)))
+        post, = [item for item in current["candidates"] if candidate_name(item) == "post_invoice"]
+        change = {"capability_key": "post_invoice", "fingerprint": post["fingerprint"], "activation_status": "disabled"}
+        assert member.put(policy_url(connector_id), json={
+            "expected_revision": current["revision"], "operations": [change],
+        }).status_code == 403
+        assert checked(admin.get(policy_url(connector_id))) == current
+        permissions = "/api/admin/permissions/group-grants"
+        params = {"group_id": group}
+        instance = admin.get(permissions, params=params).headers["Group-Instance"]
+        assert member.patch(permissions, params=params, headers={"Group-Instance": instance}, json={
+            "operation": "patch_connectors", "capabilities": tool_grants(connector_id, "enabled", ("post_invoice",)),
+        }).status_code == 403
+
+        url = runtime_endpoints.mcp_url
+        admin_token = proxy_token(url, runtime_endpoints.bearer_token, fixture)
+        member_token = proxy_token(url, os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"], fixture)
+        async with mcp_client(url, admin_token) as accounting, mcp_client(url, member_token) as sales:
+            echo = await wait_for_match(sales, "echo_owner")
+            posting = await wait_for_match(accounting, "post_invoice")
+            assert await search(sales, "post_invoice") == set()
+            arguments = {"message": "same-arguments"}
+            for client, name, owner in ((sales, echo, "bob"), (accounting, posting, "alice")):
+                result = await client.call_tool("execute_tool", {"tool_name": name, "arguments": arguments})
+                assert result.structured_content == {"owner": owner, **arguments}
+            before = checked(fixture.get("/control"))["forwarded"]
+            denied_post = await sales.call_tool(
+                "execute_tool", {"tool_name": posting, "arguments": arguments}, raise_on_error=False,
+            )
+            assert denied_post.is_error
+            assert checked(fixture.get("/control"))["forwarded"] == before
+            patch_connector_grants(admin, group, {"capabilities": tool_grants(connector_id, "disabled", ("echo_owner",))})
+            revoked = await sales.call_tool(
+                "execute_tool", {"tool_name": echo, "arguments": arguments}, raise_on_error=False,
+            )
+            assert revoked.is_error
+            assert checked(fixture.get("/control"))["forwarded"] == before
+            async with asyncio.timeout(10):
+                while await search(sales, "echo_owner"):
+                    await asyncio.sleep(0.25)
 
 
 def public_callback(client: httpx.Client, path: str, query: str) -> httpx.Response:
@@ -270,6 +464,7 @@ def public_callback(client: httpx.Client, path: str, query: str) -> httpx.Respon
 
 
 @pytest.mark.parametrize("metadata_mode", ("issuer_omitted", "issuer_false"))
+@pytest.mark.live_signed_identity
 def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, metadata_mode: str,
 ) -> None:
@@ -310,6 +505,7 @@ def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
 
 
 @pytest.mark.parametrize("mode,status", (("refresh_denied", 409), ("refresh_uncertain", 503)))
+@pytest.mark.live_signed_identity
 def test_failed_refresh_requires_reconnect_without_provider_replay(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, mode: str, status: int,
 ) -> None:
@@ -319,6 +515,7 @@ def test_failed_refresh_requires_reconnect_without_provider_replay(
             checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
             authorize(alice, fixture, connector_id, "alice")
             discover(alice, connector_id)
+            enable_initial_tools(alice, connector_id)
             personal = f"/api/me/connectors/mcp/{connector_id}"
             health_url = personal + "/authorization"
             assert checked(alice.get(personal))["runtime_available"] is True
@@ -344,6 +541,7 @@ def test_failed_refresh_requires_reconnect_without_provider_replay(
     ("confidential_basic", "client_secret_basic"),
     ("confidential_post", "client_secret_post"),
 ])
+@pytest.mark.live_signed_identity
 async def test_dynamic_confidential_registration_is_shared_across_users_and_workers(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, metadata_mode: str, method: str,
 ) -> None:
@@ -369,7 +567,6 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
                 assert bob_client_id == alice_client_id
                 assert checked(fixture.get("/control"))["registrations"] == after_alice["registrations"]
                 discover(bob, connector_id)
-                bob_selection = checked(bob.get(personal))
                 alice_token = proxy_token(os.environ["UMBOD_TEST_MCP_B_URL"], runtime_endpoints.bearer_token, fixture)
                 bob_token = proxy_token(runtime_endpoints.mcp_url, os.environ["UMBOD_TEST_BEARER_TOKEN_B"], fixture)
                 for _ in range(100):
@@ -388,6 +585,8 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
                 assert after_refresh["registrations"] == after_alice["registrations"]
                 assert after_refresh["exchanges"] == before_refresh["exchanges"]
                 discover(alice, connector_id)
+                enable_initial_tools(alice, connector_id)
+                bob_selection = checked(bob.get(personal))
                 async with mcp_client(os.environ["UMBOD_TEST_MCP_B_URL"], alice_token) as a, mcp_client(runtime_endpoints.mcp_url, bob_token) as b:
                     name = await find_tool(a, "echo_owner")
                     assert await find_tool(b, "echo_owner") == name
@@ -420,6 +619,7 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
 
 
 @pytest.mark.asyncio
+@pytest.mark.live_signed_identity
 async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
 ) -> None:
@@ -433,25 +633,31 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
         health_url = f"/api/me/connectors/mcp/{connector_id}/authorization"
         assert checked(alice.get(health_url)) == {"state": "not_authorized"}
         authorize(alice, fixture, connector_id, "alice")
-        authorize(bob, fixture, connector_id, "bob")
         assert checked(alice.get(health_url))["state"] == "authorized"
-        assert checked(bob.get(health_url))["state"] == "authorized"
-        assert checked(fixture.get("/control"))["exchanges"] == initial_counters["exchanges"] + 2
         alice_mcp_token = proxy_token(runtime_endpoints.mcp_url, runtime_endpoints.bearer_token, fixture)
         bob_mcp_token = proxy_token(os.environ["UMBOD_TEST_MCP_B_URL"], os.environ["UMBOD_TEST_BEARER_TOKEN_B"], fixture)
         async with mcp_client(runtime_endpoints.mcp_url, alice_mcp_token) as a, mcp_client(os.environ["UMBOD_TEST_MCP_B_URL"], bob_mcp_token) as b:
             assert not any(tool.name.endswith("echo_owner") for tool in await a.list_tools())
-            public_policy = checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/personal-tools"))
-            assert public_policy == {"connector_id": connector_id, "revision": "unconfigured", "tools": []}
+            assert candidates(alice, connector_id) == []
             assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
             assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
             discover(alice, connector_id)
+            initial = candidates(bob, connector_id)
+            assert sorted(map(candidate_name, initial)) == sorted(INITIAL_TOOLS)
+            assert all(item["available"] and item["activation_status"] == "disabled" for item in initial)
+            await assert_private_inventory(a, "alice", ())
+            activate(bob, connector_id, "enabled", *INITIAL_TOOLS)
+            await assert_private_inventory(a, "alice", ())
+            grant_tools(bob, connector_id, "enabled", *INITIAL_TOOLS)
             assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
             assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
             name = await find_tool(a, "echo_owner")
             exclusive = await find_tool(a, "exclusive_alice")
             assert not any(tool.name.endswith("echo_owner") for tool in await b.list_tools())
             await denied(b, name, fixture)
+            authorize(bob, fixture, connector_id, "bob")
+            assert checked(bob.get(health_url))["state"] == "authorized"
+            assert checked(fixture.get("/control"))["exchanges"] == initial_counters["exchanges"] + 2
             discover(bob, connector_id)
             assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
             assert await find_tool(b, "echo_owner") == name
@@ -459,10 +665,10 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             await owner_result(b, name, "bob")
             await assert_private_inventory(a, "alice", ("echo_owner", "exclusive_alice"))
             await assert_private_inventory(b, "bob", ("echo_owner",))
-            catalogue = checked(alice.get(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools"))
-            assert catalogue["tools"] == []
-            await assert_added_tool(alice, fixture, connector_id, a, b)
-            await assert_legacy_policy_is_metadata(alice, fixture, connector_id, a, b)
+            shared = candidates(alice, connector_id)
+            assert sorted(map(candidate_name, shared)) == sorted(INITIAL_TOOLS)
+            assert all(item["activation_status"] == "enabled" for item in shared)
+            await assert_live_revocation(alice, fixture, connector_id, a, b)
             refresh_url = health_url + "/refresh"
             before_refresh = checked(fixture.get("/control"))
             assert checked(alice.get(health_url))["refresh_supported"] is True
@@ -481,7 +687,7 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
                     assert conflicting.json() == {"detail": {"code": "personal_refresh_conflict"}}
                     assert second_worker.post(f"/api/me/connectors/mcp/{connector_id}/oauth/attempts", json={}).status_code == 409
                     assert checked(second_worker.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
-                    await recovery_required(a, name, fixture, connector_id, "recovery is in progress")
+                    await recovery_required(a, name, fixture)
                     assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
             finally:
                 checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
@@ -494,32 +700,19 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             assert after_refresh["discoveries"] == before_refresh["discoveries"]
             assert after_refresh["calls"] == before_refresh["calls"]
             assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
-            await recovery_required(a, name, fixture, connector_id, "load tools")
+            await recovery_required(a, name, fixture)
             discover(alice, connector_id)
             await owner_result(a, name, "alice")
             await owner_result(a, exclusive, "alice")
             assert not any(tool.name == exclusive for tool in await b.list_tools())
             await denied(b, exclusive, fixture)
-            public_policy = checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/personal-tools"))
-            assert "Private inventory" not in json.dumps(public_policy)
-            catalogue = checked(alice.get(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools"))
-            assert "Private inventory" not in json.dumps(catalogue)
-            assert "Private Alice inventory" not in json.dumps(catalogue)
-            await assert_private_inventory(a, "alice", ("echo_owner", "exclusive_alice", "added_alice"))
-            grant(alice, connector_id, "disabled", connector=True)
-            await denied(a, name, fixture)
-            await denied(b, name, fixture)
-            await wait_until_tool_hidden(b, name)
-            grant(alice, connector_id, "enabled", connector=True)
-            assert await find_tool(a, "echo_owner") == name
-            assert await find_tool(b, "echo_owner") == name
-            await owner_result(a, name, "alice")
-            await owner_result(b, name, "bob")
+            await assert_private_inventory(a, "alice", INITIAL_TOOLS)
             bob_before_disable = checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))
             assert bob_before_disable["enabled"] is True
             assert bob_before_disable["runtime_available"] is True
             checked(alice.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": False}))
             await denied(a, name, fixture)
+            await wait_until_tool_hidden(a, name)
             await owner_result(b, name, "bob")
             assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}")) == bob_before_disable
             checked(alice.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": True}))
@@ -537,6 +730,17 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             checked(fixture.post("/control", json={"owner": "bob", "mode": "unauthorized"}))
             result = await b.call_tool(name, {"message": "same-arguments"}, raise_on_error=False)
             assert result.is_error is True
+            assert result.structured_content is None
+            message = " ".join(item.text for item in result.content if item.type == "text")
+            assert "Sign in again" in message
+            destination = urlsplit(message.split("Open ", 1)[1].split(" ", 1)[0])
+            assert destination.scheme in ("https", "http")
+            assert destination.hostname
+            assert destination.username is None
+            assert destination.password is None
+            assert destination.path == "/connectors"
+            assert parse_qs(destination.query) == {"connector": [f"downstream_mcp:{connector_id}"]}
+            assert destination.fragment == ""
             after = checked(fixture.get("/control"))
             assert after["unauthorized"] == before["unauthorized"] + 1
             assert after["calls"] == before["calls"]
@@ -548,11 +752,11 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
             assert checked(alice.get(health_url)) == {"state": "not_authorized"}
             checked(fixture.post("/control", json={"owner": "bob", "mode": "normal"}))
-            await recovery_required(b, name, fixture, connector_id, "Sign in again")
+            await recovery_required(b, name, fixture)
             authorize(bob, fixture, connector_id, "bob")
             assert checked(bob.get(health_url))["state"] == "authorized"
             assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
-            await recovery_required(b, name, fixture, connector_id, "load tools")
+            await recovery_required(b, name, fixture)
             discover(bob, connector_id)
             await owner_result(b, name, "bob")
             policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"

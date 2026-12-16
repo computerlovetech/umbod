@@ -87,6 +87,7 @@ _NAMESPACE_RECOVERY = "The namespace change may have committed. Call admin_disco
 _ADMIN_WRITE_RECOVERY = {
     "prepare_connector_setup": RECOVER_PREPARE,
     "update_connector_configuration": "The configuration may already have changed. Call admin_inspect with request.operation read_connector_configuration and the same connector reference before retrying.",
+    "update_personal_tools": "Activation may have changed. Call admin_inspect with request.operation read_personal_tools and the same connector_id before retrying.",
     "update_group_permissions": "The grants may already have changed. Call admin_inspect with request.operation read_group_permissions and the same group ID before retrying.",
     "create_namespace": _NAMESPACE_RECOVERY,
     "update_namespace": _NAMESPACE_RECOVERY,

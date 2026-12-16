@@ -1,4 +1,4 @@
-from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery
+from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery, personal_policies
 from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoveryStores, create_downstream_discovery_runtime
 from dataclasses import dataclass
@@ -56,7 +56,7 @@ async def discovery_query_case(tool_count: int) -> DiscoveryQueryCase:
     clients = Mock(spec=DownstreamClientFactory)
     clients.create.side_effect = AssertionError("Discovery must not contact downstream servers")
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=counted_definitions, credentials=counted_credentials, catalogs=counted_catalogs, publishing=counted_publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
+    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(personal_policies=personal_policies(database), definitions=counted_definitions, credentials=counted_credentials, catalogs=counted_catalogs, publishing=counted_publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery_runtime.reconcile()
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), definitions=counted_definitions, credentials=counted_credentials, catalogs=counted_catalogs, publishing=counted_publishing, activations=activations, client_factory=clients, execution_permissions=UnrestrictedCapabilityPermissionPolicy(), connector_scope="", signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), personal_runtime=DisabledPersonalToolRuntime(), reserved_tool_names=frozenset())
     for store in (counted_definitions, counted_catalogs, counted_credentials, counted_publishing):

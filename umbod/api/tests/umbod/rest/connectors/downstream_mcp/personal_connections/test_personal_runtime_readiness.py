@@ -57,7 +57,7 @@ async def change_readiness(api: DiscoveryApi, stores: DownstreamMcpStores, state
 
 
 @pytest.mark.parametrize("outcome", ["expired", "rejected", "refresh_denied", "refresh_uncertain", "replacement"])
-def test_runtime_available_uses_executable_readiness_not_retained_descriptors(discovery_api: DiscoveryApi, outcome: str) -> None:
+def test_runtime_available_hides_unusable_private_inventories(discovery_api: DiscoveryApi, outcome: str) -> None:
     api = discovery_api
     stores = api.client.portal.call(stores_with_grants, api)
     api.client.portal.call(configure_renewable_grant, api, stores)
@@ -85,7 +85,7 @@ def test_runtime_available_uses_executable_readiness_not_retained_descriptors(di
         expected_query = query(api, "alice")
         if state == "expired":
             expected_query = expected_query.model_copy(update={"now": expected_query.now + timedelta(hours=2)})
-        assert len(api.client.portal.call(read_available, stores, expected_query)) == 1, state
+        assert api.client.portal.call(read_available, stores, expected_query) == (), state
         assert api.client.get(api.url, headers=headers).json()["runtime_available"] is False, state
         selections = api.client.get("/api/me/connectors/mcp", headers=headers).json()["connectors"]
         assert next(item for item in selections if item["connector_id"] == api.connector_id)["runtime_available"] is False, state

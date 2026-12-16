@@ -4,6 +4,15 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter, ValidationError
 
+from umbod.core.activation import ActivationStatus, CapabilityRef
+from umbod.core.activation.stores import get_status_in_session
+from umbod.core.permissions.stores.schema import (
+    CAPABILITY_PERMISSION_CONNECTOR_ID,
+    CAPABILITY_PERMISSION_GROUP_ID,
+    CAPABILITY_PERMISSION_KEY,
+    CAPABILITY_PERMISSION_KIND,
+    CAPABILITY_PERMISSION_TABLE,
+)
 from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
@@ -13,6 +22,7 @@ from umbod.core.persistence import (
     Database,
     DatabaseSession,
     Equals,
+    OneOf,
     PersistenceBusyError,
     PersistenceDecodingError,
     PersistenceOperationError,
@@ -38,6 +48,7 @@ from ..personal.tools import (
     contract_fingerprint,
 )
 from .personal_binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
+from .personal_tool_policies import load_personal_tool_policy
 from .personal_connector_admission import bind_admitted_personal_connector
 from .queries import query_all as _query
 from .personal_tools_schema import (
@@ -50,6 +61,27 @@ from .personal_tools_schema import (
 )
 
 _OBSERVATION_DOCUMENT_ADAPTER = TypeAdapter(dict[str, object])
+
+
+async def _require_active_granted_contract(session: DatabaseSession, command: AdmitPersonalTool) -> None:
+    identity = command.identity
+    ref = CapabilityRef("downstream_mcp", identity.connector_id, "tool", identity.capability_key)
+    if await get_status_in_session(session, ref) != ActivationStatus.ENABLED:
+        raise PersonalRuntimeUnavailable("Personal tool unavailable")
+    grant = await session.find_one(CAPABILITY_PERMISSION_TABLE, _query(AllOf((
+        Equals(CAPABILITY_PERMISSION_CONNECTOR_ID, identity.connector_id),
+        Equals(CAPABILITY_PERMISSION_KIND, "tool"),
+        Equals(CAPABILITY_PERMISSION_KEY, identity.capability_key),
+        OneOf(CAPABILITY_PERMISSION_GROUP_ID, command.query.group_ids),
+    ))))
+    if grant is None:
+        raise PersonalRuntimeUnavailable("Personal tool unavailable")
+    policy = await load_personal_tool_policy(session, identity.connector_id)
+    if not any(
+        tool.identity.downstream_name == identity.capability_key and contract_fingerprint(tool) == command.fingerprint
+        for tool in policy.tools
+    ):
+        raise PersonalRuntimeUnavailable("Personal tool unavailable")
 
 
 class EncryptedPersonalToolAccessStore:
@@ -156,6 +188,7 @@ class EncryptedPersonalToolAccessStore:
             raise PersonalRuntimeUnavailable("Personal tool unavailable")
         try:
             binding = await bind_admitted_personal_connector(session, query, self._binding_policy)
+            await _require_active_granted_contract(session, command)
             observation = await self._observation(session, query)
             if observation is None or observation.inventory_revision != command.inventory_revision:
                 raise PersonalRuntimeUnavailable("Personal tool unavailable")

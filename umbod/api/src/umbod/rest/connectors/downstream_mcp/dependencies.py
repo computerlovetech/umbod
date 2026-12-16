@@ -24,7 +24,8 @@ from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, re
 from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.core.identity import AggregateConnectorIdentityCatalog, ConnectorIdentity
 from umbod.core.publishing import ConnectorPublishingStore
-from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
+from umbod.core.capabilities.tools.names import PublicToolIdentitySource, PublicToolNameValidator
+from umbod.core.connectors.native.capabilities import RegistryPublicToolIdentitySource
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle
 from umbod.core.connectors.downstream_mcp.management import (
@@ -126,14 +127,6 @@ def get_downstream_connector_queries(stores: Annotated[DownstreamMcpStores, Depe
 
 def get_public_tool_name_validator() -> PublicToolNameValidator:
     return PublicToolNameValidator()
-
-class RegistryPublicToolIdentitySource:
-
-    def __init__(self, registry: ConnectorRegistry) -> None:
-        self._registry = registry
-
-    async def identities(self) -> tuple[PublicToolIdentity, ...]:
-        return tuple((PublicToolIdentity(connector_id=definition.metadata.id, tool_name_prefix=definition.tool_name_prefix, operation_name=operation_name) for definition in self._registry.list_connector_definitions(ConnectorDefinitionFilter(availability='available')) for operation_name in definition.tool_descriptions))
 
 def get_public_tool_identity_source(registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)]) -> PublicToolIdentitySource:
     return RegistryPublicToolIdentitySource(registry)

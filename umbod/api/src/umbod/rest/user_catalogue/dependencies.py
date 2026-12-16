@@ -26,6 +26,7 @@ from umbod.core.connectors.portable.managed.runtime_projection import DatabasePo
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.identity.portable import portable_permission_id
+from umbod.core.permissions.runtime import ConnectorGrants
 from umbod.core.persistence import ReadPlan, TransactionMode
 from umbod.core.user_catalogue import CatalogueSource, UserCatalogueReader, UserCatalogueService
 from umbod.core.user_catalogue.in_memory import InMemoryCatalogueSource
@@ -60,7 +61,7 @@ def get_personal_catalogue_store_supplier(
 
 async def _project_personal_catalogue(
     resolution: ResolvedPersonalIdentity,
-    granted_connectors: frozenset[str],
+    grants: ConnectorGrants,
     definitions: tuple[ConnectorDefinitionModel, ...],
     state: CatalogueReadState,
     supplier: PersonalCatalogueStoreSupplier,
@@ -70,7 +71,7 @@ async def _project_personal_catalogue(
     stores = await supplier.create()
     selected_definitions = tuple([
         definition for definition in sorted(definitions, key=lambda item: item.connector_id)
-        if uses_personal_oauth(definition) and definition.connector_id in granted_connectors
+        if uses_personal_oauth(definition) and definition.connector_id in grants.connector_ids
         and await state.publishing.is_published(definition.connector_id)
     ])
     described_definitions: list[ConnectorDefinitionModel] = []
@@ -79,7 +80,7 @@ async def _project_personal_catalogue(
         described_definitions.append(definition.model_copy(update={"capability_description": override.description}) if isinstance(override, OverriddenCapabilityDescription) else definition)
     personal_source = PersonalCatalogueSource(
         tuple(described_definitions), stores.personal_tool_discovery, resolution.principal,
-        oauth_policy.enabled, utc_clock,
+        oauth_policy.enabled, stores.personal_tool_policies, grants, utc_clock,
     )
     personal_connectors = await personal_source.list_connectors()
     source = InMemoryCatalogueSource(personal_connectors)
@@ -170,7 +171,7 @@ async def get_user_catalogue(
         )
     if settings.personal_connections.enabled and isinstance(resolution := captured.personal_identity, ResolvedPersonalIdentity):
         personal_source, personal_names = await _project_personal_catalogue(
-            resolution, policy.grants.connector_ids, definition_list.definitions, state, supplier, descriptions, oauth_policy,
+            resolution, policy.grants, definition_list.definitions, state, supplier, descriptions, oauth_policy,
         )
         sources.append(personal_source)
         names.update(personal_names)

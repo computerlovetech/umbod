@@ -134,11 +134,12 @@ async def test_held_contract_identity_and_arguments_are_revalidated(runtime_case
 
 
 @pytest.mark.asyncio
-async def test_explicit_rediscovery_invalidates_held_handle_without_per_tool_admin_gates(runtime_case: RuntimeCase) -> None:
+async def test_explicit_rediscovery_invalidates_held_handle_but_preserves_active_contract(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
-    assert (await runtime_case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal"))).revision == "unconfigured"
+    policy = await runtime_case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal"))
     service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now)
     await service.discover(runtime_case.query)
+    assert await runtime_case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal")) == policy
     with pytest.raises(PersonalRuntimeUnavailable):
         await execution.runtime.execute(execution.command)
     assert execution.transport.calls == []

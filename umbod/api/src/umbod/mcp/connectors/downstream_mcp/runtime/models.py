@@ -17,6 +17,7 @@ class DownstreamDiscoverySnapshot:
     available_records: tuple[DownstreamCapabilityRecord, ...]
     catalogs: tuple[tuple[str, ToolCatalogFound], ...]
     descriptions: Mapping[str, str]
+    personal_contracts: Mapping[tuple[str, str], str]
 
 
 class DownstreamDiscoveryUnavailable(RuntimeError):

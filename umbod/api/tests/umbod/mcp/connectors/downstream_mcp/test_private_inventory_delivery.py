@@ -21,7 +21,7 @@ __all__ = ["runtime_case"]
 
 
 @pytest.mark.asyncio
-async def test_private_new_tools_require_rediscovery_but_not_global_configuration(runtime_case: RuntimeCase) -> None:
+async def test_rediscovery_keeps_approved_tool_available_without_enabling_new_tool(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     held = await provider.get_tool("Personal_read")
@@ -33,28 +33,41 @@ async def test_private_new_tools_require_rediscovery_but_not_global_configuratio
         await provider.execute_tool("Personal_new_private", {"value": "same"})
     await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now).discover(runtime_case.query)
     assert await provider.configured_tool_name_claims() == ()
-    assert (await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))).found is False
+    assert (await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))).snapshot.tools == (approved_tool("read"),)
     public = FastMCP("private-inventory", providers=[provider], middleware=[PersonalToolReservationMiddleware(provider)])
     async with Client(public) as client:
-        assert {tool.name for tool in await client.list_tools()} == {"Personal_read", "Personal_new_private"}
-        assert not (await client.call_tool("Personal_new_private", {"value": "same"})).is_error
-    assert {candidate.tool_name for candidate in await provider.eligible_search_candidates()} == {"Personal_read", "Personal_new_private"}
+        assert [tool.name for tool in await client.list_tools()] == ["Personal_read"]
+        assert (await client.call_tool_mcp("Personal_new_private", {"value": "same"})).is_error
+        assert not (await client.call_tool("Personal_read", {"value": "same"})).is_error
+    assert [candidate.tool_name for candidate in await provider.eligible_search_candidates()] == ["Personal_read"]
     assert (await held.run({"value": "same"})).is_error
+    assert [call.tool_name for call in execution.transport.calls] == ["read"]
 
 
 @pytest.mark.asyncio
-async def test_legacy_policy_activation_and_tool_grants_do_not_control_private_inventory(runtime_case: RuntimeCase) -> None:
+@pytest.mark.parametrize("change", ["policy", "activation", "grant"])
+async def test_revocation_denies_retained_call_before_projection_catches_up(runtime_case: RuntimeCase, change: str) -> None:
     execution = await execution_case(runtime_case)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     held = await provider.get_tool("Personal_read")
-    await replace_policy(runtime_case, (approved_tool("legacy_only"),))
+    if change == "policy":
+        await replace_policy(runtime_case, (approved_tool("legacy_only"),))
     await runtime_case.bundle.catalogs.replace(ReplaceToolCatalog(snapshot=ToolCatalogSnapshot(connector_id="personal", discovered_at=runtime_case.query.now, tools=(approved_tool("legacy-name"), approved_tool("legacy_name")))))
-    await runtime_case.bundle.activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id="personal", capability_kind="tool", capability_key="read"), ActivationStatus.DISABLED)
-    async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await session.delete(CAPABILITY_PERMISSION_TABLE, DeleteQuery(NoFilter()))
+    if change == "activation":
+        await runtime_case.bundle.activations.set_status(CapabilityRef("downstream_mcp", "personal", "tool", "read"), ActivationStatus.DISABLED)
+    if change == "grant":
+        async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await session.delete(CAPABILITY_PERMISSION_TABLE, DeleteQuery(NoFilter()))
     assert [tool.name for tool in await provider.list_tools()] == ["Personal_read"]
     assert [candidate.tool_name for candidate in await provider.eligible_search_candidates()] == ["Personal_read"]
-    assert not (await held.run({"value": "same"})).is_error
+    assert (await held.run({"value": "same"})).is_error
+    assert execution.transport.calls == []
+    await provider.reconcile_runtime()
+    if change == "grant":
+        async with provider.discovery_operation() as operation:
+            operation.owner.permissions.replace_group_permissions({"team": ("personal",)}, {})
+    assert await provider.list_tools() == []
+    assert await provider.eligible_search_candidates() == []
 
 
 @pytest.mark.asyncio

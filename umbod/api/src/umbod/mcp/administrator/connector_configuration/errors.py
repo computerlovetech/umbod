@@ -13,6 +13,15 @@ _REJECTION_DETAILS: dict[str, ToolErrorDetails] = {
             correction="Select an existing connector and verify its kind.",
         ),),
     ),
+    "personal_tool_revision_required": ToolErrorDetails(
+        code="personal_tool_revision_required",
+        message="Personal tool activation requires an inspected contract revision.",
+        issues=(ToolArgumentIssue(
+            field="desired_state.operations",
+            reason="personal_tool_revision_required",
+            correction="Use read_personal_tools, then update_personal_tools with the selected fingerprint and current revision.",
+        ),),
+    ),
     "capability_not_found": ToolErrorDetails(
         code="capability_not_found",
         message="A requested capability was not found on the connector.",

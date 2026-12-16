@@ -10,7 +10,7 @@ from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalAuthorizationRequired, PersonalRuntimeUnavailable
-from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolDiscoveryQuery, PersonalToolDiscoveryService, PersonalToolRuntimeService
+from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolDiscoveryService, PersonalToolRuntimeService
 from umbod.core.connectors.downstream_mcp.stores.personal_discovery_projection import DISCOVERY_AVAILABILITY_ADAPTER, AvailableDiscovery, discovery_filter
 from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
 from umbod.core.connectors.downstream_mcp.stores.queries import query_all
@@ -66,9 +66,7 @@ async def test_reauthentication_and_fresh_discovery_replace_unsupported_persiste
         connection = await runtime_case.bundle.personal_connections.get(runtime_case.query.key)
         await runtime_case.bundle.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=runtime_case.query.key, expected_connection_revision=connection.revision))
     query = runtime_case.query.model_copy(update={"now": now})
-    assert await read_available(runtime_case.bundle, query) == records
-    definitions = (await runtime_case.bundle.definitions.list()).definitions
-    assert await runtime_case.bundle.personal_tool_discovery.read_available(PersonalToolDiscoveryQuery(principal=query.key.principal, definitions=definitions, now=now)) == ()
+    assert await read_available(runtime_case.bundle, query) == ()
     runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now)
     with pytest.raises(PersonalAuthorizationRequired) as required:
         await runtime.execute(execution.command.model_copy(update={"inventory_revision": records[0].inventory_revision}))

@@ -25,10 +25,8 @@ __all__ = ["runtime_case"]
 @pytest.mark.asyncio
 @pytest.mark.parametrize("connector_scope", ("", "personal"))
 @pytest.mark.parametrize("authorization_state", ("expired", "rejected", "inventory_stale"))
-async def test_expected_tool_returns_wire_recovery_error_without_downstream_call(runtime_case: RuntimeCase, connector_scope: str, authorization_state: str) -> None:
+async def test_unavailable_tool_is_hidden_and_retained_call_provides_recovery_without_forwarding(runtime_case: RuntimeCase, connector_scope: str, authorization_state: str) -> None:
     execution = await execution_case(runtime_case)
-    original = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
-    before = (await original.list_tools())[0]
     if authorization_state == "expired":
         current = replace(runtime_case, query=runtime_case.query.model_copy(update={"now": runtime_case.query.now + timedelta(days=1)}))
     elif authorization_state == "inventory_stale":
@@ -45,16 +43,15 @@ async def test_expected_tool_returns_wire_recovery_error_without_downstream_call
     try:
         async with Client(public) as client:
             tools = await client.list_tools()
-            assert len(tools) == 1
-            assert tools[0].name == ("read" if connector_scope else "Personal_read")
-            assert tools[0].input_schema == before.parameters
-            assert tools[0].description == before.description
-            result = await client.call_tool_mcp(tools[0].name, {"value": "same"})
+            assert tools == []
+            assert await provider.eligible_search_candidates() == []
+            denied = await client.call_tool_mcp("read" if connector_scope else "Personal_read", {"value": "same"})
+            assert denied.is_error
+            result = await runtime.execute(execution.command)
     finally:
         reset_request_connector_scope(token)
-    assert result.is_error is True
-    assert result.structured_content is None
-    message = result.content[0].text
+    assert result.result["isError"] is True
+    message = result.result["content"][0]["text"]
     assert "https://workspace.example/connectors?connector=downstream_mcp%3Apersonal" in message
     if authorization_state == "inventory_stale":
         assert "load tools" in message
@@ -75,7 +72,7 @@ async def test_code_mode_preserves_recovery_guidance_in_failed_nested_call(runti
     execution = await execution_case(runtime_case)
     current = replace(runtime_case, query=runtime_case.query.model_copy(update={"now": runtime_case.query.now + timedelta(days=1)}))
     runtime = McpPersonalToolRuntime(execution.contexts, current.bundle.personal_tool_access, current.bundle.personal_runtime_credentials, execution.transport, lambda: current.query.now, "https://workspace.example")
-    provider = await provider_for(replace(execution, case=current, runtime=runtime), PermitAllConnectorInvocationPolicy(), InvocationLog())
+    provider = await provider_for(replace(execution, runtime=runtime), PermitAllConnectorInvocationPolicy(), InvocationLog())
     result = await FastMcpMontyCodeModeAdapter(5).execute('Personal_read(value="same")', ProviderGateway(provider), UnrestrictedConnectorTools())
     assert result.outcome == "failure"
     assert len(result.nested_calls) == 1

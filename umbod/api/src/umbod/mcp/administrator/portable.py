@@ -17,16 +17,10 @@ from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailab
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.core.persistence import Database
 from umbod.core.publishing import PublishState
-from umbod.core.responses import RetryAdvice, ToolErrorDetails
-from umbod.mcp.tools.errors import BuiltinToolRejected
+from umbod.core.responses import RetryAdvice
 
 from .operation_results import PortableState
-
-
-def _failure(code: str, message: str, retry: RetryAdvice) -> BuiltinToolRejected:
-    return BuiltinToolRejected(
-        message, details=ToolErrorDetails(code=code, message=message, issues=()), retry=retry,
-    )
+from umbod.mcp.tools.errors import operation_rejected
 
 
 class PortableOperations:
@@ -49,18 +43,18 @@ class PortableOperations:
             async with self._administration() as administration:
                 yield administration, managed_id_from_permission_id(connector.connector_id)
         except ManagedConnectorNotFound:
-            raise _failure(
+            raise operation_rejected(
                 "portable_connector_not_found", "List connectors and select a current portable connector.",
                 RetryAdvice.AFTER_CORRECTION,
             ) from None
         except PortableRuntimeConflict as error:
-            raise _failure(
+            raise operation_rejected(
                 "portable_runtime_conflict",
                 f"Portable connector blocked: {error.reason}. Inspect readiness and correct the connector in Administration.",
                 RetryAdvice.INSPECT_BEFORE_RETRY,
             ) from None
         except (ManagedCatalogUnavailable, PortableRuntimeUnavailable):
-            raise _failure(
+            raise operation_rejected(
                 "portable_runtime_unavailable", "Inspect the portable connector again before retrying.",
                 RetryAdvice.INSPECT_BEFORE_RETRY,
             ) from None
@@ -77,7 +71,7 @@ class PortableOperations:
     ) -> PortableState:
         async with self._open(principal, connector) as (administration, identifier):
             if changes and not await set_tool_activations(self._database, administration, identifier, changes):
-                raise _failure(
+                raise operation_rejected(
                     "portable_tool_not_found", "Inspect the connector and use its exact tool capability keys.",
                     RetryAdvice.AFTER_CORRECTION,
                 )

@@ -25,6 +25,14 @@ class BuiltinToolRejected(BuiltinToolError):
     pass
 
 
+def operation_rejected(code: str, message: str, retry: RetryAdvice) -> BuiltinToolRejected:
+    return BuiltinToolRejected(
+        message,
+        details=ToolErrorDetails(code=code, message=message, issues=()),
+        retry=retry,
+    )
+
+
 class BuiltinToolArgumentError(ValidationError):
     def __init__(self, message: str, *, details: ToolErrorDetails, notices: tuple[ToolNotice, ...]) -> None:
         super().__init__(message)

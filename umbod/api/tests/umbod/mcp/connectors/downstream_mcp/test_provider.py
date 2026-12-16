@@ -1,5 +1,5 @@
 from tests.support.application_failures import CapturingApplicationFailures
-from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import personal_discovery_with_policy
+from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import personal_discovery_with_policy, personal_policies
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import CapturedCapabilityPermissions
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.signals import SignalPublisher
@@ -126,7 +126,7 @@ async def _provider_with_dependencies(
         await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource", capability_key=f'data://{connector_id}/weather'), ActivationStatus.ENABLED)
         await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource_template", capability_key=f'data://{connector_id}/{{city}}'), ActivationStatus.ENABLED)
     signals = options.signals or invocation_signals(metrics_recorder)
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), application_failures if application_failures is not None else CapturingApplicationFailures())
+    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(personal_policies=personal_policies(database), definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), application_failures if application_failures is not None else CapturingApplicationFailures())
     await discovery_runtime.reconcile()
     return (ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=personal_discovery_with_policy(discovery_runtime, permission_policy), personal_runtime=personal_runtime, definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, client_factory=factory, execution_permissions=CapturedCapabilityPermissions(permission_policy), connector_scope='', signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, invocation_policy), reserved_tool_names=reserved_tool_names), factory, publishing, activations, catalogs)
 

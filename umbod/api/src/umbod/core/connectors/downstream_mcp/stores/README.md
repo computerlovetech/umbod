@@ -23,6 +23,7 @@ description: "Neutral encrypted stores, atomic lifecycle mutations and credentia
 - [personal_connector_admission.py](./personal_connector_admission.py) — Shared publication and group access checks before authorization binding.
 - [personal_binding_policy.py](./personal_binding_policy.py) — Token-free authorization binding, inventory projection and credential strategy contracts.
 - [personal_runtime_credentials.py](./personal_runtime_credentials.py) — Shared admission revalidation before operation-scoped credential acquisition.
+- [personal_tool_administration.py](./personal_tool_administration.py) — Credential-free candidate review and atomic activation of discovered revisions.
 - [personal_tool_policies.py](./personal_tool_policies.py) — Administrator tool contracts.
 - [personal_tools_schema.py](./personal_tools_schema.py) — Private observations and administrator policy tables.
 - [personal_runtime_authorizations.py](./personal_runtime_authorizations.py) — Saved OAuth binding, health, projected availability and credential acquisition.

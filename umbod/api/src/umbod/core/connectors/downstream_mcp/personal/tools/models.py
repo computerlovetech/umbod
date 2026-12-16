@@ -37,7 +37,7 @@ class PersonalToolPolicy(DomainModel):
     connector_id: str = Field(min_length=1)
     revision: str = Field(min_length=1)
     approved_at: AwareDatetime
-    tools: tuple[DiscoveredTool, ...] = Field(max_length=256)
+    tools: tuple[DiscoveredTool, ...]
 
     @model_validator(mode="after")
     def validate_tools(self) -> "PersonalToolPolicy":
@@ -54,7 +54,7 @@ class UnconfiguredPersonalToolPolicy(DomainModel):
 class ReplacePersonalToolPolicy(DomainModel):
     connector_id: str = Field(min_length=1)
     expected_revision: str = Field(min_length=1)
-    tools: tuple[DiscoveredTool, ...] = Field(max_length=256)
+    tools: tuple[DiscoveredTool, ...]
     native_identities: tuple[PublicToolIdentity, ...]
 
     @model_validator(mode="after")

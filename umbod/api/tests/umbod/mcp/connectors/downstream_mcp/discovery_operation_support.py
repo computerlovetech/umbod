@@ -1,5 +1,8 @@
 from datetime import UTC, datetime
 from umbod.core.capabilities import CapabilityIdentity
+from umbod.core.connectors.downstream_mcp.management import no_downstream_connector_mutation_fault, utc_clock
+from umbod.core.connectors.downstream_mcp.stores.personal_tool_policies import PersonalToolPolicyStoreService
+from umbod.core.persistence import Database
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 
 from umbod.core.connectors.downstream_mcp.personal.connections.caller import UnavailablePersonalCaller
@@ -7,6 +10,10 @@ from umbod.core.connectors.downstream_mcp.personal.tools.models import PersonalT
 from umbod.mcp.connectors.downstream_mcp.permissions import DownstreamToolPermissionPolicySource, UnrestrictedDownstreamToolPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime
+
+
+def personal_policies(database: Database) -> PersonalToolPolicyStoreService:
+    return PersonalToolPolicyStoreService(database, utc_clock, no_downstream_connector_mutation_fault)
 
 
 class CapturedCapabilityPermissions:
@@ -25,9 +32,6 @@ class UnavailableCallers:
 
 
 class RejectingDiscoveryReader:
-    async def read(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
-        raise AssertionError("Private discovery must not be read")
-
     async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
         raise AssertionError("Private readiness must not be read")
 

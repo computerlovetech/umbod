@@ -11,6 +11,7 @@ from starlette.routing import Mount
 from pydantic import SecretStr
 
 from tests.support.connector_grant_http import patch_connector_grants
+from .test_personal_user_catalogue import activate_and_grant_lookup
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import (
     PersonalApi,
     personal_api as personal_api,
@@ -193,6 +194,9 @@ def test_owner_revocation_is_visible_on_next_catalogue_without_cross_caller_meta
             api.client.post(api.url + "/tools/discovery", headers=api.headers(subject), json={}).raise_for_status()
         alice = api.client.get("/api/me/connectors", headers=api.headers("alice"))
         assert alice.status_code == 200
+        assert alice.json()["connectors"][0]["capabilities"] == []
+        activate_and_grant_lookup(api)
+        alice = api.client.get("/api/me/connectors", headers=api.headers("alice"))
         assert alice.json()["connectors"][0]["capabilities"][0]["name"] == "alice private title"
         assert "bob private" not in alice.text
         if revocation == "enablement":

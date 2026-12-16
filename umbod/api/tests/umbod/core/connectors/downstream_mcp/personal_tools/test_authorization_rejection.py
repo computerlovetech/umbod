@@ -41,7 +41,7 @@ async def test_execution_records_only_specific_admitted_rejections(runtime_case:
     assert len(transport.calls) == 1
     health = await runtime_case.bundle.personal_authorization_health.get(health_query(runtime_case))
     assert health.state == ("reconnect_required" if specific else "authorized")
-    assert len(await read_available(runtime_case.bundle, runtime_case.query)) == 1
+    assert bool(await read_available(runtime_case.bundle, runtime_case.query)) is not specific
     if specific:
         with pytest.raises(PersonalAuthorizationRequired) as repeated:
             await runtime.execute(execution.command)
