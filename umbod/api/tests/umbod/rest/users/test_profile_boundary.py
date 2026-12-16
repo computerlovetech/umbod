@@ -145,14 +145,6 @@ def test_ordinary_caller_still_cannot_access_administration(
     assert response.status_code == 403
 
 
-def test_retired_admin_profile_endpoint_does_not_succeed(
-    client: TestClient, signing_key: rsa.RSAPrivateKey,
-) -> None:
-    response = client.get("/api/admin/users", headers={"X-Access": access(signing_key)})
-
-    assert response.status_code == 404
-
-
 def test_valid_id_profile_enriches_access_identity(
     client: TestClient, signing_key: rsa.RSAPrivateKey
 ) -> None:

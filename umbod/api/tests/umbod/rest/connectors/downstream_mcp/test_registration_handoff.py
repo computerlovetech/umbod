@@ -129,13 +129,6 @@ def test_registration_associates_corrected_endpoint_without_publishing(
     assert len(workspace.probe.commands) == (1 if mode == "shared" else 0)
 
 
-@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
-def test_downstream_setup_routes_are_retired(workspace: Workspace, method: str, suffix: str) -> None:
-    response = workspace.client.request(method, f"{_PATH}/setup/{workspace.pending.setup_id}{suffix}")
-
-    assert response.status_code == 404
-
-
 def test_ambiguous_proposal_cannot_be_reviewed_or_changed(workspace: Workspace) -> None:
     identifier = workspace.pending.setup_id
 

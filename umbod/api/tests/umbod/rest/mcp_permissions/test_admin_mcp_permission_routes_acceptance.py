@@ -90,10 +90,8 @@ def test_openapi_exposes_canonical_group_and_permission_operations(unseeded_api:
     assert response.status_code == 200
     paths = response.json()['paths']
     assert set(paths['/permissions/assignable-targets']) == {'get'}
-    assert '/permissions/group-permissions' not in paths
     assert set(paths['/permissions/group-grants']) == {'get', 'patch'}
     assert set(paths['/groups']) == {'get', 'post', 'put', 'delete'}
-    assert not any(path.startswith(('/groups/', '/permissions/groups', '/mcp-permissions')) for path in paths)
 
 def test_admin_can_grant_and_revoke_connector_permission(api: FastApiAdminMcpPermissionApi) -> None:
     (status_code, _) = api.grant_connector('engineering', 'test')

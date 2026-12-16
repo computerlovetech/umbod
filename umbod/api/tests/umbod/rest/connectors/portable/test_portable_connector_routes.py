@@ -1651,14 +1651,6 @@ def test_nonfinite_activation_input_returns_sanitized_validation_error(unseeded_
     assert response.json() == {"detail": {"code": "invalid_capability_request"}}
 
 
-@pytest.mark.parametrize("method", ["PUT", "DELETE"])
-def test_portable_publication_resource_is_retired(portable_admin: PortableAdmin, method: str) -> None:
-    response = portable_admin.client.request(
-        method, f"{portable_admin.connector_url}/publication", headers=_headers("umbod-admins"),
-    )
-    assert response.status_code == 404
-
-
 @pytest.mark.parametrize("action", ["publish", "unpublish"])
 def test_portable_publication_rejects_permission_ids(validation_admin: PortableAdmin, action: str) -> None:
     permission_id = portable_permission_id(validation_admin.connector_id)

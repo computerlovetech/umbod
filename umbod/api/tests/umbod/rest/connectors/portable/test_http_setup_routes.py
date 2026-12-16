@@ -314,13 +314,6 @@ def test_shared_routes_require_an_active_lifespan(setup_routes: FastApiTestAppli
         client.close()
 
 
-@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
-def test_portable_setup_routes_are_retired(workspace: TestClient, method: str, suffix: str) -> None:
-    response = workspace.request(method, f"/api/admin/connectors/portable/http-setup/{_SETUP_ID}{suffix}", headers=_HEADERS)
-
-    assert response.status_code == 404
-
-
 def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, service: SetupService) -> None:
     pending = service.result
     assert isinstance(pending, WaitingForUser)

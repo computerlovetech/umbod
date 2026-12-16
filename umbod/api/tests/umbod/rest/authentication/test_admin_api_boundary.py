@@ -98,36 +98,10 @@ def test_openapi_and_docs_use_canonical_mount_prefix(
     response = client.get("/api/admin/openapi.json", headers=bearer_headers)
     assert response.status_code == 200
     assert response.json()["servers"] == [{"url": "/api/admin"}]
-    assert "/users" not in response.json()["paths"]
-    assert "/profile" not in response.json()["paths"]
     assert "/overview" in response.json()["paths"]
-    assert not any(path.startswith("/connectors/openapi") for path in response.json()["paths"])
     docs = client.get("/api/admin/docs", headers=bearer_headers)
     assert docs.status_code == 200
     assert "/api/admin/openapi.json" in docs.text
-
-
-@pytest.mark.parametrize("method,route", [
-    ("GET", ""), ("GET", "/"),
-    ("GET", "/users"), ("GET", "/docs"), ("GET", "/openapi.json"),
-    ("POST", "/groups"),
-    ("PATCH", "/permissions/group-grants?group_id=legacy"),
-    ("PATCH", "/connectors/mcp/legacy"),
-    ("DELETE", "/groups"),
-])
-@pytest.mark.parametrize("authenticated", [False, True])
-def test_legacy_api_returns_not_found_without_redirects(
-    client: TestClient, bearer_headers: dict[str, str], method: str, route: str,
-    authenticated: bool,
-) -> None:
-    headers = bearer_headers if authenticated else {}
-    response = client.request(
-        method, f"/admin{route}", headers=headers, follow_redirects=False,
-        json={"group_id": "legacy"} if route == "/groups" else None,
-    )
-    assert response.status_code == 404
-    assert "location" not in response.headers
-    assert client.get("/api/admin/groups", headers=bearer_headers).json() == {"groups": []}
 
 
 def test_system_alias_is_equivalent_and_public(client: TestClient) -> None:

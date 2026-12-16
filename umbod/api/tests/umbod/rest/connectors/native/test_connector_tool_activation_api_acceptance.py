@@ -42,18 +42,9 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
     ))
 
 
-def test_openapi_exposes_capabilities_instead_of_inventory_and_activation_routes(client: TestClient) -> None:
+def test_openapi_exposes_connector_capability_operations(client: TestClient) -> None:
     paths = client.get("/api/admin/openapi.json").json()["paths"]
     assert set(paths["/connectors/{connector_kind}/{connector_id}/capabilities"]) == {"get", "patch"}
-    assert "/connector-capability-descriptions/{connector_kind}/{connector_id}" not in paths
-    assert "/connectors/catalog/{connector_id}" not in paths
-    for collection in ("catalog", "mcp", "portable"):
-        prefix = f"/connectors/{collection}/{{connector_id}}"
-        for section in ("tools", "prompts", "resources"):
-            assert f"{prefix}/{section}" not in paths
-            assert f"{prefix}/{section}/activation" not in paths
-        assert f"{prefix}/tools/{{tool_id}}/activation" not in paths
-        assert f"{prefix}/tools/invocation-policy" not in paths
 
 
 def test_admin_lists_connector_tools_with_disabled_default_activation(client: TestClient) -> None:

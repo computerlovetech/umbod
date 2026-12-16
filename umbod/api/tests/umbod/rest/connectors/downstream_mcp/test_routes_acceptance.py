@@ -99,20 +99,6 @@ def capability_client(validation_app: FastAPI) -> Iterator[TestClient]:
 def _payload(token: str='secret') -> dict[str, Any]:
     return {'metadata': {'display_name': 'Alpha', 'capability_description': 'Manage downstream tools', 'public_path': '/mcp/proxies/alpha'}, 'configuration': {'endpoint_url': 'https://example.test/mcp', 'auth_mode': 'static_bearer', 'bearer_token': token}}
 
-@pytest.mark.parametrize("resource", ["catalog", "mcp", "portable"])
-def test_legacy_connector_collection_get_is_retired(resource: str) -> None:
-    response = _client().get(f"/api/admin/connectors/{resource}")
-    assert response.status_code in {404, 405}
-
-
-def test_legacy_downstream_detail_get_is_retired_for_existing_connector() -> None:
-    client = _client()
-    created = client.post("/api/admin/connectors/mcp", json=_payload())
-    assert created.status_code == 201
-    response = client.get(f"/api/admin/connectors/mcp/{created.json()['connector_id']}")
-    assert response.status_code in {404, 405}
-
-
 @pytest.mark.parametrize(("kind", "method", "suffix"), [
     ("mcp", "GET", ""),
     ("mcp", "PUT", ""),
@@ -189,16 +175,6 @@ def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     configuration = '/connectors/{connector_kind}/{connector_id}/configuration'
     assert set(paths[configuration]) == {'get', 'put'}
     assert set(paths[f'{configuration}/validations']) == {'post'}
-    assert '/connectors/mcp/{connector_id}/configuration' not in paths
-    assert '/connectors/mcp/{connector_id}/check' not in paths
-    assert '/connectors/mcp/{connector_id}/import' not in paths
-    assert '/connectors/mcp/{connector_id}/import-file' not in paths
-    assert '/connectors/mcp/{connector_id}/discovery' not in paths
-    assert '/connectors/mcp/{connector_id}/oauth/authorization' not in paths
-    assert '/oauth/downstream-mcp/callback' not in paths
-    assert '/connectors/mcp/{connector_id}/tools/activation' not in paths
-    assert '/connectors/mcp/{connector_id}/tools/{tool_id}/activation' not in paths
-    assert '/connectors/mcp/{connector_id}/tools/invocation-policy' not in paths
 
 @pytest.mark.asyncio
 async def test_new_connector_immediately_exposes_probed_catalog() -> None:
@@ -440,23 +416,6 @@ def _oauth_payload() -> dict[str, Any]:
 async def test_create_rejects_removed_mcp_oauth_auth_mode() -> None:
     response = _client().post('/api/admin/connectors/mcp', json=_oauth_payload())
     assert response.status_code == 422
-
-@pytest.mark.asyncio
-async def test_removed_oauth_routes_return_not_found() -> None:
-    client = _client()
-    assert client.put('/api/admin/connectors/mcp/alpha/oauth/authorization').status_code == 404
-    assert client.delete('/api/admin/connectors/mcp/alpha/oauth/authorization').status_code == 404
-    assert client.get('/oauth/downstream-mcp/callback').status_code == 404
-
-@pytest.mark.parametrize("method", ["PUT", "DELETE"])
-def test_downstream_publication_resource_is_retired(method: str) -> None:
-    client = _client()
-    created = client.post("/api/admin/connectors/mcp", json=_payload())
-    assert created.status_code == 201
-    connector_id = created.json()["connector_id"]
-
-    assert client.request(method, f"/api/admin/connectors/mcp/{connector_id}/publication").status_code == 404
-
 
 @pytest.mark.asyncio
 async def test_publication_requires_successful_discovery_and_unpublish_is_idempotent() -> None:

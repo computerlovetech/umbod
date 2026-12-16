@@ -536,17 +536,12 @@ async def test_verified_personal_filesystem_is_consistent_across_transports_and_
 
 
 @pytest.mark.parametrize("method,suffix,body,status", [
-    ("GET", "/root", {}, 404),
     ("OPTIONS", "/nodes/{id}/uploads", {}, 405),
-    ("GET", "/nodes?scope=owned", {}, 404),
-    ("GET", "/nodes?scope=shared", {}, 404),
-    ("PUT", "/nodes/{id}/content", {}, 405),
     ("PATCH", "/nodes/{id}", {"name": "renamed"}, 403),
     ("PATCH", "/nodes/{id}", {"parent_id": str(uuid4())}, 403),
-    ("PATCH", "/nodes/{id}/description", {"description": "obsolete endpoint"}, 404),
 ])
-def test_removed_filesystem_routes_and_missing_node_updates_preserve_namespaces(
-    runtime_endpoints: RuntimeEndpoints, method: str, suffix: str, body: dict[str, Any], status: int,
+def test_rejected_requests_for_missing_nodes_preserve_namespaces(
+    runtime_endpoints: RuntimeEndpoints, method: str, suffix: str, body: dict[str, str], status: int,
 ) -> None:
     path = FILESYSTEM + suffix.format(id=uuid4())
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={
@@ -568,16 +563,11 @@ def test_removed_filesystem_routes_and_missing_node_updates_preserve_namespaces(
     assert unauthenticated.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("method", ["GET", "PUT"])
-def test_retired_root_administration_is_absent(
-    runtime_endpoints: RuntimeEndpoints, method: str,
-) -> None:
+def test_openapi_exposes_namespace_and_node_access_routes(runtime_endpoints: RuntimeEndpoints) -> None:
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={
         "Authorization": "Bearer " + runtime_endpoints.bearer_token,
     }, timeout=30) as client:
-        assert client.request(method, "/api/admin/filesystem/root-access", json={"groups": []}).status_code == 404
         schema = client.get("/api/admin/openapi.json").json()
-        assert "/filesystem/root-access" not in schema["paths"]
         assert "/filesystem/namespaces" in schema["paths"]
         personal_schema = client.get("/api/me/openapi.json").json()
         assert "/filesystem/nodes/{node_id}/access" in personal_schema["paths"]

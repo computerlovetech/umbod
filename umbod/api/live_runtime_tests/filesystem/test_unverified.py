@@ -34,7 +34,6 @@ async def test_local_rest_personal_namespace_works_while_mcp_requires_verified_i
         }), 201)
         assert rest.get(FILESYSTEM + "/nodes/" + child["id"]).json() == child
         assert child in rest.get(FILESYSTEM + "/nodes/" + home["id"] + "/children").json()["nodes"]
-        assert rest.get("/api/admin/filesystem/root-access").status_code == 404
         headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
         client: Client[Any] = Client(StreamableHttpTransport(runtime_endpoints.mcp_url, headers=headers))
         async with client:

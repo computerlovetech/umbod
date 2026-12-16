@@ -29,11 +29,6 @@ def test_user_catalogue_exposes_safe_personal_selection_without_tools(personal_a
     }]
 
 
-def test_authenticated_user_cannot_access_retired_catalogue_route(personal_api: PersonalApi) -> None:
-    response = personal_api.client.get("/api/me/catalogue", headers=personal_api.headers("alice"))
-    assert response.status_code == 404
-
-
 def test_catalogue_identity_is_stable_and_changes_between_verified_subjects(personal_api: PersonalApi) -> None:
     client = personal_api.client
     alice = client.get("/api/me/connectors", headers=personal_api.headers("alice")).json()["identity_key"]

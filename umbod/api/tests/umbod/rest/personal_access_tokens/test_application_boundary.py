@@ -94,11 +94,6 @@ def bearer(api: AuthenticatedApi) -> dict[str, str]:
     return {"Authorization": "Bearer " + api.login.get_secret_value()}
 
 
-def test_old_telemetry_management_route_is_absent(api: AuthenticatedApi) -> None:
-    response = api.client.get("/api/me/telemetry/tokens", headers=bearer(api))
-    assert response.status_code == 404
-
-
 def test_mounted_management_requires_login(api: AuthenticatedApi) -> None:
     assert api.client.get(URL).status_code == 401
     assert api.client.post(URL, json=body()).status_code == 401

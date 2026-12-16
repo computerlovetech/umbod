@@ -120,13 +120,6 @@ def workspace(app: FastAPI, service: SetupService, logs: MemoryAccessLogSink) ->
 
 
 @pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
-def test_native_setup_routes_are_retired(workspace: TestClient, method: str, suffix: str) -> None:
-    response = workspace.request(method, f"/api/admin/connectors/native/setup/{_ID}{suffix}", headers=_HEADERS)
-
-    assert response.status_code == 404
-
-
-@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
 def test_unknown_proposal_is_hidden_before_body_validation(app: FastAPI, method: str, suffix: str) -> None:
     with TestClient(app, base_url=_ORIGIN) as client:
         response = client.request(

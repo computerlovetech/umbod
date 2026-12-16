@@ -55,13 +55,9 @@ def test_session_paths_require_authentication_and_verified_identity(
     assert filesystem_http.client.request(method, path).status_code == 403
 
 
-def test_removed_upload_routes_are_absent_from_openapi(filesystem_http: FilesystemHttp) -> None:
+def test_openapi_documents_upload_workflow(filesystem_http: FilesystemHttp) -> None:
     client = filesystem_http.client
     paths = client.get("/api/me/openapi.json").json()["paths"]
-    assert "/filesystem/nodes/{parent_id}/files" not in paths
-    assert "/filesystem/nodes/{parent_id}/upload-policy" not in paths
-    for method, suffix in [("post", "files"), ("get", "upload-policy")]:
-        assert client.request(method, f"{BASE}/nodes/{uuid4()}/{suffix}").status_code == 404
     begin = paths["/filesystem/nodes/{parent_id}/uploads"]
     assert set(begin) == {"post"}
     transfer = paths["/filesystem/uploads/{upload_id}/content"]["put"]

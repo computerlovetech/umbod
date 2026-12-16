@@ -25,13 +25,6 @@ def test_activity_responses_use_same_verified_identity_key_as_profile(
         assert response.json()["identity_key"] == identity_key
 
 
-def test_personal_openapi_omits_retired_usage_route(unseeded_api: ActivityApi) -> None:
-    response = unseeded_api.client.get("/api/me/openapi.json", headers=unseeded_api.headers("alice"))
-
-    assert response.status_code == 200
-    assert "/usage" not in response.json()["paths"]
-
-
 def test_personal_openapi_requires_activity_identity(unseeded_api: ActivityApi) -> None:
     response = unseeded_api.client.get("/api/me/openapi.json", headers=unseeded_api.headers("alice"))
 

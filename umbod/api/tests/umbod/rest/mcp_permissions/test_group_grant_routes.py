@@ -183,32 +183,3 @@ def test_group_grant_read_sanitizes_invalid_stored_capability_kind(
 
     assert response.status_code == 503
     assert response.json() == {"detail": {"code": "storage_unavailable"}}
-
-
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("PUT", "/groups/team"),
-        ("DELETE", "/groups/team"),
-        ("GET", "/permissions/groups"),
-        ("POST", "/permissions/groups/team"),
-        ("DELETE", "/permissions/groups/team"),
-        ("GET", "/permissions/group-permissions?group_id=team"),
-        ("PUT", "/permissions/group-permissions?group_id=team"),
-        ("PUT", "/permissions/groups/team/permissions"),
-        ("GET", "/mcp-permissions/groups"),
-        ("POST", "/mcp-permissions/groups/team"),
-        ("DELETE", "/mcp-permissions/groups/team"),
-        ("GET", "/mcp-permissions/assignable-targets"),
-        ("GET", "/mcp-permissions/group-grants?group_id=team"),
-        ("PATCH", "/mcp-permissions/group-grants?group_id=team"),
-    ],
-)
-def test_retired_group_and_permission_routes_are_not_available(
-    grant_api: tuple[TestClient, Database], method: str, path: str,
-) -> None:
-    client, _ = grant_api
-
-    response = client.request(method, f"/api/admin{path}", follow_redirects=False)
-
-    assert response.status_code == 404

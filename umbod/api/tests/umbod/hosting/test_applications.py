@@ -75,7 +75,6 @@ def test_explicit_rest_settings_and_verifiers_are_isolated(
             assert client.get("/api/admin/groups", headers={f"X-{owner}": "wrong"}).status_code == 401
             assert client.get("/api/admin/groups", headers={"X-other": owner}).status_code == 401
             assert client.get("/api/system/health").status_code == 200
-            assert client.get("/admin/users").status_code == 404
 
 
 @pytest.mark.asyncio

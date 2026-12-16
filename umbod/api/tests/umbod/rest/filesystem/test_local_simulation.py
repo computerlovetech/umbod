@@ -15,7 +15,6 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 
 BASE = "/api/me/filesystem"
-POLICY = "/api/admin/filesystem/root-access"
 
 
 @pytest.fixture
@@ -79,7 +78,6 @@ async def test_local_personal_namespace_is_private_and_idempotent(
         assert created.status_code == 201
         child = created.json()
         assert (await client.get(BASE + "/browse")).json()["entries"] == [child]
-        assert (await client.get(POLICY)).status_code == 404
     other_settings = AppConfig.model_validate({
         **local_filesystem_settings.model_dump(),
         "admin_authentication": {

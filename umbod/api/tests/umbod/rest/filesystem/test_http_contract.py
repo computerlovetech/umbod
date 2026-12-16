@@ -23,6 +23,23 @@ def creation_payload(kind: str, body: dict[str, object]) -> dict[str, Any]:
     return {"json": body}
 
 
+def test_openapi_exposes_implemented_metadata_and_no_placeholders(filesystem_unseeded_http: FilesystemHttp) -> None:
+    paths = filesystem_unseeded_http.client.get("/api/me/openapi.json").json()["paths"]
+    content = paths["/filesystem/nodes/{node_id}/content"]
+    assert "get" in content
+    patch = paths["/filesystem/nodes/{node_id}"]["patch"]
+    assert {"200", "403", "412", "422", "428"} <= set(patch["responses"])
+    assert any(p["name"] == "If-Match" and p["required"] for p in patch["parameters"])
+    assert all("x-umbod-status" not in operation for methods in paths.values() for operation in methods.values())
+    assert {"get", "put"} <= set(paths["/filesystem/nodes/{node_id}/access"])
+    assert "201" in paths["/filesystem/nodes/{parent_id}/uploads"]["post"]["responses"]
+    assert {"200", "307"} <= set(content["get"]["responses"])
+    assert paths["/filesystem/nodes/{parent_id}/children"]["get"]["parameters"] == [{
+        "name": "parent_id", "in": "path", "required": True,
+        "schema": {"type": "string", "format": "uuid", "title": "Parent Id"},
+    }]
+
+
 def test_personal_namespace_creation_and_private_children(filesystem_http: FilesystemHttp) -> None:
     client = filesystem_http.client
     root = client.get(f"{BASE}/browse").json()["node"]

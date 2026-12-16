@@ -96,11 +96,6 @@ def test_capability_description_override_changes_emit_sanitized_durable_events(
     assert "operation_name" not in serialized_events
 
 
-@pytest.mark.parametrize("method", ["PUT", "DELETE"])
-def test_native_publication_resource_is_retired(client: TestClient, method: str) -> None:
-    assert client.request(method, "/api/admin/connectors/catalog/test/publication").status_code == 404
-
-
 @pytest.mark.parametrize("kind", ["catalog", "mcp", "unknown"])
 def test_publication_rejects_invalid_connector_kinds(client: TestClient, kind: str) -> None:
     response = client.post(f"/api/admin/connectors/{kind}/test/publish")

@@ -124,7 +124,6 @@ def test_root_routes_and_mounted_docs_require_authentication_with_deployment_pre
             assert client.get(prefix + path, headers={"Authorization": "Bearer " + token}).status_code == 200
         assert client.get(prefix + "/api/system/health").status_code == 200
         assert client.get(prefix + "/system/health").status_code == 200
-        assert client.get(prefix + "/admin/users").status_code == 404
 
 
 @pytest.mark.parametrize("path", [

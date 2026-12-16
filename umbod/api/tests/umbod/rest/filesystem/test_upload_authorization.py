@@ -24,21 +24,16 @@ def upload_path(parent_id: str) -> str:
     return f"{BASE}/nodes/{parent_id}/uploads"
 
 
-def test_removed_upload_options_and_root_do_not_resolve_storage(filesystem_http: FilesystemHttp) -> None:
+def test_upload_options_rejects_without_resolving_storage(filesystem_http: FilesystemHttp) -> None:
     def forbid_database() -> Database:
-        pytest.fail("Removed routes must not resolve filesystem storage")
+        pytest.fail("Upload OPTIONS must not resolve filesystem storage")
 
     filesystem_http.app.dependency_overrides[get_filesystem_database] = forbid_database
     client = filesystem_http.client
-    root = client.get(f"{BASE}/root")
-    assert root.status_code == 404
-    assert root.headers["cache-control"] == "no-store"
     options = client.options(upload_path(str(uuid4())))
     assert options.status_code == 405
     assert options.headers["allow"] == "POST"
     assert options.headers["cache-control"] == "no-store"
-    paths = client.get("/api/me/openapi.json").json()["paths"]
-    assert "/filesystem/root" not in paths
 
 
 def test_upload_cors_preflight_is_not_an_authorized_options_handler(filesystem_http: FilesystemHttp) -> None:

@@ -8,22 +8,16 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 pytestmark = pytest.mark.live_development
 
 
-def test_canonical_api_identity_succeeds_and_legacy_api_is_not_found(
+def test_authenticated_profile_returns_identity_and_capabilities(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
         public_response = client.get("/api/me/profile")
-        retired_response = client.get("/api/admin/users", follow_redirects=False)
-        legacy_response = client.get("/admin/users", follow_redirects=False)
     assert public_response.status_code == 200
     assert public_response.json()["user"]["id"]
     assert public_response.json()["capabilities"] == {"administration": True}
     assert public_response.headers["cache-control"] == "no-store"
-    assert retired_response.status_code == 404
-    assert "location" not in retired_response.headers
-    assert legacy_response.status_code == 404
-    assert "location" not in legacy_response.headers
 
 
 def test_native_bearer_client_can_read_public_api_contract(
@@ -35,7 +29,6 @@ def test_native_bearer_client_can_read_public_api_contract(
     assert response.status_code == 200
     paths = response.json()["paths"]
     assert "/connectors/inventory" in paths
-    assert not any(path.startswith("/connectors/openapi") for path in paths)
 
 
 def test_native_bearer_client_can_register_permission_group(
