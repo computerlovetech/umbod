@@ -29,7 +29,7 @@ Connect your internal APIs and MCP servers to the agents your teams use. Umbod g
 Try the Umbod beta in a fresh Python 3.14 virtual environment:
 
 ```bash
-pip install 'umbod==0.2.0b3'
+pip install 'umbod==0.2.0b4'
 umbod local serve
 ```
 
@@ -48,7 +48,7 @@ kubectl --context kind-umbod create secret generic umbod-secrets \
 
 helm upgrade --install umbod \
   oci://ghcr.io/computerlovetech/charts/umbod \
-  --version 0.2.0-beta.3 \
+  --version 0.2.0-beta.4 \
   --kube-context kind-umbod \
   --set existingSecret=umbod-secrets \
   --set config.profile=local \
@@ -86,7 +86,7 @@ Need a custom integration? **[Build a connector →](https://umbod.ai/docs/exten
 
 ## Project status
 
-Umbod is in **early beta**. Connector administration, tool publication, group permissions, file uploads and direct file sharing, and Helm installation are available today. The current chart runs a single core replica backed by SQLite and is intended for development and evaluation.
+Umbod is in **early beta**. Connector administration, tool publication, group permissions, file uploads and direct file sharing, and Helm installation are available today. The Helm chart defaults to one core replica with SQLite. Before upgrading, [back up the database and stop old writers](https://umbod.ai/docs/self-host/operate/).
 
 Try it with an integration your team actually needs. [Report an issue](https://github.com/computerlovetech/umbod/issues) or [join the conversation on Discord](https://discord.gg/Njy4GnurpE).
 
