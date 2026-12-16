@@ -210,7 +210,7 @@
   },
   "src/lib/components/admin/connectors/ConnectorList.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 6
+      "count": 5
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 11
@@ -244,7 +244,7 @@
       "count": 3
     }
   },
-  "src/lib/components/admin/connectors/invocation-policy-draft-state.svelte.ts": {
+  "src/lib/components/admin/tools/invocation-policy-draft-state.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 3
     }

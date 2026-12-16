@@ -1,7 +1,7 @@
 <script lang="ts">
-  import PortableHttpTokenFields from '#lib/components/shared/portable-connectors/PortableHttpTokenFields.svelte';
-  import PortableHttpDestinationFields from '#lib/components/shared/portable-connectors/PortableHttpDestinationFields.svelte';
-  import Button from '../shared/Button.svelte';
+  import PortableHttpTokenFields from '#lib/components/domains/connectors/portable/PortableHttpTokenFields.svelte';
+  import PortableHttpDestinationFields from '#lib/components/domains/connectors/portable/PortableHttpDestinationFields.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
 
   let { state, reload, disabled }: { state: PortableHttpAuthenticationState; reload: () => Promise<void>; disabled: boolean } = $props();

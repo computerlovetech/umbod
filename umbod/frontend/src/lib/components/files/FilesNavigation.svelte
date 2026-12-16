@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { FilesNavigationState } from '#lib/files/state/navigation-state.svelte.js';
   import ActionMenu from '#lib/components/shared/ActionMenu.svelte';
 

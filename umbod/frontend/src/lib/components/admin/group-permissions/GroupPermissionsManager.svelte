@@ -4,9 +4,9 @@
   import SegmentedRadio from '#lib/components/shared/SegmentedRadio.svelte';
   import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
   import AdminSaveAction from '#lib/components/admin/shared/AdminSaveAction.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
-  import ConnectorIcon from '#lib/components/admin/connectors/ConnectorIcon.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
+  import ConnectorIcon from '#lib/components/domains/connectors/ConnectorIcon.svelte';
   import type { GroupPermissionsState } from './group-permissions-state.svelte';
 
   let { state }: { state: GroupPermissionsState } = $props();
@@ -67,13 +67,15 @@
             {#each state.connectors as connector (connector.id)}
               {@const expanded = state.expandedConnectorId === connector.id}
               {@const granted = state.connectorIsGranted(connector.id)}
+              {@const editable = granted || connector.personal}
               {@const grantedCount = state.grantedCapabilityCount(connector.id)}
-              {@const totalCount = connector.capabilities.length}
+              {@const inactive = state.inactivePersonalGrants(connector)}
+              {@const totalCount = connector.capabilities.length + inactive.length}
               {@const allGranted = grantedCount > 0 && grantedCount === totalCount}
               {@const detailsId = `${id}-capabilities-${connector.id}`}
               {#snippet capabilities()}
                 <div class="group-permissions__operations">
-                  <div class="group-permissions__operations-heading">{granted ? `Capabilities this group's agents may use through ${connector.displayName}` : 'Grant connector access to assign capabilities.'}</div>
+                  <div class="group-permissions__operations-heading">{connector.personal ? 'Tool permissions do not grant connector access. Users need both to use active tools.' : granted ? `Capabilities this group's agents may use through ${connector.displayName}` : 'Grant connector access to assign capabilities.'}</div>
                   {#each state.capabilitiesBySection(connector) as section (section.kind)}
                     <div class="group-permissions__section-heading">{section.label}</div>
                     {#each section.capabilities as capability (`${capability.kind}:${capability.key}`)}
@@ -84,15 +86,27 @@
                         </span>
                         <AdminToggle
                           checked={state.capabilityIsGranted({ connectorId: connector.id, kind: capability.kind, key: capability.key })}
-                          disabled={state.saving || !granted}
+                          disabled={state.saving || !editable}
                           ariaLabel={`${capability.label} permission`}
                           onchange={(event) => state.setCapabilityPermission({ connectorId: connector.id, kind: capability.kind, key: capability.key }, inputChecked(event))}
                         />
                       </div>
                     {/each}
                   {:else}
-                    <p class="empty">No capabilities available</p>
+                    {#if !inactive.length}
+                      <p class="empty">{connector.personal ? 'No tools available for group permissions yet.' : 'No capabilities available'}</p>
+                    {/if}
                   {/each}
+                  {#if inactive.length}
+                    <div class="group-permissions__section-heading">Inactive tools with saved permissions</div>
+                    {#each inactive as grant (grant.key)}
+                      <div class="group-permissions__operation">
+                        <code>{grant.key}</code>
+                        <Button variant="secondary" disabled={state.saving} aria-label={`Revoke ${grant.key} permission`}
+                          onclick={() => state.setCapabilityPermission(grant, false)}>Revoke</Button>
+                      </div>
+                    {/each}
+                  {/if}
                 </div>
               {/snippet}
               <AdminPermissionRow name={connector.displayName} description={connector.description} details={{ id: detailsId, expanded, content: capabilities }}>
@@ -104,14 +118,14 @@
                 {/snippet}
                 {#snippet actions()}
                   <div class="capability-action">
-                    {#if granted}
+                    {#if editable}
                       <span id={`${detailsId}-status`} hidden>{grantedCount} of {totalCount} granted</span>
                     {:else}
                       <span id={`${detailsId}-status`} class="group-permissions__tag group-permissions__tag-muted">Access required</span>
                     {/if}
                     <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Capabilities for ${connector.displayName}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleConnectorExpansion(connector.id)}>
                       Capabilities
-                      {#if granted}
+                      {#if editable}
                         <span class={['group-permissions__tag', 'capability-count', allGranted ? 'group-permissions__tag-green' : 'group-permissions__tag-orange']} aria-hidden="true">{allGranted ? grantedCount : `${grantedCount} / ${totalCount}`}</span>
                       {/if}
                     </Button>

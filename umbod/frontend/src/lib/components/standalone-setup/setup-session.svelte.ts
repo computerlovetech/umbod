@@ -1,4 +1,4 @@
-import { ConfigurationDraft, type RuntimeField } from '../shared/portable-connectors/configuration-draft.js';
+import { ConfigurationDraft, type RuntimeField } from '#lib/components/domains/connectors/portable/configuration-draft.js';
 import type { Action, Pin, Proposal, Request, Response, SetupHost } from './setup-host.js';
 
 type Publication = 'ready' | 'publishing' | 'published' | 'rejected' | 'unknown';

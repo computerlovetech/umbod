@@ -1,13 +1,13 @@
 <script lang="ts">
   import { authenticationLabel } from './mcp-handoff.js';
   import { tick } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import Disclosure from '#lib/components/shared/Disclosure.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte';
   import SetupProgress from '#lib/components/admin/shared/SetupProgress.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import { nativeDialog } from '#lib/components/shared/dialogs/native-dialog.js';
   import TextField from '#lib/components/shared/TextField.svelte';
-  import ConnectorIcon from '../connectors/ConnectorIcon.svelte';
+  import ConnectorIcon from '#lib/components/domains/connectors/ConnectorIcon.svelte';
   import { connectorSetupSteps } from '../connectors/connector-setup-steps.js';
   import { registryEndpointKey, registryServerKey, type McpEndpointSetupState, type McpSetupMode } from './mcp-endpoint-setup-state.svelte';
 

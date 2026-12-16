@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { sharedWithMeHref, type FilesState } from '#lib/files/state/files-state.svelte.js';
 
   let { state, signIn }: { state: FilesState; signIn: () => void } = $props();

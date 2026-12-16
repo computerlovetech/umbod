@@ -151,6 +151,7 @@ export type ConnectorPermissionTarget = {
   displayName: string;
   description: string;
   iconUrl?: string | undefined;
+  personal?: boolean;
   capabilities: ConnectorCapability[];
 };
 

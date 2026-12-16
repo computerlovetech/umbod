@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
   import PersonalTokenDialog from './PersonalTokenDialog.svelte';
   import type { PersonalAccessTokensApi } from '#lib/personal-access-tokens/api.js';

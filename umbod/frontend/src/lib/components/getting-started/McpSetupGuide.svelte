@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import SetupWizardFrame from './SetupWizardFrame.svelte';
   import type { InstallationStep, InstallationWizardState } from './installation-wizard-state.svelte';
   import { installationPlatforms, installationHarnesses } from './plugin-installation-state.svelte';

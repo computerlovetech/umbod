@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import Checkbox from '#lib/components/shared/Checkbox.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';

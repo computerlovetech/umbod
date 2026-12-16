@@ -2,14 +2,14 @@
   import { fromAction } from 'svelte/attachments';
   import { browserSubmit, type BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
   import type { DownstreamMcpConnector } from '#lib/admin/downstream-mcp-connectors.js';
-  import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
+  import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
   import SetupProgress from '../shared/SetupProgress.svelte';
   import { connectorSetupSteps } from '../connectors/connector-setup-steps.js';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import Form from '#lib/components/admin/shared/Form.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
-  import type { SelectOption } from '#lib/components/admin/shared/select-state.svelte.js';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
+  import type { SelectOption } from '#lib/components/primitives/selection/select-state.svelte.js';
   import type { DownstreamMcpCreateValues, DownstreamMcpWorkspaceState } from './downstream-mcp-workspace-state.svelte';
   import { useToast } from '#lib/components/feedback/index.js';
 
@@ -92,13 +92,13 @@
       {#snippet fields()}
         {#if guidedDraft}<SetupProgress {steps} current={steps.length} />{/if}
         {#if configuring}<input type="hidden" name="connectorId" value={connector?.connector_id ?? ''} />{/if}
-        <AdminConfigurationField id={`${fieldPrefix}-display-name`} name="displayName" label="Display name" value={connector?.display_name ?? values?.displayName ?? state.createDraft?.displayName ?? ''} oninput={configuring ? undefined : state.updateDisplayName} required />
-        <AdminConfigurationField id={`${fieldPrefix}-tool-name-prefix`} name="toolNamePrefix" label="Tool name prefix" value={values?.toolNamePrefix ?? state.toolNamePrefix} oninput={state.updateToolNamePrefix} required />
-        <AdminConfigurationField id={`${fieldPrefix}-capability-description`} name="capabilityDescription" label="Default capability description" value={connector?.capability_description ?? values?.capabilityDescription ?? state.createDraft?.description ?? ''} helperText="Describes this connector to agents. You can customize the agent-facing description after creation." required />
+        <ConfigurationField id={`${fieldPrefix}-display-name`} name="displayName" label="Display name" value={connector?.display_name ?? values?.displayName ?? state.createDraft?.displayName ?? ''} oninput={configuring ? undefined : state.updateDisplayName} required />
+        <ConfigurationField id={`${fieldPrefix}-tool-name-prefix`} name="toolNamePrefix" label="Tool name prefix" value={values?.toolNamePrefix ?? state.toolNamePrefix} oninput={state.updateToolNamePrefix} required />
+        <ConfigurationField id={`${fieldPrefix}-capability-description`} name="capabilityDescription" label="Default capability description" value={connector?.capability_description ?? values?.capabilityDescription ?? state.createDraft?.description ?? ''} helperText="Describes this connector to agents. You can customize the agent-facing description after creation." required />
         {#if guidedDraft}
           <input type="hidden" name="endpointUrl" value={guidedDraft.endpointUrl} />
         {:else}
-          <AdminConfigurationField id={`${fieldPrefix}-endpoint`} name="endpointUrl" label="Downstream endpoint" type="url" value={connector?.endpoint_url ?? values?.endpointUrl ?? ''} placeholder="https://mcp.example.com/mcp" oninput={endpointChanged} required />
+          <ConfigurationField id={`${fieldPrefix}-endpoint`} name="endpointUrl" label="Downstream endpoint" type="url" value={connector?.endpoint_url ?? values?.endpointUrl ?? ''} placeholder="https://mcp.example.com/mcp" oninput={endpointChanged} required />
         {/if}
         <p class="endpoint-help"><strong>Shared endpoint:</strong> After discovery, enable and publish tools to make them available on <code>/mcp</code>, namespaced with tools from other connectors.</p>
         <div class="path-field">
@@ -128,11 +128,11 @@
           <Select id={`${fieldPrefix}-header-type`} label="Header type" accessibleName="Header type" options={headerTypeOptions} value={state.headerType} onchange={state.setHeaderType} />
           <input type="hidden" name="headerType" value={state.headerType} />
           {#if state.headerType === 'custom'}
-            <AdminConfigurationField id={`${fieldPrefix}-custom-header-name`} name="customHeaderName" label="Custom header name" value={state.customHeaderName} oninput={state.updateCustomHeaderName} required />
+            <ConfigurationField id={`${fieldPrefix}-custom-header-name`} name="customHeaderName" label="Custom header name" value={state.customHeaderName} oninput={state.updateCustomHeaderName} required />
           {/if}
           {#if guidedDraft}<p class="helper">Token destination: <code>{guidedDraft.endpointUrl}</code></p>{/if}
           {#key `${state.headerType}:${state.customHeaderName}`}
-            <AdminConfigurationField id={`${fieldPrefix}-bearer-token`} name="bearerToken" label="Token" type="password" autocomplete="new-password" required configuredSecret={configuring && Boolean(connector?.credential_configured)} />
+            <ConfigurationField id={`${fieldPrefix}-bearer-token`} name="bearerToken" label="Token" type="password" autocomplete="new-password" required configuredSecret={configuring && Boolean(connector?.credential_configured)} />
           {/key}
         {/if}
         {#if configuring}<p class="warning">Changing the endpoint or authentication unpublishes this connector and requires discovery to run again. The dedicated MCP path is immutable and remains additional to the shared <code>/mcp</code> endpoint.</p>{/if}

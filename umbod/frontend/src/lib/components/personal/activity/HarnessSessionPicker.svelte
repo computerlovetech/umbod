@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
   import { harnessClientLabel, sessionIdentity } from '#lib/insights/activity/presentation.js';
   import type { ActivitySessionSummary, ActivitySessionKey } from '#lib/insights/activity/domain/activity-schemas.js';

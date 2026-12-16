@@ -10,7 +10,7 @@
 
 <script lang="ts">
   import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
   import '#lib/styles/subpage-navigation.css';
 
   let { links, activeId, label, current = 'page', pending = false, loadingLabel = 'Loading page' }: {

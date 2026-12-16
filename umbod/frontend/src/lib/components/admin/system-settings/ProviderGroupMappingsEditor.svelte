@@ -4,8 +4,8 @@
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import AdminRecordList from '../shared/AdminRecordList.svelte';
-  import Button from '../shared/Button.svelte';
-  import Select from '../shared/Select.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import type { ProviderGroupMappingsState } from './provider-group-mappings-state.svelte';
   import { ProviderGroupSuggestions } from './provider-group-suggestions.svelte';
 

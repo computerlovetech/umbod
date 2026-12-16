@@ -67,6 +67,7 @@ export class DownstreamMcpWorkspaceState {
   publicPathEdited = $state(false);
   toolNamePrefixEdited = $state(false);
   capabilityDescriptionConnectorId = $state<string | null>(null);
+  readonly personalTools: AdminApi['personalTools'];
   readonly personalSetup: PersonalOAuthSetupState;
   #createDraft = $state.raw<McpSetupDraft>();
   #previousForm = $state.raw<DownstreamMcpWorkspaceForm>();
@@ -85,6 +86,7 @@ export class DownstreamMcpWorkspaceState {
 
   constructor(failedMode?: string, values?: DownstreamMcpCreateValues, initialBundle?: DownstreamMcpWorkspaceBundle, bundleLoader: DownstreamBundleLoader = loadDownstreamBundle, initialConnectorId?: string, initialDetailFailed?: boolean, connectors: { connector_id: string }[] = initialBundle ? [initialBundle.connector] : [], selectionUrl: SelectionUrlPort = new InMemorySelectionUrlAdapter(), readonly operations: DownstreamMcpMutationState = new DownstreamMcpMutationState()) {
     const api = adminApi();
+    this.personalTools = api.personalTools;
     this.personalSetup = new PersonalOAuthSetupState(api.personalOAuthSetup, api.personalServers, this.operations.setPersonalValidation, this.operations.reconcilePublication, this.operations.loseAccess, this.operations.setSetupLocked, () => !this.operations.locked);
     this.selection = new SelectionDetailController({
       items: connectors,

@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { createRawSnippet, mount, tick, unmount } from 'svelte';
 import { goto } from '$app/navigation';
-import { deferred } from '#lib/dashboard/usage-fixtures.test-support.js';
 import type { ConnectorCapability } from '#lib/admin/connector-capabilities.js';
 import ConnectorCapabilities from './ConnectorCapabilities.svelte';
 
@@ -37,7 +36,7 @@ function promptsLink(): HTMLAnchorElement {
 }
 
 test('capability navigation is shallow, retains connector selection and preserves the mounted draft', async (): Promise<void> => {
-  const pending = deferred<void>();
+  const pending = Promise.withResolvers<void>();
   vi.mocked(goto).mockReturnValue(pending.promise);
   renderCapabilities();
   const input = document.querySelector<HTMLInputElement>('input');

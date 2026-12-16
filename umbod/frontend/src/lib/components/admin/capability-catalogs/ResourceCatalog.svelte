@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { ResourceCatalog } from '#lib/admin/capability-catalogs.js';
-  import ToolSaveBar from '#lib/components/admin/connectors/ToolSaveBar.svelte';
+  import ToolSaveBar from '#lib/components/patterns/catalogues/ToolSaveBar.svelte';
   import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
-  import CapabilityCatalogGrid from '#lib/components/admin/shared/CapabilityCatalogGrid.svelte';
+  import CapabilityCatalogGrid from '#lib/components/patterns/catalogues/CapabilityCatalogGrid.svelte';
 
   let {
     catalog,

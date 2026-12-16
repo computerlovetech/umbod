@@ -1,8 +1,8 @@
 <script lang="ts">
   import { flushSync, onMount, type Snippet } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import HttpSetupStatus from '#lib/components/shared/portable-connectors/HttpSetupStatus.svelte';
-  import type { HttpSetupStatus as SetupStatus } from '#lib/components/shared/portable-connectors/http-setup-presentation.js';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import HttpSetupStatus from '#lib/components/domains/connectors/portable/HttpSetupStatus.svelte';
+  import type { HttpSetupStatus as SetupStatus } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
 
   type Lifecycle = {
     readonly status: SetupStatus | undefined;

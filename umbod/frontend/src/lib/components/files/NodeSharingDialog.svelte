@@ -1,9 +1,9 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import Form from '#lib/components/admin/shared/Form.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import type { SharingDialogState } from '#lib/files/state/sharing-dialog-state.svelte.js';
 
   let { state, signIn, onSaved }: { state: SharingDialogState; signIn: () => void; onSaved?: (message: string) => void } = $props();

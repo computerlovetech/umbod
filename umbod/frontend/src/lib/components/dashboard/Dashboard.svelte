@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { browserTransport, navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
   import PersonalActivity from '#lib/components/personal/activity/PersonalActivity.svelte';
   import { DashboardActivityState } from '#lib/dashboard/state/dashboard-activity-state.svelte.js';

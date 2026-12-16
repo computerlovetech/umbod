@@ -1,12 +1,12 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { CatalogueCapability } from '#lib/dashboard/domain/schemas.js';
   import { CapabilitiesState, capabilityGroups, capabilityGroupLabels, toolPageSizes } from '#lib/dashboard/state/capabilities-state.svelte.js';
-  import CapabilityCatalogGrid from '#lib/components/admin/shared/CapabilityCatalogGrid.svelte';
-  import CatalogControls from '#lib/components/admin/shared/CatalogControls.svelte';
-  import CatalogPagination from '#lib/components/admin/shared/CatalogPagination.svelte';
-  import ScrollableToolCatalog from '#lib/components/admin/shared/ScrollableToolCatalog.svelte';
-  import ToolDescription from '#lib/components/shared/tools/ToolDescription.svelte';
+  import CapabilityCatalogGrid from '#lib/components/patterns/catalogues/CapabilityCatalogGrid.svelte';
+  import CatalogControls from '#lib/components/patterns/catalogues/CatalogControls.svelte';
+  import CatalogPagination from '#lib/components/patterns/catalogues/CatalogPagination.svelte';
+  import ScrollableToolCatalog from '#lib/components/patterns/catalogues/ScrollableToolCatalog.svelte';
+  import ToolDescription from '#lib/components/domains/tools/ToolDescription.svelte';
   import CatalogueToolCard from './CatalogueToolCard.svelte';
 
   let { capabilities }: { capabilities: readonly CatalogueCapability[] } = $props();

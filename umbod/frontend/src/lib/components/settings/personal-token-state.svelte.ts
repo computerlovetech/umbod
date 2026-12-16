@@ -2,7 +2,7 @@ import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructur
 import type { PersonalAccessTokensApi } from '#lib/personal-access-tokens/api.js';
 import type { TokenMetadata } from '#lib/personal-access-tokens/domain/schemas.js';
 import type { ClipboardWriter } from '#lib/admin/clipboard.js';
-import type { SelectOption } from '#lib/components/admin/shared/select-state.svelte.js';
+import type { SelectOption } from '#lib/components/primitives/selection/select-state.svelte.js';
 import { defaultTokenExpiration, isTokenExpirationChoice, timestampForTokenExpiration, tokenExpirationOptions, type TokenExpirationChoice } from '#lib/components/shared/token-expiration.js';
 
 const agentLogsScope = 'telemetry:write';

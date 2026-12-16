@@ -1,10 +1,10 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import SetupProgress from '#lib/components/admin/shared/SetupProgress.svelte';
   import type { ConnectorListItem } from '#lib/admin/connectors.js';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import ConnectorConfigurationForm from './ConnectorConfigurationForm.svelte';
-  import ConnectorIcon from './ConnectorIcon.svelte';
+  import ConnectorIcon from '#lib/components/domains/connectors/ConnectorIcon.svelte';
   import { connectorSetupSteps } from './connector-setup-steps.js';
   import type { ConnectorCatalogState } from './connector-catalog-state.svelte';
 

@@ -17,8 +17,8 @@ description: Menus, dialogs, loading indicators, notifications, and copyable or 
 
 ## Loading, notifications, and values
 
-- [DelayedSpinner](../src/lib/components/admin/shared/DelayedSpinner.svelte) — Delayed, labelled loading indicator; use for inline or standalone pending states without short-operation flicker.
-- [DelayedLoadingOverlay](../src/lib/components/admin/shared/DelayedLoadingOverlay.svelte) — Delayed loading scrim around content; used for retained Files navigation feedback, not input blocking.
+- [DelayedSpinner](../src/lib/components/primitives/loading/DelayedSpinner.svelte) — Delayed, labelled loading indicator; use for inline or standalone pending states without short-operation flicker.
+- [DelayedLoadingOverlay](../src/lib/components/primitives/loading/DelayedLoadingOverlay.svelte) — Delayed loading scrim around content; used for retained Files navigation feedback, not input blocking.
 - [ToastProvider](../src/lib/components/feedback/ToastProvider.svelte) — Notification context and rendering scope; use around application content, where it is already mounted by the root layout.
 - [Toast API](../src/lib/components/feedback/index.ts) — Public provider, useToast, and notification types; use to send success, warning, or error messages from descendants.
 - [ToastRegion](../src/lib/components/feedback/ToastRegion.svelte) — Labelled notification region with dismissible status/alert messages; normally use through ToastProvider rather than separately.

@@ -1,15 +1,11 @@
+import { ToolCatalogState } from '#lib/components/admin/tools/tool-catalog-state.svelte.js';
 import { emptyPromptCatalog, emptyResourceCatalog, resourceActivationKey, type CapabilityActivationStatus, type PromptCatalog, type ResourceCatalog } from '#lib/admin/capability-catalogs.js';
-import type { ConnectorListItem, ConnectorToolActivationStatus } from '#lib/admin/connectors.js';
+import { changedToolActivations, type ConnectorListItem, type ConnectorToolActivationStatus } from '#lib/admin/connectors.js';
 import type { ConnectorDetailBundle } from '#lib/admin/connector-details-browser-api.js';
 import { SelectionDetailController } from '#lib/components/admin/shared/selection-detail-controller.svelte.js';
 import { InMemorySelectionUrlAdapter, type SelectionUrlPort } from '#lib/components/admin/shared/selection-url-port.js';
 import type { InvocationPolicyConflict, InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
-import { InvocationPolicyDraftState } from './invocation-policy-draft-state.svelte.js';
-
-export type ConnectorToolActivationDraft = {
-  operationName: string;
-  activationStatus: ConnectorToolActivationStatus;
-};
+import { InvocationPolicyDraftState } from '#lib/components/admin/tools/invocation-policy-draft-state.svelte.js';
 
 export type ConnectorPromptActivationDraft = {
   promptId: string;
@@ -67,16 +63,13 @@ export class ConnectorListState {
       : selectedConnector;
   });
 
-  selectedToolActivationDrafts = $derived.by((): ConnectorToolActivationDraft[] => {
-    return (
-      this.selectedConnector?.tools.filter((tool) =>
-        this.toolActivationDrafts[tool.operationName] !== undefined && this.toolActivationDrafts[tool.operationName] !== tool.activationStatus
-      ).map((tool) => ({
-        operationName: tool.operationName,
-        activationStatus: this.toolActivationDrafts[tool.operationName] ?? tool.activationStatus
-      })) ?? []
-    );
-  });
+  private readonly selectedTools = $derived((this.selectedConnector?.tools ?? []).map((tool) => ({
+    ...tool, name: tool.operationName, title: tool.label,
+    activation_status: this.toolActivationDrafts[tool.operationName] ?? tool.activationStatus
+  })));
+  readonly toolListing = new ToolCatalogState(() => this.selectedTools);
+
+  selectedToolActivationDrafts = $derived(changedToolActivations(this.selectedTools, (tool) => tool.activationStatus));
 
   selectedToolActivationDraftsJson = $derived(JSON.stringify(this.selectedToolActivationDrafts));
 
@@ -153,6 +146,7 @@ export class ConnectorListState {
         : undefined,
       url: options.selectionUrl ?? new InMemorySelectionUrlAdapter(),
       onSelectionChange: () => {
+        this.toolListing.reset();
         this.closeMenu();
         this.cancelPublication();
         this.visibleAction = null;
@@ -216,15 +210,6 @@ export class ConnectorListState {
   toggleConfiguration = (): void => {
     this.visibleAction = this.visibleAction === 'configuration' ? null : 'configuration';
     this.resetToolActivationDrafts();
-  };
-
-  draftToolActivationStatus = (operationName: string): ConnectorToolActivationStatus => {
-    const tool = this.selectedConnector?.tools.find((candidate) => candidate.operationName === operationName);
-    return this.toolActivationDrafts[operationName] ?? tool?.activationStatus ?? 'disabled';
-  };
-
-  toolActivationIsEnabled = (operationName: string): boolean => {
-    return this.draftToolActivationStatus(operationName) === 'enabled';
   };
 
   draftPromptActivationStatus = (promptId: string): CapabilityActivationStatus => {

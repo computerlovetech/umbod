@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import PersonalServerDialog from './PersonalServerDialog.svelte';
-  import AdminConfigurationField from '../shared/AdminConfigurationField.svelte';
+  import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
   import SetupProgress from '../shared/SetupProgress.svelte';
   import { connectorSetupSteps } from '../connectors/connector-setup-steps.js';
-  import Button from '../shared/Button.svelte';
-  import Select from '../shared/Select.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import PolicyFields from './PolicyFields.svelte';
   import PersonalServerDiscoveryFields from './PersonalServerDiscoveryFields.svelte';
   import { captureInvalidSubmission } from './form-validation';
@@ -34,12 +34,12 @@
             <h3>Server details</h3>
           </div>
           {#if !onback || state.editing}
-            <AdminConfigurationField readonly={state.editing} id="personal-endpoint" name="endpoint" label="HTTPS MCP endpoint" type="url" placeholder="https://mcp.example.com/mcp" onblur={state.editing ? undefined : state.discovery.blur} required value={state.metadata.endpoint} oninput={(event) => state.setMetadata('endpoint', (event.currentTarget as HTMLInputElement).value)} />
+            <ConfigurationField readonly={state.editing} id="personal-endpoint" name="endpoint" label="HTTPS MCP endpoint" type="url" placeholder="https://mcp.example.com/mcp" onblur={state.editing ? undefined : state.discovery.blur} required value={state.metadata.endpoint} oninput={(event) => state.setMetadata('endpoint', (event.currentTarget as HTMLInputElement).value)} />
           {/if}
-          <AdminConfigurationField readonly={state.editing} id="personal-name" name="name" label="Server name" placeholder="Acme MCP" required value={state.metadata.name} oninput={(event) => state.setMetadata('name', (event.currentTarget as HTMLInputElement).value)} />
-          <AdminConfigurationField readonly={state.editing} id="personal-prefix" name="prefix" label="Tool name prefix" placeholder="Acme_MCP" pattern="[a-zA-Z0-9_\-]+" required value={state.metadata.prefix} oninput={(event) => state.setMetadata('prefix', (event.currentTarget as HTMLInputElement).value)} />
-          <AdminConfigurationField readonly={state.editing} id="personal-description" name="description" label="Capability description" placeholder="Search projects and manage tasks in Acme." maxlength={300} required value={state.metadata.description} oninput={(event) => state.setMetadata('description', (event.currentTarget as HTMLInputElement).value)} />
-          <AdminConfigurationField readonly={state.editing} id="personal-path" name="path" label="Registration path identifier" inputPrefix="/mcp/proxies/" placeholder="acme-mcp" pattern="[a-z0-9][a-z0-9\-]&#123;0,62&#125;" maxlength={63} required value={state.metadata.path} oninput={(event) => state.setMetadata('path', (event.currentTarget as HTMLInputElement).value)} />
+          <ConfigurationField readonly={state.editing} id="personal-name" name="name" label="Server name" placeholder="Acme MCP" required value={state.metadata.name} oninput={(event) => state.setMetadata('name', (event.currentTarget as HTMLInputElement).value)} />
+          <ConfigurationField readonly={state.editing} id="personal-prefix" name="prefix" label="Tool name prefix" placeholder="Acme_MCP" pattern="[a-zA-Z0-9_\-]+" required value={state.metadata.prefix} oninput={(event) => state.setMetadata('prefix', (event.currentTarget as HTMLInputElement).value)} />
+          <ConfigurationField readonly={state.editing} id="personal-description" name="description" label="Capability description" placeholder="Search projects and manage tasks in Acme." maxlength={300} required value={state.metadata.description} oninput={(event) => state.setMetadata('description', (event.currentTarget as HTMLInputElement).value)} />
+          <ConfigurationField readonly={state.editing} id="personal-path" name="path" label="Registration path identifier" inputPrefix="/mcp/proxies/" placeholder="acme-mcp" pattern="[a-z0-9][a-z0-9\-]&#123;0,62&#125;" maxlength={63} required value={state.metadata.path} oninput={(event) => state.setMetadata('path', (event.currentTarget as HTMLInputElement).value)} />
           <div class="section-heading">
             <h3>OAuth application</h3>
           </div>

@@ -16,6 +16,23 @@ function harness(response: (path: string, init: RequestInit) => unknown): { api:
 }
 
 describe('personal server HTTP port contract', () => {
+  test('reads and patches a connector-scoped policy, normalizing absent approval dates', async (): Promise<void> => {
+    const policy = { connector_id: 'a/b', revision: 'unconfigured', tools: [], candidates: [], approved_at: null };
+    const { api, request } = harness(() => policy);
+    expect((await api.personalTools.get('a/b')).approved_at).toBeUndefined();
+    const operation = { capability_key: 'Draft', fingerprint: 'a'.repeat(64), activation_status: 'enabled' } as const;
+    const changes = { expected_revision: policy.revision, operations: [operation] };
+    await api.personalTools.update('a/b', changes);
+    expect(request.mock.calls.map(([url, init]) => [fetchUrl(url), init?.method])).toEqual([
+      ['/api/admin/connectors/mcp/a%2Fb/personal-tools', 'GET'],
+      ['/api/admin/connectors/mcp/a%2Fb/personal-tools', 'PUT']
+    ]);
+    expect(request.mock.calls[1][1]?.body).toBe(JSON.stringify(changes));
+    await expect(api.personalTools.update('a/b', { ...changes, operations: [operation, operation] })).rejects.toMatchObject({ direction: 'outbound' });
+    expect(request).toHaveBeenCalledTimes(2);
+    await expect(api.personalTools.get('other')).rejects.toMatchObject({ direction: 'inbound' });
+  });
+
   test('composes selected personal definition and policy with API base once', async () => {
     const { api, request } = harness((path) => path.endsWith('/personal-oauth') ? policyFixture() : serverFixture());
     const port: PersonalServerAdministration = api.personalServers;

@@ -19,7 +19,7 @@ description: Shared and personal MCP workspaces, confirmation-owned mutations, a
 - [mcp-endpoint-setup-state.svelte.ts](./mcp-endpoint-setup-state.svelte.ts) — Wizard navigation, async search and check state, and setup-form handoff.
 - [DownstreamMcpSetupModal.svelte](./DownstreamMcpSetupModal.svelte) — Shared connector creation and configuration.
 - [Personal MCP administration](../personal-mcp-servers/README.md) — Personal registration, policy editing, pre-publication validation and group authorization guidance.
-- [DownstreamMcpToolCatalog.svelte](./DownstreamMcpToolCatalog.svelte) — Discovered tool catalogue and batch controls.
+- [DownstreamMcpToolCatalog.svelte](./DownstreamMcpToolCatalog.svelte) — Supplies activation and invocation controls to the shared tool catalogue.
 - [DownstreamMcpToolActivationToggle.svelte](./DownstreamMcpToolActivationToggle.svelte) — Tool activation control.
 - [downstream-mcp-tool-catalog-state.svelte.ts](./downstream-mcp-tool-catalog-state.svelte.ts) — Tool activation and invocation-policy changes.
 - [downstream-mcp-tool-catalog-state.test.ts](./downstream-mcp-tool-catalog-state.test.ts) — Tool catalogue mutation and reconciliation tests.

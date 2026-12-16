@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Disclosure from '#lib/components/shared/Disclosure.svelte';
+  import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
 
   let { name, onconfirm, oncancel }: {
     name: string;
@@ -26,7 +26,7 @@
   </div>
   <div class="notice" id="personal-mcp-publication-notice">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10.3 4.2-7.6 13.3a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4m0 3.5h.01" /></svg>
-    <div><strong>This changes who can use it</strong><p>Permitted groups can use all its tools, including future tools after discovery.</p></div>
+    <div><strong>This changes who can use it</strong><p>Groups with connector access can connect and discover tools. Only active tools with group permission can be used.</p></div>
   </div>
   <div class="access-details">
     <Disclosure --disclosure-trigger-width="fit-content" --disclosure-trigger-padding="0.25rem 0">

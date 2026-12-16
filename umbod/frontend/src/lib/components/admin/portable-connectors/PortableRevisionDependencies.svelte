@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { PortableRevisionDependencies } from '#lib/admin/portable-connectors/domain/revision.js';
-  import { httpAuthenticationLabels, httpRequirementLabels } from '#lib/components/shared/portable-connectors/http-setup-presentation.js';
-  import type { HttpTargetDraft } from '#lib/components/shared/portable-connectors/http-target-draft.svelte.js';
-  import PortableHttpDestinationFields from '#lib/components/shared/portable-connectors/PortableHttpDestinationFields.svelte';
-  import PortableHttpTokenFields from '#lib/components/shared/portable-connectors/PortableHttpTokenFields.svelte';
+  import { httpAuthenticationLabels, httpRequirementLabels } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
+  import type { HttpTargetDraft } from '#lib/components/domains/connectors/portable/http-target-draft.svelte.js';
+  import PortableHttpDestinationFields from '#lib/components/domains/connectors/portable/PortableHttpDestinationFields.svelte';
+  import PortableHttpTokenFields from '#lib/components/domains/connectors/portable/PortableHttpTokenFields.svelte';
 
   let { dependencies, drafts, applying }: {
     dependencies: PortableRevisionDependencies;

@@ -1,7 +1,7 @@
 import type { InvocationPolicyConflict, InvocationPolicyMode } from '#lib/admin/invocation-policy.js';
 import { policyOperations, type Capabilities, type CapabilityPatch } from '#lib/admin/capability-contract.js';
 import type { PortableConnectorRuntime } from '#lib/admin/portable-connectors/domain/schemas.js';
-import { InvocationPolicyDraftState } from '../connectors/invocation-policy-draft-state.svelte.js';
+import { InvocationPolicyDraftState } from '#lib/components/admin/tools/invocation-policy-draft-state.svelte.js';
 
 type RuntimeTool = PortableConnectorRuntime['tools'][number];
 

@@ -9,7 +9,7 @@
   import PersonalServerRegistration from '../personal-mcp-servers/PersonalServerRegistration.svelte';
   import McpEndpointSetupWizard from './McpEndpointSetupWizard.svelte';
   import { McpEndpointSetupState, type McpSetupDraft, type McpSetupMode } from './mcp-endpoint-setup-state.svelte';
-  import Button from '../shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { connectorWorkspaceHref, connectorWorkspaceRoutes, resolveConnectorWorkspaceLocation, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
   import type { DownstreamMcpConnector, DownstreamMcpConnectorSummary, DownstreamMcpToolList } from '#lib/admin/downstream-mcp-connectors.js';
   import type { PromptCatalog, ResourceCatalog } from '#lib/admin/capability-catalogs.js';

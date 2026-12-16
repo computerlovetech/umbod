@@ -4,6 +4,15 @@ title: "Frontend components"
 description: "Reusable and actor-owned Svelte presentation and interaction modules."
 ---
 
+# Reuse boundaries
+
+- [Primitives](./primitives/README.md) — Buttons, selection, fields, disclosure and loading. Depend only on other primitives and shared styles.
+- [Split workspace](./patterns/workspace/SplitWorkspace.svelte) — Shared sidebar and detail layout with mobile drawer navigation.
+- [Catalogue patterns](./patterns/catalogues/README.md) — Layout, navigation and feedback built on primitives. Callers supply the items and actions.
+- [Tools](./domains/tools/README.md) — Neutral tool identity, descriptions and schemas. Keep actor defaults and management controls out of the domain.
+- [Connectors](./domains/connectors/README.md) — Connector identity and setup fields without workspace dependencies.
+- [Administrator tool catalogue](./admin/tools/README.md) — Use the complete listing for each connector. The dashboard owns its separate read-only composition.
+
 # Files
 
 - [admin/](./admin/README.md) — Administration workspaces, permissions and shared controls.

@@ -3,7 +3,7 @@
   import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
   import type { GroupsState } from './groups-state.svelte';
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
   import { permissionEditorHref } from '#lib/workspace/access-navigation.js';

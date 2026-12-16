@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity';
 import { capabilityKindSections, capabilityPermissionId, permissionSetDifference, type CapabilityKind, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionCapabilityRef, type GroupPermissionSnapshot, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import { AuthenticationRequiredError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
@@ -88,59 +89,10 @@ const normalizePermissionSet = (permissionSet: GroupPermissionSet): GroupPermiss
   };
 };
 
-const grantPermissionInState = (
-  pageData: Record<string, unknown>,
-  groupId: string,
-  capability: { connectorId: string; kind?: CapabilityKind; key?: string }
-): Record<string, unknown> => {
-  const permissionSet = permissionSetForStaging(pageData, groupId);
-
-  if (!permissionSet.connectorIds.includes(capability.connectorId)) {
-    permissionSet.connectorIds = [...permissionSet.connectorIds, capability.connectorId];
-  }
-
-  if (
-    capability.kind !== undefined &&
-    capability.key !== undefined &&
-    !permissionSet.capabilities.some(
-      (existing) =>
-        existing.connectorId === capability.connectorId &&
-        existing.kind === capability.kind &&
-        existing.key === capability.key
-    )
-  ) {
-    permissionSet.capabilities = [
-      ...permissionSet.capabilities,
-      { connectorId: capability.connectorId, kind: capability.kind, key: capability.key }
-    ];
-  }
-
-  return withStagedPermissionSet(pageData, permissionSet);
-};
-
-const revokeConnectorFromState = (pageData: Record<string, unknown>, groupId: string, connectorId: string): Record<string, unknown> => {
-  const permissionSet = permissionSetForStaging(pageData, groupId);
-  permissionSet.connectorIds = permissionSet.connectorIds.filter((existing) => existing !== connectorId);
-  permissionSet.capabilities = permissionSet.capabilities.filter((capability) => capability.connectorId !== connectorId);
-  return withStagedPermissionSet(pageData, permissionSet);
-};
-
-const revokeCapabilityFromState = (
-  pageData: Record<string, unknown>,
-  groupId: string,
-  capability: GroupPermissionCapabilityRef
-): Record<string, unknown> => {
-  const permissionSet = permissionSetForStaging(pageData, groupId);
-  permissionSet.capabilities = permissionSet.capabilities.filter(
-    (existing) =>
-      existing.connectorId !== capability.connectorId ||
-      existing.kind !== capability.kind ||
-      existing.key !== capability.key
-  );
-  if (!permissionSet.capabilities.some((existing) => existing.connectorId === capability.connectorId)) {
-    permissionSet.connectorIds = permissionSet.connectorIds.filter((connectorId) => connectorId !== capability.connectorId);
-  }
-  return withStagedPermissionSet(pageData, permissionSet);
+const setConnectorAccess = (draft: GroupPermissionSet, id: string, granted: boolean): void => {
+  if (draft.connectorIds.includes(id) === granted) return;
+  if (granted) draft.connectorIds.push(id);
+  else draft.connectorIds = draft.connectorIds.filter((existing) => existing !== id);
 };
 
 const stagedPermissionSetFromState = (pageData: Record<string, unknown>, groupId: string): GroupPermissionSet | null => {
@@ -579,19 +531,31 @@ export class GroupPermissionsState {
       return;
     }
 
-    if (checked && !this.connectors.some((connector) => connector.id === connectorId)) return;
+    const target = this.connectors.find((connector) => connector.id === connectorId);
+    if (checked && !target) return;
 
-    if (!checked && this.expandedConnectorId === connectorId) {
+    if (!checked && !target?.personal && this.expandedConnectorId === connectorId) {
       this.expandedConnectorId = null;
     }
 
-    this.pageData = checked
-      ? grantPermissionInState(this.pageData, this.selectedGroupId, { connectorId })
-      : revokeConnectorFromState(this.pageData, this.selectedGroupId, connectorId);
+    const draft = permissionSetForStaging(this.pageData, this.selectedGroupId);
+    setConnectorAccess(draft, connectorId, checked);
+    if (!checked && !target?.personal) {
+      draft.capabilities = draft.capabilities.filter((capability) => capability.connectorId !== connectorId);
+    }
+    this.pageData = withStagedPermissionSet(this.pageData, draft);
   };
 
   toggleConnectorExpansion = (connectorId: string): void => {
     this.expandedConnectorId = this.expandedConnectorId === connectorId ? null : connectorId;
+  };
+
+  inactivePersonalGrants = (connector: ConnectorPermissionTarget): GroupPermissionCapabilityRef[] => {
+    if (!connector.personal) return [];
+    const assignable = new SvelteSet(connector.capabilities.filter((item) => item.kind === 'tool').map((item) => item.key));
+    return (this.selectedPermissionSet?.capabilities ?? []).filter((item) =>
+      item.connectorId === connector.id && item.kind === 'tool' && !assignable.has(item.key)
+    );
   };
 
   grantedCapabilityCount = (connectorId: string): number => {
@@ -607,11 +571,18 @@ export class GroupPermissionsState {
       return;
     }
 
-    if (checked && !this.connectors.some((connector) => connector.id === capability.connectorId && connector.capabilities.some((target) => target.kind === capability.kind && target.key === capability.key))) return;
+    const connector = this.connectors.find((target) => target.id === capability.connectorId);
+    if (checked && !connector?.capabilities.some((target) => target.kind === capability.kind && target.key === capability.key)) return;
 
-    this.pageData = checked
-      ? grantPermissionInState(this.pageData, this.selectedGroupId, capability)
-      : revokeCapabilityFromState(this.pageData, this.selectedGroupId, capability);
+    const draft = permissionSetForStaging(this.pageData, this.selectedGroupId);
+    const id = capabilityPermissionId(capability);
+    draft.capabilities = draft.capabilities.filter((entry) => capabilityPermissionId(entry) !== id);
+    if (checked) draft.capabilities.push({ ...capability });
+    if (!connector?.personal) {
+      const hasCapabilities = draft.capabilities.some((entry) => entry.connectorId === capability.connectorId);
+      setConnectorAccess(draft, capability.connectorId, hasCapabilities);
+    }
+    this.pageData = withStagedPermissionSet(this.pageData, draft);
   };
 
   setToolPermission = (tool: GroupPermissionToolRef, checked: boolean): void => {

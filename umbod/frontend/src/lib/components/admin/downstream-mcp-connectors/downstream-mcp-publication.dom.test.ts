@@ -168,6 +168,7 @@ async function renderPersonalWorkspace(validated: boolean = true, name: string =
   const connector = { ...serverFixture(), display_name: name, publication_status: published ? 'published' as const : 'unpublished' as const };
   const personalApi = new InMemoryPersonalServers([connector], [policyFixture()]);
   const composite = new adminApiModule.AdminApi({ request: vi.fn().mockRejectedValue(new Error('Unexpected transport request')) });
+  vi.spyOn(composite.personalTools, 'get').mockResolvedValue({ connector_id: connector.connector_id, revision: 'unconfigured', tools: [], candidates: [] });
   vi.spyOn(composite.personalServers, 'get').mockImplementation((id) => personalApi.get(id));
   vi.spyOn(composite.personalServers, 'policy').mockImplementation((id) => personalApi.policy(id));
   vi.spyOn(composite.personalServers, 'replacePolicy').mockImplementation((id, input) => personalApi.replacePolicy(id, input));
@@ -228,7 +229,7 @@ describe('personal MCP editing from the action menu', (): void => {
     const notice = document.getElementById(dialog.getAttribute('aria-describedby') ?? '');
     expect(notice).not.toBeNull();
     expect(notice?.querySelector('strong')?.textContent).toBe('This changes who can use it');
-    expect(notice?.querySelector('p')?.textContent).toBe('Permitted groups can use all its tools, including future tools after discovery.');
+    expect(notice?.querySelector('p')?.textContent).toBe('Groups with connector access can connect and discover tools. Only active tools with group permission can be used.');
     const disclosure = button('Access & setup details', dialog);
     const details = document.getElementById(disclosure.getAttribute('aria-controls') ?? '');
     if (!details) throw new Error('Access details panel is missing');

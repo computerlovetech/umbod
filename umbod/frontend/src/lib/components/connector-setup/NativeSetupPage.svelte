@@ -1,9 +1,9 @@
 <script lang="ts">
   import { formatFieldLabel } from '#lib/admin/connectors.js';
   import type { NativeField } from '#lib/admin/native-setup/domain.js';
-  import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import NativeSetupField from '../shared/connector-setup/NativeSetupField.svelte';
+  import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import NativeSetupField from '#lib/components/domains/connectors/setup/NativeSetupField.svelte';
   import SetupFrame from './SetupFrame.svelte';
   import type { NativeSetupState } from './native-setup-state.svelte.js';
 
@@ -31,7 +31,7 @@
       {@const message = state.error(field)}
       {@const label = formatFieldLabel(field.name)}
       {#if field.secret}
-        <AdminConfigurationField id={fieldId} name={field.name} {label} type="password"
+        <ConfigurationField id={fieldId} name={field.name} {label} type="password"
           value={state.value(field)} required={field.required} configuredSecret={state.retainSecrets}
           autocomplete="off" invalid={Boolean(message)} describedBy={message ? `${fieldId}-error` : undefined}
           oninput={(event: Event): void => change(field, event)} />

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { agentBehaviourFindingsHref, resolveWorkspaceHref, personalInsightsHref } from '#lib/workspace/navigation.js';
   import { onMount, onDestroy } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
-  import type { SelectOption } from '#lib/components/admin/shared/select-state.svelte.js';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
+  import type { SelectOption } from '#lib/components/primitives/selection/select-state.svelte.js';
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
   import QueryPanel from '#lib/components/shared/workspace/QueryPanel.svelte';
   import { reportStatuses, type ReportsState } from '#lib/agent-behaviour/state/reports-state.svelte.js';

@@ -1,4 +1,4 @@
-import type { SelectOption } from '#lib/components/admin/shared/select-state.svelte.js';
+import type { SelectOption } from '#lib/components/primitives/selection/select-state.svelte.js';
 
 const days = [7, 30, 60, 90] as const;
 const never = 'never';

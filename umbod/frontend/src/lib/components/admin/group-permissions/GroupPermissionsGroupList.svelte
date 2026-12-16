@@ -1,5 +1,5 @@
 <script lang="ts" generics="Group extends { label: string; description: string }">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
 
   let { groups, groupId, selectedGroupId, onselect }: {
     groups: readonly Group[];

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import Button from '../shared/Button.svelte';
-  import LoadingButton from '../shared/LoadingButton.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import { nativeDialog } from '#lib/components/shared/dialogs/native-dialog.js';
   import PortableConnectorRevisionReview from './PortableConnectorRevisionReview.svelte';

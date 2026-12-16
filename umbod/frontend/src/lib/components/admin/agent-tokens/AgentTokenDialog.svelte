@@ -1,9 +1,9 @@
 <script lang="ts">
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import Form from '#lib/components/admin/shared/Form.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';
   import type { AgentTokensState } from './agent-tokens-state.svelte.js';

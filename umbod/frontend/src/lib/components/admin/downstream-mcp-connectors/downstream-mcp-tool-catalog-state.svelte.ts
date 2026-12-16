@@ -1,38 +1,19 @@
+import { changedToolActivations } from '#lib/admin/connectors.js';
 import type { ActivationStatuses } from '#lib/admin/capability-views.js';
 import type { DownstreamMcpTool } from '#lib/admin/downstream-mcp-connectors.js';
 import type { InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
-import { InvocationPolicyDraftState } from '#lib/components/admin/connectors/invocation-policy-draft-state.svelte.js';
+import { InvocationPolicyDraftState } from '#lib/components/admin/tools/invocation-policy-draft-state.svelte.js';
 
-export const downstreamMcpToolStatusFilters = ['all', 'enabled', 'disabled'] as const;
-export const downstreamMcpToolPageSizes = [20, 50, 100] as const;
-export type DownstreamMcpToolStatusFilter = (typeof downstreamMcpToolStatusFilters)[number];
-export type DownstreamMcpToolPageSize = (typeof downstreamMcpToolPageSizes)[number];
+import { ToolCatalogState } from '#lib/components/admin/tools/tool-catalog-state.svelte.js';
 
 export class DownstreamMcpToolCatalogState {
-  search = $state('');
-  statusFilter = $state<DownstreamMcpToolStatusFilter>('all');
-  pageSize = $state<DownstreamMcpToolPageSize>(20);
-  page = $state(1);
+  readonly listing = new ToolCatalogState(() => this.tools);
   tools: DownstreamMcpTool[];
   persistedStatuses: Record<string, DownstreamMcpTool['activation_status']>;
   pending = $state(false);
   readonly invocationPolicies: InvocationPolicyDraftState;
-  filteredTools = $derived.by(() => {
-    const query = this.search.trim().toLowerCase();
-    return this.tools.filter((tool) => {
-      const matchesSearch = !query || [tool.name, tool.title, tool.description].some((value) => value.toLowerCase().includes(query));
-      const matchesStatus = this.statusFilter === 'all' || tool.activation_status === this.statusFilter;
-      return matchesSearch && matchesStatus;
-    });
-  });
-  changedTools = $derived.by(() => this.tools.filter((tool) => this.persistedStatuses[tool.name] !== tool.activation_status).map((tool) => ({ operationName: tool.name, activationStatus: tool.activation_status })));
+  changedTools = $derived.by(() => changedToolActivations(this.tools, (tool) => this.persistedStatuses[tool.name]));
   dirty = $derived.by(() => this.changedTools.length > 0 || this.invocationPolicies.changes.length > 0);
-  totalCount = $derived.by(() => this.tools.length);
-  filteredCount = $derived(this.filteredTools.length);
-  pageCount = $derived(Math.max(1, Math.ceil(this.filteredCount / this.pageSize)));
-  paginatedTools = $derived.by(() => this.filteredTools.slice((this.page - 1) * this.pageSize, this.page * this.pageSize));
-  canGoPrevious = $derived(this.page > 1);
-  canGoNext = $derived(this.page < this.pageCount);
 
   constructor(tools: DownstreamMcpTool[], policies: InvocationPolicyTool[] = []) {
     this.tools = $state(tools);
@@ -42,9 +23,6 @@ export class DownstreamMcpToolCatalogState {
   reconcileAuthoritativeActivations = (activations: ActivationStatuses): void => {
     this.persistedStatuses = activations;
   };
-  setSearch = (search: string): void => { this.search = search; this.page = 1; };
-  setStatusFilter = (statusFilter: DownstreamMcpToolStatusFilter): void => { this.statusFilter = statusFilter; this.page = 1; };
-  setPageSize = (pageSize: DownstreamMcpToolPageSize): void => { this.pageSize = pageSize; this.page = 1; };
   setToolActivation = (name: string, activationStatus: DownstreamMcpTool['activation_status']): void => {
     if (this.pending) return;
     this.tools = this.tools.map((tool) => tool.name === name ? { ...tool, activation_status: activationStatus } : tool);
@@ -60,6 +38,4 @@ export class DownstreamMcpToolCatalogState {
     this.pending = false;
   };
   activationRequestJson = (): string => JSON.stringify(this.changedTools);
-  previousPage = (): void => { this.page = Math.max(1, this.page - 1); };
-  nextPage = (): void => { this.page = Math.min(this.pageCount, this.page + 1); };
 }

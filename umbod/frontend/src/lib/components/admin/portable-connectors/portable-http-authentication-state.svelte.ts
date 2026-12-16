@@ -1,6 +1,6 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
-import { HttpTargetDraft } from '#lib/components/shared/portable-connectors/http-target-draft.svelte.js';
+import { HttpTargetDraft } from '#lib/components/domains/connectors/portable/http-target-draft.svelte.js';
 import {
   httpTargetInput, type PortableHttpAuthentication, type PortableHttpAuthenticationUpdate
 } from '#lib/admin/portable-connectors/domain/http-authentication.js';

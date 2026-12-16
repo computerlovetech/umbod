@@ -12,6 +12,7 @@ test('writes one atomic patch with the token from the original read, then reload
       connectors: [{ connector_id: 'target', display_name: 'Target' }],
       capabilities: [{ connector_id: 'target', capability_kind: 'tool', capability_key: 'read', display_name: 'Read' }]
     }))
+    .mockResolvedValueOnce(Response.json({ downstream_mcp: { status: 'available', connectors: [] } }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(Response.json({
       group_id: groupId,
@@ -35,10 +36,11 @@ test('writes one atomic patch with the token from the original read, then reload
     expect(fetch.mock.calls.slice(1).map(([url, request]) => [url, request?.method])).toEqual([
       [path, 'GET'],
       ['/api/admin/permissions/assignable-targets', 'GET'],
+      ['/api/admin/connectors/inventory?kind=downstream_mcp', 'GET'],
       [path, 'PATCH'],
       [path, 'GET']
     ]);
-    const patch = fetch.mock.calls[3][1];
+    const patch = fetch.mock.calls[4][1];
     expect(new Headers(patch?.headers).get('Group-Instance')).toBe('opaque:INSTANCE-a');
     expect(parseJsonText(patch?.body)).toEqual({
       operation: 'patch_connectors',

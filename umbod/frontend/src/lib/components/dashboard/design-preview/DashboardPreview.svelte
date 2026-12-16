@@ -1,7 +1,7 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import WorkspaceShell from '#lib/components/shared/workspace/WorkspaceShell.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { workspaceNavigation, workspacePresentation } from '#lib/workspace/navigation.js';
   import { DashboardPreviewState } from './preview-state.svelte';
   import DashboardContainer from '#lib/components/shared/dashboard/DashboardContainer.svelte';

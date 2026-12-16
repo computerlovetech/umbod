@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
-  import Disclosure from '#lib/components/shared/Disclosure.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
+  import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte';
 
   let { id, summary, pending, onrun, onreset, children: fields }: {
     id: string;

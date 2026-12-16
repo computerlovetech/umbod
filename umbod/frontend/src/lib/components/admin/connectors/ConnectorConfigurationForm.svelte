@@ -1,10 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import type { ConnectorConfigurationField } from '#lib/admin/connectors.js';
-  import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
+  import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import { FormPendingState } from '#lib/components/admin/shared/form-pending-state.svelte.js';
   import { useToast } from '#lib/components/feedback/index.js';
   import { ConnectorConfigurationFormState } from './connector-configuration-form-state.svelte';
@@ -164,7 +164,7 @@
     <div class="configuration-fields" hidden={reviewing} inert={reviewing}>
     {#each fields as field (field.name)}
       {@const fieldError = progress && form?.status === 'check-invalid' ? form.fieldMessages?.[field.name] : undefined}
-      <AdminConfigurationField
+      <ConfigurationField
         id={field.name}
         name={field.name}
         label={field.label}

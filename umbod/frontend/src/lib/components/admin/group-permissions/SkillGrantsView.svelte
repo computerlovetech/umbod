@@ -7,8 +7,8 @@
   import SkillSourceRevision from '../skill-sources/SkillSourceRevision.svelte';
   import type { SkillGrantSource } from './skill-grant-sources.js';
   import AdminToggle from '../shared/AdminToggle.svelte';
-  import Button from '../shared/Button.svelte';
-  import DelayedSpinner from '../shared/DelayedSpinner.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
   import type { SkillGrantsState } from './skill-grants-state.svelte.js';
 
   let { state, groupId }: { state: SkillGrantsState; groupId: string | null } = $props();

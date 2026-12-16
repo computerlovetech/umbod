@@ -1,7 +1,7 @@
 <script lang="ts">
   import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import DelayedLoadingOverlay from '#lib/components/admin/shared/DelayedLoadingOverlay.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedLoadingOverlay from '#lib/components/primitives/loading/DelayedLoadingOverlay.svelte';
   import { sharedWithMeHref, type FilesState } from '#lib/files/state/files-state.svelte.js';
   import type { NewFolderState } from '#lib/files/state/new-folder-state.svelte.js';
   import type { UploadState } from '#lib/files/state/upload-state.svelte.js';
@@ -12,7 +12,7 @@
   import FilesNavigation from './FilesNavigation.svelte';
   import FileUploadForm from './FileUploadForm.svelte';
   import PageContainer from '#lib/components/shared/workspace/PageContainer.svelte';
-  import AdminSplitWorkspace from '#lib/components/admin/shared/AdminSplitWorkspace.svelte';
+  import SplitWorkspace from '#lib/components/patterns/workspace/SplitWorkspace.svelte';
   import FilesLocations from './FilesLocations.svelte';
   import FileTypeIcon from './FileTypeIcon.svelte';
   import { fileTypeIcon } from './file-type-icons';
@@ -113,7 +113,7 @@
     </div>
     {/if}
   {/snippet}
-  <AdminSplitWorkspace ariaLabel="Files workspace" sidebarLabel="Locations" sidebarHeading="Locations" mobileSidebar detailLabel="Files content" --split-workspace-detail-padding="0">
+  <SplitWorkspace ariaLabel="Files workspace" sidebarLabel="Locations" sidebarHeading="Locations" mobileSidebar detailLabel="Files content" --split-workspace-detail-padding="0">
     {#snippet sidebar()}
       <FilesLocations {state} {signIn} />
     {/snippet}
@@ -220,7 +220,7 @@
         </DelayedLoadingOverlay>
       </div>
     {/snippet}
-  </AdminSplitWorkspace>
+  </SplitWorkspace>
 </PageContainer>
 
 <style>

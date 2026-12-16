@@ -231,6 +231,22 @@ describe('connector list state', () => {
     expect(state.invocationPolicies.changes).toEqual([{ tool_id: 'newer', mode: 'ask', expected_revision: 2 }]);
   });
 
+  test('keeps listing filters on save but clears them for a different connector', (): void => {
+    const state = new ConnectorListState([createConnector({ id: 'connector-a' }), createConnector({ id: 'connector-b' })], {
+      initialDetail: createBundle('connector-a', 'tool-a'), selectedConnectorId: 'connector-a'
+    });
+    state.toolListing.setSearch('tool-a');
+    state.toolListing.setStatusFilter('enabled');
+    state.setToolActivation('tool-a', true);
+    state.markToolActivationsSaved('connector-a', { 'tool-a': 'enabled' });
+    expect(state.toolListing.search).toBe('tool-a');
+    expect(state.toolListing.statusFilter).toBe('enabled');
+    expect(state.toolListing.filteredCount).toBe(1);
+    state.selectConnector('connector-b');
+    expect(state.toolListing.search).toBe('');
+    expect(state.toolListing.statusFilter).toBe('all');
+  });
+
   test('reconciles submitted tool mutations after selection changes', async () => {
     const state = new ConnectorListState([createConnector({ id: 'connector-a' }), createConnector({ id: 'connector-b' })], {
       initialDetail: createBundle('connector-a', 'tool-a'), selectedConnectorId: 'connector-a'
@@ -256,7 +272,7 @@ describe('connector list state', () => {
 
     expect(state.invocationPolicies.changes).toEqual([]);
     expect(state.invocationPolicies.requestJson).toBe('[]');
-    expect(state.toolActivationIsEnabled('tool-a')).toBe(true);
+    expect(state.toolListing.tools.find((tool) => tool.name === 'tool-a')?.activation_status).toBe('enabled');
   });
 
   test('restores invocation policies when switching back to a cached connector', async () => {

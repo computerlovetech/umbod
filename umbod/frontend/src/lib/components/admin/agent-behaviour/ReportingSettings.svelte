@@ -3,7 +3,7 @@
   import { tick } from 'svelte';
   import type { ConfigurationState } from '#lib/agent-behaviour/state/configuration-state.svelte.js';
   import AdminToggleSetting from '#lib/components/admin/shared/AdminToggleSetting.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import TextAreaField from '#lib/components/shared/TextAreaField.svelte';
   import { ReportingInstructionsState } from './reporting-instructions-state.svelte';
 

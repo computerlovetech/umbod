@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import PortableConfigurationFields from '#lib/components/shared/portable-connectors/PortableConfigurationFields.svelte';
-  import LoadingButton from '../shared/LoadingButton.svelte';
-  import Button from '../shared/Button.svelte';
+  import PortableConfigurationFields from '#lib/components/domains/connectors/portable/PortableConfigurationFields.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import PortableConnectorHttpAuthentication from './PortableConnectorHttpAuthentication.svelte';
   import type { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
 

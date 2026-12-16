@@ -3,9 +3,9 @@
   import type { PersonalServerDiscoveryState } from './personal-server-discovery-state.svelte';
   import type { PolicyForm } from './policy-form.svelte';
   import Checkbox from '#lib/components/shared/Checkbox.svelte';
-  import AdminConfigurationField from '../shared/AdminConfigurationField.svelte';
-  import Button from '../shared/Button.svelte';
-  import Select from '../shared/Select.svelte';
+  import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   let { state, form, clientSetup }: { state: PersonalServerDiscoveryState; form: PolicyForm; clientSetup: Snippet } = $props();
 </script>
 
@@ -43,10 +43,10 @@
             <Checkbox id={`personal-discovered-scope-${scope}`} label={scope} checked={state.selectedScopes.includes(scope)} onchange={(event: Event): void => state.toggleScope(scope, (event.currentTarget as HTMLInputElement).checked)} />
           {/each}
         </fieldset>
-        <AdminConfigurationField id="personal-custom-scopes" name="customScopes" label="Custom scopes" placeholder="Space-separated scope tokens" value={state.customScopes} oninput={(event: Event): void => state.setCustomScopes((event.currentTarget as HTMLInputElement).value)} />
+        <ConfigurationField id="personal-custom-scopes" name="customScopes" label="Custom scopes" placeholder="Space-separated scope tokens" value={state.customScopes} oninput={(event: Event): void => state.setCustomScopes((event.currentTarget as HTMLInputElement).value)} />
         {#if state.scopeError}<p role="alert">{state.scopeError}</p>{/if}
       {:else if state.manual}
-        <AdminConfigurationField id="personal-manual-scopes" name="scopes" label="Requested scopes" placeholder="Space-separated scope tokens" value={form.scopes} oninput={(event: Event): void => form.set('scopes', (event.currentTarget as HTMLInputElement).value)} />
+        <ConfigurationField id="personal-manual-scopes" name="scopes" label="Requested scopes" placeholder="Space-separated scope tokens" value={form.scopes} oninput={(event: Event): void => form.set('scopes', (event.currentTarget as HTMLInputElement).value)} />
       {:else}
         <p>{state.failed ? 'Scopes unavailable. Retry discovery or configure manually.' : 'Permissions will appear after discovery.'}</p>
       {/if}

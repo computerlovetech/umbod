@@ -1,9 +1,9 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import type { AgentBehaviourPageState } from '#lib/agent-behaviour/state/page-state.svelte.js';
-  import ButtonLink from '#lib/components/admin/shared/ButtonLink.svelte';
+  import ButtonLink from '#lib/components/primitives/buttons/ButtonLink.svelte';
   import { agentBehaviourFindingsHref, agentDiagnosticsReportingHref } from '#lib/workspace/navigation.js';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import ReportsView from '#lib/components/shared/agent-behaviour/ReportsView.svelte';

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { tick } from 'svelte';
   import type { ConnectionAction } from '#lib/personal-connections/presentation.js';
   import type { PersonalConnectionController } from '#lib/personal-connections/state/port.js';

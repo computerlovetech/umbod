@@ -10,7 +10,18 @@ tags:
 
 # Reusable frontend components
 
+## Start with the feature
+
+- [Tools and catalogues](component-index/tools.md) — Complete administrator and dashboard listings, their tool cards, schema presenters and catalogue patterns.
+- [Connectors](component-index/connectors.md) — Workspace entry points, setup controls, connector identity and links to capability listings.
+- [Other domain components](component-index/domain-components.md) — Dashboard charts, insights, file previews and feature compositions.
+
+## Controls and layout
+
 - [Forms and controls](component-index/forms-and-controls.md) — Buttons, fields, selection controls, form containers, and their shared styling.
 - [Dialogs and feedback](component-index/dialogs-and-feedback.md) — Menus, dialogs, loading indicators, notifications, and copyable or formatted values.
 - [Workspace layout](component-index/workspace-layout.md) — Workspace frames, navigation, identity, dashboard layout, and shared styling foundations.
-- [Domain components](component-index/domain-components.md) — Dashboard charts, insights, file previews, connector and tool presentation, and feature composition references.
+
+## Ownership
+
+- [Component layers](src/lib/components/README.md) — Choose primitives, patterns or domains for reusable code. Keep permissions, fetching and save actions with the actor.

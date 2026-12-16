@@ -2,14 +2,14 @@
   import { goto, replaceState } from '$app/navigation';
   import { page } from '$app/state';
   import { tick } from 'svelte';
-  import Button from '../shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import SetupProgress from '../shared/SetupProgress.svelte';
   import ModalShell from '../../shared/ModalShell.svelte';
   import { useToast } from '../../feedback/index.js';
   import { connectorSetupSteps, connectorSetupTypeStep } from './connector-setup-steps.js';
   import { connectorSetupHref, connectorWorkspaceHref, connectorWorkspacePath, isPortableRow, portableDuplicateReference, resolveConnectorWorkspaceLocation, type PortableConnectorRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
-  import ConnectorIcon from './ConnectorIcon.svelte';
+  import ConnectorIcon from '#lib/components/domains/connectors/ConnectorIcon.svelte';
   import type { AddConnectorState, ConnectorSetupKind } from './add-connector-state.svelte';
 
   let { state: picker, unifiedRows = [], unavailableKinds = [] }: {

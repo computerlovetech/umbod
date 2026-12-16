@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Button from '../admin/shared/Button.svelte';
-  import PublicationStep from '../shared/connector-setup/PublicationStep.svelte';
-  import HttpSetupProposal from '../shared/portable-connectors/HttpSetupProposal.svelte';
-  import PortableConfigurationFields from '../shared/portable-connectors/PortableConfigurationFields.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import PublicationStep from '#lib/components/domains/connectors/setup/PublicationStep.svelte';
+  import HttpSetupProposal from '#lib/components/domains/connectors/portable/HttpSetupProposal.svelte';
+  import PortableConfigurationFields from '#lib/components/domains/connectors/portable/PortableConfigurationFields.svelte';
   import type { SetupSession } from './setup-session.svelte.js';
 
   let { session }: { session: SetupSession } = $props();

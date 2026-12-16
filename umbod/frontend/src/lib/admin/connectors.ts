@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { normalizeNullableToolOutputSchema } from './tool-output-schema';
 import type { Capabilities } from './capability-contract';
-import type { ToolOutputSchemaState, ToolParameter } from '#lib/components/shared/tools/presentation.js';
+import type { ToolOutputSchemaState, ToolParameter } from '#lib/components/domains/tools/presentation.js';
 import { nullishOptional } from './infrastructure/schema';
-import { mapJsonSchemaToToolParameters } from '#lib/components/shared/tools/json-schema-tool-parameters.js';
+import { mapJsonSchemaToToolParameters } from '#lib/components/domains/tools/json-schema-tool-parameters.js';
 
 const connectorSourceSchema = z.enum(['built-in', 'user-supplied']);
 const connectorPublicationStatusSchema = z.enum(['unconfigured', 'draft', 'published', 'unpublished']);
@@ -108,6 +108,13 @@ export type ConnectorConfigurationFailedPageData = {
 export type ConnectorConfigurationPageData =
   | ConnectorConfigurationReadyPageData
   | ConnectorConfigurationFailedPageData;
+
+export function changedToolActivations<T extends { name: string; activation_status: ConnectorToolActivationStatus }>(
+  tools: T[], persisted: (tool: T) => ConnectorToolActivationStatus | undefined
+): { operationName: string; activationStatus: ConnectorToolActivationStatus }[] {
+  return tools.filter((tool) => persisted(tool) !== tool.activation_status)
+    .map((tool) => ({ operationName: tool.name, activationStatus: tool.activation_status }));
+}
 
 type ConnectorTool = {
   operationName: string;

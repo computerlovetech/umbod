@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { SkillSourceSyncState } from '#lib/admin/skill-sources/skill-source-sync-state.svelte.js';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
   import SkillSourceDiff from './SkillSourceDiff.svelte';
   import SkillSourceSyncFeedback from './SkillSourceSyncFeedback.svelte';

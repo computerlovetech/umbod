@@ -3,9 +3,9 @@
   import type { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
   import type { EditableSkillSourceField } from '#lib/admin/skill-sources/skill-source-state-model.js';
   import type { SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';
 

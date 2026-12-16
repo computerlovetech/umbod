@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { ClientKind } from '#lib/admin/personal-mcp-servers/domain/schemas.js';
 
   let { policy, checkStatus, checkMessage, checked, locked, checkAction, oncheck }: {
@@ -41,13 +41,13 @@
       <div class="actions">
         <Button variant="secondary" disabled={locked} onclick={(event) => oncheck(event.currentTarget)}>{checkAction}</Button>
       </div>
-      <p>Group grants cover all tools, including tools found after rediscovery.</p>
+      <p>Connector access lets users connect. Each tool also needs activation and a separate group permission.</p>
     </section>
     <section class="card owner" aria-label="Managed by each user">
       <h3><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.5" /><path d="M5 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2" /></svg>Managed by each user</h3>
       <dl>
         <div><dt>Connection</dt><dd>Enable and sign in</dd></div>
-        <div><dt>Tool discovery</dt><dd>Private to each account</dd></div>
+        <div><dt>Credentials</dt><dd>Private to each account</dd></div>
       </dl>
       <div class="actions"><a href={resolve('/(workspace)/dashboard')}>Dashboard</a></div>
     </section>

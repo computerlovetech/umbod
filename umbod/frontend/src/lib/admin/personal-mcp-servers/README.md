@@ -7,6 +7,8 @@ description: Validated personal server registration, revision-safe policy editin
 # Files
 
 - [Domain contracts](domain/README.md) — Policy, endpoint, scope and setup status schemas.
+- [tool-administration.ts](tool-administration.ts) — Connector-scoped review and activation port.
+- [tool-route.ts](tool-route.ts) — Validated personal tool reads and incremental activation changes.
 - [administration.ts](administration.ts) — Injectable personal server and policy administration port.
 - [http-route.ts](http-route.ts) — Transport-backed registration and revision-safe policy adapter.
 - [discovery-administration.ts](discovery-administration.ts) — Unsaved endpoint read-only metadata discovery port.

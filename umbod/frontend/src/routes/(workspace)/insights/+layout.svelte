@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import InsightsFrame from '#lib/components/shared/workspace/InsightsFrame.svelte';
   import type { SubpageLink } from '#lib/components/shared/workspace/SubpageNavigation.svelte';
   import { personalInsightsHref, personalInsightsLogsHref } from '#lib/workspace/navigation.js';

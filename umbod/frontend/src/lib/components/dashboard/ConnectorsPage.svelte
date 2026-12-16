@@ -2,8 +2,8 @@
   import { useWorkspace } from '#lib/workspace/workspace-context.js';
   import { WorkspaceIdentityBinding } from '#lib/workspace/workspace-scope.svelte.js';
   import { onMount, onDestroy } from 'svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
   import type { DashboardApi } from '#lib/dashboard/api.js';
   import { browserDashboardApi } from '#lib/dashboard/infrastructure/dashboard-api.js';

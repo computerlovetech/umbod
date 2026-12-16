@@ -10,19 +10,19 @@
   import type { InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
   import CapabilityDescriptionOverrideModal from '#lib/components/admin/capability-descriptions/CapabilityDescriptionOverrideModal.svelte';
   import ConnectorCapabilities from '#lib/components/admin/connectors/ConnectorCapabilities.svelte';
-  import ConnectorDetailItem from '#lib/components/admin/connectors/ConnectorDetailItem.svelte';
+  import ConnectorDetailItem from '#lib/components/domains/connectors/ConnectorDetailItem.svelte';
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
   import ConnectorStatusOverview from '../connectors/ConnectorStatusOverview.svelte';
-  import ConnectorDetailSummary from '#lib/components/admin/connectors/ConnectorDetailSummary.svelte';
-  import ConnectorReferenceGroup from '#lib/components/admin/connectors/ConnectorReferenceGroup.svelte';
+  import ConnectorDetailSummary from '#lib/components/domains/connectors/ConnectorDetailSummary.svelte';
+  import ConnectorReferenceGroup from '#lib/components/domains/connectors/ConnectorReferenceGroup.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
   import { mcpRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
 
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import AdminSidebarActionMenu from '#lib/components/admin/shared/AdminSidebarActionMenu.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
   import DownstreamMcpSetupModal from './DownstreamMcpSetupModal.svelte';
   import DownstreamMcpToolCatalog from './DownstreamMcpToolCatalog.svelte';
@@ -30,6 +30,7 @@
   import DownstreamMcpResourceCatalog from './DownstreamMcpResourceCatalog.svelte';
   import { DownstreamMcpWorkspaceState, type DownstreamMcpCreateValues } from './downstream-mcp-workspace-state.svelte';
   import PersonalServerEditDialog from '../personal-mcp-servers/PersonalServerEditDialog.svelte';
+  import PersonalToolCatalog from '../personal-mcp-servers/PersonalToolCatalog.svelte';
   import PersonalMcpDetails from '../personal-mcp-servers/PersonalMcpDetails.svelte';
   import PersonalMcpPublicationModal from '../personal-mcp-servers/PersonalMcpPublicationModal.svelte';
   import PersonalOAuthSetupDialog from '../personal-mcp-servers/PersonalOAuthSetupDialog.svelte';
@@ -244,6 +245,10 @@
    {/if}
    {/snippet}
   </ConnectorCapabilities>
+  {:else if readyDetail?.authorization_mode === 'personal'}
+    {#key readyDetail.connector_id}
+      <PersonalToolCatalog connectorId={readyDetail.connector_id} api={state.personalTools} accessLost={state.operations.loseAccess} locked={state.operations.locked} />
+    {/key}
   {/if}
  </ConnectorDetailSummary>
  {/if}

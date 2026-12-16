@@ -2,7 +2,7 @@ import type { AgentTokenMetadata, IssuedAgentToken } from '#lib/admin/agent-toke
 import type { AgentTokens } from '#lib/admin/agent-tokens/port.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
-import type { SelectOption } from '#lib/components/admin/shared/select-state.svelte.js';
+import type { SelectOption } from '#lib/components/primitives/selection/select-state.svelte.js';
 import { defaultTokenExpiration, isTokenExpirationChoice, timestampForTokenExpiration, tokenExpirationOptions, type TokenExpirationChoice } from '#lib/components/shared/token-expiration.js';
 import { formText } from '#lib/admin/form-data-text.js';
 

@@ -20,6 +20,21 @@ const initialData = (): GroupPermissionsInitialData => ({
 });
 
 describe('unavailable saved grant presentation', () => {
+  test('personal tools are editable without implying connector access', (): void => {
+    const data = initialData();
+    data.preloadedGroup = { groupId: 'team', connectorIds: [], capabilities: [] };
+    data.assignableTargets = [{
+      id: 'personal', displayName: 'Dinero', description: '', personal: true,
+      capabilities: [{ kind: 'tool', key: 'Draft', label: 'Draft', description: '' }]
+    }];
+    const state = new GroupPermissionsState(data, null, null, loader);
+    state.toggleConnectorExpansion('personal');
+    const document = new Window().document;
+    document.body.innerHTML = render(GroupPermissionsManager, { props: { state } }).body;
+    expect(document.body.textContent).toContain('Tool permissions do not grant connector access');
+    expect(document.querySelector('input[aria-label="Draft permission"]:not([disabled])')).not.toBeNull();
+  });
+
   test('keeps catalogue guidance out of the permission editor', (): void => {
     const data = initialData();
     data.preloadedGroup = { groupId: 'team', connectorIds: [], capabilities: [] };

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import AdminSplitWorkspace from '../shared/AdminSplitWorkspace.svelte';
-  import Button from '../shared/Button.svelte';
+  import SplitWorkspace from '#lib/components/patterns/workspace/SplitWorkspace.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import GroupPermissionsGroupList from './GroupPermissionsGroupList.svelte';
   import GroupPermissionsGroupHeader from './GroupPermissionsGroupHeader.svelte';
   import type { GroupPermissionsWorkspaceState } from './group-permissions-workspace-state.svelte';
@@ -9,7 +9,7 @@
   let { state, children }: { state: GroupPermissionsWorkspaceState; children: Snippet } = $props();
 </script>
 
-<AdminSplitWorkspace ariaLabel="Group permissions workspace" sidebarLabel="Groups" sidebarHeading="Groups" count={state.groupEntries.length} detailLabel="Permission editor">
+<SplitWorkspace ariaLabel="Group permissions workspace" sidebarLabel="Groups" sidebarHeading="Groups" count={state.groupEntries.length} detailLabel="Permission editor">
   {#snippet sidebar()}
     <GroupPermissionsGroupList groups={state.groupEntries} groupId={(group: GroupPermissionsWorkspaceState['groupEntries'][number]) => group.id} selectedGroupId={state.selectedGroupId} onselect={state.requestSelection} />
   {/snippet}
@@ -27,7 +27,7 @@
     {/if}
     {@render children()}
   {/snippet}
-</AdminSplitWorkspace>
+</SplitWorkspace>
 
 <style>
   .selection-warning { background: var(--admin-warning-bg); border: 1px solid var(--admin-warning-border); border-radius: var(--admin-radius); color: var(--admin-warning-text); font-size: 13px; margin-bottom: 18px; padding: 14px 16px; }

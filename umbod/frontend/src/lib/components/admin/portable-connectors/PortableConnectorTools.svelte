@@ -1,19 +1,12 @@
 <script lang="ts">
-  import { mapJsonSchemaToToolParameters } from '#lib/components/shared/tools/json-schema-tool-parameters.js';
-  import ToolCard from '#lib/components/shared/tools/ToolCard.svelte';
-  import ToolDescription from '#lib/components/shared/tools/ToolDescription.svelte';
-  import ToolParameterDetails from '#lib/components/shared/tools/ToolParameterDetails.svelte';
-  import InvocationPolicyControl from '../connectors/InvocationPolicyControl.svelte';
-  import ToolSaveBar from '../connectors/ToolSaveBar.svelte';
+  import ToolCatalog from '#lib/components/admin/tools/ToolCatalog.svelte';
+  import InvocationPolicyControl from '#lib/components/admin/tools/InvocationPolicyControl.svelte';
+  import ToolSaveBar from '#lib/components/patterns/catalogues/ToolSaveBar.svelte';
   import AdminSaveAction from '../shared/AdminSaveAction.svelte';
   import AdminToggle from '../shared/AdminToggle.svelte';
-  import Button from '../shared/Button.svelte';
-  import CapabilityCatalogGrid from '../shared/CapabilityCatalogGrid.svelte';
-  import CatalogControls from '../shared/CatalogControls.svelte';
-  import CatalogPagination from '../shared/CatalogPagination.svelte';
-  import ScrollableToolCatalog from '../shared/ScrollableToolCatalog.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { PortableRuntimeState } from './portable-runtime-state.svelte.js';
-  import { portableToolPageSizeOptions, portableToolStatusOptions, type PortableToolsState } from './portable-tools-state.svelte.js';
+  import type { PortableToolsState } from './portable-tools-state.svelte.js';
 
   let { state, runtime }: { state: PortableToolsState; runtime: PortableRuntimeState } = $props();
   const heading = $props.id();
@@ -69,37 +62,10 @@
   {:else if state.inventory.status === 'unavailable'}
     <p role="status">Tool inventory is unavailable for this connector.</p>
   {:else if state.inventory.status === 'available'}
-    <CatalogControls ariaLabel="Tool catalog controls" searchLabel="Search tools" searchPlaceholder="Search by tool name or description"
-      searchValue={state.search} onSearchChange={state.setSearch}
-      statusOptions={portableToolStatusOptions} statusValue={state.statusFilter} onStatusChange={state.setStatusFilter}
-      pageSizeOptions={portableToolPageSizeOptions} pageSizeValue={state.pageSize} onPageSizeChange={state.setPageSize}
-      pageSizeLabel="Tools per page" countText={state.countText} />
-    {#if !state.count}
-      <p>No tools are reported for this connector.</p>
-    {:else if !state.paginatedTools.length}
-      <p>No tools match your search or filters.</p>
-    {:else}
-      <ScrollableToolCatalog>
-        <CapabilityCatalogGrid>
-          {#each state.paginatedTools as tool (tool.name)}
-            <li>
-              <ToolCard title={tool.title} name={tool.name}>
-                {#snippet controls()}{@render activation(tool.name)}{/snippet}
-                {#snippet description()}
-                  {@render invocation(tool.name)}
-                  <ToolDescription description={tool.description} />
-                {/snippet}
-                {#snippet parameters()}
-                  <ToolParameterDetails parameters={mapJsonSchemaToToolParameters(tool.input_schema)} inputSchema={tool.input_schema} />
-                {/snippet}
-              </ToolCard>
-            </li>
-          {/each}
-        </CapabilityCatalogGrid>
-      </ScrollableToolCatalog>
-      <CatalogPagination ariaLabel="Tool catalog pagination" page={state.page} pageCount={state.pageCount}
-        canGoPrevious={state.canGoPrevious} canGoNext={state.canGoNext} onPrevious={state.previousPage} onNext={state.nextPage} />
-    {/if}
+    <ToolCatalog listing={state.listing} emptyMessage="No tools are reported for this connector.">
+      {#snippet controls(tool: (typeof state.listing.tools)[number])}{@render activation(tool.name)}{/snippet}
+      {#snippet details(tool: (typeof state.listing.tools)[number])}{@render invocation(tool.name)}{/snippet}
+    </ToolCatalog>
   {/if}
 </section>
 

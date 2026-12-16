@@ -7,7 +7,7 @@ description: Shared application shell and actor-independent subpage presentation
 # Files
 
 - [WorkspaceShell.svelte](./WorkspaceShell.svelte) — Expandable desktop icon rail, optional return link, mobile drawer, and account menu.
-- [mobile-navigation.ts](./mobile-navigation.ts) — Responsive popover lifecycle and link dismissal shared by sidebar drawers.
+- [mobile-navigation.ts](../../patterns/workspace/mobile-navigation.ts) — Responsive popover lifecycle and link dismissal shared by sidebar drawers.
 - [Mobile navigation styles](../../../styles/mobile-navigation.css) — Shared mobile drawer layout, controls and backdrop.
 - [WorkspaceNavigationIcon.svelte](./WorkspaceNavigationIcon.svelte) — Internal decorative outline icons for workspace and administration navigation links.
 - [workspace-sidebar.dom.test.ts](./workspace-sidebar.dom.test.ts) — Shared rail preference, icon accessibility, remembered return links and sidebar motion rendering.

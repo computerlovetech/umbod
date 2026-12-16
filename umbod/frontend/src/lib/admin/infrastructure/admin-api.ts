@@ -6,6 +6,7 @@ import { AgentTokensRoute } from '../agent-tokens/http-route';
 import type { AgentTokens } from '../agent-tokens/port';
 import { AnalyticsRoute } from '../analytics/http-route';
 import { GroupsRoute } from '../groups/http-route';
+import { PersonalToolRoute } from '../personal-mcp-servers/tool-route';
 import { PersonalServersRoute } from '../personal-mcp-servers/http-route';
 import { PersonalServerDiscoveryRoute } from '../personal-mcp-servers/discovery-route';
 import { PersonalOAuthSetupRoute } from '../personal-mcp-servers/setup-route';
@@ -49,6 +50,7 @@ export class AdminApi {
   readonly agentTokens: AgentTokens;
   readonly analytics: AnalyticsRoute;
   readonly groups: GroupsRoute;
+  readonly personalTools: PersonalToolRoute;
   readonly personalServers: PersonalServersRoute;
   readonly personalServerDiscovery: PersonalServerDiscoveryRoute;
   readonly personalOAuthSetup: PersonalOAuthSetupRoute;
@@ -75,6 +77,7 @@ export class AdminApi {
     this.analytics = new AnalyticsRoute(transport);
     this.groups = new GroupsRoute(transport);
     this.inventory = new ConnectorInventoryRoute(transport);
+    this.personalTools = new PersonalToolRoute(transport);
     this.personalServers = new PersonalServersRoute(transport, this.inventory);
     this.personalServerDiscovery = new PersonalServerDiscoveryRoute(transport);
     this.personalOAuthSetup = new PersonalOAuthSetupRoute(transport);

@@ -9,6 +9,9 @@ description: Actor-owned registration, OAuth policy editing and pre-publication 
 - [PersonalMcpPublicationModal.svelte](PersonalMcpPublicationModal.svelte) — Personal publication consequences and optional access details using shared modal mechanics.
 
 - [PersonalOAuthSetupDialog.svelte](PersonalOAuthSetupDialog.svelte) — Metadata-only readiness, deferred automatic registration and personal sign-in guidance, corrections and publication handoff.
+- [PersonalToolCatalog.svelte](PersonalToolCatalog.svelte) — Adds revision details, availability and activation controls to the shared tool catalogue.
+- [personal-tool-state.svelte.ts](personal-tool-state.svelte.ts) — Stages one activation per tool and reconciles authoritative revisions.
+- [personal-tools.dom.test.ts](personal-tools.dom.test.ts) — Discovery, revision replacement, deactivation and conflict recovery.
 - [PersonalMcpDetails.svelte](PersonalMcpDetails.svelte) — Personal detail lifecycle loads saved setup status independently of check dialogs.
 - [personal-oauth-setup-state.svelte.ts](personal-oauth-setup-state.svelte.ts) — Fenced configuration checks, readiness outcomes, correction proposals and in-place publication reconciliation.
 - [personal-oauth-setup-state.test.ts](personal-oauth-setup-state.test.ts) — Readiness, no implicit policy writes, revision fencing, pending checks and safe recovery tests.

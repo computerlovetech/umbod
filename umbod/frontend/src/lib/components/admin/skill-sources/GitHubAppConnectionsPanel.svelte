@@ -2,9 +2,9 @@
   import { tick } from 'svelte';
   import type { GitHubAppConnection } from '#lib/admin/skill-sources/domain/github-app-connection-schemas.js';
   import type { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import TextAreaField from '#lib/components/shared/TextAreaField.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';

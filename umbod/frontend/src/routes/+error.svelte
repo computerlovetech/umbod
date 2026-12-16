@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
   import { logoutNavigation } from '#lib/admin/infrastructure/logout.js';
   import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';

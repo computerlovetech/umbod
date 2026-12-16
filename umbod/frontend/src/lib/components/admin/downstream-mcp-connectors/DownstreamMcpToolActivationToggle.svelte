@@ -7,7 +7,7 @@
     disabled = false,
     onActivationChange
   }: {
-    tool: DownstreamMcpTool;
+    tool: Pick<DownstreamMcpTool, 'name' | 'activation_status'>;
     disabled?: boolean;
     onActivationChange: (downstreamName: string, activationStatus: DownstreamMcpTool['activation_status']) => void;
   } = $props();

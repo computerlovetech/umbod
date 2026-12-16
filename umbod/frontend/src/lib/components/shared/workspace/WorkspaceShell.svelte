@@ -1,9 +1,9 @@
 <script lang="ts">
   import { navigating } from '$app/state';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { LogoutNavigation } from '#lib/admin/infrastructure/logout.js';
   import type { Snippet } from 'svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
   import AccountPicture from '#lib/components/header/AccountPicture.svelte';
   import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
   import ActionMenu from '../ActionMenu.svelte';
@@ -13,7 +13,7 @@
   import { useWorkspaceNavigationHistory } from '#lib/workspace/navigation-history-context.js';
   import { SidebarPreference, useSidebarPreference } from '#lib/workspace/sidebar-preference.svelte.js';
   import WorkspaceNavigationIcon from './WorkspaceNavigationIcon.svelte';
-  import { attachMobileNavigation } from './mobile-navigation';
+  import { attachMobileNavigation } from '#lib/components/patterns/workspace/mobile-navigation.js';
   import '#lib/styles/mobile-navigation.css';
 
   type Props = {

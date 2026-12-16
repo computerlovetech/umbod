@@ -1,11 +1,11 @@
 <script lang="ts">
-  import PublicationStep from '../shared/connector-setup/PublicationStep.svelte';
+  import PublicationStep from '#lib/components/domains/connectors/setup/PublicationStep.svelte';
   import SetupFrame from './SetupFrame.svelte';
-  import PortableHttpTokenFields from '#lib/components/shared/portable-connectors/PortableHttpTokenFields.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import HttpSetupProposal from '#lib/components/shared/portable-connectors/HttpSetupProposal.svelte';
-  import PortableConfigurationFields from '#lib/components/shared/portable-connectors/PortableConfigurationFields.svelte';
-  import PortableSetupTarget from '../shared/connector-setup/PortableSetupTarget.svelte';
+  import PortableHttpTokenFields from '#lib/components/domains/connectors/portable/PortableHttpTokenFields.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import HttpSetupProposal from '#lib/components/domains/connectors/portable/HttpSetupProposal.svelte';
+  import PortableConfigurationFields from '#lib/components/domains/connectors/portable/PortableConfigurationFields.svelte';
+  import PortableSetupTarget from '#lib/components/domains/connectors/setup/PortableSetupTarget.svelte';
   import type { HttpSetupState } from './http-setup-state.svelte.js';
 
   let { state }: { state: HttpSetupState } = $props();

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
-  import Disclosure from '#lib/components/shared/Disclosure.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
+  import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte';
   import SegmentedRadio from '#lib/components/shared/SegmentedRadio.svelte';
   import DashboardContainer from '#lib/components/shared/dashboard/DashboardContainer.svelte';
   import DashboardPeriodSwitch from '#lib/components/shared/dashboard/DashboardPeriodSwitch.svelte';

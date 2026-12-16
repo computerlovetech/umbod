@@ -2,8 +2,8 @@
   import AdminPermissionList from '../shared/AdminPermissionList.svelte';
   import AdminPermissionRow from '../shared/AdminPermissionRow.svelte';
   import AdminSaveAction from '../shared/AdminSaveAction.svelte';
-  import Button from '../shared/Button.svelte';
-  import DelayedSpinner from '../shared/DelayedSpinner.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
   import SegmentedRadio from '../../shared/SegmentedRadio.svelte';
   import NamespaceIcon from './NamespaceIcon.svelte';
   import type { NamespaceManagementState } from './namespace-management-state.svelte';

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import ActionMenu from '#lib/components/shared/ActionMenu.svelte';
   import type { NodeSummary } from '#lib/files/domain/schemas.js';
   import type { DescriptionState } from '#lib/files/state/description-state.svelte.js';

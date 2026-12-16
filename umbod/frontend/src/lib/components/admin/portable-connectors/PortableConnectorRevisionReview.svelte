@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import ConnectorCapabilities from '../connectors/ConnectorCapabilities.svelte';
-  import Button from '../shared/Button.svelte';
-  import Disclosure from '#lib/components/shared/Disclosure.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte';
   import type { PortableRevisionState } from './portable-revision-state.svelte.js';
   import {
     configurationRetentionCopy, revisionBlockerCopy, revisionFailureCopy, revisionSchemaWarning

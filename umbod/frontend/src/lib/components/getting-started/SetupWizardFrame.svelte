@@ -1,6 +1,6 @@
 <script lang="ts" generics="StepId extends string">
   import { tick, type Snippet } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
 
   type Step = { id: StepId; label: string; heading: string };
   type Props = {

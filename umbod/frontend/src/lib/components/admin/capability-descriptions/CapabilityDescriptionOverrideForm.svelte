@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
   import { browserRequest } from '#lib/admin/infrastructure/browser-request.js';
   import type { CapabilityPatch } from '#lib/admin/capability-contract.js';

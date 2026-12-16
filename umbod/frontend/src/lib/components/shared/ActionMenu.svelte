@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { tick, type Snippet } from 'svelte';
   import { fly, type TransitionConfig } from 'svelte/transition';
   import { ActionMenuState } from './action-menu-state.svelte';

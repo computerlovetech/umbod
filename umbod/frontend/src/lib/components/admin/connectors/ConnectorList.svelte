@@ -12,27 +12,25 @@
   import CapabilityDescriptionOverrideModal from '#lib/components/admin/capability-descriptions/CapabilityDescriptionOverrideModal.svelte';
   import ConnectorCapabilities from '#lib/components/admin/connectors/ConnectorCapabilities.svelte';
   import ConnectorConfigurationForm from '#lib/components/admin/connectors/ConnectorConfigurationForm.svelte';
-  import ConnectorDetailItem from '#lib/components/admin/connectors/ConnectorDetailItem.svelte';
+  import ConnectorDetailItem from '#lib/components/domains/connectors/ConnectorDetailItem.svelte';
   import ConnectorStatusOverview from './ConnectorStatusOverview.svelte';
-  import ConnectorDetailSummary from '#lib/components/admin/connectors/ConnectorDetailSummary.svelte';
-  import ConnectorReferenceGroup from '#lib/components/admin/connectors/ConnectorReferenceGroup.svelte';
+  import ConnectorDetailSummary from '#lib/components/domains/connectors/ConnectorDetailSummary.svelte';
+  import ConnectorReferenceGroup from '#lib/components/domains/connectors/ConnectorReferenceGroup.svelte';
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
   import ConnectorPublicationMenuAction from '#lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
   import { connectorWorkspaceRoutes, nativeRow, resolveConnectorWorkspaceLocation, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
-  import ToolCard from '#lib/components/admin/connectors/ToolCard.svelte';
-  import InvocationPolicyControl from '#lib/components/admin/connectors/InvocationPolicyControl.svelte';
+  import ToolCatalog from '#lib/components/admin/tools/ToolCatalog.svelte';
+  import InvocationPolicyControl from '#lib/components/admin/tools/InvocationPolicyControl.svelte';
   import { invocationPolicyConflictSchema } from '#lib/admin/invocation-policy.js';
-  import ToolSaveBar from '#lib/components/admin/connectors/ToolSaveBar.svelte';
-  import CapabilityCatalogGrid from '#lib/components/admin/shared/CapabilityCatalogGrid.svelte';
-  import ScrollableToolCatalog from '#lib/components/admin/shared/ScrollableToolCatalog.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import ToolSaveBar from '#lib/components/patterns/catalogues/ToolSaveBar.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
 
   import AdminSidebarActionMenu from '#lib/components/admin/shared/AdminSidebarActionMenu.svelte';
   import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
   import AdminSaveAction from '#lib/components/admin/shared/AdminSaveAction.svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
   import { FormPendingState } from '#lib/components/admin/shared/form-pending-state.svelte.js';
   import { BrowserSelectionUrlAdapter } from '#lib/components/admin/shared/selection-url-port.js';
   import { ConnectorListState } from './connector-list-state.svelte';
@@ -295,24 +293,13 @@
                   />
                 </form>
               </ToolSaveBar>
-              <ScrollableToolCatalog>
-              <CapabilityCatalogGrid>
-                {#each state.selectedConnector.tools as tool (tool.operationName)}
-                  <li>
-                    <ToolCard title={tool.label} name={tool.operationName} description={tool.description} parameters={tool.parameters} outputSchema={tool.outputSchema}>
-                      {#snippet controls()}
-                        <AdminToggle
-                          checked={state.toolActivationIsEnabled(tool.operationName)}
-                          ariaLabel={`${tool.label} activation`}
-                          onchange={(event) => state.setToolActivation(tool.operationName, inputChecked(event))}
-                        />
-                        <InvocationPolicyControl toolId={tool.operationName} mode={state.invocationPolicies.mode(tool.operationName)} disabled={!state.invocationPolicies.policy(tool.operationName) || saveToolsPending} conflict={state.invocationPolicies.hasConflict(tool.operationName)} onchange={state.invocationPolicies.setMode} />
-                      {/snippet}
-                    </ToolCard>
-                  </li>
-                {/each}
-              </CapabilityCatalogGrid>
-              </ScrollableToolCatalog>
+              <ToolCatalog listing={state.toolListing} emptyMessage="This connector does not expose any tools.">
+                {#snippet controls(tool: (typeof state.toolListing.tools)[number])}
+                  <AdminToggle checked={tool.activation_status === 'enabled'} ariaLabel={`${tool.title} activation`}
+                    onchange={(event: Event) => state.setToolActivation(tool.name, inputChecked(event))} />
+                  <InvocationPolicyControl toolId={tool.name} mode={state.invocationPolicies.mode(tool.name)} disabled={!state.invocationPolicies.policy(tool.name) || saveToolsPending} conflict={state.invocationPolicies.hasConflict(tool.name)} onchange={state.invocationPolicies.setMode} />
+                {/snippet}
+              </ToolCatalog>
             {/if}
           </section>
         {:else if activeCapability === 'prompts'}

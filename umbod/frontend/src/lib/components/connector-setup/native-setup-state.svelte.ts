@@ -1,6 +1,6 @@
 import type { NativeField, NativePending } from '#lib/admin/native-setup/domain.js';
 import type { NativeResult, NativeSetup } from '#lib/admin/native-setup/port.js';
-import type { HttpSetupStatus } from '#lib/components/shared/portable-connectors/http-setup-presentation.js';
+import type { HttpSetupStatus } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
 
 function validationError(field: NativeField, value: string, saved: boolean): string {
   if (!value || (field.secret && !value.trim())) return field.required && !(field.secret && saved) ? 'Enter a value.' : '';

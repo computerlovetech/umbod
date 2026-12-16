@@ -14,33 +14,33 @@ describe('DownstreamMcpToolCatalogState', () => {
     ['description', { description: 'Looks up invoices' }, 'tool-1']
   ])('searches case-insensitively across %s', (_, overrides, expectedName) => {
     const state = new DownstreamMcpToolCatalogState([createTool(1, overrides), createTool(2)]);
-    state.setSearch('INVOICE');
-    expect(state.filteredTools.map((tool) => tool.name)).toEqual([expectedName]);
+    state.listing.setSearch('INVOICE');
+    expect(state.listing.filteredTools.map((tool) => tool.name)).toEqual([expectedName]);
   });
 
   test('filters activation status and reports total and filtered counts', () => {
     const state = new DownstreamMcpToolCatalogState([createTool(1, { activation_status: 'enabled' }), createTool(2)]);
-    state.setStatusFilter('enabled');
-    expect(state.totalCount).toBe(2);
-    expect(state.filteredCount).toBe(1);
-    expect(state.filteredTools[0]?.name).toBe('tool-1');
+    state.listing.setStatusFilter('enabled');
+    expect(state.listing.totalCount).toBe(2);
+    expect(state.listing.filteredCount).toBe(1);
+    expect(state.listing.filteredTools[0]?.name).toBe('tool-1');
   });
 
   test('paginates at each supported size and resets after filter changes', () => {
     const state = new DownstreamMcpToolCatalogState(createTools(125));
-    state.nextPage();
-    expect(state.page).toBe(2);
-    state.setSearch('tool');
-    expect(state.page).toBe(1);
-    state.nextPage();
-    state.setStatusFilter('disabled');
-    expect(state.page).toBe(1);
-    state.nextPage();
-    state.setPageSize(50);
-    expect(state.page).toBe(1);
-    expect(state.paginatedTools).toHaveLength(50);
-    state.setPageSize(100);
-    expect(state.paginatedTools).toHaveLength(100);
+    state.listing.nextPage();
+    expect(state.listing.page).toBe(2);
+    state.listing.setSearch('tool');
+    expect(state.listing.page).toBe(1);
+    state.listing.nextPage();
+    state.listing.setStatusFilter('disabled');
+    expect(state.listing.page).toBe(1);
+    state.listing.nextPage();
+    state.listing.setPageSize('50');
+    expect(state.listing.page).toBe(1);
+    expect(state.listing.paginatedTools).toHaveLength(50);
+    state.listing.setPageSize('100');
+    expect(state.listing.paginatedTools).toHaveLength(100);
   });
 
   test.each([
@@ -49,9 +49,9 @@ describe('DownstreamMcpToolCatalogState', () => {
   ] as const)('updates a tool to %s immutably while preserving view state', (activationStatus, initialStatus) => {
     const originalTools = [createTool(1, { activation_status: initialStatus }), createTool(2)];
     const state = new DownstreamMcpToolCatalogState(originalTools);
-    state.setSearch('tool');
-    state.setStatusFilter('all');
-    state.setPageSize(50);
+    state.listing.setSearch('tool');
+    state.listing.setStatusFilter('all');
+    state.listing.setPageSize('50');
 
     state.setToolActivation('tool-1', activationStatus);
 
@@ -59,10 +59,10 @@ describe('DownstreamMcpToolCatalogState', () => {
     expect(state.tools[0]).not.toBe(originalTools[0]);
     expect(state.tools[0]?.activation_status).toBe(activationStatus);
     expect(state.tools[1]).toBe(originalTools[1]);
-    expect(state.search).toBe('tool');
-    expect(state.statusFilter).toBe('all');
-    expect(state.pageSize).toBe(50);
-    expect(state.page).toBe(1);
+    expect(state.listing.search).toBe('tool');
+    expect(state.listing.statusFilter).toBe('all');
+    expect(state.listing.pageSize).toBe(50);
+    expect(state.listing.page).toBe(1);
   });
 
   test('retains a dirty draft after failure and promotes it only after success', () => {
@@ -94,15 +94,15 @@ describe('DownstreamMcpToolCatalogState', () => {
 
   test('provides safe empty and no-match states', () => {
     const empty = new DownstreamMcpToolCatalogState([]);
-    expect(empty.totalCount).toBe(0);
-    expect(empty.filteredCount).toBe(0);
-    expect(empty.pageCount).toBe(1);
-    expect(empty.paginatedTools).toEqual([]);
+    expect(empty.listing.totalCount).toBe(0);
+    expect(empty.listing.filteredCount).toBe(0);
+    expect(empty.listing.pageCount).toBe(1);
+    expect(empty.listing.paginatedTools).toEqual([]);
     const noMatch = new DownstreamMcpToolCatalogState(createTools(2));
-    noMatch.setSearch('absent');
-    expect(noMatch.totalCount).toBe(2);
-    expect(noMatch.filteredCount).toBe(0);
-    expect(noMatch.pageCount).toBe(1);
-    expect(noMatch.canGoNext).toBe(false);
+    noMatch.listing.setSearch('absent');
+    expect(noMatch.listing.totalCount).toBe(2);
+    expect(noMatch.listing.filteredCount).toBe(0);
+    expect(noMatch.listing.pageCount).toBe(1);
+    expect(noMatch.listing.canGoNext).toBe(false);
   });
 });

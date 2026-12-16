@@ -6,7 +6,7 @@ description: Browser review for native, Portable and MCP connector setup, change
 
 # Files
 
-- [Shared setup fields](../shared/connector-setup/README.md) — Host-independent inputs composed here with browser-only credentials and actions.
+- [Shared setup fields](../domains/connectors/setup/README.md) — Host-independent inputs composed here with browser-only credentials and actions.
 - [Setup frame](./SetupFrame.svelte) — Native and Portable setup layout, recovery, page hide cleanup and restoration.
 - [Native setup](./NativeSetupPage.svelte) — Installed connector settings and write-only credentials.
 - [Native setup state](./native-setup-state.svelte.ts) — Validation, secret clearing, approval, cancellation and expiry.

@@ -3,14 +3,14 @@
   import '#lib/styles/form-fields.css';
   import AdminSettingsActions from '#lib/components/admin/shared/AdminSettingsActions.svelte';
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
-  import ToolSaveBar from '#lib/components/admin/connectors/ToolSaveBar.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
+  import ToolSaveBar from '#lib/components/patterns/catalogues/ToolSaveBar.svelte';
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';
   import TextAreaField from '#lib/components/shared/TextAreaField.svelte';
-  import Disclosure from '#lib/components/shared/Disclosure.svelte';
+  import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import type { ConfigurationState } from '#lib/agent-behaviour/state/configuration-state.svelte.js';
   import ReportingSettings from './ReportingSettings.svelte';

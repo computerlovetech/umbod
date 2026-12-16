@@ -1,4 +1,4 @@
-import type { ToolOutputSchemaState } from '#lib/components/shared/tools/presentation.js';
+import type { ToolOutputSchemaState } from '#lib/components/domains/tools/presentation.js';
 
 export function normalizeNullableToolOutputSchema(
   schema: Record<string, unknown> | null

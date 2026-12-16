@@ -1,5 +1,5 @@
 <script lang="ts">
-  import LoadingButton from './LoadingButton.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
 
   type SaveActionTone = 'success' | 'warning' | 'error' | 'muted' | 'saving';
 

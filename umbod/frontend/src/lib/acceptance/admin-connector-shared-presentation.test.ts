@@ -10,10 +10,10 @@ const nativeState = readFileSync('src/lib/components/admin/connectors/connector-
 const downstreamState = readFileSync('src/lib/components/admin/downstream-mcp-connectors/downstream-mcp-workspace-state.svelte.ts', 'utf8');
 const selectionController = readFileSync('src/lib/components/admin/shared/selection-detail-controller.svelte.ts', 'utf8');
 const gettingStarted = readFileSync('src/lib/components/getting-started/GettingStarted.svelte', 'utf8');
-const sidebarList = readFileSync('src/lib/components/admin/connectors/ConnectorSidebarList.svelte', 'utf8');
+const sidebarList = readFileSync('src/lib/components/domains/connectors/ConnectorSidebarList.svelte', 'utf8');
 const workspaceFrame = readFileSync('src/lib/components/admin/connectors/ConnectorWorkspaceFrame.svelte', 'utf8');
 const publicationAction = readFileSync('src/lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte', 'utf8');
-const detailSummary = readFileSync('src/lib/components/admin/connectors/ConnectorDetailSummary.svelte', 'utf8');
+const detailSummary = readFileSync('src/lib/components/domains/connectors/ConnectorDetailSummary.svelte', 'utf8');
 
 const connectorLayout = readFileSync('src/routes/admin/(connector-workspace)/+layout.svelte', 'utf8');
 const connectorLists = [connectorList, downstreamMcpWorkspace];
@@ -70,7 +70,7 @@ describe('admin connector shared presentation', () => {
 
     expect(connectorLayout).toContain('<ConnectorWorkspaceFrame');
     expect(workspaceFrame).toContain('<ConnectorSidebarList');
-    expect(workspaceFrame).toContain('<AdminSplitWorkspace');
+    expect(workspaceFrame).toContain('<SplitWorkspace');
     expect(sidebarList).toContain('{#each rows as row (row.key)}');
     expect(sidebarList).toContain('aria-pressed={selectedId === item.id}');
     expect(sidebarList).toContain('{@render metadata(item)}');
@@ -100,9 +100,9 @@ describe('admin connector shared presentation', () => {
     expect(connectorList).not.toContain('<article class="connector-detail"');
 
     expect(detailSummary).toContain('<article class="connector-detail"');
-    expect(detailSummary).toContain('<AdminPublicationStatus');
+    expect(detailSummary).toContain('<PublicationStatus');
     expect(detailSummary).toContain('{@render summary()}');
-    expect(detailSummary).toContain("import Disclosure from '#lib/components/shared/Disclosure.svelte'");
+    expect(detailSummary).toContain("import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte'");
     expect(detailSummary).toMatch(/\{#if technicalDetails\}[\s\S]*?<Disclosure\b[^>]*>[\s\S]*?\{@render technicalDetails\(\)\}[\s\S]*?<\/Disclosure>/);
     expect(detailSummary).toContain('.summary-row');
   });

@@ -3,9 +3,9 @@ import { createRawSnippet, type Snippet } from 'svelte';
 import { render } from 'svelte/server';
 import { describe, expect, test } from 'vitest';
 import type { CatalogueCapability } from '#lib/dashboard/domain/schemas.js';
-import type { ToolParameter } from '#lib/components/shared/tools/presentation.js';
-import ToolCard from '#lib/components/shared/tools/ToolCard.svelte';
-import AdminToolCard from '#lib/components/admin/connectors/ToolCard.svelte';
+import type { ToolParameter } from '#lib/components/domains/tools/presentation.js';
+import ToolCard from '#lib/components/domains/tools/ToolCard.svelte';
+import AdminToolCard from '#lib/components/admin/tools/ToolCard.svelte';
 import CatalogueToolCard from '#lib/components/dashboard/CatalogueToolCard.svelte';
 
 function content(markup: string): Snippet {
@@ -110,7 +110,7 @@ describe('actor-independent tool card composition', () => {
   });
 
   test.each(['ToolCard.svelte', 'ToolDescription.svelte', 'ToolParameterDetails.svelte', 'ToolOutputSchemaDetails.svelte', 'presentation.ts', 'json-schema-tool-parameters.ts'])('neutral presenter %s does not depend on actor modules', (file): void => {
-    const source = readFileSync(`src/lib/components/shared/tools/${file}`, 'utf8');
+    const source = readFileSync(`src/lib/components/domains/tools/${file}`, 'utf8');
     expect(source).not.toMatch(/from\s+['"][^'"]*\/(?:admin|dashboard|personal-connections)\//);
   });
 

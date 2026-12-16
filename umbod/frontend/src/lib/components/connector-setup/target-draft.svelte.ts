@@ -1,7 +1,7 @@
-import type { SetupDestination } from '../shared/connector-setup/PortableSetupTarget.svelte';
+import type { SetupDestination } from '#lib/components/domains/connectors/setup/PortableSetupTarget.svelte';
 import type { TokenField } from '#lib/portable-http.js';
 import type { HttpSetupApprovalField, ProposedTarget } from '#lib/admin/portable-connectors/domain/http-setup.js';
-import { HttpTargetDraft } from '#lib/components/shared/portable-connectors/http-target-draft.svelte.js';
+import { HttpTargetDraft } from '#lib/components/domains/connectors/portable/http-target-draft.svelte.js';
 
 type TargetField = Extract<HttpSetupApprovalField, ['body', 'http_targets', string, string]>[3];
 export type Destination = Pick<ProposedTarget, 'origin' | 'authentication_type'>;

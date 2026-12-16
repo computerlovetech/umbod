@@ -7,10 +7,10 @@
   import type { ResolvedPathname } from '$app/types';
   import type { Snippet } from 'svelte';
   import { agentDiagnosticsReportingHref, portableConnectorSettingsHref, providerGroupMappingsHref, systemSettingsHref } from '#lib/workspace/navigation.js';
-  import AdminSplitWorkspace from '../shared/AdminSplitWorkspace.svelte';
+  import SplitWorkspace from '#lib/components/patterns/workspace/SplitWorkspace.svelte';
   import AdminSettingsActions from '../shared/AdminSettingsActions.svelte';
   import AdminToggleSetting from '../shared/AdminToggleSetting.svelte';
-  import Button from '../shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { FilesystemSettingsState } from './filesystem-settings-state.svelte';
   import type { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
 
@@ -56,7 +56,7 @@
   </li>
 {/snippet}
 
-<AdminSplitWorkspace ariaLabel="System settings workspace" sidebarLabel="Settings sections" sidebarHeading="Settings sections" count={1 + Number(state.canNavigateToProtectedSettings) + Number(diagnosticsAllowed) + Number(portableConnectors.allowed)} detailLabel={detailLabels[section]}>
+<SplitWorkspace ariaLabel="System settings workspace" sidebarLabel="Settings sections" sidebarHeading="Settings sections" count={1 + Number(state.canNavigateToProtectedSettings) + Number(diagnosticsAllowed) + Number(portableConnectors.allowed)} detailLabel={detailLabels[section]}>
   {#snippet sidebar()}
     <nav aria-label="Available sections">
       <ul class="sections">
@@ -88,7 +88,7 @@
       {@render filesystem()}
     {/if}
   {/snippet}
-</AdminSplitWorkspace>
+</SplitWorkspace>
 
 {#snippet providerMappingsHeader(actions: Snippet | undefined)}
   {@render detailHeader('Group mappings', 'Provider values grant group access only through saved mappings.', providerMappingsIcon, actions)}

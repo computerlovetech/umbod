@@ -2,7 +2,7 @@
   import { agentBehaviourFindingsHref, resolveWorkspaceHref, personalInsightsHref } from '#lib/workspace/navigation.js';
   import { onMount, onDestroy, type Snippet } from 'svelte';
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
-  import Disclosure from '#lib/components/shared/Disclosure.svelte';
+  import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte';
   import { reportStatuses, type ReportsState } from '#lib/agent-behaviour/state/reports-state.svelte.js';
 
   let { state, reportId, listHref, actions }: {

@@ -14,6 +14,14 @@ description: Detailed rules and review guidance preserved from the skill.
 
 Repository paths are relative to the repository root. Resolve bundled scripts and dependencies relative to this skill directory to absolute paths before running them.
 
+## Find the complete composition first
+
+- Start with the domain index, not a search for the smallest matching widget. For connector tools, read `umbod/frontend/component-index/tools.md` before assembling cards or controls.
+- Extend the existing actor composition when its workflow matches. All administrator connector kinds use `admin/tools/ToolCatalog.svelte`; supply actions and revision details rather than rebuilding the listing.
+- Under `src/lib/components/`, keep controls in `primitives/`, reusable interactions in `patterns/`, and actor-neutral presenters in `domains/<domain>/`. Co-locate tests, types and state with the component they support.
+- Primitives must not depend on patterns or domains. Patterns must not depend on domains. None of these layers may import actor modules. Keep inventory, network calls and authorization in the caller.
+- Use local imports within a folder and `#lib/` across folders. Check the frontend lint rules and update the domain index together with moves.
+
 ## Choose a reuse boundary
 
 Apply Robert C. Martin's cohesion principles to UI components and supporting modules, not as a requirement to publish each Svelte file separately:

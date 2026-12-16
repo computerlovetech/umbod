@@ -7,9 +7,9 @@
   import type { SkillSourceAccess } from '#lib/admin/skill-sources/skill-source-state-model.js';
   import type { SkillSourceRow, SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import SetupProgress from '#lib/components/admin/shared/SetupProgress.svelte';
   import { openNativeDialog } from '#lib/components/shared/dialogs/native-dialog.js';
   import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';

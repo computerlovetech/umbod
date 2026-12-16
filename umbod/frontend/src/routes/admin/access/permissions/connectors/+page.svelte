@@ -1,6 +1,6 @@
 <script lang="ts">
   import GroupPermissionsManager from '#lib/components/admin/group-permissions/GroupPermissionsManager.svelte';
-  import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
   import { getGroupPermissionsWorkspace } from '#lib/components/admin/group-permissions/group-permissions-context.js';
 
   const workspace = getGroupPermissionsWorkspace();

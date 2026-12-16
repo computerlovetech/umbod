@@ -1,4 +1,4 @@
-import { ConfigurationDraft, type RuntimeField } from '#lib/components/shared/portable-connectors/configuration-draft.js';
+import { ConfigurationDraft, type RuntimeField } from '#lib/components/domains/connectors/portable/configuration-draft.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { PortableConfigurationInput, PortableConnectorConfiguration, PortableConnectorField } from '#lib/admin/portable-connectors/domain/schemas.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';

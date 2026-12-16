@@ -3,11 +3,11 @@
   import type { Snippet } from 'svelte';
   import { connectorWorkspaceHref, portableConfigurationStatus, portableDuplicateReference, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import { useToast } from '#lib/components/feedback/index.js';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import { FormPendingState } from '#lib/components/admin/shared/form-pending-state.svelte.js';
-  import AdminSplitWorkspace from '#lib/components/admin/shared/AdminSplitWorkspace.svelte';
+  import SplitWorkspace from '#lib/components/patterns/workspace/SplitWorkspace.svelte';
   import ConnectorListEmptyState from './ConnectorListEmptyState.svelte';
-  import ConnectorSidebarList from './ConnectorSidebarList.svelte';
+  import ConnectorSidebarList from '#lib/components/domains/connectors/ConnectorSidebarList.svelte';
   import type { ConnectorWorkspaceSidebar } from './connector-workspace-sidebar.svelte.js';
 
   let { active, unifiedRows, unavailableKinds = [], capability, detail }: {
@@ -57,7 +57,7 @@
   }
 </script>
 
-<AdminSplitWorkspace ariaLabel="Connectors workspace" sidebarLabel="Connectors" sidebarHeading="Connectors" {count} detailLabel={active?.detailLabel ?? 'Selected connector detail'} {detail}>
+<SplitWorkspace ariaLabel="Connectors workspace" sidebarLabel="Connectors" sidebarHeading="Connectors" {count} detailLabel={active?.detailLabel ?? 'Selected connector detail'} {detail}>
   {#snippet sidebar()}
     {#if unavailableLabels}
       <div class="unavailable">
@@ -80,7 +80,7 @@
       </ConnectorSidebarList>
     {/if}
   {/snippet}
-</AdminSplitWorkspace>
+</SplitWorkspace>
 
 <style>
   .unavailable p { margin: 0 0 0.5rem; }

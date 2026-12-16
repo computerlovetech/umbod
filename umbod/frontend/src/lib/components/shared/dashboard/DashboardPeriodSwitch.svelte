@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   type Period = 7 | 30;
   const periods: readonly Period[] = [7, 30];
 

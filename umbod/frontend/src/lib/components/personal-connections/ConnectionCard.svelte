@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import Disclosure from '#lib/components/shared/Disclosure.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import Disclosure from '#lib/components/primitives/disclosure/Disclosure.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { PersonalConnectionController } from '#lib/personal-connections/state/port.js';
   import { PersonalAccessViewState } from '#lib/personal-connections/state/access-view-state.svelte.js';
   import ConnectionActions from './ConnectionActions.svelte';

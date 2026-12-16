@@ -1,8 +1,8 @@
 <script lang="ts">
   import TextField from '#lib/components/shared/TextField.svelte';
-  import Button from '../shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import Form from '../shared/Form.svelte';
-  import LoadingButton from '../shared/LoadingButton.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import type { NamespaceManagementState } from './namespace-management-state.svelte';
 

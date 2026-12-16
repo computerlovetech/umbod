@@ -1,5 +1,5 @@
 import type { IdentityGroupDirectory } from '#lib/identity-directory/port.js';
-import type { SelectOption } from '../shared/select-state.svelte';
+import type { SelectOption } from '#lib/components/primitives/selection/select-state.svelte.js';
 
 type LookupView = Readonly<{ options: readonly Readonly<SelectOption>[]; emptyMessage: string; status?: string }>;
 const empty: LookupView = { options: [], emptyMessage: 'No observed groups found.' };

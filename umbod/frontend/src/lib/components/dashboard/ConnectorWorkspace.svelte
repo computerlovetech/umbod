@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { DashboardController } from '#lib/dashboard/state/port.js';
   import { catalogueSidebarItem, connectorKindLabels } from '#lib/dashboard/presentation.js';
-  import AdminSplitWorkspace from '#lib/components/admin/shared/AdminSplitWorkspace.svelte';
-  import ConnectorSidebarList from '#lib/components/admin/connectors/ConnectorSidebarList.svelte';
+  import SplitWorkspace from '#lib/components/patterns/workspace/SplitWorkspace.svelte';
+  import ConnectorSidebarList from '#lib/components/domains/connectors/ConnectorSidebarList.svelte';
   import ConnectionCard from '#lib/components/personal-connections/ConnectionCard.svelte';
   import ConnectionActions from '#lib/components/personal-connections/ConnectionActions.svelte';
   import ConnectionStatusBadge from '#lib/components/personal-connections/ConnectionStatusBadge.svelte';
@@ -12,7 +12,7 @@
   let { state }: { state: DashboardController } = $props();
 </script>
 
-<AdminSplitWorkspace ariaLabel="Your connector workspace" sidebarLabel="Available connectors" sidebarHeading="Connectors" count={state.connectors.length} detailLabel="Selected connector">
+<SplitWorkspace ariaLabel="Your connector workspace" sidebarLabel="Available connectors" sidebarHeading="Connectors" count={state.connectors.length} detailLabel="Selected connector">
   {#snippet sidebar()}
     {#key state.identityKey}
     <ConnectorSidebarList items={state.connectors.map(catalogueSidebarItem)} selectedId={state.selectedId} ariaLabel="Your connectors" onselect={(item) => state.selectConnector(item.id)}>
@@ -49,7 +49,7 @@
       {/key}
     {/if}
   {/snippet}
-</AdminSplitWorkspace>
+</SplitWorkspace>
 
 <style>
   .managed-label { color: var(--admin-muted); font-size: 0.65rem; font-weight: 600; width: fit-content; }

@@ -4,9 +4,9 @@ Preserved from [ADR-007: Actor-Specific Composition of Shared UI Components](../
 
 ## Tool Card Application
 
-`frontend/src/lib/components/shared/tools/ToolCard.svelte` owns the card structure and tool identity. Description, parameters, output schema, and controls are optional typed snippets. It supplies no implicit description, parameter summary, absent-schema warning, or management action.
+`frontend/src/lib/components/domains/tools/ToolCard.svelte` owns the card structure and tool identity. Description, parameters, output schema, and controls are optional typed snippets. It supplies no implicit description, parameter summary, absent-schema warning, or management action.
 
-The administration `ToolCard.svelte` composes administration data, default presenters, and caller-supplied management controls. Dashboard `CatalogueToolCard.svelte` composes the user catalogue, full execution input schema, output-schema projection, and no administrative controls. Both select neutral presenters under `components/shared/tools/` without importing each other's view or data models.
+The administration `ToolCard.svelte` composes administration data, default presenters, and caller-supplied management controls. Dashboard `CatalogueToolCard.svelte` composes the user catalogue, full execution input schema, output-schema projection, and no administrative controls. Both select neutral presenters under `components/domains/tools/` without importing each other's view or data models.
 
 Existing administration wire-format normalization remains administration-owned. Shared presentation does not require a unified backend DTO, a new backend service, or changes to permission and owner-lifetime boundaries.
 

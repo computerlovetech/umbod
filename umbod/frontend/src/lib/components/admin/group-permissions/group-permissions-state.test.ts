@@ -72,6 +72,44 @@ const unavailableGrantData = (): GroupPermissionsInitialData => ({
   assignableTargets: targets('available')
 });
 
+test('personal tool grants neither create nor remove connector access and survive access revocation', (): void => {
+  const initial = unavailableGrantData();
+  initial.assignableTargets = [{
+    id: 'personal', displayName: 'Dinero', description: '', personal: true,
+    capabilities: [{ kind: 'tool', key: 'Draft', label: 'Draft', description: '' }]
+  }];
+  const state = new GroupPermissionsState(initial, null, null, new ControllableLoader());
+  const tool = { connectorId: 'personal', kind: 'tool', key: 'Draft' } as const;
+  state.setCapabilityPermission(tool, true);
+  expect(state.connectorIsGranted('personal')).toBe(false);
+  expect(state.capabilityIsGranted(tool)).toBe(true);
+  state.setConnectorPermission('personal', true);
+  state.setCapabilityPermission(tool, false);
+  expect(state.connectorIsGranted('personal')).toBe(true);
+  state.setCapabilityPermission(tool, true);
+  state.setConnectorPermission('personal', false);
+  expect(JSON.parse(state.selectedPermissionChangesJson)).toEqual({
+    connectors: [],
+    capabilities: [{ connector_id: 'personal', capability_kind: 'tool', capability_key: 'Draft', permission_status: 'enabled' }]
+  });
+});
+
+test('inactive personal tool grants can be revoked without changing connector access', (): void => {
+  const initial = unavailableGrantData();
+  const personal = { id: 'available', displayName: 'Dinero', description: '', personal: true, capabilities: [] };
+  initial.assignableTargets = [personal];
+  const state = new GroupPermissionsState(initial, null, null, new ControllableLoader());
+  const tool = { connectorId: 'available', kind: 'tool', key: 'retained-tool' } as const;
+  expect(state.inactivePersonalGrants(personal)).toEqual([tool]);
+  state.setCapabilityPermission(tool, false);
+  state.setCapabilityPermission(tool, true);
+  expect(state.inactivePersonalGrants(personal)).toEqual([]);
+  expect(JSON.parse(state.selectedPermissionChangesJson)).toEqual({
+    connectors: [],
+    capabilities: [{ connector_id: 'available', capability_kind: 'tool', capability_key: 'retained-tool', permission_status: 'disabled' }]
+  });
+});
+
 describe('unavailable saved connector grants', () => {
   test('loads named unpublished presentation once across workspace selections without changing grants', async (): Promise<void> => {
     const loader = new ControllableLoader();

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
+  import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import Form from '#lib/components/admin/shared/Form.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import type { GroupsState } from './groups-state.svelte';
 
   let { state }: { state: GroupsState } = $props();
@@ -25,7 +25,7 @@
   <Form onsubmit={submit}>
     {#snippet fields()}
       <fieldset disabled={state.pending}>
-        <AdminConfigurationField
+        <ConfigurationField
           id="group-id"
           name="group_id"
           label="Group ID"
@@ -35,7 +35,7 @@
           helperText="The ID cannot be changed after creation."
           oninput={(event) => state.setGroupId(inputValue(event))}
         />
-        <AdminConfigurationField
+        <ConfigurationField
           id="group-label"
           name="label"
           label="Label"

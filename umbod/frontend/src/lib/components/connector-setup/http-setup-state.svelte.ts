@@ -2,8 +2,8 @@ import { httpTargetInput } from '#lib/admin/portable-connectors/domain/http-auth
 import { httpSetupApprovalSchema, type HttpSetupReview } from '#lib/admin/portable-connectors/domain/http-setup.js';
 import { TargetDraft, type Destination } from './target-draft.svelte.js';
 import type { HttpSetup, HttpSetupResult } from '#lib/admin/portable-connectors/http-setup-port.js';
-import { ConfigurationDraft, type RuntimeField } from '#lib/components/shared/portable-connectors/configuration-draft.js';
-import type { HttpSetupProposal, HttpSetupStatus } from '#lib/components/shared/portable-connectors/http-setup-presentation.js';
+import { ConfigurationDraft, type RuntimeField } from '#lib/components/domains/connectors/portable/configuration-draft.js';
+import type { HttpSetupProposal, HttpSetupStatus } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
 
 type PendingReview = Extract<HttpSetupReview, { status: 'waiting_for_user' }>;
 

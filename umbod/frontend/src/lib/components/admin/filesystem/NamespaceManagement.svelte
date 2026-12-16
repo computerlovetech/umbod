@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
-  import Button from '../shared/Button.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import AdminRecordList from '../shared/AdminRecordList.svelte';
-  import DelayedSpinner from '../shared/DelayedSpinner.svelte';
-  import LoadingButton from '../shared/LoadingButton.svelte';
+  import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
+  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import ModalShell from '../../shared/ModalShell.svelte';
   import NamespaceFormModal from './NamespaceFormModal.svelte';
   import NamespaceIcon from './NamespaceIcon.svelte';

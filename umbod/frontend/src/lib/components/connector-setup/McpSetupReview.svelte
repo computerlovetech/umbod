@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
-  import McpSetupFields from '../shared/connector-setup/McpSetupFields.svelte';
-  import Button from '#lib/components/admin/shared/Button.svelte';
+  import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
+  import McpSetupFields from '#lib/components/domains/connectors/setup/McpSetupFields.svelte';
+  import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { authenticationLabel, setupMessages } from '../admin/downstream-mcp-connectors/mcp-handoff.js';
   import type { McpSetupReviewState } from './mcp-setup-review-state.svelte.js';
 
@@ -55,7 +55,7 @@
           <p>Credentials: {actions[proposal.credential_action]} ({proposal.credential_configured ? 'currently configured' : 'not configured'})</p>
         </div>
         {#if proposal.credential_action === 'replace'}
-          <AdminConfigurationField id={`${id}-token`} name="bearer_token" label="New token" type="password" autocomplete="new-password" required />
+          <ConfigurationField id={`${id}-token`} name="bearer_token" label="New token" type="password" autocomplete="new-password" required />
         {/if}
         <p class="warning">Changing the endpoint, authentication or credentials unpublishes this connector. Run discovery again before publishing.</p>
         {#if state.error}<p role="alert">{state.error}</p>{/if}

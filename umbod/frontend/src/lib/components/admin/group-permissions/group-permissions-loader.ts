@@ -30,7 +30,13 @@ export class BrowserGroupPermissionsLoader implements GroupPermissionsLoader {
   }
 
   async loadAssignableTargets(signal?: AbortSignal): Promise<ConnectorPermissionTarget[]> {
-    return browserRequest(() => this.api(signal).groupPermissions.permissions.listAssignableTargets());
+    const api = this.api(signal);
+    const [targets, inventory] = await browserRequest(() => Promise.all([
+      api.groupPermissions.permissions.listAssignableTargets(),
+      api.inventory.listKind('downstream_mcp')
+    ]));
+    const personal = new Set(inventory.connectors.filter((item) => item.authorization_mode === 'personal').map((item) => item.connector_id));
+    return targets.map((target) => ({ ...target, personal: personal.has(target.id) }));
   }
 
   private api(signal?: AbortSignal): AdminApi {

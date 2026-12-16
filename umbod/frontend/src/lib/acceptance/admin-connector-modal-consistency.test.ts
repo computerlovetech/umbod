@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
 const sharedShell = readFileSync('src/lib/components/shared/ModalShell.svelte', 'utf8');
-const select = readFileSync('src/lib/components/admin/shared/Select.svelte', 'utf8');
+const select = readFileSync('src/lib/components/primitives/selection/Select.svelte', 'utf8');
 const publicationModal = readFileSync('src/lib/components/admin/connectors/PublicationConfirmationModal.svelte', 'utf8');
 const catalogModal = readFileSync('src/lib/components/admin/connectors/ConnectorCatalogModal.svelte', 'utf8');
 const catalogPage = readFileSync('src/routes/admin/(connector-workspace)/connectors/+page.svelte', 'utf8');
@@ -29,7 +29,7 @@ const mcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors
   });
 
   test('configuration input wrappers use block controls without inline baseline sizing', (): void => {
-    const field = readFileSync('src/lib/components/admin/shared/AdminConfigurationField.svelte', 'utf8');
+    const field = readFileSync('src/lib/components/primitives/fields/ConfigurationField.svelte', 'utf8');
     expect(field).toMatch(/\.input-control\s*>\s*input\s*\{[^}]*display:\s*block/);
   });
 
@@ -68,7 +68,7 @@ const mcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors
 
   test('MCP workspace buttons expose pointer and disabled cursor styles', () => {
     expect(mcpPage).toContain("kind: 'mcp'");
-    const button = readFileSync('src/lib/components/admin/shared/Button.svelte', 'utf8');
+    const button = readFileSync('src/lib/components/primitives/buttons/Button.svelte', 'utf8');
     const buttonStyles = readFileSync('src/lib/styles/buttons.css', 'utf8');
     expect(button).toContain("import '#lib/styles/buttons.css'");
     expect(buttonStyles).toContain('cursor: pointer');

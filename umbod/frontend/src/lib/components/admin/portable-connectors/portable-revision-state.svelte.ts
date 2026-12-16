@@ -1,6 +1,6 @@
 import { httpTargetInput } from '#lib/admin/portable-connectors/domain/http-authentication.js';
 import { SvelteMap } from 'svelte/reactivity';
-import { HttpTargetDraft } from '#lib/components/shared/portable-connectors/http-target-draft.svelte.js';
+import { HttpTargetDraft } from '#lib/components/domains/connectors/portable/http-target-draft.svelte.js';
 import type { PortableRevisionApply, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { revisionFailure, revisionFailureCopy, shortRevision, type RevisionFailure, type RevisionRefreshFailure } from './portable-revision-feedback.js';
