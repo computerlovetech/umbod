@@ -39,4 +39,4 @@ Every page is also published as Markdown: replace the trailing `/` of its URL wi
 
 ## Early beta
 
-Chart `{{ release.chartVersion }}` and images `{{ release.imageTag }}`. The chart runs one replica on SQLite and is not highly available. Ask questions on [Discord](https://discord.gg/Njy4GnurpE) or read the [source on GitHub](https://github.com/computerlovetech/umbod).
+Chart `{{ release.chartVersion }}` and images `{{ release.imageTag }}`. The chart defaults to one core replica with SQLite and does not support high availability. [Review the migration steps before upgrading](self-host/operate.md#application-database-migrations). Ask questions on [Discord](https://discord.gg/Njy4GnurpE) or read the [source on GitHub](https://github.com/computerlovetech/umbod).
