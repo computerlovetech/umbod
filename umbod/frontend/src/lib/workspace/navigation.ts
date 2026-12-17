@@ -73,6 +73,7 @@ export const systemSettingsHref = '/admin/system-settings';
 export const agentDiagnosticsHref = '/admin/agent-diagnostics';
 export const agentDiagnosticsReportingHref = `${systemSettingsHref}?section=agent-diagnostics`;
 export const providerGroupMappingsHref = `${systemSettingsHref}?section=provider-group-mappings`;
+export const toolExposureHref = `${systemSettingsHref}?section=tool-exposure`;
 export const portableConnectorSettingsHref = `${systemSettingsHref}?section=portable-connectors`;
 
 export function legacyAgentDiagnosticsTarget(url: URL): string {

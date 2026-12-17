@@ -6,6 +6,17 @@ import {
 } from '#lib/admin/tool-exposure.js';
 
 type Policy = Exposure['policy'];
+const modeOptions = [
+  { value: 'direct', label: 'Direct' },
+  { value: 'deferred', label: 'Deferred' },
+  { value: 'code_mode', label: 'Code Mode' }
+] as const;
+type ModeOption = (typeof modeOptions)[number];
+
+export function supportedModes(modes?: readonly ExposureMode[]): readonly ModeOption[] {
+  return modeOptions.filter(({ value }) => !modes || modes.includes(value));
+}
+
 const defaults: Policy = { mode: 'direct', groups: {} };
 
 function samePolicy(left: Policy, right: Policy): boolean {
@@ -34,7 +45,18 @@ export class ToolExposureState {
     return this.options.find(({ value }) => value === group)?.label ?? group;
   }
 
-  constructor(private readonly adapter: ToolExposureAdapter, private readonly groups?: Pick<GroupCatalogue, 'list'>) {}
+  readonly modes: readonly ModeOption[];
+  readonly canReset: boolean;
+
+  constructor(
+    private readonly adapter: ToolExposureAdapter,
+    private readonly groups?: Pick<GroupCatalogue, 'list'>,
+    modes?: readonly ExposureMode[],
+    private readonly handleAccessLoss?: (error: unknown) => boolean
+  ) {
+    this.modes = supportedModes(modes);
+    this.canReset = this.modes.some(({ value }) => value === defaults.mode);
+  }
 
   dispose = (): void => this.controller.abort();
 
@@ -49,7 +71,8 @@ export class ToolExposureState {
       this.registered = groups;
       this.draft = saved.policy;
       this.reloadRequired = false;
-    } catch {
+    } catch (error) {
+      if (this.controller.signal.aborted || this.handleAccessLoss?.(error)) return;
       this.message = this.groups ? 'Could not load tool exposure and registered groups.' : 'Could not load tool exposure.';
       this.reloadRequired = true;
     } finally {
@@ -58,7 +81,7 @@ export class ToolExposureState {
   };
 
   change = (mode: ExposureMode, group?: string): void => {
-    if (this.locked || (group !== undefined && !this.groups)) return;
+    if (this.locked || (group !== undefined && !this.groups) || !this.modes.some(({ value }) => value === mode)) return;
     this.message = '';
     this.draft = group === undefined
       ? { ...this.draft, mode }
@@ -79,7 +102,7 @@ export class ToolExposureState {
   };
 
   reset = (): void => {
-    if (this.locked) return;
+    if (this.locked || !this.canReset) return;
     this.draft = this.groups ? defaults : { ...this.draft, mode: defaults.mode };
     this.message = '';
   };
@@ -94,7 +117,7 @@ export class ToolExposureState {
       }, this.controller.signal);
       return !this.controller.signal.aborted;
     } catch (error) {
-      this.reportFailure(error);
+      if (!this.controller.signal.aborted && !this.handleAccessLoss?.(error)) this.reportFailure(error);
       return false;
     } finally {
       this.saving = false;

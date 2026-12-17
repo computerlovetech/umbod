@@ -2,8 +2,9 @@ import type { ConnectorCapabilities } from './capability-contract';
 import type { ConnectorKind } from './capability-descriptions';
 import { HttpError, type Transport } from './infrastructure/transport';
 import {
-  exposureConflictSchema, exposureRejectionSchema, exposureResponseSchema, setToolExposureSchema,
-  ToolExposureConflictError, ToolExposureRejectedError, type Exposure, type SetToolExposure, type ToolExposureAdapter
+  exposureConflictSchema, exposureRejectionSchema, exposureResponseSchema, internalProvidersSchema, setToolExposureSchema,
+  supportsPolicy, type InternalProvider, type InternalProviders,
+  ToolExposureConflictError, ToolExposureRejectedError, type Exposure, type ToolExposureAdapter
 } from './tool-exposure';
 
 export function throwExposureError(error: unknown): never {
@@ -26,30 +27,33 @@ export function connectorExposure(api: ConnectorCapabilities, kind: ConnectorKin
   };
 }
 
-const providers = {
-  filesystem: { path: '/admin/system-settings/filesystem', method: 'PATCH' },
-  diagnostics: { path: '/admin/agent-behaviour/configuration', method: 'PUT' }
-} as const;
+const providersPath = '/admin/system-settings/internal-providers';
 
-export class InternalExposureRoute implements ToolExposureAdapter {
-  constructor(private readonly transport: Transport, private readonly provider: keyof typeof providers) {}
+export class InternalProvidersRoute implements InternalProviders {
+  constructor(private readonly transport: Transport) {}
 
-  async read(signal: AbortSignal): Promise<Exposure> {
-    const { path } = providers[this.provider];
+  async list(signal: AbortSignal): Promise<InternalProvider[]> {
     const response = await this.transport.request({
-      method: 'GET', path: path + '?include=exposure', signal, outputSchema: exposureResponseSchema
+      method: 'GET', path: providersPath, signal, outputSchema: internalProvidersSchema
     });
-    return response.exposure;
+    return response.providers;
   }
 
-  async save(body: SetToolExposure, signal: AbortSignal): Promise<Exposure> {
-    try {
-      const response = await this.transport.request({
-        ...providers[this.provider], signal, body, inputSchema: setToolExposureSchema, outputSchema: exposureResponseSchema
-      });
-      return response.exposure;
-    } catch (error) {
-      throwExposureError(error);
-    }
+  exposure(provider: InternalProvider): ToolExposureAdapter {
+    const path = providersPath + '/' + encodeURIComponent(provider.name) + '/exposure';
+    const outputSchema = exposureResponseSchema.refine(({ exposure }) => supportsPolicy(provider, exposure.policy));
+    const inputSchema = setToolExposureSchema.refine(({ policy }) => supportsPolicy(provider, policy));
+    return {
+      read: async (signal): Promise<Exposure> =>
+        (await this.transport.request({ method: 'GET', path, signal, outputSchema })).exposure,
+      save: async (body, signal): Promise<Exposure> => {
+        try {
+          const response = await this.transport.request({ method: 'PATCH', path, signal, body, inputSchema, outputSchema });
+          return response.exposure;
+        } catch (error) {
+          throwExposureError(error);
+        }
+      }
+    };
   }
 }

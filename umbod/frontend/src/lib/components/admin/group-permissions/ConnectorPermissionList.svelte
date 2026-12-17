@@ -11,11 +11,11 @@
   let { state }: { state: GroupPermissionsState } = $props();
   const id = $props.id();
   const panelId = (connector: ConnectorPermissionTarget): string => `${id}-details-${encodeURIComponent(connector.id)}`;
-  const labels = { direct: 'Direct', deferred: 'Deferred', code_mode: 'Code Mode' } as const;
+  const labels = { direct: 'Direct', deferred: 'Deferred', code_mode: 'Code mode' } as const;
 
   function selectMode(connector: ConnectorPermissionTarget, value: string): void {
-    if (value === 'inherit' || value === 'direct' || value === 'deferred' || value === 'code_mode') {
-      state.setExposure(connector.id, value);
+    if (value === 'direct' || value === 'deferred' || value === 'code_mode') {
+      state.setExposure(connector.id, value === connector.exposure?.policy.mode ? 'inherit' : value);
     }
   }
 </script>
@@ -36,7 +36,7 @@
     {@const mode = state.exposureMode(connector)}
     <span class="value">
       {#if connector.exposure && connector.capabilities.some((item) => item.kind === 'tool')}
-        {mode === 'inherit' ? `${labels[connector.exposure.policy.mode]} · Default` : labels[mode]}
+        {labels[mode === 'inherit' ? connector.exposure.policy.mode : mode]}
       {:else}
         —
       {/if}
@@ -75,9 +75,8 @@
             <div class="exposure">
               <div class="heading"><h4>Tool exposure</h4><span>{connector.directOnly ? 'File uploads require Direct' : `Connector default: ${defaultMode}`}</span></div>
               <SegmentedRadio accessibleName={`Tool exposure for ${connector.displayName}`} layout="cards"
-                value={mode} disabled={state.saving} onchange={(value: string) => selectMode(connector, value)}
+                value={mode === 'inherit' ? connector.exposure.policy.mode : mode} disabled={state.saving} onchange={(value: string) => selectMode(connector, value)}
                 options={[
-                  { value: 'inherit', label: 'Use default', description: `Inherit ${defaultMode}` },
                   { value: 'direct', label: labels.direct, description: 'Call tools by name' },
                   { value: 'deferred', label: labels.deferred, description: 'Search, then call', disabled: connector.directOnly === true },
                   { value: 'code_mode', label: labels.code_mode, description: 'Search, then run code', disabled: connector.directOnly === true }

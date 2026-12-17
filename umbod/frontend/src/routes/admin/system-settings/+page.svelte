@@ -8,7 +8,7 @@
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
-  const { filesystemSettings, portableConnectorSettings, providerGroupMappings, groups } = adminApi();
+  const { internalProviders, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups } = adminApi();
   const groupDirectory = identityDirectoryApi().groups;
   const diagnosticsConfiguration = agentBehaviourApi().configuration;
 </script>
@@ -19,7 +19,7 @@
   {#snippet actions()}<span class="scope">Instance-wide</span>{/snippet}
   {#if data.accountIdentity.kind === 'visible'}
     {#key data.accountIdentity.hiddenValues.id}
-      <SystemSettingsContent query={page.url.searchParams} {filesystemSettings} {portableConnectorSettings} {providerGroupMappings} {groups} {groupDirectory} {diagnosticsConfiguration} />
+      <SystemSettingsContent query={page.url.searchParams} {internalProviders} {filesystemSettings} {portableConnectorSettings} {providerGroupMappings} {groups} {groupDirectory} {diagnosticsConfiguration} />
     {/key}
   {:else}
     <p class="admin-message admin-message--error" role="alert">Administration access is no longer available. Reload or sign in again.</p>

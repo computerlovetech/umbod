@@ -64,20 +64,50 @@ describe('tool exposure', () => {
     await expect(api.save(command, signal)).rejects.toMatchObject({ current: exposure });
   });
 
-  test.each([
-    ['filesystemExposure', '/admin/system-settings/filesystem', 'PATCH'],
-    ['diagnosticsExposure', '/admin/agent-behaviour/configuration', 'PUT']
-  ] as const)('keeps %s reads and writes separate from other settings', async (provider, path, method): Promise<void> => {
-    const transport = new CapabilityTransport([{ exposure }, { exposure }, conflict, { exposure, enabled: true }]);
-    const api = new AdminApi(transport)[provider];
+  const provider = {
+    name: 'future+tools', key: 'internal:future+tools', display_name: 'Future tools',
+    modes: ['deferred', 'code_mode'], group_overrides: true
+  };
+
+  test('uses the catalogue name for isolated exposure reads and writes', async (): Promise<void> => {
+    const transport = new CapabilityTransport([{ providers: [provider] }, { exposure }, { exposure }, conflict, { exposure, enabled: true }]);
+    const catalogue = new AdminApi(transport).internalProviders;
     const { signal } = new AbortController();
+    const providers = await catalogue.list(signal);
+    expect(providers).toEqual([provider]);
+    const api = catalogue.exposure(providers[0]);
     expect(await api.read(signal)).toEqual(exposure);
     expect(await api.save(command, signal)).toEqual(exposure);
+    const base = '/admin/system-settings/internal-providers';
+    const path = base + '/future%2Btools/exposure';
     expect(transport.requests).toMatchObject([
-      { method: 'GET', path: path + '?include=exposure', signal }, { method, path, body: command, signal }
+      { method: 'GET', path: base, signal },
+      { method: 'GET', path, signal }, { method: 'PATCH', path, body: command, signal }
     ]);
     await expect(api.save(command, signal)).rejects.toBeInstanceOf(ToolExposureConflictError);
     await expect(api.read(signal)).rejects.toThrow();
+  });
+
+  test('rejects invalid provider identities and capabilities', async (): Promise<void> => {
+    const invalid = [
+      [provider, provider], [{ ...provider, key: 'internal:other' }], [{ ...provider, name: '..', key: 'internal:..' }],
+      [{ ...provider, modes: [] }], [{ ...provider, modes: ['other'] }], [{ ...provider, modes: ['direct', 'direct'] }],
+      [{ ...provider, display_name: ' ' }], [{ ...provider, group_overrides: 'true' }]
+    ];
+    for (const providers of invalid) {
+      const catalogue = new AdminApi(new CapabilityTransport([{ providers }])).internalProviders;
+      await expect(catalogue.list(new AbortController().signal)).rejects.toThrow();
+    }
+  });
+
+  test('rejects unadvertised modes and group overrides in both directions', async (): Promise<void> => {
+    const transport = new CapabilityTransport([{ providers: [{ ...provider, group_overrides: false }] }, { exposure }]);
+    const catalogue = new AdminApi(transport).internalProviders;
+    const { signal } = new AbortController();
+    const api = catalogue.exposure((await catalogue.list(signal))[0]);
+    await expect(api.read(signal)).rejects.toThrow();
+    await expect(api.save(command, signal)).rejects.toThrow();
+    await expect(api.save({ ...command, policy: { mode: 'direct', groups: {} } }, signal)).rejects.toThrow();
   });
 
   test('returns only the requested sections after mixed updates and maps direct-only errors', async (): Promise<void> => {

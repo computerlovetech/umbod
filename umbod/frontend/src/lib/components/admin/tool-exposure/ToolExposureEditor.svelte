@@ -9,20 +9,17 @@
   import SegmentedRadio from '#lib/components/shared/SegmentedRadio.svelte';
   import { ToolExposureState } from './tool-exposure-state.svelte';
 
-  let { targetName, adapter, groups, close }: {
+  let { targetName, adapter, groups, modes, handleAccessLoss, close }: {
     targetName: string;
     adapter: ToolExposureAdapter;
+    modes?: readonly ExposureMode[];
     groups?: Pick<GroupCatalogue, 'list'>;
+    handleAccessLoss?: (error: unknown) => boolean;
     close: () => void;
   } = $props();
 
   const id = $props.id();
-  const state = untrack(() => new ToolExposureState(adapter, groups));
-  const options = [
-    { value: 'direct', label: 'Direct' },
-    { value: 'deferred', label: 'Deferred' },
-    { value: 'code_mode', label: 'Code Mode' }
-  ] as const;
+  const state = untrack(() => new ToolExposureState(adapter, groups, modes, handleAccessLoss));
 
   onMount(() => {
     void state.load();
@@ -34,7 +31,7 @@
   }
 
   function selectMode(value: string, group?: string): void {
-    const option = options.find((item) => item.value === value);
+    const option = state.modes.find((item) => item.value === value);
     if (option) state.change(option.value, group);
   }
 </script>
@@ -42,7 +39,7 @@
 {#snippet controls(mode: ExposureMode, group?: string)}
   {@const scope = group === undefined ? 'default' : 'group ' + group}
   <SegmentedRadio label="Mode" accessibleName={'Mode for ' + scope} size="compact"
-    {options} value={mode} disabled={state.locked} onchange={(value: string) => selectMode(value, group)} />
+    options={state.modes} value={mode} disabled={state.locked} onchange={(value: string) => selectMode(value, group)} />
 {/snippet}
 
 <ModalShell title={`${groups ? 'Tool exposure' : 'Default tool exposure'} · ${targetName}`} titleId={id} {close} closeDisabled={state.saving}>
@@ -53,9 +50,11 @@
       <section>
         <div class="row">
           <h3>Default</h3>
-          <Button variant="quiet" size="compact" disabled={state.locked} onclick={state.reset}>
-            {groups ? 'Reset to defaults' : 'Reset default to Direct'}
-          </Button>
+          {#if state.canReset}
+            <Button variant="quiet" size="compact" disabled={state.locked} onclick={state.reset}>
+              {groups ? 'Reset to defaults' : 'Reset default to Direct'}
+            </Button>
+          {/if}
         </div>
         {@render controls(state.draft.mode)}
       </section>

@@ -1,8 +1,33 @@
 import { z } from 'zod';
 
-const rule = z.strictObject({
-  mode: z.enum(['direct', 'deferred', 'code_mode'])
+const mode = z.enum(['direct', 'deferred', 'code_mode']);
+const rule = z.strictObject({ mode });
+
+const internalProvider = z.strictObject({
+  name: z.string().regex(/^(?!\.{1,2}$)[^/\\\s]+$/),
+  key: z.string(),
+  display_name: z.string().regex(/\S/),
+  modes: z.array(mode).min(1).refine((values) => new Set(values).size === values.length),
+  group_overrides: z.boolean()
+}).refine((provider) => provider.key === 'internal:' + provider.name);
+
+export const internalProvidersSchema = z.strictObject({
+  providers: z.array(internalProvider).refine((providers) =>
+    new Set(providers.map(({ key }) => key)).size === providers.length)
 });
+
+export type InternalProvider = z.infer<typeof internalProvider>;
+
+export interface InternalProviders {
+  list(signal: AbortSignal): Promise<InternalProvider[]>;
+  exposure(provider: InternalProvider): ToolExposureAdapter;
+}
+
+export function supportsPolicy(provider: InternalProvider, policy: Exposure['policy']): boolean {
+  const groups = Object.values(policy.groups);
+  return provider.modes.includes(policy.mode) && (provider.group_overrides || groups.length === 0)
+    && groups.every((group) => provider.modes.includes(group.mode));
+}
 
 const groupRules = z.custom<object>((value): boolean => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;

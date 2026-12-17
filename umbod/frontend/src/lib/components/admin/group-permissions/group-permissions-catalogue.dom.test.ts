@@ -148,6 +148,27 @@ describe('inline connector access', () => {
     state.dispose();
   });
 
+  it('selects Direct by default and offers only three tool exposure modes', async (): Promise<void> => {
+    const initial = initialData();
+    const target = initial.assignableTargets[0];
+    target.exposure = { revision: 0, policy: { mode: 'direct', groups: {} } };
+    target.capabilities = [{ kind: 'tool', key: 'read', label: 'Read reports', description: '' }];
+    const state = new GroupPermissionsState(initial, null, null);
+    state.toggleConnectorExpansion(target.id);
+    component = mount(GroupPermissionsManager, { target: document.body, props: { state } });
+    await tick();
+    const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    expect(radios.map((radio) => radio.value)).toEqual(['direct', 'deferred', 'code_mode']);
+    expect(radios[0].checked).toBe(true);
+    radios[2].click();
+    await tick();
+    expect(state.exposureMode(target)).toBe('code_mode');
+    radios[0].click();
+    await tick();
+    expect(state.hasUnsavedChanges).toBe(false);
+    state.dispose();
+  });
+
   it('stages an override independently of access and discards it for a prototype-like group ID', async (): Promise<void> => {
     const initial = initialData();
     initial.groups[0].groupId = '__proto__';
@@ -161,11 +182,12 @@ describe('inline connector access', () => {
     await tick();
     const radio = (value: string): HTMLInputElement => document.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
     expect(radio('direct').checked).toBe(true);
-    radio('inherit').click();
+    radio('deferred').click();
     await tick();
     expect(state.canSave).toBe(true);
     expect(state.connectorIsGranted(target.id)).toBe(false);
-    expect(radio('inherit').checked).toBe(true);
+    expect(radio('deferred').checked).toBe(true);
+    expect(state.exposureMode(target)).toBe('inherit');
     state.selectGroup('b');
     expect(state.unsavedChangesWarning).not.toBeNull();
     state.resolveUnsavedChanges('cancel');

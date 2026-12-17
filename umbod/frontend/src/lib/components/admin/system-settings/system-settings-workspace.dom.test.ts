@@ -4,6 +4,7 @@ import type { FilesystemSettings } from '#lib/admin/system-settings/domain/files
 import type { FilesystemSettingsAdministration } from '#lib/admin/system-settings/filesystem-settings-port.js';
 import { AuthenticationRequiredError } from '#lib/admin/infrastructure/transport.js';
 import SystemSettingsWorkspace from './SystemSettingsWorkspace.svelte';
+import { InternalProvidersState } from './internal-providers-state.svelte';
 import { FilesystemSettingsState } from './filesystem-settings-state.svelte';
 import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
 
@@ -33,7 +34,8 @@ function mountWith(api: Pick<FilesystemSettingsAdministration, 'get' | 'update'>
   const diagnostics = createRawSnippet(() => ({ render: (): string => '<h2>Agent diagnostics</h2>' }));
   const providerMappings = createRawSnippet(() => ({ render: (): string => '<p>Provider mappings editor</p>' }));
   const portableConnectors = new PortableConnectorSettingsState({ get: () => Promise.resolve({ enabled: false }), update: (body) => Promise.resolve(body) });
-  component = mount(SystemSettingsWorkspace, { target: document.body, props: { state, portableConnectors, section: 'filesystem', diagnosticsAllowed: true, diagnostics, providerMappings } });
+  const exposure = new InternalProvidersState({ list: vi.fn(), exposure: vi.fn() });
+  component = mount(SystemSettingsWorkspace, { target: document.body, props: { state, exposure, portableConnectors, section: 'filesystem', diagnosticsAllowed: true, diagnostics, providerMappings } });
   return state.load();
 }
 
@@ -97,11 +99,11 @@ test('lists all settings sections and displays only Filesystem by default', asyn
   await tick();
 
   const sidebar = document.querySelector('aside[aria-label="Settings sections"]');
-  expect(sidebar?.querySelectorAll('li')).toHaveLength(4);
+  expect(sidebar?.querySelectorAll('li')).toHaveLength(5);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=portable-connectors"]')?.textContent).toMatch(/Portable connectors\s*1 setting/);
   expect(document.querySelector('input[aria-label="Enable portable connector authoring"]')).toBeNull();
-  expect(sidebar?.querySelector('a[aria-current="page"]')?.textContent).toMatch(/Filesystem\s*3 settings/);
-  expect(sidebar?.querySelector('a[href="/admin/system-settings?section=agent-diagnostics"]')?.textContent).toMatch(/Agent diagnostics\s*3 settings/);
+  expect(sidebar?.querySelector('a[aria-current="page"]')?.textContent).toMatch(/Filesystem\s*2 settings/);
+  expect(sidebar?.querySelector('a[href="/admin/system-settings?section=agent-diagnostics"]')?.textContent).toMatch(/Agent diagnostics\s*2 settings/);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=provider-group-mappings"]')?.textContent).toMatch(/Group mappings\s*1 setting/);
   expect(document.querySelector('section[aria-label="Agent diagnostics settings"]')).toBeNull();
   expect(document.body.textContent).not.toContain('Provider mappings editor');
@@ -120,6 +122,7 @@ test('does not offer provider mappings when the shared settings guard denies acc
   await tick();
 
   expect(document.querySelector('a[href="/admin/system-settings?section=provider-group-mappings"]')).toBeNull();
+  expect(document.querySelector('a[href="/admin/system-settings?section=tool-exposure"]')).toBeNull();
   expect(document.querySelector('a[href="/admin/system-settings?section=agent-diagnostics"]')).not.toBeNull();
 });
 
