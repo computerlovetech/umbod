@@ -2,6 +2,7 @@ import base64
 import json
 import math
 import re
+from typing import Literal
 
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 from google.protobuf.json_format import MessageToDict, ParseDict, ParseError
@@ -31,17 +32,35 @@ _REQUEST_TYPES: dict[TelemetrySignal, type[Message]] = {
 _ID_LENGTHS = {"traceId": 32, "spanId": 16, "parentSpanId": 16}
 
 
+def _protobuf_payload(request: Message) -> dict[str, JsonValue]:
+    payload = MessageToDict(request, use_integers_for_enums=True)
+    _restore_hex_ids(payload, request.DESCRIPTOR)
+    _check_depth(payload, 0)
+    return payload
+
+
+def decode_payload(
+    signal: TelemetrySignal, encoding: Literal["json", "protobuf"], body: bytes,
+) -> dict[str, JsonValue]:
+    if encoding == "protobuf":
+        request = _REQUEST_TYPES[signal]()
+        request.ParseFromString(body)
+        return _protobuf_payload(request)
+    payload = json.loads(
+        body.decode("utf-8"),
+        object_pairs_hook=_unique_object,
+        parse_constant=_reject_constant,
+        parse_float=_finite_float,
+    )
+    if not isinstance(payload, dict):
+        raise ValueError
+    _check_depth(payload, 0)
+    return payload
+
+
 def parse_export(signal: TelemetrySignal, body: bytes) -> TelemetryExport:
     try:
-        payload = json.loads(
-            body.decode("utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
-            parse_float=_finite_float,
-        )
-        if not isinstance(payload, dict):
-            raise ValueError
-        _check_depth(payload, 0)
+        payload = decode_payload(signal, "json", body)
         request = parse_message(signal, payload)
         return TelemetryExport(
             signal=signal, payload=payload, item_count=_count_items(request)
@@ -61,9 +80,7 @@ def parse_protobuf_export(signal: TelemetrySignal, body: bytes) -> TelemetryExpo
     try:
         request = _REQUEST_TYPES[signal]()
         request.ParseFromString(body)
-        payload = MessageToDict(request, use_integers_for_enums=True)
-        _restore_hex_ids(payload, request.DESCRIPTOR)
-        _check_depth(payload, 0)
+        payload = _protobuf_payload(request)
         _normalize_message(payload, request.DESCRIPTOR)
         return TelemetryExport(
             signal=signal, payload=payload, item_count=_count_items(request)

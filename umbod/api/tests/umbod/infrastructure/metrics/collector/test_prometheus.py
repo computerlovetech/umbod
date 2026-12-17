@@ -11,7 +11,7 @@ from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.diagnostics import ApplicationFailure, PublishingSignalFailureHandler
 from umbod.core.signals import Signal
 from umbod.core.telemetry import TelemetryExport, TelemetrySink, TelemetryUnavailable
-from umbod.core.telemetry.analytics import LogAppendBatch, TelemetryAnalyticsUnavailable, TelemetryAnalyticsWriter
+from umbod.core.telemetry.analytics import ArchivedSignalBatch, LogAppendBatch, TelemetryAnalyticsUnavailable, TelemetryAnalyticsWriter
 from umbod.logging import create_application_failure_signal
 from umbod.infrastructure.metrics.rest import PrometheusRestMetricsRecorder
 from umbod.infrastructure.metrics.rest import create_rest_metrics_app
@@ -38,6 +38,9 @@ class RecordingWriter:
     def __init__(self) -> None:
         self.batches: list[LogAppendBatch] = []
         self.unavailable = False
+
+    async def append_signal(self, batch: ArchivedSignalBatch) -> None:
+        raise AssertionError("Unexpected signal archive write")
 
     async def append_logs(self, batch: LogAppendBatch) -> None:
         if self.unavailable:

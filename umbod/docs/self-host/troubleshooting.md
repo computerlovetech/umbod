@@ -78,7 +78,7 @@ For failures affecting the whole periodic job, filter on `operation=periodic_dis
 
 For an OTLP `503`, look for `OTLP export unavailable` in the receiver’s logs. `telemetry.signal` identifies logs, metrics, or traces. `telemetry.stage` distinguishes `authentication`, `stdout_delivery`, and `analytics_append`; `telemetry.reason` identifies the unavailable dependency. Repeated reports for the same signal and reason are limited to one per minute per receiver instance. If stdout is broken, look for the diagnostic on stderr.
 
-`SQLite archive retention sweep failed` means the raw archive cleanup will retry without taking analytics offline. Only the first failure in a streak is logged. `SQLite archive retention sweep recovered` reports the number of failed attempts before cleanup succeeded.
+`Analytics archive retention sweep failed` means the raw archive cleanup will retry without taking analytics offline. Only the first failure in a streak is logged. `Analytics archive retention sweep recovered` reports the number of failed attempts before cleanup succeeded.
 
 ## Diagnose a downstream capability collision
 

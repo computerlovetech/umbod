@@ -10,13 +10,21 @@ See what agents do, and let them report problems they run into.
 
 | View | Shows | Where |
 | --- | --- | --- |
-| Your own activity | Your agents' harness and MCP activity for 7 or 30 days | **Dashboard** |
+| Your own activity | Your agents' activity over 7 days, 30 days or a custom UTC range up to 90 days | **Dashboard** |
 | Your own logs | Reports and queries over your own logs | **Insights → Log analytics** |
 | Everyone's logs | The same reports for the whole workspace | **Administration → Insights → Log analytics** |
 
 Log reports need agents to [send their logs](connect-agents.md#send-agent-logs-to-umbod) and, when you self-host, [collection to be enabled](../self-host/telemetry.md).
 
-## Read a report
+## Explore your dashboard
+
+Open **Dashboard → Activity**. **Overview** compares harnesses and shows daily counts and recent operations. Select a harness or narrow the period to investigate a change. **Conversations** shows only operations with a reliable conversation identity. Operations without one still appear in the overview.
+
+Use **Agents**, **Models** and **Tools** to compare invocations, requested models and tool executions. A blocked tool is not an execution failure. **Usage & cost** shows observed token counts. A dash means the measurement is unavailable, not zero. Partial counts may exclude overlapping or ambiguous reports. Umbod does not estimate a bill from token counts.
+
+**MCP requests** counts calls received by Umbod separately. A tool execution and its MCP request can describe the same work, so don't add the two totals. **Collection health** shows when batches arrived and whether processing is pending or failed. These two views use the time range, not the harness filter.
+
+## Read a log report
 
 Choose a report and a time range, then run it. Reports do not refresh on their own. Select a session in the results to narrow the report to it.
 

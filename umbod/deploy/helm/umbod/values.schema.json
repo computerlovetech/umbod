@@ -910,11 +910,29 @@
           "existingSecret": { "minLength": 1 },
           "ingress": { "properties": { "enabled": { "const": false } } },
           "persistence": { "properties": { "enabled": { "const": false } } },
-          "telemetry": { "properties": { "enabled": { "const": false } } },
-          "config": { "properties": {
-            "profile": { "const": "local" },
-            "telemetryAnalytics": { "properties": { "enabled": { "const": false } } }
-          } }
+          "config": { "properties": { "profile": { "const": "local" } } }
+        },
+        "if": { "properties": { "telemetry": { "properties": { "enabled": { "const": true } } } } },
+        "then": {
+          "properties": {
+            "config": { "properties": {
+              "telemetryAnalytics": { "properties": { "enabled": { "const": true } } }
+            } },
+            "core": { "properties": {
+              "api": { "properties": {
+                "env": {
+                  "required": [
+                    "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED",
+                    "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS"
+                  ],
+                  "properties": {
+                    "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED": { "enum": [true, "true"] },
+                    "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS": { "enum": [true, "true"] }
+                  }
+                }
+              } }
+            } }
+          }
         }
       }
     },

@@ -32,6 +32,7 @@ def test_analytics_defaults_are_disabled_with_independent_disk_path() -> None:
         "enabled": False,
         "sqlite_path": ".data/analytics.sqlite3",
         "raw_archive_enabled": False,
+        "raw_archive_all_signals": False,
         "raw_archive_retention_days": 30,
     }
 
@@ -57,7 +58,26 @@ def test_archive_environment_overrides_are_assembled(monkeypatch: pytest.MonkeyP
     config = build_app_config(OperatorSettings(_env_file=None))
 
     assert config.telemetry_analytics.raw_archive_enabled is True
+    assert config.telemetry_analytics.raw_archive_all_signals is False
     assert config.telemetry_analytics.raw_archive_retention_days == 14
+
+
+def test_all_signals_require_explicit_archive_consent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_TELEMETRY_ANALYTICS_ENABLED", "true")
+    monkeypatch.setenv("UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS", "true")
+
+    with pytest.raises(ValidationError, match="requires the raw archive"):
+        build_app_config(OperatorSettings(_env_file=None))
+
+
+def test_archive_can_include_all_signals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_TELEMETRY_ANALYTICS_ENABLED", "true")
+    monkeypatch.setenv("UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED", "true")
+    monkeypatch.setenv("UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS", "true")
+
+    config = build_app_config(OperatorSettings(_env_file=None))
+
+    assert config.telemetry_analytics.raw_archive_all_signals is True
 
 
 def test_archive_requires_enabled_analytics() -> None:
@@ -197,12 +217,14 @@ def test_safe_inspection_exposes_separate_analytics_group_without_ingestion_secr
         "UMBOD_TELEMETRY_ANALYTICS_ENABLED": True,
         "UMBOD_TELEMETRY_ANALYTICS_SQLITE_PATH": "analytics.sqlite3",
         "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED": False,
+        "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS": False,
         "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS": 30,
     }
     assert safe_app_config_dump(config)["telemetry_analytics"] == {
         "enabled": True,
         "sqlite_path": "analytics.sqlite3",
         "raw_archive_enabled": False,
+        "raw_archive_all_signals": False,
         "raw_archive_retention_days": 30,
     }
     assert "private-ingestion-token" not in inspection.model_dump_json()

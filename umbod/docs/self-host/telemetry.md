@@ -37,6 +37,14 @@ Let agents send their logs to Umbod so you can see what they do in [Insights](..
 
 `telemetry.enabled` turns on the collector. `config.telemetryAnalytics.enabled` stores the logs so the reports in [Insights](../use/insights.md) work. `publicBaseUrl` only tells the installer where to point agents.
 
+## Analytics storage
+
+In **cluster mode**, enabling analytics creates `analytics_*` tables in the configured PostgreSQL database and schema. Every API replica uses the same tables for receipts, background processing, reports and retention. There is no local fallback on failure. Use a trusted schema, grant the application role permission to create tables and indexes there, protect database connections and backups, and budget up to eight extra database connections per API replica.
+
+Use identical PostgreSQL credentials, schema and retention settings on all replicas. The standalone collector command in cluster mode also reads `UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN` and `UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA`. For Helm's isolated multi-replica test profile, enabling collection requires analytics and both raw archive settings below. Do not opt in unless storing all three signals is approved.
+
+In **standalone mode**, analytics still uses its own SQLite file, even when application storage uses PostgreSQL. Do not share that file across nodes. Switching deployment modes does not import, delete or merge existing SQLite history. Back it up before switching; PostgreSQL reports only show data in the selected database and schema.
+
 ## Connect agents
 
 The simplest way: users install their agent [with telemetry](../use/connect-agents.md#send-agent-logs-to-umbod). Their logs are then attributed to them.
@@ -50,7 +58,7 @@ To configure an exporter by hand:
 | Authorization | `Bearer <token>`: the ingestion token, or a user's [personal access token](../reference/rest-api.md#personal-access-tokens) |
 | Maximum request size | 10 MiB |
 
-Logs sent with the shared ingestion token are not attributed to a user. Only logs are stored for reports. Metrics and traces go to the collector's standard output.
+Exports sent with the shared ingestion token are not attributed to a user. Only logs feed current reports. A log dimension containing a NUL character is treated as missing; the original payload is unchanged when archived. By default the collector sends exports to standard output. Enabling the all-signal archive replaces that output with durable storage.
 
 **Check:** send one test log and expect `200`. It then shows up in **Administration → Insights → Log analytics**.
 
@@ -60,11 +68,31 @@ Logs sent with the shared ingestion token are not attributed to a user. Only log
 | `413` | Batch too large |
 | `415` | Wrong content type or encoding |
 
-## Raw log archive
+## Raw telemetry archive
 
 To keep the original log batches so you can reprocess them, set `UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED=true` in `core.api.env`. Batches are kept for 30 days (`UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS`).
 
-Reprocess a period with `umbod telemetry backfill --from <time> --to <time>`. It previews by default. Add `--apply` to rewrite the stored logs.
+To also retain metrics and traces, explicitly set `UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS=true` alongside the raw archive and analytics settings. The application defaults both archive switches to false. Docker Compose defaults log archival to the analytics setting (enabled unless overridden), but still requires an explicit opt-in for traces and metrics. With all signals enabled, the collector acknowledges nonempty exports only after the database commits. If storage is unavailable, the collector returns `503`; it does not fall back to stdout. Empty exports create no receipt.
+
+Raw batches contain the full decompressed OTLP body, which can include prompts, tool arguments, results and identifiers. Before enabling capture, approve the data and retention policy, restrict file access, encrypt the analytics volume and backups, and provision capacity for the expanded archive. The collector does not encrypt SQLite files itself. Turning capture off stops new archival; it does not erase existing batches.
+
+Back up the analytics database before upgrading. The standalone receiver upgrades the SQLite archive to schema 7, preserving earlier log links. Earlier batches have no recorded integrity digest. New batches have a SHA-256 digest and use the same receipt-time retention policy for all signals.
+
+Reprocess logs with `umbod telemetry backfill --from <time> --to <time>`. It previews by default. Add `--apply` to rewrite the stored logs. This command excludes metrics and traces and does not rewrite background projections.
+
+## Background processing
+
+All-signal archival starts a worker that processes retained, unexpired batches, including earlier archived logs. It stores mapped activities and their evidence separately from the current reports. Matching execution or trace identities can combine evidence from logs and spans. Conflicting measurements are marked unavailable rather than added together. Supported GenAI token counters and histograms are stored as measurements, never as individual operations. Other metrics remain unmapped. Raw retention does not delete derived activities or measurements. Schema upgrades preserve completed projections; they do not reprocess historical receipts. Turning off all-signal archival pauses processing; raw retention continues while analytics is enabled.
+
+A worker claims one batch for 60 seconds. If the process stops, another worker using the same database can reclaim it when the lease expires. The old worker cannot publish after losing the lease. After five unsuccessful attempts the batch is isolated; an integrity failure isolates it immediately. Once the cause is resolved, run `umbod telemetry retry --batch-id <id>` with the server configuration to requeue a failed batch before retention expires. This cannot requeue completed batches.
+
+PostgreSQL workers use the database clock and skip locked receipts. No leader election or sticky sessions are needed. A worker can process a receipt accepted by another replica.
+
+## Check collection
+
+`GET /api/me/activity/collection` reports retained batches for the signed-in account. Supply RFC 3339 timestamps for `from` (inclusive) and `to` (exclusive), up to 90 days apart. Optionally select a single `signal`: `logs`, `metrics` or `traces`.
+
+Counts are grouped by signal and processing state, not by operation. The report includes the last receipt time and the age of the oldest pending batch in that window. Shared-token traffic and expired batches are excluded. An empty result does not prove that no exports arrived. The report does not yet identify gaps or attribute receipts to harnesses.
 
 ## Mark your own activity
 

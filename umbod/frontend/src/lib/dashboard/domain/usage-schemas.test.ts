@@ -40,6 +40,8 @@ describe('usage snapshot contract', () => {
     { tool_id: 'A'.repeat(64) },
     { tool_id: 'g'.repeat(64) },
     { tool_name: '' },
+    { tool_name: 'a'.repeat(257) },
+    { connector_name: 'a'.repeat(257) },
     { connector_name: '' },
     { count: 0 },
     { count: -1 },
@@ -57,6 +59,15 @@ describe('usage snapshot contract', () => {
 
   test('accepts an explicit UTC timestamp offset', (): void => {
     expect(usageSummarySchema.safeParse({ ...usageSummaryFixture(), as_of: '2026-11-09T12:00:00+00:00' }).success).toBe(true);
+  });
+
+  test('rejects even a complete series longer than 91 UTC dates', (): void => {
+    const snapshot = usageSummaryFixture();
+    const daily = Array.from({ length: 92 }, (_, index) => ({
+      date: new Date(Date.UTC(2025, 0, index + 1)).toISOString().slice(0, 10), counts: snapshot.daily[0].counts
+    }));
+    const range = { start: '2025-01-01', end: '2025-04-03', timezone: 'UTC' };
+    expect(usageSummarySchema.safeParse({ ...snapshot, daily, range }).success).toBe(false);
   });
 
   test('rejects duplicated or missing dates and mismatched sums', (): void => {

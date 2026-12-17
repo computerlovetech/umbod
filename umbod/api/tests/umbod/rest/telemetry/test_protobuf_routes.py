@@ -27,6 +27,7 @@ from umbod.config import AppConfig, OtlpReceiverConfig
 from umbod.core.telemetry import TelemetryExport, TelemetrySignal, TelemetryUnavailable
 from umbod.core.telemetry.analytics import (
     ArchivedLogWriteBatch,
+    ArchivedSignalBatch,
     LogAppendBatch,
     LogDimension,
     LogWriteBatch,
@@ -35,7 +36,7 @@ from umbod.core.telemetry.analytics import (
     TelemetryAnalyticsWriter,
 )
 from umbod.infrastructure import install_telemetry_receiver
-from umbod.rest.telemetry.dependencies import get_analytics_writer, get_raw_archive_enabled, get_telemetry_sink
+from umbod.rest.telemetry.dependencies import get_analytics_writer, get_raw_archive_all_signals, get_raw_archive_enabled, get_telemetry_sink
 
 
 class RecordingSink:
@@ -52,7 +53,13 @@ class RecordingSink:
 class RecordingAnalyticsWriter:
     def __init__(self, unavailable: bool = False) -> None:
         self.batches: list[LogAppendBatch] = []
+        self.signals: list[ArchivedSignalBatch] = []
         self.unavailable = unavailable
+
+    async def append_signal(self, batch: ArchivedSignalBatch) -> None:
+        if self.unavailable:
+            raise TelemetryAnalyticsUnavailable("private analytics failure ingestion-secret")
+        self.signals.append(batch)
 
     async def append_logs(self, batch: LogAppendBatch) -> None:
         if self.unavailable:
@@ -81,7 +88,7 @@ def writer() -> RecordingAnalyticsWriter:
 
 @contextmanager
 def receiver_client(
-    config: AppConfig, sink: RecordingSink, writer: RecordingAnalyticsWriter, *, archive_enabled: bool = False,
+    config: AppConfig, sink: RecordingSink, writer: RecordingAnalyticsWriter, *, archive_enabled: bool = False, all_signals: bool = False,
 ) -> Iterator[TestClient]:
     app = FastAPI()
     install_telemetry_receiver(app, config)
@@ -97,8 +104,10 @@ def receiver_client(
 
     app.dependency_overrides[get_telemetry_sink] = provide_sink
     app.dependency_overrides[get_analytics_writer] = provide_writer
-    if archive_enabled:
+    if archive_enabled or all_signals:
         app.dependency_overrides[get_raw_archive_enabled] = capture_archive
+    if all_signals:
+        app.dependency_overrides[get_raw_archive_all_signals] = capture_archive
     with TestClient(app) as client:
         yield client
 
@@ -190,6 +199,7 @@ def test_all_signals_accept_binary_exports_and_return_decodable_empty_success(
     assert sink.batches[0].signal == signal
     assert sink.batches[0].item_count == 1
     assert len(writer.batches) == (1 if signal == TelemetrySignal.LOGS else 0)
+    assert not writer.signals
 
 
 @pytest.mark.parametrize("signal,encoding", [
@@ -436,6 +446,47 @@ def test_binary_logs_are_normalized_into_analytics_dimensions(
     }
 
 
+@pytest.mark.parametrize("signal", list(TelemetrySignal))
+def test_all_signal_archive_preserves_binary_exports_without_stdout(
+    config: AppConfig, sink: RecordingSink, writer: RecordingAnalyticsWriter, signal: TelemetrySignal,
+) -> None:
+    body = export_request(signal).SerializeToString() + b"\x98\x06\x01"
+    with receiver_client(config, sink, writer, all_signals=True) as client:
+        response = client.post(
+            f"/v1/{signal.value}", content=gzip.compress(body), headers=headers("gzip"),
+        )
+
+    assert response.status_code == 200
+    assert response.content == b""
+    assert not sink.batches
+    if signal == TelemetrySignal.LOGS:
+        assert not writer.signals
+        (archive,) = writer.batches
+        assert isinstance(archive, ArchivedLogWriteBatch)
+        assert len(archive.records) == 1
+    else:
+        assert not writer.batches
+        (archive,) = writer.signals
+        assert archive.signal == signal
+    assert archive.raw_payload == body
+    assert archive.encoding == "protobuf"
+    assert archive.owner == UnownedLog(kind="unowned")
+    assert archive.received_at.tzinfo == timezone.utc
+
+
+@pytest.mark.parametrize("signal", [TelemetrySignal.METRICS, TelemetrySignal.TRACES])
+def test_signal_archive_failure_returns_safe_binary_unavailable(
+    config: AppConfig, sink: RecordingSink, signal: TelemetrySignal,
+) -> None:
+    with receiver_client(config, sink, RecordingAnalyticsWriter(unavailable=True), all_signals=True) as client:
+        response = client.post(
+            f"/v1/{signal.value}", content=export_request(signal).SerializeToString(), headers=headers(),
+        )
+
+    assert_binary_error(response, 503, 14, "Telemetry analytics is unavailable")
+    assert not sink.batches
+
+
 @pytest.mark.parametrize("encoding", ["json", "protobuf"])
 def test_archive_captures_exact_decompressed_body_and_normalization_receipt(
     config: AppConfig, sink: RecordingSink, writer: RecordingAnalyticsWriter,
@@ -488,3 +539,6 @@ def test_archive_only_captures_valid_nonempty_log_exports(
 
     assert response.status_code == status
     assert not writer.batches
+    assert not writer.signals
+    if path != "/v1/logs":
+        assert len(sink.batches) == 1

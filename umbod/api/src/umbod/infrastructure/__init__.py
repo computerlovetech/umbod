@@ -22,7 +22,7 @@ if TYPE_CHECKING:
         TelemetryAnalyticsConfig,
         validate_telemetry_analytics_sqlite_path,
     )
-    from umbod.infrastructure.telemetry.backfill_composition import create_log_archive_backfill
+    from umbod.infrastructure.telemetry.backfill_composition import create_log_archive_backfill, retry_telemetry_projection
     from umbod.infrastructure.telemetry.replay_composition import (
         create_log_archive_replay,
         create_log_archive_replay_with_normalizer,
@@ -145,6 +145,7 @@ __all__ = [
     "create_database_migrations",
     "migrate_local_content",
     "create_log_archive_backfill",
+    "retry_telemetry_projection",
     "create_log_archive_replay",
     "create_log_archive_replay_with_normalizer",
     "create_configured_analytics_runtime",
@@ -223,6 +224,7 @@ _EXPORTS: dict[str, str] = {
     "create_namespace_driver": ".filesystem",
     "create_filesystem": ".filesystem",
     "create_log_archive_backfill": ".telemetry.backfill_composition",
+    "retry_telemetry_projection": ".telemetry.backfill_composition",
     "create_log_archive_replay": ".telemetry.replay_composition",
     "create_log_archive_replay_with_normalizer": ".telemetry.replay_composition",
     "OutboundHttpBackend": ".http",

@@ -4,6 +4,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import ConfigDict, Field, StrictBytes, model_validator
 
+from umbod.core.telemetry import TelemetrySignal
 from umbod.core.telemetry.normalization import NormalizationEvidence
 
 from .models import AnalyticsModel, DimensionGroup, NonblankString, UtcDatetime
@@ -44,13 +45,21 @@ class LogWriteBatch(AnalyticsModel):
     records: tuple[AnalyticsLogRecord, ...]
 
 
-class LogArchiveSource(AnalyticsModel):
+class ArchiveSource(AnalyticsModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
     raw_payload: Annotated[StrictBytes, Field(min_length=1, repr=False)]
     encoding: Literal["json", "protobuf"]
     received_at: UtcDatetime
     owner: Annotated[LogOwnership, Field(discriminator="kind")]
+
+
+class ArchivedSignalBatch(ArchiveSource):
+    signal: Literal[TelemetrySignal.METRICS, TelemetrySignal.TRACES]
+
+
+class LogArchiveSource(ArchiveSource):
+    pass
 
 
 class ArchivedLogWriteBatch(LogArchiveSource):

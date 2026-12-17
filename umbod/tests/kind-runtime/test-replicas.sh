@@ -41,9 +41,13 @@ for attempt in {1..60}; do
     sleep 1
 done
 docker exec "$postgres" pg_isready -h 127.0.0.1 -U postgres
+openssl rand -hex 24 | tr -d '\n' | "${kube[@]}" create secret generic replica-collector --from-file=UMBOD_OTLP_BEARER_TOKEN=/dev/stdin
 helm --kube-context "$context" install "$release" "$chart" -f "$chart/ci/kind-values.yaml" \
     --set-string "core.image.tag=${image##*:}" \
-    --set deploymentMode=cluster,core.replicaCount=2,config.telemetryAnalytics.enabled=false \
+    --set deploymentMode=cluster,core.replicaCount=2,config.telemetryAnalytics.enabled=true \
+    --set telemetry.enabled=true,telemetry.bearerTokenSecret.name=replica-collector \
+    --set-string core.api.env.UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED=true \
+    --set-string core.api.env.UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS=true \
     --set config.publicOrigins.api=https://umbod-runtime.kind.invalid \
     --set database.type=postgresql,database.postgresql.dsnSecret.name=replica-db \
     --set config.filesystem.contentBackend=s3,config.filesystem.s3.bucket=shared-files \
@@ -72,6 +76,19 @@ initial=$(pods)
 test "$(wc -l <<< "$initial")" -eq 2
 first=$(head -1 <<< "$initial")
 second=$(tail -1 <<< "$initial")
+verify "$first" export-telemetry
+verify "$second" read-telemetry
+for attempt in {1..30}; do
+    projected=$(docker exec "$postgres" psql -U postgres -At -v ON_ERROR_STOP=1 -c "
+        SELECT count(*) FROM analytics_logs l
+        JOIN analytics_raw_batches r ON l.raw_batch_id = r.id
+        JOIN analytics_projection_evidence e ON e.receipt_id = r.id AND e.position = l.raw_record_index
+        WHERE l.event_name = 'replica.analytics.check' AND r.projection_state = 'completed'
+          AND e.owner_id IS NULL AND e.signal = 'logs'")
+    if [[ "$projected" == 1 ]]; then break; fi
+    sleep 1
+done
+test "$projected" = 1
 completion=$(verify "$first" begin)
 node=$(verify "$second" complete "$completion")
 verify "$first" read "$node"
@@ -83,5 +100,6 @@ verify "$second" read "$node"
 replacement=$(pods | grep -Fxv "$second")
 test "$replacement" != "$first"
 verify "$replacement" read "$node"
+verify "$replacement" read-telemetry
 oauth "$replacement" replay < "$workspace/attempt"
 "${kube[@]}" exec "$replacement" -c api -- umbod migrate status --check

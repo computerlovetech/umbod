@@ -2,7 +2,7 @@ from time import monotonic
 
 from fastapi import FastAPI
 
-from umbod.core.activity.ports import HarnessActivityReader, HarnessActivityReaderProvider
+from umbod.core.activity.ports import CollectionReader, CollectionReaderProvider
 from umbod.core.diagnostics import PublishingSignalFailureHandler
 from umbod.core.signals import Signal, SignalFailureHandler, SignalPublisher
 from umbod.logging import create_application_failure_signal
@@ -20,10 +20,11 @@ from umbod.core.telemetry.analytics import (
     TelemetryAnalyticsWriter,
 )
 from umbod.infrastructure import create_disabled_analytics_runtime
-from umbod.rest.activity.deps import get_harness_activity_reader
+from umbod.rest.activity.deps import get_collection_reader
 from umbod.rest.telemetry.dependencies import (
     get_analytics_reader,
     get_analytics_writer,
+    get_raw_archive_all_signals,
     get_raw_archive_enabled,
     get_receiver_config,
 )
@@ -59,10 +60,15 @@ def install_telemetry_receiver(
 
     install_analytics_dependencies(app, create_disabled_analytics_runtime())
     install_unavailable_telemetry_token_verifier(app)
+
+    def provide_raw_archive_all_signals() -> bool:
+        return config.telemetry_analytics.raw_archive_all_signals
+
     def provide_raw_archive_enabled() -> bool:
         return config.telemetry_analytics.raw_archive_enabled
 
     app.dependency_overrides[get_receiver_config] = provide_receiver_config
+    app.dependency_overrides[get_raw_archive_all_signals] = provide_raw_archive_all_signals
     app.dependency_overrides[get_raw_archive_enabled] = provide_raw_archive_enabled
     app.add_exception_handler(TelemetryHttpError, telemetry_error_response)
     app.include_router(router)
@@ -89,11 +95,11 @@ def install_analytics_dependencies(app: FastAPI, runtime: TelemetryAnalyticsRunt
     app.dependency_overrides[get_analytics_reader] = provide_reader
 
 
-def install_harness_activity_dependency(app: FastAPI, runtime: TelemetryAnalyticsRuntime) -> None:
-    if not isinstance(runtime, HarnessActivityReaderProvider):
+def install_collection_dependency(app: FastAPI, runtime: TelemetryAnalyticsRuntime) -> None:
+    if not isinstance(runtime, CollectionReaderProvider):
         return
 
-    def provide_harness_reader() -> HarnessActivityReader:
-        return runtime.create_harness_activity_reader()
+    def provide_collection_reader() -> CollectionReader:
+        return runtime.create_collection_reader()
 
-    app.dependency_overrides[get_harness_activity_reader] = provide_harness_reader
+    app.dependency_overrides[get_collection_reader] = provide_collection_reader

@@ -1,13 +1,23 @@
 ---
 type: Software Module
 title: Personal activity components
-description: Dashboard reports for separate harness and MCP activity, with a searchable harness session picker.
+description: Dashboard views for observed operations, conversations, usage, collection health and independent MCP requests.
 ---
 
 # Files
 
-- [PersonalActivity](PersonalActivity.svelte) — Source and period controls, collapsible session search, and one visible statistics report at a time.
-- [McpUsageCharts](McpUsageCharts.svelte) — Dashboard’s MCP outcome, operation, daily activity, and ranking panels.
-- [HarnessMetrics](HarnessMetrics.svelte) — Harness outcomes, ranked tools, and skill activation counts.
-- [HarnessSessionPicker](HarnessSessionPicker.svelte) — Keyboard and swipe navigation through newest-first session cards.
-- [HarnessSessionReport](HarnessSessionReport.svelte) — Tool outcomes, rankings, named failures, and skill activations for one retained session.
+- [PersonalActivity](PersonalActivity.svelte) — Active dashboard view, selection summary and independent report composition.
+- [ActivityControls](ActivityControls.svelte) — UTC window, discovered harnesses, variants, navigation and filter clearing.
+- [ActivityTotals](ActivityTotals.svelte) — Server counts, outcomes, execution failure rate and observed duration.
+- [MeasureValue](MeasureValue.svelte) — Measured values, unavailable states and sample coverage.
+- [UsageBreakdown](UsageBreakdown.svelte) — Token totals, included categories and pricing availability.
+- [Rankings](Rankings.svelte) — Server groups, daily table and scoped drill-down actions.
+- [Conversations](Conversations.svelte) — Search and chronological filtered timelines, replacing the source-specific session picker.
+- [OperationList](OperationList.svelte) — Recent operations and conversation entries with evidenced parents.
+- [OperationDetail](OperationDetail.svelte) — Safe metadata, usage and separately requested related events.
+- [CollectionHealth](CollectionHealth.svelte) — Receipt-time counts, processing state and archive coverage.
+- [McpUsageCharts](McpUsageCharts.svelte) — Independent server outcomes, operation mix, daily activity and tool rankings.
+- [Detail dialog](detail-dialog.ts) — Native dialog lifecycle and scroll-preserving keyboard focus restoration.
+- [PanelStatus](PanelStatus.svelte) — Loading, retry and explicit continuation controls.
+- [Activity styles](activity.css) — Responsive layout and scoped controls for the personal views.
+- [State and transport](../../../insights/activity/README.md) — Account-scoped selection, validated reads and query lifecycle.

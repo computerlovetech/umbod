@@ -8,7 +8,8 @@ import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from umbod.core.persistence import PersistenceBusyError
-from umbod.core.usage.models import BuiltinUsageToolTarget, OwnedUsageQuery, UsageBatch, UsageKind, UsageOutcome, UsageRecord, UsageTool
+from tests.support.usage import usage_window
+from umbod.core.usage.models import BuiltinUsageToolTarget, UsageBatch, UsageKind, UsageOutcome, UsageRecord, UsageTool
 from umbod.core.usage.store import DatabaseUsageStore
 
 
@@ -40,7 +41,7 @@ async def test_usage_survives_runtime_restart_and_replay(tmp_path: Path) -> None
     try:
         store = DatabaseUsageStore(second.database)
         await store.append_usage(observed)
-        summary = await store.count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+        summary = await store.count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
         assert summary.totals.tool.success == 1
         assert summary.top_tools[0].count == 1
     finally:
@@ -67,11 +68,11 @@ async def test_readiness_adds_tool_aggregates_without_rewriting_legacy_usage(tmp
     try:
         store = DatabaseUsageStore(upgraded.database)
         await store.append_usage(observed)
-        legacy = await store.count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+        legacy = await store.count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
         assert legacy.totals.total == 1
         assert legacy.top_tools == ()
         await store.append_usage(batch())
-        current = await store.count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+        current = await store.count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
         assert current.totals.total == 2
         assert current.top_tools[0].count == 1
         async with aiosqlite.connect(path) as connection:
@@ -114,7 +115,7 @@ async def test_rollup_failure_rolls_back_ledger_and_can_be_retried(tmp_path: Pat
             await connection.execute("DROP TRIGGER reject_usage_rollup")
             await connection.commit()
         await store.append_usage(observed)
-        summary = await store.count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+        summary = await store.count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
         assert summary.totals.total == 1
         assert summary.top_tools[0].count == 1
     finally:
@@ -138,7 +139,7 @@ async def test_independent_runtimes_preserve_rollups_when_busy_batches_are_retri
                 await stores[index % 2].append_usage(batches[index])
             elif isinstance(result, BaseException):
                 raise result
-        summary = await stores[0].count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+        summary = await stores[0].count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
         assert summary.totals.total == 12
         assert summary.top_tools[0].count == 12
     finally:

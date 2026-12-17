@@ -17,9 +17,9 @@ from umbod.core.telemetry.analytics import (
 from umbod.infrastructure.telemetry.composition import create_configured_analytics_runtime
 from umbod.infrastructure.telemetry.sqlite import database
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
-from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
+from umbod.infrastructure.telemetry.retention_logging import create_archive_retention_signal
 from umbod.infrastructure.telemetry.sqlite.retention import expire_raw_archives
-from umbod.infrastructure.telemetry.sqlite.values import to_microseconds
+from umbod.infrastructure.telemetry.values import to_microseconds
 
 NOW = datetime(2026, 7, 1, tzinfo=timezone.utc)
 LOG_TIME = NOW - timedelta(days=365)

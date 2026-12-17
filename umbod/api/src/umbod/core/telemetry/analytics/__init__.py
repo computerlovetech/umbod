@@ -26,6 +26,7 @@ from .ports import (
 from .write_models import (
     AnalyticsLogRecord,
     ArchivedLogWriteBatch,
+    ArchivedSignalBatch,
     LogAppendBatch,
     LogOwnership,
     LogWriteBatch,
@@ -37,6 +38,7 @@ from .write_models import (
 __all__ = [
     "AnalyticsLogRecord",
     "ArchivedLogWriteBatch",
+    "ArchivedSignalBatch",
     "LogAppendBatch",
     "LogOwnership",
     "LogWriteBatch",

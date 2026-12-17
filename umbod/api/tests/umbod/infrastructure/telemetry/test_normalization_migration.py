@@ -7,7 +7,7 @@ import pytest
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.infrastructure.telemetry.sqlite import database
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
-from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
+from umbod.infrastructure.telemetry.retention_logging import create_archive_retention_signal
 from umbod.infrastructure.telemetry.sqlite.schema import APPLICATION_ID, ensure_schema
 
 
@@ -62,7 +62,7 @@ async def test_archive_upgrade_preserves_rows_indexes_and_unknown_evidence_on_re
             await runtime.ensure_ready()
             async with runtime.connection() as connection:
                 async with connection.execute("PRAGMA user_version") as cursor:
-                    assert (await cursor.fetchone())[0] == 4
+                    assert (await cursor.fetchone())[0] == 7
                 async with connection.execute("SELECT rowid, * FROM analytics_logs ORDER BY rowid") as cursor:
                     rows = await cursor.fetchall()
                 async with connection.execute(

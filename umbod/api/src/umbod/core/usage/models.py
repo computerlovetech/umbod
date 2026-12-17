@@ -1,17 +1,16 @@
 import hashlib
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, ConfigDict, Field, FiniteFloat, model_validator
+from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field, FiniteFloat, model_validator
 
 from umbod.proxies import Model
 
 
 OwnerId = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
-UsageWindowDays = Literal[7, 30]
 
 
 class UsageModel(Model):
@@ -138,15 +137,43 @@ class UsageRange(UsageModel):
 
     @model_validator(mode='after')
     def valid_window(self) -> Self:
-        if (self.end - self.start).days not in (7, 30):
-            raise ValueError('Usage windows must contain seven or thirty UTC days')
+        if not 1 <= (self.end - self.start).days <= 91:
+            raise ValueError('Usage windows must cover one to ninety-one UTC dates')
         return self
 
 
-class OwnedUsageQuery(UsageModel):
+def _utc(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc)
+
+
+UtcInstant = Annotated[AwareDatetime, AfterValidator(_utc)]
+
+
+class OwnedUsageWindow(UsageModel):
     owner_id: OwnerId
-    days: UsageWindowDays
-    as_of: AwareDatetime
+    start: UtcInstant
+    end: UtcInstant
+    as_of: UtcInstant
+
+    @model_validator(mode='after')
+    def valid_window(self) -> Self:
+        if not timedelta() < self.end - self.start <= timedelta(days=90):
+            raise ValueError('Usage windows must be positive and at most ninety days')
+        if self.end.date() == date.max and self.end.time() != time.min:
+            raise ValueError('Usage window exceeds the supported date range')
+        return self
+
+    @property
+    def dates(self) -> UsageRange:
+        end = self.end.date() + timedelta(days=int(self.end.time() != time.min))
+        return UsageRange(start=self.start.date(), end=end, timezone='UTC')
+
+    @property
+    def partial_days(self) -> frozenset[int]:
+        return frozenset(
+            instant.date().toordinal() for instant in (self.start, self.end)
+            if instant.time() != time.min
+        )
 
 
 class UsageSummary(UsageModel):

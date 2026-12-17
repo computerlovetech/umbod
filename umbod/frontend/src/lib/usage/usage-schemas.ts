@@ -17,10 +17,12 @@ const countsSchema = z.strictObject({
   prompt: outcomesSchema
 }).readonly();
 
+const toolLabel = z.string().min(1).refine((value): boolean => Array.from(value).length <= 256);
+
 const topToolsSchema = z.array(z.strictObject({
   tool_id: z.string().regex(/^[0-9a-f]{64}$/),
-  tool_name: z.string().min(1),
-  connector_name: z.string().min(1),
+  tool_name: toolLabel,
+  connector_name: toolLabel,
   count: z.number().int().positive()
 }).readonly()).max(5).refine((tools): boolean => new Set(tools.map((tool) => tool.tool_id)).size === tools.length, {
   message: 'Duplicate tool IDs'
@@ -37,9 +39,7 @@ const usageSummaryShape = z.strictObject({
 function validateUsageSnapshot(usage: z.infer<typeof usageSummaryShape>, context: z.RefinementCtx): void {
   const start = Date.parse(usage.range.start);
   const days = (Date.parse(usage.range.end) - start) / 86400000;
-  const today = Date.parse(usage.as_of.slice(0, 10));
-  const datesValid = (days === 7 || days === 30) && usage.daily.length === days
-    && Date.parse(usage.range.end) === today + 86400000
+  const datesValid = days >= 1 && days <= 91 && usage.daily.length === days
     && usage.daily.every((row, index) => Date.parse(row.date) === start + index * 86400000);
   const totalsValid = usageCategories.every((category) => usageOutcomes.every((outcome) =>
     usage.totals[category][outcome] === usage.daily.reduce((sum, row) => sum + row.counts[category][outcome], 0)));

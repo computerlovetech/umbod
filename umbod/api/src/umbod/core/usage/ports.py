@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Protocol
 
-from .models import OwnedUsageQuery, UsageBatch, UsageSummary
+from .models import OwnedUsageWindow, UsageBatch, UsageSummary
 
 
 class UsageWriter(Protocol):
@@ -12,5 +12,5 @@ class UsageRetentionStore(Protocol):
     async def prune_usage(self, before: date) -> None: ...
 
 
-class UsageReader(Protocol):
-    async def count_usage(self, query: OwnedUsageQuery) -> UsageSummary: ...
+class UsageWindowReader(Protocol):
+    async def count_window(self, query: OwnedUsageWindow) -> UsageSummary: ...

@@ -66,6 +66,7 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
     telemetry_analytics_enabled: bool = False
     telemetry_analytics_sqlite_path: str = defaults.TELEMETRY_ANALYTICS_SQLITE_PATH
     telemetry_analytics_raw_archive_enabled: bool = False
+    telemetry_analytics_raw_archive_all_signals: bool = False
     telemetry_analytics_raw_archive_retention_days: int = Field(
         default=defaults.TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS, gt=0,
     )

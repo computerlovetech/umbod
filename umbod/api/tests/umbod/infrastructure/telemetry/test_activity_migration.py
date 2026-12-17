@@ -5,7 +5,7 @@ import pytest
 
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
-from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
+from umbod.infrastructure.telemetry.retention_logging import create_archive_retention_signal
 from umbod.infrastructure.telemetry.sqlite.schema import APPLICATION_ID
 
 
@@ -56,7 +56,7 @@ async def test_version_one_backfill_preserves_raw_rows_indexes_and_reopens_idemp
                 async with connection.execute("SELECT * FROM analytics_logs ORDER BY occurred_at_us") as cursor:
                     rows = await cursor.fetchall()
                 async with connection.execute("PRAGMA user_version") as cursor:
-                    assert (await cursor.fetchone())[0] == 4
+                    assert (await cursor.fetchone())[0] == 7
                 async with connection.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index' ORDER BY name") as cursor:
                     indexes = [tuple(row) for row in await cursor.fetchall()]
                 assert all(index in indexes for index in original_indexes)

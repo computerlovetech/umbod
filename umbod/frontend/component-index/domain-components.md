@@ -17,9 +17,6 @@ description: Dashboard charts, insights, file previews, and feature composition 
 
 ## Activity and Insights presentation
 
-- [HarnessMetrics](../src/lib/components/personal/activity/HarnessMetrics.svelte) — Reuses the outcomes ring and ranking list for harness summaries and session details, alongside skill counts.
-- [HarnessSessionPicker](../src/lib/components/personal/activity/HarnessSessionPicker.svelte) — Controlled newest-first horizontal session cards with keyboard navigation; callers own disclosure, search, results, selection, and pagination.
-
 - [AnalyticsWorkspace](../src/lib/components/shared/analytics/AnalyticsWorkspace.svelte) — Log queries, aggregate results, and session drill-down; callers inject state with the correct data scope.
 - [ReportsView](../src/lib/components/shared/agent-behaviour/ReportsView.svelte) — Diagnostic report filters and linked results with agent-reported triggers for personal and admin Insights.
 - [ReportDetailView](../src/lib/components/shared/agent-behaviour/ReportDetailView.svelte) — Diagnostic report with saved evidence, criteria, and agent-reported trigger; callers provide read state and actions.
@@ -42,6 +39,7 @@ description: Dashboard charts, insights, file previews, and feature composition 
 - [Skill source administration](../src/lib/admin/skill-sources/README.md) — Owns source setup, configuration editing, and standalone snapshot review; reuse the indexed dialog and controls.
 - [Namespace administration composition](../src/lib/components/admin/filesystem/README.md) — Feature-owned namespace inventory, metadata dialogs, and a separate group access editor; reuse the indexed controls, not the workflows.
 - [Agent behaviour composition](../src/lib/components/admin/agent-behaviour/README.md) — Feature-owned pattern editing, global reporting switch, and report inspection; reuse the indexed controls, not the administrator workflows.
+- [Personal Activity composition](../src/lib/components/personal/activity/README.md) — Personal operation drill-downs, receipt diagnostics and separate MCP charts; reuse dashboard panels and neutral visualizations.
 - [Dashboard composition](../src/lib/components/dashboard/README.md) — Feature-owned personal activity and connector pages plus a design preview; reuse the indexed presenters, not the page workflows.
 - [Getting started composition](../src/lib/components/getting-started/README.md) — Desktop and browser installer flows, including their shared step navigation frame.
 - [Account settings composition](../src/lib/components/settings/README.md) — Feature-owned profile and personal access navigation, token management, and telemetry setup.

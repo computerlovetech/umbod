@@ -3,12 +3,23 @@
 {{- fail "core.replicaCount must be a positive integer" }}
 {{- end }}
 {{- $multipleReplicas := ne $replicas "1" }}
+{{- $rawArchiveSettings := list "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED" "UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS" }}
 {{- if $multipleReplicas }}
 {{- if or (ne .Values.deploymentMode "cluster") (ne .Values.config.profile "local") (empty (.Values.existingSecret | trim)) }}
 {{- fail "Multi-replica testing requires cluster mode, config.profile=local and a shared existingSecret" }}
 {{- end }}
-{{- if or .Values.ingress.enabled .Values.persistence.enabled .Values.telemetry.enabled .Values.config.telemetryAnalytics.enabled }}
-{{- fail "Multi-replica testing requires per-Pod emptyDir storage and disabled ingress, telemetry and analytics" }}
+{{- if or .Values.ingress.enabled .Values.persistence.enabled }}
+{{- fail "Multi-replica testing requires per-Pod emptyDir storage and disabled ingress" }}
+{{- end }}
+{{- if .Values.telemetry.enabled }}
+{{- if ne (toJson .Values.config.telemetryAnalytics.enabled) "true" }}
+{{- fail "Multi-replica collection requires config.telemetryAnalytics.enabled=true" }}
+{{- end }}
+{{- range $setting := $rawArchiveSettings }}
+{{- if ne (get $.Values.core.api.env $setting | toString) "true" }}
+{{- fail (printf "Multi-replica collection requires explicit raw capture consent: core.api.env.%s=true" $setting) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if or (hasKey .Values.podAnnotations "umbod.io/application-database") (hasKey .Values.podAnnotations "umbod.io/file-content") }}
@@ -201,6 +212,10 @@ spec:
               value: "0.0.0.0"
             - name: UMBOD_OTLP_PORT
               value: {{ $.Values.telemetry.port | quote }}
+            {{- if $multipleReplicas }}
+            - name: UMBOD_OTLP_ALLOW_UNAUTHENTICATED
+              value: "false"
+            {{- end }}
             - name: UMBOD_OTLP_BEARER_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -230,7 +245,10 @@ spec:
             {{- if eq $setting "FASTMCP_STATELESS_HTTP" }}
             {{- fail (printf "core.replicaCount controls MCP session handling; remove core.%s.env.%s" $name $key) }}
             {{- end }}
-            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
+            {{- if and $multipleReplicas $.Values.telemetry.enabled (eq $name "api") (ne $key $setting) (has $setting $rawArchiveSettings) }}
+            {{- fail (printf "Multi-replica collection requires uppercase core.api.env.%s" $setting) }}
+            {{- end }}
+            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_OTLP_ALLOW_UNAUTHENTICATED" "UMBOD_OTLP_BEARER_TOKEN" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
             {{- fail (printf "Multi-replica testing reserves core.%s.env.%s" $name $key) }}
             {{- end }}
             {{- if and (eq $.Values.config.filesystem.contentBackend "s3") (or (hasPrefix "UMBOD_FILESYSTEM_S3_" $setting) (hasPrefix "UMBOD_FILESYSTEM_CONTENT_" $setting) (has $setting (list "AWS_ENDPOINT_URL" "AWS_ENDPOINT_URL_S3"))) }}

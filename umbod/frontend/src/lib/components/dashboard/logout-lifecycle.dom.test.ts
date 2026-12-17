@@ -52,7 +52,7 @@ describe('page logout lifetimes', () => {
     if (profilePhase === 'loaded') getProfile.mockResolvedValueOnce(profile('A'));
     const inputs = new DashboardIdentityProps(identity('A'));
     const api = new InMemoryDashboardApi(catalogue);
-    const activity = dashboardActivityApi('A', 9);
+    const activity = dashboardActivityApi(9);
     const list = vi.spyOn(api.catalogue, 'list');
     const personal = new InMemoryPersonalConnectionsApi([selection], { calendar: authorizationHealth });
     const personalList = vi.spyOn(personal.connections, 'list');
@@ -71,8 +71,8 @@ describe('page logout lifetimes', () => {
     if (page === 'Dashboard') {
       await vi.waitFor(() => expect(getProfile).toHaveBeenCalledTimes(1));
       if (profilePhase === 'loaded') {
-        await vi.waitFor(() => expect(document.querySelector('[aria-label="Tool activity"]')?.textContent).toContain('63 calls'));
-      } else expect(activity.overview).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(document.querySelector('[aria-label="Selection totals"]')?.textContent).toContain('9'));
+      } else expect(activity.summary).not.toHaveBeenCalled();
     } else {
       await vi.waitFor(() => expect(document.body.textContent).toContain(sharedConnector.display_name));
       await vi.waitFor(() => expect(health).toHaveBeenCalledTimes(1));
@@ -80,7 +80,7 @@ describe('page logout lifetimes', () => {
     if (profilePhase === 'loaded') {
       await vi.waitFor(() => expect(document.querySelector('a[href="/admin/connectors"]')).not.toBeNull());
     }
-    const readCounts = (): number[] => [activity.overview, activity.sessions, list, personalList, health].map((read): number => read.mock.calls.length);
+    const readCounts = (): number[] => [activity.summary, activity.harnesses, list, personalList, health].map((read): number => read.mock.calls.length);
     const readsBeforeLogout = readCounts();
     const account = document.querySelector<HTMLButtonElement>('aside button[aria-haspopup="menu"]');
     expect(account).not.toBeNull();
@@ -91,7 +91,7 @@ describe('page logout lifetimes', () => {
     button!.click();
     button!.click();
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
-    expect(document.querySelector('[aria-label="Tool activity"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Selection totals"]')).toBeNull();
     expect(document.body.textContent).not.toContain(sharedConnector.display_name);
     expect(document.querySelector('a[href="/admin/connectors"]')).toBeNull();
     refreshBrowserEvents();
@@ -104,7 +104,7 @@ describe('page logout lifetimes', () => {
     await tick();
     expect(readCounts()).toEqual(readsBeforeLogout);
     expect(getProfile).toHaveBeenCalledTimes(1);
-    expect(document.querySelector('[aria-label="Tool activity"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Selection totals"]')).toBeNull();
     expect(document.body.textContent).not.toContain(sharedConnector.display_name);
     expect(document.querySelector('a[href="/admin/connectors"]')).toBeNull();
     expect(button!.disabled).toBe(true);

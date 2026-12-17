@@ -20,7 +20,7 @@ from umbod.infrastructure import create_configured_analytics_runtime, create_log
 from umbod.infrastructure.telemetry import backfill_composition
 from umbod.infrastructure.telemetry.sqlite import replay as sqlite_replay
 from umbod.infrastructure.telemetry.sqlite.schema import APPLICATION_ID
-from umbod.infrastructure.telemetry.sqlite.values import to_microseconds
+from umbod.infrastructure.telemetry.values import to_microseconds
 
 pytestmark = pytest.mark.asyncio
 
@@ -88,7 +88,7 @@ async def test_backfill_missing_database_does_not_create_directory(tmp_path: Pat
     assert await asyncio.to_thread(lambda: list(tmp_path.iterdir())) == []
 
 
-@pytest.mark.parametrize("version", [0, 3, 4])
+@pytest.mark.parametrize("version", [0, 3, 4, 5, 6])
 async def test_apply_backfill_does_not_initialize_or_migrate_unrecognized_schema(
     database_path: Path, version: int,
 ) -> None:
@@ -110,6 +110,26 @@ async def test_selection_uses_inclusive_start_exclusive_end_and_orders_ties(arch
         batches = await store.select(BackfillWindow(start=_START, end=_NOW, limit=3))
 
     assert batches == (_BATCH, ReplayBatch(batch_id=4), ReplayBatch(batch_id=5))
+
+
+@pytest.mark.parametrize("signal", ["metrics", "traces"])
+async def test_non_log_batches_do_not_count_toward_limit_or_allow_replay(
+    archive: AppConfig, database_path: Path, signal: str,
+) -> None:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        connection.execute("UPDATE analytics_raw_batches SET signal = ? WHERE id = 2", (signal,))
+    before = _snapshot(database_path)
+
+    async with create_log_archive_backfill(archive, apply=True) as store:
+        assert await store.select(BackfillWindow(start=_START, end=_NOW, limit=2)) == (
+            ReplayBatch(batch_id=4), ReplayBatch(batch_id=5),
+        )
+        with pytest.raises(ReplayArchiveUnavailable):
+            await store.preview(_BATCH)
+        with pytest.raises(ReplayArchiveUnavailable):
+            await store.apply(_BATCH)
+
+    assert _snapshot(database_path) == before
 
 
 async def test_selection_only_reads_metadata_for_archived_batches(archive: AppConfig, database_path: Path) -> None:

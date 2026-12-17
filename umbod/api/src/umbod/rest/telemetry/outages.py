@@ -20,8 +20,6 @@ class CollectorOutage:
     def __post_init__(self) -> None:
         if not isinstance(self.signal, TelemetrySignal) or not isinstance(self.cause, CollectorOutageCause):
             raise ValueError("Invalid collector outage fields")
-        if self.cause is CollectorOutageCause.ANALYTICS_UNAVAILABLE and self.signal is not TelemetrySignal.LOGS:
-            raise ValueError("Analytics append only handles logs")
 
 
 def get_collector_outage_publisher() -> SignalPublisher[CollectorOutage]:

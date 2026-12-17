@@ -10,7 +10,7 @@ from umbod.core.telemetry.analytics import LogWriteBatch, UnownedLog
 from umbod.core.telemetry.analytics.projection import project_analytics_log
 from umbod.core.telemetry.normalization.models import NormalizationEvidence
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
-from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
+from umbod.infrastructure.telemetry.retention_logging import create_archive_retention_signal
 from umbod.rest.telemetry.normalization import normalize_analytics_logs
 
 

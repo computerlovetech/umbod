@@ -32,6 +32,24 @@ for count in 2 3; do
   test "$(grep -A1 'name: UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED' "$manifest" | grep -c 'value: "false"')" = 2
 done
 
+replicas=deploymentMode=cluster,core.replicaCount=2
+analytics=config.telemetryAnalytics.enabled=true
+collector=telemetry.enabled=true,telemetry.bearerTokenSecret.name=test
+archive=core.api.env.UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED
+signals=core.api.env.UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS
+manifest="$workspace/core-replicas-analytics.yaml"
+"${render[@]}" --set "$replicas,$analytics" > "$manifest"
+grep -A1 'name: UMBOD_TELEMETRY_ANALYTICS_ENABLED$' "$manifest" | grep -q 'value: "true"'
+grep -A1 'name: UMBOD_OTLP_ENABLED$' "$manifest" | grep -q 'value: "false"'
+if grep -q 'UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_' "$manifest"; then exit 1; fi
+manifest="$workspace/core-replicas-collector.yaml"
+"${render[@]}" --set "$replicas,$analytics,$collector,$archive=true" --set-string "$signals=true" > "$manifest"
+grep -A1 'name: UMBOD_OTLP_ALLOW_UNAUTHENTICATED$' "$manifest" | grep -q 'value: "false"'
+for setting in UMBOD_OTLP_ENABLED "${archive##*.}" "${signals##*.}"; do
+  test "$(grep -c "name: $setting$" "$manifest")" = 1
+  grep -A1 "name: $setting$" "$manifest" | grep -q 'value: "true"'
+done
+
 for flag in '' --skip-schema-validation; do
   if [[ -n "$flag" ]] && ! helm template --help | grep -q -- "$flag"; then continue; fi
   for mode in standalone cluster; do
@@ -49,8 +67,16 @@ for flag in '' --skip-schema-validation; do
     reject ${flag} --set deploymentMode=standalone,core.replicaCount=1 --set-string "core.$key=true"
     reject ${flag} --set deploymentMode=cluster,core.replicaCount=2 --set-string "core.$key=false"
   done
-  for invalid in config.profile=production existingSecret= ingress.enabled=true persistence.enabled=true \
-      config.telemetryAnalytics.enabled=true telemetry.enabled=true,telemetry.bearerTokenSecret.name=test; do
+  reject ${flag} --set "$replicas,$collector,$archive=true,$signals=true"
+  for key in UMBOD_OTLP_ALLOW_UNAUTHENTICATED umbod_otlp_allow_unauthenticated UMBOD_OTLP_BEARER_TOKEN; do
+    reject ${flag} --set "$replicas,$collector,$analytics,$archive=true,$signals=true,core.api.env.$key=true"
+  done
+  for consent in "$archive=true" "$signals=true" "$archive=true,$signals=false" "$archive=false,$signals=true" \
+      "$archive=1,$signals=true" "$archive=true,$signals=yes" \
+      "$archive=true,$signals=true,core.api.env.umbod_telemetry_analytics_raw_archive_enabled=false"; do
+    reject ${flag} --set "$replicas,$collector,$analytics,$consent"
+  done
+  for invalid in config.profile=production existingSecret= ingress.enabled=true persistence.enabled=true; do
     reject ${flag} --set "deploymentMode=cluster,core.replicaCount=3,$invalid"
   done
 done

@@ -8,6 +8,25 @@ The REST API is served under `/api`. The administrator contract is at `/api/admi
 
 In a team deployment, clients that are not browsers send `Authorization: Bearer <access token>` from your identity provider. With [`umbod local serve`](../self-host/local.md), loopback REST requests use the Local mode identity (`local@umbod.invalid`) without an access token. Browser requests that change data must send `X-Umbod-Web-Request: 1`.
 
+## Personal activity
+
+These `GET` routes under `/api/me/activity` return only the authenticated account's data. They do not accept personal access tokens or return raw telemetry.
+
+| Path | Result |
+| --- | --- |
+| `/harnesses` | Observed harnesses and variants, independent of the selected period |
+| `/summary` | Full selection totals and optional `group_by` rankings: harness, variant, agent, provider, model, tool, outcome, operation or day |
+| `/operations` | Operations, newest first; use `order=asc` for a timeline |
+| `/operations/{id}` | Safe operation detail, usage and related IDs |
+| `/conversations` | Matching conversations, optionally searched by `q` |
+| `/conversations/{id}` | Summary of one conversation in the selected window |
+| `/collection` | Retained receipt counts and processing lag, optionally filtered by `signal` |
+| `/mcp/summary` | Independent server request counts, daily activity and top tools |
+
+Except for discovery and operation detail, supply RFC 3339 `from` and `to` timestamps. Windows include `from`, exclude `to` and span at most 90 days. Summary, operation list and conversation reads accept `harness`, `variant` (requires harness), `conversation_id`, `agent`, `provider`, `model` (requires provider), `operation`, `outcome` and `tool`. Use the `filters` returned by a group to drill down. Missing measurements are `null`; check coverage before comparing totals.
+
+For related projection reads, reuse the returned `snapshot` for up to 15 minutes. Lists and grouped summaries accept `limit` (1–100, default 20). Pass `next_cursor` as `cursor` with the same snapshot and selection. On `410`, start again without either token. Collection and MCP reads are live and independent. Invalid selections return `422`, missing or inaccessible details `404`, and unavailable readers `503`.
+
 ## Personal access tokens
 
 A personal access token lets a user's agent send [telemetry](../self-host/telemetry.md). It cannot sign in or do anything else. Users also manage tokens in the workspace under **Access tokens**. Choose a duration or **Never** for no expiration. Tokens with no expiration can still be revoked.

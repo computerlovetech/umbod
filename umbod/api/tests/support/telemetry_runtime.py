@@ -25,6 +25,7 @@ from umbod.core.persistence import (
 from umbod.core.telemetry.analytics import (
     AnalyticsLogRecord,
     ArchivedLogWriteBatch,
+    ArchivedSignalBatch,
     LogAppendBatch,
     LogCountQuery,
     LogCountResult,
@@ -113,6 +114,9 @@ class InMemoryTelemetryAnalyticsRuntime:
 class _Writer:
     def __init__(self, runtime: InMemoryTelemetryAnalyticsRuntime) -> None:
         self._runtime = runtime
+
+    async def append_signal(self, batch: ArchivedSignalBatch) -> None:
+        raise TelemetryAnalyticsUnavailable("Telemetry archiving is unavailable")
 
     async def append_logs(self, batch: LogAppendBatch) -> None:
         if isinstance(batch, ArchivedLogWriteBatch):

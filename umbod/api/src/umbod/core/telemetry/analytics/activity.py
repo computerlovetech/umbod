@@ -6,7 +6,6 @@ from umbod.core.telemetry.normalization.classification import (
     ClassifiedTool,
     ToolOrigin as ToolOrigin,
     classify_activity as classify_canonical_activity,
-    classify_declared_activity as classify_canonical_declared_activity,
 )
 from umbod.core.telemetry.normalization.models import Outcome as ActivityOutcome
 
@@ -22,10 +21,6 @@ def _dimensions(classification: ActivityClassification) -> Mapping[LogDimension,
     if isinstance(classification, ClassifiedSkill):
         return {LogDimension.ACTIVITY_KIND: "skill_activation"}
     return {}
-
-
-def classify_declared_activity(kind: str, outcome: ActivityOutcome) -> Mapping[LogDimension, str]:
-    return _dimensions(classify_canonical_declared_activity(kind, outcome))
 
 
 def classify_activity(

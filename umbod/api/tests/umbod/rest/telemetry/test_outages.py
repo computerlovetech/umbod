@@ -9,7 +9,7 @@ from umbod.config import OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsCo
 from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.signals import Signal
 from umbod.core.telemetry import TelemetryExport, TelemetrySignal, TelemetrySink, TelemetryUnavailable
-from umbod.core.telemetry.analytics import LogAppendBatch, TelemetryAnalyticsUnavailable, TelemetryAnalyticsWriter
+from umbod.core.telemetry.analytics import ArchivedSignalBatch, LogAppendBatch, TelemetryAnalyticsUnavailable, TelemetryAnalyticsWriter
 from umbod.infrastructure import (
     create_disabled_analytics_runtime,
     create_receiver_app_with_registry,
@@ -63,6 +63,9 @@ def test_analytics_outage_is_published_after_stdout_even_if_another_receiver_fai
             steps.append("stdout")
 
     class UnavailableWriter:
+        async def append_signal(self, batch: ArchivedSignalBatch) -> None:
+            raise AssertionError("Unexpected signal archive write")
+
         async def append_logs(self, batch: LogAppendBatch) -> None:
             steps.append("analytics")
             raise TelemetryAnalyticsUnavailable("private-archive-path")

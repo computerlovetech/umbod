@@ -15,7 +15,7 @@ description: "Personal activity dashboard and user connector workspace outside a
 - [Dashboard.svelte](./Dashboard.svelte) — Personal activity dashboard with verified account scoping.
 - [ConnectorsPage.svelte](./ConnectorsPage.svelte) — Connector catalogue and personal authorization with authorized connector-query recovery selection and frame-scoped identity.
 - [Shared page container](../shared/workspace/PageContainer.svelte) — Common header and content slots shared with Files; catalogue feedback and selection remain feature-owned.
-- [Personal activity presentation](../personal/activity/README.md) — Harness and MCP reports with shared period controls and session navigation.
+- [Personal activity presentation](../personal/activity/README.md) — Personal operations, conversations, collection health and MCP request reports.
 - [Shared dashboard visuals](../shared/dashboard/visualizations/README.md) — Neutral charts shared by live usage and preview; callers own data and eligibility.
 - [logout-lifecycle.dom.test.ts](./logout-lifecycle.dom.test.ts) — Pending logout fences refresh events, late profiles and protected page data.
 - [connectors-identity.dom.test.ts](./connectors-identity.dom.test.ts) — Recovery deep-link selection, initial identity validation and account epochs fence stale connector data.

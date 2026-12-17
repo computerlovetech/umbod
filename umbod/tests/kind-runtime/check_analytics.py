@@ -4,8 +4,10 @@ import os
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 from umbod.config import AppConfig, load_server_app_config
 from umbod.core.telemetry.analytics import (
@@ -48,14 +50,40 @@ async def verify_log_counts(config: AppConfig) -> None:
         await runtime.shutdown()
 
 
+def verify_signal_receipts(archive: sqlite3.Connection) -> None:
+    deadline = monotonic() + 30
+    while archive.execute(
+        "SELECT count(*) FROM analytics_raw_batches WHERE projection_state IN ('pending', 'processing')"
+    ).fetchone()[0]:
+        if monotonic() >= deadline:
+            raise AssertionError("Timed out waiting for deployed projection worker")
+        sleep(0.25)
+    for signal in ("logs", "metrics", "traces"):
+        for encoding, prefix in (("json", "umbod-otlp-runtime"), ("protobuf", "umbod-otlp-protobuf-runtime")):
+            marker = f"{prefix}-{signal}".encode()
+            rows = archive.execute(
+                "SELECT raw_payload, payload_sha256, owner_id, projection_state, "
+                "(SELECT count(*) FROM analytics_projection_evidence WHERE receipt_id = analytics_raw_batches.id) "
+                "FROM analytics_raw_batches WHERE signal = ? AND encoding = ? AND instr(raw_payload, ?) > 0",
+                (signal, encoding, marker),
+            ).fetchall()
+            assert len(rows) == 2, (signal, encoding, len(rows))
+            for payload, digest, owner, state, evidence_count in rows:
+                assert owner is None
+                assert state == "completed"
+                assert evidence_count == 1, (signal, encoding, evidence_count)
+                assert digest == sha256(payload).hexdigest()
+
+
 def verify_analytics() -> None:
     config = load_server_app_config(".env")
     analytics_path = Path(config.telemetry_analytics.sqlite_path).resolve()
     application_path = Path(config.connector_store.sqlite_path).resolve()
     assert analytics_path != application_path
-    asyncio.run(verify_log_counts(config))
     archive = sqlite3.connect(analytics_path.as_uri() + "?mode=ro", uri=True)
     try:
+        verify_signal_receipts(archive)
+        asyncio.run(verify_log_counts(config))
         rows = archive.execute(
             "SELECT raw.id, raw.raw_payload, raw.encoding, raw.owner_id, log.raw_record_index, log.normalization_json "
             "FROM analytics_logs AS log JOIN analytics_raw_batches AS raw ON raw.id = log.raw_batch_id "

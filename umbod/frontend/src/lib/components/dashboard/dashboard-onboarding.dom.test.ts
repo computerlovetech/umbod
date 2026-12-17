@@ -18,14 +18,14 @@ describe('Dashboard onboarding entry', () => {
     component = mountWorkspace(Dashboard, {
       target: document.body,
       props: {
-        createApi: () => dashboardActivityApi('opaque-member-key', 0),
+        createApi: () => dashboardActivityApi(0),
         createWorkspaceApi: () => new InMemoryWorkspaceApi({
           identity_key: 'opaque-member-key', user: { id: 'member', name: 'Member', email: null, picture: null },
           capabilities: { administration: false }
         })
       }
     }, '/dashboard');
-    await vi.waitFor(() => expect(document.querySelector('[aria-label="Tool activity"]')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Selection totals"]')).not.toBeNull());
     expect(document.querySelector('h1')?.textContent).toBe('Dashboard');
     expect(document.querySelector('a[href="/getting-started"]')?.textContent?.trim()).toBe('Getting started');
     expect(document.querySelector('[aria-label="MCP setup"]')).toBeNull();

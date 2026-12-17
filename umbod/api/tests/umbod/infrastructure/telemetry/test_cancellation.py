@@ -7,7 +7,7 @@ import pytest
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.infrastructure.telemetry import create_sqlite_analytics_runtime
 from umbod.infrastructure.telemetry.sqlite import database
-from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
+from umbod.infrastructure.telemetry.retention_logging import create_archive_retention_signal
 
 
 @pytest.mark.asyncio

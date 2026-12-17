@@ -15,8 +15,9 @@ from umbod.core.agent_behaviour.store import DatabaseAgentBehaviourStore
 from umbod.core.agent_behaviour.schema import DEDUPE_TABLE, REPORT_LIST_TABLE, REPORT_TABLE
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.persistence import AllFields, NoFilter, PersistenceRuntime, Query, Unordered
+from tests.support.usage import usage_window
 from umbod.core.usage.models import UnavailableUsageTool
-from umbod.core.usage.models import OwnedUsageQuery, UsageBatch, UsageKind, UsageOutcome, UsageRecord
+from umbod.core.usage.models import UsageBatch, UsageKind, UsageOutcome, UsageRecord
 from umbod.core.usage.store import DatabaseUsageStore
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 
@@ -71,7 +72,7 @@ async def assert_persisted_cleanup(path: Path, now: datetime) -> None:
     persistence = runtime(path)
     try:
         await persistence.readiness.ensure_ready()
-        summary = await DatabaseUsageStore(persistence.database).count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=now))
+        summary = await DatabaseUsageStore(persistence.database).count_window(usage_window(owner_id=OWNER, days=7, as_of=now))
         assert summary.totals.total == 1
         async with persistence.database.read_session() as session:
             assert not await session.find_many(REPORT_TABLE, Query(NoFilter(), AllFields(), Unordered()))

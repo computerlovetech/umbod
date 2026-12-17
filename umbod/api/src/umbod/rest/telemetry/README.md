@@ -19,6 +19,6 @@ description: "OTLP HTTP JSON and protobuf ingestion for logs, metrics and traces
 - [middleware.py](./middleware.py) — Bounded ingestion request observations, excluding health checks and unknown paths.
 - [metrics.py](./metrics.py) — Backend-neutral recorder contract for collector request and accepted-log observations.
 - [responses.py](./responses.py) — Encoding-matched OTLP success and safe status responses.
-- [routes.py](./routes.py) — Ingestion coordination.
+- [routes.py](./routes.py) — Request-scoped validation, delivery, archive acknowledgement and signal-specific failure handling.
 - [validation.py](./validation.py) — OTLP JSON and binary protobuf validation with canonical payload conversion.
 - [normalization.py](./normalization.py) — Allowlisted OTLP decoding into normalization evidence and analytics projections with server-authenticated ownership.

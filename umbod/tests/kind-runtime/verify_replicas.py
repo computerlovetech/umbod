@@ -38,7 +38,7 @@ def mcp_transport() -> StreamableHttpTransport:
 
 async def verify_sessionless_updates() -> None:
     transport = mcp_transport()
-    path = '/api/admin/agent-behaviour/configuration?include=exposure'
+    path = '/api/admin/system-settings/internal-providers/agent-behaviour/exposure'
     async with (
         asyncio.timeout(30),
         Client(transport, mode='legacy') as legacy,
@@ -50,7 +50,7 @@ async def verify_sessionless_updates() -> None:
         async with httpx.AsyncClient(base_url='http://127.0.0.1:8000', headers=authorization(), timeout=10) as api:
             revision = (await api.get(path)).raise_for_status().json()['exposure']['revision']
             for mode in ('deferred', 'direct'):
-                updated = await api.put(path, json={
+                updated = await api.patch(path, json={
                     'operation': 'set_tool_exposure', 'expected_revision': revision,
                     'policy': {'mode': mode, 'groups': {}},
                 })
@@ -85,12 +85,38 @@ def begin(api: httpx.Client) -> str:
     return session['complete_url']
 
 
+def export_telemetry() -> None:
+    httpx.post(
+        'http://127.0.0.1:4318/v1/logs',
+        headers={'Authorization': 'Bearer ' + os.environ['UMBOD_OTLP_BEARER_TOKEN']},
+        json={'resourceLogs': [{'scopeLogs': [{'logRecords': [{
+            'eventName': 'replica.analytics.check', 'timeUnixNano': '1767226200000000000',
+        }]}]}]},
+        timeout=10,
+    ).raise_for_status()
+
+
+def read_telemetry(api: httpx.Client) -> None:
+    response = api.post('/api/admin/telemetry/log-counts', headers=authorization(), json={
+        'time_range': {'start': '2026-01-01T00:00:00Z', 'end': '2026-01-02T00:00:00Z'},
+        'filters': [{'dimension': 'event_name', 'values': ['replica.analytics.check']}],
+        'group_by': ['event_name'], 'bucketing': {'kind': 'none'},
+        'pagination': {'limit': 10, 'offset': 0},
+    })
+    rows = response.raise_for_status().json()['rows']
+    assert len(rows) == 1 and rows[0]['count'] == 1
+
+
 def verify(operation: str, target: str) -> None:
     if operation == 'bucket':
         asyncio.run(create_bucket(target))
         return
     with httpx.Client(base_url='http://127.0.0.1:8000', timeout=30) as api:
-        if operation == 'begin':
+        if operation == 'export-telemetry':
+            export_telemetry()
+        elif operation == 'read-telemetry':
+            read_telemetry(api)
+        elif operation == 'begin':
             set_reporting(api, True)
             asyncio.run(verify_mcp(True))
             sys.stdout.write(begin(api))

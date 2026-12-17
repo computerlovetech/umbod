@@ -607,11 +607,6 @@
       "count": 2
     }
   },
-  "src/lib/components/personal/activity/personal-activity.dom.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "src/lib/components/personal/agent-behaviour/personal-agent-behaviour.dom.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
@@ -806,21 +801,6 @@
   "src/lib/identity-directory/in-memory.test-support.ts": {
     "@typescript-eslint/require-await": {
       "count": 2
-    }
-  },
-  "src/lib/insights/activity/activity-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 1
-    }
-  },
-  "src/lib/insights/activity/activity.test-support.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 2
-    }
-  },
-  "src/lib/insights/activity/infrastructure/activity-api.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
     }
   },
   "src/lib/insights/analytics/personal-analytics-state.test.ts": {

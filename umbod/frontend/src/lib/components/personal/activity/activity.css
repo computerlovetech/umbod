@@ -1,0 +1,95 @@
+.personal-activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  color: var(--admin-ink);
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.personal-activity h2 { margin: 0; font-size: 1.2rem; letter-spacing: -.025em; }
+.personal-activity .controls, .personal-activity nav, .personal-activity .switch, .personal-activity .picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.personal-activity .picker { flex-wrap: nowrap; }
+.personal-activity .switch { background: var(--admin-soft); padding: 3px; border-radius: 8px; gap: 2px; }
+.personal-activity nav { border-bottom: 1px solid var(--admin-border); gap: 2px; }
+.personal-activity :is(nav, .switch) button {
+  cursor: pointer;
+  padding: 8px 11px;
+  color: var(--admin-muted);
+  font: inherit;
+  font-weight: 500;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+.personal-activity nav button[aria-pressed=true] {
+  background: var(--admin-soft);
+  color: var(--admin-ink);
+  box-shadow: inset 0 -2px var(--admin-ink);
+  border-radius: 6px 6px 0 0;
+}
+.personal-activity .switch button[aria-pressed=true] { color: var(--admin-ink); background: var(--admin-panel); }
+.personal-activity :is(nav button, button.activity-row):hover { background: var(--admin-soft); }
+.personal-activity :is(select, input) {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--admin-panel);
+  color: var(--admin-ink);
+  border-radius: 6px;
+  border: 1px solid var(--admin-border);
+  padding: 8px;
+  font: inherit;
+}
+.personal-activity select { max-width: min(22rem, 100%); }
+.personal-activity .comparisons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 16px; }
+.personal-activity .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); gap: 16px; margin: 0 0 16px; }
+.personal-activity .facts + .facts { border-top: 1px solid var(--admin-border); padding-top: 16px; }
+.personal-activity dt, .personal-activity small { display: block; color: var(--admin-muted); font-size: 12px; }
+.personal-activity dt::first-letter { text-transform: uppercase; }
+.personal-activity dd { font-weight: 500; margin: 2px 0 0; }
+.personal-activity .facts.prominent { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); }
+.personal-activity .prominent dd { font-size: 1.35rem; letter-spacing: -.02em; }
+.personal-activity .activity-row {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--admin-border);
+  text-align: start;
+  color: inherit;
+  padding: 14px 0;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.personal-activity .activity-row:last-child { border-bottom: 0; }
+.personal-activity .activity-row > :first-child { flex: 1 1 10rem; }
+.personal-activity .outcome { background: var(--admin-soft); padding: 4px 8px; border-radius: 6px; font-size: 13px; }
+.personal-activity .series { max-height: 24rem; overflow: auto; }
+.personal-activity table { width: 100%; font-size: 13px; border-collapse: collapse; }
+.personal-activity :is(td, th) { padding: 6px 2px; text-align: right; border-bottom: 1px solid var(--admin-border); }
+.personal-activity th:first-child { text-align: left; }
+.personal-activity thead { position: sticky; top: 0; background: var(--admin-panel); }
+.personal-activity summary, .personal-activity button.activity-row { cursor: pointer; }
+.personal-activity summary { font-weight: 500; padding-block: 8px; }
+.personal-activity .detail-body { padding-block: 16px; overflow-wrap: anywhere; }
+.personal-activity .detail-body > * { margin-bottom: 16px; }
+.personal-activity .detail-body .facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.personal-activity .detail-body button { max-width: 100%; white-space: normal; }
+
+@media (max-width: 36rem) {
+  .personal-activity .facts, .personal-activity .facts.prominent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .personal-activity :is(nav, .switch) button { padding: 8px; font-size: 13px; }
+}

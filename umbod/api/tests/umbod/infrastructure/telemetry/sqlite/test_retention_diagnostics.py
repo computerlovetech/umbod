@@ -17,11 +17,11 @@ from umbod.infrastructure.telemetry.composition import (
 )
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
 from umbod.infrastructure.telemetry.sqlite.retention import utc_now
-from umbod.infrastructure.telemetry.sqlite.retention_events import (
+from umbod.infrastructure.telemetry.retention_events import (
     ArchiveRetentionEvent,
     ArchiveRetentionOutcome,
 )
-from umbod.infrastructure.telemetry.sqlite.retention_worker import ArchiveRetentionSchedule, ArchiveRetentionWorker
+from umbod.infrastructure.telemetry.retention_worker import ArchiveRetentionSchedule, ArchiveRetentionWorker
 from umbod.infrastructure.telemetry.sqlite.schema import ensure_schema
 from umbod.logging import OpenTelemetryJsonFormatter
 

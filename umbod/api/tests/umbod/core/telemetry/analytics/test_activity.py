@@ -5,7 +5,9 @@ from umbod.core.telemetry.analytics.activity import (
     ActivityOutcome,
     ToolOrigin,
     classify_activity,
-    classify_declared_activity,
+)
+from umbod.core.telemetry.normalization.classification import (
+    ClassifiedSkill, ClassifiedTool, UnmappedClassification, classify_declared_activity,
 )
 
 
@@ -74,15 +76,17 @@ def test_claude_exact_native_names_remain_classifiable_with_unknown_history(
 def test_declared_activity_preserves_exact_kind_and_tool_outcome(
     kind: str, outcome: ActivityOutcome,
 ) -> None:
-    expected = {LogDimension.ACTIVITY_KIND: kind}
-    if kind != "skill_activation":
-        expected[LogDimension.OUTCOME] = outcome
-    assert classify_declared_activity(kind, outcome) == expected
+    result = classify_declared_activity(kind, outcome)
+    if kind == "skill_activation":
+        assert isinstance(result, ClassifiedSkill)
+    else:
+        assert isinstance(result, ClassifiedTool)
+        assert (result.activity_kind, result.outcome) == (kind, outcome)
 
 
 @pytest.mark.parametrize("kind", ["", "File_read", "file_read ", "read", "tool_result"])
 def test_invalid_declared_activity_has_no_mapping(kind: str) -> None:
-    assert classify_declared_activity(kind, "success") == {}
+    assert isinstance(classify_declared_activity(kind, "success"), UnmappedClassification)
 
 
 def test_explicitly_external_claude_tool_cannot_promote_a_native_name_collision() -> None:

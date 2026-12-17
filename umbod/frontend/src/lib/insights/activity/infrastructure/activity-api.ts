@@ -1,93 +1,55 @@
-import { HttpError, SchemaValidationError, type Transport } from '#lib/admin/infrastructure/transport.js';
+import { SchemaValidationError, type Transport } from '#lib/admin/infrastructure/transport.js';
 import type { z } from 'zod';
-import type { ActivityApi } from '../domain/activity-api';
-import {
-  activityDaysSchema,
-  activityOverviewSchema,
-  activitySessionKeySchema,
-  activitySessionPageSchema,
-  activitySessionReportSchema,
-  activitySessionsQuerySchema,
-  unavailableActivityOverviewSchema,
-  type ActivityDays,
-  type ActivityOverview,
-  type ActivitySessionKey,
-  type ActivitySessionPage,
-  type ActivitySessionReport,
-  type ActivitySessionsQuery
-} from '../domain/activity-schemas';
+import type { ActivityApi, Report } from '../domain/activity-api.js';
+import { requests, responses, usageDates } from '../domain/activity-schemas.js';
 
-const activityPath = '/me/activity';
+type Parameters = Record<string, string | number | undefined>;
 
-function parseOutbound<T>(schema: z.ZodType<T>, value: unknown): T {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new SchemaValidationError('outbound', parsed.error.issues);
-  return parsed.data;
-}
+type Response = Report<keyof ActivityApi>;
 
-function matchesDays(days: ActivityDays): (response: { period: { days: ActivityDays } }) => boolean {
-  return (response): boolean => response.period.days === days;
-}
-
-const requestedDaysIssue = { path: ['period', 'days'], message: 'Expected the requested Activity period' };
-
-function sessionsPath(query: ActivitySessionsQuery): string {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) {
-    if (value !== undefined) params.set(key, String(value));
+function matches(query: Parameters, result: Response): boolean {
+  if ('snapshot' in result && query.snapshot && result.snapshot !== query.snapshot) return false;
+  if ('operation' in result && result.operation.id !== query.id) return false;
+  if ('conversation' in result && result.conversation.id !== query.id) return false;
+  if ('window' in result) {
+    const { start, end } = result.window;
+    return Date.parse(start) === Date.parse(String(query.from)) && Date.parse(end) === Date.parse(String(query.to));
   }
-  return params.size ? `${activityPath}/sessions?${params}` : `${activityPath}/sessions`;
+  if ('summary' in result) {
+    const { range } = result.summary;
+    const dates = usageDates(String(query.from), String(query.to));
+    return Date.parse(range.start) === dates.start && Date.parse(range.end) === dates.end;
+  }
+  return true;
 }
 
-class ActivityRoute implements ActivityApi {
-  constructor(private readonly transport: Transport) {}
-
-  async overview(days: ActivityDays, signal?: AbortSignal): Promise<ActivityOverview> {
-    const range = parseOutbound(activityDaysSchema, days);
-    const validateDays = matchesDays(range);
-    try {
-      return await this.transport.request({
-        method: 'GET',
-        path: `${activityPath}?days=${range}`,
-        outputSchema: activityOverviewSchema.refine(validateDays, requestedDaysIssue),
-        signal
-      });
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 503) {
-        const parsed = unavailableActivityOverviewSchema.safeParse(error.body);
-        if (parsed.success) {
-          if (!validateDays(parsed.data)) throw new SchemaValidationError('inbound', [{ code: 'custom', ...requestedDaysIssue }]);
-          return parsed.data;
-        }
-      }
-      throw error;
+function read<Q extends Parameters, R extends Response>(transport: Transport, resource: string, input: z.ZodType<Q>, output: z.ZodType<R>):
+  (query: Q, signal: AbortSignal) => Promise<R> {
+  return async (query, signal): Promise<R> => {
+    const parsed = input.safeParse(query);
+    if (!parsed.success) throw new SchemaValidationError('outbound', parsed.error.issues);
+    const { id, ...fields } = parsed.data;
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(fields)) {
+      if (value !== undefined) params.set(key, String(value));
     }
-  }
-
-  async sessions(query: ActivitySessionsQuery, signal?: AbortSignal): Promise<ActivitySessionPage> {
-    const parsed = parseOutbound(activitySessionsQuerySchema, query);
-    return this.transport.request({
-      method: 'GET',
-      path: sessionsPath(parsed),
-      outputSchema: activitySessionPageSchema.refine(matchesDays(parsed.days ?? 7), requestedDaysIssue),
-      signal
+    const path = '/me/activity/' + resource + (id ? '/' + encodeURIComponent(id) : '') + (params.size ? '?' + params.toString() : '');
+    return await transport.request({
+      method: 'GET', path, signal,
+      outputSchema: output.refine((value): boolean => matches(parsed.data, value), 'Unexpected activity selection')
     });
-  }
-
-  async session(key: ActivitySessionKey, signal?: AbortSignal): Promise<ActivitySessionReport> {
-    const { source, session_id } = parseOutbound(activitySessionKeySchema, key);
-    return this.transport.request({
-      method: 'GET',
-      path: `${activityPath}/sessions/${source}/${encodeURIComponent(session_id)}`,
-      outputSchema: activitySessionReportSchema.refine(
-        ({ session }): boolean => session.key.source === source && session.key.session_id === session_id,
-        { path: ['session', 'key'], message: 'Expected the requested session key' }
-      ),
-      signal
-    });
-  }
+  };
 }
 
 export function createActivityApi(transport: Transport): ActivityApi {
-  return new ActivityRoute(transport);
+  return {
+    harnesses: read(transport, 'harnesses', requests.harnesses, responses.harnesses),
+    summary: read(transport, 'summary', requests.summary, responses.summary),
+    operations: read(transport, 'operations', requests.operations, responses.operations),
+    operation: read(transport, 'operations', requests.operation, responses.operation),
+    conversations: read(transport, 'conversations', requests.conversations, responses.conversations),
+    conversation: read(transport, 'conversations', requests.conversation, responses.conversation),
+    collection: read(transport, 'collection', requests.collection, responses.collection),
+    mcp: read(transport, 'mcp/summary', requests.mcp, responses.mcp)
+  };
 }

@@ -3,8 +3,10 @@ import aiosqlite
 from umbod.core.telemetry.analytics import LogDimension
 from umbod.core.telemetry.analytics.activity import classify_activity
 
+from .projection_schema import migrate_metric_schema, migrate_projection_schema, validate_projection_schema
+
 APPLICATION_ID = 1431126350
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 7
 LEGACY_COLUMNS = (
     ("occurred_at_us", "INTEGER", 1),
     ("owner_id", "TEXT", 0),
@@ -17,12 +19,17 @@ LEGACY_COLUMNS = (
 ACTIVITY_COLUMNS = LEGACY_COLUMNS + (("activity_kind", "TEXT", 0), ("outcome", "TEXT", 0))
 NORMALIZATION_COLUMNS = ACTIVITY_COLUMNS + (("normalization_json", "TEXT", 0),)
 COLUMNS = NORMALIZATION_COLUMNS + (("raw_batch_id", "INTEGER", 0), ("raw_record_index", "INTEGER", 0))
-RAW_BATCH_COLUMNS = (
+LEGACY_RAW_BATCH_COLUMNS = (
     ("id", "INTEGER", 1),
     ("raw_payload", "BLOB", 1),
     ("encoding", "TEXT", 1),
     ("received_at_us", "INTEGER", 1),
     ("owner_id", "TEXT", 0),
+)
+RAW_BATCH_COLUMNS = LEGACY_RAW_BATCH_COLUMNS + (
+    ("signal", "TEXT", 1),
+    ("payload_sha256", "TEXT", 0),
+    ("projection_state", "TEXT", 1),
 )
 
 
@@ -53,7 +60,7 @@ async def ensure_schema(connection: aiosqlite.Connection) -> None:
         )
         await connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
         version = 3
-    elif application_id != APPLICATION_ID or version not in (1, 2, 3, SCHEMA_VERSION):
+    elif application_id != APPLICATION_ID or version not in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
         raise ValueError("Unrecognized analytics database")
     if version == 1:
         await _validate_columns(connection, "analytics_logs", LEGACY_COLUMNS)
@@ -66,8 +73,24 @@ async def ensure_schema(connection: aiosqlite.Connection) -> None:
     if version == 3:
         await _validate_columns(connection, "analytics_logs", NORMALIZATION_COLUMNS)
         await _migrate_raw_archive(connection)
+        version = 4
+    if version == 4:
+        await _validate_columns(connection, "analytics_logs", COLUMNS)
+        await _validate_archive_schema(connection, LEGACY_RAW_BATCH_COLUMNS)
+        await _migrate_signal_archive(connection)
+        version = 5
+    if version == 5:
+        await _validate_receipt_schema(connection)
+        await migrate_projection_schema(connection)
+        version = 6
+    if version == 6:
+        await migrate_metric_schema(connection)
         await connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     await validate_current_schema(connection)
+    await connection.execute(
+        "CREATE INDEX IF NOT EXISTS analytics_evidence_activity ON analytics_projection_evidence(activity_id) "
+        "WHERE activity_id IS NOT NULL"
+    )
     await connection.execute(
         "CREATE INDEX IF NOT EXISTS analytics_logs_owner_session "
         "ON analytics_logs (owner_id, source, session_id)"
@@ -77,8 +100,19 @@ async def ensure_schema(connection: aiosqlite.Connection) -> None:
 async def validate_current_schema(connection: aiosqlite.Connection) -> None:
     if await _schema_identity(connection) != (APPLICATION_ID, SCHEMA_VERSION):
         raise ValueError("Unrecognized analytics database")
+    await _validate_receipt_schema(connection)
+    await validate_projection_schema(connection)
+
+
+async def _validate_receipt_schema(connection: aiosqlite.Connection) -> None:
     await _validate_columns(connection, "analytics_logs", COLUMNS)
-    await _validate_archive_schema(connection)
+    await _validate_archive_schema(connection, RAW_BATCH_COLUMNS)
+    async with connection.execute(
+        "SELECT name, dflt_value FROM pragma_table_info('analytics_raw_batches') "
+        "WHERE name IN ('signal', 'projection_state')"
+    ) as cursor:
+        if dict(await cursor.fetchall()) != {"signal": "'logs'", "projection_state": "'pending'"}:
+            raise ValueError("Invalid analytics schema")
 
 
 async def _validate_columns(
@@ -92,8 +126,10 @@ async def _validate_columns(
         raise ValueError("Invalid analytics schema")
 
 
-async def _validate_archive_schema(connection: aiosqlite.Connection) -> None:
-    await _validate_columns(connection, "analytics_raw_batches", RAW_BATCH_COLUMNS)
+async def _validate_archive_schema(
+    connection: aiosqlite.Connection, expected: tuple[tuple[str, str, int], ...],
+) -> None:
+    await _validate_columns(connection, "analytics_raw_batches", expected)
     async with connection.execute(
         "SELECT name FROM pragma_table_info('analytics_raw_batches') WHERE pk > 0"
     ) as cursor:
@@ -129,6 +165,18 @@ async def _migrate_raw_archive(connection: aiosqlite.Connection) -> None:
     await connection.execute(
         "CREATE UNIQUE INDEX analytics_logs_raw_record "
         "ON analytics_logs (raw_batch_id, raw_record_index)"
+    )
+
+
+async def _migrate_signal_archive(connection: aiosqlite.Connection) -> None:
+    await connection.execute(
+        "ALTER TABLE analytics_raw_batches ADD COLUMN signal TEXT NOT NULL DEFAULT 'logs' "
+        "CHECK(signal IN ('logs', 'metrics', 'traces'))"
+    )
+    await connection.execute("ALTER TABLE analytics_raw_batches ADD COLUMN payload_sha256 TEXT")
+    await connection.execute(
+        "ALTER TABLE analytics_raw_batches ADD COLUMN projection_state TEXT NOT NULL DEFAULT 'pending' "
+        "CHECK(projection_state IN ('pending', 'processing', 'completed', 'failed'))"
     )
 
 

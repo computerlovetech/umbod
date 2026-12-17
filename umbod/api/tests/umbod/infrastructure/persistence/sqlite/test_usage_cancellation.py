@@ -13,12 +13,13 @@ from tests.support.persistence_contracts import table
 from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.cleanup import CleanupRunner
+from tests.support.usage import usage_window
 from umbod.core.usage.models import UnavailableUsageTool
 from umbod.core.usage.retention import UsageRetention
 from umbod.mcp.usage.statistics import UsageDropReason, UsageObservations
 from umbod.mcp.usage.writer import UsageWriteBehind
 from umbod.core.persistence import AllFields, NoFilter, Query, Unordered
-from umbod.core.usage.models import OwnedUsageQuery, UsageBatch, UsageKind, UsageOutcome, UsageRecord
+from umbod.core.usage.models import UsageBatch, UsageKind, UsageOutcome, UsageRecord
 from umbod.core.usage.schema import EVENT_TABLE
 from umbod.core.usage.store import DatabaseUsageStore
 from umbod.infrastructure.connections import ConnectionPool
@@ -142,13 +143,13 @@ async def test_cancelled_usage_sql_interrupts_and_rolls_back_before_pool_reuse(
     async with sqlite.database.schema_connection() as connection:
         cursor = await connection.execute("DROP TRIGGER slow_usage")
         await cursor.close()
-    summary = await store.count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+    summary = await store.count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
     assert summary.totals.total == (1 if operation == "retention" else 0)
     async with sqlite.database.read_session() as session:
         ledger = await session.find_many(EVENT_TABLE, Query(NoFilter(), AllFields(), Unordered()))
         assert len(ledger) == summary.totals.total
     await store.append_usage(observed)
-    summary = await store.count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+    summary = await store.count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
     assert summary.totals.total == 1
 
 
@@ -215,7 +216,7 @@ async def test_cleanup_cancellation_interrupts_real_retention_before_persistence
     try:
         await asyncio.wait_for(started.wait(), 1)
         await cancel_and_assert_released(task, sqlite)
-        summary = await store.count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+        summary = await store.count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
         assert summary.totals.total == 1
     finally:
         await sqlite.connection.interrupt()
@@ -250,7 +251,7 @@ async def test_cleanup_timeout_interrupts_sql_and_allows_next_batch(sqlite: SQLi
         await usage.stop()
         assert usage.statistics.persisted == 1
         assert not usage.running
-        summary = await store.count_usage(OwnedUsageQuery(owner_id=OWNER, days=7, as_of=AS_OF))
+        summary = await store.count_window(usage_window(owner_id=OWNER, days=7, as_of=AS_OF))
         assert summary.totals.total == 2
     finally:
         await sqlite.connection.interrupt()

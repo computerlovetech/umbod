@@ -16,6 +16,7 @@ from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.telemetry import TelemetryExport, TelemetrySink
 from umbod.core.telemetry.analytics import (
     InstanceScope,
+    ArchivedSignalBatch,
     LogCountQuery,
     LogDimension,
     LogAppendBatch,
@@ -109,6 +110,9 @@ class RecordingRuntime:
 
 
 class UnavailableWriter:
+    async def append_signal(self, batch: ArchivedSignalBatch) -> None:
+        raise TelemetryAnalyticsUnavailable("private database diagnostic")
+
     async def append_logs(self, batch: LogAppendBatch) -> None:
         raise TelemetryAnalyticsUnavailable("private database diagnostic")
 

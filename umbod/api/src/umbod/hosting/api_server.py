@@ -107,6 +107,7 @@ async def serve_configured_api(
                 runtime=settings.runtime,
                 otlp_receiver=settings.otlp_receiver,
                 telemetry_analytics=settings.telemetry_analytics,
+                connector_store=settings.connector_store,
             )
             collector = create_receiver_app_with_registry(collector_settings, runtime, metrics_recorder.registry)
             install_telemetry_token_verifier(collector, persistence, settings)

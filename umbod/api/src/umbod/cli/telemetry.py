@@ -18,7 +18,7 @@ from umbod.core.telemetry.analytics.backfill import (
 from umbod.core.telemetry.analytics.replay import ReplayArchiveUnavailable, ReplayNormalizationFailed
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.telemetry_service import run_telemetry_server
-from umbod.infrastructure import create_log_archive_backfill
+from umbod.infrastructure import create_log_archive_backfill, retry_telemetry_projection
 from umbod.logging import configure_server_logging
 
 app = typer.Typer(help="Telemetry receiver commands.", no_args_is_help=True)
@@ -90,6 +90,19 @@ class ServeCommand:
 
 
 app.command("serve")(ServeCommand())
+
+
+@app.command("retry")
+def retry_projection(batch_id: Annotated[int, typer.Option(min=1, max=2**63 - 1)]) -> None:
+    try:
+        changed = asyncio.run(retry_telemetry_projection(load_server_app_config(".env"), batch_id))
+    except (ValueError, TelemetryAnalyticsUnavailable):
+        typer.echo("Telemetry projection retry is unavailable.", err=True)
+        raise typer.Exit(code=1) from None
+    if not changed:
+        typer.echo("No retained failed batch matched.", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"Queued batch_id={batch_id} for processing.")
 
 
 class _BackfillOutcome(Enum):

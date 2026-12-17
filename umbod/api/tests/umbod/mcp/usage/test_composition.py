@@ -6,7 +6,8 @@ from fastmcp import Client
 from tests.mcp_fixtures import build_test_mcp
 from umbod.config import AppConfig
 from umbod.core.usage.config import PersonalUsageConfig
-from umbod.core.usage.models import OwnedUsageQuery, UsageOwner
+from tests.support.usage import usage_window
+from umbod.core.usage.models import UsageOwner
 from umbod.core.usage.store import DatabaseUsageStore
 from umbod.mcp.logging.audit.identity import McpAuditIdentityAdapter
 from umbod.mcp.signals.events import (
@@ -48,8 +49,8 @@ async def test_inprocess_client_starts_worker_and_flushes_real_completion_receiv
                                          int(datetime.now(timezone.utc).timestamp() * 1_000_000_000)), 2,
             ))
         assert not server.usage_runtime.running
-        summary = await DatabaseUsageStore(server.persistence_runtime.database).count_usage(
-            OwnedUsageQuery(owner_id='a' * 64, days=7, as_of=datetime.now(timezone.utc)),
+        summary = await DatabaseUsageStore(server.persistence_runtime.database).count_window(
+            usage_window(owner_id='a' * 64, days=7, as_of=datetime.now(timezone.utc)),
         )
         assert summary.totals.tool.success == 1
         assert summary.totals.resource.success == 1

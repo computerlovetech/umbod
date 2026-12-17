@@ -245,20 +245,21 @@ def test_running_personal_log_counts_exclude_foreign_and_shared_exports(
 
 @pytest.mark.live_signed_identity
 @verified_user_stage
-def test_running_activity_sessions_read_only_owned_exports(
+def test_running_activity_reports_include_only_owned_exports(
     runtime_endpoints: RuntimeEndpoints,
     personal_token: tuple[PersonalAccessTokenMetadata, SecretStr],
     otlp_bearer_token: str,
 ) -> None:
     _, token = personal_token
     session_id = f"activity-{uuid4().hex}"
+    tool = f"read-{uuid4().hex}"
     payload = {"resourceLogs": [{
         "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "codex"}}]},
         "scopeLogs": [{"logRecords": [{
             "eventName": "codex.tool_result",
             "attributes": [
                 {"key": "session.id", "value": {"stringValue": session_id}},
-                {"key": "tool.name", "value": {"stringValue": "Read"}},
+                {"key": "tool.name", "value": {"stringValue": tool}},
                 {"key": "success", "value": {"boolValue": True}},
             ],
         }]}],
@@ -273,14 +274,31 @@ def test_running_activity_sessions_read_only_owned_exports(
                 headers={"Authorization": "Bearer " + credential},
             )
             assert exported.status_code == 200
-        listed = client.get(activity_url + "/sessions", params={"q": session_id}, headers=owner_headers)
-        assert listed.status_code == 200
-        assert [item["key"] for item in listed.json()["sessions"]] == [{"source": "codex", "session_id": session_id}]
-        detail_url = activity_url + "/sessions/codex/" + session_id
-        detail = client.get(detail_url, headers=owner_headers)
+        now = datetime.now(timezone.utc)
+        selection = {
+            "from": (now - timedelta(days=1)).isoformat(), "to": (now + timedelta(days=1)).isoformat(),
+            "operation": "execute_tool", "tool": tool,
+        }
+        summary = client.get(activity_url + "/summary", params=selection, headers=owner_headers)
+        assert summary.status_code == 200
+        assert summary.json()["totals"]["tool_executions"] == 1
+        operations = client.get(activity_url + "/operations", params=selection, headers=owner_headers)
+        assert operations.status_code == 200
+        assert session_id not in operations.text
+        operation, = operations.json()["items"]
+        assert operation["tool"] == tool
+        operation_url = activity_url + "/operations/" + operation["id"]
+        detail = client.get(operation_url, headers=owner_headers)
         assert detail.status_code == 200
-        assert detail.json()["top_tools"] == [{"tool_name": "Read", "count": 1}]
-        assert client.get(detail_url, headers=foreign_headers).status_code == 404
+        assert detail.json()["operation"] == operation
+        assert session_id not in detail.text
+        foreign_summary = client.get(activity_url + "/summary", params=selection, headers=foreign_headers)
+        assert foreign_summary.status_code == 200
+        assert foreign_summary.json()["totals"]["tool_executions"] == 0
+        foreign_operations = client.get(activity_url + "/operations", params=selection, headers=foreign_headers)
+        assert foreign_operations.status_code == 200
+        assert foreign_operations.json()["items"] == []
+        assert client.get(operation_url, headers=foreign_headers).status_code == 404
 
 
 @pytest.mark.live_signed_identity

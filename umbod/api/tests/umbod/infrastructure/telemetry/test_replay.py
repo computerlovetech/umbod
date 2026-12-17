@@ -2,6 +2,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
@@ -37,8 +38,8 @@ from umbod.infrastructure import (
     create_log_archive_replay_with_normalizer,
 )
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
-from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
-from umbod.infrastructure.telemetry.sqlite.values import to_microseconds
+from umbod.infrastructure.telemetry.retention_logging import create_archive_retention_signal
+from umbod.infrastructure.telemetry.values import to_microseconds
 
 pytestmark = pytest.mark.asyncio
 
@@ -136,7 +137,7 @@ async def test_repeat_replay_preserves_count_and_stored_archive(
     assert await _log_rows(runtime) == before
     async with runtime.connection() as connection:
         async with connection.execute(
-            "SELECT raw_payload, encoding, received_at_us, owner_id "
+            "SELECT raw_payload, encoding, received_at_us, owner_id, signal, payload_sha256, projection_state "
             "FROM analytics_raw_batches WHERE id = 1"
         ) as cursor:
             archived = tuple(await cursor.fetchone())
@@ -145,7 +146,10 @@ async def test_repeat_replay_preserves_count_and_stored_archive(
             "FROM analytics_logs WHERE raw_batch_id = 1 ORDER BY raw_record_index"
         ) as cursor:
             rows = await cursor.fetchall()
-    assert archived == (batch.raw_payload, encoding, to_microseconds(_RECEIPT), _OWNER.owner_id)
+    assert archived == (
+        batch.raw_payload, encoding, to_microseconds(_RECEIPT), _OWNER.owner_id,
+        "logs", sha256(batch.raw_payload).hexdigest(), "pending",
+    )
     assert _SKILL.encode() in archived[0]
     assert [row[3] for row in rows] == [0, 1]
     assert rows[1][0] == to_microseconds(_RECEIPT)
@@ -226,17 +230,31 @@ async def test_expiry_while_applying_rolls_back_replacement(
 
 
 async def test_parse_failure_does_not_change_rows_or_expose_payload(runtime: SqliteAnalyticsRuntime) -> None:
+    batch = _codex_batch("json").model_copy(update={"raw_payload": _SKILL.encode()})
+    await runtime.create_writer().append_logs(batch)
+    before = await _log_rows(runtime)
+
+    with pytest.raises(ReplayNormalizationFailed, match=r"^Archived log normalization failed$") as failure:
+        await create_log_archive_replay(runtime).apply(_BATCH)
+
+    assert failure.value.__context__ is None
+    assert await _log_rows(runtime) == before
+
+
+async def test_tampering_blocks_preview_and_apply_until_restored(runtime: SqliteAnalyticsRuntime) -> None:
     batch = _codex_batch("json")
     await runtime.create_writer().append_logs(batch)
     async with runtime.connection() as connection:
         async with connection.execute(
-            "UPDATE analytics_raw_batches SET raw_payload = ?", (_SKILL.encode(),)
+            "UPDATE analytics_raw_batches SET raw_payload = ?", (batch.raw_payload + b" ",)
         ):
             await connection.commit()
     before = await _log_rows(runtime)
 
     replay = create_log_archive_replay(runtime)
-    with pytest.raises(ReplayNormalizationFailed, match=r"^Archived log normalization failed$") as failure:
+    with pytest.raises(ReplayArchiveUnavailable, match=r"^Archived log batch is unavailable$"):
+        await replay.preview(_BATCH)
+    with pytest.raises(ReplayArchiveUnavailable, match=r"^Archived log batch is unavailable$") as failure:
         await replay.apply(_BATCH)
 
     assert failure.value.__context__ is None

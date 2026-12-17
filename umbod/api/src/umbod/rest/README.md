@@ -8,7 +8,7 @@ description: "FastAPI delivery for administration, authenticated users, system e
 
 - [config.py](./config.py) — REST, CORS, authentication, and user profile settings.
 - [__init__.py](./__init__.py) — Deferred package exports preserving original owner identities.
-- [activity/](./activity/README.md) — Owner-scoped MCP usage summaries, harness activity, and harness session reads.
+- [activity/](./activity/README.md) — Personal operation reports, conversations, usage and collection health.
 - [admin_overview/](./admin_overview/README.md) — Overview metadata summary.
 - [agent_behaviour/](./agent_behaviour/README.md) — Published behaviour configuration and administrator-only self-report inspection.
 - [skills/](./skills/README.md) — Administrator-only source configuration, publication, and group skill grants.

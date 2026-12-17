@@ -19,7 +19,7 @@ from umbod.infrastructure.connections.sqlite import open_connection
 
 from .database import validate_path
 from .schema import validate_current_schema
-from .values import to_microseconds
+from ..values import to_microseconds
 
 
 @asynccontextmanager
@@ -59,7 +59,7 @@ class SqliteLogArchiveBackfill:
         async with _archive_operation():
             async with self._reader.execute(
                 "SELECT id FROM analytics_raw_batches "
-                "WHERE received_at_us >= ? AND received_at_us < ? AND received_at_us > ? "
+                "WHERE signal = 'logs' AND received_at_us >= ? AND received_at_us < ? AND received_at_us > ? "
                 "ORDER BY received_at_us, id LIMIT ?",
                 parameters,
             ) as cursor:

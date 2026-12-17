@@ -22,12 +22,15 @@ class TelemetryAnalyticsConfig(ConfigModel):
     enabled: bool = False
     sqlite_path: str = defaults.TELEMETRY_ANALYTICS_SQLITE_PATH
     raw_archive_enabled: bool = False
+    raw_archive_all_signals: bool = False
     raw_archive_retention_days: int = Field(default=defaults.TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS, gt=0)
 
     @model_validator(mode="after")
-    def validate_archive_requires_analytics(self) -> Self:
+    def validate_archive_settings(self) -> Self:
         if self.raw_archive_enabled and not self.enabled:
             raise ValueError("Telemetry raw archive requires telemetry analytics to be enabled")
+        if self.raw_archive_all_signals and not self.raw_archive_enabled:
+            raise ValueError("Archiving all telemetry signals requires the raw archive to be enabled")
         return self
 
     @field_validator("sqlite_path")

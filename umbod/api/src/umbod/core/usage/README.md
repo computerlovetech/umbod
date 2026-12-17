@@ -14,6 +14,7 @@ description: Owner-scoped MCP completion records, canonical OTEL projection and 
 - [otel.py](./otel.py) — Allowlisted canonical OTEL Logs serialization.
 - [retention.py](./retention.py) — One-shot UTC retention with an inclusive retained-day boundary, independent of usage collection.
 - [schema.py](./schema.py) — Existing OTEL event ledger plus owner/day outcome and per-tool daily aggregate tables.
+- [partial.py](./partial.py) — Exact partial-day reads at UTC window boundaries.
 - [store.py](./store.py) — Replay-safe background batches, atomic daily counters, indexed retention, and owner/window top-five tool reads.
 
 # Related documentation

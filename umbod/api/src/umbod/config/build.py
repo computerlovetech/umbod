@@ -290,6 +290,7 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
             enabled=operator.telemetry_analytics_enabled,
             sqlite_path=operator.telemetry_analytics_sqlite_path,
             raw_archive_enabled=operator.telemetry_analytics_raw_archive_enabled,
+            raw_archive_all_signals=operator.telemetry_analytics_raw_archive_all_signals,
             raw_archive_retention_days=operator.telemetry_analytics_raw_archive_retention_days,
         ),
         filesystem=FilesystemRuntimeConfig(

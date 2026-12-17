@@ -13,6 +13,12 @@ def create_log_archive_replay(runtime: TelemetryAnalyticsRuntime) -> LogArchiveR
 def create_log_archive_replay_with_normalizer(
     runtime: TelemetryAnalyticsRuntime, normalizer: ReplayNormalizer,
 ) -> LogArchiveReplay:
+    from .postgresql.database import PostgreSQLAnalyticsRuntime
+
+    if isinstance(runtime, PostgreSQLAnalyticsRuntime):
+        from .postgresql.replay import PostgreSQLReplayArchive
+
+        return LogArchiveReplay(PostgreSQLReplayArchive(runtime), normalizer)
     if not isinstance(runtime, SqliteAnalyticsRuntime):
         raise TelemetryAnalyticsUnavailable("Telemetry archive replay is unavailable")
     store = SqliteReplayArchive(runtime.ready_connection, runtime.ready_connection, runtime.archive_cutoff_us)

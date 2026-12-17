@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from pydantic import JsonValue
 
-from .models import UsageKind, UsageOutcome, UsageRecord
+from .models import UsageKind, UsageOutcome, UsageRecord, UsageTool, usage_tool_id
 
 
 _METHODS = {
@@ -31,6 +31,8 @@ def usage_otel_payload(record: UsageRecord) -> dict[str, JsonValue]:
         )
     ]
     attributes.append({'key': 'mcp.usage.duration_ms', 'value': {'doubleValue': record.duration_ms}})
+    if record.kind == UsageKind.TOOL and isinstance(record.tool, UsageTool):
+        attributes.append({'key': 'mcp.usage.tool_id', 'value': {'stringValue': usage_tool_id(record.tool.target)}})
     log: dict[str, JsonValue] = {
         'timeUnixNano': str(record.occurred_at_unix_nano),
         'observedTimeUnixNano': str(record.observed_at_unix_nano),

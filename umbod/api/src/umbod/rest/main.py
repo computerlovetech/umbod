@@ -95,7 +95,7 @@ from umbod.rest.telemetry_setup.claim_redaction import InstallClaimQueryRedactio
 from umbod.rest.telemetry_setup.install_claims import personal_router as personal_install_claim_router, public_router as public_install_claim_router
 from umbod.rest.telemetry.composition import (
     install_analytics_dependencies,
-    install_harness_activity_dependency,
+    install_collection_dependency,
 )
 from umbod.rest.users import create_user_profile_router
 from umbod.rest.users.jwks import (
@@ -293,7 +293,7 @@ def _mount_personal_app(
 
     _attach_dependency_factories(personal_app, dependency_factories)
     install_analytics_dependencies(personal_app, analytics_runtime)
-    install_harness_activity_dependency(personal_app, analytics_runtime)
+    install_collection_dependency(personal_app, analytics_runtime)
     install_oauth_diagnostics(personal_app, application_failures)
 
     def provide_app_config() -> AppConfig:

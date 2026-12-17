@@ -28,6 +28,10 @@ def get_telemetry_sink() -> TelemetrySink:
     return StdoutTelemetrySink()
 
 
+def get_raw_archive_all_signals() -> bool:
+    raise RuntimeError("Telemetry archive scope is not installed")
+
+
 def get_raw_archive_enabled() -> bool:
     raise RuntimeError("Telemetry raw archive configuration is not installed")
 

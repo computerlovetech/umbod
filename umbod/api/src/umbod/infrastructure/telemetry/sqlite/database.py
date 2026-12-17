@@ -1,6 +1,6 @@
 import asyncio
 import sqlite3
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -8,7 +8,7 @@ from pathlib import Path
 import aiosqlite
 
 from umbod.config.defaults import TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS
-from umbod.core.activity.ports import HarnessActivityReader
+from umbod.core.activity.ports import CollectionReader
 from umbod.core.signals import SignalPublisher
 from umbod.core.telemetry.analytics import (
     TelemetryAnalyticsReader,
@@ -25,8 +25,8 @@ from umbod.async_lifecycle import complete_cleanup
 from umbod.infrastructure.connections.sqlite import SQLiteConnectionDriver
 
 from .retention import archive_cutoff_us, expire_raw_archives, utc_now
-from .retention_events import ArchiveRetentionEvent
-from .retention_worker import (
+from ..retention_events import ArchiveRetentionEvent
+from ..retention_worker import (
     ASYNCIO_ARCHIVE_RETENTION_SCHEDULE,
     ArchiveRetentionSchedule,
     ArchiveRetentionWorker,
@@ -87,7 +87,8 @@ class SqliteAnalyticsRuntime:
         self._retention_schedule = ASYNCIO_ARCHIVE_RETENTION_SCHEDULE
         self._retention_days = TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS
         self._clock: Callable[[], datetime] = utc_now
-        self._sweeper: asyncio.Task[None] | None = None
+        self._workers: list[asyncio.Task[None]] = []
+        self._background_jobs: list[Callable[[], Awaitable[None]]] = []
         try:
             self._path = validate_path(database_path, protected_paths)
             self._protected_paths = tuple(path.absolute() for path in protected_paths)
@@ -142,6 +143,11 @@ class SqliteAnalyticsRuntime:
         runtime._retention_schedule = retention_schedule
         return runtime
 
+    def register_background_job(self, job: Callable[[], Awaitable[None]]) -> None:
+        if self._ready or self._closed:
+            raise RuntimeError("Analytics jobs must be registered before startup")
+        self._background_jobs.append(job)
+
     def archive_cutoff_us(self) -> int:
         return archive_cutoff_us(self._clock(), self._retention_days)
 
@@ -150,10 +156,10 @@ class SqliteAnalyticsRuntime:
 
         return SqliteAnalyticsReader(self)
 
-    def create_harness_activity_reader(self) -> HarnessActivityReader:
-        from .activity_reader import SqliteHarnessActivityReader
+    def create_collection_reader(self) -> CollectionReader:
+        from .collection_reader import SqliteCollectionReader
 
-        return SqliteHarnessActivityReader(self)
+        return SqliteCollectionReader(self)
 
     def create_writer(self) -> TelemetryAnalyticsWriter:
         from .writer import SqliteAnalyticsWriter
@@ -219,7 +225,8 @@ class SqliteAnalyticsRuntime:
             next_sweep = await worker.sweep_once()
             self._ready = True
             if not self._closed:
-                self._sweeper = asyncio.create_task(worker.run(next_sweep))
+                self._workers.append(asyncio.create_task(worker.run(next_sweep)))
+                self._workers.extend(asyncio.create_task(job()) for job in self._background_jobs)
 
     async def _expire_archives(self) -> None:
         async with self._operation():
@@ -251,9 +258,9 @@ class SqliteAnalyticsRuntime:
     async def _shutdown(self) -> None:
         async with self._condition:
             self._closed = True
-        if self._sweeper is not None:
-            self._sweeper.cancel()
-            await asyncio.gather(self._sweeper, return_exceptions=True)
+        for worker in self._workers:
+            worker.cancel()
+        await asyncio.gather(*self._workers, return_exceptions=True)
         async with self._condition:
             await self._condition.wait_for(lambda: self._active == 0)
         await self._connections.close()

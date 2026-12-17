@@ -165,6 +165,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'install_telemetry_receiver',
         'create_configured_analytics_runtime',
         'create_log_archive_backfill',
+        'retry_telemetry_projection',
         'create_log_archive_replay',
         'create_log_archive_replay_with_normalizer',
         'create_disabled_analytics_runtime',

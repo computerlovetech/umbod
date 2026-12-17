@@ -1,16 +1,17 @@
-from datetime import date, timedelta, timezone
+from datetime import date
 
 from umbod.core.persistence import (
     AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals,
     InsertCommand, LessThan, OneOf, Query, TransactionMode, Unordered, UpsertCommand,
 )
 from .models import (
-    OutcomeCounts, OwnedUsageQuery, UsageBatch, UsageCounts, UsageDay, UsageKind,
-    UsageOutcome, UsageRange, UsageRecord, UsageSummary, UsageTool, UsageTopTool, usage_tool_id,
+    OutcomeCounts, OwnedUsageWindow, UsageBatch, UsageCounts, UsageDay, UsageKind,
+    UsageOutcome, UsageRecord, UsageSummary, UsageTool, UsageTopTool, usage_tool_id,
 )
 from .otel import serialize_usage_otel, usage_occurred_at
+from .partial import PartialDayCounts
 from .schema import (
-    EVENT_DAY, EVENT_TABLE, ROLLUP_DAY, ROLLUP_KIND, ROLLUP_OUTCOME, ROLLUP_OWNER,
+    EVENT_DAY, EVENT_OWNER, EVENT_TABLE, ROLLUP_DAY, ROLLUP_KIND, ROLLUP_OUTCOME, ROLLUP_OWNER,
     ROLLUP_TABLE, UsageEventRow, UsageRollupKey, UsageRollupRow,
     TOOL_DAILY_DAY, TOOL_DAILY_OWNER, TOOL_DAILY_ID, TOOL_DAILY_TABLE, UsageToolDailyKey, UsageToolDailyRow,
 )
@@ -102,11 +103,11 @@ class DatabaseUsageStore:
             await session.delete(ROLLUP_TABLE, DeleteQuery(LessThan(ROLLUP_DAY, before.toordinal())))
             await session.delete(TOOL_DAILY_TABLE, DeleteQuery(LessThan(TOOL_DAILY_DAY, before.toordinal())))
 
-    async def count_usage(self, query: OwnedUsageQuery) -> UsageSummary:
-        as_of = query.as_of.astimezone(timezone.utc)
-        end = as_of.date() + timedelta(days=1)
-        start = end - timedelta(days=query.days)
-        days = tuple(start.toordinal() + offset for offset in range(query.days))
+    async def count_window(self, query: OwnedUsageWindow) -> UsageSummary:
+        dates = query.dates
+        days = tuple(range(dates.start.toordinal(), dates.end.toordinal()))
+        partial = PartialDayCounts(query)
+        partial_days = query.partial_days
         async with self._database.read_session() as session:
             rows = await session.find_many(
                 ROLLUP_TABLE,
@@ -120,12 +121,23 @@ class DatabaseUsageStore:
                     Equals(TOOL_DAILY_OWNER, query.owner_id), OneOf(TOOL_DAILY_DAY, days),
                 )), AllFields(), Unordered()),
             )
-        values = {(row.day, row.kind, row.outcome): row.count for row in rows}
+            events = ()
+            if partial_days:
+                events = await session.find_many(
+                    EVENT_TABLE,
+                    Query(AllOf((
+                        Equals(EVENT_OWNER, query.owner_id), OneOf(EVENT_DAY, tuple(partial_days)),
+                    )), AllFields(), Unordered()),
+                )
+        for event in events:
+            partial.include(event)
+        values = {(row.day, row.kind, row.outcome): row.count for row in rows if row.day not in partial_days}
+        values.update(partial.values)
         return UsageSummary(
-            range=UsageRange(start=start, end=end, timezone="UTC"),
-            as_of=as_of,
+            range=dates,
+            as_of=query.as_of,
             totals=_counts(values, days),
-            top_tools=_top_tools(tuple(tool_rows)),
+            top_tools=_top_tools(partial.restrict_tools(tuple(tool_rows))),
             daily=tuple(
                 UsageDay(date=date.fromordinal(day), counts=_counts(values, (day,)))
                 for day in days

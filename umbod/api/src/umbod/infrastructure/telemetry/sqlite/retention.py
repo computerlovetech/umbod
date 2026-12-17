@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import aiosqlite
 
-from .values import to_microseconds
+from ..values import to_microseconds
 
 
 def utc_now() -> datetime:

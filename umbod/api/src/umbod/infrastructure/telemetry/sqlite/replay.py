@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from hashlib import sha256
 
 import aiosqlite
 
@@ -13,7 +14,7 @@ from umbod.core.telemetry.analytics.replay import (
 )
 from umbod.core.telemetry.analytics.write_models import LogArchiveSource
 
-from .values import from_microseconds, to_microseconds
+from ..values import from_microseconds, to_microseconds
 from .writer import insert_log_rows
 
 
@@ -53,14 +54,18 @@ class SqliteReplayArchive:
         self, connection: aiosqlite.Connection, batch: ReplayBatch,
     ) -> LogArchiveSource:
         async with connection.execute(
-            "SELECT raw_payload, encoding, received_at_us, owner_id "
-            "FROM analytics_raw_batches WHERE id = ? AND received_at_us > ?",
+            "SELECT raw_payload, encoding, received_at_us, owner_id, payload_sha256 "
+            "FROM analytics_raw_batches WHERE signal = 'logs' AND id = ? AND received_at_us > ?",
             (batch.batch_id, self._archive_cutoff_us()),
         ) as cursor:
             row = await cursor.fetchone()
         if row is None:
             raise ReplayArchiveUnavailable("Archived log batch is unavailable")
-        raw_payload, encoding, received_at_us, owner_id = row
+        raw_payload, encoding, received_at_us, owner_id, digest = row
+        if not isinstance(raw_payload, bytes) or (
+            digest is not None and sha256(raw_payload).hexdigest() != digest
+        ):
+            raise ReplayArchiveUnavailable("Archived log batch is unavailable")
         self._check_expiry(received_at_us)
         return LogArchiveSource(
             raw_payload=raw_payload,

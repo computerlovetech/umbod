@@ -13,6 +13,6 @@ description: "Shared chart projections and connector catalogue contracts and sta
 - [infrastructure/](./infrastructure/) — Workspace connector catalogue adapters for GET `/me/connectors` and in-memory tests.
 - [presentation.ts](./presentation.ts) — Native, MCP server and Portable labels and kind-qualified sidebar identities.
 - [state/](./state/) — Connector selection, identity fencing and capability search.
-- [MCP usage schema](../usage/usage-schemas.ts) — Validated personal UTC usage snapshots.
+- [MCP usage schema](../usage/usage-schemas.ts) — Personal usage totals and daily counts for exact windows spanning up to 91 UTC dates.
 - [Personal activity](../insights/activity/README.md) — Dashboard activity contracts, state, and account lifecycle.
 - [test-fixtures.ts](./test-fixtures.ts) — Catalogue test fixtures.
