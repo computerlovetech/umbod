@@ -89,8 +89,8 @@ def main(arguments: Sequence[str], runner: ProcessRunner = subprocess.run) -> in
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
         epilog=(
-            "Defaults: uv run --locked pytest with quiet output (-q), four\n"
-            "workers (-n 4), and work-stealing (--dist=worksteal).\n"
+            "Defaults: uv run --locked pytest with quiet output (-q), two\n"
+            "workers (-n 2), and work-stealing (--dist=worksteal).\n"
             "Tests run from umbod/api regardless of the caller's working directory.\n"
             "Coverage is off unless --cov is supplied.\n"
             "Output is buffered until the test process finishes; progress lines are omitted.\n"
@@ -121,7 +121,7 @@ def main(arguments: Sequence[str], runner: ProcessRunner = subprocess.run) -> in
     analysis_args = ["--durations=10", "--durations-min=0.01"] if options.analyse else []
     command = [
         TEST_MODULES[options.module],
-        "-q", "-n", "4", "--dist=worksteal", *analysis_args, *pytest_args,
+        "-q", "-n", "2", "--dist=worksteal", *analysis_args, *pytest_args,
     ]
     try:
         if options.cpu:
