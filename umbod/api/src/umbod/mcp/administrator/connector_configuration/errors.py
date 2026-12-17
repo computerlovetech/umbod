@@ -40,6 +40,26 @@ _REJECTION_DETAILS: dict[str, ToolErrorDetails] = {
             correction="Read the current configuration before preparing updated revisions.",
         ),),
     ),
+    "tool_exposure_revision_conflict": ToolErrorDetails(
+        code="tool_exposure_revision_conflict",
+        message="Tool exposure changed. Inspect the connector and use the current exposure revision.",
+        issues=(),
+    ),
+    "unknown_group": ToolErrorDetails(
+        code="unknown_group",
+        message="Exposure overrides require registered groups. Use exact group IDs from list_groups.",
+        issues=(),
+    ),
+    "direct_tools_required": ToolErrorDetails(
+        code="direct_tools_required",
+        message="UploadedFile tools require Direct mode, including all group overrides.",
+        issues=(),
+    ),
+    "invalid_provider_key": ToolErrorDetails(
+        code="invalid_provider_key",
+        message="This connector ID cannot identify a tool provider. Check the ID from list_connectors.",
+        issues=(),
+    ),
     "duplicate_target": ToolErrorDetails(
         code="duplicate_target",
         message="The desired state contains duplicate configuration targets.",

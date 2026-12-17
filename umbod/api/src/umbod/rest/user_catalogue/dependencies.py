@@ -28,6 +28,8 @@ from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.permissions.runtime import ConnectorGrants
 from umbod.core.persistence import ReadPlan, TransactionMode
+from umbod.core.tool_exposure import gateway_enabled
+from umbod.core.system_settings.provider_exposure import read_provider_exposure
 from umbod.core.user_catalogue import CatalogueSource, UserCatalogueReader, UserCatalogueService
 from umbod.core.user_catalogue.in_memory import InMemoryCatalogueSource
 from umbod.core.user_catalogue.portable import PortableCatalogueSource
@@ -43,7 +45,7 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 
 from .caller import CatalogueCaller, get_catalogue_caller
 from .ports import PersonalCatalogueStoreSupplier
-from .projection import CapabilityNameKey, CollisionSafeSource, duplicate_names, gateway_tools_unavailable
+from .projection import CapabilityNameKey, CollisionSafeSource, duplicate_names, gateway_tools_unavailable, unavailable_provider_tools
 
 
 def get_portable_projection(
@@ -142,7 +144,8 @@ async def get_user_catalogue(
         )
         sources.append(SharedCatalogueSource(catalog, availability, descriptions))
     names: dict[CapabilityNameKey, str] = {}
-    gateway = settings.mcp.connector_tool_exposure_mode in ("deferred", "codemode")
+    policies = await read_provider_exposure(factories.persistence_runtime.database)
+    gateway = gateway_enabled(policies)
     for binding in native_capabilities:
         identity = binding.identity
         if identity.capability_kind == "tool" and (gateway or await publishing.is_published(identity.connector_id)):
@@ -160,9 +163,7 @@ async def get_user_catalogue(
             if identity.capability_kind == "prompt" else identity.capability_key
         )
         names[("downstream_mcp", identity.connector_id, identity.capability_kind, identity.capability_key)] = name
-    descriptors = await portable.read_tools() if supports_portable_tools(
-        settings.mcp.connector_tool_exposure_mode, settings.mcp.auth_mode,
-    ) else ()
+    descriptors = await portable.read_tools() if supports_portable_tools(settings.mcp.auth_mode) else ()
     sources.append(PortableCatalogueSource(descriptors, policy.grants))
     for entry in descriptors:
         operation = entry.tool.operation_name
@@ -181,17 +182,21 @@ async def get_user_catalogue(
         definition.connector_id for definition in definition_list.definitions
         if uses_personal_oauth(definition)
     }
-    invalid_shared_tools = any(
-        identity in blocked or not namespace.allows(name, identity[1], False)
-        for identity, name in names.items()
+    invalid_shared_ids = {
+        identity[1] for identity, name in names.items()
         if identity[0] == "downstream_mcp" and identity[2] == "tool" and identity[1] not in personal_ids
+        and (identity in blocked or not namespace.allows(name, identity[1], False))
+    }
+    blocked = blocked.union(
+        identity for identity in names
+        if identity[0] == "downstream_mcp" and identity[2] == "tool" and identity[1] in invalid_shared_ids
     )
-    if invalid_shared_tools:
-        blocked = blocked.union(
-            identity for identity in names if identity[0] == "downstream_mcp" and identity[2] == "tool"
-        )
-    if gateway and gateway_tools_unavailable(names, namespace, frozenset(personal_ids)):
-        blocked = blocked.union(identity for identity in names if identity[2] == "tool")
+    if policies:
+        unavailable = gateway and gateway_tools_unavailable(names, namespace, frozenset(personal_ids))
+        grants = tuple([await state.permissions.list_group_permissions(group) for group in groups.group_ids])
+        blocked = blocked.union(unavailable_provider_tools(
+            names, policies, grants, gateway_unavailable=unavailable,
+        ))
     return UserCatalogueService(
         tuple(CollisionSafeSource(source, names, namespace, blocked) for source in sources),
         settings.personal_connections.enabled, captured.identity_key,

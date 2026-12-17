@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import httpx2
 import pytest
+from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from cryptography.fernet import Fernet
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -119,9 +120,10 @@ def _transport(app: Starlette, token: SecretStr) -> StreamableHttpTransport:
 
 
 @asynccontextmanager
-async def _agent_session(path: Path, mode: ExposureMode, *, stateless: bool) -> AsyncIterator[_AgentSession]:
+async def _agent_session(path: Path, mode: ExposureMode) -> AsyncIterator[_AgentSession]:
     runtime = await prepared_inmemory_runtime()
     try:
+        await seed_provider_exposure(runtime.database, provider_exposure(mode, "slack"))
         permissions = await create_group_permission_store(runtime.database)
         await _grant_permissions(permissions, _ALLOWED)
         activations = await create_capability_activation_store(runtime.database)
@@ -135,7 +137,7 @@ async def _agent_session(path: Path, mode: ExposureMode, *, stateless: bool) -> 
             display_name="Automation", group_id=_GROUP, expires_at=datetime.now(UTC) + timedelta(hours=1),
         ))
         settings = MCPAppSettings(
-            mcp=MCPSettings(auth_mode="oidc", connector_tool_exposure_mode=mode),
+            mcp=MCPSettings(auth_mode="oidc"),
             oidc=OIDCSettings(provider="google", client_id="oauth-client", client_secret="oauth-secret", required_scopes=["read"]),
             oauth_storage=OIDCOAuthStorageSettings(directory=str(path / "oauth"), encryption_key=Fernet.generate_key().decode()),
         )
@@ -157,7 +159,7 @@ async def _agent_session(path: Path, mode: ExposureMode, *, stateless: bool) -> 
             invocations.append("extension")
             return "not allowed"
 
-        app = create_mcp_http_app(server, path="/mcp", stateless_http=stateless, max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES)
+        app = create_mcp_http_app(server, path="/mcp", max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES)
         async with (
             app.router.lifespan_context(app),
             httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://localhost") as http,
@@ -190,7 +192,7 @@ async def _invoke(client: Client, mode: ExposureMode, name: str) -> bool:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
 async def test_agent_http_discovers_and_invokes_only_current_exact_native_grants(tmp_path: Path, mode: ExposureMode) -> None:
-    async with _agent_session(tmp_path, mode, stateless=True) as session:
+    async with _agent_session(tmp_path, mode) as session:
         assert await _discover(session.client, mode) == {"slack_read"}
         assert await _invoke(session.client, mode, "slack_read")
         if mode == "codemode":
@@ -214,7 +216,7 @@ async def test_agent_http_discovers_and_invokes_only_current_exact_native_grants
 
 @pytest.mark.asyncio
 async def test_agent_cannot_run_an_ask_tool_without_human_approval(tmp_path: Path) -> None:
-    async with _agent_session(tmp_path, "direct", stateless=True) as session:
+    async with _agent_session(tmp_path, "direct") as session:
         policy = DatabaseConnectorInvocationPolicyStore(session.database)
         await policy.compare_and_set_batch((ConnectorInvocationPolicyUpdate(
             key=ConnectorInvocationPolicyKey("native", "slack", "read"), mode="ask", expected_revision=0,
@@ -251,7 +253,7 @@ async def test_replaced_group_after_bearer_verification_cannot_authorize_stale_a
         return ReplacingGroupReader()
 
     monkeypatch.setattr("umbod.mcp.public_app.create_group_instance_permission_reader", replace_group_on_permission_read)
-    async with _agent_session(tmp_path, "deferred", stateless=True) as session:
+    async with _agent_session(tmp_path, "deferred") as session:
         if operation == "discovery":
             assert await session.client.list_tools() == []
         else:
@@ -263,7 +265,7 @@ async def test_replaced_group_after_bearer_verification_cannot_authorize_stale_a
 
 @pytest.mark.asyncio
 async def test_revoked_agent_is_rejected_on_the_next_http_request_with_same_session(tmp_path: Path) -> None:
-    async with _agent_session(tmp_path, "direct", stateless=False) as session:
+    async with _agent_session(tmp_path, "direct") as session:
         headers = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
         authorized = {"Authorization": f"Bearer {session.token.get_secret_value()}"}
         initialized = await session.http.post("/mcp", headers={**headers, **authorized}, json={
@@ -288,7 +290,7 @@ async def test_revoked_agent_is_rejected_on_the_next_http_request_with_same_sess
 
 @pytest.mark.asyncio
 async def test_enabled_portable_submission_never_accepts_agent_credentials(tmp_path: Path) -> None:
-    async with _agent_session(tmp_path, "direct", stateless=False) as session:
+    async with _agent_session(tmp_path, "direct") as session:
         await create_system_settings_service(session.database).set_portable_connectors_enabled(
             "administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=True),
         )

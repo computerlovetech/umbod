@@ -8,10 +8,10 @@ from uuid import UUID
 
 import httpx
 import pytest
-from fastmcp import Client, FastMCP
+from fastmcp import Client, Context, FastMCP
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.client.transports import FastMCPTransport
-from mcp.shared.exceptions import MCPError
+from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.types import CallToolResult, ElicitResult as WireElicitResult, InputRequiredResult
 
 from umbod.core.callers import AuthenticationProvenance
@@ -21,7 +21,7 @@ from umbod.core.filesystem import (
 from umbod.core.filesystem.deletion.service import DeletionService
 from umbod.core.system_settings import UpdateSystemSettings, create_system_settings_service
 from umbod.infrastructure import create_access_control_driver, create_namespace_driver
-from tests.umbod.mcp.test_http_transport import HEADERS, rpc_result
+from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink, StdoutMcpToolInvocationLogSink
@@ -193,7 +193,7 @@ async def test_denied_approval_preserves_node_and_namespace_authority(
 
 
 @pytest.mark.asyncio
-async def test_stateless_legacy_http_cannot_delete_without_backchannel(
+async def test_legacy_http_cannot_delete_without_backchannel(
     filesystem_state: FilesystemState, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
     output = StringIO()
@@ -203,18 +203,20 @@ async def test_stateless_legacy_http_cannot_delete_without_backchannel(
     )
     delete_file = AsyncMock()
     monkeypatch.setattr(DeletionService, "delete_file", delete_file)
+    monkeypatch.setattr(Context, "elicit", AsyncMock(side_effect=NoBackChannelError("elicitation/create")))
     node_id, _ = await prepare_file(filesystem)
     namespace = create_namespace_driver(database=filesystem.database)
     policies = create_access_control_driver(database=filesystem.database)
     before = await namespace.get_node(UUID(node_id))
     owner = await policies.get_owner(UUID(node_id))
     app = create_mcp_http_app(
-        filesystem.server, path="/mcp", stateless_http=True,
+        filesystem.server, path="/mcp",
         max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
     )
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
-            response = await client.post("/mcp", headers={**HEADERS, "MCP-Protocol-Version": "2025-11-25"}, json={
+            await initialize_session(client)
+            response = await client.post("/mcp", headers=HEADERS, json={
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": {"name": TOOL, "arguments": {"node_id": node_id, "expected_revision": 1}},
             })

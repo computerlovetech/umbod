@@ -10,6 +10,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.
 - [principal.py](./principal.py) — Authenticated administrator principal capture.
+- [internal_exposure.py](./internal_exposure.py) — Administrator access and revision checks for filesystem and agent behaviour tool exposure.
 - [personal_tools.py](./personal_tools.py) — Administrator review and revision-checked activation of discovered personal MCP contracts.
 - [portable.py](./portable.py) — Authorizes managed portable inspection, explicit publication and independent tool activation through the same readiness and storage checks as Administration.
 - [operation_facade.py](./operation_facade.py) — Discovery, inspection and change dispatch to administrator operations.

@@ -53,6 +53,22 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
                              "expected_revision": policy["revision"], "operations": [change]}}
         enabled = await client.call_tool("admin_apply", patch)
         assert enabled.structured_content["result"]["result"]["candidates"][0]["activation_status"] == "enabled"
+        connector = {"connector_kind": "downstream_mcp", "connector_id": "personal"}
+        exposed = await client.call_tool("admin_apply", {"request": {
+            "operation": "update_connector_configuration", "connector": connector,
+            "desired_state": {"operations": [{
+                "operation": "set_tool_exposure", "expected_revision": 0, "policy": {"mode": "deferred", "groups": {}},
+            }]},
+        }})
+        configuration = await client.call_tool("admin_inspect", {"request": {
+            "operation": "read_connector_configuration", "connector": connector,
+        }})
+        assert configuration.structured_content["result"]["result"] == exposed.structured_content["result"]["result"]
+        assert configuration.structured_content["result"]["result"]["exposure"] == {
+            "revision": 1, "policy": {"mode": "deferred", "groups": {}},
+        }
+        personal = await client.call_tool("admin_inspect", inspect)
+        assert personal.structured_content["result"]["result"] == enabled.structured_content["result"]["result"]
         generic = await client.call_tool("admin_apply", {"request": {
             "operation": "update_connector_configuration",
             "connector": {"connector_kind": "downstream_mcp", "connector_id": "personal"},

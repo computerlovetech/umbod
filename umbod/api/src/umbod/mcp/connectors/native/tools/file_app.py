@@ -2,7 +2,6 @@ from hashlib import sha256
 from inspect import Parameter, Signature, signature
 from typing import Any
 
-from fastmcp import FastMCP
 from fastmcp.apps import FastMCPApp
 from fastmcp.tools import ToolResult
 from prefab_ui.actions import ShowToast
@@ -13,6 +12,7 @@ from prefab_ui.components.control_flow import If
 from prefab_ui.rx import ERROR, RESULT, STATE, Rx
 
 from umbod.core.connectors.native.runtime.tools import ConnectorToolMapping
+from umbod.mcp.tools import McpToolRegistry
 from umbod.mcp.connectors.native.tools.definition.naming import _tool_name
 from umbod.mcp.connectors.native.tools.file_input import StrictUploadedFilePayloadAdapter, UploadedFilePayloadConverter, UploadedFileWirePayload, uploaded_file_parameter_name
 from umbod.mcp.connectors.native.tools.invocation.ports import ConnectorToolInvoker
@@ -53,7 +53,7 @@ class ConnectorFileInputApp:
         self._converter = converter
         self._maximum_bytes = maximum_bytes
 
-    def register(self, mcp: FastMCP) -> ConnectorFileAppRegistration:
+    def register(self, registry: McpToolRegistry) -> ConnectorFileAppRegistration:
         mapping = self._mapping
         file_parameter = uploaded_file_parameter_name(mapping.operation)
         if file_parameter is None:
@@ -106,7 +106,7 @@ class ConnectorFileInputApp:
                         Button("Submit", on_click=submit_action)
             return PrefabApp(view=view, state={"pending": [], "result": RESULT})
 
-        mcp.add_provider(app)
+        registry.mount(app)
         return registration
 
 
@@ -150,7 +150,7 @@ class FastMcpConnectorFileToolRegistrar:
 
     def register(
         self,
-        mcp: FastMCP,
+        registry: McpToolRegistry,
         mapping: ConnectorToolMapping,
         invoker: ConnectorToolInvoker,
     ) -> None:
@@ -164,4 +164,4 @@ class FastMcpConnectorFileToolRegistrar:
             invoker,
             self._converter,
             self._maximum_bytes,
-        ).register(mcp)
+        ).register(registry)

@@ -169,9 +169,7 @@ def settings(
             auth_mode="single_test_user",
             test_bearer_token=token,
             permission_group_claim="groups",
-            connector_tool_exposure_mode="codemode",
             downstream_discovery_enabled=False,
-            stateless_http=True,
         ),
         endpoints={"mcp_base_url": "http://localhost"},
         feature_toggles={"mcp_administrator_enabled": mcp_administrator_enabled},
@@ -937,6 +935,9 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
     )
     desired_state = {
         "operations": [
+            {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {
+                "mode": "deferred", "groups": {"engineering": {"mode": "code_mode"}},
+            }},
             activate("tool", "listItems", "disabled"),
             invocation_policy("listItems", "direct", 1),
             {"operation": "set_capability_description", "description": "Combined inventory description", "expected_revision": 1},
@@ -951,8 +952,8 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
     changed = await configuration.upsert_raw(desired_state)
     repeated_state = {
         "operations": [
-            operation | {"expected_revision": 2}
-            if operation["operation"] in {"set_capability_invocation_policy", "set_capability_description"}
+            operation | {"expected_revision": operation["expected_revision"] + 1}
+            if "expected_revision" in operation
             else operation
             for operation in desired_state["operations"]
         ],
@@ -962,6 +963,10 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
 
     expected = {
         "connector": _connector_state(changed)["connector"],
+        "exposure": {"revision": 1, "policy": {
+            "mode": "deferred",
+            "groups": {"engineering": {"mode": "code_mode"}},
+        }},
         "capabilities": [
             {
                 "capability_kind": "tool",
@@ -995,6 +1000,44 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
     assert _connector_state(unchanged) == expected
     assert read_back.is_error is False
     assert _connector_state(read_back) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("operations", "code"), [
+    ([{"expected_revision": 1, "policy": {"mode": "direct", "groups": {}}}], "tool_exposure_revision_conflict"),
+    ([{"expected_revision": 0, "policy": {"mode": "direct", "groups": {"missing": {"mode": "deferred"}}}}], "unknown_group"),
+    ([{"expected_revision": 0, "policy": {"mode": "direct", "groups": {}}}] * 2, "duplicate_target"),
+])
+async def test_rejected_exposure_preserves_activation_and_grants(
+    create_journey: AdminConnectorConfigurationJourneyFactory, operations: list[dict[str, object]], code: str,
+) -> None:
+    configuration = AdminConnectorConfigurationDsl(await create_journey(administrator()))
+    before = await configuration.read()
+    rejected = await configuration.upsert_raw({"operations": [
+        activate("tool", "listItems", "disabled"),
+        {"operation": "update_group_permissions", "group_id": "engineering", "connector_status": "disabled"},
+        *({"operation": "set_tool_exposure", **op} for op in operations),
+    ]})
+    assert rejected.is_error
+    assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == code
+    assert _connector_state(await configuration.read()) == _connector_state(before)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", [
+    {"expected_revision": True, "policy": {"mode": "direct", "groups": {}}},
+    {"expected_revision": -1, "policy": {"mode": "direct", "groups": {}}},
+    {"expected_revision": 0, "policy": {"mode": "direct", "code_mode": True, "groups": {}}},
+    {"expected_revision": 0, "policy": {"mode": "direct", "groups": {"engineering": {"mode": "invalid"}}}},
+])
+async def test_invalid_exposure_arguments_leave_configuration_unchanged(
+    create_journey: AdminConnectorConfigurationJourneyFactory, operation: dict[str, object],
+) -> None:
+    configuration = AdminConnectorConfigurationDsl(await create_journey(administrator()))
+    before = await configuration.read()
+    rejected = await configuration.upsert_raw({"operations": [{"operation": "set_tool_exposure", **operation}]})
+    assert rejected.is_error
+    assert _connector_state(await configuration.read()) == _connector_state(before)
 
 
 @pytest.mark.asyncio

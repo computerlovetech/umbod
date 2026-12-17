@@ -11,6 +11,9 @@ class InMemoryConnectorConfigurationCatalog:
         self._connectors = connectors
         self._capabilities = capabilities
 
+    def requires_direct_tools(self, connector: ConnectorReference) -> bool:
+        return False
+
     async def has_connector(self, connector: ConnectorReference) -> bool:
         return connector in self._connectors
 

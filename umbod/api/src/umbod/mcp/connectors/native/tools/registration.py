@@ -28,10 +28,13 @@ from umbod.mcp.connectors.native.tools.infrastructure.dependencies import get_al
 from umbod.mcp.connectors.native.tools.infrastructure.client_notifications import (
     install_tool_list_changed_notifier,
 )
-from umbod.mcp.connectors.native.tools.deployment_modes import ConnectorToolExposureMode
-from umbod.mcp.connectors.native.tools.deployment_modes.resolver import (
-    connector_tool_deployment_factory,
-)
+from umbod.core.tool_exposure import ProviderExposureMap
+from umbod.mcp.tools.exposure import DirectToolExposure, ProviderRouting, validate_provider_exposure
+from umbod.mcp.connectors.native.tools.deployment_modes.direct import DirectConnectorToolDeploymentFactory
+from umbod.mcp.connectors.native.tools.deployment_modes.codemode.tools import register_connector_code_mode_tool
+from umbod.mcp.connectors.native.tools.deployment_modes.deferred.tools import register_connector_execute_tool
+from umbod.mcp.connectors.native.tools.discovery.tools import register_connector_search_tool
+from umbod.mcp.connectors.native.tools.discovery.search import InMemoryFuzzyConnectorToolSearch
 from umbod.core.capabilities import CapabilityActivation, CapabilityPermissionPolicy
 from umbod.core.connectors.native.capabilities import ConnectorToolRuntimeStateReader
 from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolErrorFormatter
@@ -41,7 +44,7 @@ from umbod.mcp.connectors.native.tools.runtime.registry import (
     create_connector_tool_invoker_factory,
 )
 from umbod.mcp.connectors.native.tools.definition.naming import _tool_name
-from umbod.mcp.tools.registration import McpObservedToolRegistrar
+from umbod.mcp.tools import McpToolRegistry
 from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolIdentity, ToolInventoryObserved
 from umbod.mcp.signals.execution import McpToolExecutionPipelineFactory
 
@@ -66,7 +69,7 @@ class ConnectorToolRegistrationOptions(Model):
     execution_permissions: SkipValidation[CapabilityPermissionPolicy]
     signals: SkipValidation[McpSignals]
     execution_pipelines: SkipValidation[McpToolExecutionPipelineFactory]
-    connector_tool_exposure_mode: ConnectorToolExposureMode = "direct"
+    provider_exposure: ProviderExposureMap = Field(default_factory=dict)
     connector_code_execution_timeout_seconds: float = 30.0
     maximum_uploaded_file_bytes: int = Field(
         default=DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES,
@@ -95,18 +98,15 @@ async def register_connector_tools(
     connector_tool_mappings = cast(
         Sequence[ConnectorToolMapping], resolved_options.connector_tool_mappings
     )
-    if resolved_options.connector_tool_exposure_mode != "direct" and any(
-        uploaded_file_parameter_name(mapping.operation) is not None
-        for mapping in connector_tool_mappings
-    ):
-        raise ValueError("UploadedFile connector tools are supported only in direct exposure mode")
+    routing = ProviderRouting(mcp, resolved_options.provider_exposure)
+    direct_only = frozenset(
+        f"connector:{mapping.connector_id}" for mapping in connector_tool_mappings
+        if uploaded_file_parameter_name(mapping.operation) is not None
+    )
+    validate_provider_exposure(resolved_options.provider_exposure, direct_only)
     error_formatter = resolved_options.error_formatter or ConnectorToolErrorFormatter()
     client_notifier = install_tool_list_changed_notifier(mcp)
-    deployment_factory = connector_tool_deployment_factory(
-        resolved_options.connector_tool_exposure_mode,
-        resolved_options.connector_code_execution_timeout_seconds,
-        resolved_options.maximum_uploaded_file_bytes,
-    )
+    deployment_factory = DirectConnectorToolDeploymentFactory(resolved_options.maximum_uploaded_file_bytes)
 
     async def admit_execution(identity: CapabilityIdentity) -> None:
         await registry.admit_execution(identity)
@@ -150,6 +150,8 @@ async def register_connector_tools(
         )
     )
     registry = RuntimeConnectorToolRegistry(
+        routing=routing,
+        direct_only=direct_only,
         schemas=_valid_configuration_schemas(
             cast(Sequence[Mapping[str, object]], resolved_options.connector_registrations)
         ),
@@ -179,20 +181,27 @@ async def register_connector_tools(
         exposure_strategy=exposure_strategy,
     )
     setattr(mcp, "connector_tool_registry", registry)
-    deployment_factory.register_fixed_tools(
-        mcp,
-        registry,
-        McpObservedToolRegistrar(
-            mcp,
-            McpInvocationPublisher(resolved_options.signals),
-        ),
-    )
+    native = {_tool_name(mapping): (mapping.connector_id, mapping.operation_name) for mapping in connector_tool_mappings}
+    mcp.add_transform(DirectToolExposure(routing, native))
+    _register_gateways(mcp, registry, resolved_options)
     await registry.reconcile_all()
     connector_publishing_store = resolved_options.connector_publishing_store
     if isinstance(connector_publishing_store, ConnectorPublishStateChangeSource):
         connector_publishing_store.subscribe_publish_state_changes(
             registry.handle_publish_state_changed
         )
+
+
+def _register_gateways(
+    mcp: FastMCP, registry: RuntimeConnectorToolRegistry, options: ConnectorToolRegistrationOptions,
+) -> None:
+    tools = McpToolRegistry(mcp)
+    provider, registrar = tools.new_observed_provider(McpInvocationPublisher(options.signals))
+    mcp.connector_tool_search = InMemoryFuzzyConnectorToolSearch()
+    register_connector_search_tool(mcp, registrar, provider, registry.routing)
+    register_connector_execute_tool(mcp, registrar)
+    register_connector_code_mode_tool(mcp, registrar, registry, options.connector_code_execution_timeout_seconds)
+    tools.mount(provider)
 
 
 def _registration_option_data(registration_options: Mapping[str, object]) -> dict[str, object]:
@@ -202,7 +211,6 @@ def _registration_option_data(registration_options: Mapping[str, object]) -> dic
         "connector_publishing_store": None,
         "connector_tool_mappings": None,
         "error_formatter": None,
-        "connector_tool_exposure_mode": "direct",
         "connector_code_execution_timeout_seconds": 30.0,
         "maximum_uploaded_file_bytes": DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES,
         **registration_options,

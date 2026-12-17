@@ -61,10 +61,7 @@ def _summary_view(data: dict[str, Any]) -> dict[str, Any]:
             "mode": data["admin_authentication"]["mode"],
             "required_membership": data["admin_authentication"]["required_membership"],
         },
-        "mcp": {
-            "auth_mode": data["mcp"]["auth_mode"],
-            "connector_tool_exposure_mode": data["mcp"]["connector_tool_exposure_mode"],
-        },
+        "mcp": {"auth_mode": data["mcp"]["auth_mode"]},
         "oidc": {"provider": data["oidc"]["provider"]},
     }
 

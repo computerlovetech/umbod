@@ -1,19 +1,18 @@
 from __future__ import annotations
 
-from asyncio import create_task, sleep, timeout
+from asyncio import timeout
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from socket import socket
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import httpx2
 import mcp.types as mt
 import pytest
-import uvicorn
+from tests.support.mcp_http import streaming_transport
 from fastmcp import Client, FastMCP
 from fastmcp.client.elicitation import ElicitationHandler, ElicitResult
 from fastmcp.client.transports import StreamableHttpTransport
@@ -31,6 +30,7 @@ from starlette.applications import Starlette
 from starlette.types import Receive, Scope, Send
 from umbod_sdk.connectors.api.http import HttpPostRequest, HttpRequest, HttpTransport, RawHttpResponse
 
+from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.connector_permissions import permission_grants
 from umbod.config.connector_encryption import ConnectorCiphers
@@ -323,6 +323,7 @@ class _Session:
     database: Database
     guest: _Runtime
     connector_id: UUID
+    other_ids: tuple[UUID, ...]
     refresh_permissions: Callable[[], Awaitable[bool]]
 
     def public_name(self, operation: str) -> str:
@@ -363,28 +364,6 @@ def _transport(
 
 
 @asynccontextmanager
-async def _legacy_transport(app: Starlette, bearer: str) -> AsyncIterator[StreamableHttpTransport]:
-    with socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        listener.listen(128)
-        server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
-        task = create_task(server.serve(sockets=[listener]))
-        try:
-            while not server.started:
-                if task.done():
-                    await task
-                    raise RuntimeError("Legacy MCP HTTP failed to start")
-                await sleep(0.01)
-            yield StreamableHttpTransport(
-                f"http://127.0.0.1:{listener.getsockname()[1]}/mcp",
-                headers={"Authorization": f"Bearer {bearer}"},
-            )
-        finally:
-            server.should_exit = True
-            await task
-
-
-@asynccontextmanager
 async def _modern_transport(
     app: Starlette, bearer: str, scoped_message: Callable[[], bool], ungranted_message: Callable[[], bool],
 ) -> AsyncIterator[StreamableHttpTransport]:
@@ -418,7 +397,6 @@ async def _session(
     grant: Literal["connector", "exact"],
     caller: Literal["member", "agent", "oidc"] = "member",
     *,
-    stateless: bool = True,
     scoped_message: Callable[[], bool] = lambda: False,
     ungranted_message: Callable[[], bool] = lambda: False,
     exposure: Exposure = "direct",
@@ -426,6 +404,7 @@ async def _session(
     mode: Literal["auto", "legacy"] = "auto",
     elicitation_handler: ElicitationHandler | None = None,
     live_http: bool = False,
+    second_provider: bool = False,
 ) -> AsyncIterator[_Session]:
     persistence = await prepared_inmemory_runtime()
     try:
@@ -436,6 +415,9 @@ async def _session(
         )
         connector_id = await _submitted_connector(database, guest)
         identity = portable_permission_id(connector_id)
+        other_ids = (await _submitted_connector(database, guest),) if second_provider else ()
+        policies = provider_exposure(exposure, identity, "other", *(portable_permission_id(uid) for uid in other_ids))
+        await seed_provider_exposure(database, policies)
         grants = await create_group_permission_store(database)
         await grants.update_group_permissions(
             permission_grants(
@@ -450,13 +432,13 @@ async def _session(
         auth: AuthProvider = oauth
         bearer = "verified-member"
         settings = MCPAppSettings(
-            mcp=MCPSettings(permission_group_claim="groups", connector_tool_exposure_mode=exposure),
+            mcp=MCPSettings(permission_group_claim="groups"),
             connector_security={"configuration_secret": _HTTP_SECRET},
         )
         if caller == "oidc":
             auth = _oidc_verifier(monkeypatch)
             settings = MCPAppSettings(
-                mcp=MCPSettings(auth_mode="oidc", permission_group_claim="groups", connector_tool_exposure_mode=exposure),
+                mcp=MCPSettings(auth_mode="oidc", permission_group_claim="groups"),
                 oidc=OIDCSettings(issuer_url=_ISSUER),
                 connector_security={"configuration_secret": _HTTP_SECRET},
             )
@@ -517,11 +499,10 @@ async def _session(
         app = create_mcp_http_app(
             server,
             path="/mcp",
-            stateless_http=stateless,
             max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
         )
         transport = (
-            _legacy_transport(app, bearer) if mode == "legacy"
+            streaming_transport(app, bearer) if mode == "legacy"
             else _modern_transport(app, bearer, scoped_message, ungranted_message)
         )
         async with transport as connection, Client(
@@ -533,6 +514,7 @@ async def _session(
                 database,
                 guest,
                 connector_id,
+                other_ids,
                 reloader.reload_group_permissions,
             )
     finally:
@@ -710,7 +692,7 @@ async def test_legacy_portable_ask_honors_elicitation_and_readmits(
         return {"value": True}
 
     async with timeout(10), _session(
-        monkeypatch, "exact", exposure=exposure, stateless=False, mode="legacy", elicitation_handler=decide,
+        monkeypatch, "exact", exposure=exposure, mode="legacy", elicitation_handler=decide,
     ) as session:
         revision = await _set_policy(session, operation, "ask", 0)
         if exposure == "codemode":
@@ -1343,7 +1325,7 @@ async def test_code_mode_search_and_execution_keep_canonical_identity(
 
 @pytest.mark.asyncio
 async def test_code_mode_aliases_preserve_exact_operation_and_json_argument_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _session(monkeypatch, "connector", exposure="codemode") as session:
+    async with _session(monkeypatch, "connector", exposure="codemode", second_provider=True) as session:
         response = await session.client.call_tool("search_tools", {"query": "read item", "connector_ids": [session.permission_id]})
         assert response.structured_content is not None
         matches = {match["operation_name"]: match for match in response.structured_content["matches"]}
@@ -1357,7 +1339,7 @@ async def test_code_mode_aliases_preserve_exact_operation_and_json_argument_keys
             assert result["final_value"] == {"result": {"operation": operation, "arguments": {"item-value": "one"}}}
         assert session.guest.invocations == list(_PARAMETERIZED_OPERATIONS)
 
-        other_id = await _submitted_connector(session.database, session.guest)
+        other_id, = session.other_ids
         other_permission = portable_permission_id(other_id)
         grants = await create_group_permission_store(session.database)
         await grants.update_group_permissions(permission_grants(_GROUP, (other_permission,), ()))
@@ -1644,7 +1626,7 @@ async def test_stateful_session_checks_the_scope_of_each_http_message(
         return scoped
 
     async with timeout(10):
-        async with _session(monkeypatch, "connector", stateless=False, scoped_message=current_scope, exposure=exposure) as session:
+        async with _session(monkeypatch, "connector", scoped_message=current_scope, exposure=exposure) as session:
             name = session.public_name("hallo_world")
 
             async def discovered_names() -> set[str]:
@@ -1683,7 +1665,7 @@ async def test_stateful_code_mode_binds_the_current_messages_verified_group_clai
         return ungranted
 
     async with timeout(10):
-        async with _session(monkeypatch, "exact", stateless=False, ungranted_message=current_ungranted, exposure="codemode") as session:
+        async with _session(monkeypatch, "exact", ungranted_message=current_ungranted, exposure="codemode") as session:
             name = session.public_name("hallo_world")
             call = f"{session.code_name('hallo_world')}(arguments={{}})"
             assert name in await _search_matches(session)

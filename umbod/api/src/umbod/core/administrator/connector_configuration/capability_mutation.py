@@ -1,6 +1,8 @@
 from collections.abc import Awaitable, Callable
 from typing import Literal, Protocol
 
+from pydantic import TypeAdapter
+
 from umbod.core.activation import (
     ActivationStatus,
     CapabilityActivationState,
@@ -40,8 +42,55 @@ from umbod.core.invocation import (
 from umbod.core.invocation.events import connector_invocation_policy_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.persistence import Database, DatabaseSession, Equals, TransactionMode
+from umbod.core.system_settings.provider_exposure import ExposureRejection, prepare_exposure, save_exposure_state
+from umbod.core.tool_exposure import ExposureState, ProviderKey
 
-from .models import CapabilityOperation
+from .models import CapabilityOperation, PatchOperation, SetToolExposure
+
+
+_PROVIDER_KEY = TypeAdapter(ProviderKey)
+
+
+def exposure_key(key: ConnectorCapabilityDescriptionKey) -> str:
+    return f"connector:{key.connector_id}"
+
+
+def validate_direct_tools(
+    required: bool, exposures: tuple[SetToolExposure, ...],
+) -> ConfigurationRejected | None:
+    if required and any(not op.policy.direct_only for op in exposures):
+        return ConfigurationRejected(error=ConfigurationError(
+            code="direct_tools_required", message="UploadedFile tools require Direct mode",
+        ))
+    return None
+
+
+async def _prepare_exposure(
+    session: DatabaseSession, key: ConnectorCapabilityDescriptionKey, operations: tuple[SetToolExposure, ...],
+) -> ExposureState | ConfigurationRejected | None:
+    if not operations:
+        return None
+    if len(operations) > 1:
+        return ConfigurationRejected(error=ConfigurationError(
+            code="duplicate_target", message="Only one exposure policy can be set",
+        ))
+    if key.kind == "downstream_mcp":
+        row = await session.find_one(
+            CONNECTOR_DEFINITION_TABLE, query_all(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, key.connector_id)),
+        )
+        if row is None:
+            return ConfigurationRejected(error=ConfigurationError(
+                code="capability_not_found", message="Downstream connector not found",
+            ))
+    if not _PROVIDER_KEY.validator.isinstance_python(exposure_key(key)):
+        return ConfigurationRejected(error=ConfigurationError(
+            code="invalid_provider_key", message="Connector ID cannot identify a tool provider",
+        ))
+    desired = operations[0]
+    result = await prepare_exposure(session, exposure_key(key), desired.expected_revision, desired.policy)
+    if isinstance(result, ExposureRejection):
+        return ConfigurationRejected(error=ConfigurationError(code=result.code, message=result.message))
+    return result
 
 
 class DescriptionSessionMutation(Protocol):
@@ -68,7 +117,7 @@ class CapabilityMutation:
         self._descriptions = descriptions
 
     async def apply(
-        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[CapabilityOperation, ...],
+        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[PatchOperation, ...],
         *, publish_tool_events: bool,
     ) -> MutationFailure | None:
         async def completed(_session: DatabaseSession) -> None:
@@ -77,7 +126,7 @@ class CapabilityMutation:
         return await self.apply_and_read(key, operations, completed, publish_tool_events=publish_tool_events)
 
     async def apply_and_read[T](
-        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[CapabilityOperation, ...],
+        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[PatchOperation, ...],
         read: Callable[[DatabaseSession], Awaitable[T]], *, publish_tool_events: bool,
     ) -> T | MutationFailure:
         try:
@@ -96,6 +145,21 @@ class CapabilityMutation:
         ))
 
     async def apply_in_session(
+        self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
+        operations: tuple[PatchOperation, ...], *, publish_tool_events: bool,
+    ) -> MutationFailure | None:
+        exposure = await _prepare_exposure(
+            session, key, tuple(op for op in operations if isinstance(op, SetToolExposure)),
+        )
+        if isinstance(exposure, ConfigurationRejected):
+            return exposure
+        changes = tuple(op for op in operations if not isinstance(op, SetToolExposure))
+        failure = await self._apply_capabilities(session, key, changes, publish_tool_events=publish_tool_events)
+        if failure is None and exposure is not None:
+            await save_exposure_state(session, exposure_key(key), exposure)
+        return failure
+
+    async def _apply_capabilities(
         self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
         operations: tuple[CapabilityOperation, ...], *, publish_tool_events: bool,
     ) -> MutationFailure | None:

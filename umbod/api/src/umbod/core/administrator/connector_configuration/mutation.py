@@ -33,7 +33,8 @@ from umbod.core.permissions.domain import (
 )
 from umbod.core.persistence import Database, DatabaseSession, TransactionMode
 
-from .capability_mutation import CapabilityMutation, DescriptionSessionMutation
+from .capability_mutation import CapabilityMutation, DescriptionSessionMutation, validate_direct_tools
+from .models import SetToolExposure
 
 
 class ConnectorConfigurationResultReader(Protocol):
@@ -79,6 +80,11 @@ class CatalogAdministratorConfigurationMutation:
         invalid_permission = self._invalid_permission_target(request, operation_keys)
         if invalid_permission is not None:
             return invalid_permission
+        exposures = tuple(op for op in request.desired_state.operations if isinstance(op, SetToolExposure))
+        if exposures:
+            invalid = validate_direct_tools(self._store.requires_direct_tools(request.connector), exposures)
+            if invalid is not None:
+                return invalid
         description_key = ConnectorCapabilityDescriptionKey(
             kind=request.connector.connector_kind,
             connector_id=request.connector.connector_id,

@@ -98,6 +98,7 @@ class CatalogResource(_Resource):
 
 @dataclass
 class CapabilityDeclarations:
+    requires_direct_tools: bool = False
     tools: tuple[_Tool, ...] = ()
     tools_status: Literal["available", "unavailable"] = "unavailable"
     discovered_at: datetime | Literal["not_discovered"] = "not_discovered"
@@ -184,6 +185,7 @@ class CapabilityCatalog:
         )
         if definition is None:
             raise NativeConnectorNotFound(connector_id)
+        projection.requires_direct_tools = definition.requires_direct_tools
         if "description" in include:
             projection.base_description = definition.metadata.capability_description
         if "tools" in include:

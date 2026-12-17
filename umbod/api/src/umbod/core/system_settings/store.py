@@ -38,16 +38,17 @@ async def _read_settings_row(session: ReadSession) -> SystemSettingsRow | None:
     )
 
 
-async def portable_authoring_disabled_in_session(session: ReadSession) -> bool:
+async def read_settings_in_session(session: ReadSession) -> SystemSettings:
     row = await _read_settings_row(session)
-    return (
-        row is not None
-        and "portable_connectors_enabled" in row.settings.model_fields_set
-        and not row.settings.portable_connectors_enabled
-    )
+    return SystemSettings() if row is None else row.settings
 
 
-async def _save_settings(session: DatabaseSession, settings: SystemSettings) -> None:
+async def portable_authoring_disabled_in_session(session: ReadSession) -> bool:
+    settings = await read_settings_in_session(session)
+    return "portable_connectors_enabled" in settings.model_fields_set and not settings.portable_connectors_enabled
+
+
+async def save_settings_in_session(session: DatabaseSession, settings: SystemSettings) -> None:
     await session.upsert(
         SYSTEM_SETTINGS_TABLE,
         UpsertCommand(
@@ -72,13 +73,11 @@ class DatabaseSystemSettingsStore:
     async def read(self) -> SystemSettings | SettingsNotConfigured:
         try:
             async with self._database.read_session() as session:
-                row = await _read_settings_row(session)
+                settings = await read_settings_in_session(session)
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
             failure = SettingsStorageUnavailable()
         else:
-            if row is None or not row.settings.model_fields_set:
-                return SettingsNotConfigured.UNSET
-            return row.settings
+            return settings if settings.model_fields_set else SettingsNotConfigured.UNSET
         raise failure from None
 
     async def update(
@@ -88,11 +87,11 @@ class DatabaseSystemSettingsStore:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
             ) as session:
-                row = await _read_settings_row(session)
-                overrides = {} if row is None else row.settings.model_dump(exclude_unset=True)
+                settings = await read_settings_in_session(session)
+                overrides = settings.model_dump(exclude_unset=True)
                 overrides.update(command.model_dump(exclude_unset=True))
                 updated = _validate_settings_overrides(overrides)
-                await _save_settings(session, updated)
+                await save_settings_in_session(session, updated)
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
             failure = SettingsStorageUnavailable()
         else:
@@ -112,7 +111,7 @@ class DatabaseSystemSettingsStore:
                     exclude={"require_mcp_file_deletion_approval"},
                 )
                 if remaining:
-                    await _save_settings(session, _validate_settings_overrides(remaining))
+                    await save_settings_in_session(session, _validate_settings_overrides(remaining))
                     return
                 await session.delete(
                     SYSTEM_SETTINGS_TABLE,

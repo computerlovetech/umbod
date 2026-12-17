@@ -27,6 +27,15 @@ INITIALIZE = {
 }
 
 
+async def initialize_session(client: httpx.AsyncClient, path: str = "/mcp") -> httpx.Response:
+    response = await client.post(path, headers=HEADERS, json=INITIALIZE)
+    response.raise_for_status()
+    client.headers["mcp-session-id"] = response.headers["mcp-session-id"]
+    initialized = await client.post(path, headers=HEADERS, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+    initialized.raise_for_status()
+    return response
+
+
 def rpc_result(response: httpx.Response) -> dict[str, Any]:
     response.raise_for_status()
     if response.headers["content-type"].startswith("application/json"):
@@ -38,7 +47,7 @@ def rpc_result(response: httpx.Response) -> dict[str, Any]:
 @pytest.mark.parametrize("limit", [0, -1])
 def test_request_body_limit_must_be_positive(limit: int) -> None:
     with pytest.raises(ValueError, match="must be positive"):
-        create_mcp_http_app(FastMCP(), path="/mcp", stateless_http=True, max_request_body_bytes=limit)
+        create_mcp_http_app(FastMCP(), path="/mcp", max_request_body_bytes=limit)
 
 
 @pytest.mark.asyncio
@@ -59,7 +68,7 @@ async def test_oversize_http_body_is_rejected_without_tool_invocation(chunked: b
         for offset in range(0, len(body), 64):
             yield body[offset:offset + 64]
 
-    app = create_mcp_http_app(server, path="/mcp", stateless_http=True, max_request_body_bytes=512)
+    app = create_mcp_http_app(server, path="/mcp", max_request_body_bytes=512)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
             response = await client.post("/mcp", headers=HEADERS, content=chunks() if chunked else body)
@@ -76,7 +85,7 @@ async def test_oversize_http_body_is_rejected_without_tool_invocation(chunked: b
 @pytest.mark.parametrize("token,expected", [("", 401), ("bad", 401), ("good", 200)])
 async def test_authentication_is_preserved(token: str, expected: int) -> None:
     server = FastMCP(auth=StaticTokenVerifier(tokens={"good": {"client_id": "test", "scopes": []}}))
-    app = create_mcp_http_app(server, path="/mcp", stateless_http=True, max_request_body_bytes=4096)
+    app = create_mcp_http_app(server, path="/mcp", max_request_body_bytes=4096)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
             response = await client.post("/mcp", json=INITIALIZE,
@@ -91,8 +100,7 @@ async def test_authentication_is_preserved(token: str, expected: int) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stateless", [False, True], ids=["stateful", "stateless"])
-async def test_lifespan_runs_once_and_sessions_retain_sdk_semantics(stateless: bool) -> None:
+async def test_lifespan_runs_once_and_sessions_retain_sdk_semantics() -> None:
     events: list[str] = []
 
     @asynccontextmanager
@@ -104,17 +112,13 @@ async def test_lifespan_runs_once_and_sessions_retain_sdk_semantics(stateless: b
             events.append("shutdown")
 
     server = FastMCP(lifespan=lifespan)
-    app = create_mcp_http_app(server, path="/custom", stateless_http=stateless, max_request_body_bytes=4096)
+    app = create_mcp_http_app(server, path="/custom", max_request_body_bytes=4096)
     async with app.router.lifespan_context(app):
         assert events == ["startup"]
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
             response = await client.post("/custom", headers=HEADERS, json=INITIALIZE)
             assert rpc_result(response)["serverInfo"]["name"] == server.name
-            session_headers = dict(HEADERS)
-            if stateless:
-                assert "mcp-session-id" not in response.headers
-            else:
-                session_headers["mcp-session-id"] = response.headers["mcp-session-id"]
+            session_headers = {**HEADERS, "mcp-session-id": response.headers["mcp-session-id"]}
             initialized = await client.post("/custom", headers=session_headers,
                                             json={"jsonrpc": "2.0", "method": "notifications/initialized"})
             assert initialized.status_code == 202
@@ -132,7 +136,7 @@ async def test_lifespan_runs_once_and_sessions_retain_sdk_semantics(stateless: b
 async def test_configuring_limit_preserves_host_and_origin_rejection(
     headers: dict[str, str], expected: int,
 ) -> None:
-    app = FastMCP().http_app(path="/mcp", stateless_http=True, host_origin_protection=True,
+    app = FastMCP().http_app(path="/mcp", host_origin_protection=True,
                              allowed_hosts=["localhost"], allowed_origins=["http://localhost"])
     async with app.router.lifespan_context(app):
         configure_request_body_limit(app, "/mcp", 4096)
@@ -146,7 +150,7 @@ async def test_configuring_limit_preserves_host_and_origin_rejection(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("layout", ["missing", "duplicate", "endpoint"])
 async def test_unsupported_route_layout_fails_at_startup(layout: str) -> None:
-    app = create_mcp_http_app(FastMCP(), path="/mcp", stateless_http=True, max_request_body_bytes=4096)
+    app = create_mcp_http_app(FastMCP(), path="/mcp", max_request_body_bytes=4096)
     route = next(route for route in app.routes if isinstance(route, Route) and route.path == "/mcp")
     if layout == "missing":
         app.router.routes.remove(route)
@@ -162,7 +166,7 @@ async def test_unsupported_route_layout_fails_at_startup(layout: str) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("layout", ["manager", "limiter"])
 async def test_unsupported_sdk_composition_fails_closed(layout: str) -> None:
-    app = FastMCP().http_app(path="/mcp", stateless_http=True)
+    app = FastMCP().http_app(path="/mcp")
     async with app.router.lifespan_context(app):
         endpoint = next(route.endpoint for route in app.routes if isinstance(route, Route) and route.path == "/mcp")
         assert isinstance(endpoint, StreamableHTTPASGIApp)
@@ -197,13 +201,14 @@ async def test_forwarded_lifespan_configures_mounted_inner_app_once() -> None:
     def measure(value: str) -> int:
         return len(value)
 
-    inner = create_mcp_http_app(server, path="/mcp", stateless_http=True,
+    inner = create_mcp_http_app(server, path="/mcp",
                                 max_request_body_bytes=6 * 1024 * 1024)
     parent = Starlette(routes=[Mount("/", app=inner)], lifespan=inner.lifespan)
     value = "x" * (4 * 1024 * 1024 + 1)
     async with parent.router.lifespan_context(parent):
         assert events == ["startup"]
         async with httpx.AsyncClient(transport=httpx.ASGITransport(parent), base_url="http://localhost") as client:
+            await initialize_session(client)
             response = await client.post("/mcp", headers=HEADERS, json={
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": {"name": "measure", "arguments": {"value": value}},

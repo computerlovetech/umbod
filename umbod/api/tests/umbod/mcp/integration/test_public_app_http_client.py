@@ -20,6 +20,10 @@ from unittest.mock import Mock
 import httpx2
 import jwt
 import pytest
+from tests.support.mcp_http import streaming_transport
+from mcp.client.subscriptions import ToolsListChanged
+from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
+from umbod.core.tool_exposure import Exposure, ProviderExposure, ProviderExposureMap
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 import httpx
@@ -76,12 +80,14 @@ def _echo_connector() -> Connector:
         return f'Echo resource: {message}'
     return connector
 
-async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode']='direct', *, tool_status: ActivationStatus = ActivationStatus.ENABLED) -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
+async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode'] | ProviderExposureMap='direct', *, tool_status: ActivationStatus = ActivationStatus.ENABLED) -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
     token = jwt.encode({'email': 'agent@example.com', 'groups': ['agents']}, key='', algorithm='none')
-    settings = MCPAppSettings(filesystem={'preview_max_bytes': 37}, rest={'metrics_enabled': False}, mcp=MCPSettings(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, stateless_http=True, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
+    policies = provider_exposure(exposure_mode, "echo") if isinstance(exposure_mode, str) else exposure_mode
+    settings = MCPAppSettings(filesystem={'preview_max_bytes': 37}, rest={'metrics_enabled': False}, mcp=MCPSettings(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, downstream_discovery_enabled=False, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
     persistence_runtime = create_inmemory_runtime()
     runtime_resources.push_async_callback(persistence_runtime.shutdown)
     await persistence_runtime.readiness.ensure_ready()
+    await seed_provider_exposure(persistence_runtime.database, policies)
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
     configuration_store = ConnectorConfigurationService(
         registry=ConnectorConfigurationRegistry(schemas={'echo': EchoConfiguration}),
@@ -111,7 +117,6 @@ async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Li
         telemetry=create_configured_mcp_telemetry(settings),
         connector_runtime=connector_runtime,
         source_stores=ConnectorRuntimeSourceStores(),
-        stateless_http=True,
         api_base_url=None,
         persistence_runtime=persistence_runtime,
     )
@@ -173,25 +178,65 @@ async def test_public_application_wires_configured_filesystem_resource_limit(run
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("exposure_mode", ["direct", "deferred", "codemode"])
 async def test_public_http_session_exposes_filesystem_and_connector_tools(
     runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
+    exposure_mode: Literal["direct", "deferred", "codemode"],
 ) -> None:
-    app, token, context, _publishing_store = await _build_public_app(runtime_resources)
+    app, token, context, _publishing_store = await _build_public_app(runtime_resources, exposure_mode)
     caller = caller_snapshot(
         "alice", filesystem_managed_issuer(context.settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED,
     )
     monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
     async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
         names = {tool.name for tool in await client.list_tools()}
-        assert {"filesystem_browse", "echo_echo_message"} <= names
+        assert "filesystem_browse" in names
+        assert ("echo_echo_message" in names) is (exposure_mode == "direct")
         home = await client.call_tool("filesystem_browse", {"operation": "home"})
-        echo = await client.call_tool("echo_echo_message", {"message": "same session"})
+        if exposure_mode == "direct":
+            echo = await client.call_tool("echo_echo_message", {"message": "same session"})
+            assert echo.structured_content == {"message": "same session"}
+        else:
+            search = await client.call_tool("search_tools", {"query": "filesystem_browse"})
+            assert "filesystem_browse" not in {match["tool_name"] for match in search.structured_content["matches"]}
     assert not home.is_error
-    assert echo.structured_content == {"message": "same session"}
 
 
 @pytest.mark.asyncio
-async def test_development_mode_handles_sequential_requests_without_session_id(runtime_resources: AsyncExitStack) -> None:
+async def test_granting_group_can_compose_filesystem_and_connector_without_direct_exposure(
+    runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    policies = {
+        "connector:echo": ProviderExposure(mode="direct", groups={"agents": Exposure(mode="code_mode")}),
+        "internal:filesystem": ProviderExposure(mode="code_mode"),
+    }
+    app, token, context, _ = await _build_public_app(runtime_resources, policies)
+    caller = caller_snapshot(
+        "alice", filesystem_managed_issuer(context.settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED,
+    )
+    monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
+    async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
+        names = {tool.name for tool in await client.list_tools()}
+        assert {"search_tools", "execute_code"} <= names
+        assert "execute_tool" not in names
+        assert not {"filesystem_browse", "echo_echo_message"} & names
+        for name, arguments in (("filesystem_browse", {"operation": "home"}), ("echo_echo_message", {"message": "test"})):
+            denied = await client.call_tool(name, arguments, raise_on_error=False)
+            assert denied.is_error
+        search = await client.call_tool("search_tools", {"query": "filesystem_browse"})
+        match = next(item for item in search.structured_content["matches"] if item["tool_name"] == "filesystem_browse")
+        assert match["executors"] == ["execute_code"]
+        result = await client.call_tool("execute_code", {
+            "code": 'home = filesystem_browse(operation="home")\necho_echo_message(message="ok")',
+        })
+        assert result.structured_content["outcome"] == "success", result.structured_content
+        assert [call["tool_name"] for call in result.structured_content["nested_calls"]] == [
+            "filesystem_browse", "echo_echo_message",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_modern_client_handles_sequential_requests_without_session_id(runtime_resources: AsyncExitStack) -> None:
     (app, token, _context, _publishing_store) = await _build_public_app(runtime_resources)
     observed_session_ids: list[Optional[str]] = []
 
@@ -261,6 +306,51 @@ async def test_agent_cannot_distinguish_unknown_tool_from_unauthorized_tool(runt
             with pytest.raises(ToolError) as rejection:
                 await client.call_tool('unknown_tool', {})
     assert str(rejection.value) == "Authorization failed for tool 'unknown_tool': not found or not authorized"
+
+@pytest.mark.asyncio
+async def test_admin_changes_routes_for_an_open_client(
+    runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    availability = tmp_path / "availability.json"
+    availability.write_text('{"connectors": [{"id": "echo"}]}', encoding="utf-8")
+    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
+    app, token, context, _ = await _build_public_app(runtime_resources)
+    admin = await _admin_client(runtime_resources, context)
+    url = "/api/admin/connectors/native/echo/capabilities?include=exposure"
+    name = "echo_echo_message"
+    direct = {"message": "live"}
+    deferred = {"tool_name": name, "arguments": direct}
+    code = {"code": 'echo_echo_message(message="live")'}
+    transitions = (
+        ({"mode": "deferred", "groups": {}}, "execute_tool", deferred),
+        ({"mode": "direct", "groups": {"agents": {"mode": "code_mode"}}}, "execute_code", code),
+        ({"mode": "direct", "groups": {}}, name, direct),
+    )
+    async with (
+        streaming_transport(app, token) as transport,
+        Client(transport) as client,
+        client.listen(tools_list_changed=True) as changes,
+    ):
+        previous, arguments = name, direct
+        assert name in {tool.name for tool in await client.list_tools()}
+        for revision, (policy, active, payload) in enumerate(transitions):
+            response = await admin.patch(url, json={"operations": [{
+                "operation": "set_tool_exposure", "expected_revision": revision, "policy": policy,
+            }]})
+            assert response.status_code == 200
+            assert response.json()["exposure"] == {"revision": revision + 1, "policy": policy}
+            async with asyncio.timeout(5):
+                assert isinstance(await anext(changes), ToolsListChanged)
+            names = {tool.name for tool in await client.list_tools()}
+            assert active in names
+            assert previous not in names
+            assert ("search_tools" in names) == (active != name)
+            with pytest.raises(ToolError):
+                await client.call_tool(previous, arguments)
+            result = await client.call_tool(active, payload)
+            assert not result.is_error
+            previous, arguments = active, payload
+
 
 @pytest.mark.asyncio
 async def test_admin_activation_changes_public_tool_discovery_and_stale_invocation(runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

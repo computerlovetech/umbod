@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from inspect import getsource
 from pathlib import Path
-from typing import Literal, Never
+from typing import Never
 from uuid import UUID, uuid4
 
 import pytest
@@ -67,6 +67,8 @@ from umbod.core.persistence import Database, DatabaseSession, PersistenceOperati
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
+from umbod.core.system_settings.provider_exposure import ExposureStore
+from umbod.core.tool_exposure import ProviderExposure
 from umbod.core.connectors.portable.managed.factory import ReadyPortablePublication
 from umbod.rest.connectors.capabilities import router as capabilities_router
 from umbod.rest.connectors.configuration import router as configuration_router
@@ -526,9 +528,8 @@ def test_http_authentication_routes_require_verified_administrator(unseeded_admi
 
 
 def test_http_authentication_block_publication_but_not_offline_configuration_check(
-    portable_http_admin: PortableAdmin, settings: APISettings,
+    portable_http_admin: PortableAdmin,
 ) -> None:
-    settings.mcp.connector_tool_exposure_mode = "direct"
     admin = portable_http_admin
     headers = _headers("umbod-admins")
 
@@ -542,9 +543,8 @@ def test_http_authentication_block_publication_but_not_offline_configuration_che
 
 
 def test_publication_guard_rejects_authentication_revoked_between_preparation_and_write(
-    portable_http_admin: PortableAdmin, settings: APISettings, monkeypatch: pytest.MonkeyPatch,
+    portable_http_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings.mcp.connector_tool_exposure_mode = "direct"
     admin = portable_http_admin
     headers = _headers("umbod-admins")
     authentication_url = f"{admin.connector_url}/http-authentication/issues"
@@ -1075,13 +1075,18 @@ def test_policy_can_be_staged_independently_and_conflict_rolls_back_activation(s
         assert confirmed.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1), _tool_configuration("secondary", "disabled", "direct", 0)]
 
 
-@pytest.mark.parametrize("exposure", ["direct", "deferred", "codemode"])
+@pytest.mark.parametrize("exposure", [
+    ProviderExposure(mode="direct"), ProviderExposure(mode="deferred"), ProviderExposure(mode="code_mode"),
+])
 def test_publication_requires_saved_configuration_and_preserves_disabled_default(
-    portable_admin: PortableAdmin, settings: APISettings, exposure: Literal["direct", "deferred", "codemode"],
+    portable_admin: PortableAdmin, exposure: ProviderExposure,
 ) -> None:
-    settings.mcp.connector_tool_exposure_mode = exposure
     client = portable_admin.client
     headers = _headers("umbod-admins")
+    configured = client.patch(f"{portable_admin.connector_url}/capabilities?include=exposure", headers=headers, json={
+        "operations": [{"operation": "set_tool_exposure", "expected_revision": 0, "policy": exposure.model_dump()}],
+    })
+    assert configured.status_code == 200
     publication = f"{portable_admin.connector_url}/publish"
     rejected = client.post(publication, headers=headers)
     assert rejected.status_code == 409
@@ -1097,6 +1102,24 @@ def test_publication_requires_saved_configuration_and_preserves_disabled_default
     assert runtime["published"] is True
     assert runtime["ready"] is True
     assert runtime["tools"][0]["enabled"] is False
+
+
+def test_portable_exposure_is_saved_under_the_permission_id(portable_admin: PortableAdmin) -> None:
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+    url = f"{portable_admin.connector_url}/capabilities?include=exposure"
+    policy = {"mode": "code_mode", "groups": {}}
+    response = client.patch(url, headers=headers, json={"operations": [
+        {"operation": "set_tool_exposure", "policy": policy, "expected_revision": 0},
+    ]})
+    assert response.status_code == 200
+    expected = {"revision": 1, "policy": policy}
+    assert response.json()["exposure"] == expected
+    assert client.get(url, headers=headers).json() == response.json()
+    assert client.portal is not None
+    store = ExposureStore(portable_admin.runtime.database)
+    state = client.portal.call(store.get, f"connector:{portable_permission_id(portable_admin.connector_id)}")
+    assert state.model_dump() == expected
 
 
 def test_delete_removes_a_configured_published_connector_without_drafts_or_mcp_auth(

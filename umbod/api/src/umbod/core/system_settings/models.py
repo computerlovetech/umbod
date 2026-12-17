@@ -1,8 +1,9 @@
 from enum import StrEnum
 from typing import Final
 
-from pydantic import ConfigDict, StrictBool
+from pydantic import ConfigDict, Field, StrictBool
 
+from umbod.core.tool_exposure import ExposureState, ProviderKey
 from umbod.proxies import Model
 
 DEFAULT_REQUIRE_MCP_FILE_DELETION_APPROVAL: Final[bool] = True
@@ -19,6 +20,7 @@ class FilesystemSettings(Model):
 class SystemSettings(FilesystemSettings):
     portable_connectors_enabled: StrictBool = False
     mcp_filesystem_enabled: StrictBool = True
+    provider_exposure: dict[ProviderKey, ExposureState] = Field(default_factory=dict)
 
 
 class SettingsSource(StrEnum):

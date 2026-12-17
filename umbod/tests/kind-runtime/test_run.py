@@ -134,7 +134,7 @@ def test_targeted_run_executes_only_collected_stages_and_required_setup(
     ]
     assert ("phase=signed_identity_setup " in result.stderr) == (stages != ("development",))
     assert ("phase=signed_identity_bootstrap " in result.stderr) == ("signed_identity" in stages)
-    assert not any(" test umbod " in line or "switch deferred" in line for line in commands)
+    assert not any(" test umbod " in line for line in commands)
     assert "kind delete cluster --name umbod-runtime-unit-test" in commands
 
 

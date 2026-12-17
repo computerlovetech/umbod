@@ -142,9 +142,7 @@ async def get_portable_connector_administration(
         database, runtime, http_authentication,
         catalog=catalog, pins=pins,
         activation=await factories.capability_activation_store.create(),
-        supported_deployment=supports_portable_tools(
-            factories.settings.mcp.connector_tool_exposure_mode, factories.settings.mcp.auth_mode,
-        ),
+        supported_deployment=supports_portable_tools(factories.settings.mcp.auth_mode),
     )
 
 

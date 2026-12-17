@@ -1,3 +1,4 @@
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 import hashlib
 import json
@@ -66,7 +67,7 @@ async def _observed_server(mode: str, *, timeout_seconds: float = 30.0) -> tuple
             ConnectorToolMapping("slack", "first", "First operation", operation),
             ConnectorToolMapping("slack", "second", "Second operation", operation),
         ],
-        connector_tool_exposure_mode=mode,
+        provider_exposure=provider_exposure(mode, "slack"),
         connector_code_execution_timeout_seconds=timeout_seconds,
     )
     return server, metrics, logs, stream

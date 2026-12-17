@@ -1,3 +1,4 @@
+import { InternalExposureRoute } from '../tool-exposure-api';
 import { FilesystemSettingsRoute } from '../system-settings/filesystem-settings-route';
 import { PortableConnectorSettingsRoute } from '../system-settings/portable-connector-settings-route';
 import { ProviderGroupMappingsRoute } from '../system-settings/provider-group-mappings-route';
@@ -44,6 +45,8 @@ export class AdminApi {
   readonly inventory: ConnectorInventory;
   readonly publication: ConnectorPublication;
   readonly namespaces: NamespacesRoute;
+  readonly filesystemExposure: InternalExposureRoute;
+  readonly diagnosticsExposure: InternalExposureRoute;
   readonly filesystemSettings: FilesystemSettingsRoute;
   readonly portableConnectorSettings: PortableConnectorSettingsRoute;
   readonly providerGroupMappings: ProviderGroupMappingsRoute;
@@ -70,6 +73,8 @@ export class AdminApi {
 
   constructor(transport: Transport) {
     this.namespaces = new NamespacesRoute(transport);
+    this.filesystemExposure = new InternalExposureRoute(transport, 'filesystem');
+    this.diagnosticsExposure = new InternalExposureRoute(transport, 'diagnostics');
     this.filesystemSettings = new FilesystemSettingsRoute(transport);
     this.portableConnectorSettings = new PortableConnectorSettingsRoute(transport);
     this.providerGroupMappings = new ProviderGroupMappingsRoute(transport);

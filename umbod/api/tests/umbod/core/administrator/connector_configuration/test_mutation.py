@@ -27,6 +27,7 @@ from umbod.core.capabilities.descriptions.stores.schema import (
 from umbod.core.capabilities.descriptions.stores.service import (
     ConnectorCapabilityDescriptionOverrideStoreService,
 )
+from umbod.core.administrator.connector_configuration.models import SetToolExposure
 from umbod.core.administrator.connector_configuration.mutation import (
     CatalogAdministratorConfigurationMutation,
 )
@@ -46,9 +47,14 @@ from umbod.core.permissions.stores.schema import (
 )
 from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.core.persistence import DatabaseSession
+from umbod.core.system_settings.provider_exposure import ExposureStore
+from umbod.core.tool_exposure import ExposureState, ProviderExposure
 
 
 class CatalogStore:
+    def requires_direct_tools(self, connector: ConnectorReference) -> bool:
+        return False
+
     async def has_connector(self, connector: ConnectorReference) -> bool:
         return connector.connector_id == "inventory"
 
@@ -111,6 +117,9 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
         connector=connector,
         desired_state=ConnectorDesiredState(
             operations=(
+                SetToolExposure(
+                    operation="set_tool_exposure", expected_revision=0, policy=ProviderExposure(mode="deferred"),
+                ),
                 SetCapabilityActivation(
                     operation="set_capability_activation",
                     capability_kind="tool",
@@ -159,6 +168,7 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
     )
     group_permissions = await permissions.list_group_permissions("engineering")
 
+    assert await ExposureStore(database).get("connector:inventory") == ExposureState.direct()
     assert activation == ActivationStatus.DISABLED
     assert policy is None
     assert description.revision == 0
@@ -189,7 +199,7 @@ async def test_unknown_group_noop_does_not_persist_group_or_events(revoke: bool)
         database, CONNECTOR_PERMISSION_TABLE, CAPABILITY_PERMISSION_TABLE
     )
     reader = CatalogAdministratorConnectorConfigurationReader(
-        catalog, activations, policies, descriptions, permissions
+        catalog, activations, policies, descriptions, permissions, ExposureStore(database)
     )
     mutation: ConnectorConfigurationMutationWriter = CatalogAdministratorConfigurationMutation(
         database, catalog, reader, descriptions, UnusedPermissionWriter(permissions)

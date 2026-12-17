@@ -167,7 +167,6 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
         port=operator.mcp_port,
         metrics_port=operator.mcp_metrics_port,
         messaging_transport=operator.mcp_messaging_transport,
-        connector_tool_exposure_mode=operator.mcp_tool_exposure,
         connector_code_execution_timeout_seconds=operator.mcp_code_execution_timeout_seconds,
         maximum_uploaded_file_bytes=operator.mcp_maximum_uploaded_file_bytes,
         require_public_ip=operator.mcp_require_public_ip,
@@ -190,7 +189,6 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
         test_user_group=operator.mcp_test_user_group,
         permission_group_claim=_mcp_permission_claim(operator, auth_recipe),
         auth_debug_enabled=operator.mcp_auth_debug_enabled,
-        stateless_http=operator.mcp_stateless_http,
     )
 
 

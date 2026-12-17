@@ -17,16 +17,16 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 - [Cluster lifecycle](./cluster_lifecycle.sh) — Tracks disposable clusters under the runner lock and recovers only matching ownership markers.
 - [Lifecycle tests](./test_cluster_lifecycle.py) — Recovery, partial creation, name reuse and retained clusters.
 - [Readiness](./wait_for_forwards.py) — Concurrent health probes with a shared deadline and port-forward process checks.
-- [Readiness tests](./test_wait_for_forwards.py) — Deadline, process failure, TLS and worker restart coverage.
+- [Readiness tests](./test_wait_for_forwards.py) — Deadline, process failure, and TLS coverage.
 - [Target selection](./select_tests.py) — Collects matching stages for `--feature`, `--test` and `--stage` before cluster creation.
 - [Selection tests](./test_select_tests.py) — Stage discovery, node selection and invalid targets.
 - [Two-replica runner](./test-replicas.sh) — Runs with disposable PostgreSQL and MinIO through the Helm install test's `--replica-test` option.
-- [Cross-Pod checks](./verify_replicas.py) — MCP visibility, cross-Pod uploads and restart recovery.
+- [Cross-Pod checks](./verify_replicas.py) — MCP visibility with independent Pod-local clients, cross-Pod uploads and restart recovery.
 - [OAuth failover](./verify_replica_oauth.py) — Starts Personal sign-in on one Pod, finishes on the survivor and checks replay rejection on the replacement.
 - [setup_s3_runtime.py](./setup_s3_runtime.py) — Test-only MinIO S3 storage, Secret, SDK bucket provisioning and in-cluster object inspection.
 - [setup_personal_runtime.py](./setup_personal_runtime.py) — Verified-user runtime setup.
-- [MCP exposure runner](./mcp_exposure.py) — Switches signed API and MCP processes together for deferred and codemode tests, keeping the same pod, containers and port-forwards.
-- [values.yaml](./values.yaml) — Deploys the test suite with stateful MCP, raw analytics archiving, and a separate administrator endpoint.
+- [Live tool exposure](../../api/live_runtime_tests/support/exposure.py) — Changes connector discovery through the admin API and checks running MCP workers.
+- [values.yaml](./values.yaml) — Deploys the test suite with raw analytics archiving and a separate administrator endpoint.
 - [connector](./connector/) — Runtime connector fixture.
 
 # Verification boundaries

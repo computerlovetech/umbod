@@ -25,8 +25,8 @@ class FakeRegistry:
     def __init__(self, operation: ConnectorOperation) -> None:
         self._operation = operation
 
-    async def eligible_search_candidates(
-        self, authorization_scope: ConnectorToolAuthorizationScope
+    async def gateway_candidates(
+        self, authorization_scope: ConnectorToolAuthorizationScope, *, route: str
     ) -> list[ConnectorToolSearchCandidate]:
         return [
             ConnectorToolSearchCandidate(
@@ -38,8 +38,8 @@ class FakeRegistry:
             )
         ]
 
-    async def execute_tool(
-        self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope
+    async def execute_gateway_tool(
+        self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope, *, route: str
     ) -> ToolResult:
         return await self._operation()
 

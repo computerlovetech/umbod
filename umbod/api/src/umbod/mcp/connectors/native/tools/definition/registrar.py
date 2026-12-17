@@ -1,6 +1,5 @@
 from typing import Any, Protocol
 
-from fastmcp import FastMCP
 from fastmcp.tools import FunctionTool
 from fastmcp.tools import ToolResult
 
@@ -8,6 +7,7 @@ from umbod.core.connectors.native.runtime.tools import ConnectorToolMapping
 from umbod.core.capabilities.tools.output_schema import PresentConnectorToolOutputSchema
 
 from umbod.mcp.authorization import agent_capability_component_auth
+from umbod.mcp.tools import McpToolRegistry
 from umbod.mcp.connectors.native.tools.definition.schema_annotations import (
     connector_tool_annotations,
     connector_tool_signature,
@@ -24,7 +24,6 @@ from umbod.mcp.connectors.native.tools.file_input import uploaded_file_parameter
 class ConnectorToolRegistrar(Protocol):
     def register(
         self,
-        mcp: FastMCP,
         mapping: ConnectorToolMapping,
         invoker: ConnectorToolInvoker,
     ) -> None: ...
@@ -62,15 +61,16 @@ def build_connector_tool_definition(
 class FastMcpConnectorToolRegistrar:
     def __init__(
         self,
+        registry: McpToolRegistry,
         maximum_uploaded_file_bytes: int,
         file_app_registrations: dict[str, ConnectorFileAppRegistration],
     ) -> None:
+        self._registry = registry
         self._maximum_uploaded_file_bytes = maximum_uploaded_file_bytes
         self._file_app_registrations = file_app_registrations
 
     def register(
         self,
-        mcp: FastMCP,
         mapping: ConnectorToolMapping,
         invoker: ConnectorToolInvoker,
     ) -> None:
@@ -78,8 +78,8 @@ class FastMcpConnectorToolRegistrar:
             FastMcpConnectorFileToolRegistrar(
                 self._maximum_uploaded_file_bytes,
                 self._file_app_registrations,
-            ).register(mcp, mapping, invoker)
+            ).register(self._registry, mapping, invoker)
             return
         tool = build_connector_tool_definition(mapping, invoker)
-        tool.auth = agent_capability_component_auth(mcp)
-        mcp.add_tool(tool)
+        tool.auth = agent_capability_component_auth(self._registry.server)
+        self._registry.add_tool(tool)

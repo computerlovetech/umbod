@@ -26,7 +26,7 @@ def test_probes_overlap_and_retry_only_unready_endpoints() -> None:
         started.set()
         return ProbeResult(attempts.count("mcp") == 2, "starting")
 
-    asyncio.run(wait_for_forwards([forward("api"), forward("mcp")], probe, core_only=False, timeout=3))
+    asyncio.run(wait_for_forwards([forward("api"), forward("mcp")], probe, timeout=3))
 
     assert attempts.count("api") == 1
     assert attempts.count("mcp") == 2
@@ -46,7 +46,7 @@ def test_shared_deadline_names_only_unready_endpoints_and_cancels_probes() -> No
 
     endpoints = [forward(name) for name in ("api", "mcp", "personal")]
     with pytest.raises(SystemExit, match=r"timed out.*mcp.*personal") as failure:
-        asyncio.run(wait_for_forwards(endpoints, probe, core_only=False, timeout=0.1))
+        asyncio.run(wait_for_forwards(endpoints, probe, timeout=0.1))
 
     assert "api" not in str(failure.value)
     assert cancelled == {"mcp", "personal"}
@@ -62,21 +62,7 @@ def test_dead_forward_aborts_even_during_another_endpoints_probe() -> None:
 
         endpoints = [forward("api"), Forward("otlp", process.pid, "http://127.0.0.1/ready")]
         with pytest.raises(SystemExit, match="port-forward exited: otlp"):
-            asyncio.run(wait_for_forwards(endpoints, probe, core_only=True, timeout=1))
-
-
-def test_worker_restart_probes_only_core_endpoints() -> None:
-    visited: set[str] = set()
-
-    async def probe(endpoint: Forward) -> ProbeResult:
-        visited.add(endpoint.name)
-        return READY
-
-    core = {"api", "mcp", "admin-mcp", "api-b", "mcp-b"}
-    endpoints = [forward(name) for name in core | {"personal", "otlp"}]
-    asyncio.run(wait_for_forwards(endpoints, probe, core_only=True))
-
-    assert visited == core
+            asyncio.run(wait_for_forwards(endpoints, probe, timeout=1))
 
 
 def test_readiness_failure_includes_last_curl_diagnostic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,7 +72,7 @@ def test_readiness_failure_includes_last_curl_diagnostic(tmp_path: Path, monkeyp
     monkeypatch.setenv("PATH", str(tmp_path))
 
     with pytest.raises(SystemExit, match=r"api .*curl exit 22: HTTP 503"):
-        asyncio.run(wait_for_forwards([forward("api")], curl, core_only=False, timeout=1))
+        asyncio.run(wait_for_forwards([forward("api")], curl, timeout=1))
 
 
 def test_personal_probe_uses_ca_and_bounded_curl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

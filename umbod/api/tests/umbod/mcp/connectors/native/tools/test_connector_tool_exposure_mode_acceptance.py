@@ -6,6 +6,8 @@ import jwt
 import pytest
 from fastmcp import Client, FastMCP
 from pydantic import SecretStr
+from tests.support.tool_exposure import provider_exposure
+from umbod.core.tool_exposure import ProviderExposure
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
@@ -41,19 +43,23 @@ class ConnectorToolExposureMcpBuilder:
 
     def __init__(self) -> None:
         self.persistence = create_inmemory_runtime()
-        self._exposure_mode = 'direct'
+        self._provider_exposure = provider_exposure("direct", "slack")
         self._code_execution_timeout_seconds = 30.0
         self._operation: Callable[..., dict[str, object]] = self._list_channels
         self._published = True
         self.token = jwt.encode({'email': 'engineer@example.com', 'groups': ['engineering']}, key='', algorithm='none')
         self._permissions: InMemoryGroupConnectorToolPermissions | None = None
 
+    def with_exposure(self, policy: ProviderExposure) -> "ConnectorToolExposureMcpBuilder":
+        self._provider_exposure = {"connector:slack": policy}
+        return self
+
     def in_deferred_mode(self) -> 'ConnectorToolExposureMcpBuilder':
-        self._exposure_mode = 'deferred'
+        self._provider_exposure = provider_exposure("deferred", "slack")
         return self
 
     def in_codemode(self) -> 'ConnectorToolExposureMcpBuilder':
-        self._exposure_mode = 'codemode'
+        self._provider_exposure = provider_exposure("codemode", "slack")
         return self
 
     def without_accessible_operations(self) -> 'ConnectorToolExposureMcpBuilder':
@@ -73,10 +79,10 @@ class ConnectorToolExposureMcpBuilder:
         publishing_store = InMemoryConnectorPublishingStore()
         if self._published:
             await publishing_store.publish_connector('slack')
-        return await build_test_mcp(self._settings(), None, persistence=self.persistence, connector_registrations=[self._connector_registration()], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[self._tool_mapping()], group_permission_runtime_state=self._permissions)
+        return await build_test_mcp(self._settings(), None, persistence=self.persistence, provider_exposure=self._provider_exposure, connector_registrations=[self._connector_registration()], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[self._tool_mapping()], group_permission_runtime_state=self._permissions)
 
     def _settings(self) -> MCPAppSettings:
-        return MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode=self._exposure_mode, connector_code_execution_timeout_seconds=self._code_execution_timeout_seconds, auth_mode='none' if self._permissions is None else 'single_test_user', test_bearer_token=self.token, _env_file=None), _env_file=None)
+        return MCPAppSettings(mcp=MCPSettings(connector_code_execution_timeout_seconds=self._code_execution_timeout_seconds, auth_mode='none' if self._permissions is None else 'single_test_user', test_bearer_token=self.token, _env_file=None), _env_file=None)
 
     async def _configured_connector_store(self) -> InMemoryConnectorCurrentConfigurationStore:
         store = InMemoryConnectorCurrentConfigurationStore()
@@ -96,7 +102,7 @@ class ConnectorToolExposureMcpBuilder:
         return {'channels': [{'channel_id': 'C-PROJECT-ALPHA'}]}
 
 @pytest.mark.asyncio
-async def test_default_exposure_mode_preserves_direct_connector_tools() -> None:
+async def test_direct_provider_exposes_only_connector_tools() -> None:
     mcp = await ConnectorToolExposureMcpBuilder().build()
     async with Client(mcp) as client:
         tools = await client.list_tools()
@@ -141,7 +147,7 @@ async def test_deferred_search_scope_preserves_legacy_fields_and_hides_unknown_i
     assert denied.is_error is False
     assert scoped.structured_content == legacy.structured_content
     assert denied.structured_content == {'matches': []}
-    assert set(scoped.structured_content['matches'][0]) == {'tool_name', 'description', 'connector_id', 'operation_name', 'input_schema', 'relevance_score'}
+    assert set(scoped.structured_content['matches'][0]) == {'tool_name', 'description', 'connector_id', 'operation_name', 'input_schema', 'executors', 'relevance_score'}
 
 @pytest.mark.asyncio
 async def test_deferred_search_result_can_be_executed_by_direct_tool_name() -> None:
@@ -166,4 +172,4 @@ async def _search_and_execute(mcp: FastMCP) -> tuple[Any, Any]:
     return (search_result, execution_result)
 
 def _expected_search_content(search_result: Any) -> dict[str, object]:
-    return {'matches': [{'tool_name': 'slack_list_readable_channels', 'description': 'List Slack channels readable by the configured account.', 'connector_id': 'slack', 'operation_name': 'list_readable_channels', 'input_schema': {'properties': {'limit': {'type': 'integer'}}, 'required': ['limit'], 'type': 'object'}, 'relevance_score': search_result.structured_content['matches'][0]['relevance_score']}]}
+    return {'matches': [{'tool_name': 'slack_list_readable_channels', 'description': 'List Slack channels readable by the configured account.', 'connector_id': 'slack', 'operation_name': 'list_readable_channels', 'input_schema': {'properties': {'limit': {'type': 'integer'}}, 'required': ['limit'], 'type': 'object'}, 'executors': ['execute_tool'], 'relevance_score': search_result.structured_content['matches'][0]['relevance_score']}]}

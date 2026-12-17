@@ -23,7 +23,6 @@ class PublicAppConfig:
     settings: MCPAppSettings
     connector_runtime: ConnectorRuntime
     source_stores: ConnectorRuntimeSourceStores
-    stateless_http: bool
     api_base_url: str | None
     persistence_runtime: PersistenceRuntime
     telemetry: McpTelemetryDependencies

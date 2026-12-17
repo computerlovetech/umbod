@@ -42,6 +42,44 @@ The response is `201` with `metadata` and the `token`. The token is shown once, 
 | `404` | The token does not exist or belongs to someone else |
 | `503` | Storage failed. The change was not made |
 
+## Connector tool exposure
+
+Use the existing administrator capability endpoint with `include=exposure`:
+
+`GET /api/admin/connectors/{connector_kind}/{connector_id}/capabilities?include=exposure`
+
+The kind is `native`, `downstream_mcp` or `portable`. The connector ID selects one configured instance. `policy.mode` sets its default, and `policy.groups` maps registered group IDs to overrides for that instance. Each mode must be `direct`, `deferred` or `code_mode`. There is no per-tool mode field.
+
+Read `exposure.revision` before updating. An unconfigured connector starts at revision 0 with Direct mode and no group overrides.
+
+Send `PATCH` to the same URL. This example sets Direct as the default and selects Code Mode for one group. Replace `accounting` with a registered group ID.
+
+```json
+{
+  "operations": [{
+    "operation": "set_tool_exposure",
+    "expected_revision": 0,
+    "policy": {
+      "mode": "direct",
+      "groups": {
+        "accounting": {"mode": "code_mode"}
+      }
+    }
+  }]
+}
+```
+
+The operation replaces the whole policy. To reset it, send `{"mode":"direct","groups":{}}` as the policy with the current revision. An unchanged policy keeps its revision. On HTTP 409, review `detail.current` before retrying. Native connectors with file-upload tools require Direct mode for the default and every group.
+
+Changes apply to running workers without a restart and never grant permissions. See [discovery and execution](built-in-tools.md#connector-discovery-and-execution) for how overlapping grants combine.
+
+For built-in providers, request `?include=exposure` on the existing settings URL. Use `GET` to read and the method below to replace exposure. Send the single `set_tool_exposure` operation object directly, without the `operations` array. The response is `{"exposure":{"revision":…,"policy":…}}`. Other settings remain unchanged.
+
+| Provider | Settings URL | Write method |
+| --- | --- | --- |
+| Filesystem | `/api/admin/system-settings/filesystem` | `PATCH` |
+| Agent diagnostics | `/api/admin/agent-behaviour/configuration` | `PUT` |
+
 ## Group grants
 
 Use `GET /api/admin/permissions/group-grants?group_id=…` to read stored grants for an exact, registered group. Use the same URL with `PATCH` and send the `Group-Instance` header from that response. On `409 group_instance_changed`, read the group again and review the change before submitting it. A successful PATCH returns `204 No Content`.

@@ -10,6 +10,7 @@ from umbod.core.administrator.connector_configuration.models import CapabilitySt
 from umbod.core.connectors.downstream_mcp.personal.tools.activation import PersonalTools
 from umbod.core.connectors.portable.managed.administration import PortableRuntimeDiagnostic
 from umbod.core.publishing import PublishState
+from umbod.core.tool_exposure import ExposureState
 from umbod.core.administrator.grant_assignments import GroupGrantAssignments
 from umbod.core.filesystem.namespaces import SharedNamespaceView
 from umbod.core.groups.models import Group
@@ -49,6 +50,7 @@ class PortableState(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     connector: PortableReference
+    exposure: ExposureState
     publication_state: PublishState
     ready: bool
     can_publish: bool
@@ -91,8 +93,10 @@ DiscoverResult = (
 )
 PersonalToolsReviewed = OperationResult[Literal["read_personal_tools"], PersonalTools]
 PersonalToolsUpdated = OperationResult[Literal["update_personal_tools"], PersonalTools]
-InspectResult = ConnectorConfiguration | GroupPermissions | PersonalToolsReviewed
+InternalExposureRead = OperationResult[Literal["read_internal_tool_exposure"], ExposureState]
+InternalExposureUpdated = OperationResult[Literal["update_internal_tool_exposure"], ExposureState]
+InspectResult = ConnectorConfiguration | GroupPermissions | PersonalToolsReviewed | InternalExposureRead
 ApplyResult = (
     ConnectorUpdated | PersonalToolsUpdated | PortablePublication | PermissionsUpdated | GroupCreated | GroupUpdated | GroupDeleted
-    | NamespaceCreated | NamespaceUpdated
+    | NamespaceCreated | NamespaceUpdated | InternalExposureUpdated
 )

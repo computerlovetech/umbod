@@ -44,7 +44,7 @@ rules:
       - pattern: $X.packaged_local_mode
       - pattern: $X.mcp_administrator.hosting
       - pattern: $X.auth_mode
-      - pattern: $X.connector_tool_exposure_mode
+      - pattern: $X.provider_exposure
       - pattern: local_development_identity_enabled(...)
       - pattern: type($X.auth)
       - pattern: isinstance($X.auth, ...)

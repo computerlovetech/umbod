@@ -2,7 +2,7 @@ from collections.abc import Callable
 
 from fastmcp import FastMCP
 
-from umbod.mcp.tools.registration import McpObservedToolRegistrar
+from umbod.mcp.tools import McpToolRegistry
 
 from umbod.core.connectors.native.runtime.tools import ConnectorToolMapping
 from umbod.mcp.connectors.native.tools.infrastructure.client_notifications import (
@@ -16,7 +16,6 @@ from umbod.mcp.connectors.native.tools.deployment_modes.direct.exposure import (
     DirectConnectorToolExposureStrategy,
 )
 from umbod.mcp.connectors.native.tools.invocation.ports import ConnectorToolInvoker
-from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
 
 
 class DirectConnectorToolDeploymentFactory:
@@ -30,21 +29,14 @@ class DirectConnectorToolDeploymentFactory:
         client_notifier: ToolListChangedClientNotifier,
     ) -> ConnectorToolExposureStrategy:
         file_app_registrations: dict[str, ConnectorFileAppRegistration] = {}
+        registry = McpToolRegistry(mcp)
         return DirectConnectorToolExposureStrategy(
-            mcp,
             FastMcpConnectorToolRegistrar(
+                registry,
                 self._maximum_uploaded_file_bytes,
                 file_app_registrations,
             ),
             invoker_factory,
-            FastMcpConnectorToolExposureLifecycle(mcp, file_app_registrations),
+            FastMcpConnectorToolExposureLifecycle(registry, file_app_registrations),
             client_notifier,
         )
-
-    def register_fixed_tools(
-        self,
-        mcp: FastMCP,
-        registry: RuntimeConnectorToolRegistry,
-        registrar: McpObservedToolRegistrar,
-    ) -> None:
-        del mcp, registry, registrar

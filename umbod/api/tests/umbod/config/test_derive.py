@@ -17,21 +17,15 @@ def test_build_app_config_returns_config_for_local_defaults(monkeypatch: MonkeyP
     assert config.admin_authentication.mode == "simulation"
 
 
-def test_default_tool_exposure_is_direct(monkeypatch: MonkeyPatch) -> None:
-    monkeypatch.delenv("UMBOD_MCP_TOOL_EXPOSURE", raising=False)
+def test_mcp_ignores_exposure_environment_variables(monkeypatch: MonkeyPatch) -> None:
+    config = _config(
+        monkeypatch,
+        UMBOD_MCP_PROVIDER_EXPOSURE="not-json",
+        UMBOD_MCP_TOOL_EXPOSURE="codemode",
+    )
 
-    assert _config(monkeypatch).mcp.connector_tool_exposure_mode == "direct"
-
-
-@mark.parametrize("mode", ["direct", "deferred", "codemode"])
-def test_tool_exposure_uses_configured_mode(monkeypatch: MonkeyPatch, mode: str) -> None:
-    assert _config(monkeypatch, UMBOD_MCP_TOOL_EXPOSURE=mode).mcp.connector_tool_exposure_mode == mode
-
-
-@mark.parametrize("mode", ["flat", "gateway"])
-def test_removed_tool_exposure_modes_are_rejected(monkeypatch: MonkeyPatch, mode: str) -> None:
-    with raises(ValueError, match="connector_tool_exposure_mode"):
-        _config(monkeypatch, UMBOD_MCP_TOOL_EXPOSURE=mode)
+    assert "provider_exposure" not in config.mcp.model_dump()
+    assert "connector_tool_exposure_mode" not in config.mcp.model_dump()
 
 
 def test_access_logging_is_disabled_by_default(monkeypatch: MonkeyPatch) -> None:

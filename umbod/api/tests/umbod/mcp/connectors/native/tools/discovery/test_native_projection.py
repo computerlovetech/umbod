@@ -12,6 +12,7 @@ from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.configuration import (
     ConnectorCurrentConfigurationStore,
 )
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import native_tool_options
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
@@ -19,7 +20,6 @@ from umbod.core.invocation.policy import PermitAllConnectorInvocationPolicy
 from umbod.core.publishing import ConnectorPublishingStore
 from tests.support.signals import InMemorySignalFailureHandler
 from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore
-from umbod.mcp.connectors.native.tools.deployment_modes import ConnectorToolExposureMode
 from umbod.mcp.connectors.native.tools.infrastructure.authorization import UnrestrictedConnectorTools
 from umbod.mcp.connectors.native.tools.registration import register_connector_tools
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
@@ -35,7 +35,7 @@ async def _build_mcp(
     configuration: ConnectorCurrentConfigurationStore,
     publication: ConnectorPublishingStore,
     descriptions: ConnectorCapabilityDescriptionOverrideStore,
-    exposure_mode: ConnectorToolExposureMode,
+    exposure_mode: str,
 ) -> FastMCP:
     builder = ConnectorToolExposureMcpBuilder()
     await configuration.save_current_configuration("slack", builder._configuration())
@@ -58,7 +58,7 @@ async def _build_mcp(
         execution_pipelines=SignalToolExecutionPipelineFactory(
             signals, PermitAllConnectorInvocationPolicy(),
         ),
-        connector_tool_exposure_mode=exposure_mode,
+        provider_exposure=provider_exposure(exposure_mode, "slack"),
     )
     return mcp
 

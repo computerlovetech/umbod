@@ -157,8 +157,6 @@ spec:
               value: {{ $.Values.core.api.port | quote }}
             - name: UMBOD_MCP_PORT
               value: {{ $.Values.core.mcp.port | quote }}
-            - name: UMBOD_MCP_TOOL_EXPOSURE
-              value: {{ get $.Values.core.mcp.env "UMBOD_MCP_TOOL_EXPOSURE" | default "codemode" | quote }}
             - name: UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED
               value: {{ $.Values.config.features.mcp.administratorEnabled | quote }}
             - name: UMBOD_INTERNAL_API_ORIGIN
@@ -220,18 +218,19 @@ spec:
             - name: UMBOD_REST_METRICS_PORT
               value: "8001"
             {{- else }}
+            - name: FASTMCP_STATELESS_HTTP
+              value: {{ $multipleReplicas | quote }}
             - name: UMBOD_MCP_METRICS_PORT
               value: "8012"
-            {{- if not (hasKey $container.env "UMBOD_MCP_STATELESS_HTTP") }}
-            - name: UMBOD_MCP_STATELESS_HTTP
-              value: "true"
-            {{- end }}
             - name: UMBOD_MCP_AUTH_DEBUG_ENABLED
               value: "false"
             {{- end }}
             {{- range $key, $value := $container.env }}
             {{- $setting := upper $key }}
-            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_STATELESS_HTTP" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
+            {{- if eq $setting "FASTMCP_STATELESS_HTTP" }}
+            {{- fail (printf "core.replicaCount controls MCP session handling; remove core.%s.env.%s" $name $key) }}
+            {{- end }}
+            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
             {{- fail (printf "Multi-replica testing reserves core.%s.env.%s" $name $key) }}
             {{- end }}
             {{- if and (eq $.Values.config.filesystem.contentBackend "s3") (or (hasPrefix "UMBOD_FILESYSTEM_S3_" $setting) (hasPrefix "UMBOD_FILESYSTEM_CONTENT_" $setting) (has $setting (list "AWS_ENDPOINT_URL" "AWS_ENDPOINT_URL_S3"))) }}
@@ -240,10 +239,8 @@ spec:
             {{- if or (hasPrefix "UMBOD_CONNECTOR_STORE" $setting) (has $setting (list "UMBOD_DEPLOYMENT_MODE" "UMBOD_DATA_DIR" "UMBOD_MCP_MESSAGING_TRANSPORT")) }}
             {{- fail (printf "Database settings cannot be overridden through core.%s.env.%s" $name $key) }}
             {{- end }}
-            {{- if ne $key "UMBOD_MCP_TOOL_EXPOSURE" }}
             - name: {{ $key }}
               value: {{ $value | quote }}
-            {{- end }}
             {{- end }}
           {{- with $.Values.existingSecret }}
           envFrom:

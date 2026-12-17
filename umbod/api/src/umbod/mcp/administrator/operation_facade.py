@@ -17,7 +17,6 @@ from umbod.core.administrator.connector_configuration import (
     ConfigurationResult,
     ConnectorConfigurableState,
 )
-from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
 from umbod.core.administrator.models import PortableReference
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.filesystem.errors import (
@@ -44,6 +43,7 @@ from . import operation_inputs as inputs
 from . import operation_results as results
 from .connector_configuration.errors import configuration_rejection_error
 from .group_operations import AdministratorGroupOperations
+from .internal_exposure import InternalExposureOperations
 from .personal_tools import PersonalToolOperations
 from .portable import PortableOperations
 from .principal import current_administrator_principal
@@ -90,6 +90,7 @@ class AdministratorOperationFacade:
         membership_claim: str,
         portable: PortableOperations,
         personal: PersonalToolOperations,
+        internal: InternalExposureOperations,
     ) -> None:
         self._discovery = discovery
         self._inspection = inspection
@@ -98,6 +99,7 @@ class AdministratorOperationFacade:
         self._membership_claim = membership_claim
         self._portable = portable
         self._personal = personal
+        self._internal = internal
 
     @contextmanager
     def _operation(self) -> Iterator[AdministratorPrincipal]:
@@ -191,6 +193,10 @@ class AdministratorOperationFacade:
     ) -> results.InspectResult:
         with self._operation() as principal:
             match request:
+                case inputs.ReadInternalExposure():
+                    exposure = await self._internal.read(principal, request.provider)
+                    operation_completed()
+                    return results.InternalExposureRead(operation=request.operation, result=exposure)
                 case inputs.ReadPersonalTools():
                     review = await self._personal.review(principal, request)
                     operation_completed()
@@ -224,11 +230,27 @@ class AdministratorOperationFacade:
                     )
             assert_never(request)
 
+    async def _update_connector(
+        self, principal: AdministratorPrincipal, request: inputs.UpdateConnector,
+    ) -> results.ConnectorUpdated:
+        if isinstance(request.connector, PortableReference):
+            state = await self._portable.update(principal, request.connector, request.desired_state)
+        else:
+            state = _configuration(
+                await self._changes.update_connector_configuration(principal, request.connector, request.desired_state)
+            )
+        operation_completed()
+        return results.ConnectorUpdated(operation=request.operation, result=state)
+
     async def admin_apply(
         self, request: inputs.ApplyOperation,
     ) -> results.ApplyResult | SkipJsonSchema[InputRequiredResult]:
         with self._operation() as principal:
             match request:
+                case inputs.UpdateInternalExposure():
+                    exposure = await self._internal.update(principal, request)
+                    operation_completed()
+                    return results.InternalExposureUpdated(operation=request.operation, result=exposure)
                 case inputs.UpdatePersonalTools():
                     updated = await self._personal.activate(principal, request)
                     operation_completed()
@@ -237,24 +259,8 @@ class AdministratorOperationFacade:
                     portable = await self._portable.publish(principal, request.connector, request.publication_state)
                     operation_completed()
                     return results.PortablePublication(operation=request.operation, result=portable)
-                case inputs.UpdateConnector(connector=PortableReference() as connector):
-                    activations = {
-                        item.capability_key: item.activation_status for item in request.desired_state.operations
-                        if isinstance(item, SetCapabilityActivation)
-                    }
-                    portable = await self._portable.activate(principal, connector, activations)
-                    operation_completed()
-                    return results.ConnectorUpdated(operation=request.operation, result=portable)
                 case inputs.UpdateConnector():
-                    state = _configuration(
-                        await self._changes.update_connector_configuration(
-                            principal, request.connector, request.desired_state
-                        )
-                    )
-                    operation_completed()
-                    return results.ConnectorUpdated(
-                        operation=request.operation, result=state
-                    )
+                    return await self._update_connector(principal, request)
                 case inputs.UpdateGroupPermissions():
                     change = await self._changes.update_group_permissions(
                         principal, request

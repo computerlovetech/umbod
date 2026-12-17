@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from tests.umbod.mcp.integration.test_public_app_http_client import _build_public_app
-from tests.umbod.mcp.test_http_transport import HEADERS, INITIALIZE, rpc_result
+from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.logging import OpenTelemetryJsonFormatter
 from umbod.mcp.middleware.response_metadata import RESPONSE_METADATA_KEY
@@ -19,11 +19,12 @@ async def test_public_initialization_and_server_card_share_build_identity() -> N
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
                 card = await client.get("/.well-known/mcp/server-card.json")
-                initialized = await client.post("/mcp", json=INITIALIZE, headers={**HEADERS, "Authorization": f"Bearer {token}"})
+                client.headers["Authorization"] = f"Bearer {token}"
+                initialized = await initialize_session(client)
                 failed = await client.post("/mcp", json={
                     "jsonrpc": "2.0", "id": 2, "method": "tools/call",
                     "params": {"name": "echo_echo_message", "arguments": {}},
-                }, headers={**HEADERS, "Authorization": f"Bearer {token}"})
+                }, headers=HEADERS)
     assert card.json()["version"] == UMBOD_RELEASE
     assert rpc_result(initialized)["serverInfo"]["version"] == UMBOD_RELEASE
     failure = rpc_result(failed)
@@ -46,6 +47,9 @@ async def test_invocation_log_correlates_with_generated_http_request_id(caplog: 
         app, token, _context, _publishing_store = await _build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+                client.headers["Authorization"] = f"Bearer {token}"
+                await initialize_session(client)
+                caplog.clear()
                 response = await client.post("/mcp", json={
                     "jsonrpc": "2.0", "id": 71, "method": "tools/call",
                     "params": {
@@ -53,7 +57,7 @@ async def test_invocation_log_correlates_with_generated_http_request_id(caplog: 
                         "_meta": {"traceparent": f"00-{'d' * 32}-{'e' * 16}-01", "tracestate": "vendor=private"},
                     },
                 }, headers={
-                    **HEADERS, "Authorization": f"Bearer {token}", "X-Request-ID": "c" * 32,
+                    **HEADERS, "X-Request-ID": "c" * 32,
                     "traceparent": f"00-{'a' * 32}-{'b' * 16}-01",
                 })
 

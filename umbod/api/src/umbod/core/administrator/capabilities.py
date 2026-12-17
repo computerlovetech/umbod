@@ -29,6 +29,9 @@ from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFoun
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import DatabaseSession
 from umbod.core.publishing import ConnectorPublishingStore
+from umbod.core.system_settings.ports import ExposureReader
+from umbod.core.system_settings.provider_exposure import read_exposure_state
+from umbod.core.tool_exposure import ExposureState
 from umbod.proxies import Model
 
 from .capability_catalog import (
@@ -40,16 +43,19 @@ from .capability_catalog import (
 from .connector_configuration.capability_mutation import (
     CapabilityMutation,
     MutationFailure,
+    exposure_key,
+    validate_direct_tools,
 )
 from .connector_configuration.models import (
     CapabilityDescriptionState,
     CapabilityPatch,
     SetCapabilityActivation,
     SetCapabilityInvocationPolicy,
+    SetToolExposure,
 )
 from .connector_configuration.results import ConfigurationError, ConfigurationRejected
 
-type Section = Literal["tools", "prompts", "resources", "description"]
+type Section = Literal["tools", "prompts", "resources", "description", "exposure"]
 
 
 @dataclass(frozen=True)
@@ -76,6 +82,7 @@ class Capabilities(CapabilityProjection):
     connector_kind: ConnectorKind
     connector_id: str
     description: Description | None = None
+    exposure: ExposureState | None = None
 
 
 @dataclass(frozen=True)
@@ -85,21 +92,26 @@ class CapabilityManagement:
     mutation: CapabilityMutation
     publishing: ConnectorPublishingStore
     portable: Callable[[], Awaitable[ManagedPortableAdministration]]
+    exposure: ExposureReader
 
     async def read(self, selection: CapabilitySelection) -> Capabilities:
         declarations = await self.catalog.declarations(selection.kind, selection.connector_id, selection.include)
-        return await self._result(selection, declarations, self.catalog, self.descriptions.get)
+        return await self._result(selection, declarations, self.catalog, self.descriptions.get, self.exposure.get)
 
     @staticmethod
     async def _result(
         selection: CapabilitySelection, declarations: CapabilityDeclarations, catalog: CapabilityCatalog,
         read_override: Callable[[ConnectorCapabilityDescriptionKey], Awaitable[CapabilityDescriptionOverrideState]],
+        read_exposure: Callable[[str], Awaitable[ExposureState]],
     ) -> Capabilities:
         projection = await catalog.project(selection.key, selection.include, declarations)
         result = Capabilities(
             connector_kind=selection.kind, connector_id=selection.connector_id,
             **projection.model_dump(exclude_unset=True),
         )
+        if "exposure" in selection.include:
+            exposure = await read_exposure(exposure_key(selection.key))
+            result.exposure = ExposureState.model_validate(exposure.model_dump())
         if "description" in selection.include:
             state = await read_override(selection.key)
             result.description = Description(
@@ -120,7 +132,10 @@ class CapabilityManagement:
             return _reject("unsupported_capability", "Portable connectors support tools only")
         sections = {"tool": "tools", "prompt": "prompts", "resource": "resources", "resource_template": "resources"}
         required = {sections[kind] for kind, _ in targets}
-        if len(changes) != len(patch.operations):
+        exposures = tuple(op for op in patch.operations if isinstance(op, SetToolExposure))
+        if exposures:
+            required.add("exposure")
+        if len(changes) + len(exposures) != len(patch.operations):
             required.add("description")
         include = selection.include | required
         if selection.kind == "portable" and changes:
@@ -135,17 +150,19 @@ class CapabilityManagement:
             declarations = await self.catalog.declarations(selection.kind, selection.connector_id, include)
             if targets - declarations.identities:
                 return _reject("capability_not_found", "Connector capability not found")
-        publish = True
-        if selection.kind == "downstream_mcp" and any(
-            isinstance(op, SetCapabilityActivation) and op.capability_kind == "tool" for op in changes
-        ):
-            publish = await self.publishing.is_published(selection.connector_id)
+        invalid = validate_direct_tools(declarations.requires_direct_tools, exposures)
+        if invalid is not None:
+            return invalid
+        publish = await self._publish_tool_events(selection, changes)
 
         async def result(session: DatabaseSession) -> Capabilities:
             async def override(key: ConnectorCapabilityDescriptionKey) -> CapabilityDescriptionOverrideState:
                 return await self.descriptions.get_in_session(session, key)
 
-            return await self._result(selection, declarations, self.catalog.in_session(session), override)
+            async def exposure(key: str) -> ExposureState:
+                return await read_exposure_state(session, key)
+
+            return await self._result(selection, declarations, self.catalog.in_session(session), override, exposure)
 
         try:
             return await self.mutation.apply_and_read(selection.key, patch.operations, result, publish_tool_events=publish)
@@ -155,6 +172,15 @@ class CapabilityManagement:
             if selection.kind == "portable":
                 raise PortableRuntimeUnavailable() from None
             raise
+
+    async def _publish_tool_events(
+        self, selection: CapabilitySelection, changes: tuple[SetCapabilityActivation | SetCapabilityInvocationPolicy, ...],
+    ) -> bool:
+        if selection.kind != "downstream_mcp":
+            return True
+        if not any(isinstance(op, SetCapabilityActivation) and op.capability_kind == "tool" for op in changes):
+            return True
+        return await self.publishing.is_published(selection.connector_id)
 
     async def _validate_portable(
         self, connector_id: UUID, changes: tuple[SetCapabilityActivation | SetCapabilityInvocationPolicy, ...],

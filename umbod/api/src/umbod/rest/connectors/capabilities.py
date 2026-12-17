@@ -36,6 +36,8 @@ from umbod.core.connectors.portable.managed.administration import (
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.invocation import ConnectorInvocationPolicyRevisionConflict
 from umbod.core.publishing import ConnectorPublishingStore
+from umbod.core.system_settings.provider_exposure import ExposureStore
+from umbod.core.tool_exposure import ExposureState
 from umbod.rest.authentication.deps import get_verified_access_claims
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -49,6 +51,7 @@ from .portable.dependencies import (
     canonical_managed_id,
     portable_administration,
 )
+from .portable.request_body import decode_json_object
 from .portable.routes import PortableCatalogRoute
 from .schemas import ConnectorToolInvocationPolicyConflictResponse
 
@@ -58,13 +61,18 @@ class DescriptionConflict(TypedDict):
     current: Description
 
 
+class ExposureConflict(TypedDict):
+    code: Literal["tool_exposure_revision_conflict"]
+    current: ExposureState
+
+
 class RuntimeConflict(TypedDict):
     code: Literal["portable_runtime_not_eligible"]
     reason: PortableRuntimeDiagnostic
 
 
 class CapabilityConflictDetail(TypedDict):
-    detail: DescriptionConflict | RuntimeConflict
+    detail: DescriptionConflict | RuntimeConflict | ExposureConflict
 
 
 class CapabilityRoute(PortableCatalogRoute):
@@ -73,7 +81,7 @@ class CapabilityRoute(PortableCatalogRoute):
 
 router = APIRouter(prefix="/connectors", tags=["connector capabilities"], route_class=CapabilityRoute)
 _PATH = "/{connector_kind}/{connector_id}/capabilities"
-_COMMON: frozenset[Section] = frozenset({"tools", "description"})
+_COMMON: frozenset[Section] = frozenset({"tools", "description", "exposure"})
 _ALL: frozenset[Section] = _COMMON | {"prompts", "resources"}
 _NOT_FOUND = (NativeConnectorNotFound, DownstreamConnectorNotFoundError, CapabilityDescriptionTargetNotFoundError, ConnectorKindMismatchError)
 
@@ -95,7 +103,7 @@ def get_selection(
         raise HTTPException(404, detail="Connector not found")
     if set(include) - supported or len(set(include)) != len(include):
         raise HTTPException(422, detail={"code": "invalid_capability_projection"})
-    return CapabilitySelection(connector_kind, connector_id, frozenset(include) or supported)
+    return CapabilitySelection(connector_kind, connector_id, frozenset(include) or supported - {"exposure"})
 
 
 async def get_management(
@@ -110,7 +118,9 @@ async def get_management(
     async def portable() -> ManagedPortableAdministration:
         return await portable_administration(catalog.portable, factories, request)
 
-    return CapabilityManagement(catalog, descriptions, CapabilityMutation(database, descriptions), publishing, portable)
+    return CapabilityManagement(
+        catalog, descriptions, CapabilityMutation(database, descriptions), publishing, portable, ExposureStore(database),
+    )
 
 
 Selection = Annotated[CapabilitySelection, Depends(get_selection)]
@@ -132,7 +142,13 @@ async def read_capabilities(selection: Selection, management: Management) -> Cap
         "description": "Policy, description or runtime conflict",
     }},
 )
-async def patch_capabilities(selection: Selection, patch: CapabilityPatch, management: Management) -> Capabilities | JSONResponse:
+async def patch_capabilities(
+    selection: Selection, patch: CapabilityPatch, management: Management, request: Request,
+) -> Capabilities | JSONResponse:
+    try:
+        decode_json_object(await request.body())
+    except ValueError:
+        raise HTTPException(422, detail={"code": "invalid_capability_request"}) from None
     try:
         result = await management.patch(selection, patch)
     except _NOT_FOUND:
@@ -141,6 +157,9 @@ async def patch_capabilities(selection: Selection, patch: CapabilityPatch, manag
         return invocation_policy_conflict_response(result)
     if isinstance(result, ConfigurationRejected):
         code = result.error.code
+        if code == "tool_exposure_revision_conflict":
+            current = await read_capabilities(replace(selection, include=frozenset({"exposure"})), management)
+            raise HTTPException(409, detail={"code": code, "current": current.model_dump()["exposure"]})
         if code == "revision_conflict":
             current = await read_capabilities(replace(selection, include=frozenset({"description"})), management)
             raise HTTPException(409, detail={

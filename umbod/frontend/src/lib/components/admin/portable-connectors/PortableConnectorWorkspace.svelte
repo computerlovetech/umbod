@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ToolExposureEditor from '../tool-exposure/ToolExposureEditor.svelte';
+  import { ToolExposureSelection } from '../tool-exposure/tool-exposure-selection.svelte';
   import type { ResolvedPathname } from '$app/types';
   import { beforeNavigate } from '$app/navigation';
   import { page } from '$app/state';
@@ -120,7 +122,12 @@
     await tick();
     document.getElementById(`${heading}-actions-${connectorId}`)?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus();
   }
+  const exposure = new ToolExposureSelection();
 </script>
+
+{#if exposure.editor}
+  <ToolExposureEditor {...exposure.editor} close={exposure.close} />
+{/if}
 
 {#if descriptionSelection.connectorId}
   <CapabilityDescriptionOverrideModal kind="portable" connectorId={descriptionSelection.connectorId}
@@ -166,7 +173,7 @@
   rowForItem={(row: PortableConnectorRow) => row}
   onselect={select}
 >
-  {#snippet actions(row)}
+  {#snippet actions(row: PortableConnectorRow)}
     <div class="portable-actions" id={`${heading}-actions-${row.id}`}>
       <AdminSidebarActionMenu open={state.actionMenuConnectorId === row.id} label={`Open actions for ${row.name}`} tooltip="Connector actions"
         onopenchange={(open) => state.setActionMenuOpen(row.id, open)}>
@@ -176,6 +183,8 @@
           <Button variant="unstyled" type="button" role="menuitem"
             disabled={state.revision?.busy} onclick={configure}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => editCapabilityDescription(row.id)}>Edit capability description</Button>
+          <Button variant="unstyled" type="button" role="menuitem"
+            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('portable', row.id, row.name, event.currentTarget); state.closeActionMenu(); }}>Tool exposure</Button>
           {#if runtime && action}
             <LoadingButton variant="unstyled" type="button" role="menuitem" label={action}
               loading={runtime.isSavingPublication()} loadingLabel="Updating publication"

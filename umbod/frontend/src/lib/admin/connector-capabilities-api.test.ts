@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import type { CapabilityPatch, ConnectorCapabilities } from './capability-contract';
+import { connectorExposure } from './tool-exposure-api';
+import { ToolExposureConflictError, ToolExposureRejectedError, type Exposure, type SetToolExposure } from './tool-exposure';
+import { capabilityPatchSchema, type CapabilityPatch, type ConnectorCapabilities } from './capability-contract';
 import { CapabilityDescriptionConflictError } from './capability-descriptions';
 import { loadNativeDetail } from './connector-details-browser-api';
 import { AdminApi } from './infrastructure/admin-api';
@@ -37,6 +39,74 @@ const patch: CapabilityPatch = { operations: [
   { operation: 'set_capability_activation', capability_kind: 'tool', capability_key: 'run', activation_status: 'enabled' },
   { operation: 'set_capability_invocation_policy', capability_kind: 'tool', capability_key: 'run', mode: 'ask', expected_revision: 3 }
 ] };
+
+describe('tool exposure', () => {
+  const groups = Object.fromEntries(['__proto__', 'constructor', 'toString', 'a + b/?'].map((id) =>
+    [id, { mode: 'code_mode' as const }]));
+  const exposure: Exposure = { revision: 3, policy: { mode: 'deferred', groups } };
+  const command: SetToolExposure = { operation: 'set_tool_exposure', expected_revision: 2, policy: exposure.policy };
+  const conflict = new HttpError(409, 'Conflict', { detail: { code: 'tool_exposure_revision_conflict', current: exposure } });
+
+  test.each([
+    ['native', 'a b'], ['downstream_mcp', 'personal'], ['portable', submittedConnector.connector_id]
+  ] as const)('reads and saves only exposure for %s, preserving exact group IDs', async (kind, id): Promise<void> => {
+    const response = { connector_kind: kind, connector_id: id, exposure };
+    const transport = new CapabilityTransport([response, response, conflict]);
+    const api = connectorExposure(new AdminApi(transport).capabilities, kind, id);
+    const { signal } = new AbortController();
+    const current = await api.read(signal);
+    expect(Object.keys(current.policy.groups)).toEqual(Object.keys(groups));
+    expect(await api.save(command, signal)).toEqual(exposure);
+    const path = '/admin/connectors/' + kind + '/' + encodeURIComponent(id) + '/capabilities?include=exposure';
+    const body = { operations: [command] };
+    expect(transport.requests).toMatchObject([{ method: 'GET', path, signal }, { method: 'PATCH', path, signal, body }]);
+    expect(JSON.stringify(transport.requests[1].inputSchema?.parse(body))).toEqual(JSON.stringify(body));
+    await expect(api.save(command, signal)).rejects.toMatchObject({ current: exposure });
+  });
+
+  test.each([
+    ['filesystemExposure', '/admin/system-settings/filesystem', 'PATCH'],
+    ['diagnosticsExposure', '/admin/agent-behaviour/configuration', 'PUT']
+  ] as const)('keeps %s reads and writes separate from other settings', async (provider, path, method): Promise<void> => {
+    const transport = new CapabilityTransport([{ exposure }, { exposure }, conflict, { exposure, enabled: true }]);
+    const api = new AdminApi(transport)[provider];
+    const { signal } = new AbortController();
+    expect(await api.read(signal)).toEqual(exposure);
+    expect(await api.save(command, signal)).toEqual(exposure);
+    expect(transport.requests).toMatchObject([
+      { method: 'GET', path: path + '?include=exposure', signal }, { method, path, body: command, signal }
+    ]);
+    await expect(api.save(command, signal)).rejects.toBeInstanceOf(ToolExposureConflictError);
+    await expect(api.read(signal)).rejects.toThrow();
+  });
+
+  test('returns only the requested sections after mixed updates and maps direct-only errors', async (): Promise<void> => {
+    const result = { ...native, ...catalogs, description };
+    const transport = new CapabilityTransport([{ ...result, exposure }, result, { ...native, exposure }, new HttpError(422, 'Invalid', { detail: { code: 'direct_tools_required' } })]);
+    const api = new AdminApi(transport).capabilities;
+    await expect(api.get('native', 'a b')).rejects.toThrow();
+    const body: CapabilityPatch = { operations: [command, { operation: 'use_system_capability_description', expected_revision: 3 }] };
+    expect(await api.patch('native', 'a b', body)).toEqual(result);
+    expect(await api.patch('native', 'a b', body, ['exposure'])).toEqual({ ...native, exposure });
+    await expect(api.patch('native', 'a b', body)).rejects.toBeInstanceOf(ToolExposureRejectedError);
+    expect(capabilityPatchSchema.safeParse({ operations: [command, command] }).success).toBe(false);
+  });
+
+  test('rejects invalid exposure rules and revisions in both directions', async (): Promise<void> => {
+    for (const policy of [
+      { ...exposure.policy, extra: true }, { ...exposure.policy, mode: 'hidden' },
+      { discovery: 'direct', code_mode: false, groups: {} }, { ...exposure.policy, code_mode: true },
+      { ...exposure.policy, groups: [] }, { ...exposure.policy, groups: { '': groups.constructor } },
+      { ...exposure.policy, groups: { ['__proto__']: { mode: 'hidden' } } }
+    ]) {
+      const transport = new CapabilityTransport([{ ...native, exposure: { ...exposure, policy } }]);
+      const api = new AdminApi(transport).capabilities;
+      await expect(api.get('native', 'a b', ['exposure'])).rejects.toThrow();
+      expect(capabilityPatchSchema.safeParse({ operations: [{ ...command, policy }] }).success).toBe(false);
+    }
+    expect(capabilityPatchSchema.safeParse({ operations: [{ ...command, expected_revision: -1 }] }).success).toBe(false);
+  });
+});
 
 describe('shared connector capabilities', () => {
   test('loads native metadata, activations and policy in one selected catalogue read alongside configuration', async (): Promise<void> => {

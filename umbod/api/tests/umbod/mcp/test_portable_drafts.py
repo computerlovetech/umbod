@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import httpx2
 import jwt
 import pytest
+from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
 from fastmcp.client.transports import StreamableHttpTransport
@@ -184,8 +185,10 @@ async def _harness(
     registrations: tuple[ConnectorRegistration, ...] = (),
 ) -> AsyncIterator[_Harness]:
     persistence = await prepared_inmemory_runtime()
+    if configured_settings is None:
+        await seed_provider_exposure(persistence.database, provider_exposure(mode, "slack"))
     settings = configured_settings or MCPAppSettings(
-        mcp=MCPSettings(connector_tool_exposure_mode=mode, metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None),
+        mcp=MCPSettings(metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None),
         mcp_administrator={"hosting": "separate" if surface in {"administrator", "separate_public"} else "shared"},
         _env_file=None,
     )
@@ -294,7 +297,6 @@ async def _public_app(
         await (await create_connector_publishing_store(persistence.database)).publish_connector("scope-test")
     config = PublicAppConfig(
         settings=settings, connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(),
-        stateless_http=False,
         api_base_url=None, persistence_runtime=persistence, auth_provider=provider, telemetry=telemetry,
     )
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)

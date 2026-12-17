@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { exposureSchema, setToolExposureSchema } from './tool-exposure';
 import { capabilityDescriptionResponseSchema, capabilityDescriptionSchema, connectorKindSchema, type ConnectorKind } from './capability-descriptions';
 import { promptSchema, resourceWireSchema } from './capability-catalogs';
 import { invocationPolicyModeSchema, type InvocationPolicyChanges } from './invocation-policy';
@@ -6,17 +7,19 @@ import { invocationPolicyModeSchema, type InvocationPolicyChanges } from './invo
 const revision = z.int().nonnegative();
 const key = z.string().min(1);
 const activation = z.enum(['enabled', 'disabled']);
-const section = z.enum(['tools', 'prompts', 'resources', 'description']);
+const defaults = ['tools', 'prompts', 'resources', 'description'] as const;
+const section = z.enum([...defaults, 'exposure']);
 export const capabilitySelectionSchema = z.strictObject({
   kind: connectorKindSchema,
   id: key.refine((value) => value === value.trim() && value !== '.' && value !== '..'),
   include: z.array(section).refine((value) => new Set(value).size === value.length)
 }).refine(({ kind, id, include }) => kind !== 'portable' || (
-  z.uuid().safeParse(id).success && id === id.toLowerCase() && include.every((field) => field === 'tools' || field === 'description')
+  z.uuid().safeParse(id).success && id === id.toLowerCase() && include.every((field) => field === 'tools' || field === 'description' || field === 'exposure')
 ));
 
 export const capabilityPatchSchema = z.strictObject({
   operations: z.array(z.discriminatedUnion('operation', [
+    setToolExposureSchema,
     z.strictObject({
       operation: z.literal('set_capability_activation'),
       capability_kind: z.enum(['tool', 'prompt', 'resource', 'resource_template']),
@@ -39,7 +42,7 @@ export const capabilityPatchSchema = z.strictObject({
   ])).min(1).refine((operations) => {
     const targets = operations.map((op) => 'capability_key' in op
       ? [op.operation, op.capability_kind, op.capability_key].join(':')
-      : 'description');
+      : op.operation === 'set_tool_exposure' ? 'exposure' : 'description');
     return new Set(targets).size === targets.length;
   })
 });
@@ -56,6 +59,7 @@ const fields = z.strictObject({
   discovered_at: z.string().nullable(),
   prompts: z.array(promptSchema),
   resources: z.array(resourceWireSchema),
+  exposure: exposureSchema,
   description: capabilityDescriptionResponseSchema
 });
 
@@ -72,7 +76,7 @@ export type Capabilities<S extends CapabilitySection = never> = z.infer<typeof i
   Pick<Fields, S | ('tools' extends S ? 'tools_status' | 'discovered_at' : never)>;
 
 export function capabilitiesSchema(kind: ConnectorKind, id: string, include: readonly CapabilitySection[]): z.ZodType<Capabilities> {
-  const selected = new Set<string>(include.length ? include : kind === 'portable' ? ['tools', 'description'] : section.options);
+  const selected = new Set<string>(include.length ? include : kind === 'portable' ? ['tools', 'description'] : defaults);
   if (selected.has('tools')) {
     selected.add('tools_status');
     selected.add('discovered_at');

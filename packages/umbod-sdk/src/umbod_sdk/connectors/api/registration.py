@@ -31,8 +31,9 @@ from umbod_sdk.connectors.types import ConnectorRegistration
 
 
 def connector_registration(definition: ConnectorDefinition) -> ConnectorRegistration:
-    validate_connector(definition)
+    requires_upload = validate_connector(definition)
     return {
+        **({"requires_direct_tools": True} if requires_upload else {}),
         "id": definition.id,
         "display_name": definition.name,
         "tool_name_prefix": definition.id,
@@ -108,7 +109,7 @@ def _resource_descriptions(definition: ConnectorDefinition) -> list[dict[str, ob
     ]
 
 
-def validate_connector(definition: ConnectorDefinition) -> None:
+def validate_connector(definition: ConnectorDefinition) -> bool:
     validate_capability_description(definition.capability_description)
     if not isinstance(definition.configuration, type) or not issubclass(
         definition.configuration, Model
@@ -128,17 +129,20 @@ def validate_connector(definition: ConnectorDefinition) -> None:
         seen_operation_names.add(tool.operation_name)
     _validate_prompts(definition.prompts)
     _validate_resources(definition.resources)
+    requires_upload = False
     for tool in definition.tools:
-        _validate_uploaded_file_declaration(tool)
+        if _validate_uploaded_file_declaration(tool):
+            requires_upload = True
         tool_parameter_descriptions(tool)
         tool_parameters_schema(tool)
         if isinstance(tool.output_schema, PresentConnectorToolOutputSchema):
             validator_for(tool.output_schema.output_schema).check_schema(
                 tool.output_schema.output_schema
             )
+    return requires_upload
 
 
-def _validate_uploaded_file_declaration(tool: ToolDefinition) -> None:
+def _validate_uploaded_file_declaration(tool: ToolDefinition) -> bool:
     parameters = signature(tool.function).parameters.values()
     annotations = _explicit_tool_annotations(tool, parameters)
     file_parameters: list[Parameter] = []
@@ -154,7 +158,7 @@ def _validate_uploaded_file_declaration(tool: ToolDefinition) -> None:
     if len(file_parameters) > 1:
         raise ValueError("file connector tools must declare exactly one UploadedFile parameter")
     if not file_parameters:
-        return
+        return False
     if isinstance(tool.input_schema, PresentConnectorValue):
         raise ValueError("UploadedFile tools cannot declare input_schema")
     if file_parameters[0].default is not Parameter.empty:
@@ -169,6 +173,7 @@ def _validate_uploaded_file_declaration(tool: ToolDefinition) -> None:
             "file connector tools may expose only one required UploadedFile parameter; "
             "configuration is the only optional hidden parameter"
         )
+    return True
 
 
 def _explicit_tool_annotations(tool: ToolDefinition, parameters: Collection[Parameter]) -> dict[str, object]:

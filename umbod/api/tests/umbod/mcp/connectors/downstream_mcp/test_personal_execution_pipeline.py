@@ -117,10 +117,10 @@ class ProviderGateway:
     def __init__(self, provider: ConnectorAwareDownstreamMcpToolProvider) -> None:
         self._provider = provider
 
-    async def eligible_search_candidates(self, authorization_scope: ConnectorToolAuthorizationScope) -> list[ConnectorToolSearchCandidate]:
+    async def gateway_candidates(self, authorization_scope: ConnectorToolAuthorizationScope, *, route: str) -> list[ConnectorToolSearchCandidate]:
         return await self._provider.eligible_search_candidates()
 
-    async def execute_tool(self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope) -> ToolResult:
+    async def execute_gateway_tool(self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope, *, route: str) -> ToolResult:
         return await self._provider.execute_tool(tool_name, arguments)
 
 

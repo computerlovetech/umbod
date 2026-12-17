@@ -1,0 +1,90 @@
+import pytest
+from pydantic import ValidationError
+
+from tests.support.system_settings import read_raw_settings
+from umbod.core.messaging.stores.event_stream import DatabaseEventStream
+from umbod.core.persistence import Database, TransactionMode
+from umbod.core.system_settings.models import UpdatePortableConnectorSettings, UpdateSystemSettings
+from umbod.core.system_settings.provider_exposure import (
+    ExposureStore,
+    read_exposure_state,
+    read_provider_exposure,
+    save_exposure_state,
+)
+from umbod.core.system_settings.store import DatabaseSystemSettingsStore
+from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
+
+pytestmark = pytest.mark.asyncio
+
+_KEY = "connector:calendar"
+
+
+async def test_missing_exposure_defaults_to_direct_without_writing_settings(database: Database) -> None:
+    assert await ExposureStore(database).get(_KEY) == ExposureState.direct()
+    assert await read_provider_exposure(database) == {}
+    assert await read_raw_settings(database) == []
+
+
+async def test_invalid_key_cannot_corrupt_shared_settings(database: Database) -> None:
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        with pytest.raises(ValidationError):
+            await save_exposure_state(session, "connector:*", ExposureState.direct())
+    assert await read_raw_settings(database) == []
+    assert await DatabaseEventStream(database).list_after(0, 1) == []
+
+
+async def test_group_only_policy_roundtrips_with_a_metadata_free_event(database: Database) -> None:
+    state = ExposureState(revision=7, policy=ProviderExposure(mode="direct", groups={"staff": Exposure(mode="code_mode")}))
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await save_exposure_state(session, _KEY, state)
+        assert await read_exposure_state(session, _KEY) == state
+
+    assert await ExposureStore(database).get(_KEY) == state
+    assert await read_provider_exposure(database) == {_KEY: state.policy}
+    (change,) = await DatabaseEventStream(database).list_after(0, 2)
+    assert change.event.event_type == "mcp.provider_exposure.changed"
+    assert change.event.subject == "provider-exposure"
+    assert change.event.metadata == {}
+
+
+async def test_direct_reset_keeps_revision_and_other_provider_policy(database: Database) -> None:
+    other = "internal:filesystem"
+    code_mode = ExposureState(revision=1, policy=ProviderExposure(mode="code_mode"))
+    reset = ExposureState(revision=2, policy=ProviderExposure(mode="direct"))
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await save_exposure_state(session, _KEY, code_mode)
+        await save_exposure_state(session, other, code_mode)
+        await save_exposure_state(session, _KEY, reset)
+
+    assert await ExposureStore(database).get(_KEY) == reset
+    assert await read_provider_exposure(database) == {other: code_mode.policy}
+
+
+async def test_exposure_and_independent_overrides_remain_sparse_across_updates(database: Database) -> None:
+    settings = DatabaseSystemSettingsStore(database)
+    await settings.update(UpdatePortableConnectorSettings(portable_connectors_enabled=False))
+    state = ExposureState(revision=3, policy=ProviderExposure(mode="deferred"))
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await save_exposure_state(session, _KEY, state)
+    await settings.update(UpdateSystemSettings(require_mcp_file_deletion_approval=False))
+    await settings.reset_mcp_file_deletion_approval()
+
+    assert await read_raw_settings(database) == [{
+        "portable_connectors_enabled": False,
+        "provider_exposure": {_KEY: {"revision": 3, "policy": {"mode": "deferred"}}},
+    }]
+
+
+async def test_rollback_discards_both_policy_and_event(database: Database) -> None:
+    state = ExposureState(revision=1, policy=ProviderExposure(mode="code_mode"))
+
+    async def abort_update() -> None:
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await save_exposure_state(session, _KEY, state)
+            raise RuntimeError("abort")
+
+    with pytest.raises(RuntimeError, match="abort"):
+        await abort_update()
+
+    assert await ExposureStore(database).get(_KEY) == ExposureState.direct()
+    assert await DatabaseEventStream(database).list_after(0, 1) == []

@@ -17,12 +17,17 @@ from mcp.types import TextContent, ToolListChangedNotification
 from tests.support.connector_grant_http import patch_connector_grants
 from umbod.core.identity.portable import managed_id_from_permission_id
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.exposure import Exposure, change_exposure
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
     _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SETTINGS, _SUBMIT, _VALIDATE, failure_code,
 )
 
-pytestmark = [pytest.mark.live_signed_identity, pytest.mark.live_deferred, pytest.mark.live_codemode]
+pytestmark = pytest.mark.parametrize("exposure", [
+    pytest.param("direct", marks=pytest.mark.live_signed_identity),
+    pytest.param("deferred", marks=pytest.mark.live_deferred),
+    pytest.param("code_mode", marks=pytest.mark.live_codemode),
+])
 
 
 _OPERATION = "hallo_world"
@@ -33,7 +38,7 @@ _OVERRIDE_CAPABILITY_DESCRIPTION = "Curated paprika capability."
 @dataclass(frozen=True, slots=True)
 class PortableToolAccess:
     client: Client[Any]
-    exposure: str
+    exposure: Exposure
     connector_id: str
 
     def code_binding(self, operation: str) -> str:
@@ -53,7 +58,7 @@ class PortableToolAccess:
         })
         assert response.structured_content is not None
         matches = response.structured_content["matches"]
-        if self.exposure == "codemode":
+        if self.exposure == "code_mode":
             for item in matches:
                 assert item["code_function_name"] == self.code_binding(item["operation_name"])
         return matches
@@ -71,7 +76,7 @@ class PortableToolAccess:
         assert all(item["description"] == "Return a greeting." for item in matching_tools)
         assert all(
             item["code_function_name"] == self.code_binding(_OPERATION)
-            for item in matching_tools if self.exposure == "codemode"
+            for item in matching_tools if self.exposure == "code_mode"
         )
         return description in manifest, bool(matching_tools)
 
@@ -84,7 +89,7 @@ class PortableToolAccess:
         return await self.call_with_arguments(name, {})
 
     async def call_with_arguments(self, name: str, arguments: dict[str, str]) -> CallToolResult:
-        if self.exposure == "codemode":
+        if self.exposure == "code_mode":
             binding = self.code_binding(name.rsplit(".", 1)[1])
             return await self.client.call_tool("execute_code", {"code": f"{binding}(arguments={arguments!r})"})
         if self.exposure == "deferred":
@@ -105,7 +110,7 @@ class PortableToolAccess:
 
     async def assert_denied(self, name: str) -> None:
         result = await self.call(name)
-        if self.exposure == "codemode":
+        if self.exposure == "code_mode":
             assert result.structured_content is not None
             assert result.structured_content["outcome"] == "failure"
             assert all(call["outcome"] == "failure" for call in result.structured_content["nested_calls"])
@@ -116,7 +121,7 @@ class PortableToolAccess:
     async def assert_pinned_result(self, name: str) -> None:
         result = await self.call(name)
         assert not result.is_error
-        if self.exposure == "codemode":
+        if self.exposure == "code_mode":
             assert result.structured_content is not None
             assert result.structured_content["outcome"] == "success"
             assert result.structured_content["final_value"] == {"result": "Hallo, world!"}
@@ -226,12 +231,28 @@ def _review_exact_candidate(
     return pair
 
 
+async def _submit_connector(
+    api: httpx.Client, tls: ssl.SSLContext, admin_url: str, admin_token: str, source: str,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    token = _issue_proxy_token(tls, admin_url, admin_token)
+    async with mcp_client(admin_url, token) as author:
+        checked(api.patch(_SETTINGS, json={"enabled": True}))
+        try:
+            created = await author.call_tool(_CREATE, {"source": source})
+            assert created.structured_content is not None
+            revision = {key: created.structured_content[key] for key in ("draft_id", "revision_id")}
+            submitted = await author.call_tool(_SUBMIT, revision)
+            assert submitted.structured_content is not None
+            return revision, submitted.structured_content
+        finally:
+            checked(api.patch(_SETTINGS, json={"enabled": False}))
+
+
 @pytest.mark.asyncio
-async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEndpoints) -> None:
+async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEndpoints, exposure: Exposure) -> None:
     member_token = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN")
     if not member_token:
         pytest.skip("Requires the runner's signed identity phase")
-    exposure = os.environ.get("UMBOD_TEST_PORTABLE_EXPOSURE", "direct")
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     admin_url, public_url = runtime_endpoints.admin_mcp_url, os.environ["UMBOD_TEST_MCP_B_URL"]
     admin_token, editor_token = runtime_endpoints.bearer_token, os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
@@ -240,6 +261,8 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
         httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
         httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {editor_token}"}, timeout=30) as editor_api,
     ):
+        original, submitted = await _submit_connector(api, tls, admin_url, admin_token, source)
+        connector_id = str(managed_id_from_permission_id(submitted["connector_id"]))
         author_token, draft_token, consumer_token, ungranted_token = await _proxy_tokens(
             tls, (admin_url, admin_token), (admin_url, editor_token),
             (public_url, admin_token), (public_url, member_token),
@@ -252,18 +275,12 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
         ):
             checked(api.patch(_SETTINGS, json={"enabled": True}))
             try:
-                created = await author.call_tool(_CREATE, {"source": source})
-                assert created.structured_content is not None
-                original = {key: created.structured_content[key] for key in ("draft_id", "revision_id")}
-                submitted = await author.call_tool(_SUBMIT, original)
-                assert submitted.structured_content is not None
-                connector_id = str(managed_id_from_permission_id(submitted.structured_content["connector_id"]))
                 endpoint = f"{_CATALOG}/{connector_id}"
                 try:
                     await _exercise_live_apply(api, editor_api, setup_consumer, ungranted, public_url,
                                                consumer_token, connector_id, original, editor, source, exposure)
                     repeated = await author.call_tool(_SUBMIT, original)
-                    assert repeated.structured_content == submitted.structured_content
+                    assert repeated.structured_content == submitted
                     assert checked(api.get(f"{endpoint}/configuration"))["connector"]["name"] == "Hallo World revised"
                 finally:
                     set_grant(api, connector_id, "disabled")
@@ -275,7 +292,7 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
 async def _exercise_live_apply(
     api: httpx.Client, editor_api: httpx.Client, setup_consumer: Client[Any], ungranted: Client[Any],
     public_url: str, consumer_token: str, connector_id: str,
-    original: dict[str, str], editor: Client[Any], source: str, exposure: str,
+    original: dict[str, str], editor: Client[Any], source: str, exposure: Exposure,
 ) -> None:
     endpoint = f"{_CATALOG}/{connector_id}"
     tool_name = f"portable.{UUID(connector_id).hex}.{_OPERATION}"
@@ -286,6 +303,7 @@ async def _exercise_live_apply(
         "operation": "set_capability_activation", "capability_kind": "tool", "capability_key": _OPERATION, "activation_status": "enabled",
     }]}))
     set_grant(api, connector_id, "enabled")
+    await change_exposure(api, "portable", connector_id, "direct", exposure, (setup_consumer, tool_name))
     access = PortableToolAccess(setup_consumer, exposure, connector_id)
     await access.wait_for_tool(tool_name, visible=True)
     await access.assert_pinned_result(tool_name)
@@ -326,6 +344,8 @@ async def _exercise_live_apply(
     matching = [item["event"] for item in events if item["event"]["subject"] == f"connector:{scoped_id}"]
     assert len(matching) == 1
     assert matching[0]["metadata"] == {"connector_kind": "portable", "connector_id": scoped_id}
+    if exposure != "direct":
+        await change_exposure(api, "portable", connector_id, exposure, "direct", (setup_consumer, tool_name))
 
 
 async def _assert_direct_refresh(
@@ -368,7 +388,7 @@ async def _assert_search_refresh(access: PortableToolAccess, tool_name: str) -> 
             await asyncio.sleep(0.25)
     result = await access.call_with_arguments(tool_name, {"recipient": "Umbod"})
     assert not result.is_error
-    if access.exposure == "codemode":
+    if access.exposure == "code_mode":
         assert result.structured_content is not None
         assert result.structured_content["outcome"] == "success"
         assert result.structured_content["final_value"] == {"result": "Hej, Umbod!"}
@@ -378,12 +398,13 @@ async def _assert_search_refresh(access: PortableToolAccess, tool_name: str) -> 
 
 
 @pytest.mark.asyncio
-async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(runtime_endpoints: RuntimeEndpoints) -> None:
+async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
+    runtime_endpoints: RuntimeEndpoints, exposure: Exposure,
+) -> None:
     member_token = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN")
     if not member_token:
         pytest.skip("Requires the runner's signed identity phase")
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    exposure = os.environ.get("UMBOD_TEST_PORTABLE_EXPOSURE", "direct")
     admin_token = runtime_endpoints.bearer_token
     other_admin_token = os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
     mcp_url = runtime_endpoints.mcp_url
@@ -393,6 +414,8 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
         httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
         httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as second_api,
     ):
+        revision, submitted = await _submit_connector(api, tls, admin_mcp_url, admin_token, source)
+        connector_id = str(managed_id_from_permission_id(submitted["connector_id"]))
         second_url = os.environ["UMBOD_TEST_MCP_B_URL"]
         author_token, editor_token, public_token, member_proxy_token, second_token = await _proxy_tokens(
             tls, (admin_mcp_url, admin_token), (admin_mcp_url, other_admin_token),
@@ -405,17 +428,6 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
             mcp_client(mcp_url, member_proxy_token) as member,
             mcp_client(second_url, second_token) as second_worker,
         ):
-            checked(api.patch(_SETTINGS, json={"enabled": True}))
-            try:
-                created = await author.call_tool(_CREATE, {"source": source})
-                assert created.structured_content is not None
-                revision = {key: created.structured_content[key] for key in ("draft_id", "revision_id")}
-                submitted = await author.call_tool(_SUBMIT, revision)
-                assert submitted.structured_content is not None
-                connector_id = str(managed_id_from_permission_id(submitted.structured_content["connector_id"]))
-            finally:
-                checked(api.patch(_SETTINGS, json={"enabled": False}))
-
             admin_tools = PortableToolAccess(public_admin, exposure, connector_id)
             member_tools = PortableToolAccess(member, exposure, connector_id)
             second_worker_tools = PortableToolAccess(second_worker, exposure, connector_id)
@@ -451,8 +463,9 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
             try:
                 checked(api.put(f"{endpoint}/configuration", json={"configuration": {}}))
                 set_grant(api, connector_id, "enabled")
-                await admin_tools.wait_for_tool(tool_name, visible=False)
-                await admin_tools.assert_denied(tool_name)
+                direct = PortableToolAccess(public_admin, "direct", connector_id)
+                await direct.wait_for_tool(tool_name, visible=False)
+                await direct.assert_denied(tool_name)
 
                 publication = checked(api.post(f"{endpoint}/publish"))
                 assert publication == {"connector_id": connector_id, "publication_status": "published"}
@@ -460,7 +473,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 assert published["published"] is True
                 assert published["ready"] is True
                 assert published["tools"][0]["enabled"] is False
-                await admin_tools.assert_denied(tool_name)
+                await direct.assert_denied(tool_name)
                 activation = f"{endpoint}/capabilities?include=tools"
                 def set_activation(status: Literal["enabled", "disabled"]) -> None:
                     checked(api.patch(activation, json={"operations": [{
@@ -472,6 +485,8 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 armed = checked(api.get(f"{endpoint}/runtime"))
                 assert armed["published"] and armed["ready"] and armed["tools"][0]["enabled"]
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
+                workers = ((public_admin, tool_name), (second_worker, tool_name))
+                await change_exposure(api, "portable", connector_id, "direct", exposure, *workers)
                 await wait_on_both_workers(visible=True)
                 await second_worker_tools.assert_pinned_result(tool_name)
 
@@ -510,7 +525,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                     assert checked(second_api.get(activation))["tools"] == response["tools"]
 
                 set_mode("ask", 0)
-                if exposure == "codemode":
+                if exposure == "code_mode":
                     await second_worker_tools.assert_denied(tool_name)
                 set_mode("direct", 1)
                 await second_worker_tools.assert_pinned_result(tool_name)
@@ -573,6 +588,11 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 set_connector_grant(api, connector_id, "disabled")
                 await second_worker_tools.assert_denied(tool_name)
                 await wait_on_both_workers(visible=False)
+                if exposure != "direct":
+                    set_grant(api, connector_id, "enabled")
+                    await wait_on_both_workers(visible=True)
+                    await change_exposure(second_api, "portable", connector_id, exposure, "direct", *workers)
+                    await direct.assert_pinned_result(tool_name)
             finally:
                 set_grant(api, connector_id, "disabled")
                 set_connector_grant(api, connector_id, "disabled")

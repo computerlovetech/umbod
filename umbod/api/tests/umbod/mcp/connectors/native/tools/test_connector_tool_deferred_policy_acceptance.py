@@ -3,7 +3,6 @@ from typing import Any
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
-from pydantic import ValidationError
 
 from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
     ConnectorToolExposureMcpBuilder,
@@ -134,11 +133,3 @@ async def test_deferred_and_direct_execution_return_equivalent_results() -> None
             "execute_tool", {"tool_name": "slack_list_readable_channels", "arguments": {}}
         )
     assert deferred_result.structured_content == direct_result.structured_content
-
-
-@pytest.mark.asyncio
-async def test_unsupported_exposure_mode_prevents_startup() -> None:
-    builder = ConnectorToolExposureMcpBuilder()
-    builder._exposure_mode = "hybrid"
-    with pytest.raises(ValidationError):
-        await builder.build()

@@ -208,7 +208,7 @@ async def test_http_catalogue_does_not_grant_personal_namespace_access(
         McpObservedToolRegistrar(server, Mock(spec=McpInvocationPublisher)),
         callers, filesystem.services, visibility, filesystem.approval,
     )
-    app = server.http_app(stateless_http=True)
+    app = server.http_app()
     async with app.router.lifespan_context(app), Client(http_transport(app)) as client:
         assert {tool.name for tool in await client.list_tools()} == FILESYSTEM_TOOL_NAMES
         result = await client.call_tool("get_filesystem_node", {"node_id": str(home.id)}, raise_on_error=False)

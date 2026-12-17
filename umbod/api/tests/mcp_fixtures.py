@@ -3,6 +3,8 @@ from umbod.config import InMemoryConnectorStoreConfig
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.persistence import PersistenceRuntime
+from umbod.core.tool_exposure import ProviderExposureMap
+from tests.support.tool_exposure import seed_provider_exposure
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
@@ -48,6 +50,9 @@ async def build_test_mcp(settings: MCPAppSettings | None=None, auth_provider: MC
     group_permission_runtime_state = cast(InMemoryGroupConnectorToolPermissions | None, kwargs.pop('group_permission_runtime_state', None))
     persistence_runtime = persistence or ConfiguredPersistenceRuntimeProvider(resolved_settings.connector_store).create()
     await persistence_runtime.readiness.ensure_ready()
+    if 'provider_exposure' in kwargs:
+        policies = cast(ProviderExposureMap, kwargs.pop('provider_exposure'))
+        await seed_provider_exposure(persistence_runtime.database, policies)
     resolved_runtime = await resolve_connector_runtime(resolved_settings, runtime_options_from_kwargs(kwargs), persistence_runtime)
     resolved_auth_provider = auth_provider or MCPAuthProviderFactory().create(resolved_settings)
     server = await build_mcp(resolved_settings, resolved_auth_provider, resolved_runtime, persistence_runtime, connector_tool_runtime_state_store, group_permission_runtime_state)
@@ -71,7 +76,7 @@ def create_test_mcp_http_app(settings: MCPAppSettings, auth_provider: MCPAuthPro
     async def _build() -> Starlette:
         persistence_runtime = ConfiguredPersistenceRuntimeProvider(resolved_settings.connector_store).create()
         await persistence_runtime.readiness.ensure_ready()
-        config = PublicAppConfig(settings=resolved_settings, telemetry=create_configured_mcp_telemetry(resolved_settings), connector_runtime=await resolve_connector_runtime(resolved_settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence_runtime), auth_provider=auth_provider, source_stores=ConnectorRuntimeSourceStores(), stateless_http=False, api_base_url=None, persistence_runtime=persistence_runtime)
+        config = PublicAppConfig(settings=resolved_settings, telemetry=create_configured_mcp_telemetry(resolved_settings), connector_runtime=await resolve_connector_runtime(resolved_settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence_runtime), auth_provider=auth_provider, source_stores=ConnectorRuntimeSourceStores(), api_base_url=None, persistence_runtime=persistence_runtime)
         ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
         return await build_starlette_app(await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers))
     return asyncio.run(_build())

@@ -136,7 +136,7 @@ stop_forwards() {
 }
 
 wait_for_forwards() {
-    python3 "${script_directory}/wait_for_forwards.py" "${forward_arguments[@]}" "$@"
+    python3 "${script_directory}/wait_for_forwards.py" "${forward_arguments[@]}"
 }
 
 host_temporary_directory=""
@@ -501,15 +501,10 @@ core_container_ids() {
 signed_container_ids="$(core_container_ids)"
 for exposure in deferred codemode; do
     if ! includes_stage "${exposure}"; then continue; fi
-    start_phase "${exposure}_worker_restart"
-    kubectl --context "${kube_context}" exec deployment/umbod-core --container mcp -- \
-        python /runner/mcp_exposure.py switch "${exposure}"
-    start_phase "${exposure}_health"
-    wait_for_forwards --core-only
     start_phase "${exposure}_bootstrap"
     bootstrap_signed_identity mappings
     start_phase "${exposure}_pytest"
-    UMBOD_TEST_PORTABLE_EXPOSURE="${exposure}" run_pytest "${exposure}"
+    run_pytest "${exposure}"
     start_phase "${exposure}_checks"
     current_container_ids="$(core_container_ids)"
     if [[ "${current_container_ids}" != "${signed_container_ids}" ]]; then

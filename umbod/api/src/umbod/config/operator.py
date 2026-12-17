@@ -204,10 +204,6 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         default="http",
         validation_alias="UMBOD_MCP_MESSAGING_TRANSPORT",
     )
-    mcp_tool_exposure: str = Field(
-        default=defaults.MCP_TOOL_EXPOSURE_MODE,
-        validation_alias="UMBOD_MCP_TOOL_EXPOSURE",
-    )
     mcp_code_execution_timeout_seconds: float = Field(
         default=defaults.MCP_CODE_EXECUTION_TIMEOUT_SECONDS,
         validation_alias="UMBOD_MCP_CODE_EXECUTION_TIMEOUT_SECONDS",
@@ -250,10 +246,6 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
     mcp_downstream_discovery_maximum_backoff_seconds: float = Field(
         default=defaults.MCP_DOWNSTREAM_DISCOVERY_MAXIMUM_BACKOFF_SECONDS,
         validation_alias="UMBOD_MCP_DOWNSTREAM_DISCOVERY_MAXIMUM_BACKOFF_SECONDS",
-    )
-    mcp_stateless_http: bool = Field(
-        default=False,
-        validation_alias="UMBOD_MCP_STATELESS_HTTP",
     )
     mcp_auth_debug_enabled: bool = Field(
         default=False,

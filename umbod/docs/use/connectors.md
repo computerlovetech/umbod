@@ -22,7 +22,7 @@ You need to be an administrator. Manage submitted connectors and MCP servers in 
 4. Activate the tools you want to offer and publish the connector.
 5. In **Administration → Access → Permissions**, grant a group access to the connector and its tools.
 
-**Check:** sign in as a member of that group, [connect an agent](connect-agents.md), and confirm it lists the tools.
+**Check:** sign in as a member of that group, [connect an agent](connect-agents.md), and confirm it can [find the tools](#choose-how-agents-find-tools).
 
 ## Add an MCP server
 
@@ -70,6 +70,22 @@ If a tool disappears from every account, it is unavailable. Its settings are pre
 
 Self-hosting? Personal connectors need [one extra setting](../self-host/operate.md#personal-connectors).
 
+## Choose how agents find tools
+
+In **Administration → Connectors**, open the connector’s actions menu and select **Tool exposure**. Choose a default mode, optionally select a registered group under **Add group override** and choose its mode, then **Save**.
+
+The setting applies to **one configured connector**, not every connector of its type or an individual tool. Each group inherits the connector’s default unless you override it. Changing the mode does not activate tools, grant access or bypass approvals.
+
+| Mode | How the agent finds the tool | How the agent calls it |
+| --- | --- | --- |
+| Direct (default) | `tools/list` | By name |
+| Deferred | `search_tools` | `execute_tool` |
+| Code Mode | `search_tools` | Inside `execute_code` |
+
+A single search can return both Deferred and Code Mode tools. Direct tools appear only in the tool list.
+
+If several groups grant access to the same tool, Umbod chooses one mode for that tool: **Direct wins over Deferred, and Deferred wins over Code Mode**. A group that does not grant the tool has no say in its mode. See [how overlapping grants work](../reference/built-in-tools.md#connector-discovery-and-execution).
+
 ## Map provider groups
 
 OAuth sign-ins need saved mappings for ordinary group access, even when a provider claim value matches an Umbod group ID. See [Map provider values to Umbod groups](../self-host/operate.md#map-provider-values-to-umbod-groups) for setup and upgrade instructions.
@@ -84,7 +100,7 @@ OAuth sign-ins need saved mappings for ordinary group access, even when a provid
 
 ## When a user cannot see or use a tool
 
-Check in this order:
+First check [the exposure mode](#choose-how-agents-find-tools). A tool missing from `tools/list` may be available through `search_tools`. If neither returns it, check in this order:
 
 1. The connector is published.
 2. The user's group has a grant in **Administration → Access → Permissions**.

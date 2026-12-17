@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from fastmcp.server.http import StarletteWithLifespan
@@ -15,8 +15,9 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.ports import GroupPermissionReader
 from umbod.infrastructure import OutboundHttpBackend, OutboundHttpClientOptions
 from umbod.mcp import public_app
+from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
-from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier
+from umbod.mcp.connectors.native.tools.infrastructure.client_notifications import ToolListChangedClientNotifier
 from umbod.mcp.connectors.downstream_mcp.coordinator import DownstreamDiscoveryCoordinator
 from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
@@ -32,7 +33,6 @@ def runtime_source(source: str) -> ConnectorRuntimeStateSourceStrategy:
 
 def runtime_context(source: str, transport: str, api_url: str) -> SimpleNamespace:
     registry = Mock(spec=RuntimeConnectorToolRegistry)
-    registry.client_notifier = Mock(spec=CapabilityListChangeNotifier)
     activations = Mock(spec=ActivationStore)
     activations.get_status.return_value = ActivationStatus.ENABLED
     context = SimpleNamespace(
@@ -40,7 +40,7 @@ def runtime_context(source: str, transport: str, api_url: str) -> SimpleNamespac
         source_strategy=runtime_source(source),
         target_stores=SimpleNamespace(connector_configuration_store=Mock(), connector_publishing_store=Mock()),
         settings=SimpleNamespace(endpoints=SimpleNamespace(mcp_base_url="http://test"), mcp=SimpleNamespace(messaging_transport=transport, metrics_enabled=False, metrics_port=0)),
-        persistence_runtime=SimpleNamespace(database=object(), readiness=SimpleNamespace(ensure_ready=AsyncMock()), shutdown=AsyncMock()),
+        persistence_runtime=SimpleNamespace(database=create_inmemory_runtime().database, readiness=SimpleNamespace(ensure_ready=AsyncMock()), shutdown=AsyncMock()),
         http_app=StarletteWithLifespan(),
         metrics_recorder=Mock(),
         telemetry=SimpleNamespace(application_failures=CapturingApplicationFailures()),
@@ -53,6 +53,7 @@ def runtime_context(source: str, transport: str, api_url: str) -> SimpleNamespac
             downstream_mcp_discovery_coordinator=Mock(spec=DownstreamDiscoveryCoordinator),
             downstream_mcp_discovery_runtime=Mock(),
             connector_tool_registry=registry,
+            capability_list_change_notifier=MagicMock(spec=ToolListChangedClientNotifier),
             connector_prompt_registry=SimpleNamespace(reconcile_all=AsyncMock()),
             connector_resource_registry=SimpleNamespace(reconcile_all=AsyncMock()),
             capability_activation_store=activations,

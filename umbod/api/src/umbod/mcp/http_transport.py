@@ -33,11 +33,11 @@ def configure_request_body_limit(app: Starlette, path: str, max_request_body_byt
 
 
 def create_mcp_http_app(
-    mcp: FastMCP, *, path: str, stateless_http: bool, max_request_body_bytes: int,
+    mcp: FastMCP, *, path: str, max_request_body_bytes: int,
 ) -> StarletteWithLifespan:
     if max_request_body_bytes <= 0:
         raise ValueError("MCP HTTP request body limit must be positive")
-    app = mcp.http_app(path=path, stateless_http=stateless_http)
+    app = mcp.http_app(path=path)
     original_lifespan = app.router.lifespan_context
 
     @asynccontextmanager

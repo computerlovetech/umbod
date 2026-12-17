@@ -101,13 +101,13 @@ class FastMcpMontyCodeModeAdapter:
         authorization_scope: ConnectorToolAuthorizationScope,
     ) -> CodeExecutionResult:
         request_context = copy_context()
-        candidates = await registry.eligible_search_candidates(authorization_scope)
+        candidates = await registry.gateway_candidates(authorization_scope, route="execute_code")
         nested_calls: list[NestedConnectorCall] = []
         printed_lines: list[str] = []
 
         async def invoke(tool_name: str, arguments: dict[str, Any]) -> Any:
             try:
-                result = await registry.execute_tool(tool_name, arguments, authorization_scope)
+                result = await registry.execute_gateway_tool(tool_name, arguments, authorization_scope, route="execute_code")
                 call = _connector_call_outcome(tool_name, result)
             except Exception:
                 call = FailedNestedConnectorCall(

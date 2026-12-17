@@ -17,7 +17,7 @@ description: Transport-neutral administrator discovery, inspection and changes.
 - [Native inventory](./native_inventory.py) — Reads available connector metadata, configuration presence and publication history without decrypting credentials.
 - [connector_inventory.py](./connector_inventory.py) — Native, downstream MCP and managed portable inventory without credentials or upstream requests.
 - [Publication](./publication.py) — Applies publication commands and checks native connector availability and saved configuration.
-- [Capability management](./capabilities.py) — Validates connector-specific changes and returns selected capabilities and description overrides.
+- [Capability management](./capabilities.py) — Validates connector-specific changes and returns selected capabilities, description overrides and provider exposure policies.
 - [Capability catalogue](./capability_catalog.py) — Combines declarations with activation and invocation settings for the requested sections.
 - [Capability mutations](./connector_configuration/capability_mutation.py) — Applies revision checks, settings and change events in one transaction shared by REST and MCP.
 - [connector configuration models](./connector_configuration/models.py) — Capability configuration requests and state.

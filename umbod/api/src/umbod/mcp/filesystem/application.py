@@ -17,7 +17,7 @@ from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.infrastructure import ContentConfig, create_content_driver
 from umbod.mcp.signals import McpInvocationPublisher
-from umbod.mcp.tools import McpObservedToolRegistrar
+from umbod.mcp.tools import McpToolRegistry
 
 from .caller import configure_filesystem_identity
 from .deletion.approval import McpFilesystemDeletionApproval
@@ -34,8 +34,7 @@ class FilesystemMcpApp:
     visibility: FilesystemVisibilityMiddleware
 
     def mount(self, server: FastMCP) -> None:
-        server.add_provider(self.provider)
-        server.add_middleware(self.visibility)
+        McpToolRegistry(server).mount(self.provider, self.visibility)
 
 
 def create_filesystem_mcp_app(
@@ -49,14 +48,14 @@ def create_filesystem_mcp_app(
     )
     callers, resolver = configure_filesystem_identity(settings, server, claim_fields)
     visibility = FilesystemToolVisibility(callers, policy, resolver)
-    provider = LocalProvider()
+    provider, registrar = McpToolRegistry.new_observed_provider(publisher)
     services = DatabaseFilesystemServiceFactory(
         database, content, filesystem.upload_max_bytes,
         filesystem_managed_issuer(settings), settings.endpoints.api_base_url,
         filesystem.preview_max_bytes, site_base_url=settings.endpoints.site_base_url, resolver=resolver,
     )
     register_filesystem_tools(
-        McpObservedToolRegistrar(provider, publisher), callers, services, visibility,
+        registrar, callers, services, visibility,
         McpFilesystemDeletionApproval(
             nonce_store=DatabaseApprovalNonceStore(database),
             clock=time, random_token=partial(token_urlsafe, 24),

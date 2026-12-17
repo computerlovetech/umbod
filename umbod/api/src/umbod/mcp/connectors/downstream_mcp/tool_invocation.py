@@ -71,6 +71,10 @@ class _InitialDownstreamContext:
 
 
 class AuthorizedDownstreamTool(Tool):
+    @property
+    def exposure_identity(self) -> tuple[str, str]:
+        return self._identity.connector_id, self._identity.operation_name
+
     def __init__(
         self,
         *,

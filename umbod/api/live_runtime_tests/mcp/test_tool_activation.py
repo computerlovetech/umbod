@@ -65,6 +65,35 @@ async def test_admin_mcp_write_changes_running_connector_tool_visibility(runtime
         assert await _wait_until(lambda: _mcp_tool_is_absent(runtime_endpoints)) is True
 
 
+@pytest.mark.asyncio
+async def test_rest_and_mcp_share_internal_exposure_revisions(runtime_endpoints: RuntimeEndpoints) -> None:
+    url = f"{runtime_endpoints.api_base_url}/api/admin/agent-behaviour/configuration"
+    current = _request_json("GET", f"{url}?include=exposure")["exposure"]
+    transport = StreamableHttpTransport(
+        runtime_endpoints.admin_mcp_url, headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"},
+    )
+    async with Client(transport) as administrator:
+        inspect = {"request": {"operation": "read_internal_tool_exposure", "provider": "agent-behaviour"}}
+        before = await administrator.call_tool("admin_inspect", inspect)
+        assert before.structured_content["result"]["result"] == current
+        policy = {"mode": "code_mode", "groups": {}}
+        changed = await administrator.call_tool("admin_apply", {"request": {
+            "operation": "update_internal_tool_exposure", "provider": "agent-behaviour",
+            "expected_revision": current["revision"], "policy": policy,
+        }})
+        try:
+            saved = _request_json("GET", f"{url}?include=exposure")["exposure"]
+            assert saved == changed.structured_content["result"]["result"]
+            assert saved == {"revision": current["revision"] + 1, "policy": policy}
+        finally:
+            restored = _request_json("PUT", url, {
+                "operation": "set_tool_exposure", "expected_revision": current["revision"] + 1,
+                "policy": current["policy"],
+            })
+        after = await administrator.call_tool("admin_inspect", inspect)
+        assert after.structured_content["result"]["result"] == restored["exposure"]
+
+
 async def _set_admin_activation(
     administrator: Client[Any], status: Literal["enabled", "disabled"]
 ) -> None:

@@ -51,6 +51,7 @@ class ConnectorDefinition:
     prompt_descriptions: Sequence[ConnectorPromptCatalogDescription]
     resource_descriptions: Sequence[ConnectorResourceCatalogDescription]
     available: bool
+    requires_direct_tools: bool = False
 
 
 class ConnectorRegistry(Protocol):

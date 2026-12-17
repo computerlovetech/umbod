@@ -1,5 +1,6 @@
 import asyncio
 
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from typing import Any
 
@@ -16,7 +17,10 @@ from tests.support.configuration import InMemoryConnectorCurrentConfigurationSto
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.mcp.connectors.native.tools import register_connector_tools
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import InMemoryConnectorPublishingStore
+from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
+    ConnectorToolExposureMcpBuilder,
+    InMemoryConnectorPublishingStore,
+)
 from tests.umbod.mcp.connectors.native.tools.codemode_acceptance import ConnectorCodeMode
 
 
@@ -51,16 +55,17 @@ async def test_codemode_registration_does_not_mutate_unrelated_tools() -> None:
         return {"status": "still callable"}
 
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
+    builder = ConnectorToolExposureMcpBuilder()
     await register_connector_tools(
         mcp,
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
-        connector_registrations=[],
+        connector_registrations=[builder._connector_registration()],
         connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
         connector_publishing_store=InMemoryConnectorPublishingStore(),
-        connector_tool_mappings=[],
+        connector_tool_mappings=[builder._tool_mapping()],
         **native_tool_options(enabled_native_tool_states()),
-        connector_tool_exposure_mode="codemode",
+        provider_exposure=provider_exposure("codemode", "slack"),
     )
 
     tool_names = {tool.name for tool in await mcp.list_tools()}

@@ -7,6 +7,7 @@ import pytest_asyncio
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import native_tool_options
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from tests.support.signals import InMemorySignalFailureHandler
@@ -64,6 +65,7 @@ async def registered_tool(monkeypatch: pytest.MonkeyPatch) -> RegisteredTool:
     server = FastMCP("native-admission")
     await registration.register_connector_tools(
         server,
+        provider_exposure=provider_exposure("direct", "native"),
         connector_registrations=[{
             "id": "native", "capability_description": "Read data", "configuration_schema": Model,
         }],

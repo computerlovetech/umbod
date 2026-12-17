@@ -52,7 +52,7 @@ def owner_server(owner: str, mode: str) -> FastMCP:
 
 
 apps = {
-    (owner, mode): owner_server(owner, mode).http_app(path="/mcp", stateless_http=True, json_response=True)
+    (owner, mode): owner_server(owner, mode).http_app(path="/mcp", json_response=True)
     for owner in ("alice", "bob")
     for mode in ("normal", "add_tool", "change_echo", "lose_echo", "editorial")
 }

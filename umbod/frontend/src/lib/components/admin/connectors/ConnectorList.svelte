@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ToolExposureEditor from '../tool-exposure/ToolExposureEditor.svelte';
+  import { ToolExposureSelection } from '../tool-exposure/tool-exposure-selection.svelte';
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -170,7 +172,12 @@
 
     state.requestPublicationConfirmation(event.currentTarget.form, connectorName, actionLabel);
   }
+  const exposure = new ToolExposureSelection();
 </script>
+
+{#if exposure.editor}
+  <ToolExposureEditor {...exposure.editor} close={exposure.close} />
+{/if}
 
 {#if state.capabilityDescriptionConnectorId}
   <CapabilityDescriptionOverrideModal kind="native" connectorId={state.capabilityDescriptionConnectorId} close={state.closeCapabilityDescription} />
@@ -186,11 +193,13 @@
 />
 
   <UnifiedConnectorWorkspace kind="native" items={connectors} selectedId={state.selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected connector detail" rowForItem={nativeRow} onselect={(connector) => state.selectConnector(connector.id)}>
-    {#snippet actions(connector)}
+    {#snippet actions(connector: ConnectorListItem)}
       <AdminSidebarActionMenu open={state.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} tooltip="Connector actions" onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
         {#snippet menu()}
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => { state.closeMenu(); onconfigure(connector.id); }}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => state.showCapabilityDescription(connector.id)}>Edit capability description</Button>
+          <Button variant="unstyled" type="button" role="menuitem"
+            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('native', connector.id, connector.name, event.currentTarget); state.closeMenu(); }}>Tool exposure</Button>
           {#if connector.canPublish || connector.canUnpublish}
             <ConnectorPublicationMenuAction connectorId={connector.id} connectorName={connector.name} action={connector.canPublish ? 'publish' : 'unpublish'} onrequest={requestPublicationConfirmation} />
           {/if}

@@ -59,7 +59,7 @@ def install_provider(directory: Path, image: str, administrator_url: str) -> lis
         "https://mcp.umbod.example.invalid/auth/callback",
         administrator_url.removesuffix("/mcp") + "/auth/callback",
     ]
-    apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "personal-runtime"}, "data": {"ca.crt": (directory / "ca.crt").read_text(), "personal_fixture.py": (source / "personal_fixture.py").read_text(), "mcp_exposure.py": (source / "mcp_exposure.py").read_text(), "jwks.json": json.dumps(jwks), "identity-redirect-uris.json": json.dumps(redirect_uris)}})
+    apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "personal-runtime"}, "data": {"ca.crt": (directory / "ca.crt").read_text(), "personal_fixture.py": (source / "personal_fixture.py").read_text(), "jwks.json": json.dumps(jwks), "identity-redirect-uris.json": json.dumps(redirect_uris)}})
     apply({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "personal-runtime"}, "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "personal-runtime"}}, "template": {"metadata": {"labels": {"app": "personal-runtime"}}, "spec": {"containers": [{"name": "fixture", "image": image, "imagePullPolicy": "Never", "command": ["python", "/fixture/personal_fixture.py"], "ports": [{"containerPort": 8443}], "readinessProbe": {"tcpSocket": {"port": 8443}, "periodSeconds": 2}, "volumeMounts": [{"name": "fixture", "mountPath": "/fixture", "readOnly": True}, {"name": "tls", "mountPath": "/tls", "readOnly": True}, {"name": "identity", "mountPath": "/identity", "readOnly": True}]}], "volumes": [{"name": "fixture", "configMap": {"name": "personal-runtime"}}, {"name": "tls", "secret": {"secretName": "personal-runtime-tls"}}, {"name": "identity", "secret": {"secretName": "personal-runtime-identity"}}]}}}})
     kubectl("rollout", "status", "deployment/personal-runtime", "--timeout=2m")
     fixture_pod = json.loads(kubectl("get", "pods", "-l", "app=personal-runtime", "-o", "json"))["items"][0]
@@ -96,12 +96,6 @@ def main() -> None:
 
 
 def configure_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
-    pod["volumes"].extend([
-        {"name": "exposure-state", "emptyDir": {}},
-        {"name": "exposure-runner", "configMap": {"name": "personal-runtime", "items": [
-            {"key": "mcp_exposure.py", "path": "mcp_exposure.py"},
-        ]}},
-    ])
     secondary = copy.deepcopy(primary)
     secondary["name"] = "mcp-b"
     secondary["env"] = [entry for entry in secondary["env"] if entry["name"] not in ("UMBOD_MCP_TEST_BEARER_TOKEN", "UMBOD_MCP_PORT", "UMBOD_MCP_METRICS_PORT", "UMBOD_MCP_ADMINISTRATOR_PORT", "UMBOD_MCP_ADMINISTRATOR_BASE_URL", "PORT")]
@@ -125,11 +119,6 @@ def configure_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> No
     for container in pod["containers"]:
         identity_environment = {"UMBOD_PROFILE": "production", "UMBOD_AUTH": "auth0", "UMBOD_OIDC_DOMAIN": "identity.personal-runtime.kind.invalid", "UMBOD_OIDC_CLIENT_ID": "kind-client", "UMBOD_OIDC_AUDIENCE": "kind-client", "UMBOD_OIDC_ISSUER_URL": "https://identity.personal-runtime.kind.invalid/", "UMBOD_ADMIN_MEMBERSHIP_CLAIM": "groups", "UMBOD_MCP_PERMISSION_CLAIM": "groups", "SSL_CERT_FILE": "/personal-ca/ca.crt", "UMBOD_PUBLIC_API_ORIGIN": "https://umbod-runtime.kind.invalid"}
         container["env"] = [entry for entry in container["env"] if entry["name"] not in (*identity_environment, "UMBOD_OIDC_CLIENT_SECRET", "UMBOD_MCP_TEST_BEARER_TOKEN")]
-        container["volumeMounts"].extend([
-            {"name": "exposure-state", "mountPath": "/exposure"},
-            {"name": "exposure-runner", "mountPath": "/runner", "readOnly": True},
-        ])
-        container["command"] = ["python", "/runner/mcp_exposure.py", container["name"], *container["command"]]
         if container["name"] in ("mcp", "mcp-b"):
             identity_environment["UMBOD_PUBLIC_API_ORIGIN"] = os.environ["UMBOD_TEST_API_BASE_URL"]
         container["env"].extend({"name": name, "value": value} for name, value in identity_environment.items())

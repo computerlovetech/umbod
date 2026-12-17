@@ -7,6 +7,7 @@ import httpx
 from aiobotocore.session import get_session
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
+from mcp.client.subscriptions import ToolsListChanged
 
 
 FILES = '/api/me/filesystem'
@@ -31,9 +32,37 @@ def set_reporting(api: httpx.Client, enabled: bool) -> None:
     }).raise_for_status()
 
 
+def mcp_transport() -> StreamableHttpTransport:
+    return StreamableHttpTransport('http://127.0.0.1:8011/mcp', headers=authorization())
+
+
+async def verify_sessionless_updates() -> None:
+    transport = mcp_transport()
+    path = '/api/admin/agent-behaviour/configuration?include=exposure'
+    async with (
+        asyncio.timeout(30),
+        Client(transport, mode='legacy') as legacy,
+        Client(mcp_transport()) as modern,
+        modern.listen(tools_list_changed=True) as changes,
+    ):
+        assert 'report_diagnostic' in {tool.name for tool in await legacy.list_tools()}
+        assert transport.get_session_id() is None
+        async with httpx.AsyncClient(base_url='http://127.0.0.1:8000', headers=authorization(), timeout=10) as api:
+            revision = (await api.get(path)).raise_for_status().json()['exposure']['revision']
+            for mode in ('deferred', 'direct'):
+                updated = await api.put(path, json={
+                    'operation': 'set_tool_exposure', 'expected_revision': revision,
+                    'policy': {'mode': mode, 'groups': {}},
+                })
+                revision = updated.raise_for_status().json()['exposure']['revision']
+                assert isinstance(await anext(changes), ToolsListChanged)
+                for client in (modern, legacy):
+                    names = {tool.name for tool in await client.list_tools()}
+                    assert ('report_diagnostic' in names) == (mode == 'direct')
+
+
 async def verify_mcp(enabled: bool) -> None:
-    transport = StreamableHttpTransport('http://127.0.0.1:8011/mcp', headers=authorization())
-    client: Client[Any] = Client(transport)
+    client: Client[Any] = Client(mcp_transport())
     async with client, asyncio.timeout(30):
         while True:
             names = {tool.name for tool in await client.list_tools()}
@@ -67,6 +96,7 @@ def verify(operation: str, target: str) -> None:
             sys.stdout.write(begin(api))
         elif operation == 'complete':
             asyncio.run(verify_mcp(True))
+            asyncio.run(verify_sessionless_updates())
             set_reporting(api, False)
             asyncio.run(verify_mcp(False))
             assert target.startswith(FILES + '/uploads/')

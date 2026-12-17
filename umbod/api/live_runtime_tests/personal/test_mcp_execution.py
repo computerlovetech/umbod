@@ -14,6 +14,7 @@ from fastmcp import Client
 
 from tests.support.connector_grant_http import patch_connector_grants
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.exposure import change_exposure
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 
 ISSUER = "https://personal-runtime.kind.invalid"
@@ -434,8 +435,13 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
         admin_token = proxy_token(url, runtime_endpoints.bearer_token, fixture)
         member_token = proxy_token(url, os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"], fixture)
         async with mcp_client(url, admin_token) as accounting, mcp_client(url, member_token) as sales:
-            echo = await wait_for_match(sales, "echo_owner")
-            posting = await wait_for_match(accounting, "post_invoice")
+            echo = await find_tool(sales, "echo_owner")
+            posting = await find_tool(accounting, "post_invoice")
+            await change_exposure(
+                admin, "downstream_mcp", connector_id, "direct", "deferred", (sales, echo), (accounting, posting),
+            )
+            assert await wait_for_match(sales, "echo_owner") == echo
+            assert await wait_for_match(accounting, "post_invoice") == posting
             assert await search(sales, "post_invoice") == set()
             arguments = {"message": "same-arguments"}
             for client, name, owner in ((sales, echo, "bob"), (accounting, posting, "alice")):
@@ -456,6 +462,7 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
             async with asyncio.timeout(10):
                 while await search(sales, "echo_owner"):
                     await asyncio.sleep(0.25)
+            await change_exposure(admin, "downstream_mcp", connector_id, "deferred", "direct", (accounting, posting))
 
 
 def public_callback(client: httpx.Client, path: str, query: str) -> httpx.Response:

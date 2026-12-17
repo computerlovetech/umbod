@@ -32,7 +32,7 @@ def _run_show(
     return json.loads(capsys.readouterr().out)
 
 
-def test_config_show_summary_remains_backward_compatible(
+def test_config_show_summary_only_includes_auth_mode_for_mcp(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     result = _run_show(capsys, advanced=False)
@@ -46,10 +46,7 @@ def test_config_show_summary_remains_backward_compatible(
         "runtime",
     ]
     assert result["runtime"]["app_name"] == "cli-instance"
-    assert result["mcp"] == {
-        "auth_mode": "single_test_user",
-        "connector_tool_exposure_mode": "direct",
-    }
+    assert result["mcp"] == {"auth_mode": "single_test_user"}
     assert result["oidc"] == {"provider": "google"}
 
 

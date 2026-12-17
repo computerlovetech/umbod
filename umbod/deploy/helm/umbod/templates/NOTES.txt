@@ -8,7 +8,7 @@ PostgreSQL is external. This chart does not provision or back up the database.
 File contents use external S3-compatible storage.
 {{- end }}
 {{- if gt (int .Values.core.replicaCount) 1 }}
-Multi-replica test only ({{ .Values.core.replicaCount }} replicas). Periodic discovery is disabled. Shared connector browser sign-in is unavailable.
+Multi-replica test only ({{ .Values.core.replicaCount }} replicas). MCP uses stateless HTTP. Legacy clients must refresh lists explicitly. Periodic discovery is disabled. Shared connector browser sign-in is unavailable.
 {{- else }}
 The core runs one replica.
 {{- end }}

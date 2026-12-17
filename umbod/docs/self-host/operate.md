@@ -6,6 +6,16 @@ description: Day-two tasks for a self-hosted Umbod, such as scheduled cleanup, b
 
 Day-two tasks for a self-hosted installation. Commands assume the `umbod` namespace and release name from [Install for a team](install.md).
 
+## Configure MCP tool discovery
+
+Configure [tool exposure](../use/connectors.md#choose-how-agents-find-tools) separately for each connector. For Filesystem and Agent diagnostics, use **Tool exposure** in the corresponding **System settings** section. Each provider starts in Direct mode and supports group overrides. These are database settings, not deployment flags. Saved changes reach running workers without a restart or redeployment.
+
+### Keep notification streams open
+
+FastMCP handles [modern and legacy MCP clients](../reference/built-in-tools.md#receiving-list-changes) on the same endpoint. Configure proxies to stream responses without buffering and allow long-lived requests. Modern clients subscribe over POST. Legacy clients use a GET stream tied to the worker that created their session. If that worker restarts, the client must initialize a new session.
+
+With one replica, Helm uses FastMCP’s default session handling. In the isolated multi-replica test profile, Helm automatically forces stateless HTTP so requests can reach any worker. Legacy clients must then refresh lists explicitly. Modern subscriptions still work. Change the replica count through Helm, not `kubectl scale`, so the transport setting changes with it.
+
 ## Schedule cleanup
 
 Umbod does not delete expired data on its own. Run `umbod cleanup` every hour against the live database:
@@ -47,9 +57,8 @@ To upgrade:
     kubectl -n umbod wait --for=delete pod -l app.kubernetes.io/instance=umbod,app.kubernetes.io/component=core --timeout=2m
     ```
 
-2. Check `core.mcp.env.UMBOD_MCP_TOOL_EXPOSURE` in your Helm values or `UMBOD_MCP_TOOL_EXPOSURE` in your environment. Replace `flat` with `direct` and `gateway` with `deferred`. The old values prevent startup. If you use `codemode` or leave the setting unset, no change is needed. See [tool exposure modes](../reference/built-in-tools.md#connector-discovery-and-execution).
-3. Rerun the `helm upgrade --install` command from [Install](install.md#4-install) with the new `--version`. Keep the same secret and use the updated values file.
-4. Helm waits for the migration Job before updating the core. The new Pod also checks the schema with its migration init container before starting API and MCP. Rerun the [checks](install.md#5-check).
+2. Rerun the `helm upgrade --install` command from [Install](install.md#4-install) with the new `--version`. Keep the same secret and use the updated values file.
+3. Helm waits for the migration Job before updating the core. The new Pod also checks the schema with its migration init container before starting API and MCP. Rerun the [checks](install.md#5-check).
 
 If the Job fails, leave the core stopped and inspect `kubectl -n umbod logs job/umbod-migrate`. For an init container failure, use `kubectl -n umbod logs deployment/umbod-core -c migrate-database`. Resolve the cause and retry the upgrade. Allow enough time for large indexes with Helm's `--timeout`. Do not automatically roll back to an older image: Helm cannot reverse database changes.
 

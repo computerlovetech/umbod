@@ -46,8 +46,6 @@ def validate_core(core: str) -> None:
     require(core.count("name: UMBOD_INTERNAL_API_ORIGIN\n              value: http://127.0.0.1:8000") == 2, "core containers must reach their colocated API without requiring Pod readiness")
     require("name: UMBOD_REST_METRICS_PORT\n              value: \"8001\"" in core, "API metrics environment is required")
     require("name: UMBOD_MCP_METRICS_PORT\n              value: \"8012\"" in core, "MCP metrics environment is required")
-    require(core.count("name: UMBOD_MCP_STATELESS_HTTP\n") == 1, "MCP transport mode must be configured exactly once")
-    require('name: UMBOD_MCP_STATELESS_HTTP\n              value: "true"' in core, "MCP must default to stateless HTTP")
 
 
 def validate_frontend(frontend: str) -> None:

@@ -224,7 +224,7 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
     persistence: PersistenceRuntime, entra_settings: AppConfig, monkeypatch: pytest.MonkeyPatch, auth_debug: bool,
 ) -> None:
     settings = entra_settings.model_copy(update={"mcp": entra_settings.mcp.model_copy(update={
-        "auth_debug_enabled": auth_debug, "connector_tool_exposure_mode": "direct",
+        "auth_debug_enabled": auth_debug,
     })})
     await _publish_shared_connector(settings, persistence)
     await create_group_management(persistence.database).register_group(RegisterGroup(group_id="internal"))
@@ -254,7 +254,7 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
         })
 
     monkeypatch.setattr(server.auth, "verify_token", verify_token)
-    app = server.http_app(path="/mcp", stateless_http=False, json_response=True)
+    app = server.http_app(path="/mcp", json_response=True)
     health = RuntimeProjectionHealth()
     health.ready = True
     dispatcher = DynamicPublicMcpDispatcher(app, server.downstream_mcp_discovery_runtime, health)
@@ -336,7 +336,6 @@ async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_group
     scope: McpGroupScope, allowed: set[str],
 ) -> None:
     settings = entra_settings.model_copy(update={"mcp": entra_settings.mcp.model_copy(update={
-        "connector_tool_exposure_mode": "direct",
     })})
     groups = create_group_management(persistence.database)
     for group_id in ("internal", "admin", "publishing"):
@@ -369,7 +368,7 @@ async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_group
         })
 
     monkeypatch.setattr(server.auth, "verify_token", verify_token)
-    app = server.http_app(path="/mcp", stateless_http=True, json_response=True)
+    app = server.http_app(path="/mcp", json_response=True)
     transport = _wire_transport(app, "/mcp")
     candidates = {"connector_read", "connector_manage", "connector_publish"}
     async with app.router.lifespan_context(app), Client(transport, timeout=5, mode="legacy") as client:

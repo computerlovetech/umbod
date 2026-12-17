@@ -7,7 +7,7 @@ from pydantic.json_schema import SkipJsonSchema
 from umbod.proxies import Model
 from umbod.core.administrator import PatchGroupPermissions, SearchObservedUsers
 from umbod.core.administrator.models import InventoryReference, PortableReference
-from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
+from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation, SetToolExposure
 from umbod.core.administrator.grant_assignments import GrantSelection
 from umbod.core.administrator.connector_configuration import (
     ConnectorDesiredState,
@@ -20,6 +20,7 @@ from umbod.core.filesystem.namespaces import (
 )
 from umbod.core.groups.models import GroupDescription, GroupLabel, GroupRevision, RegisterGroupMetadata, UpdateGroupMetadata
 from umbod.core.mcp_registry import RegistrySearch
+from umbod.core.tool_exposure import InternalProvider, ProviderExposure
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorPermissionUpdate,
@@ -113,6 +114,25 @@ class ReadConnector(_OperationInput):
     )
 
 
+class ReadInternalExposure(_OperationInput):
+    operation: Literal["read_internal_tool_exposure"] = Field(
+        description="Inspect the exposure mode and group overrides for one built-in tool provider."
+    )
+    provider: InternalProvider = Field(description="Built-in provider, not a connector ID.")
+
+
+class UpdateInternalExposure(_OperationInput):
+    operation: Literal["update_internal_tool_exposure"] = Field(
+        description="Replace a built-in provider's exposure without changing permissions or enabling the feature."
+    )
+    provider: InternalProvider = Field(description="Provider inspected with read_internal_tool_exposure.")
+    expected_revision: int = Field(strict=True, ge=0, description="Current revision from read_internal_tool_exposure.")
+    policy: ProviderExposure = Field(
+        description="Full replacement. Omitted fields default to Direct mode and no group overrides. "
+        "Use exact registered group IDs. Direct takes precedence over Deferred, then Code Mode."
+    )
+
+
 class ReadPersonalTools(_OperationInput):
     operation: Literal["read_personal_tools"] = Field(
         description="Review discovered contracts, availability, activation and the current policy revision without owner details."
@@ -170,9 +190,10 @@ class SetPortablePublication(_OperationInput):
 class UpdateConnector(_OperationInput):
     model_config = ConfigDict(json_schema_extra={
         "if": {"properties": {"connector": {"properties": {"connector_kind": {"const": "portable"}}}}},
-        "then": {"properties": {"desired_state": {"properties": {"operations": {"items": {"properties": {
-            "operation": {"const": "set_capability_activation"}, "capability_kind": {"const": "tool"},
-        }}}}}}},
+        "then": {"properties": {"desired_state": {"properties": {"operations": {"anyOf": [
+            {"items": {"properties": {"operation": {"const": "set_capability_activation"}, "capability_kind": {"const": "tool"}}}},
+            {"maxItems": 1, "items": {"properties": {"operation": {"const": "set_tool_exposure"}}}},
+        ]}}}}},
     })
 
     operation: Literal["update_connector_configuration"] = Field(
@@ -182,7 +203,8 @@ class UpdateConnector(_OperationInput):
         description="Exact connector kind and ID returned by list_connectors."
     )
     desired_state: ConnectorDesiredState = Field(
-        description="Partial configuration changes. Portable supports only set_capability_activation for tool keys from inspection. "
+        description="Partial configuration changes. Portable supports either set_capability_activation for inspected tools "
+        "or a single set_tool_exposure operation. "
         "Use capability keys and revisions from inspection. "
         "Do not repeat a target within an operation type, combine description override and restore, "
         "or submit more than one permission patch per group. Omit operations or pass an empty list "
@@ -192,10 +214,13 @@ class UpdateConnector(_OperationInput):
     @model_validator(mode="after")
     def validate_portable_operations(self) -> "UpdateConnector":
         if isinstance(self.connector, PortableReference):
+            operations = self.desired_state.operations
+            if len(operations) == 1 and isinstance(operations[0], SetToolExposure):
+                return self
             keys: set[str] = set()
-            for item in self.desired_state.operations:
+            for item in operations:
                 if not isinstance(item, SetCapabilityActivation) or item.capability_kind != "tool":
-                    raise ValueError("Portable connectors support tool activation only")
+                    raise ValueError("Portable connectors support tool activations or one exposure operation separately")
                 if item.capability_key in keys:
                     raise ValueError("Do not repeat a portable tool key")
                 keys.add(item.capability_key)
@@ -297,11 +322,11 @@ DiscoverOperation = Annotated[
     Field(discriminator="operation"),
 ]
 InspectOperation = Annotated[
-    ReadConnector | ReadGroupPermissions | ReadPersonalTools,
+    ReadConnector | ReadGroupPermissions | ReadPersonalTools | ReadInternalExposure,
     Field(discriminator="operation"),
 ]
 ApplyOperation = Annotated[
     UpdateConnector | UpdatePersonalTools | SetPortablePublication | UpdateGroupPermissions | CreateGroup | UpdateGroup | DeleteGroup
-    | CreateNamespace | UpdateNamespace,
+    | CreateNamespace | UpdateNamespace | UpdateInternalExposure,
     Field(discriminator="operation"),
 ]

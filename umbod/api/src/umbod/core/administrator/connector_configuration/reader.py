@@ -25,6 +25,9 @@ from umbod.core.invocation.tools.configuration_read import (
     read_tool_configuration_snapshots,
 )
 from umbod.core.permissions import GroupPermissionReader
+from umbod.core.system_settings.ports import ExposureReader
+
+from .capability_mutation import exposure_key
 
 
 class CatalogAdministratorConnectorConfigurationReader:
@@ -35,12 +38,14 @@ class CatalogAdministratorConnectorConfigurationReader:
         policy_store: ConnectorInvocationPolicyStore,
         description_store: ConnectorCapabilityDescriptionOverrideStore,
         permission_reader: GroupPermissionReader,
+        exposure: ExposureReader,
     ) -> None:
         self._store = store
         self._activation_store = activation_store
         self._policy_store = policy_store
         self._description_store = description_store
         self._permission_reader = permission_reader
+        self._exposure = exposure
 
     async def read(self, request: ReadConnectorConfiguration) -> ConfigurationResult:
         connector_id = request.connector.connector_id
@@ -77,11 +82,8 @@ class CatalogAdministratorConnectorConfigurationReader:
             capabilities.append(CapabilityState(
                 capability_kind=category, capability_key=name, activation_status=activation.value, invocation_policy=policy,
             ))
-        override = await self._description_store.get(
-            ConnectorCapabilityDescriptionKey(
-                kind=request.connector.connector_kind, connector_id=connector_id
-            )
-        )
+        key = ConnectorCapabilityDescriptionKey(kind=kind, connector_id=connector_id)
+        override = await self._description_store.get(key)
         permissions: list[GroupPermissionState] = []
         for group in await self._permission_reader.list_all_group_permissions():
             granted = {
@@ -111,6 +113,7 @@ class CatalogAdministratorConnectorConfigurationReader:
         return ConfigurationSucceeded(
             state=ConnectorConfigurableState(
                 connector=request.connector,
+                exposure=await self._exposure.get(exposure_key(key)),
                 capabilities=tuple(capabilities),
                 capability_description=override.model_dump(exclude={"key"}),
                 group_permissions=tuple(permissions),

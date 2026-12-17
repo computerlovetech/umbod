@@ -72,6 +72,11 @@ class ManagedPortableTool(Tool):
         self._execution = execution
         self._response_factory = response_factory
 
+    @property
+    def exposure_identity(self) -> tuple[str, str]:
+        ref = self._operation.permission_ref
+        return ref.connector_id, ref.capability_key
+
     def is_visible(self) -> bool:
         ref = self._operation.permission_ref
         return self._visibility.capture().allows_portable_tool(ref.connector_id, ref.capability_key)
@@ -110,14 +115,12 @@ class ManagedPortableToolProvider(Provider):
         execution: PortableToolExecution,
         *,
         response_factory: ToolResponseMetadataFactory,
-        code_mode: bool,
     ) -> None:
         super().__init__()
         self._projection = projection
         self._visibility = visibility
         self._execution = execution
         self._response_factory = response_factory
-        self._code_mode = code_mode
         self._tools: dict[str, PortableToolDescriptor] = {}
 
     async def reconcile(self) -> None:
@@ -165,7 +168,6 @@ class ManagedPortableToolProvider(Provider):
                 input_schema=deepcopy(descriptor.tool.input_schema),
                 code_function_name=(
                     portable_code_function(descriptor.connector_id, descriptor.tool.operation_name)
-                    if self._code_mode else ""
                 ),
             )
             for name, descriptor in self._visible_tools()

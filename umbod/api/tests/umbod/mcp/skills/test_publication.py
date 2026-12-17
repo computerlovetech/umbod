@@ -123,7 +123,7 @@ async def publication(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Publica
         grants = DatabaseSkillGrantService(database)
         assert await grants.grant(group, ref) is True
         app = create_mcp_http_app(
-            server, path="/mcp", stateless_http=True, max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
+            server, path="/mcp", max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
         )
         yield _Publication(app, group, grants, ref)
     finally:

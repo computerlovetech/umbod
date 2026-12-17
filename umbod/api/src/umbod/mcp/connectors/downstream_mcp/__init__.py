@@ -6,7 +6,6 @@ from umbod.mcp.connectors.downstream_mcp.permissions import (
 )
 from umbod.mcp.connectors.downstream_mcp.provider import (
     ConnectorAwareDownstreamMcpToolProvider,
-    NativeCapabilityProviderView,
 )
 
 __all__ = [
@@ -14,6 +13,5 @@ __all__ = [
     "DownstreamToolPermissionPolicy",
     "DownstreamToolPermissionPolicySource",
     "GroupDownstreamToolPermissionPolicy",
-    "NativeCapabilityProviderView",
     "UnrestrictedDownstreamToolPermissionPolicy",
 ]

@@ -64,6 +64,7 @@ class DatabaseProjectionEventReader:
             'connector.capability_description_override.changed',
             'connector.discovery.changed',
             'mcp.group_permission.changed',
+            'mcp.provider_exposure.changed',
             'filesystem.discovery_changed',
         ))
 

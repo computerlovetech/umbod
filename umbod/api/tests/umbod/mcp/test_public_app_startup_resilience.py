@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from urllib.error import URLError
 
 import httpx
@@ -13,10 +13,11 @@ from messaging.ports import EventCheckpointStore
 from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.mcp import public_app
+from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
-from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier
+from umbod.mcp.connectors.native.tools.infrastructure.client_notifications import ToolListChangedClientNotifier
 from umbod.mcp.connectors.downstream_mcp.discovery_scheduling import PeriodicDiscoveryRunner
 from umbod.mcp.messaging import McpMessagingAdapterFactory
 from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
@@ -27,7 +28,7 @@ def _runtime_context() -> SimpleNamespace:
         api_base_url=None,
         source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(),
         settings=SimpleNamespace(endpoints=SimpleNamespace(mcp_base_url='http://test'), mcp=SimpleNamespace(messaging_transport='sql', metrics_port=0, metrics_enabled=False)),
-        persistence_runtime=SimpleNamespace(database=object(), readiness=SimpleNamespace(ensure_ready=AsyncMock()), shutdown=AsyncMock()),
+        persistence_runtime=SimpleNamespace(database=create_inmemory_runtime().database, readiness=SimpleNamespace(ensure_ready=AsyncMock()), shutdown=AsyncMock()),
         http_app=StarletteWithLifespan(),
         telemetry=create_configured_mcp_telemetry(MCPAppSettings()),
         connector_runtime=SimpleNamespace(connector_tool_mappings=()),
@@ -36,7 +37,8 @@ def _runtime_context() -> SimpleNamespace:
             usage_runtime=Mock(spec=McpUsageRuntime),
             downstream_mcp_discovery_runtime=Mock(),
             downstream_mcp_discovery_coordinator=SimpleNamespace(reconcile_native_capabilities=AsyncMock(), initialize_native_capabilities=AsyncMock(), stop=Mock()),
-            connector_tool_registry=SimpleNamespace(reconcile_all=AsyncMock(), client_notifier=Mock(spec=CapabilityListChangeNotifier)),
+            capability_list_change_notifier=MagicMock(spec=ToolListChangedClientNotifier),
+            connector_tool_registry=SimpleNamespace(reconcile_all=AsyncMock(), replace_exposure=Mock()),
         ),
     )
 

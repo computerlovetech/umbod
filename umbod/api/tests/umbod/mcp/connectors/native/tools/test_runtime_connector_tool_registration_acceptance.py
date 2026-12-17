@@ -1,3 +1,4 @@
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from umbod.logging import create_application_failure_signal
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -60,6 +61,7 @@ async def test_connector_tool_invocation_emits_invocation_and_audit_logs() -> No
     signals = create_mcp_signals(StdoutMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter(), invocation_stream), InMemoryMcpMetricsRecorder(), McpAuditRecorder(StdoutMcpAuditEventSink(StructuredMcpAuditFormatter(), audit_stream), 'test', application_failures=application_failures), application_failures=application_failures)
     await register_connector_tools(
         mcp,
+        provider_exposure=provider_exposure("direct", "slack"),
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
         connector_registrations=[SLACK_REGISTRATION],
@@ -86,6 +88,7 @@ async def test_registration_observes_all_configured_tools_before_publication() -
     signals.tool_inventory_observed.connect("test.inventory", inventories.append)
     await register_connector_tools(
         FastMCP("inventory-test"),
+        provider_exposure=provider_exposure("direct", "slack", "github"),
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(
             signals, PermitAllConnectorInvocationPolicy()
@@ -104,7 +107,7 @@ async def test_registration_observes_all_configured_tools_before_publication() -
         ],
     )
 
-    assert inventories == [
+    assert [event for event in inventories if any(identity.connector_id for identity in event.identities)] == [
         ToolInventoryObserved(
             (
                 McpToolIdentity("slack_search_messages", "slack", "search_messages", "slack"),
@@ -298,6 +301,7 @@ async def _build_mcp_with_runtime_state(configuration_store: InMemoryConnectorCu
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
     await register_connector_tools(
         mcp,
+        provider_exposure=provider_exposure("direct", "slack"),
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
         connector_registrations=[SLACK_REGISTRATION],
@@ -317,6 +321,7 @@ async def test_registration_requires_an_explicit_activation_reader(state_options
     with pytest.raises(ValidationError, match="connector_tool_runtime_state_store"):
         await register_connector_tools(
             FastMCP("missing-activation"),
+            provider_exposure={},
             signals=signals,
             execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
             connector_registrations=[],

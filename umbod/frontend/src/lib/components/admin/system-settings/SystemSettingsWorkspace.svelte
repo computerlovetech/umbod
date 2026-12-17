@@ -3,6 +3,9 @@
 </script>
 
 <script lang="ts">
+  import ToolExposureEditor from '../tool-exposure/ToolExposureEditor.svelte';
+  import { ToolExposureSelection } from '../tool-exposure/tool-exposure-selection.svelte';
+  const exposure = new ToolExposureSelection();
   import { resolve } from '$app/paths';
   import type { ResolvedPathname } from '$app/types';
   import type { Snippet } from 'svelte';
@@ -30,6 +33,18 @@
     'portable-connectors': 'Portable connector settings'
   };
 </script>
+
+{#if exposure.editor}
+  <ToolExposureEditor {...exposure.editor} close={exposure.close} />
+{/if}
+
+{#snippet exposureAction()}
+  {#if section === 'filesystem' && state.canNavigateToProtectedSettings}
+    <Button variant="secondary" size="compact" onclick={() => exposure.internal('filesystem')}>Tool exposure</Button>
+  {:else if section === 'agent-diagnostics' && diagnosticsAllowed}
+    <Button variant="secondary" size="compact" onclick={() => exposure.internal('agent-diagnostics')}>Tool exposure</Button>
+  {/if}
+{/snippet}
 
 {#snippet folderIcon()}
   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 6h7l2 2h9v12H3z" /></svg>
@@ -60,12 +75,12 @@
   {#snippet sidebar()}
     <nav aria-label="Available sections">
       <ul class="sections">
-        {@render sectionLink(resolve(systemSettingsHref), 'Filesystem', 2, section === 'filesystem' ? 'page' : undefined, folderIcon)}
+        {@render sectionLink(resolve(systemSettingsHref), 'Filesystem', 3, section === 'filesystem' ? 'page' : undefined, folderIcon)}
         {#if state.canNavigateToProtectedSettings}
           {@render sectionLink(resolve(providerGroupMappingsHref), 'Group mappings', 1, section === 'provider-group-mappings' ? 'location' : undefined, providerMappingsIcon)}
         {/if}
         {#if diagnosticsAllowed}
-          {@render sectionLink(resolve(agentDiagnosticsReportingHref), 'Agent diagnostics', 2, section === 'agent-diagnostics' ? 'location' : undefined, diagnosticsIcon)}
+          {@render sectionLink(resolve(agentDiagnosticsReportingHref), 'Agent diagnostics', 3, section === 'agent-diagnostics' ? 'location' : undefined, diagnosticsIcon)}
         {/if}
         {#if portableConnectors.allowed}
           {@render sectionLink(resolve(portableConnectorSettingsHref), 'Portable connectors', 1, section === 'portable-connectors' ? 'location' : undefined, portableConnectorsIcon)}
@@ -76,7 +91,7 @@
 
   {#snippet detail()}
     {#if section === 'agent-diagnostics'}
-      {@render detailHeader('Agent diagnostics', 'Controls for diagnostic reporting on this instance.', diagnosticsIcon)}
+      {@render detailHeader('Agent diagnostics', 'Controls for diagnostic reporting on this instance.', diagnosticsIcon, exposureAction)}
       {@render diagnostics()}
     {:else if section === 'provider-group-mappings'}
       {@render providerMappings(providerMappingsHeader)}
@@ -84,7 +99,7 @@
       {@render detailHeader('Portable connectors', 'Instance-wide controls for portable connector drafts.', portableConnectorsIcon)}
       {@render portableConnectorSettings()}
     {:else}
-      {@render detailHeader('Filesystem', 'Controls for file operations on this instance.', folderIcon)}
+      {@render detailHeader('Filesystem', 'Controls for file operations on this instance.', folderIcon, exposureAction)}
       {@render filesystem()}
     {/if}
   {/snippet}

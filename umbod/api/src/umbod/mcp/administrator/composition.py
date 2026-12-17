@@ -17,6 +17,7 @@ from umbod.core.administrator import (
     AdministratorInspection,
 )
 from umbod.core.administrator.connector_configuration import AdministratorConnectorConfigurationService
+from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.mutation import CatalogAdministratorConfigurationMutation
 from umbod.core.administrator.connector_configuration.reader import CatalogAdministratorConnectorConfigurationReader
 from umbod.core.administrator.connector_inventory import CatalogConnectorInventory
@@ -81,11 +82,13 @@ from umbod.mcp.connector_setup_inspection import ConnectorSetupInspector
 from umbod.mcp.connector_setup_operations import ConnectorSetupOperations
 from umbod.mcp.portable_setup_submission import submission_presentation
 from umbod.mcp.signals import McpInvocationPublisher
-from umbod.mcp.tools import McpObservedToolRegistrar
+from umbod.mcp.tools import McpObservedToolRegistrar, McpToolRegistry
 
 from .authorization import current_administrator_is_authorized
 from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .group_operations import AdministratorGroupOperations
+from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
+from .internal_exposure import InternalExposureOperations
 from .operation_facade import AdministratorOperationFacade
 from .portable import PortableOperations
 from .personal_tools import PersonalToolOperations
@@ -168,7 +171,7 @@ async def register_administrator_tools(
     ciphers: ConnectorCiphers,
     application_failures: SignalPublisher[ApplicationFailure],
 ) -> PortableDraftValidationRuntime:
-    registrar = McpObservedToolRegistrar(server, publisher)
+    registrar = McpToolRegistry(server).observed(publisher)
     downstream = await create_downstream_mcp_stores(
         ciphers.downstream_mcp, database,
         oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
@@ -267,9 +270,10 @@ async def _register_administrator_operations(
         lambda: native, downstream.definitions, downstream.catalogs,
     )
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+    exposure = ExposureStore(database)
     reader = CatalogAdministratorConnectorConfigurationReader(
         catalog, activations, DatabaseConnectorInvocationPolicyStore(database),
-        descriptions, group_permissions,
+        descriptions, group_permissions, exposure,
     )
     configuration = AdministratorConnectorConfigurationService(
         reader, CatalogAdministratorConfigurationMutation(
@@ -299,10 +303,11 @@ async def _register_administrator_operations(
             identity.membership_claim,
         ),
         identity.membership_claim,
-        PortableOperations(access, database, portable_administration),
+        PortableOperations(access, database, portable_administration, CapabilityMutation(database, descriptions), exposure),
         PersonalToolOperations(
             access, personal_connections, downstream.personal_tool_administration,
             RegistryPublicToolIdentitySource(native),
         ),
+        InternalExposureOperations(access, InternalExposureSettings(database)),
     )
     return register_administrator_operation_tools(registrar, facade, setup, identity.membership_claim, identity.required_membership)

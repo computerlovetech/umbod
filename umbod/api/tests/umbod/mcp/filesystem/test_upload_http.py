@@ -6,7 +6,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from tests.umbod.mcp.test_http_transport import HEADERS, rpc_result
+from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
 
 from .conftest import FilesystemMcp
@@ -16,6 +16,8 @@ CAP = 10_485_760
 
 
 async def call_tool(client: httpx.AsyncClient, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    if "mcp-session-id" not in client.headers:
+        await initialize_session(client)
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                        "params": {"name": name, "arguments": arguments}}).encode()
     response = await client.post("/mcp", headers=HEADERS, content=body)
@@ -28,7 +30,7 @@ async def test_ten_mib_upload_roundtrips_over_http(filesystem_invocation_mcp: Fi
     expected = b"\x00" * CAP
     content = ({"encoding": "base64", "data": base64.b64encode(expected).decode()}
                if encoding == "base64" else {"encoding": "utf-8", "text": expected.decode()})
-    app = create_mcp_http_app(filesystem_invocation_mcp.server, path="/mcp", stateless_http=True,
+    app = create_mcp_http_app(filesystem_invocation_mcp.server, path="/mcp",
                               max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
@@ -54,7 +56,7 @@ async def test_ten_mib_upload_roundtrips_over_http(filesystem_invocation_mcp: Fi
 
 @pytest.mark.asyncio
 async def test_oversize_decoded_upload_reaches_safe_tool_error_over_http(filesystem_invocation_mcp: FilesystemMcp) -> None:
-    app = create_mcp_http_app(filesystem_invocation_mcp.server, path="/mcp", stateless_http=True,
+    app = create_mcp_http_app(filesystem_invocation_mcp.server, path="/mcp",
                               max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:

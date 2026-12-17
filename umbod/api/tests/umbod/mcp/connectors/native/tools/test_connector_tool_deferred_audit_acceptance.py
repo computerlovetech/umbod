@@ -1,3 +1,4 @@
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from umbod.logging import create_application_failure_signal
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -71,7 +72,7 @@ async def _audited_deferred() -> tuple[FastMCP, StringIO]:
         connector_publishing_store=publications,
         **native_tool_options(enabled_native_tool_states(("slack", "list_readable_channels"))),
         connector_tool_mappings=[ConnectorToolMapping('slack', 'list_readable_channels', 'List Slack channels.', lambda limit: {'channels': []})],
-        connector_tool_exposure_mode='deferred',
+        provider_exposure=provider_exposure('deferred', "slack"),
     )
     return (mcp, stream)
 

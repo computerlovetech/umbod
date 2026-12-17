@@ -53,6 +53,7 @@ def _parse_prompt_argument(argument: object) -> ConnectorPromptArgumentDescripti
 class ConnectorDefinitionBuilder:
     def __init__(self, registration: ConnectorRegistration, seen_ids: set[str]) -> None:
         self._metadata = self._parse_metadata(registration)
+        self._requires_direct_tools = registration.get("requires_direct_tools") is True
         if self._metadata.id in seen_ids:
             raise ValueError(f"duplicate connector id: {self._metadata.id}")
         seen_ids.add(self._metadata.id)
@@ -79,6 +80,7 @@ class ConnectorDefinitionBuilder:
             prompt_descriptions=self._prompt_descriptions,
             resource_descriptions=self._resource_descriptions,
             available=available,
+            requires_direct_tools=self._requires_direct_tools,
         )
 
     def _parse_metadata(self, registration: ConnectorRegistration) -> ConnectorMetadata:

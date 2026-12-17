@@ -61,13 +61,12 @@ class ConnectorCodeMode:
         return self
 
     async def running(self, timeout_seconds: float = 30.0) -> ConnectorCodeModeDriver:
-        builder = ConnectorToolExposureMcpBuilder().with_operation(self._operation)
-        builder._exposure_mode = "codemode"
+        builder = ConnectorToolExposureMcpBuilder().in_codemode().with_operation(self._operation)
         builder._code_execution_timeout_seconds = timeout_seconds
         return ConnectorCodeModeDriver(await builder.build())
 
     def startup_settings(self, timeout_seconds: float | None = None) -> MCPAppSettings:
-        values: dict[str, Any] = {"connector_tool_exposure_mode": "codemode", "_env_file": None}
+        values: dict[str, Any] = {"_env_file": None}
         if timeout_seconds is not None:
             values["connector_code_execution_timeout_seconds"] = timeout_seconds
         return MCPAppSettings(mcp=MCPSettings(**values), _env_file=None)

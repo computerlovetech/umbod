@@ -44,7 +44,7 @@ async def test_facade_schema_and_result_round_trip(
         " Team ", ("removed",), ()
     )
     facade = AdministratorOperationFacade(
-        AsyncMock(), inspection, AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock()
+        AsyncMock(), inspection, AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock()
     )
     mcp = FastMCP("facade test")
     mcp.add_tool(facade.admin_inspect)
@@ -57,6 +57,7 @@ async def test_facade_schema_and_result_round_trip(
             "read_connector_configuration",
             "read_group_permissions",
             "read_personal_tools",
+            "read_internal_tool_exposure",
         }
         result = await client.call_tool(
             "admin_inspect",
@@ -86,7 +87,7 @@ async def test_discover_dispatches_validated_search_and_marks_completion(
     discovery = AsyncMock()
     discovery.search_users.return_value = ObservedUserMatches(users=(), has_more=False)
     facade = AdministratorOperationFacade(
-        discovery, AsyncMock(), AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock()
+        discovery, AsyncMock(), AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock()
     )
     request = TypeAdapter(DiscoverOperation).validate_python(
         {"operation": "search_users", "query": "  Taylor  ", "limit": 3}
@@ -139,7 +140,7 @@ async def test_apply_group_patch_uses_safe_rejection(
         "rejected", "ops", "internal detail"
     )
     facade = AdministratorOperationFacade(
-        AsyncMock(), AsyncMock(), changes, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock()
+        AsyncMock(), AsyncMock(), changes, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock()
     )
     patch = TypeAdapter(ApplyOperation).validate_python(
         {
@@ -168,7 +169,7 @@ async def test_namespace_conflict_provides_safe_recovery(
         "internal revision detail"
     )
     facade = AdministratorOperationFacade(
-        AsyncMock(), AsyncMock(), changes, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock()
+        AsyncMock(), AsyncMock(), changes, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock()
     )
     command = TypeAdapter(ApplyOperation).validate_python(
         {
@@ -199,7 +200,7 @@ async def test_core_denial_does_not_escape_as_an_internal_error(
     inspection = AsyncMock()
     inspection.read_group_permissions.side_effect = AdministratorAccessDenied()
     facade = AdministratorOperationFacade(
-        AsyncMock(), inspection, AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock()
+        AsyncMock(), inspection, AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock()
     )
     request = TypeAdapter(InspectOperation).validate_python(
         {
@@ -237,7 +238,7 @@ async def test_connector_rejection_references_nested_input(
     service.read_connector_configuration.return_value = rejection
     service.update_connector_configuration.return_value = rejection
     facade = AdministratorOperationFacade(
-        AsyncMock(), service, service, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock()
+        AsyncMock(), service, service, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock()
     )
     connector = {"connector_kind": "native", "connector_id": "missing"}
 

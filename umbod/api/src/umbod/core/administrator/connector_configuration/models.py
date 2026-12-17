@@ -3,6 +3,7 @@ from typing import Annotated, Literal, Optional, Union
 from pydantic import ConfigDict, Field
 
 from umbod.core.capabilities.descriptions import CapabilityDescription
+from umbod.core.tool_exposure import ExposureState, ProviderExposure
 from umbod.proxies import Model
 
 
@@ -64,6 +65,7 @@ class ConnectorConfigurableState(_StrictModel):
     connector: ConnectorReference
     capabilities: tuple[CapabilityState, ...] = ()
     capability_description: CapabilityDescriptionState
+    exposure: ExposureState
     group_permissions: tuple[GroupPermissionState, ...] = ()
 
 
@@ -112,12 +114,24 @@ CapabilityOperation = Annotated[
 ]
 
 
+class SetToolExposure(_StrictModel):
+    operation: Literal["set_tool_exposure"]
+    expected_revision: int = Field(ge=0, strict=True)
+    policy: ProviderExposure = Field(
+        description="Replace the whole exposure policy. Defaults: Direct mode, no overrides. "
+        "Group keys must be registered IDs. UploadedFile tools require Direct mode everywhere."
+    )
+
+
+PatchOperation = Annotated[CapabilityOperation | SetToolExposure, Field(discriminator="operation")]
+
+
 class CapabilityPatch(_StrictModel):
-    operations: tuple[CapabilityOperation, ...] = Field(min_length=1)
+    operations: tuple[PatchOperation, ...] = Field(min_length=1)
 
 
 ConnectorConfigurationOperation = Annotated[
-    CapabilityOperation | UpdateGroupPermissions, Field(discriminator="operation"),
+    PatchOperation | UpdateGroupPermissions, Field(discriminator="operation"),
 ]
 
 

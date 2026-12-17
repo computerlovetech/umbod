@@ -43,7 +43,7 @@ done
 docker exec "$postgres" pg_isready -h 127.0.0.1 -U postgres
 helm --kube-context "$context" install "$release" "$chart" -f "$chart/ci/kind-values.yaml" \
     --set-string "core.image.tag=${image##*:}" \
-    --set deploymentMode=cluster,core.replicaCount=2,config.telemetryAnalytics.enabled=false,core.mcp.env.UMBOD_MCP_TOOL_EXPOSURE=direct \
+    --set deploymentMode=cluster,core.replicaCount=2,config.telemetryAnalytics.enabled=false \
     --set config.publicOrigins.api=https://umbod-runtime.kind.invalid \
     --set database.type=postgresql,database.postgresql.dsnSecret.name=replica-db \
     --set config.filesystem.contentBackend=s3,config.filesystem.s3.bucket=shared-files \

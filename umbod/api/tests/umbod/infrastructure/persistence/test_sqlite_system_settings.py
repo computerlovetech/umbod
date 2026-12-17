@@ -5,6 +5,7 @@ import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.system_settings import read_raw_settings
+from umbod.core.persistence import TransactionMode
 from umbod.core.system_settings import (
     SettingsSource,
     UpdatePortableConnectorSettings,
@@ -12,8 +13,32 @@ from umbod.core.system_settings import (
     create_system_settings_service,
 )
 from umbod.core.system_settings.errors import SettingsStorageUnavailable
+from umbod.core.system_settings.provider_exposure import ExposureStore, save_exposure_state
+from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
 
 _ADMINISTRATOR = "administrator"
+
+
+@pytest.mark.asyncio
+async def test_sqlite_preserves_exposure_revision_and_group_policy_after_restart(tmp_path: Path) -> None:
+    database_path = tmp_path / "system-settings.sqlite"
+    key = "internal:filesystem"
+    state = ExposureState(
+        revision=9,
+        policy=ProviderExposure(mode="code_mode", groups={"staff": Exposure(mode="deferred")}),
+    )
+    initial = await prepared_sqlite_runtime(database_path)
+    try:
+        async with initial.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await save_exposure_state(session, key, state)
+    finally:
+        await initial.shutdown()
+
+    reopened = await prepared_sqlite_runtime(database_path)
+    try:
+        assert await ExposureStore(reopened.database).get(key) == state
+    finally:
+        await reopened.shutdown()
 
 
 @pytest.mark.asyncio

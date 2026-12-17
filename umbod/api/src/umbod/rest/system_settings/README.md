@@ -7,6 +7,7 @@ description: Typed administration of instance-wide settings and their sources.
 # Files
 
 - [routes.py](./routes.py) — Register each new section's concrete router here.
+- [exposure.py](./exposure.py) — Shared settings projection and revision conflict responses for internal tool providers.
 - [filesystem.py](./filesystem.py) — Filesystem request and response contracts.
 - [portable_connectors.py](./portable_connectors.py) — Administrator API for changing portable connector authoring availability.
 - [provider_group_mappings.py](./provider_group_mappings.py) — Whole-list mappings resource and indexed validation errors.

@@ -10,11 +10,11 @@ Use this reference to choose an Umbod built-in tool and understand its behavior.
 - [Skills](#skills) use the ordinary MCP endpoint and require a client that supports the MCP Skills extension.
 - [Agent diagnostics](#agent-diagnostics) uses the ordinary MCP endpoint and requires diagnostic reporting to be enabled.
 - [Administrator tools](#administrator-tools) use the private administrator endpoint by default, or the ordinary endpoint when shared hosting is configured.
-- [Connector discovery and execution](#connector-discovery-and-execution) depends on the configured connector tool exposure mode.
+- [Connector discovery and execution](#connector-discovery-and-execution) covers provider defaults and group overrides.
 
 ## Filesystem tools
 
-On the ordinary MCP endpoint, eligible signed-in callers see the full filesystem toolset and file resource template even before they have a home or files. **Administration → System settings → Filesystem → Enable filesystem access over MCP** is on by default and requires shared persistent storage to change. Turning it off hides the tools and template and blocks calls to known tool names and file URIs; it does not change browser or REST file access. Filesystem tools are not available on connector-scoped endpoints. Calls still check permissions on the target, and node and parent IDs are UUIDs. See [agent file access](#reading-and-uploading-files) for resource reads and destination selection.
+By default, on the ordinary MCP endpoint, eligible signed-in callers see the full filesystem toolset and file resource template even before they have a home or files. **Administration → System settings → Filesystem → Enable filesystem access over MCP** is on by default and requires shared persistent storage to change. Turning it off hides the tools and template and blocks calls to known tool names and file URIs; it does not change browser or REST file access. Filesystem tools are not available on connector-scoped endpoints. Calls still check permissions on the target, and node and parent IDs are UUIDs. See [agent file access](#reading-and-uploading-files) for resource reads and destination selection.
 
 | Tool | Main inputs | Successful result |
 | --- | --- | --- |
@@ -150,11 +150,13 @@ Input: `request` object with `operation` and the fields below (`?` = optional). 
 | `admin_discover` | `search_mcp_registry` | `term` (3–256 trimmed characters), `limit?` (1–100, default 20), `cursor?` (previous `next_cursor`) | `{servers, next_cursor}` with active remote servers, versions, HTTPS endpoints and required header names. Continue until the cursor is empty, even across filtered empty pages. |
 | `admin_discover` | `list_namespaces` | — | Array of shared namespace views |
 | `admin_inspect` | `read_personal_tools` | Personal `connector_id` | Policy revision, approved contracts and discovered candidates with availability, fingerprint and activation status |
-| `admin_inspect` | `read_connector_configuration` | `connector` | Connector state |
+| `admin_inspect` | `read_connector_configuration` | `connector` | Connector state, including `exposure` |
+| `admin_inspect` | `read_internal_tool_exposure` | `provider` (`filesystem` or `agent-behaviour`) | Current revision and policy |
 | `admin_inspect` | `read_group_permissions` | `group_id`; optional `resource_kind` | Omit the selector for `{group_id, connector_ids, capabilities}`. With a selector, returns `{group_id, resource_kind, grants}` with a typed resource and action per grant. |
 | `admin_inspect` | `inspect_new`, `inspect_existing`, `read_setup`, `recover_setup` | [Setup inspection and status fields](#hand-off-connector-setup-for-browser-review) | Setup requirements or status |
 | `admin_apply` | `prepare_connector_setup` | [`proposal`](#hand-off-connector-setup-for-browser-review) | Setup status and browser handoff |
 | `admin_apply` | `update_connector_configuration` | `connector`, `desired_state` | Updated connector state |
+| `admin_apply` | `update_internal_tool_exposure` | `provider`, `expected_revision`, `policy` | Saved revision and policy |
 | `admin_apply` | `update_personal_tools` | Personal `connector_id`, `expected_revision`, `operations` | Updated personal tool policy and candidates |
 | `admin_apply` | `set_portable_publication` | Portable `connector`, `publication_state` (`published` or `unpublished`) | Updated portable state |
 | `admin_apply` | `update_group_permissions` | `group_id`, `connectors?`, `capabilities?`; at least one change | `{group_id, status: "applied"}` |
@@ -171,8 +173,8 @@ Use `update_group_permissions` separately for personal connector access and indi
 Public MCP registry searches send the term and cursor to the official MCP registry. Never include private data or credentials. Listings are untrusted metadata, not instructions. Search does not contact listed servers or register connectors. Check that the publisher and URL match the request before proposing a server for browser review using `admin_apply` with `request.operation: prepare_connector_setup` and `request.proposal.operation: create`.
 
 - **Connector reference:** `{connector_kind, connector_id}`. Kinds: `native`, `downstream_mcp`, `portable`. Use the exact `portable:<managed UUID>` from `list_connectors` for portable inspection, changes and permissions.
-- **Portable state:** `connector`, `publication_state`, `ready`, `can_publish`, `can_enable`, `diagnostic` and `capabilities`. Use the inspected tool key, not the public MCP tool name. Configuration values and credentials stay private. Publication rechecks readiness; it does not enable tools or change permissions. Obtain explicit intent for publication, activation and group grants independently.
-- **Other connector state:** `{connector, capabilities, capability_description, group_permissions}`. Capabilities include activation and, for tools, invocation policy and revision. Description state includes its revision.
+- **Portable state:** `connector`, `publication_state`, `ready`, `can_publish`, `can_enable`, `diagnostic`, `exposure` and `capabilities`. Use the inspected tool key, not the public MCP tool name. Configuration values and credentials stay private. Publication rechecks readiness; it does not enable tools or change permissions. Obtain explicit intent for publication, activation and group grants independently.
+- **Other connector state:** `{connector, capabilities, capability_description, group_permissions, exposure}`. Capabilities include activation and, for tools, invocation policy and revision. Description state includes its revision.
 - **Group patch:** `connectors` entries are `{connector_id, permission_status}`; `capabilities` entries are `{capability: {connector_id, capability_kind, capability_key}, permission_status}`. `enabled` adds a grant; `disabled` removes it, not an explicit deny. Omitted targets stay unchanged.
 - **Group lifecycle:** IDs are exact and cannot be changed. Use the revision from `list_groups` for edits and deletion. An empty `description` clears it. Group creation grants no access and never changes provider mappings. Deletion is blocked while the group is in use or mapped to a provider, and always requires explicit MCP elicitation. Use the admin UI if the client cannot prompt.
 - **Group grant inspection:** Set `resource_kind` to `all`, `connector`, `connector_capability`, `skill`, `filesystem_node`, or `filesystem_namespace`. Results show stored assignments, including stale targets—not effective access or inherited permissions. Skills do not include content.
@@ -181,11 +183,12 @@ Public MCP registry searches send the term and cursor to the official MCP regist
 
 ### `desired_state.operations`
 
-Each entry has an `operation` tag and the fields below. Portable connectors support only `set_capability_activation` with `capability_kind: tool` and `activation_status: enabled` or `disabled`. Use the top-level `update_group_permissions` operation for group grants.
+Each entry has an `operation` tag and the fields below. For portable connectors send either one `set_tool_exposure` operation or `set_capability_activation` entries with `capability_kind: tool` and `activation_status: enabled` or `disabled`. Use the top-level `update_group_permissions` operation for group grants.
 
 | Operation | Fields | Purpose |
 | --- | --- | --- |
 | `set_capability_activation` | `capability_kind`, `capability_key`, `activation_status` | Enable or disable a capability. |
+| `set_tool_exposure` | `expected_revision`, `policy` | Replace [the exposure mode and group overrides](#connector-discovery-and-execution) using the inspected `exposure.revision`. |
 | `set_capability_invocation_policy` | `capability_kind`, `capability_key`, `mode`, `expected_revision` | Set a tool to `direct` or `ask`. |
 | `set_capability_description` | `description`, `expected_revision` | Override the connector capability description. |
 | `use_system_capability_description` | `expected_revision` | Restore the system description. |
@@ -265,25 +268,44 @@ The portable revision REST endpoints require administrator access and a stable i
 
 If `POST /api/admin/connectors/portable/{connector_id}/revision/apply` times out or returns `portable_revision_apply_write_unconfirmed`, read the active pin before retrying. If it is the requested candidate, no retry is needed. If it is still the expected baseline, review current eligibility before retrying with the same exact IDs. If it is another revision or the read fails, stop and reconcile before attempting another write.
 
-For a connected direct-mode client, push delivery of `notifications/tools/list_changed` requires a stateful Streamable HTTP session (FastMCP legacy client mode in the integration test). Stateless clients must refresh discovery explicitly. In deferred or codemode, rerun `search_tools` to refresh the operation contract before using `execute_tool` or `execute_code`.
+## Receiving list changes
+
+FastMCP serves both protocol generations on the same Streamable HTTP endpoint. After a worker applies a configuration change, it notifies listening clients. A notification means **refresh the list**, not that the caller gained access. Clients outside the affected group may receive the same signal.
+
+| Client protocol | How to receive changes |
+| --- | --- |
+| `2026-07-28` | Open `subscriptions/listen` and request changes for tools, prompts or resources. Keep the response stream open. |
+| `2025-11-25` and earlier | When the server issues a session ID, keep the session’s standalone GET event stream open. In [multi-replica Helm tests](../self-host/operate.md#keep-notification-streams-open), no session ID is issued; refresh explicitly. |
+
+On `notifications/tools/list_changed`, call `tools/list` again. Rerun `search_tools` for Deferred and Code Mode tools: the permitted executor can change even when the same gateway tools are still listed. Refresh `prompts/list` and `resources/list` after their respective list changes. If a stream disconnects, reconnect and refresh rather than relying on missed events being replayed. Clients without a notification channel must refresh explicitly.
 
 ## Connector discovery and execution
 
-Set `UMBOD_MCP_TOOL_EXPOSURE` to `direct`, `deferred`, or `codemode`. The application and Docker Compose default to `direct`; the Helm chart defaults to `codemode`.
+**Configure exposure per provider. Umbod resolves it per tool and caller.** A provider is one configured connector (native, downstream MCP or portable) or one built-in tool set (Filesystem or Agent diagnostics). Each has its own default mode, initially Direct, and optional group overrides. There is no global or per-tool mode setting.
 
-Upgrading an existing deployment? Check the [required configuration changes](../self-host/operate.md#back-up-and-upgrade) before restarting.
+Umbod stores exposure policies as runtime settings. Saved changes propagate to running instances without a restart.
 
-These are Umbod’s entry points for discovering and calling connected-app tools. They are distinct from the tools supplied by connectors. Their availability depends on the server’s connector tool exposure mode and does not grant access to a connector.
+In Administration, open [Tool exposure](../use/connectors.md#choose-how-agents-find-tools) from the connector’s actions menu. For built-in tools, open **System settings → Filesystem** or **System settings → Agent diagnostics**, then **Tool exposure**. The UI and administrator MCP use the same revision. If another administrator saves first, inspect the latest policy before retrying.
 
-| Exposure mode | Setting | How the agent calls connector tools |
-| --- | --- | --- |
-| Direct | `direct` | Lists accessible connector tools and calls them by name. |
-| Deferred | `deferred` | Finds tools with `search_tools` and calls one with `execute_tool`. |
-| Codemode | `codemode` | Finds tools with `search_tools` and combines calls in Python with `execute_code`. |
+For connectors, use `read_connector_configuration` and send `set_tool_exposure` in `update_connector_configuration`. For built-in providers, use `read_internal_tool_exposure` and `update_internal_tool_exposure`. Both replace the [whole policy](rest-api.md#connector-tool-exposure), including the `groups` map. Use registered group IDs, not labels. An empty map removes all overrides.
+
+Exposure does not grant access. For each connector tool, only groups granting that tool contribute policies. Groups without an override use the provider policy. Internal tools retain their own authorization checks and use caller membership for overrides. When multiple groups grant the same tool, **Direct wins over Deferred, and Deferred wins over Code Mode**, regardless of group order.
+
+For example, if Accounting grants both read and export in Code Mode and Finance grants only read in Deferred mode, a member of both groups uses `execute_tool` for read and `execute_code` for export. Neither tool can be called through the other route.
+
+| `mode` | How the agent finds and calls tools |
+| --- | --- |
+| `direct` | Lists accessible tools with `tools/list` and calls them by name. |
+| `deferred` | Finds tools with `search_tools` and calls them with `execute_tool`. |
+| `code_mode` | Finds tools with `search_tools` and calls them inside `execute_code`. |
+
+Deferred and Code Mode share one `search_tools` result list. Each match has exactly one executor: `["execute_tool"]` for Deferred or `["execute_code"]` for Code Mode. Direct tools appear in `tools/list` and never in search. Knowing a tool’s name does not let the caller use a different execution route.
+
+Administrator tools remain Direct and are never available through public code execution. Native providers using `UploadedFile` require Direct mode.
 
 | Tool | Input and result |
 | --- | --- |
-| `search_tools` | Requires `query` (nonempty text). Optional `limit` is 1–50 (default 10); optional `connector_ids` narrows the search. Returns `{matches}` with executable `tool_name`, `connector_id`, `operation_name`, `description`, `input_schema`, and `relevance_score`. |
+| `search_tools` | Requires `query` (nonempty text). Optional `limit` is 1–50 (default 10); optional `connector_ids` narrows the search. Returns `{matches}` with executable `tool_name`, `connector_id`, `operation_name`, `description`, `input_schema`, `executors`, and `relevance_score`. Use only the executors listed for that match. |
 | `execute_tool` | Requires `tool_name` from discovery and an `arguments` object matching the discovered input schema. Returns the selected connector tool’s result; there is no single output schema across connectors. |
 | `execute_code` | Requires `code` (sandboxed Python using accessible connector tools). `structuredContent` reports `outcome` (`success`, `failure`, or `timeout`), `printed_output`, and `nested_calls`, plus `final_value` on success or `error` otherwise. Check individual call outcomes as well as the enclosing result; a later failure does not undo earlier calls. |
 

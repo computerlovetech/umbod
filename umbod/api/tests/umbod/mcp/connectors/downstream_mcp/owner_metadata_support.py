@@ -1,3 +1,4 @@
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from dataclasses import replace
 from typing import cast
@@ -67,7 +68,7 @@ async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
         connector_publishing_store=case.bundle.publishing,
         connector_tool_mappings=[],
         **native_tool_options(enabled_native_tool_states()),
-        connector_tool_exposure_mode=exposure,
+        provider_exposure=provider_exposure(exposure, case.query.key.connector_id),
     )
     cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)
     return public

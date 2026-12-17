@@ -100,8 +100,8 @@ test('lists all settings sections and displays only Filesystem by default', asyn
   expect(sidebar?.querySelectorAll('li')).toHaveLength(4);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=portable-connectors"]')?.textContent).toMatch(/Portable connectors\s*1 setting/);
   expect(document.querySelector('input[aria-label="Enable portable connector authoring"]')).toBeNull();
-  expect(sidebar?.querySelector('a[aria-current="page"]')?.textContent).toMatch(/Filesystem\s*2 settings/);
-  expect(sidebar?.querySelector('a[href="/admin/system-settings?section=agent-diagnostics"]')?.textContent).toMatch(/Agent diagnostics\s*2 settings/);
+  expect(sidebar?.querySelector('a[aria-current="page"]')?.textContent).toMatch(/Filesystem\s*3 settings/);
+  expect(sidebar?.querySelector('a[href="/admin/system-settings?section=agent-diagnostics"]')?.textContent).toMatch(/Agent diagnostics\s*3 settings/);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=provider-group-mappings"]')?.textContent).toMatch(/Group mappings\s*1 setting/);
   expect(document.querySelector('section[aria-label="Agent diagnostics settings"]')).toBeNull();
   expect(document.body.textContent).not.toContain('Provider mappings editor');

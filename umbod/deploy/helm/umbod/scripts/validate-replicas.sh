@@ -15,21 +15,29 @@ reject() {
   fi
 }
 
+check_transport() {
+  local manifest=$1 expected=$2
+  test "$(grep -c 'name: FASTMCP_STATELESS_HTTP$' "$manifest")" = 1
+  grep -A1 'name: FASTMCP_STATELESS_HTTP$' "$manifest" | grep -q "value: \"$expected\""
+}
+
 for count in 2 3; do
   manifest="$workspace/core-replicas-$count.yaml"
   "${render[@]}" --set "deploymentMode=cluster,core.replicaCount=$count" > "$manifest"
   grep -q "^  replicas: $count$" "$manifest"
+  check_transport "$manifest" true
   grep -q 'type: Recreate' "$manifest"
   grep -q 'emptyDir: {}' "$manifest"
   test "$(grep -c 'key: UMBOD_ROOT_SECRET' "$manifest")" = 2
   test "$(grep -A1 'name: UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED' "$manifest" | grep -c 'value: "false"')" = 2
-  grep -A1 'name: UMBOD_MCP_STATELESS_HTTP' "$manifest" | grep -q 'value: "true"'
 done
 
 for flag in '' --skip-schema-validation; do
   if [[ -n "$flag" ]] && ! helm template --help | grep -q -- "$flag"; then continue; fi
   for mode in standalone cluster; do
-    "${render[@]}" ${flag} --set "deploymentMode=$mode,core.replicaCount=1" >/dev/null
+    manifest="$workspace/core-$mode-single.yaml"
+    "${render[@]}" ${flag} --set "deploymentMode=$mode,core.replicaCount=1" > "$manifest"
+    check_transport "$manifest" false
     for count in 0 -1 1.5; do
       reject ${flag} --set "deploymentMode=$mode,core.replicaCount=$count"
     done
@@ -37,13 +45,17 @@ for flag in '' --skip-schema-validation; do
   for count in 2 3; do
     reject ${flag} --set "deploymentMode=standalone,core.replicaCount=$count"
   done
+  for key in mcp.env.FASTMCP_STATELESS_HTTP mcp.env.fastmcp_stateless_http api.env.FASTMCP_STATELESS_HTTP; do
+    reject ${flag} --set deploymentMode=standalone,core.replicaCount=1 --set-string "core.$key=true"
+    reject ${flag} --set deploymentMode=cluster,core.replicaCount=2 --set-string "core.$key=false"
+  done
   for invalid in config.profile=production existingSecret= ingress.enabled=true persistence.enabled=true \
       config.telemetryAnalytics.enabled=true telemetry.enabled=true,telemetry.bearerTokenSecret.name=test; do
     reject ${flag} --set "deploymentMode=cluster,core.replicaCount=3,$invalid"
   done
 done
 
-for key in mcp.env.umbod_mcp_stateless_http mcp.env.UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED \
+for key in mcp.env.UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED \
     api.env.UMBOD_TELEMETRY_ANALYTICS_ENABLED api.env.umbod_root_secret mcp.env.UMBOD_PROFILE; do
   reject --set deploymentMode=cluster,core.replicaCount=3 --set-string "core.$key=other"
 done

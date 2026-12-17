@@ -133,10 +133,11 @@ test('loads diagnostics once on first visit and preserves both drafts across sec
   navigate(reportingPath);
   await afterPendingUpdates(() => expect(document.body.textContent).toContain('Collect facts'));
   expect(document.querySelector(toggle)).toBeNull();
-  expect(element('aside a[aria-current="location"]').textContent).toMatch(/Agent diagnostics\s*2 settings/);
+  expect(element('aside a[aria-current="location"]').textContent).toMatch(/Agent diagnostics\s*3 settings/);
   const selectedIcon = element('aside a[aria-current="location"] svg path');
   const detail = element('[aria-label="Agent diagnostics settings"]');
   expect(detail.querySelector('header h2')?.textContent).toBe('Agent diagnostics');
+  expect(detail.querySelector('header button')?.textContent?.trim()).toBe('Tool exposure');
   expect(detail.querySelector('header svg path')?.getAttribute('d')).toBe(selectedIcon.getAttribute('d'));
   const reportingControl = element('input[aria-label="Enable diagnostic reporting"]');
   const descriptionId = reportingControl.getAttribute('aria-describedby') ?? '';

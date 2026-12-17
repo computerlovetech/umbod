@@ -2,6 +2,9 @@ import pytest
 from fastmcp import Client, FastMCP
 
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
+from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
+from umbod.core.persistence import PersistenceRuntime
 from tests.umbod.mcp.connectors.native.test_mcp_connector_prompts_resources_acceptance import (
     RuntimeOptions,
     _configure,
@@ -29,10 +32,12 @@ async def test_deferred_mode_leaves_connector_prompts_and_resources_independentl
     await _configure(runtime, "knowledge_base")
     await _publish(runtime, "knowledge_base")
     settings = MCPAppSettings(
-        mcp=MCPSettings(connector_tool_exposure_mode="deferred", auth_mode="none", _env_file=None),
+        mcp=MCPSettings(auth_mode="none", _env_file=None),
         _env_file=None,
     )
-    mcp = await build_test_mcp(settings, connector_runtime=runtime)
+    mcp = await build_test_mcp(
+        settings, connector_runtime=runtime, provider_exposure=provider_exposure("deferred", "knowledge_base"),
+    )
     await _enable_prompt_and_resource_activations(mcp, runtime)
 
     async with Client(mcp) as client:
@@ -50,14 +55,14 @@ async def test_deferred_mode_leaves_connector_prompts_and_resources_independentl
 
 
 async def _build_exposure_mcp(
-    settings: MCPAppSettings, builder: ConnectorToolExposureMcpBuilder
+    persistence: PersistenceRuntime, builder: ConnectorToolExposureMcpBuilder
 ) -> FastMCP:
     configuration_store = await builder._configured_connector_store()
     publishing_store = InMemoryConnectorPublishingStore()
     await publishing_store.publish_connector("slack")
     return await build_test_mcp(
-        settings,
-        None,
+        builder._settings(),
+        persistence=persistence,
         connector_registrations=[builder._connector_registration()],
         connector_configuration_store=configuration_store,
         connector_publishing_store=publishing_store,
@@ -67,21 +72,19 @@ async def _build_exposure_mcp(
 
 
 @pytest.mark.asyncio
-async def test_connector_tool_exposure_mode_changes_only_after_server_restart() -> None:
+async def test_reopened_server_reads_persisted_provider_exposure() -> None:
     builder = ConnectorToolExposureMcpBuilder()
-    settings = builder._settings()
-    running_mcp = await _build_exposure_mcp(settings, builder)
+    persistence = await prepared_inmemory_runtime()
+    try:
+        async with Client(await _build_exposure_mcp(persistence, builder)) as client:
+            before = {tool.name for tool in await client.list_tools()}
+        assert "slack_list_readable_channels" in before
 
-    async with Client(running_mcp) as client:
-        before_configuration_change = {tool.name for tool in await client.list_tools()}
-        settings.mcp.connector_tool_exposure_mode = "deferred"
-        after_configuration_change = {tool.name for tool in await client.list_tools()}
+        await seed_provider_exposure(persistence.database, provider_exposure("deferred", "slack"))
 
-    restarted_mcp = await _build_exposure_mcp(settings, builder)
-    async with Client(restarted_mcp) as client:
-        after_restart = {tool.name for tool in await client.list_tools()}
-
-    assert "slack_list_readable_channels" in before_configuration_change
-    assert after_configuration_change == before_configuration_change
-    assert {"search_tools", "execute_tool"}.issubset(after_restart)
-    assert "slack_list_readable_channels" not in after_restart
+        async with Client(await _build_exposure_mcp(persistence, builder)) as client:
+            after = {tool.name for tool in await client.list_tools()}
+        assert {"search_tools", "execute_tool"}.issubset(after)
+        assert "slack_list_readable_channels" not in after
+    finally:
+        await persistence.shutdown()

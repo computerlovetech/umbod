@@ -6,7 +6,7 @@ description: "MCP application composition, capability exposure, authentication a
 
 # Files
 
-- [config.py](./config.py) — MCP runtime, discovery, and tool exposure settings.
+- [config.py](./config.py) — MCP runtime and discovery settings.
 - [auth_settings.py](./auth_settings.py) — OIDC and OAuth client storage settings.
 - [filesystem_settings.py](./filesystem_settings.py) — MCP file size limits, content backend selection, and approval settings.
 - [__init__.py](./__init__.py) — Package exports.
@@ -51,7 +51,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [signals/](./signals/README.md) — Neutral execution events.
 - [telemetry/](./telemetry/README.md) — Required application telemetry and listener composition.
 - [usage/](./usage/README.md) — Trusted personal usage completion collection and bounded asynchronous persistence.
-- [tools/](./tools/) — Observed tool registration, successful-output contract validation, and safe authorization/response failures.
+- [tools/](./tools/) — Shared tool registration, caller-specific provider routing, internal gateway access and output validation.
 
 # Architecture
 

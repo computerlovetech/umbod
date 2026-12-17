@@ -11,9 +11,6 @@ class McpConfig(ConfigModel):
     port: int = defaults.MCP_PORT
     messaging_transport: Literal["http", "sql"] = "http"
     metrics_port: int = Field(default=defaults.MCP_METRICS_PORT, gt=0)
-    connector_tool_exposure_mode: Literal["direct", "deferred", "codemode"] = (
-        defaults.MCP_TOOL_EXPOSURE_MODE
-    )
     connector_code_execution_timeout_seconds: float = Field(
         default=defaults.MCP_CODE_EXECUTION_TIMEOUT_SECONDS,
         gt=0,
@@ -47,4 +44,3 @@ class McpConfig(ConfigModel):
     test_user_group: str = defaults.MCP_TEST_USER_GROUP
     permission_group_claim: str = defaults.PERMISSION_GROUP_CLAIM
     auth_debug_enabled: bool = False
-    stateless_http: bool = False

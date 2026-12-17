@@ -58,21 +58,6 @@ def downstream_result_is_error(result: object) -> bool:
     return isinstance(result, ToolResult) and result.is_error
 
 
-class NativeCapabilityProviderView(Provider):
-
-    def __init__(self, provider: 'ConnectorAwareDownstreamMcpToolProvider') -> None:
-        self._provider = provider
-        super().__init__()
-
-    async def _list_resources(self) -> Sequence[Resource]:
-        return await self._provider.list_resources()
-
-    async def _list_resource_templates(self) -> Sequence[ResourceTemplate]:
-        return await self._provider.list_resource_templates()
-
-    async def _list_prompts(self) -> Sequence[Prompt]:
-        return await self._provider.list_prompts()
-
 class DownstreamMcpToolRuntimeProvider(Provider):
 
     def __init__(self, *, definitions: ConnectorDefinitionStore, credentials: EncryptedCredentialStore, catalogs: ToolCatalogStore, publishing: ConnectorPublishingStore, activations: ActivationStore, client_factory: DownstreamClientFactory, execution_permissions: CapabilityPermissionPolicy, connector_scope: str, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, personal_runtime: PersonalToolRuntime, personal_discovery: PersonalDiscoveryOperations, discovery_runtime: DownstreamDiscoveryRuntime, reserved_tool_names: frozenset[str]) -> None:

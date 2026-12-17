@@ -1,0 +1,45 @@
+import asyncio
+from typing import Any, Literal
+
+import httpx
+from fastmcp import Client
+
+from live_runtime_tests.support.mcp import checked
+
+
+Exposure = Literal["direct", "deferred", "code_mode"]
+
+
+def _policy(exposure: Exposure) -> dict[str, object]:
+    return {"mode": exposure, "groups": {}}
+
+
+async def _wait_for_listing(client: Client[Any], name: str, exposure: Exposure) -> None:
+    executor = "execute_code" if exposure == "code_mode" else "execute_tool"
+    async with asyncio.timeout(15):
+        while True:
+            listed = {tool.name for tool in await client.list_tools()}
+            if exposure == "direct" and name in listed:
+                return
+            if exposure != "direct" and name not in listed and {"search_tools", executor} <= listed:
+                return
+            await asyncio.sleep(0.25)
+
+
+async def change_exposure(
+    admin: httpx.Client, kind: Literal["portable", "downstream_mcp"], connector_id: str,
+    previous: Exposure, target: Exposure, *workers: tuple[Client[Any], str],
+) -> None:
+    url = f"/api/admin/connectors/{kind}/{connector_id}/capabilities?include=exposure"
+    current = checked(admin.get(url))["exposure"]
+    assert current == {"revision": 0 if previous == "direct" else 1, "policy": _policy(previous)}
+    await asyncio.gather(*(_wait_for_listing(client, name, previous) for client, name in workers))
+    if previous == target:
+        return
+    policy = _policy(target)
+    updated = checked(admin.patch(url, json={"operations": [{
+        "operation": "set_tool_exposure", "expected_revision": current["revision"], "policy": policy,
+    }]}))["exposure"]
+    assert updated == {"revision": current["revision"] + 1, "policy": policy}
+    assert checked(admin.get(url))["exposure"] == updated
+    await asyncio.gather(*(_wait_for_listing(client, name, target) for client, name in workers))

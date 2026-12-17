@@ -78,7 +78,7 @@ async def register_configured_administrator_tools(
     )
 
     def portable_execution_available() -> bool:
-        return supports_portable_tools(settings.mcp.connector_tool_exposure_mode, settings.mcp.auth_mode)
+        return supports_portable_tools(settings.mcp.auth_mode)
 
     return await register_administrator_tools(
         server, publisher, runtime, database,
@@ -125,7 +125,7 @@ async def build_administrator_mcp(
             McpAuditMiddleware(
                 recorder=telemetry.audit_recorder,
                 identity_source=McpAuditIdentityAdapter(),
-                exposure_mode=settings.mcp.connector_tool_exposure_mode,
+                exposure_mode="direct",
                 sensitive_tool_names=ADMINISTRATOR_SENSITIVE_TOOL_NAMES,
                 administrator_tools_enabled=settings.feature_toggles.mcp_administrator_enabled,
             ),
@@ -149,7 +149,7 @@ async def build_administrator_app(
 ) -> Starlette:
     mcp = await build_administrator_mcp(settings, runtime, persistence_runtime, telemetry=telemetry)
     http_app = create_mcp_http_app(
-        mcp, path='/mcp', stateless_http=settings.mcp.stateless_http,
+        mcp, path='/mcp',
         max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
     )
 

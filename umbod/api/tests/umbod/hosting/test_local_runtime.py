@@ -433,12 +433,28 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 assert state["publication_state"] == "unpublished"
                 assert state["capabilities"][0]["activation_status"] == "disabled"
                 assert "suggested-team" not in repr(initial) and review["http_targets"][0]["origin"] not in repr(initial)
-                for invalid in (activation, {**activation, "capability_key": "missing"}, {**activation, "capability_kind": "prompt"}):
+                exposure = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {"mode": "code_mode", "groups": {}}}
+                for invalid in (activation, exposure, {**activation, "capability_key": "missing"}, {**activation, "capability_kind": "prompt"}):
                     rejected = await agent.call_tool("admin_apply", {"request": {
                         **update, "desired_state": {"operations": [activation, invalid]},
                     }}, raise_on_error=False)
                     assert rejected.is_error
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content == initial.structured_content
+                assert state["exposure"]["revision"] == 0
+                exposed = await agent.call_tool("admin_apply", {"request": {
+                    **update, "desired_state": {"operations": [exposure]},
+                }})
+                state = {**state, "exposure": {
+                    "revision": 1, "policy": {"mode": "code_mode", "groups": {}},
+                }}
+                assert exposed.structured_content["result"]["result"] == state
+                assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == state
+                direct = {"mode": "direct", "groups": {}}
+                reset = await agent.call_tool("admin_apply", {"request": {
+                    **update, "desired_state": {"operations": [{**exposure, "expected_revision": 1, "policy": direct}]},
+                }})
+                state = {**state, "exposure": {"revision": 2, "policy": direct}}
+                assert reset.structured_content["result"]["result"] == state
                 published = (await agent.call_tool("admin_apply", publish)).structured_content["result"]["result"]
                 assert published["publication_state"] == "published" and published["capabilities"] == state["capabilities"]
                 enabled = (await agent.call_tool("admin_apply", enable)).structured_content["result"]["result"]

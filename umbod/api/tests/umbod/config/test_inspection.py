@@ -55,6 +55,13 @@ _DERIVED_SECRET_VARIABLES = {
 }
 
 
+def test_inspection_omits_mcp_exposure_settings() -> None:
+    variables = {entry.variable for entry in _entries(AppConfig())}
+
+    assert "UMBOD_MCP_PROVIDER_EXPOSURE" not in variables
+    assert "UMBOD_MCP_TOOL_EXPOSURE" not in variables
+
+
 def _entries(config: AppConfig) -> list[ConfigurationEntry]:
     return [
         entry

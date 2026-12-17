@@ -10,6 +10,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from pydantic import SecretStr
 
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import native_tool_options
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.runtime.tools import ConcreteConnectorToolMapping
@@ -139,7 +140,7 @@ async def test_native_rechecks_admission_after_approval_before_any_connector_io(
         )],
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, policy),
-        connector_tool_exposure_mode="direct" if mode == "retained" else mode,
+        provider_exposure=provider_exposure("direct" if mode == "retained" else mode, "slack"),
     )
     denied = change != "unchanged"
     with authenticated_groups(groups):

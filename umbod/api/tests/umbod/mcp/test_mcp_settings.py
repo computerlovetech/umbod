@@ -32,10 +32,9 @@ def test_mcp_settings_default_to_single_test_user() -> None:
     assert settings.mcp.auth_debug_enabled is False
 
 
-def test_mcp_settings_admit_codemode_with_default_execution_timeout() -> None:
-    settings = MCPSettings(connector_tool_exposure_mode="codemode")
+def test_mcp_settings_default_code_execution_timeout() -> None:
+    settings = MCPSettings()
 
-    assert settings.connector_tool_exposure_mode == "codemode"
     assert settings.connector_code_execution_timeout_seconds == 30.0
 
 

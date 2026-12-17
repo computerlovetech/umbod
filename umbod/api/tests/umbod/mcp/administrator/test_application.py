@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 import json
 from typing import Any
@@ -15,6 +15,7 @@ from mcp.types import Tool
 from starlette.applications import Starlette
 
 from tests.mcp_telemetry_fixtures import RecordingApplicationMetricsRecorder, RecordingAuditSink, RecordingMetricsServerFactory
+from tests.support.connector_plugins import TestConnectorPlugin
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration.service import AdministratorConnectorConfigurationService
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
@@ -60,7 +61,7 @@ def application_settings(*, administrator: bool = True, enabled: bool = True) ->
     )
     return AppConfig(
         connector_store={'type': 'inmemory'},
-        mcp={'auth_mode': 'single_test_user', 'test_bearer_token': token, 'stateless_http': True, 'metrics_enabled': True},
+        mcp={'auth_mode': 'single_test_user', 'test_bearer_token': token, 'metrics_enabled': True},
         mcp_administrator={'hosting': 'separate', 'base_url': 'https://administrator.example.test'},
         endpoints={'mcp_base_url': 'http://public.example.test'},
         admin_authentication={'membership_claim': 'groups', 'required_membership': 'administrators', 'simulated_admin': administrator},
@@ -90,12 +91,13 @@ async def application(
     settings: AppConfig, telemetry: McpTelemetryDependencies, *,
     provision: Callable[[Database], Awaitable[None]] | None = None,
     provision_before_readiness: Callable[[Database], Awaitable[None]] | None = None,
+    registrations: Sequence[Mapping[str, object]] = (),
 ) -> AsyncIterator[Starlette]:
     persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
         if provision_before_readiness is not None:
             await provision_before_readiness(persistence.database)
-        runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
+        runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=list(registrations)), persistence)
         if provision is not None:
             await persistence.readiness.ensure_ready()
             await provision(persistence.database)
@@ -115,6 +117,34 @@ def transport(app: Starlette, token: str) -> StreamableHttpTransport:
         'https://administrator.example.test/mcp', headers={'Authorization': f'Bearer {token}'},
         httpx_client_factory=create_http_client,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direct_only", [True, False])
+async def test_native_exposure_respects_uploaded_file_constraints(
+    telemetry: McpTelemetryDependencies, direct_only: bool,
+) -> None:
+    settings = application_settings()
+    registration = {**TestConnectorPlugin.registration(), "requires_direct_tools": direct_only}
+    connector = {"connector_kind": "native", "connector_id": "test"}
+    inspect = {"request": {"operation": "read_connector_configuration", "connector": connector}}
+    change = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {"mode": "code_mode", "groups": {}}}
+    async with application(settings, telemetry, registrations=[registration]) as app, Client(
+        transport(app, settings.mcp.test_bearer_token)
+    ) as client:
+        before = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
+        updated = await client.call_tool("admin_apply", {"request": {
+            **update_connector([change]), "connector": connector,
+        }}, raise_on_error=False)
+        after = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
+        if direct_only:
+            assert updated.is_error
+            assert updated.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "direct_tools_required"
+            assert after == before
+        else:
+            assert after == updated.structured_content["result"]["result"] == {
+                **before, "exposure": {"revision": 1, "policy": {"mode": "code_mode", "groups": {}}},
+            }
 
 
 @pytest.mark.asyncio
@@ -304,6 +334,7 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "read_setup", "setup_id": NAMESPACE_ID},
             {"operation": "recover_setup", "idempotency_key": NAMESPACE_ID},
             {"operation": "read_connector_configuration", "connector": CONNECTOR},
+            {"operation": "read_internal_tool_exposure", "provider": "filesystem"},
             {"operation": "read_personal_tools", "connector_id": "personal"},
             {"operation": "read_group_permissions", "group_id": " Team "},
         )),
@@ -314,6 +345,14 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             }},
             {"operation": "set_portable_publication", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}, "publication_state": "published"},
             {"operation": "update_connector_configuration", "connector": CONNECTOR, "desired_state": {}},
+            {"operation": "update_connector_configuration", "connector": {
+                "connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}",
+            }, "desired_state": {"operations": [{
+                "operation": "set_tool_exposure", "expected_revision": 0,
+                "policy": {"mode": "deferred", "groups": {"team": {"mode": "code_mode"}}},
+            }]}},
+            {"operation": "update_internal_tool_exposure", "provider": "agent-behaviour", "expected_revision": 0,
+             "policy": {"mode": "code_mode", "groups": {}}},
             {"operation": "update_personal_tools", "connector_id": "personal", "expected_revision": "unconfigured",
              "operations": [{"capability_key": "lookup", "fingerprint": "a" * 64, "activation_status": "enabled"}]},
             {"operation": "update_group_permissions", "group_id": "engineering", "connectors": [

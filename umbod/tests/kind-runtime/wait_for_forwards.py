@@ -31,7 +31,7 @@ async def poll(endpoint: Forward, probe: Probe, failures: dict[Forward, str]) ->
 
 
 async def wait_for_forwards(
-    forwards: list[Forward], probe: Probe, *, core_only: bool, timeout: float = 60
+    forwards: list[Forward], probe: Probe, *, timeout: float = 60
 ) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
@@ -39,7 +39,6 @@ async def wait_for_forwards(
     tasks = {
         asyncio.create_task(poll(endpoint, probe, failures)): endpoint
         for endpoint in forwards
-        if not core_only or endpoint.name not in {"otlp", "personal"}
     }
     try:
         while True:
@@ -85,10 +84,9 @@ async def curl(endpoint: Forward) -> ProbeResult:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--forward", nargs=3, action="append", required=True, metavar=("NAME", "PID", "URL"))
-    parser.add_argument("--core-only", action="store_true")
     args = parser.parse_args()
     forwards = [Forward(name, int(pid), url) for name, pid, url in args.forward]
-    asyncio.run(wait_for_forwards(forwards, curl, core_only=args.core_only))
+    asyncio.run(wait_for_forwards(forwards, curl))
 
 
 if __name__ == "__main__":

@@ -210,10 +210,10 @@
   },
   "src/lib/components/admin/connectors/ConnectorList.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 5
+      "count": 2
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 11
+      "count": 1
     }
   },
   "src/lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte": {
@@ -241,11 +241,6 @@
   },
   "src/lib/components/admin/connectors/connector-list-state.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 3
-    }
-  },
-  "src/lib/components/admin/tools/invocation-policy-draft-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
       "count": 3
     }
   },
@@ -448,10 +443,7 @@
   },
   "src/lib/components/admin/portable-connectors/PortableConnectorWorkspace.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 5
+      "count": 1
     }
   },
   "src/lib/components/admin/portable-connectors/portable-connector-configuration.dom.test.ts": {
@@ -515,6 +507,11 @@
   "src/lib/components/admin/system-settings/system-settings-content.dom.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
+    }
+  },
+  "src/lib/components/admin/tools/invocation-policy-draft-state.svelte.ts": {
+    "svelte/prefer-svelte-reactivity": {
+      "count": 3
     }
   },
   "src/lib/components/dashboard/ConnectorWorkspace.svelte": {

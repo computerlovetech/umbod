@@ -1,11 +1,17 @@
 from enum import Enum
 from typing import Protocol
 
+from umbod.core.tool_exposure import ExposureState
+
 from .models import SystemSettings, UpdateMcpFilesystemSettings, UpdatePortableConnectorSettings, UpdateSystemSettings
 
 
 class SettingsNotConfigured(Enum):
     UNSET = "unset"
+
+
+class ExposureReader(Protocol):
+    async def get(self, key: str) -> ExposureState: ...
 
 
 class SystemSettingsReader(Protocol):

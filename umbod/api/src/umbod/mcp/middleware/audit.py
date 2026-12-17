@@ -47,7 +47,7 @@ class McpAuditMiddleware(Middleware):
         self._identity_source = identity_source
         self._sensitive_tool_names = sensitive_tool_names
         self._administrator_tools_enabled = administrator_tools_enabled
-        self._exposure_mode = exposure_mode if exposure_mode in {"direct", "deferred", "codemode"} else "other"
+        self._exposure_mode = exposure_mode if exposure_mode in {"direct", "provider", "deferred", "codemode"} else "other"
 
     async def on_initialize(
         self,

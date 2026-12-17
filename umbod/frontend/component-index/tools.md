@@ -6,6 +6,8 @@ description: Choose a complete tool listing before composing individual cards, s
 
 # Administrator tool listings
 
+- [ToolExposureEditor](../src/lib/components/admin/tool-exposure/ToolExposureEditor.svelte) — Edit default and group modes with a provider adapter and group catalogue. Overlapping granting groups: Direct > Deferred > Code Mode.
+
 - [ToolCatalog](../src/lib/components/admin/tools/ToolCatalog.svelte) — Start here for every connector. Supply controls and optional details per tool; the connector owns saves, permissions and revision selection.
 - [ToolCatalogState](../src/lib/components/admin/tools/tool-catalog-state.svelte.ts) — One per listing; provide current drafts for search, activation filters, counts and pagination.
 - [ToolSaveBar](../src/lib/components/patterns/catalogues/ToolSaveBar.svelte) — Dirty/pending save-status strip with action content; use for unsaved tool, prompt, or resource catalogue changes.

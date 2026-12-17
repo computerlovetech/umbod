@@ -4,6 +4,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
+from tests.support.tool_exposure import provider_exposure
 from tests.mcp_fixtures import build_test_mcp
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.connector_plugins import SlackAdminConfiguration
@@ -56,7 +57,7 @@ async def test_deferred_rejects_native_collision_before_execution(runtime_case: 
         alternate_calls.append(value)
         return {"owner": "shared"}
 
-    public = await build_test_mcp(MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode="deferred", _env_file=None), _env_file=None), None, connector_registrations=[{"id": "Personal", "display_name": "Alternate", "capability_description": "Alternate", "description": "Alternate", "configuration_schema": SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping("Personal", operation, "Alternate", alternate_native_source)], connector_tool_runtime_state_store=activations)
+    public = await build_test_mcp(MCPAppSettings(mcp=MCPSettings(_env_file=None), _env_file=None), None, provider_exposure=provider_exposure("deferred", "Personal", runtime_case.query.key.connector_id), connector_registrations=[{"id": "Personal", "display_name": "Alternate", "capability_description": "Alternate", "description": "Alternate", "configuration_schema": SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping("Personal", operation, "Alternate", alternate_native_source)], connector_tool_runtime_state_store=activations)
     registry = cast(RuntimeConnectorToolRegistry, public.connector_tool_registry)
     registry.add_gateway_provider(provider)
     assert await provider.owns_tool(f"Personal_{operation}")

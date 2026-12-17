@@ -3,6 +3,7 @@ from dataclasses import replace
 from fastmcp.server.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from tests.support.tool_exposure import provider_exposure
 from tests.umbod.mcp.test_personal_caller import _settings
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, McpPersonalToolRuntime
 from typing import cast
@@ -108,7 +109,7 @@ async def test_public_discovery_reads_one_inventory_with_outer_authorization(run
         public.add_provider(provider)
     else:
         signals = invocation_signals(InMemoryMcpMetricsRecorder())
-        await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], **native_tool_options(enabled_native_tool_states()), connector_tool_exposure_mode=exposure)
+        await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], **native_tool_options(enabled_native_tool_states()), provider_exposure=provider_exposure(exposure, runtime_case.query.key.connector_id))
         cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)
 
     async def forbidden(*args: object, **kwargs: object) -> None:
@@ -257,7 +258,7 @@ async def test_deferred_search_reports_sanitized_snapshot_outage_and_retries(
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     public = FastMCP("personal-outage", middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
-    await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], **native_tool_options(enabled_native_tool_states()), connector_tool_exposure_mode="deferred")
+    await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], **native_tool_options(enabled_native_tool_states()), provider_exposure=provider_exposure("deferred", runtime_case.query.key.connector_id))
     cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)
 
     read_session = runtime_case.database.read_session
@@ -365,7 +366,7 @@ async def test_gateway_scope_cannot_find_or_invoke_an_excluded_personal_tool(run
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
         connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
         connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[],
-        **native_tool_options(enabled_native_tool_states()), connector_tool_exposure_mode="deferred",
+        **native_tool_options(enabled_native_tool_states()), provider_exposure=provider_exposure("deferred", runtime_case.query.key.connector_id),
     )
     registry = cast(RuntimeConnectorToolRegistry, public.connector_tool_registry)
     registry.add_gateway_provider(provider)

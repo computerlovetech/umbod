@@ -1,6 +1,7 @@
 from typing import Literal
 
 import pytest
+from tests.support.tool_exposure import provider_exposure
 from fastmcp import Client
 
 from tests.mcp_fixtures import build_test_mcp
@@ -21,9 +22,10 @@ async def test_setup_resource_available_without_connectors_or_permissions(
 ) -> None:
     mcp = await build_test_mcp(
         MCPAppSettings(
-            mcp=MCPSettings(connector_tool_exposure_mode=mode, downstream_discovery_enabled=False),
+            mcp=MCPSettings(downstream_discovery_enabled=False),
             _env_file=None,
         ),
+        provider_exposure=provider_exposure(mode, "slack"),
         connector_runtime=ConnectorRuntime(
             connector_registrations=[],
             connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),

@@ -1,3 +1,4 @@
+from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 import base64
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationPolicy
 from umbod.mcp.connectors.native.tools import register_connector_tools
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
 from umbod.mcp.connectors.native.tools.deployment_modes.direct.exposure import FastMcpConnectorToolExposureLifecycle
+from umbod.mcp.tools import McpToolRegistry
 from umbod.mcp.connectors.native.tools.file_app import ConnectorFileAppRegistration, FastMcpConnectorFileToolRegistrar
 from umbod.mcp.connectors.native.tools.file_input import DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES, StrictUploadedFilePayloadAdapter, UploadedFilePayloadConverter, UploadedFileWirePayload
 from umbod_sdk.connectors.plugin_api import Connector, UploadedFile
@@ -152,6 +154,7 @@ async def test_safe_arguments_distinguish_files_with_identical_metadata() -> Non
         mcp,
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, policy),
+        provider_exposure=provider_exposure("direct", "files"),
         connector_registrations=[connector.registration()],
         connector_configuration_store=configuration_store,
         connector_publishing_store=publishing_store,
@@ -198,7 +201,7 @@ def test_annotated_uploaded_file_is_allowed() -> None:
     def operation(file: Annotated[UploadedFile, "input"]) -> None:
         return None
 
-    _file_connector(operation).registration()
+    assert _file_connector(operation).registration()["requires_direct_tools"] is True
 
 
 @pytest.mark.parametrize(
@@ -264,6 +267,7 @@ async def test_two_file_apps_have_unique_app_only_backends_and_removal() -> None
     mcp = FastMCP("file-tools")
     registrations: dict[str, ConnectorFileAppRegistration] = {}
     registrar = FastMcpConnectorFileToolRegistrar(12, registrations)
+    registry = McpToolRegistry(mcp)
     for connector_id, operation_name in (("alpha", "upload"), ("beta", "upload")):
         mapping = ConcreteConnectorToolMapping(
             connector_id=connector_id,
@@ -272,7 +276,7 @@ async def test_two_file_apps_have_unique_app_only_backends_and_removal() -> None
             operation=upload,
             parameters={},
         )
-        registrar.register(mcp, mapping, RecordingInvoker())
+        registrar.register(registry, mapping, RecordingInvoker())
 
     tools = await mcp.list_tools()
     public_tools = [tool for tool in tools if tool.name in {"alpha_upload", "beta_upload"}]
@@ -284,7 +288,7 @@ async def test_two_file_apps_have_unique_app_only_backends_and_removal() -> None
     assert all(tool.meta["ui"]["visibility"] == ["app"] for tool in backend_tools)
     assert all(tool.parameters["properties"] == {} for tool in public_tools)
 
-    lifecycle = FastMcpConnectorToolExposureLifecycle(mcp, registrations)
+    lifecycle = FastMcpConnectorToolExposureLifecycle(registry, registrations)
     removed_registration = registrations["alpha_upload"]
     lifecycle.remove_tool("alpha_upload")
     remaining_names = {tool.name for tool in await mcp.list_tools()}
@@ -304,7 +308,7 @@ async def test_two_file_apps_have_unique_app_only_backends_and_removal() -> None
         parameters={},
     )
     alpha_invoker = RecordingInvoker()
-    registrar.register(mcp, alpha_mapping, alpha_invoker)
+    registrar.register(registry, alpha_mapping, alpha_invoker)
     reenabled_tools = await mcp.list_tools()
 
     assert registrations["alpha_upload"] is removed_registration
@@ -329,7 +333,8 @@ async def test_backend_invocation_validates_file_and_denies_while_disabled() -> 
     registrations: dict[str, ConnectorFileAppRegistration] = {}
     invoker = RecordingInvoker()
     registrar = FastMcpConnectorFileToolRegistrar(12, registrations)
-    registrar.register(mcp, mapping, invoker)
+    registry = McpToolRegistry(mcp)
+    registrar.register(registry, mapping, invoker)
     backend_name = next(
         tool.name for tool in await mcp.list_tools() if tool.name.startswith("submit_")
     )
@@ -353,6 +358,6 @@ async def test_backend_invocation_validates_file_and_denies_while_disabled() -> 
     with pytest.raises(Exception, match=r"no longer eligible|not found|Unknown"):
         await mcp.call_tool(backend_name, payload)
 
-    registrar.register(mcp, mapping, invoker)
+    registrar.register(registry, mapping, invoker)
     await mcp.call_tool(backend_name, payload)
     assert isinstance(invoker.arguments["file"], UploadedFile)

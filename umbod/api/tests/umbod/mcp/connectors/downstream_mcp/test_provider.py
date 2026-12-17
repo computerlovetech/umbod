@@ -34,7 +34,7 @@ from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.core.permissions import ConnectorCapabilityPermission, ConnectorToolPermission, InMemoryGroupConnectorToolPermissions
 from umbod.mcp.connectors.native import ModernConnectorApprovalRequired
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolRuntime
-from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, DownstreamToolPermissionPolicySource, GroupDownstreamToolPermissionPolicy, NativeCapabilityProviderView, UnrestrictedDownstreamToolPermissionPolicy
+from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, DownstreamToolPermissionPolicySource, GroupDownstreamToolPermissionPolicy, UnrestrictedDownstreamToolPermissionPolicy
 from umbod.mcp.logging import McpAuditEvent, McpAuditRecorder
 from umbod.mcp.logging.audit.formatting import StructuredMcpAuditFormatter
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
@@ -399,16 +399,6 @@ async def test_prompt_and_resources_require_publication_and_activation(monkeypat
             await client.get_prompt('weather_weather_prompt', {'city': 'Copenhagen'})
         with pytest.raises(Exception, match='Resource not found'):
             await client.read_resource('data://weather/weather')
-
-@pytest.mark.asyncio
-async def test_native_capability_view_structurally_hides_tools() -> None:
-    (provider, _, _, _, _) = await _provider({'weather': _downstream()})
-    public = FastMCP('public', providers=[NativeCapabilityProviderView(provider)])
-    async with Client(public) as client:
-        assert await client.list_tools() == []
-        assert [prompt.name for prompt in await client.list_prompts()] == ['weather_weather_prompt']
-        assert len(await client.list_resources()) == 1
-        assert len(await client.list_resource_templates()) == 1
 
 ResourceKind = Literal["resource", "resource_template"]
 

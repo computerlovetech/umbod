@@ -1,6 +1,8 @@
 from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
+from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
+from umbod.core.tool_exposure import Exposure, ProviderExposure, ProviderExposureMap
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -82,21 +84,31 @@ def _prepare_http(client: TestClient, publish_alpha: bool) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
+@pytest.mark.parametrize(("policies", "healthy_visible"), [
+    ({}, True),
+    ({"connector:healthy": ProviderExposure(mode="code_mode")}, False),
+    (provider_exposure("deferred", "alpha", "beta"), True),
+    (provider_exposure("deferred", "alpha", "beta", "healthy"), False),
+    (provider_exposure("codemode", "alpha", "beta", "healthy"), False),
+    ({"connector:healthy": ProviderExposure(mode="direct", groups={"umbod-admins": Exposure(mode="deferred")})}, False),
+    ({"connector:healthy": ProviderExposure(mode="direct", groups={"other": Exposure(mode="deferred")})}, True),
+])
 @pytest.mark.parametrize("publish_alpha", [True, False])
-async def test_catalogue_gateway_collision_suppresses_unrelated_tools_but_preserves_prompts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, publish_alpha: bool,
+async def test_catalogue_gateway_collision_preserves_direct_tools_and_prompts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policies: ProviderExposureMap, healthy_visible: bool,
+    publish_alpha: bool,
 ) -> None:
     deployment = tmp_path / "deployment.json"
     deployment.write_text(json.dumps({"connectors": [{"id": identifier} for identifier in ("alpha", "healthy")]}))
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
-        rest={"metrics_enabled": False}, mcp={"connector_tool_exposure_mode": mode},
+        rest={"metrics_enabled": False},
         connector_security={"configuration_secret": "catalogue-collision-secret"},
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
     )
     runtime = await prepared_inmemory_runtime()
+    await seed_provider_exposure(runtime.database, policies)
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, _registrations())
 
     def application_factories() -> ConnectorApiDependencyFactories:
@@ -115,18 +127,16 @@ async def test_catalogue_gateway_collision_suppresses_unrelated_tools_but_preser
             response.raise_for_status()
             capabilities = [capability for connector in response.json()["connectors"] for capability in connector["capabilities"]]
             assert any(capability["kind"] == "prompt" for capability in capabilities)
-            tools = [capability for capability in capabilities if capability["kind"] == "tool"]
-            if mode == "direct":
-                healthy = next(connector for connector in response.json()["connectors"] if connector["connector_id"] == "healthy")
-                assert any(capability["kind"] == "tool" for capability in healthy["capabilities"])
-            else:
-                assert tools == []
+            healthy = next(connector for connector in response.json()["connectors"] if connector["connector_id"] == "healthy")
+            assert any(capability["kind"] == "tool" for capability in healthy["capabilities"]) is healthy_visible
+            beta_visible = any(connector["connector_id"] == "beta" for connector in response.json()["connectors"])
+            assert beta_visible is (not publish_alpha and not any(policy.searchable or policy.groups for policy in policies.values()))
     finally:
         await runtime.shutdown()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
+@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode", "mixed"])
 @pytest.mark.parametrize("publish_alpha", [True, False])
 async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrelated_direct_tool(
     runtime_case: RuntimeCase, mode: str, publish_alpha: bool,
@@ -166,16 +176,22 @@ async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrel
         **native_tool_options(enabled_native_tool_states(
             *((mapping.connector_id, mapping.operation_name) for mapping in mappings)
         )),
-        connector_tool_exposure_mode=mode,
+        provider_exposure=provider_exposure("deferred", "alpha", "beta") if mode == "mixed" else provider_exposure(mode, "alpha", "beta", "healthy"),
     )
+    public.add_provider(provider)
     if mode == "direct":
-        public.add_provider(provider)
         async with Client(public) as client:
             assert "healthy_echo" in {tool.name for tool in await client.list_tools()}
             assert not (await client.call_tool("healthy_echo", {})).is_error
     else:
         registry = cast(RuntimeConnectorToolRegistry, public.connector_tool_registry)
         registry.add_gateway_provider(provider)
+        if mode == "mixed":
+            async with Client(public) as client:
+                names = {tool.name for tool in await client.list_tools()}
+                assert "healthy_echo" in names
+                assert not {"search_tools", "execute_tool", "collision_echo"} & names
+                assert not (await client.call_tool("healthy_echo", {})).is_error
         with pytest.raises(ToolError, match="Tool is not available"):
             await registry.eligible_search_candidates(UnrestrictedConnectorTools())
         with pytest.raises(ToolError, match="Tool is not available"):

@@ -158,3 +158,107 @@ def test_new_proxied_connector_has_empty_read_only_capability_catalogs(
     assert response.json()[capability_kind] == []
     assert set(response.json()) == {"connector_id", "connector_kind", capability_kind}
     assert "tools" not in response.json()
+
+
+_NATIVE = "/api/admin/connectors/native/test/capabilities"
+_DIRECT = {"mode": "direct", "groups": {}}
+
+
+def _exposure(revision: int, policy: dict[str, object]) -> dict[str, object]:
+    return {"operation": "set_tool_exposure", "expected_revision": revision, "policy": policy}
+
+
+def test_upload_provider_rejects_code_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    availability = tmp_path / "availability.json"
+    availability.write_text(json.dumps({"connectors": [{"id": "test"}]}), encoding="utf-8")
+    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
+    registration = {**TestConnectorPlugin.registration(), "requires_direct_tools": True}
+    client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[registration]))
+    url = f"{_NATIVE}?include=exposure"
+    result = client.patch(url, json={"operations": [_exposure(0, {"mode": "code_mode", "groups": {}})]})
+    assert result.status_code == 422
+    assert result.json()["detail"]["code"] == "direct_tools_required"
+    assert client.get(url).json()["exposure"] == {"revision": 0, "policy": _DIRECT}
+
+
+def test_native_exposure_is_opt_in_and_defaults_to_direct(native_client: TestClient) -> None:
+    initial = {"revision": 0, "policy": _DIRECT}
+    assert "exposure" not in native_client.get(_NATIVE).json()
+    assert native_client.get(f"{_NATIVE}?include=exposure").json() == {
+        "connector_kind": "native", "connector_id": "test", "exposure": initial,
+    }
+
+
+def test_group_exposure_is_idempotent_and_resets_to_direct(native_client: TestClient) -> None:
+    assert native_client.post("/api/admin/groups", json={"group_id": "team"}).status_code == 204
+    url = f"{_NATIVE}?include=exposure"
+    policy = {"mode": "deferred", "groups": {"team": {"mode": "code_mode"}}}
+    for revision in (0, 1):
+        saved = native_client.patch(url, json={"operations": [_exposure(revision, policy)]})
+        assert saved.status_code == 200
+        assert saved.json()["exposure"] == {"revision": 1, "policy": policy}
+        assert native_client.get(url).json() == saved.json()
+
+    reset = native_client.patch(url, json={"operations": [_exposure(1, _DIRECT)]})
+    assert reset.json()["exposure"] == {"revision": 2, "policy": _DIRECT}
+    assert native_client.get(url).json() == reset.json()
+
+
+def test_stale_exposure_prevents_description_change(native_client: TestClient) -> None:
+    url = f"{_NATIVE}?include=description&include=exposure"
+    before = native_client.get(url).json()
+    response = native_client.patch(_NATIVE, json={"operations": [
+        {"operation": "set_capability_description", "expected_revision": 0, "description": "Revised"},
+        _exposure(1, {"mode": "deferred", "groups": {}}),
+    ]})
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "tool_exposure_revision_conflict", "current": before["exposure"]}
+    assert native_client.get(url).json() == before
+
+
+def test_stale_description_prevents_exposure_change(native_client: TestClient) -> None:
+    response = native_client.patch(_NATIVE, json={"operations": [
+        _exposure(0, {"mode": "deferred", "groups": {}}),
+        {"operation": "set_capability_description", "expected_revision": 1, "description": "Revised"},
+    ]})
+    assert response.status_code == 409
+    assert native_client.get(f"{_NATIVE}?include=exposure").json()["exposure"] == {"revision": 0, "policy": _DIRECT}
+
+
+@pytest.mark.parametrize("operations", [
+    [_exposure(0, _DIRECT), _exposure(0, _DIRECT)],
+    [_exposure(0, {"mode": "direct", "groups": {"missing": {"mode": "code_mode"}}})],
+    [_exposure(-1, _DIRECT)],
+    [_exposure(0, {"mode": "invalid", "groups": {}})],
+    [_exposure(0, {"discovery": "direct", "code_mode": False, "groups": {}})],
+])
+def test_invalid_exposure_leaves_state_unchanged(native_client: TestClient, operations: list[dict[str, object]]) -> None:
+    response = native_client.patch(_NATIVE, json={"operations": operations})
+    assert response.status_code == 422
+    assert native_client.get(f"{_NATIVE}?include=exposure").json()["exposure"] == {"revision": 0, "policy": _DIRECT}
+
+
+def test_duplicate_exposure_group_keys_are_rejected(native_client: TestClient) -> None:
+    assert native_client.post("/api/admin/groups", json={"group_id": "team"}).status_code == 204
+    response = native_client.patch(
+        _NATIVE, headers={"Content-Type": "application/json"},
+        content='{"operations":[{"operation":"set_tool_exposure","expected_revision":0,'
+                '"policy":{"mode":"direct","groups":{"team":{"mode":"direct"},"team":{"mode":"code_mode"}}}}]}',
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("kind", ["native", "downstream_mcp"])
+def test_exposure_requires_existing_target(native_client: TestClient, kind: str) -> None:
+    url = f"/api/admin/connectors/{kind}/missing/capabilities?include=exposure"
+    assert native_client.get(url).status_code == 404
+    assert native_client.patch(url, json={"operations": [_exposure(0, _DIRECT)]}).status_code == 404
+
+
+def test_downstream_exposure_does_not_require_tool_inventory(downstream_client: tuple[TestClient, str]) -> None:
+    client, connector_id = downstream_client
+    url = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=exposure"
+    saved = client.patch(url, json={"operations": [_exposure(0, {"mode": "code_mode", "groups": {}})]})
+    assert saved.status_code == 200
+    assert saved.json()["exposure"] == {"revision": 1, "policy": {**_DIRECT, "mode": "code_mode"}}
+    assert client.get(url).json() == saved.json()

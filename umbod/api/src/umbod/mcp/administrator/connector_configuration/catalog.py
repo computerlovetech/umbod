@@ -31,6 +31,14 @@ class AdministratorConfigurationCatalog:
             downstream_definitions, downstream_catalogs
         )
 
+    def requires_direct_tools(self, connector: ConnectorReference) -> bool:
+        if connector.connector_kind != "native":
+            return False
+        definition = self._native().get_connector_definition(
+            connector.connector_id, ConnectorDefinitionFilter(availability="registered"),
+        )
+        return definition is None or definition.requires_direct_tools
+
     async def has_connector(self, connector: ConnectorReference) -> bool:
         if connector.connector_kind == "native":
             return self._native().get_connector_definition(
