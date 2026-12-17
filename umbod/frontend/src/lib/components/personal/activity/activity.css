@@ -38,7 +38,7 @@
 }
 .personal-activity .switch button[aria-pressed=true] { color: var(--admin-ink); background: var(--admin-panel); }
 .personal-activity :is(nav button, button.activity-row):hover { background: var(--admin-soft); }
-.personal-activity :is(select, input) {
+.personal-activity input {
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -49,7 +49,6 @@
   padding: 8px;
   font: inherit;
 }
-.personal-activity select { max-width: min(22rem, 100%); }
 .personal-activity .comparisons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 16px; }
 .personal-activity .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); gap: 16px; margin: 0 0 16px; }
 .personal-activity .facts + .facts { border-top: 1px solid var(--admin-border); padding-top: 16px; }

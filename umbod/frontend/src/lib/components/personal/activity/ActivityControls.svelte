@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Select from '#lib/components/primitives/selection/Select.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { views } from '#lib/insights/activity/selection.svelte.js';
   import { icon } from '#lib/insights/activity/presentation.js';
@@ -20,23 +21,25 @@
     {#if selection.projection}
       <PanelStatus panel={state.discovery} />
       {#if state.discovery.data}
-        <label class="picker">
+        <div class="picker">
           <span aria-hidden="true">{icon(state.selected?.icon_key ?? null)}</span>
-          <select aria-label="Harness" value={selection.harness} onchange={(event) => selection.selectHarness(event.currentTarget.value)}>
-            <option value="">All harnesses</option>
-            {#if !state.selected && selection.harness}<option value={selection.harness}>{selection.harness} (missing)</option>{/if}
-            {#each state.discovery.data.items as item (item.id)}
-              <option value={item.id}>{item.display_name}</option>
-            {/each}
-          </select>
-        </label>
+          <Select compact inline label="Harness" accessibleName="Harness" value={selection.harness}
+            options={[
+              { value: '', label: 'All harnesses' },
+              ...(!state.selected && selection.harness ? [{ value: selection.harness, label: selection.harness + ' (missing)' }] : []),
+              ...state.discovery.data.items.map((item) => ({ value: item.id, label: item.display_name }))
+            ]}
+            onchange={selection.selectHarness}
+          />
+        </div>
         {#if state.selected?.variants.length}
-          <select aria-label="Variant" value={selection.selectedVariant} onchange={(event) => selection.selectVariant(event.currentTarget.value)}>
-            <option value="">All variants</option>
-            {#each state.selected.variants as variant (variant)}
-              <option value={variant}>{variant}</option>
-            {/each}
-          </select>
+          <Select compact inline label="Variant" accessibleName="Variant" value={selection.selectedVariant}
+            options={[
+              { value: '', label: 'All variants' },
+              ...state.selected.variants.map((variant) => ({ value: variant, label: variant }))
+            ]}
+            onchange={selection.selectVariant}
+          />
         {/if}
       {:else if selection.harness}
         <span>{selection.harness} {selection.selectedVariant}</span>
