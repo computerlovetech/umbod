@@ -18,9 +18,9 @@ tags:
 
 ## Controls and layout
 
-- [Forms and controls](component-index/forms-and-controls.md) — Buttons, fields, selection controls, form containers, and their shared styling.
+- [Forms and controls](component-index/forms-and-controls.md) — Buttons, fields, mixed-state checkboxes, radio cards, form containers, and shared styling.
 - [Dialogs and feedback](component-index/dialogs-and-feedback.md) — Menus, dialogs, loading indicators, notifications, and copyable or formatted values.
-- [Workspace layout](component-index/workspace-layout.md) — Workspace frames, navigation, identity, dashboard layout, and shared styling foundations.
+- [Workspace layout](component-index/workspace-layout.md) — Workspace frames, expandable administration records, navigation, identity, dashboard layout, and shared styling foundations.
 
 ## Ownership
 

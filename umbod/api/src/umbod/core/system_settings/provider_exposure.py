@@ -39,8 +39,15 @@ async def prepare_exposure(
     current = await read_exposure_state(session, key)
     if expected_revision != current.revision:
         return ExposureRejection("tool_exposure_revision_conflict", "Tool exposure changed concurrently")
-    if policy.groups and policy.groups.keys() - await read_registered_group_ids(session):
-        return ExposureRejection("unknown_group", "Exposure policy refers to an unknown group")
+    if policy.groups:
+        unknown = policy.groups.keys() - await read_registered_group_ids(session)
+        if any(current.policy.groups.get(key) != policy.groups[key] for key in unknown):
+            return ExposureRejection("unknown_group", "Exposure policy refers to an unknown group")
+        if unknown:
+            policy = ProviderExposure(
+                mode=policy.mode,
+                groups={group: rule for group, rule in policy.groups.items() if group not in unknown},
+            )
     if policy == current.policy:
         return None
     return ExposureState(revision=current.revision + 1, policy=policy)
@@ -48,7 +55,28 @@ async def prepare_exposure(
 
 async def save_exposure_state(session: DatabaseSession, key: str, state: ExposureState) -> None:
     settings = await read_settings_in_session(session)
-    states = {**settings.provider_exposure, key: state}
+    await _save_exposures(session, settings, {**settings.provider_exposure, key: state})
+
+
+async def remove_group_exposures(session: DatabaseSession, group_id: str) -> None:
+    settings = await read_settings_in_session(session)
+    states = settings.provider_exposure.copy()
+    for key, state in settings.provider_exposure.items():
+        if group_id not in state.policy.groups:
+            continue
+        groups = state.policy.groups.copy()
+        del groups[group_id]
+        states[key] = ExposureState(
+            revision=state.revision + 1,
+            policy=ProviderExposure(mode=state.policy.mode, groups=groups),
+        )
+    if states != settings.provider_exposure:
+        await _save_exposures(session, settings, states)
+
+
+async def _save_exposures(
+    session: DatabaseSession, settings: SystemSettings, states: dict[str, ExposureState],
+) -> None:
     updated = SystemSettings.model_validate({**settings.model_dump(exclude_unset=True), "provider_exposure": states})
     await save_settings_in_session(session, updated)
     await append_event_in_session(

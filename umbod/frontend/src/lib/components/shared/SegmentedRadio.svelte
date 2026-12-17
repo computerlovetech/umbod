@@ -6,9 +6,11 @@
     value,
     disabled = false,
     size = 'normal',
+    layout = 'segments',
     onchange
   }: {
-    options: readonly { value: string; label: string }[];
+    options: readonly { value: string; label: string; description?: string; disabled?: boolean }[];
+    layout?: 'segments' | 'cards';
     value: string;
     disabled?: boolean;
     size?: 'normal' | 'compact';
@@ -17,14 +19,14 @@
   const name = $props.id();
 </script>
 
-<fieldset aria-label={accessibleName} data-size={size} {disabled}>
+<fieldset aria-label={accessibleName} data-size={size} data-layout={layout} {disabled}>
   {#if label}<legend>{label}</legend>{/if}
   <div class="segments">
     {#each options as option (option.value)}
       <label class="option">
-        <input type="radio" {name} value={option.value} checked={value === option.value} {disabled} onchange={() => onchange(option.value)} />
+        <input type="radio" {name} value={option.value} checked={value === option.value} disabled={disabled || option.disabled} onchange={() => onchange(option.value)} />
         <svg class="check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="m3 8 3 3 7-7" /></svg>
-        <span>{option.label}</span>
+        <span>{option.label}{#if option.description}<small>{option.description}</small>{/if}</span>
       </label>
     {/each}
   </div>
@@ -50,4 +52,41 @@
     .option { flex: 1 1 auto; font-size: 0.8125rem; gap: 0.3125rem; padding: 0.6875rem 0.4375rem; text-align: center; white-space: normal; }
     .check { height: 0.75rem; width: 0.75rem; }
   }
+  small { display: block; font-size: 0.75rem; font-weight: 400; margin-top: 0.25rem; }
+  [data-layout='cards'] .segments {
+    background: transparent;
+    border: 0;
+    display: grid;
+    gap: 0.5rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+    padding: 0;
+  }
+  [data-layout='cards'] .option {
+    align-items: flex-start;
+    border: 1px solid var(--admin-border);
+    border-radius: var(--admin-radius);
+    font-weight: 600;
+    justify-content: flex-start;
+    line-height: 1.4;
+    padding: 0.75rem;
+    text-align: start;
+    white-space: normal;
+  }
+  [data-layout='cards'] .check { display: none; }
+  [data-layout='cards'] input {
+    accent-color: var(--admin-accent);
+    cursor: inherit;
+    flex: none;
+    height: 1rem;
+    margin: 0.125rem 0 0;
+    opacity: 1;
+    position: static;
+    width: 1rem;
+  }
+  [data-layout='cards'] .option:has(input:checked) {
+    background: var(--admin-success-bg);
+    border-color: var(--admin-accent);
+    color: var(--admin-ink);
+  }
+  [data-layout='cards'] small { color: var(--admin-muted); }
 </style>

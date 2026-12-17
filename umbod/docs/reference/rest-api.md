@@ -84,6 +84,8 @@ For built-in providers, request `?include=exposure` on the existing settings URL
 
 Use `GET /api/admin/permissions/group-grants?group_id=…` to read stored grants for an exact, registered group. Use the same URL with `PATCH` and send the `Group-Instance` header from that response. On `409 group_instance_changed`, read the group again and review the change before submitting it. A successful PATCH returns `204 No Content`.
 
+For group-specific tool exposure, read `GET /api/admin/permissions/assignable-targets?include=exposure`. Each connector includes its `exposure` policy and revision and a `direct_only` flag. The `patch_connectors` batch accepts an optional `exposures` array of changes with `connector_id`, `expected_revision` and `mode`. Use the exact assignable connector ID. Set `mode` to `direct`, `deferred` or `code_mode`, or use `inherit` to remove this group’s override. Overrides can be saved alone or with grants. A stale revision rejects the entire batch with `409 tool_exposure_revision_conflict`.
+
 To migrate from the old connector permission PUTs, register missing groups through `POST /api/admin/groups`. Send the same `connectors` and `capabilities` lists together with `operation: "patch_connectors"`. The batch saves as one transaction. Read the updated grants with GET instead of expecting a response body from the write.
 
 Skill changes and shared namespace group access require verified administrator sign-in. For one group’s namespace access, use `set_namespace_access` with the current namespace policy revision and `read`, `read_write`, or `none`. To save the whole namespace policy or edit a personal file’s shares, use the routes below.

@@ -1,8 +1,8 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import Depends
+from fastapi import Depends, Query
 
 from umbod.core.capabilities import (
     CachedCapabilityCatalog,
@@ -17,10 +17,47 @@ from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
 from umbod.core.permissions.read_state import AssignableReadState, plan_assignable_state
 from umbod.core.persistence import ReadPlan, TransactionMode
+from umbod.core.system_settings.store import read_settings_in_session
+from umbod.core.tool_exposure import ExposureState
 from umbod.infrastructure import create_request_cache
 from umbod.rest.connectors.native.dependencies import get_connector_registry
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
+
+
+def direct_only_connectors(registry: ConnectorRegistry) -> frozenset[str]:
+    return frozenset(
+        definition.metadata.id
+        for definition in registry.list_connector_definitions(
+            ConnectorDefinitionFilter(availability="registered"),
+        )
+        if definition.requires_direct_tools
+    )
+
+
+@dataclass(frozen=True)
+class AssignableExposure:
+    states: Mapping[str, ExposureState]
+    direct_only: frozenset[str]
+
+
+type ExposureProjection = AssignableExposure | Literal["omitted"]
+
+
+async def get_assignable_exposure(
+    registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
+    factories: Annotated[
+        ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories),
+    ],
+    include: Annotated[list[Literal["exposure"]], Query(default_factory=list)],
+) -> ExposureProjection:
+    if not include:
+        return "omitted"
+    runtime = factories.persistence_runtime
+    await runtime.readiness.ensure_ready()
+    async with runtime.database.read_session() as session:
+        settings = await read_settings_in_session(session)
+    return AssignableExposure(settings.provider_exposure, direct_only_connectors(registry))
 
 
 @dataclass(frozen=True)

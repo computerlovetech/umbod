@@ -72,7 +72,15 @@ Self-hosting? Personal connectors need [one extra setting](../self-host/operate.
 
 ## Choose how agents find tools
 
-In **Administration → Connectors**, open the connector’s actions menu and select **Tool exposure**. Choose a default mode, optionally select a registered group under **Add group override** and choose its mode, then **Save**.
+In **Administration → Connectors**, open the connector’s actions menu and select **Default tool exposure**. Saving or resetting the default leaves explicit group overrides unchanged.
+
+To configure a group, open **Administration → Access → Permissions → Connectors**, select the group and expand a connector. Choose **Use default** to follow the connector now and after future default changes, or choose **Direct**, **Deferred** or **Code Mode** for this group. The mode applies only to tools.
+
+Use the access switch for connector access. Under **Capabilities**, select individual items, all items on a tab or all current capabilities across tabs. **Resources** includes resource templates. Search limits the tab’s select and clear actions to matches; the connector-wide checkbox always covers all tabs. Bulk selection covers only currently listed capabilities.
+
+For Portable connectors, the access switch grants **all current and future tools**. To grant only specific tools, expand the connector and select them individually instead. Unchecking a tool under a connector-wide grant replaces that grant with individual grants for the remaining listed tools.
+
+Choose **Save permissions** to apply access, capability grants and group exposure changes together. If another administrator changes exposure first, nothing is saved. Review the refreshed modes and reapply your overrides. If the stored grants also changed, review and reapply your grant changes too.
 
 The setting applies to **one configured connector**, not every connector of its type or an individual tool. Each group inherits the connector’s default unless you override it. Changing the mode does not activate tools, grant access or bypass approvals.
 

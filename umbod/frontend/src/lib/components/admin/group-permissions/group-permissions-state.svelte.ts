@@ -1,5 +1,5 @@
-import { SvelteSet } from 'svelte/reactivity';
-import { capabilityKindSections, capabilityPermissionId, permissionSetDifference, type CapabilityKind, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionCapabilityRef, type GroupPermissionSnapshot, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { capabilityPermissionId, isPortableGrant, permissionSetDifference, type GroupExposureChange, type ConnectorPermissionWriteResult, type UpdateGroupPermissionsRequest, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionCapabilityRef, type GroupPermissionSnapshot, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import { AuthenticationRequiredError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { BrowserGroupPermissionsLoader, type GroupPermissionsLoader, type ConnectorPresentationSummary } from './group-permissions-loader';
@@ -14,6 +14,7 @@ export type GroupPermissionSet = {
   groupId: string;
   connectorIds: string[];
   capabilities: GroupPermissionCapabilityRef[];
+  exposures?: GroupExposureChange[];
 };
 
 export type GroupPermissionsInitialData = {
@@ -46,6 +47,7 @@ const clonePermissionSet = (permissionSet: GroupPermissionSet): GroupPermissionS
   return {
     groupId: permissionSet.groupId,
     connectorIds: [...permissionSet.connectorIds],
+    ...(permissionSet.exposures?.length && { exposures: [...permissionSet.exposures] }),
     capabilities: permissionSet.capabilities.map((capability) => ({ ...capability }))
   };
 };
@@ -83,6 +85,7 @@ const normalizePermissionSet = (permissionSet: GroupPermissionSet): GroupPermiss
   return {
     groupId: permissionSet.groupId,
     connectorIds: [...permissionSet.connectorIds].sort(),
+    ...(permissionSet.exposures?.length && { exposures: permissionSet.exposures }),
     capabilities: [...permissionSet.capabilities].sort((first, second) => {
       return capabilityPermissionId(first).localeCompare(capabilityPermissionId(second));
     })
@@ -96,7 +99,8 @@ const setConnectorAccess = (draft: GroupPermissionSet, id: string, granted: bool
 };
 
 const stagedPermissionSetFromState = (pageData: Record<string, unknown>, groupId: string): GroupPermissionSet | null => {
-  const permissionSet = stagedFromState(pageData)[groupId];
+  const staged = stagedFromState(pageData);
+  const permissionSet = Object.hasOwn(staged, groupId) ? staged[groupId] : undefined;
   return permissionSet === undefined ? null : clonePermissionSet(permissionSet);
 };
 
@@ -169,7 +173,7 @@ export class GroupPermissionsState {
   private disposed = false;
   private serverData: GroupPermissionsInitialData;
   private readonly loader: GroupPermissionsLoader;
-  private readonly groupCache = new Map<string, GroupPermissionSnapshot>();
+  private readonly groupCache = new SvelteMap<string, GroupPermissionSnapshot>();
   private targetsCache: ConnectorPermissionTarget[] | null = null;
   private requestGeneration = 0;
   private abortController: AbortController | null = null;
@@ -203,7 +207,7 @@ export class GroupPermissionsState {
 
   synchronizeCatalogue = (groups: GroupPermissionSummary[]): void => {
     if (this.disposed || groups === this.catalogue) return;
-    const ids = new Set(groups.map((group) => group.groupId));
+    const ids = new SvelteSet(groups.map((group) => group.groupId));
     for (const id of this.groupCache.keys()) if (!ids.has(id)) this.groupCache.delete(id);
     const selected = this.selectedGroupId;
     const retainedSelection = selected !== null && ids.has(selected) ? selected : null;
@@ -251,8 +255,8 @@ export class GroupPermissionsState {
     return stagedPermissionSetFromState(this.pageData, this.selectedGroupId) ?? persistedPermissionSetFromState(this.pageData, this.selectedGroupId) ?? emptyPermissionSet(this.selectedGroupId);
   });
   unavailableGrantedConnectorIds = $derived.by((): string[] => {
-    const assignableIds = new Set(this.connectors.map((connector) => connector.id));
-    const grantedIds = new Set([
+    const assignableIds = new SvelteSet(this.connectors.map((connector) => connector.id));
+    const grantedIds = new SvelteSet([
       ...(this.selectedPermissionSet?.connectorIds ?? []),
       ...(this.selectedPermissionSet?.capabilities ?? []).map((capability) => capability.connectorId)
     ]);
@@ -266,18 +270,20 @@ export class GroupPermissionsState {
       status: summary?.publicationStatus === 'unpublished' ? 'Unpublished' : 'Unavailable'
     };
   }));
-  selectedPermissionChangesJson = $derived.by(() => {
-    if (this.selectedGroupId === null || this.selectedPermissionSet === null) {
-      return JSON.stringify({ connectors: [], capabilities: [] });
-    }
-    const persisted = persistedPermissionSetFromState(this.pageData, this.selectedGroupId) ?? emptyPermissionSet(this.selectedGroupId);
-    return JSON.stringify(permissionSetDifference(persisted, this.selectedPermissionSet));
+  private selectedChanges = $derived.by((): UpdateGroupPermissionsRequest => {
+    const draft = this.selectedPermissionSet;
+    if (draft === null) return { connectors: [], capabilities: [] };
+    const persisted = this.selectedSnapshot ?? emptyPermissionSet(draft.groupId);
+    const changes = permissionSetDifference(persisted, draft);
+    if (draft.exposures?.length) changes.exposures = draft.exposures;
+    return changes;
   });
+  selectedPermissionChangesJson = $derived(JSON.stringify(this.selectedChanges));
   hasUnsavedChanges = $derived(this.selectedGroupId === null ? false : hasUnsavedChangesInState(this.pageData, this.selectedGroupId));
-  selectedConnectorIds = $derived(new Set(this.selectedPermissionSet?.connectorIds ?? []));
-  selectedCapabilityIds = $derived(new Set((this.selectedPermissionSet?.capabilities ?? []).map(capabilityPermissionId)));
+  selectedConnectorIds = $derived(new SvelteSet(this.selectedPermissionSet?.connectorIds ?? []));
+  selectedCapabilityIds = $derived(new SvelteSet((this.selectedPermissionSet?.capabilities ?? []).map(capabilityPermissionId)));
   grantedCapabilityCounts = $derived.by(() => {
-    const counts = new Map<string, number>();
+    const counts = new SvelteMap<string, number>();
 
     for (const capability of this.selectedPermissionSet?.capabilities ?? []) {
       counts.set(capability.connectorId, (counts.get(capability.connectorId) ?? 0) + 1);
@@ -288,7 +294,7 @@ export class GroupPermissionsState {
 
   synchronizeServerData = (data: GroupPermissionsInitialData, saveMessage: string | null, selectedGroupId: string | null): void => {
     this.synchronizeCatalogue(data.groups);
-    const currentGroupIds = new Set(data.groups.map((group) => group.groupId));
+    const currentGroupIds = new SvelteSet(data.groups.map((group) => group.groupId));
     for (const cachedGroupId of this.groupCache.keys()) {
       if (!currentGroupIds.has(cachedGroupId)) this.groupCache.delete(cachedGroupId);
     }
@@ -438,22 +444,24 @@ export class GroupPermissionsState {
   discardSelectedDraft = (): void => {
     if (this.disposed || this.saving || this.selectedGroupId === null) return;
     const stagedPermissions = { ...stagedFromState(this.pageData) };
+    this.saveFeedback = null;
     delete stagedPermissions[this.selectedGroupId];
     this.pageData = { ...this.pageData, stagedPermissions, pendingGroupId: null, unsavedChangesWarning: null };
   };
 
   save = async (): Promise<boolean> => {
     const persisted = this.selectedSnapshot;
-    const draft = this.selectedPermissionSet;
-    if (!this.canSave || persisted?.groupInstance === undefined || draft === null) return false;
+    const changes = this.selectedChanges;
+    if (!this.canSave || persisted?.groupInstance === undefined) return false;
     const { groupId, groupInstance } = persisted;
     const generation = this.requestGeneration;
     this.savingInProgress = true;
     this.saveFeedback = null;
     try {
-      const result = await this.saver.save(groupId, groupInstance, permissionSetDifference(persisted, draft));
+      const result = await this.saver.save(groupId, groupInstance, changes);
       if (!this.isCurrentSelection(groupId, generation)) return false;
-      return await this.refreshAfterWrite(groupId, groupInstance, result === 'group_instance_changed');
+      if (changes.exposures?.length) this.targetsCache = null;
+      return await this.refreshAfterWrite({ ...persisted, groupInstance }, result);
     } catch {
       if (this.isCurrentSelection(groupId, generation)) this.saveFeedback = 'Permissions could not be saved. Try again.';
       return false;
@@ -462,7 +470,11 @@ export class GroupPermissionsState {
     }
   };
 
-  private async refreshAfterWrite(groupId: string, previousInstance: string, instanceChanged: boolean): Promise<boolean> {
+  private async refreshAfterWrite(
+    previous: GroupPermissionSnapshot & { groupInstance: string }, result: ConnectorPermissionWriteResult
+  ): Promise<boolean> {
+    const { groupId } = previous;
+    const pending = this.selectedPermissionSet;
     this.groupCache.delete(groupId);
     const stagedPermissions = { ...stagedFromState(this.pageData) };
     delete stagedPermissions[groupId];
@@ -478,16 +490,27 @@ export class GroupPermissionsState {
     const refreshed = await refreshing;
     if (!this.isCurrentSelection(groupId, generation)) return false;
     if (!refreshed) {
-      if (!instanceChanged && this.editorError !== null) this.editorError = `Permissions were saved. ${this.editorError}`;
+      if (result === 'saved' && this.editorError !== null) this.editorError = `Permissions were saved. ${this.editorError}`;
       return false;
     }
     const currentInstance = this.selectedSnapshot?.groupInstance;
-    if (instanceChanged || (currentInstance !== undefined && currentInstance !== previousInstance)) {
+    if (result === 'group_instance_changed' || (currentInstance !== undefined && currentInstance !== previous.groupInstance)) {
       this.saveFeedback = 'The group changed. Review its current permissions before editing again.';
       return false;
     }
     if (currentInstance === undefined) {
       this.saveFeedback = 'Group identity is unavailable. Reload the page before editing permissions.';
+      return false;
+    }
+    if (result === 'tool_exposure_revision_conflict') {
+      if (pending && this.selectedSnapshot && permissionSetsAreEqual(previous, this.selectedSnapshot)) {
+        const draft = clonePermissionSet(pending);
+        delete draft.exposures;
+        this.pageData = withStagedPermissionSet(this.pageData, draft);
+        this.saveFeedback = 'Nothing saved. Tool exposure changed elsewhere. Review the current modes and reapply your exposure changes.';
+      } else {
+        this.saveFeedback = 'Nothing saved. Permissions and tool exposure changed elsewhere. Review the refreshed settings before editing again.';
+      }
       return false;
     }
     return true;
@@ -550,8 +573,8 @@ export class GroupPermissionsState {
     this.expandedConnectorId = this.expandedConnectorId === connectorId ? null : connectorId;
   };
 
-  inactivePersonalGrants = (connector: ConnectorPermissionTarget): GroupPermissionCapabilityRef[] => {
-    if (!connector.personal) return [];
+  inactiveToolGrants = (connector: ConnectorPermissionTarget): GroupPermissionCapabilityRef[] => {
+    if (!connector.personal && !isPortableGrant(connector.id)) return [];
     const assignable = new SvelteSet(connector.capabilities.filter((item) => item.kind === 'tool').map((item) => item.key));
     return (this.selectedPermissionSet?.capabilities ?? []).filter((item) =>
       item.connectorId === connector.id && item.kind === 'tool' && !assignable.has(item.key)
@@ -559,28 +582,63 @@ export class GroupPermissionsState {
   };
 
   grantedCapabilityCount = (connectorId: string): number => {
+    if (this.grantsEveryTool(connectorId)) {
+      return this.connectors.find((connector) => connector.id === connectorId)?.capabilities.length ?? 0;
+    }
     return this.grantedCapabilityCounts.get(connectorId) ?? 0;
   };
 
-  grantedToolCount = (connectorId: string): number => {
-    return this.grantedCapabilityCount(connectorId);
+  savedMode = (connector: ConnectorPermissionTarget): GroupExposureChange['mode'] => {
+    const groups = connector.exposure?.policy.groups;
+    const id = this.selectedGroupId;
+    return groups && id !== null && Object.hasOwn(groups, id) ? groups[id].mode : 'inherit';
+  };
+
+  exposureMode = (connector: ConnectorPermissionTarget): GroupExposureChange['mode'] =>
+    this.selectedPermissionSet?.exposures?.find((item) => item.connector_id === connector.id)?.mode ?? this.savedMode(connector);
+
+  setExposure = (connectorId: string, mode: GroupExposureChange['mode']): void => {
+    if (this.disposed || this.saving || this.editorStatus !== 'ready' || this.selectedGroupId === null) return;
+    const target = this.connectors.find((connector) => connector.id === connectorId);
+    if (!target?.exposure || (target.directOnly && mode !== 'direct' && mode !== 'inherit')) return;
+    const draft = permissionSetForStaging(this.pageData, this.selectedGroupId);
+    draft.exposures = (draft.exposures ?? []).filter((change) => change.connector_id !== connectorId);
+    if (mode !== this.savedMode(target)) {
+      draft.exposures.push({ connector_id: connectorId, expected_revision: target.exposure.revision, mode });
+    }
+    this.pageData = withStagedPermissionSet(this.pageData, draft);
+    this.saveFeedback = null;
   };
 
   setCapabilityPermission = (capability: GroupPermissionCapabilityRef, checked: boolean): void => {
-    if (this.disposed || this.saving || this.editorStatus !== 'ready' || this.selectedGroupId === null) {
-      return;
+    this.setCapabilityPermissions(capability.connectorId, [capability], checked);
+  };
+
+  setCapabilityPermissions = (
+    connectorId: string, items: readonly Pick<ConnectorCapability, 'kind' | 'key'>[], checked: boolean
+  ): void => {
+    if (this.disposed || this.saving || this.editorStatus !== 'ready' || this.selectedGroupId === null || !items.length) return;
+    const connector = this.connectors.find((target) => target.id === connectorId);
+    const refs = items.map(({ kind, key }) => ({ connectorId, kind, key }));
+    const ids = new SvelteSet(refs.map(capabilityPermissionId));
+    if (checked) {
+      const assignable = new SvelteSet(connector?.capabilities.map(({ kind, key }) => capabilityPermissionId({ connectorId, kind, key })));
+      if (ids.size !== refs.length || refs.some((ref) => !assignable.has(capabilityPermissionId(ref)))) return;
     }
-
-    const connector = this.connectors.find((target) => target.id === capability.connectorId);
-    if (checked && !connector?.capabilities.some((target) => target.kind === capability.kind && target.key === capability.key)) return;
-
     const draft = permissionSetForStaging(this.pageData, this.selectedGroupId);
-    const id = capabilityPermissionId(capability);
-    draft.capabilities = draft.capabilities.filter((entry) => capabilityPermissionId(entry) !== id);
-    if (checked) draft.capabilities.push({ ...capability });
-    if (!connector?.personal) {
-      const hasCapabilities = draft.capabilities.some((entry) => entry.connectorId === capability.connectorId);
-      setConnectorAccess(draft, capability.connectorId, hasCapabilities);
+    if (connector && this.grantsEveryTool(connectorId) &&
+      connector.capabilities.some(({ kind, key }) => ids.has(capabilityPermissionId({ connectorId, kind, key })))) {
+      if (checked) return;
+      setConnectorAccess(draft, connectorId, false);
+      draft.capabilities = draft.capabilities.filter((entry) => entry.connectorId !== connectorId);
+      for (const { kind, key } of connector.capabilities) {
+        draft.capabilities.push({ connectorId, kind, key });
+      }
+    }
+    draft.capabilities = draft.capabilities.filter((entry) => !ids.has(capabilityPermissionId(entry)));
+    if (checked) draft.capabilities.push(...refs);
+    if (!connector?.personal && !isPortableGrant(connectorId)) {
+      setConnectorAccess(draft, connectorId, draft.capabilities.some((entry) => entry.connectorId === connectorId));
     }
     this.pageData = withStagedPermissionSet(this.pageData, draft);
   };
@@ -589,25 +647,21 @@ export class GroupPermissionsState {
     this.setCapabilityPermission({ connectorId: tool.connectorId, kind: 'tool', key: tool.operationName }, checked);
   };
 
+  grantsEveryTool = (connectorId: string): boolean =>
+    isPortableGrant(connectorId) && this.selectedConnectorIds.has(connectorId);
+
   connectorIsGranted = (connectorId: string): boolean => {
-    return this.selectedConnectorIds.has(connectorId);
+    return this.selectedConnectorIds.has(connectorId) ||
+      (isPortableGrant(connectorId) && this.grantedCapabilityCounts.has(connectorId));
   };
 
   capabilityIsGranted = (capability: GroupPermissionCapabilityRef): boolean => {
-    return this.selectedCapabilityIds.has(capabilityPermissionId(capability));
+    return (capability.kind === 'tool' && this.grantsEveryTool(capability.connectorId)) ||
+      this.selectedCapabilityIds.has(capabilityPermissionId(capability));
   };
 
   toolIsGranted = (tool: GroupPermissionToolRef): boolean => {
     return this.capabilityIsGranted({ connectorId: tool.connectorId, kind: 'tool', key: tool.operationName });
   };
 
-  capabilitiesBySection = (connector: ConnectorPermissionTarget): Array<{ kind: CapabilityKind; label: string; capabilities: ConnectorCapability[] }> => {
-    return capabilityKindSections
-      .map((section) => ({
-        kind: section.kind,
-        label: section.label,
-        capabilities: connector.capabilities.filter((capability) => capability.kind === section.kind)
-      }))
-      .filter((section) => section.capabilities.length > 0);
-  };
 }

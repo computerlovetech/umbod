@@ -6,7 +6,9 @@ from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import Database, TransactionMode
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings, UpdateSystemSettings
 from umbod.core.system_settings.provider_exposure import (
+    ExposureRejection,
     ExposureStore,
+    prepare_exposure,
     read_exposure_state,
     read_provider_exposure,
     save_exposure_state,
@@ -45,6 +47,20 @@ async def test_group_only_policy_roundtrips_with_a_metadata_free_event(database:
     assert change.event.event_type == "mcp.provider_exposure.changed"
     assert change.event.subject == "provider-exposure"
     assert change.event.metadata == {}
+
+
+async def test_stale_group_rules_are_pruned_on_edit_but_cannot_be_modified(database: Database) -> None:
+    stale = {"removed": Exposure(mode="code_mode")}
+    state = ExposureState(revision=1, policy=ProviderExposure(groups=stale))
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await save_exposure_state(session, _KEY, state)
+        changed = ProviderExposure(groups={"removed": Exposure(mode="direct")})
+        rejected = await prepare_exposure(session, _KEY, 1, changed)
+        assert isinstance(rejected, ExposureRejection)
+        assert rejected.code == "unknown_group"
+        edited = ProviderExposure(mode="deferred", groups=stale)
+        prepared = await prepare_exposure(session, _KEY, 1, edited)
+        assert prepared == ExposureState(revision=2, policy=ProviderExposure(mode="deferred"))
 
 
 async def test_direct_reset_keeps_revision_and_other_provider_policy(database: Database) -> None:

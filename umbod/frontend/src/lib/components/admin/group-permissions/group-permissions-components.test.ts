@@ -1,6 +1,7 @@
 import { render } from 'svelte/server';
 import { Window } from 'happy-dom';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({}) }));
 import GroupPermissionsManager from './GroupPermissionsManager.svelte';
 import { InMemoryGroupPermissionsLoader } from './group-permissions-loader';
 

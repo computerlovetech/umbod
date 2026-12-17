@@ -16,6 +16,13 @@ from umbod.core.permissions.domain import (
     UpdateGroupPermissionsRequest,
     _capability_sort_key,
 )
+from umbod.core.system_settings.provider_exposure import (
+    ExposureRejection,
+    prepare_exposure,
+    read_exposure_state,
+    save_exposure_state,
+)
+from umbod.core.tool_exposure import ExposureState
 from umbod.core.permissions.grants import permission_set_from_grants
 from umbod.core.permissions.ports import ConnectorPermissionPatchWriteResult
 from umbod.core.permissions.stores.grant_reader import resolve_connector_group_grant_reader
@@ -111,10 +118,24 @@ class GroupPermissionStoreService:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             if await read_group_instance(session, group.group_id) != group:
                 return ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED
+            exposures: dict[str, ExposureState] = {}
+            for update in patch.exposures:
+                await require_managed_permission_target(session, update.connector_id)
+                current = await read_exposure_state(session, update.provider_key)
+                change = await prepare_exposure(
+                    session, update.provider_key, update.expected_revision,
+                    update.apply(group.group_id, current.policy),
+                )
+                if isinstance(change, ExposureRejection):
+                    return ConnectorPermissionPatchFailure(change.code)
+                if change is not None:
+                    exposures[update.provider_key] = change
             previous = await self.list_group_permissions_in_session(session, group.group_id)
             await self._apply_patch(session, group.group_id, patch)
             current = await self.list_group_permissions_in_session(session, group.group_id)
-            if previous == current:
+            for key, state in exposures.items():
+                await save_exposure_state(session, key, state)
+            if previous == current and not exposures:
                 return "unchanged"
             await _append_permission_changes(session, previous, current)
             return "changed"
@@ -122,6 +143,12 @@ class GroupPermissionStoreService:
     async def _apply_patch(
         self, session: DatabaseSession, group_id: str, patch: ConnectorPermissionPatch
     ) -> None:
+        enabled_ids = {item.connector_id for item in patch.connectors if item.permission_status == "enabled"}
+        enabled_ids.update(
+            item.capability.connector_id for item in patch.capabilities if item.permission_status == "enabled"
+        )
+        for connector_id in enabled_ids:
+            await require_managed_permission_target(session, connector_id)
         for connector in patch.connectors:
             await self._update_connector_permission(session, group_id, connector)
         for capability in patch.capabilities:
@@ -165,7 +192,6 @@ class GroupPermissionStoreService:
     async def _insert_connector_permission(
         self, session: DatabaseSession, group_id: str, connector_id: str
     ) -> None:
-        await require_managed_permission_target(session, connector_id)
         await session.insert(
             self._connector_permissions,
             InsertCommand(
@@ -176,7 +202,6 @@ class GroupPermissionStoreService:
     async def _insert_capability_permission(
         self, session: DatabaseSession, group_id: str, capability: ConnectorCapabilityRef
     ) -> None:
-        await require_managed_permission_target(session, capability.connector_id)
         await session.insert(
             self._capability_permissions,
             InsertCommand(

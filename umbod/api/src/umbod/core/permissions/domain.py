@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
+from umbod.core.tool_exposure import Exposure, ExposureMode, ProviderExposure
 from umbod.proxies import Model
 from umbod.core.capabilities.domain import CapabilityKind, ReadOnlyHint
 
@@ -98,12 +99,37 @@ class CapabilityPermissionUpdate:
 
 
 @dataclass(frozen=True, slots=True)
+class GroupExposureUpdate:
+    connector_id: str
+    expected_revision: int
+    mode: ExposureMode | Literal["inherit"]
+
+    @property
+    def provider_key(self) -> str:
+        return f"connector:{self.connector_id}"
+
+    def apply(self, group_id: str, policy: ProviderExposure) -> ProviderExposure:
+        groups = policy.groups.copy()
+        if self.mode == "inherit":
+            groups.pop(group_id, None)
+        else:
+            groups[group_id] = Exposure(mode=self.mode)
+        return ProviderExposure(mode=policy.mode, groups=groups)
+
+
+@dataclass(frozen=True, slots=True)
 class ConnectorPermissionPatch:
     connectors: tuple[ConnectorPermissionUpdate, ...]
     capabilities: tuple[CapabilityPermissionUpdate, ...]
+    exposures: tuple[GroupExposureUpdate, ...] = ()
 
 
 class ConnectorPermissionPatchFailure(StrEnum):
+    INVALID_PROVIDER_KEY = "invalid_provider_key"
+    DIRECT_TOOLS_REQUIRED = "direct_tools_required"
+    EXPOSURE_REVISION_CONFLICT = "tool_exposure_revision_conflict"
+    UNKNOWN_GROUP = "unknown_group"
+    DUPLICATE_TARGET = "duplicate_target"
     GROUP_INSTANCE_CHANGED = "group_instance_changed"
     CONNECTOR_NOT_FOUND = "connector_not_found"
     CONNECTOR_CAPABILITY_NOT_FOUND = "connector_capability_not_found"

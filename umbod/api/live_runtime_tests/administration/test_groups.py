@@ -71,12 +71,16 @@ def test_shared_group_registration_and_independent_connector_usage(
     with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         original_policy = client.get("/api/admin/filesystem/namespaces")
         assert original_policy.status_code == 200, original_policy.text
-        targets = client.get("/api/admin/permissions/assignable-targets")
+        target_path = "/api/admin/permissions/assignable-targets?include=exposure"
+        targets = client.get(target_path)
         assert targets.status_code == 200, targets.text
         connectors = targets.json()["connectors"]
         assert connectors
         assert all(isinstance(connector["icon_url"], str) for connector in connectors)
-        connector_id = connectors[0]["connector_id"]
+        connector = connectors[0]
+        connector_id = connector["connector_id"]
+        revision = connector["exposure"]["revision"]
+        override = "direct" if connector["direct_only"] else "deferred"
         registered = client.post(groups_path, json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         try:
@@ -85,14 +89,22 @@ def test_shared_group_registration_and_independent_connector_usage(
             assert registered_group(group_id) in catalogue.json()["groups"]
             patch_connector_grants(client, group_id, {
                 "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
+                "exposures": [{"connector_id": connector_id, "expected_revision": revision, "mode": override}],
             })
+            updated = client.get(target_path).raise_for_status().json()["connectors"]
+            saved = next(item["exposure"] for item in updated if item["connector_id"] == connector_id)
+            assert saved["policy"]["groups"][group_id] == {"mode": override}
+            assert saved["revision"] == revision + 1
             blocked = client.request("DELETE", groups_path, json={"group_id": group_id})
             assert blocked.status_code == 409, blocked.text
             policy = client.get("/api/admin/filesystem/namespaces")
             assert policy.status_code == 200, policy.text
             assert policy.json() == original_policy.json()
         finally:
+            current = client.get(target_path).raise_for_status().json()["connectors"]
+            latest = next(item["exposure"] for item in current if item["connector_id"] == connector_id)
             patch_connector_grants(client, group_id, {
+                "exposures": [{"connector_id": connector_id, "expected_revision": latest["revision"], "mode": "inherit"}],
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             })
             removed = client.request("DELETE", groups_path, json={"group_id": group_id})

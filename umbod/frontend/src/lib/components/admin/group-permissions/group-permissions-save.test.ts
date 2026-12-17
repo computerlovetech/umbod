@@ -38,6 +38,86 @@ const setup = (): { state: GroupPermissionsState; saver: ControllableSaver; load
 };
 
 describe('state-owned connector permission saves', () => {
+  test('saves only the selected group override with grants and reloads the connector revision', async (): Promise<void> => {
+    const data = initialData();
+    const [target] = data.assignableTargets;
+    target.exposure = { revision: 3, policy: { mode: 'direct', groups: { b: { mode: 'code_mode' } } } };
+    const saver = new ControllableSaver();
+    const loader = createLoader();
+    const state = new GroupPermissionsState(data, null, null, loader, saver);
+    expect(state.exposureMode(target)).toBe('inherit');
+    state.setExposure('target', 'deferred');
+    expect(state.connectorIsGranted('target')).toBe(false);
+    state.setCapabilityPermissions('target', target.capabilities, true);
+    const pending = state.save();
+    expect(saver.calls[0].changes).toEqual({
+      connectors: [{ connector_id: 'target', permission_status: 'enabled' }],
+      capabilities: [{ connector_id: 'target', capability_kind: 'tool', capability_key: 'operation', permission_status: 'enabled' }],
+      exposures: [{ connector_id: 'target', mode: 'deferred', expected_revision: 3 }]
+    });
+    loader.loadAssignableTargets.mockResolvedValueOnce([{
+      ...target, exposure: { revision: 4, policy: { mode: 'direct', groups: { a: { mode: 'deferred' }, b: { mode: 'code_mode' } } } }
+    }]);
+    saver.complete('saved');
+    expect(await pending).toBe(true);
+    expect(state.exposureMode(state.connectors[0])).toBe('deferred');
+    state.setExposure('target', 'inherit');
+    expect(state.canSave).toBe(true);
+    expect(JSON.parse(state.selectedPermissionChangesJson)).toEqual({
+      connectors: [], capabilities: [], exposures: [{ connector_id: 'target', mode: 'inherit', expected_revision: 4 }]
+    });
+    state.setExposure('target', 'deferred');
+    expect(state.hasUnsavedChanges).toBe(false);
+  });
+
+  test('a stale mode refreshes exposure without dropping pending grants or silently retrying', async (): Promise<void> => {
+    const data = initialData();
+    const [target] = data.assignableTargets;
+    target.exposure = { revision: 7, policy: { mode: 'direct', groups: {} } };
+    const saver = new ControllableSaver();
+    const loader = createLoader();
+    const state = new GroupPermissionsState(data, null, null, loader, saver);
+    state.setExposure('target', 'direct');
+    state.setConnectorPermission('target', true);
+    const pending = state.save();
+    loader.loadAssignableTargets.mockResolvedValueOnce([{
+      ...target, exposure: { revision: 8, policy: { mode: 'direct', groups: { a: { mode: 'code_mode' } } } }
+    }]);
+    saver.complete('tool_exposure_revision_conflict');
+    expect(await pending).toBe(false);
+    expect(state.exposureMode(state.connectors[0])).toBe('code_mode');
+    expect(state.connectorIsGranted('target')).toBe(true);
+    expect(state.saveMessage).toContain('Nothing saved');
+    expect(saver.calls).toHaveLength(1);
+    state.setExposure('target', 'inherit');
+    expect(JSON.parse(state.selectedPermissionChangesJson)).toMatchObject({
+      exposures: [{ connector_id: 'target', expected_revision: 8, mode: 'inherit' }]
+    });
+  });
+
+  test('does not restage outdated grants when a conflicting save changed both grants and exposure', async (): Promise<void> => {
+    const data = initialData();
+    const [target] = data.assignableTargets;
+    target.exposure = { revision: 1, policy: { mode: 'direct', groups: {} } };
+    const saver = new ControllableSaver();
+    const loader = createLoader();
+    const state = new GroupPermissionsState(data, null, null, loader, saver);
+    state.setExposure('target', 'code_mode');
+    state.setCapabilityPermissions(target.id, target.capabilities, true);
+    const pending = state.save();
+    loader.loadGroup.mockResolvedValueOnce({
+      groupId: 'a', groupInstance: 'instance-a', connectorIds: ['target'], capabilities: []
+    });
+    saver.complete('tool_exposure_revision_conflict');
+    expect(await pending).toBe(false);
+    expect(loader.loadGroup).toHaveBeenCalledOnce();
+    expect(state.hasUnsavedChanges).toBe(false);
+    expect(state.saveMessage).toContain('Permissions and tool exposure changed');
+    expect(state.connectorIsGranted('target')).toBe(true);
+    expect(state.grantedCapabilityCount('target')).toBe(0);
+    expect(state.canSave).toBe(false);
+  });
+
   test('completes without a mounted editor and reconciles canonical permissions in place', async (): Promise<void> => {
     const { state, saver, loader } = setup();
     state.toggleConnectorExpansion('target');

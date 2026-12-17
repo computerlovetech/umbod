@@ -153,7 +153,7 @@
             </form>
           {/if}
           <Button variant="unstyled" type="button" role="menuitem" class="downstream-mcp-menu-item" disabled={state.operations.locked}
-            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('downstream_mcp', selected.connector_id, selected.display_name, event.currentTarget); state.setMenuOpen(false); }}>Tool exposure</Button>
+            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('downstream_mcp', selected.connector_id, selected.display_name, event.currentTarget); state.setMenuOpen(false); }}>Default tool exposure</Button>
           {#if selected.publication_status === 'published' || state.operations.canPublish(selected)}
             <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked} onclick={() => state.requestPublication(selected)}>{selected.publication_status === 'published' ? 'Unpublish' : 'Publish'}</Button>
           {/if}

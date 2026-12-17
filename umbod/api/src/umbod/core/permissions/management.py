@@ -1,5 +1,9 @@
 from typing import Literal
 
+from pydantic import TypeAdapter
+
+from umbod.core.tool_exposure import ProviderKey
+
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConnectorNotFound,
@@ -87,16 +91,39 @@ async def _validate_patch(
     return "eligible"
 
 
+_PROVIDER_KEY = TypeAdapter(ProviderKey)
+
+
 class ExistingGroupPermissionPatchService:
     def __init__(
         self,
         store: ExistingGroupPermissionPatchStore,
         catalog: ConnectorCapabilityPermissionCatalog,
         notifier: PermissionChangeNotifier,
+        direct_only: frozenset[str],
     ) -> None:
+        self._direct_only = direct_only
         self._store = store
         self._catalog = catalog
         self._notifier = notifier
+
+    async def _validate_exposures(
+        self, patch: ConnectorPermissionPatch,
+    ) -> Literal["eligible"] | ConnectorPermissionPatchFailure:
+        seen: set[str] = set()
+        for update in patch.exposures:
+            if update.connector_id in seen:
+                return ConnectorPermissionPatchFailure.DUPLICATE_TARGET
+            seen.add(update.connector_id)
+            if update.connector_id.startswith("internal:") or not _PROVIDER_KEY.validator.isinstance_python(
+                update.provider_key
+            ):
+                return ConnectorPermissionPatchFailure.INVALID_PROVIDER_KEY
+            if not await self._catalog.has_connector(update.connector_id):
+                return ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
+            if update.connector_id in self._direct_only and update.mode not in ("inherit", "direct"):
+                return ConnectorPermissionPatchFailure.DIRECT_TOOLS_REQUIRED
+        return "eligible"
 
     async def patch_existing_group(
         self, group: GroupInstance, patch: ConnectorPermissionPatch
@@ -105,6 +132,9 @@ class ExistingGroupPermissionPatchService:
             eligibility = await _validate_patch(self._catalog, patch)
             if eligibility != "eligible":
                 return eligibility
+            exposure = await self._validate_exposures(patch)
+            if exposure != "eligible":
+                return exposure
             write = await self._store.write_existing_group_permissions(group, patch)
         except ManagedConnectorNotFound:
             return ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
@@ -115,8 +145,8 @@ class ExistingGroupPermissionPatchService:
             PersistenceOperationError,
         ):
             return ConnectorPermissionPatchFailure.STORAGE_UNAVAILABLE
-        if write == ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED:
-            return ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED
+        if isinstance(write, ConnectorPermissionPatchFailure):
+            return write
         if write == "changed":
             self._notifier.permissions_changed()
         return "applied"

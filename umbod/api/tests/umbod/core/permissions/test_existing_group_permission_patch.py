@@ -21,6 +21,9 @@ from umbod.core.permissions import (
     GroupPermissionSet,
     UpdateGroupPermissionsRequest,
 )
+from umbod.core.permissions.domain import GroupExposureUpdate
+from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
+from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
 from umbod.core.permissions.factories import (
     create_existing_group_permission_patcher,
     create_group_permission_store,
@@ -114,7 +117,8 @@ async def test_patch_rejects_group_changed_during_eligibility_check(
             await groups.register_group(_GROUP)
 
     patcher = create_existing_group_permission_patcher(
-        database, _CatalogWithCheck(change_group), notifier
+        database, _CatalogWithCheck(change_group), notifier,
+        direct_only=frozenset(),
     )
     assert (
         await patcher.patch_existing_group(group, _GRANT)
@@ -157,7 +161,8 @@ async def test_patch_rejects_entire_batch_if_an_enabled_target_is_ineligible(
     store = await create_group_permission_store(database)
     notifier = _Notifier()
     patcher = create_existing_group_permission_patcher(
-        database, _Catalog(connectors, capabilities), notifier
+        database, _Catalog(connectors, capabilities), notifier,
+        direct_only=frozenset(),
     )
 
     assert await patcher.patch_existing_group(group, _GRANT) == expected
@@ -184,6 +189,7 @@ async def test_patch_rolls_back_earlier_grants_if_managed_target_has_disappeared
         database,
         _Catalog((_TOOL.connector_id, removed_id), ()),
         notifier,
+        direct_only=frozenset(),
     )
 
     assert (
@@ -209,7 +215,8 @@ async def test_patch_revokes_targets_no_longer_in_catalog(
         )
     )
     patcher = create_existing_group_permission_patcher(
-        database, _Catalog((), ()), _Notifier()
+        database, _Catalog((), ()), _Notifier(),
+        direct_only=frozenset(),
     )
     revoke = ConnectorPermissionPatch(
         (ConnectorPermissionUpdate(_TOOL.connector_id, "disabled"),),
@@ -240,6 +247,7 @@ async def test_repeated_patch_publishes_only_the_original_changes(
         database,
         _Catalog((_TOOL.connector_id,), (_TOOL,)),
         notifier,
+        direct_only=frozenset(),
     )
 
     assert await patcher.patch_existing_group(group, _GRANT) == "applied"
@@ -261,6 +269,79 @@ async def test_repeated_patch_publishes_only_the_original_changes(
     assert notifier.notifications == 1
 
 
+async def test_stale_second_exposure_prevents_all_grants_exposures_and_events(
+    database: Database, group: GroupInstance,
+) -> None:
+    notifier = _Notifier()
+    patcher = create_existing_group_permission_patcher(
+        database, _Catalog(("workspace", "other"), (_TOOL,)), notifier, direct_only=frozenset(),
+    )
+    patch = ConnectorPermissionPatch(
+        _GRANT.connectors, _GRANT.capabilities,
+        (GroupExposureUpdate("workspace", 0, "deferred"), GroupExposureUpdate("other", 1, "inherit")),
+    )
+
+    assert await patcher.patch_existing_group(group, patch) == ConnectorPermissionPatchFailure.EXPOSURE_REVISION_CONFLICT
+
+    store = await create_group_permission_store(database)
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(group.group_id, (), ())
+    assert await ExposureStore(database).get("connector:workspace") == ExposureState.direct()
+    assert await DatabaseEventStream(database).list_after(0, 100) == []
+    assert notifier.notifications == 0
+
+
+async def test_deletion_removes_overrides_before_group_recreation_and_allows_other_groups_to_edit(
+    database: Database, group: GroupInstance,
+) -> None:
+    groups = create_group_management(database)
+    await groups.register_group(RegisterGroup(group_id="other"))
+    other = await DatabaseGroupInstanceLookup(database).find_group_instance("other")
+    assert other is not None
+    internal = InternalExposureSettings(database)
+    policy = ProviderExposure(
+        mode="code_mode", groups={group.group_id: Exposure(mode="direct"), "other": Exposure(mode="deferred")},
+    )
+    assert await internal.update("filesystem", 0, policy) == ExposureState(revision=1, policy=policy)
+    patcher = create_existing_group_permission_patcher(
+        database, _Catalog(("workspace",), ()), _Notifier(), direct_only=frozenset(),
+    )
+    original = ConnectorPermissionPatch((), (), (GroupExposureUpdate("workspace", 0, "deferred"),))
+    assert await patcher.patch_existing_group(group, original) == "applied"
+
+    assert await groups.delete_group(group.group_id) is None
+
+    assert await internal.read("filesystem") == ExposureState(
+        revision=2, policy=ProviderExposure(mode="code_mode", groups={"other": Exposure(mode="deferred")}),
+    )
+    store = ExposureStore(database)
+    assert await store.get("connector:workspace") == ExposureState(revision=2, policy=ProviderExposure())
+    events = await DatabaseEventStream(database).list_after_types(0, 100, ("mcp.provider_exposure.changed",))
+    assert len(events) == 3
+    edit = ConnectorPermissionPatch((), (), (GroupExposureUpdate("workspace", 2, "code_mode"),))
+    assert await patcher.patch_existing_group(other, edit) == "applied"
+    await groups.register_group(_GROUP)
+    assert (await store.get("connector:workspace")).policy.groups == {"other": Exposure(mode="code_mode")}
+
+
+async def test_exposure_only_patch_emits_one_event_and_repeated_mode_is_a_noop(
+    database: Database, group: GroupInstance,
+) -> None:
+    notifier = _Notifier()
+    patcher = create_existing_group_permission_patcher(
+        database, _Catalog(("workspace",), ()), notifier, direct_only=frozenset(),
+    )
+    for revision in (0, 1):
+        patch = ConnectorPermissionPatch((), (), (GroupExposureUpdate("workspace", revision, "deferred"),))
+        assert await patcher.patch_existing_group(group, patch) == "applied"
+
+    state = await ExposureStore(database).get("connector:workspace")
+    assert state.revision == 1
+    assert state.policy.groups[group.group_id].mode == "deferred"
+    events = await DatabaseEventStream(database).list_after(0, 100)
+    assert [entry.event.event_type for entry in events] == ["mcp.provider_exposure.changed"]
+    assert notifier.notifications == 1
+
+
 async def test_patch_does_not_notify_when_commit_fails(
     database: Database, group: GroupInstance, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -278,14 +359,20 @@ async def test_patch_does_not_notify_when_commit_fails(
     store = await create_group_permission_store(database)
     notifier = _Notifier()
     patcher = create_existing_group_permission_patcher(
-        database, _Catalog((_TOOL.connector_id,), (_TOOL,)), notifier
+        database, _Catalog((_TOOL.connector_id,), (_TOOL,)), notifier,
+        direct_only=frozenset(),
     )
     monkeypatch.setattr(database, "session", fail_before_commit)
 
     assert (
-        await patcher.patch_existing_group(group, _GRANT)
+        await patcher.patch_existing_group(
+            group, ConnectorPermissionPatch(
+                _GRANT.connectors, _GRANT.capabilities, (GroupExposureUpdate("workspace", 0, "code_mode"),),
+            ),
+        )
         == ConnectorPermissionPatchFailure.STORAGE_UNAVAILABLE
     )
+    assert await ExposureStore(database).get("connector:workspace") == ExposureState.direct()
 
     assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
         group.group_id, (), ()
@@ -305,6 +392,7 @@ async def test_patch_propagates_unexpected_event_error_and_rolls_back(
         database,
         _Catalog((_TOOL.connector_id,), (_TOOL,)),
         notifier,
+        direct_only=frozenset(),
     )
     reject_database_event_appends(database, monkeypatch)
 

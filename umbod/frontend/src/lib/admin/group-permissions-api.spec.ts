@@ -16,7 +16,7 @@ function recordingTransport(): { transport: Transport; calls: TransportRequest<u
     async request(opts) {
       calls.push(opts);
       if (opts.outputSchema === undefined) return undefined as never;
-      if (opts.path.endsWith('/assignable-targets')) return opts.outputSchema.parse({ connectors: [], capabilities: [] });
+      if (opts.path.endsWith('/assignable-targets?include=exposure')) return opts.outputSchema.parse({ connectors: [], capabilities: [] });
       if (opts.path === '/admin/groups') return opts.outputSchema.parse({ groups: [] });
       return opts.outputSchema.parse({ body: { group_id: 'team a', resource_kind: 'all', grants: [] }, headers: { 'Group-Instance': 'instance-A' } });
     }
@@ -47,7 +47,7 @@ describe('GroupPermissionsApi route contracts', () => {
     expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/groups' });
     expect(calls[1]).toMatchObject({ method: 'GET', path: '/admin/permissions/group-grants?group_id=team%20a' });
     expect(calls[1].outputSchema).toBe(groupGrantSnapshotResponseSchema);
-    expect(calls[2]).toMatchObject({ method: 'GET', path: '/admin/permissions/assignable-targets' });
+    expect(calls[2]).toMatchObject({ method: 'GET', path: '/admin/permissions/assignable-targets?include=exposure' });
   });
 
   test.each(['.', '..', ' Group / value +?& '])('addresses exact group %s through query parameters', async (groupId): Promise<void> => {
@@ -149,7 +149,7 @@ describe('loadGroupPermissions', () => {
     expect(fetch.mock.calls.map(([input]) => fetchUrl(input))).toEqual([
       '/api/admin/groups',
       '/api/admin/permissions/group-grants?group_id=g1',
-      '/api/admin/permissions/assignable-targets'
+      '/api/admin/permissions/assignable-targets?include=exposure'
     ]);
   });
 
@@ -157,7 +157,7 @@ describe('loadGroupPermissions', () => {
     const url = 'https://example.com/reports.svg';
     const dataUrl = 'data:image/svg+xml;base64,PHN2Zy8+';
     const fetch = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
-      if (fetchUrl(input) === '/api/admin/permissions/assignable-targets') {
+      if (fetchUrl(input) === '/api/admin/permissions/assignable-targets?include=exposure') {
         return jsonResponse({
           connectors: [
             { connector_id: 'reports', display_name: 'Reports', icon_url: url },
@@ -165,7 +165,7 @@ describe('loadGroupPermissions', () => {
             { connector_id: 'calendar', display_name: 'Calendar', icon_url: '' },
             { connector_id: 'legacy', display_name: 'Legacy' },
             { connector_id: 'null-icon', display_name: 'Null icon', icon_url: null }
-          ],
+          ].map((connector) => ({ ...connector, direct_only: false, exposure: { revision: 0, policy: { mode: 'direct', groups: {} } } })),
           capabilities: [{ connector_id: 'reports', capability_kind: 'tool', capability_key: 'read', display_name: 'Read reports' }]
         });
       }

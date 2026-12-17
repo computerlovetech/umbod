@@ -1,23 +1,12 @@
 <script lang="ts">
-  import AdminPermissionList from '#lib/components/admin/shared/AdminPermissionList.svelte';
-  import AdminPermissionRow from '#lib/components/admin/shared/AdminPermissionRow.svelte';
-  import SegmentedRadio from '#lib/components/shared/SegmentedRadio.svelte';
-  import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
+  import ConnectorPermissionList from './ConnectorPermissionList.svelte';
   import AdminSaveAction from '#lib/components/admin/shared/AdminSaveAction.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
-  import ConnectorIcon from '#lib/components/domains/connectors/ConnectorIcon.svelte';
   import type { GroupPermissionsState } from './group-permissions-state.svelte';
 
   let { state }: { state: GroupPermissionsState } = $props();
   const id = $props.id();
-  const accessOptions = [
-    { value: 'none', label: 'No access' },
-    { value: 'granted', label: 'Granted' }
-  ] as const;
-
-  const inputChecked = (event: Event): boolean => event.currentTarget instanceof HTMLInputElement && event.currentTarget.checked;
-
   const saveFeedback = (): { message: string; tone: 'success' | 'warning' | 'error' | 'muted' | 'saving'; icon: string } => {
     if (state.saving) return { message: 'Saving changes…', tone: 'saving', icon: '' };
     if (state.saveMessage) return { message: state.saveMessage, tone: 'error', icon: '!' };
@@ -62,82 +51,23 @@
         {/if}
 
         <section class="connector-permissions" aria-labelledby={id + '-title'}>
-          <h3 id={id + '-title'}>Connectors</h3>
-          <AdminPermissionList label="Connectors" identityHeading="Connector" showActions emptyMessage={state.connectors.length === 0 ? 'No connectors available' : undefined}>
-            {#each state.connectors as connector (connector.id)}
-              {@const expanded = state.expandedConnectorId === connector.id}
-              {@const granted = state.connectorIsGranted(connector.id)}
-              {@const editable = granted || connector.personal}
-              {@const grantedCount = state.grantedCapabilityCount(connector.id)}
-              {@const inactive = state.inactivePersonalGrants(connector)}
-              {@const totalCount = connector.capabilities.length + inactive.length}
-              {@const allGranted = grantedCount > 0 && grantedCount === totalCount}
-              {@const detailsId = `${id}-capabilities-${connector.id}`}
-              {#snippet capabilities()}
-                <div class="group-permissions__operations">
-                  <div class="group-permissions__operations-heading">{connector.personal ? 'Tool permissions do not grant connector access. Users need both to use active tools.' : granted ? `Capabilities this group's agents may use through ${connector.displayName}` : 'Grant connector access to assign capabilities.'}</div>
-                  {#each state.capabilitiesBySection(connector) as section (section.kind)}
-                    <div class="group-permissions__section-heading">{section.label}</div>
-                    {#each section.capabilities as capability (`${capability.kind}:${capability.key}`)}
-                      <div class="group-permissions__operation">
-                        <span>
-                          <code>{capability.key}</code>
-                          <span>{capability.description}</span>
-                        </span>
-                        <AdminToggle
-                          checked={state.capabilityIsGranted({ connectorId: connector.id, kind: capability.kind, key: capability.key })}
-                          disabled={state.saving || !editable}
-                          ariaLabel={`${capability.label} permission`}
-                          onchange={(event) => state.setCapabilityPermission({ connectorId: connector.id, kind: capability.kind, key: capability.key }, inputChecked(event))}
-                        />
-                      </div>
-                    {/each}
-                  {:else}
-                    {#if !inactive.length}
-                      <p class="empty">{connector.personal ? 'No tools available for group permissions yet.' : 'No capabilities available'}</p>
-                    {/if}
-                  {/each}
-                  {#if inactive.length}
-                    <div class="group-permissions__section-heading">Inactive tools with saved permissions</div>
-                    {#each inactive as grant (grant.key)}
-                      <div class="group-permissions__operation">
-                        <code>{grant.key}</code>
-                        <Button variant="secondary" disabled={state.saving} aria-label={`Revoke ${grant.key} permission`}
-                          onclick={() => state.setCapabilityPermission(grant, false)}>Revoke</Button>
-                      </div>
-                    {/each}
-                  {/if}
-                </div>
-              {/snippet}
-              <AdminPermissionRow name={connector.displayName} description={connector.description} details={{ id: detailsId, expanded, content: capabilities }}>
-                {#snippet icon()}
-                  <ConnectorIcon label={connector.displayName} dataUrl={connector.iconUrl} />
-                {/snippet}
-                {#snippet access()}
-                  <SegmentedRadio size="compact" accessibleName={'Access to ' + connector.displayName} options={accessOptions} value={granted ? 'granted' : 'none'} disabled={state.saving} onchange={(access) => state.setConnectorPermission(connector.id, access === 'granted')} />
-                {/snippet}
-                {#snippet actions()}
-                  <div class="capability-action">
-                    {#if editable}
-                      <span id={`${detailsId}-status`} hidden>{grantedCount} of {totalCount} granted</span>
-                    {:else}
-                      <span id={`${detailsId}-status`} class="group-permissions__tag group-permissions__tag-muted">Access required</span>
-                    {/if}
-                    <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Capabilities for ${connector.displayName}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleConnectorExpansion(connector.id)}>
-                      Capabilities
-                      {#if editable}
-                        <span class={['group-permissions__tag', 'capability-count', allGranted ? 'group-permissions__tag-green' : 'group-permissions__tag-orange']} aria-hidden="true">{allGranted ? grantedCount : `${grantedCount} / ${totalCount}`}</span>
-                      {/if}
-                    </Button>
-                  </div>
-                {/snippet}
-              </AdminPermissionRow>
-            {/each}
-          </AdminPermissionList>
+          <div class="summary">
+            <h3 id={id + '-title'}>Connectors</h3>
+            {#if state.connectors.length}
+              <span class="group-permissions__tag group-permissions__tag-green">{state.connectors.filter((item) => state.connectorIsGranted(item.id)).length} of {state.connectors.length} granted</span>
+            {/if}
+          </div>
+          <ConnectorPermissionList {state} />
         </section>
 
+        {#if state.saveMessage}
+          <div role="alert" class="group-permissions__warning-panel">{state.saveMessage}</div>
+        {/if}
         {@const currentSaveFeedback = saveFeedback()}
         <form class="permission-save" onsubmit={(event) => { event.preventDefault(); void state.save(); }}>
+          {#if state.hasUnsavedChanges}
+            <Button type="button" variant="quiet" disabled={state.saving} onclick={state.discardSelectedDraft}>Discard</Button>
+          {/if}
           <AdminSaveAction
             label="Save permissions"
             loadingLabel="Saving permissions..."
@@ -155,15 +85,11 @@
 
 
 <style>
-  .connector-permissions { display: grid; gap: 1rem; }
+  .connector-permissions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .connector-permissions h3 { font-size: 0.9375rem; margin: 0; }
-  .capability-action {
-    display: grid;
-    gap: 0.25rem;
-    justify-items: var(--permission-actions-alignment);
-  }
-  .capability-count { font-variant-numeric: tabular-nums; }
-  .empty { color: var(--admin-muted); font-size: 0.875rem; }
+  .summary, .permission-save { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+  .summary { justify-content: space-between; }
+  .permission-save { justify-content: flex-end; margin-top: 1.5rem; }
 
   .group-permissions__connector-name {
     overflow-wrap: anywhere;
@@ -202,76 +128,6 @@
     background: var(--admin-success-bg);
     border: 1px solid var(--admin-success-border);
     color: var(--admin-success-text);
-  }
-
-  .group-permissions__tag-orange {
-    background: var(--admin-warning-bg);
-    border: 1px solid var(--admin-warning-border);
-    color: var(--admin-warning-text);
-  }
-
-  .group-permissions__operations {
-    background: var(--admin-soft);
-    border: 1px solid var(--admin-border);
-    border-radius: 9px;
-    min-width: 0;
-    padding: 4px 14px;
-  }
-
-  .group-permissions__operations-heading {
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-    border-bottom: 1px solid var(--admin-border);
-    color: var(--admin-muted);
-    font-size: 12px;
-    padding: 11px 0 9px;
-  }
-
-  .group-permissions__section-heading {
-    color: var(--admin-muted);
-    font-size: 11px;
-    font-family: var(--admin-mono);
-    font-weight: 500;
-    letter-spacing: 0.4px;
-    padding: 12px 0 4px;
-    text-transform: uppercase;
-  }
-
-  .group-permissions__operation {
-    align-items: flex-start;
-    border-bottom: 1px solid var(--admin-border);
-    display: flex;
-    font-size: 13px;
-    gap: 11px;
-    min-width: 0;
-    padding: 11px 0;
-  }
-
-  .group-permissions__operation:last-child {
-    border-bottom: 0;
-  }
-
-  .group-permissions__operation > span {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .group-permissions__operation code {
-    color: var(--admin-ink);
-    display: block;
-    font-family: var(--admin-mono);
-    font-size: 12.5px;
-    overflow-wrap: anywhere;
-    word-break: break-word;
-  }
-
-  .group-permissions__operation span span {
-    color: var(--admin-muted);
-    display: block;
-    font-size: 11px;
-    margin-top: 1px;
-    overflow-wrap: anywhere;
-    word-break: break-word;
   }
 
   .group-permissions__unavailable-grants {

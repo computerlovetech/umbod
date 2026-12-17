@@ -34,7 +34,7 @@ export class ToolExposureState {
     return this.options.find(({ value }) => value === group)?.label ?? group;
   }
 
-  constructor(private readonly adapter: ToolExposureAdapter, private readonly groups: Pick<GroupCatalogue, 'list'>) {}
+  constructor(private readonly adapter: ToolExposureAdapter, private readonly groups?: Pick<GroupCatalogue, 'list'>) {}
 
   dispose = (): void => this.controller.abort();
 
@@ -43,14 +43,14 @@ export class ToolExposureState {
     this.loading = true;
     this.message = '';
     try {
-      const [saved, groups] = await Promise.all([this.adapter.read(this.controller.signal), this.groups.list()]);
+      const [saved, groups] = await Promise.all([this.adapter.read(this.controller.signal), this.groups?.list() ?? []]);
       if (this.controller.signal.aborted) return;
       this.saved = saved;
       this.registered = groups;
       this.draft = saved.policy;
       this.reloadRequired = false;
     } catch {
-      this.message = 'Could not load tool exposure and registered groups.';
+      this.message = this.groups ? 'Could not load tool exposure and registered groups.' : 'Could not load tool exposure.';
       this.reloadRequired = true;
     } finally {
       this.loading = false;
@@ -58,7 +58,7 @@ export class ToolExposureState {
   };
 
   change = (mode: ExposureMode, group?: string): void => {
-    if (this.locked) return;
+    if (this.locked || (group !== undefined && !this.groups)) return;
     this.message = '';
     this.draft = group === undefined
       ? { ...this.draft, mode }
@@ -71,7 +71,7 @@ export class ToolExposureState {
   };
 
   remove = (group: string): void => {
-    if (this.locked) return;
+    if (this.locked || !this.groups) return;
     const groups = { ...this.draft.groups };
     delete groups[group];
     this.draft = { ...this.draft, groups };
@@ -80,7 +80,7 @@ export class ToolExposureState {
 
   reset = (): void => {
     if (this.locked) return;
-    this.draft = defaults;
+    this.draft = this.groups ? defaults : { ...this.draft, mode: defaults.mode };
     this.message = '';
   };
 
@@ -108,7 +108,9 @@ export class ToolExposureState {
     } else if (error instanceof ToolExposureRejectedError && error.code === 'direct_tools_required') {
       this.message = 'File upload tools require Direct mode for the default and every group.';
     } else if (error instanceof ToolExposureRejectedError && error.code === 'unknown_group') {
-      this.message = 'A group is no longer registered. Remove its override or reload the registered groups.';
+      this.message = this.groups
+        ? 'A group is no longer registered. Remove its override or reload the registered groups.'
+        : 'A group is no longer registered. Review group overrides in Permissions.';
     } else {
       this.message = 'Could not save tool exposure. Try again.';
     }

@@ -16,6 +16,7 @@ from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate, invocation_policy
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.support.connector_permissions import permission_grants
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.messaging import reject_database_event_appends
@@ -1102,6 +1103,31 @@ def test_publication_requires_saved_configuration_and_preserves_disabled_default
     assert runtime["published"] is True
     assert runtime["ready"] is True
     assert runtime["tools"][0]["enabled"] is False
+
+
+def test_group_batch_grants_and_updates_the_exact_portable_exposure(portable_admin: PortableAdmin) -> None:
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+    permission_id = portable_permission_id(portable_admin.connector_id)
+    register_group(client, "readers", headers=headers)
+    patch_connector_grants(client, "readers", {
+        "connectors": [{"connector_id": permission_id, "permission_status": "enabled"}],
+        "exposures": [{"connector_id": permission_id, "expected_revision": 0, "mode": "deferred"}],
+    }, headers=headers)
+
+    response = client.get("/api/admin/permissions/assignable-targets?include=exposure", headers=headers)
+    assert response.status_code == 200, response.text
+    target, = response.json()["connectors"]
+    assert target["connector_id"] == permission_id
+    assert target["direct_only"] is False
+    expected = {"revision": 1, "policy": {"mode": "direct", "groups": {"readers": {"mode": "deferred"}}}}
+    assert target["exposure"] == expected
+    url = f"{portable_admin.connector_url}/capabilities?include=exposure"
+    assert client.get(url, headers=headers).json()["exposure"] == expected
+    grants = client.get("/api/admin/permissions/group-grants?group_id=readers", headers=headers)
+    assert grants.json()["grants"] == [
+        {"resource": {"kind": "connector", "connector_id": permission_id}, "action": "access"},
+    ]
 
 
 def test_portable_exposure_is_saved_under_the_permission_id(portable_admin: PortableAdmin) -> None:

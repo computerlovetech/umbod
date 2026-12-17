@@ -27,9 +27,7 @@ class ExistingGroupPermissionPatcher(Protocol):
     ) -> ConnectorPermissionPatchResult: ...
 
 
-type ConnectorPermissionPatchWriteResult = Literal[
-    "changed", "unchanged", ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED
-]
+type ConnectorPermissionPatchWriteResult = Literal["changed", "unchanged"] | ConnectorPermissionPatchFailure
 
 
 class ExistingGroupPermissionPatchStore(Protocol):

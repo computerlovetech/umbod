@@ -72,6 +72,32 @@ const unavailableGrantData = (): GroupPermissionsInitialData => ({
   assignableTargets: targets('available')
 });
 
+test('narrowing a Portable connector replaces broad access with exact remaining tool grants', (): void => {
+  const id = 'portable:ffde2caa-90a0-4b14-a533-71eff5238487';
+  const capabilities = ['read', 'write', 'list'].map((key) => ({ kind: 'tool' as const, key, label: key, description: '' }));
+  const state = new GroupPermissionsState({
+    groups: [{ groupId: 'team', label: 'Team', description: '', revision: 1 }],
+    preloadedGroup: { groupId: 'team', groupInstance: 'instance', connectorIds: [id], capabilities: [{ connectorId: id, kind: 'tool', key: 'retired' }] },
+    assignableTargets: [{ id, displayName: 'Portable', description: '', capabilities }],
+    exactMatchGuidance: ''
+  }, null, null);
+  expect(state.grantedCapabilityCount(id)).toBe(3);
+  state.setCapabilityPermissions(id, [capabilities[1]], false);
+  expect(state.connectorIsGranted(id)).toBe(true);
+  expect(state.toolIsGranted({ connectorId: id, operationName: 'write' })).toBe(false);
+  expect(JSON.parse(state.selectedPermissionChangesJson)).toEqual({
+    connectors: [{ connector_id: id, permission_status: 'disabled' }],
+    capabilities: ['list', 'read', 'retired'].map((capability_key) => ({
+      connector_id: id, capability_kind: 'tool', capability_key, permission_status: capability_key === 'retired' ? 'disabled' : 'enabled'
+    }))
+  });
+  state.setCapabilityPermissions(id, capabilities, true);
+  expect(state.grantsEveryTool(id)).toBe(false);
+  state.setConnectorPermission(id, false);
+  expect(state.connectorIsGranted(id)).toBe(false);
+  expect(state.grantedCapabilityCount(id)).toBe(0);
+});
+
 test('personal tool grants neither create nor remove connector access and survive access revocation', (): void => {
   const initial = unavailableGrantData();
   initial.assignableTargets = [{
@@ -100,10 +126,10 @@ test('inactive personal tool grants can be revoked without changing connector ac
   initial.assignableTargets = [personal];
   const state = new GroupPermissionsState(initial, null, null, new ControllableLoader());
   const tool = { connectorId: 'available', kind: 'tool', key: 'retained-tool' } as const;
-  expect(state.inactivePersonalGrants(personal)).toEqual([tool]);
+  expect(state.inactiveToolGrants(personal)).toEqual([tool]);
   state.setCapabilityPermission(tool, false);
   state.setCapabilityPermission(tool, true);
-  expect(state.inactivePersonalGrants(personal)).toEqual([]);
+  expect(state.inactiveToolGrants(personal)).toEqual([]);
   expect(JSON.parse(state.selectedPermissionChangesJson)).toEqual({
     connectors: [],
     capabilities: [{ connector_id: 'available', capability_kind: 'tool', capability_key: 'retained-tool', permission_status: 'disabled' }]

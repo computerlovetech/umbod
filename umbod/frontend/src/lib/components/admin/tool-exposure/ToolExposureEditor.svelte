@@ -12,7 +12,7 @@
   let { targetName, adapter, groups, close }: {
     targetName: string;
     adapter: ToolExposureAdapter;
-    groups: Pick<GroupCatalogue, 'list'>;
+    groups?: Pick<GroupCatalogue, 'list'>;
     close: () => void;
   } = $props();
 
@@ -45,7 +45,7 @@
     {options} value={mode} disabled={state.locked} onchange={(value: string) => selectMode(value, group)} />
 {/snippet}
 
-<ModalShell title={`Tool exposure · ${targetName}`} titleId={id} {close} closeDisabled={state.saving}>
+<ModalShell title={`${groups ? 'Tool exposure' : 'Default tool exposure'} · ${targetName}`} titleId={id} {close} closeDisabled={state.saving}>
   <div class="content">
     {#if state.loading}
       <p role="status">Loading tool exposure…</p>
@@ -53,26 +53,30 @@
       <section>
         <div class="row">
           <h3>Default</h3>
-          <Button variant="quiet" size="compact" disabled={state.locked} onclick={state.reset}>Reset to defaults</Button>
+          <Button variant="quiet" size="compact" disabled={state.locked} onclick={state.reset}>
+            {groups ? 'Reset to defaults' : 'Reset default to Direct'}
+          </Button>
         </div>
         {@render controls(state.draft.mode)}
       </section>
-      <section>
-        <h3>Group overrides</h3>
-        <Select label="Add group override" value="" disabled={state.locked || !state.available.length}
-          options={[{ value: '', label: state.available.length ? 'Select a registered group' : 'No more groups available', disabled: true }, ...state.available]}
-          onchange={state.add} />
-        {#each Object.entries(state.draft.groups) as [group, rule] (group)}
-          <div class="override">
-            <div class="row">
-              <strong>{state.groupLabel(group)}</strong>
-              <Button variant="quiet" size="compact" aria-label={'Remove override for ' + group}
-                disabled={state.locked} onclick={() => state.remove(group)}>Remove override</Button>
+      {#if groups}
+        <section>
+          <h3>Group overrides</h3>
+          <Select label="Add group override" value="" disabled={state.locked || !state.available.length}
+            options={[{ value: '', label: state.available.length ? 'Select a registered group' : 'No more groups available', disabled: true }, ...state.available]}
+            onchange={state.add} />
+          {#each Object.entries(state.draft.groups) as [group, rule] (group)}
+            <div class="override">
+              <div class="row">
+                <strong>{state.groupLabel(group)}</strong>
+                <Button variant="quiet" size="compact" aria-label={'Remove override for ' + group}
+                  disabled={state.locked} onclick={() => state.remove(group)}>Remove override</Button>
+              </div>
+              {@render controls(rule.mode, group)}
             </div>
-            {@render controls(rule.mode, group)}
-          </div>
-        {/each}
-      </section>
+          {/each}
+        </section>
+      {/if}
     {/if}
   </div>
   {#if state.message}

@@ -49,6 +49,7 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.instance_configuration.dependencies import get_app_config
 
+from .assignable_reads import direct_only_connectors
 from .dependencies import (
     get_connector_permission_catalog,
     get_native_permission_catalog,
@@ -86,8 +87,9 @@ class _ConnectorPatchAdapter(ExistingGroupPermissionPatcher):
             publishing = await get_connector_publishing_store(factories)
             activation = await get_capability_activation_store(factories)
             configuration = await get_connector_current_configuration_store(factories)
+            registry = get_connector_registry(factories)
             native = get_native_permission_catalog(
-                get_connector_registry(factories), configuration, publishing, activation
+                registry, configuration, publishing, activation
             )
             catalogue = await get_connector_permission_catalog(
                 native,
@@ -108,6 +110,7 @@ class _ConnectorPatchAdapter(ExistingGroupPermissionPatcher):
             factories.persistence_runtime.database,
             catalogue,
             NoopPermissionChangeNotifier(),
+            direct_only_connectors(registry),
         )
         return await patcher.patch_existing_group(group, patch)
 

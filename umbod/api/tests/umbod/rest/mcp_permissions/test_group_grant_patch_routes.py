@@ -56,6 +56,10 @@ def grant_client(
         oidc={"issuer_url": "https://identity.example/", "audience": "umbod-api"},
     )
     runtime = create_inmemory_runtime()
+    registration = {
+        **TestConnectorPlugin.registration(),
+        "requires_direct_tools": getattr(request, "param", "verified") == "direct_only",
+    }
     if getattr(request, "param", "verified") == "local":
         config = AppConfig(
             runtime={"profile": "local", "auth": "dev"},
@@ -64,12 +68,12 @@ def grant_client(
             admin_authentication={"mode": "simulation", "simulated_admin": True},
         )
         factories = ConnectorApiDependencyFactories.from_settings(
-            config, runtime, [TestConnectorPlugin.registration()]
+            config, runtime, [registration]
         )
         app = create_app_with_dependency_factories(factories)
     else:
         factories = ConnectorApiDependencyFactories.from_settings(
-            config, runtime, [TestConnectorPlugin.registration()]
+            config, runtime, [registration]
         )
         app = create_app_with_dependency_factories(
             factories, admin_verifier=TestDeploymentVerifier()
@@ -158,6 +162,98 @@ def test_connector_and_capability_grants_round_trip_through_group_endpoint(
         grant_client.get(_GRANTS, params=_GROUP, headers=_ADMIN).json()["grants"]
         == assignments
     )
+
+
+_TARGETS = "/api/admin/permissions/assignable-targets"
+
+
+def _exposure_target(client: TestClient) -> dict[str, JsonValue]:
+    response = client.get(_TARGETS, params={"include": "exposure"}, headers=_ADMIN)
+    assert response.status_code == 200, response.text
+    assert response.json()["capabilities"]
+    assert all(isinstance(item["description"], str) for item in response.json()["capabilities"])
+    target, = response.json()["connectors"]
+    return target
+
+
+def test_exposure_only_changes_keep_other_groups_and_default_and_inherit_removes_exact_id(
+    grant_client: TestClient, group_headers: dict[str, str], provisioned_connector: str,
+) -> None:
+    plain, = grant_client.get(_TARGETS, headers=_ADMIN).json()["connectors"]
+    assert "direct_only" not in plain and "exposure" not in plain
+    assert grant_client.post(_GROUPS, json={"group_id": "other"}, headers=_ADMIN).is_success
+    policy = {"mode": "code_mode", "groups": {"other": {"mode": "direct"}}}
+    seeded = grant_client.patch(
+        f"/api/admin/connectors/native/{provisioned_connector}/capabilities?include=exposure",
+        headers=_ADMIN,
+        json={"operations": [{"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}]},
+    )
+    assert seeded.status_code == 200, seeded.text
+    for revision, mode, expected in (
+        (1, "deferred", {"other": {"mode": "direct"}, _GROUP["group_id"]: {"mode": "deferred"}}),
+        (2, "inherit", policy["groups"]),
+    ):
+        update = {"connector_id": provisioned_connector, "expected_revision": revision, "mode": mode}
+        result = grant_client.patch(
+            _GRANTS, params=_GROUP, headers=group_headers,
+            json={"operation": "patch_connectors", "exposures": [update]},
+        )
+        assert result.status_code == 204, result.text
+        assert _exposure_target(grant_client) == {
+            **plain, "direct_only": False,
+            "exposure": {"revision": revision + 1, "policy": {"mode": "code_mode", "groups": expected}},
+        }
+
+
+def test_stale_exposure_refuses_connector_and_capability_grants(
+    grant_client: TestClient, group_headers: dict[str, str], provisioned_connector: str,
+) -> None:
+    update = {"connector_id": provisioned_connector, "expected_revision": 1, "mode": "deferred"}
+    result = grant_client.patch(
+        _GRANTS, params=_GROUP, headers=group_headers,
+        json={**_connector_batch(provisioned_connector, "echo"), "exposures": [update]},
+    )
+    assert result.status_code == 409, result.text
+    assert result.json() == {"detail": {"code": "tool_exposure_revision_conflict"}}
+    assert grant_client.get(_GRANTS, params=_GROUP, headers=_ADMIN).json()["grants"] == []
+    assert _exposure_target(grant_client)["exposure"] == {"revision": 0, "policy": {"mode": "direct", "groups": {}}}
+
+
+@pytest.mark.parametrize("grant_client", ["direct_only"], indirect=True)
+def test_native_uploaded_file_connector_is_direct_only_on_reads_and_writes(
+    grant_client: TestClient, group_headers: dict[str, str], provisioned_connector: str,
+) -> None:
+    assert _exposure_target(grant_client)["direct_only"] is True
+    update = {"connector_id": provisioned_connector, "expected_revision": 0, "mode": "code_mode"}
+    result = grant_client.patch(
+        _GRANTS, params=_GROUP, headers=group_headers,
+        json={**_connector_batch(provisioned_connector, "echo"), "exposures": [update]},
+    )
+    assert result.status_code == 422, result.text
+    assert result.json() == {"detail": {"code": "direct_tools_required"}}
+    assert grant_client.get(_GRANTS, params=_GROUP, headers=_ADMIN).json()["grants"] == []
+
+
+@pytest.mark.parametrize(("connector_id", "revision", "count", "status", "code"), [
+    ("test", 0, 2, 422, "validation_error"),
+    ("test", -1, 1, 422, "validation_error"),
+    ("test", True, 1, 422, "validation_error"),
+    ("internal:filesystem", 0, 1, 422, "invalid_provider_key"),
+    ("bad key", 0, 1, 422, "invalid_provider_key"),
+    ("*", 0, 1, 422, "invalid_provider_key"),
+    ("unknown", 0, 1, 404, "connector_not_found"),
+])
+def test_exposure_batch_rejects_invalid_targets_and_revisions(
+    grant_client: TestClient, group_headers: dict[str, str], connector_id: str,
+    revision: int, count: int, status: int, code: str,
+) -> None:
+    update = {"connector_id": connector_id, "expected_revision": revision, "mode": "direct"}
+    result = grant_client.patch(
+        _GRANTS, params=_GROUP, headers=group_headers,
+        json={"operation": "patch_connectors", "exposures": [update] * count},
+    )
+    assert result.status_code == status, result.text
+    assert result.json()["detail"]["code"] == code
 
 
 def test_connector_batch_rejects_all_changes_if_a_target_is_unknown(

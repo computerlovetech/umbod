@@ -46,6 +46,11 @@ type PatchFailureCode = Literal[
     "publication_not_current",
     "connector_not_found",
     "connector_capability_not_found",
+    "invalid_provider_key",
+    "direct_tools_required",
+    "tool_exposure_revision_conflict",
+    "unknown_group",
+    "duplicate_target",
     "filesystem_policy_stale",
     "filesystem_policy_conflict",
     "filesystem_policy_unavailable",
@@ -59,6 +64,11 @@ _FAILURE_STATUS: dict[PatchFailureCode, int] = {
     "publication_not_current": 409,
     "connector_not_found": 404,
     "connector_capability_not_found": 404,
+    "invalid_provider_key": 422,
+    "direct_tools_required": 422,
+    "tool_exposure_revision_conflict": 409,
+    "unknown_group": 422,
+    "duplicate_target": 422,
     "filesystem_policy_stale": 409,
     "filesystem_policy_conflict": 409,
     "filesystem_policy_unavailable": 503,
@@ -113,7 +123,7 @@ async def _apply_patch(
     status_code=204,
     description=(
         "Change a registered group's skill, connector, connector capability, or shared namespace grants. "
-        "Connector batches apply atomically. Namespace access is a whole bundle for one group and requires the current namespace policy revision. "
+        "Connector grants and group exposure overrides apply atomically. Namespace access is a whole bundle for one group and requires the current namespace policy revision. "
         "Obtain the Group-Instance header from the group-grant catalogue before editing."
     ),
     responses={
@@ -125,7 +135,7 @@ async def _apply_patch(
         },
         409: {
             "model": GroupGrantPatchFailureResponse,
-            "description": "Group instance, publication, or namespace policy conflict",
+            "description": "Group instance, publication, tool exposure, or namespace policy conflict",
         },
         422: {
             "model": ValidationFailureResponse | GroupGrantPatchFailureResponse,

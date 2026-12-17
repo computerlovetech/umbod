@@ -11,7 +11,12 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [group-permissions-loader.ts](./group-permissions-loader.ts) — Selected group grant snapshots, assignable targets and display-only connector inventory.
 - [group-permissions-state.svelte.ts](./group-permissions-state.svelte.ts) — Connector grant drafts, eligibility and named unavailable-grant projections.
 - [group-permissions-state.test.ts](./group-permissions-state.test.ts) — Group selection, exact grant eligibility, metadata fallback and disposal fencing tests.
-- [GroupPermissionsManager.svelte](./GroupPermissionsManager.svelte) — Connector permission detail and state-owned save controls.
+- [GroupPermissionsManager.svelte](./GroupPermissionsManager.svelte) — Expandable connector list and combined permission and exposure save controls.
+- [ConnectorPermissionList.svelte](./ConnectorPermissionList.svelte) — Expandable record list with exposure, capability counts, access switches and inactive grants.
+- [ConnectorCapabilityPicker.svelte](./ConnectorCapabilityPicker.svelte) — Connector-wide selection and counted Tools, Prompts and Resources tabs.
+- [CapabilityInventory.svelte](./CapabilityInventory.svelte) — Search, filtered bulk selection and individual grants for the current tab.
+- [connector-capability-picker.svelte.ts](./connector-capability-picker.svelte.ts) — Category membership, selection summaries and search matching.
+- [connector-capability-picker.dom.test.ts](./connector-capability-picker.dom.test.ts) — Scoped selection, resource templates and mixed-state checkbox interactions.
 - [GroupPermissionsWorkspace.svelte](./GroupPermissionsWorkspace.svelte) — Persistent group sidebar, selected-group header and editor slot.
 - [group-permissions-context.ts](./group-permissions-context.ts) — Layout-scoped workspace context.
 - [group-permissions-route-state.svelte.ts](./group-permissions-route-state.svelte.ts) — URL-derived editor, requested group, and group navigation links.

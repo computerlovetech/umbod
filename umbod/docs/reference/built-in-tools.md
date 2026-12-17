@@ -285,7 +285,7 @@ On `notifications/tools/list_changed`, call `tools/list` again. Rerun `search_to
 
 Umbod stores exposure policies as runtime settings. Saved changes propagate to running instances without a restart.
 
-In Administration, open [Tool exposure](../use/connectors.md#choose-how-agents-find-tools) from the connector’s actions menu. For built-in tools, open **System settings → Filesystem** or **System settings → Agent diagnostics**, then **Tool exposure**. The UI and administrator MCP use the same revision. If another administrator saves first, inspect the latest policy before retrying.
+In Administration, set [Default tool exposure](../use/connectors.md#choose-how-agents-find-tools) from the connector’s actions menu. Set group overrides under **Access → Permissions → Connectors**. For built-in tools, open **System settings → Filesystem** or **System settings → Agent diagnostics**, then **Tool exposure**. The UI and administrator MCP use the same revision. If another administrator saves first, inspect the latest policy before retrying.
 
 For connectors, use `read_connector_configuration` and send `set_tool_exposure` in `update_connector_configuration`. For built-in providers, use `read_internal_tool_exposure` and `update_internal_tool_exposure`. Both replace the [whole policy](rest-api.md#connector-tool-exposure), including the `groups` map. Use registered group IDs, not labels. An empty map removes all overrides.
 

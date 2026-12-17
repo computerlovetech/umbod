@@ -311,11 +311,6 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/group-permissions/GroupPermissionsManager.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/group-permissions/group-permissions-catalogue.dom.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
@@ -329,11 +324,6 @@
   "src/lib/components/admin/group-permissions/group-permissions-save.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 3
-    }
-  },
-  "src/lib/components/admin/group-permissions/group-permissions-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 9
     }
   },
   "src/lib/components/admin/group-permissions/group-permissions-state.test.ts": {

@@ -184,7 +184,7 @@
             disabled={state.revision?.busy} onclick={configure}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => editCapabilityDescription(row.id)}>Edit capability description</Button>
           <Button variant="unstyled" type="button" role="menuitem"
-            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('portable', row.id, row.name, event.currentTarget); state.closeActionMenu(); }}>Tool exposure</Button>
+            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('portable', row.id, row.name, event.currentTarget); state.closeActionMenu(); }}>Default tool exposure</Button>
           {#if runtime && action}
             <LoadingButton variant="unstyled" type="button" role="menuitem" label={action}
               loading={runtime.isSavingPublication()} loadingLabel="Updating publication"

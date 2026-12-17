@@ -199,7 +199,7 @@
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => { state.closeMenu(); onconfigure(connector.id); }}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => state.showCapabilityDescription(connector.id)}>Edit capability description</Button>
           <Button variant="unstyled" type="button" role="menuitem"
-            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('native', connector.id, connector.name, event.currentTarget); state.closeMenu(); }}>Tool exposure</Button>
+            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('native', connector.id, connector.name, event.currentTarget); state.closeMenu(); }}>Default tool exposure</Button>
           {#if connector.canPublish || connector.canUnpublish}
             <ConnectorPublicationMenuAction connectorId={connector.id} connectorName={connector.name} action={connector.canPublish ? 'publish' : 'unpublish'} onrequest={requestPublicationConfirmation} />
           {/if}

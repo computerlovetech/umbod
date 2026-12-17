@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({}) }));
 import { flushSync, mount, tick, unmount } from 'svelte';
 import GroupPermissionsManager from './GroupPermissionsManager.svelte';
 import { InMemoryGroupPermissionsLoader } from './group-permissions-loader';
@@ -101,20 +103,22 @@ describe('unavailable connector removal interactions', () => {
 });
 
 describe('inline connector access', () => {
-  it('shows named columns with a radio group and capability action per connector', (): void => {
+  it('provides a separate access switch and disclosure per connector', (): void => {
     const initial = initialData();
     initial.assignableTargets.push({ id: 'calendar', displayName: 'Shared Calendar', description: '', capabilities: [] });
     const state = new GroupPermissionsState(initial, null, null);
     component = mount(GroupPermissionsManager, { target: document.body, props: { state } });
     flushSync();
 
-    const table = document.querySelector('[role="table"][aria-label="Connectors"]')!;
-    expect([...table.querySelectorAll('[role="columnheader"]')].map((heading) => heading.textContent)).toEqual(['Connector', 'Access', 'Actions']);
+    const list = document.querySelector('ul[aria-label="Connectors"]')!;
+    expect(Array.from(list.previousElementSibling!.children, (heading) => heading.textContent)).toEqual([
+      'Connector', 'Tool exposure', 'Capabilities', 'Access'
+    ]);
     for (const name of ['Reports', 'Shared Calendar']) {
-      const row = table.querySelector(`fieldset[aria-label="Access to ${name}"]`)?.closest('[role="row"]');
-      expect(row?.querySelector('[role="rowheader"]')?.textContent).toContain(name);
-      expect(row?.querySelector('[role="cell"] fieldset legend')).toBeNull();
-      expect(row?.querySelector(`[role="cell"] button[aria-label="Capabilities for ${name}"]`)).not.toBeNull();
+      const row = list.querySelector(`input[aria-label="Access to ${name}"]`)?.closest('li');
+      const trigger = row?.querySelector(`button[aria-label="Capabilities for ${name}"]`);
+      expect(trigger?.textContent).toContain(name);
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
     }
     state.dispose();
   });
@@ -130,17 +134,45 @@ describe('inline connector access', () => {
     component = mount(GroupPermissionsManager, { target, props: { state } });
     flushSync();
 
-    const reportsRow = target.querySelector('button[aria-label="Capabilities for Reports"]')?.closest('[role="row"]');
+    const reportsRow = target.querySelector('button[aria-label="Capabilities for Reports"]')?.closest('li');
     expect(reportsRow?.textContent).toContain('Reports');
     const image = reportsRow?.querySelector('img');
     expect(image?.getAttribute('src')).toBe(url);
     expect(image?.getAttribute('alt')).toBe('');
     expect(image?.closest('[aria-hidden="true"]')).not.toBeNull();
 
-    const calendarRow = target.querySelector('button[aria-label="Capabilities for Shared Calendar"]')?.closest('[role="row"]');
+    const calendarRow = target.querySelector('button[aria-label="Capabilities for Shared Calendar"]')?.closest('li');
     expect(calendarRow?.textContent).toContain('Shared Calendar');
     expect(calendarRow?.querySelector('[aria-hidden="true"]')?.textContent?.trim()).toBe('SC');
     expect(calendarRow?.querySelector('img')).toBeNull();
+    state.dispose();
+  });
+
+  it('stages an override independently of access and discards it for a prototype-like group ID', async (): Promise<void> => {
+    const initial = initialData();
+    initial.groups[0].groupId = '__proto__';
+    initial.preloadedGroup = { groupId: '__proto__', groupInstance: 'instance', connectorIds: [], capabilities: [] };
+    const target = initial.assignableTargets[0];
+    target.exposure = { revision: 2, policy: { mode: 'deferred', groups: { ['__proto__']: { mode: 'direct' } } } };
+    target.capabilities = [{ kind: 'tool', key: 'read', label: 'Read reports', description: '' }];
+    const state = new GroupPermissionsState(initial, null, null);
+    state.toggleConnectorExpansion(target.id);
+    component = mount(GroupPermissionsManager, { target: document.body, props: { state } });
+    await tick();
+    const radio = (value: string): HTMLInputElement => document.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
+    expect(radio('direct').checked).toBe(true);
+    radio('inherit').click();
+    await tick();
+    expect(state.canSave).toBe(true);
+    expect(state.connectorIsGranted(target.id)).toBe(false);
+    expect(radio('inherit').checked).toBe(true);
+    state.selectGroup('b');
+    expect(state.unsavedChangesWarning).not.toBeNull();
+    state.resolveUnsavedChanges('cancel');
+    state.discardSelectedDraft();
+    await tick();
+    expect(radio('direct').checked).toBe(true);
+    expect(state.hasUnsavedChanges).toBe(false);
     state.dispose();
   });
 
@@ -158,34 +190,25 @@ describe('inline connector access', () => {
 
     const disclosure = target.querySelector<HTMLButtonElement>('button[aria-label="Capabilities for Reports"]')!;
     expect(disclosure.getAttribute('aria-expanded')).toBe('false');
-    expect(disclosure.textContent?.trim()).toBe('Capabilities');
-    const capabilityStatus = document.getElementById(disclosure.getAttribute('aria-describedby')!)!;
-    expect(capabilityStatus.textContent).toBe('Access required');
     disclosure.click();
     await tick();
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     const details = document.getElementById(disclosure.getAttribute('aria-controls')!)!;
-    expect(details.querySelector('[role="cell"][aria-colspan="3"]')).not.toBeNull();
-    const [read, write] = details.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    expect(read.disabled).toBe(true);
-
-    const access = target.querySelector('fieldset[aria-label="Access to Reports"]')!;
-    access.querySelector<HTMLInputElement>('input[value="granted"]')!.click();
+    expect(details.textContent).toContain('Grant connector access');
+    const access = target.querySelector<HTMLInputElement>('input[aria-label="Access to Reports"]')!;
+    access.click();
     await tick();
-    expect(read.disabled).toBe(false);
+    const read = details.querySelector<HTMLInputElement>('input[aria-label="Read reports permission"]')!;
+    const write = details.querySelector<HTMLInputElement>('input[aria-label="Write reports permission"]')!;
     expect(read.checked).toBe(false);
-    expect(disclosure.textContent?.replace(/\s+/g, ' ').trim()).toBe('Capabilities 0 / 2');
-
+    expect(disclosure.closest('li')?.textContent).toContain('0/2 granted');
     read.click();
     await tick();
-    expect(disclosure.textContent?.replace(/\s+/g, ' ').trim()).toBe('Capabilities 1 / 2');
-
+    expect(disclosure.closest('li')?.textContent).toContain('1/2 granted');
     write.click();
     await tick();
-    expect(disclosure.textContent?.replace(/\s+/g, ' ').trim()).toBe('Capabilities 2');
-    expect(document.getElementById(disclosure.getAttribute('aria-describedby')!)?.textContent).toBe('2 of 2 granted');
-
-    access.querySelector<HTMLInputElement>('input[value="none"]')!.click();
+    expect(disclosure.closest('li')?.textContent).toContain('2/2 granted');
+    access.click();
     await tick();
     expect(details.hidden).toBe(true);
     expect(target.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
@@ -201,12 +224,9 @@ describe('reactive permission catalogue integration', () => {
     document.body.append(target);
     component = mount(GroupPermissionsManager, { target, props: { state } });
     flushSync();
-    const access = target.querySelector('fieldset[aria-label="Access to Reports"]')!;
-    const noAccess = access.querySelector<HTMLInputElement>('input[value="none"]')!;
-    const granted = access.querySelector<HTMLInputElement>('input[value="granted"]')!;
+    const granted = target.querySelector<HTMLInputElement>('input[aria-label="Access to Reports"]')!;
     const save = target.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     const form = target.querySelector('form');
-    expect(noAccess.checked).toBe(true);
     expect(granted.checked).toBe(false);
     expect(save.disabled).toBe(true);
     granted.click();
@@ -221,7 +241,7 @@ describe('reactive permission catalogue integration', () => {
     state.synchronizeCatalogue([renamed, added]);
     await tick();
     expect(state.selectedPermissionChangesJson).toBe(draft);
-    expect(target.querySelector('fieldset[aria-label="Access to Reports"]')).toBe(access);
+    expect(target.querySelector('input[aria-label="Access to Reports"]')).toBe(granted);
     expect(granted.checked).toBe(true);
     expect(target.querySelector('button[type="submit"]')).toBe(save);
     expect(save.disabled).toBe(false);
@@ -230,7 +250,7 @@ describe('reactive permission catalogue integration', () => {
     await tick();
     expect(state.selectedGroupId).toBeNull();
     expect(state.selectedPermissionChangesJson).toBe(JSON.stringify({ connectors: [], capabilities: [] }));
-    expect(target.querySelector('input[type="radio"]')).toBeNull();
+    expect(target.querySelector('input[type="checkbox"]')).toBeNull();
     expect(target.querySelector('button[type="submit"]')).toBeNull();
     expect(target.querySelector('form')).toBeNull();
     expect(target.textContent).toContain('Select a group to edit permissions');

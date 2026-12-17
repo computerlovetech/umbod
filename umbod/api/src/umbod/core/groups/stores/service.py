@@ -27,6 +27,7 @@ from umbod.core.groups.models import (
     UpdateGroupMetadata,
 )
 from umbod.core.groups.ports import GroupCatalogueSession, GroupDeletionPolicy, GroupUsage
+from umbod.core.system_settings.provider_exposure import remove_group_exposures
 from .schema import GROUP_TABLE, GROUP_ID, PermissionGroupRecord, PermissionGroupKey
 from .registration import create_group_in_session, register_group_in_session
 
@@ -123,5 +124,7 @@ class DatabaseGroupCatalogueSession:
     async def delete(self, group_id: str) -> GroupInUse | None:
         if await self.is_in_use(group_id):
             return GroupInUse()
-        await self._session.delete(GROUP_TABLE, DeleteQuery(Equals(GROUP_ID, group_id)))
+        deleted = await self._session.delete(GROUP_TABLE, DeleteQuery(Equals(GROUP_ID, group_id)))
+        if deleted:
+            await remove_group_exposures(self._session, group_id)
         return None

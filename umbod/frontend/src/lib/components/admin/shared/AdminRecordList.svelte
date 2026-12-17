@@ -10,20 +10,24 @@
     emptyMessage: string;
     identity: Snippet<[T]>;
     detail: Snippet<[T]>;
+    secondary?: Snippet<[T]>;
+    secondaryHeading?: string;
+    actionsHeading?: string;
     actions: Snippet<[T]>;
     expandedContent?: Snippet<[T]>;
     busy?: boolean;
     striped?: boolean;
   }
 
-  let { items, keyOf, label, recordHeading, detailHeading, emptyMessage, identity, detail, actions, expandedContent, busy, striped }: Props = $props();
+  let { items, keyOf, label, recordHeading, detailHeading, emptyMessage, identity, detail, secondary, secondaryHeading, actionsHeading = 'Actions', actions, expandedContent, busy, striped }: Props = $props();
 </script>
 
-<div class="record-panel">
+<div class="record-panel" class:extended={!!secondary}>
   <div class="record-header" aria-hidden="true">
     <span>{recordHeading}</span>
     <span class="detail-heading">{detailHeading}</span>
-    <span class="actions-heading">Actions</span>
+    {#if secondary}<span class="secondary-heading">{secondaryHeading}</span>{/if}
+    <span class="actions-heading">{actionsHeading}</span>
   </div>
   <ul class:striped aria-label={label} aria-busy={busy} role="list">
     {#each items as item (keyOf(item))}
@@ -31,6 +35,7 @@
         <div class="record-row">
           <div class="record-identity">{@render identity(item)}</div>
           <div class="record-detail">{@render detail(item)}</div>
+          {#if secondary}<div class="record-secondary">{@render secondary(item)}</div>{/if}
           <div class="record-actions">{@render actions(item)}</div>
         </div>
         {@render expandedContent?.(item)}
@@ -63,6 +68,10 @@
     gap: 1rem;
     grid-template-columns: minmax(0, 1fr) minmax(8rem, 25%) var(--record-actions-width, 5.5rem);
     padding: 0.9rem 1.15rem;
+  }
+
+  .extended .record-header, .extended .record-row {
+    grid-template-columns: minmax(0, 1fr) minmax(8rem, 21%) 6rem var(--record-actions-width, 5.5rem);
   }
 
   .record-header {
@@ -109,6 +118,17 @@
   .empty {
     color: var(--admin-muted);
     padding: 1.15rem;
+  }
+
+  @container (max-width: 39rem) {
+    .extended .record-header, .extended .record-row {
+      grid-template-columns: minmax(0, 1fr) var(--record-actions-width, 5.5rem);
+      gap: .35rem .55rem;
+      padding-inline: .7rem;
+    }
+    .extended .detail-heading, .secondary-heading { display: none; }
+    .extended .record-detail, .record-secondary { grid-column: 1; }
+    .extended .record-actions { grid-column: 2; grid-row: 1 / 4; }
   }
 
   @container (max-width: 28.75rem) {

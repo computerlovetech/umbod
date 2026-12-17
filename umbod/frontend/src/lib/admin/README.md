@@ -38,7 +38,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [downstream-mcp-connectors-api.ts](./downstream-mcp-connectors-api.ts) — MCP administration HTTP adapter.
 - [downstream-mcp-errors.ts](./downstream-mcp-errors.ts) — MCP failure presentation.
 - [downstream-mcp-errors.spec.ts](./downstream-mcp-errors.spec.ts) — MCP failure tests.
-- [group-permissions.ts](./group-permissions.ts) — Connector grant models.
+- [group-permissions.ts](./group-permissions.ts) — Connector grant models, assignable exposure policies and revisioned group overrides.
 - [group-permissions-api.ts](./group-permissions-api.ts) — Unified group grant reads and atomic, group-instance conditional connector permission updates.
 - [group-permissions-api.spec.ts](./group-permissions-api.spec.ts) — Permissions API tests.
 - [group-permissions-forms.ts](./group-permissions-forms.ts) — Exact group identity validation for catalogue forms.

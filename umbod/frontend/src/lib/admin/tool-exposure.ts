@@ -4,8 +4,11 @@ const rule = z.strictObject({
   mode: z.enum(['direct', 'deferred', 'code_mode'])
 });
 
-const groupRules = z.custom<object>((value) => value !== null && typeof value === 'object' &&
-  (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null))
+const groupRules = z.custom<object>((value): boolean => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Reflect.getPrototypeOf(value);
+  return prototype === null || Object.getPrototypeOf(prototype) === null;
+})
   .transform((value) => Object.entries(value))
   .pipe(z.array(z.tuple([z.string().min(1), rule])))
   .transform((entries) => Object.fromEntries(entries));

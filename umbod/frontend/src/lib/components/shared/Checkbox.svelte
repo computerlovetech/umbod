@@ -2,16 +2,18 @@
   import type { Snippet } from 'svelte';
   import type { HTMLInputAttributes } from 'svelte/elements';
 
-  let { id, label, labelContent, checked, ...attributes }: Omit<HTMLInputAttributes, 'id' | 'type' | 'children' | 'checked'> & {
+  let { id, label, labelContent, checked, inline = false, indeterminate = false, ...attributes }: Omit<HTMLInputAttributes, 'id' | 'type' | 'children' | 'checked'> & {
     id: string;
     label: string;
     labelContent?: Snippet;
     checked: boolean;
+    inline?: boolean;
+    indeterminate?: boolean;
   } = $props();
 </script>
 
-<label for={id}>
-  <input type="checkbox" {...attributes} {id} {checked} />
+<label for={id} class:inline>
+  <input type="checkbox" {...attributes} {id} {checked} {indeterminate} />
   <span>
     {#if labelContent}
       {@render labelContent()}
@@ -32,6 +34,12 @@
     gap: 10px;
     line-height: 1.5;
     padding: 10px 12px;
+  }
+
+  label.inline {
+    border: 0;
+    gap: 8px;
+    padding: 0;
   }
 
   input {

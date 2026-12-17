@@ -16,7 +16,7 @@ afterEach(async (): Promise<void> => {
   document.body.replaceChildren();
 });
 
-const grantedAccessSelector = 'fieldset[aria-label="Access to Reports"] input[value="granted"]';
+const grantedAccessSelector = 'input[aria-label="Access to Reports"]';
 
 const settle = async (): Promise<void> => { await tick(); await tick(); await tick(); };
 

@@ -9,7 +9,7 @@ test('writes one atomic patch with the token from the original read, then reload
     .mockResolvedValueOnce(Response.json({ apiBaseUrl: '/api', mcpBaseUrl: 'http://localhost:8011' }))
     .mockResolvedValueOnce(Response.json({ group_id: groupId, resource_kind: 'all', grants: [] }, { headers: { 'Group-Instance': 'opaque:INSTANCE-a' } }))
     .mockResolvedValueOnce(Response.json({
-      connectors: [{ connector_id: 'target', display_name: 'Target' }],
+      connectors: [{ connector_id: 'target', display_name: 'Target', direct_only: false, exposure: { revision: 0, policy: { mode: 'direct', groups: {} } } }],
       capabilities: [{ connector_id: 'target', capability_kind: 'tool', capability_key: 'read', display_name: 'Read' }]
     }))
     .mockResolvedValueOnce(Response.json({ downstream_mcp: { status: 'available', connectors: [] } }))
@@ -35,7 +35,7 @@ test('writes one atomic patch with the token from the original read, then reload
     await expect(state.save()).resolves.toBe(true);
     expect(fetch.mock.calls.slice(1).map(([url, request]) => [url, request?.method])).toEqual([
       [path, 'GET'],
-      ['/api/admin/permissions/assignable-targets', 'GET'],
+      ['/api/admin/permissions/assignable-targets?include=exposure', 'GET'],
       ['/api/admin/connectors/inventory?kind=downstream_mcp', 'GET'],
       [path, 'PATCH'],
       [path, 'GET']

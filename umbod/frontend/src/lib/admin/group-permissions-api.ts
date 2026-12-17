@@ -5,7 +5,7 @@ import {
   apiAssignableTargetsResponseSchema,
   exactMatchGuidance,
   groupGrantSnapshotResponseSchema,
-  groupInstanceChangedErrorSchema,
+  groupPatchConflictSchema,
   mapAssignableTargets,
   mapGroupPermissionSet,
   mapGroupPermissionSummary,
@@ -18,7 +18,7 @@ import {
 } from './group-permissions';
 
 const groupGrantsPath = '/admin/permissions/group-grants';
-const assignableTargetsPath = '/admin/permissions/assignable-targets';
+const assignableTargetsPath = '/admin/permissions/assignable-targets?include=exposure';
 
 function groupPath(groupId: string): string {
   return `${groupGrantsPath}?group_id=${encodeURIComponent(groupId)}`;
@@ -69,8 +69,9 @@ export class GroupPermissionsRoute {
       });
       return 'saved';
     } catch (error) {
-      if (error instanceof HttpError && error.status === 409 && groupInstanceChangedErrorSchema.safeParse(error.body).success) {
-        return 'group_instance_changed';
+      if (error instanceof HttpError && error.status === 409) {
+        const conflict = groupPatchConflictSchema.safeParse(error.body);
+        if (conflict.success) return conflict.data.detail.code;
       }
       throw error;
     }

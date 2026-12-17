@@ -4,12 +4,21 @@ import {
   ToolExposureConflictError, ToolExposureRejectedError, type Exposure, type ToolExposureAdapter
 } from '#lib/admin/tool-exposure.js';
 import ToolExposureEditor from './ToolExposureEditor.svelte';
+import { ToolExposureSelection } from './tool-exposure-selection.svelte';
+
+const api = vi.hoisted(() => ({
+  capabilities: { get: vi.fn(), patch: vi.fn() },
+  groups: { list: vi.fn() }
+}));
+
+vi.mock('#lib/admin/infrastructure/admin-api.js', () => ({ adminApi: () => api }));
 
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async (): Promise<void> => {
   if (component) await unmount(component);
   component = undefined;
   document.body.replaceChildren();
+  vi.resetAllMocks();
 });
 
 const direct: Exposure = { revision: 2, policy: { mode: 'direct', groups: {} } };
@@ -38,6 +47,42 @@ function button(label: string): HTMLButtonElement {
   if (!element) throw new Error('Missing button ' + label);
   return element;
 }
+
+test('connector default edits and reset preserve all overrides from the loaded revision', async (): Promise<void> => {
+  const selection = new ToolExposureSelection();
+  const close = vi.fn<() => void>();
+  const groups = { ['__proto__']: { mode: 'direct' }, team: { mode: 'code_mode' } } as const;
+  const latest: Exposure = { revision: 6, policy: { mode: 'deferred', groups: { ...groups, newTeam: { mode: 'deferred' } } } };
+  api.capabilities.get.mockResolvedValueOnce({ exposure: { revision: 2, policy: { mode: 'direct', groups } } })
+    .mockResolvedValueOnce({ exposure: latest });
+  api.capabilities.patch.mockRejectedValueOnce(new ToolExposureConflictError(latest))
+    .mockResolvedValueOnce({ exposure: { revision: 7, policy: { mode: 'direct', groups: latest.policy.groups } } });
+  selection.connector('native', 'calendar', 'Calendar', document.createElement('button'));
+  if (!selection.editor) throw new Error('Missing connector editor');
+  component = mount(ToolExposureEditor, { target: document.body, props: { ...selection.editor, close } });
+  await vi.waitFor(() => expect(control('[value="direct"]').checked).toBe(true));
+  expect(document.querySelector('dialog h2')?.textContent).toBe('Default tool exposure · Calendar');
+  expect(document.querySelector('dialog')?.textContent).not.toContain('Group overrides');
+  expect(document.querySelectorAll('dialog input[type="radio"]')).toHaveLength(3);
+  control('[value="code_mode"]').click();
+  await tick();
+  button('Save').click();
+  await vi.waitFor(() => expect(control('[role="alert"]').textContent).toContain('changed elsewhere'));
+  expect(api.capabilities.patch.mock.calls[0][2]).toEqual({ operations: [{
+    operation: 'set_tool_exposure', expected_revision: 2, policy: { mode: 'code_mode', groups }
+  }] });
+  expect(button('Save').disabled).toBe(true);
+  button('Reload').click();
+  await vi.waitFor(() => expect(control('[value="deferred"]').checked).toBe(true));
+  button('Reset default to Direct').click();
+  await tick();
+  button('Save').click();
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(api.capabilities.patch.mock.calls[1][2]).toEqual({ operations: [{
+    operation: 'set_tool_exposure', expected_revision: 6, policy: { mode: 'direct', groups: latest.policy.groups }
+  }] });
+  expect(api.groups.list).not.toHaveBeenCalled();
+});
 
 test('selects one exposure mode per scope for registered groups and commits once', async (): Promise<void> => {
   const { close, save } = show();
