@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from umbod.config import AppConfig, OtlpReceiverConfig, RestConfig, TelemetryAnalyticsConfig
-from umbod.config.telemetry import TelemetryAppConfig
+from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.core.telemetry import TelemetryExport, TelemetrySink
 from umbod.core.telemetry.analytics import (
     InstanceScope,
@@ -39,7 +39,12 @@ from umbod.infrastructure.metrics.rest import PrometheusRestMetricsRecorder
 from umbod.infrastructure.metrics.rest import create_rest_metrics_app
 from umbod.infrastructure.metrics.collector import create_receiver_app_with_registry
 from umbod.rest.telemetry.dependencies import get_analytics_writer, get_telemetry_sink
-from umbod.rest.telemetry.token_authentication import install_telemetry_token_verifier
+from umbod.rest.authentication.access_tokens import (
+    AccessTokenVerifier,
+    WorkspaceAccessTokenVerifier,
+    get_access_token_verifier,
+    install_access_token_verifier,
+)
 
 BASE = "/api/admin/telemetry/log-counts"
 PERSONAL = "/api/me/telemetry/log-counts"
@@ -79,11 +84,13 @@ def _user_verifier(signing_key: rsa.RSAPrivateKey) -> ProductionJwksJwtVerifier:
     return verifier
 
 
-def _user_login(signing_key: rsa.RSAPrivateKey, subject: str) -> dict[str, str]:
+def _user_login(
+    signing_key: rsa.RSAPrivateKey, subject: str, *, token_type: str = "JWT", **claims: str,
+) -> dict[str, str]:
     token = jwt.encode(
-        {"iss": ISSUER, "aud": "api", "sub": subject,
+        {"iss": ISSUER, "aud": "api", "sub": subject, **claims,
          "exp": datetime.now(timezone.utc) + timedelta(minutes=10)},
-        signing_key, algorithm="RS256", headers={"kid": "analytics-user-key"},
+        signing_key, algorithm="RS256", headers={"kid": "analytics-user-key", "typ": token_type},
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -138,7 +145,7 @@ def configuration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
     deployment.write_text('{"connectors":[]}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     return AppConfig(
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="analytics-ingestion"),
+        otlp_receiver=OtlpReceiverConfig(enabled=True),
         connector_store={"type": "inmemory"},
         telemetry_analytics=TelemetryAnalyticsConfig(enabled=False),
         admin_authentication={
@@ -176,12 +183,11 @@ async def _applications(
             persistence, runtime, metrics, settings=configuration, connector_registrations=(),
             admin_verifier=AdminVerifier(), user_verifier=user_verifier,
         )
-        collector = create_receiver_app_with_registry(TelemetryAppConfig(
-            runtime=configuration.runtime,
-            otlp_receiver=configuration.otlp_receiver,
-            telemetry_analytics=configuration.telemetry_analytics,
-        ), runtime, metrics.registry)
-        install_telemetry_token_verifier(collector, persistence, configuration)
+        collector = create_receiver_app_with_registry(configuration, runtime, metrics.registry)
+        if user_verifier is None:
+            authorize_telemetry_token(collector, "analytics-ingestion")
+        else:
+            install_access_token_verifier(collector, persistence, configuration)
         collector.dependency_overrides[get_telemetry_sink] = provide_sink
         await stack.enter_async_context(api.router.lifespan_context(api))
         await stack.enter_async_context(collector.router.lifespan_context(collector))
@@ -191,7 +197,7 @@ async def _applications(
         ))
         collector_client = await stack.enter_async_context(AsyncClient(
             transport=ASGITransport(app=collector), base_url="http://collector",
-            headers={"Authorization": "Bearer analytics-ingestion"},
+            headers={"Authorization": "Bearer analytics-ingestion"} if user_verifier is None else {},
         ))
         yield Applications(api_client, collector_client, collector, runtime, sink, metrics)
 
@@ -277,7 +283,7 @@ async def test_shared_runtime_lifetime_is_owned_only_by_host(configuration: AppC
 
 
 @pytest.mark.parametrize("allow_unauthenticated", [False, True])
-async def test_shared_and_unauthenticated_ingestion_do_not_create_trusted_owners(
+async def test_payload_owner_is_ignored_for_local_anonymous_and_authenticated_exports(
     configuration: AppConfig, analytics_persistence: PersistenceRuntime, query: LogCountQuery,
     allow_unauthenticated: bool,
 ) -> None:
@@ -316,6 +322,7 @@ async def test_personal_counts_separate_token_owners_and_exclude_unowned_logs(
 ) -> None:
     alice = _user_login(signing_key, "alice")
     claimed_owner = _user_login(signing_key, "claimed-owner")
+    configuration.otlp_receiver.allow_unauthenticated = True
     async with _applications(configuration, analytics_persistence, _user_verifier(signing_key)) as apps:
         await _export_owned_logs(apps, alice, 1)
         await _export_owned_logs(apps, claimed_owner, 2)
@@ -327,6 +334,66 @@ async def test_personal_counts_separate_token_owners_and_exclude_unowned_logs(
             response.raise_for_status()
             counts.append(response.json()["rows"][0]["count"])
         assert counts == [1, 2, 4]
+
+
+@pytest.mark.parametrize("claims,expected", [
+    ({"scope": "openid telemetry:write", "token_use": "access"}, 200),
+    ({"scope": "telemetry:write"}, 401),
+    ({"scope": "telemetry:write", "token_type": "at+jwt"}, 200),
+    ({"scp": "telemetry:write", "token_use": "access"}, 200),
+    ({"scope": "telemetry:write", "token_use": "id"}, 401),
+    ({"scope": "telemetry:write", "token_use": "access", "gty": "client-credentials"}, 401),
+    ({"scope": "telemetry:write", "aud": "another-api"}, 401),
+    ({"scope": "telemetry:write-extra", "token_use": "access"}, 403),
+    ({"token_use": "access"}, 403),
+])
+async def test_signed_telemetry_jwt_attributes_logs_to_verified_subject_not_payload(
+    configuration: AppConfig, analytics_persistence: PersistenceRuntime, query: LogCountQuery,
+    signing_key: rsa.RSAPrivateKey, claims: dict[str, str], expected: int,
+) -> None:
+    verifier = _user_verifier(signing_key)
+
+    def verify_access_tokens() -> AccessTokenVerifier:
+        return WorkspaceAccessTokenVerifier(analytics_persistence, verifier, client_id="api", allow_local=False)
+
+    async with _applications(configuration, analytics_persistence, verifier) as apps:
+        apps.collector_app.dependency_overrides[get_access_token_verifier] = verify_access_tokens
+        credentials = _user_login(signing_key, "alice", **claims)
+        exported = await apps.collector.post("/v1/logs", json=_payload(), headers=credentials)
+        assert exported.status_code == expected
+        for subject, count in (("alice", int(expected == 200)), ("claimed-owner", 0)):
+            response = await apps.api.post(
+                PERSONAL, json=_query_body(query), headers=_user_login(signing_key, subject),
+            )
+            response.raise_for_status()
+            assert response.json()["rows"][0]["count"] == count
+
+
+@pytest.mark.parametrize("outage,expected", [(True, 503), (False, 401)])
+async def test_unreachable_signing_keys_are_not_invalid_signatures(
+    configuration: AppConfig, analytics_persistence: PersistenceRuntime,
+    signing_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch, outage: bool, expected: int,
+) -> None:
+    verifier = _user_verifier(signing_key)
+
+    def verify_access_tokens() -> AccessTokenVerifier:
+        return WorkspaceAccessTokenVerifier(analytics_persistence, verifier, client_id="web", allow_local=False)
+
+    def unavailable_keys() -> dict[str, object]:
+        raise jwt.exceptions.PyJWKClientConnectionError("private signing key server")
+
+    if outage:
+        verifier = ProductionJwksJwtVerifier(ISSUER + "jwks", ISSUER, "api")
+        monkeypatch.setattr(verifier.jwks_client, "fetch_data", unavailable_keys)
+    else:
+        signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    async with _applications(configuration, analytics_persistence, verifier) as apps:
+        apps.collector_app.dependency_overrides[get_access_token_verifier] = verify_access_tokens
+        credentials = _user_login(signing_key, "alice", scope="telemetry:write")
+        response = await apps.collector.post("/v1/logs", json=_payload(), headers=credentials)
+        assert response.status_code == expected
+        assert "private signing key server" not in response.text
 
 
 async def test_personal_count_requires_a_signed_in_caller(

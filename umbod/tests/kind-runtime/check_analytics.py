@@ -10,7 +10,9 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from umbod.config import AppConfig, load_server_app_config
+from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.telemetry.analytics import (
+    analytics_owner_id,
     DimensionFilter,
     InstanceScope,
     LogCountQuery,
@@ -50,7 +52,7 @@ async def verify_log_counts(config: AppConfig) -> None:
         await runtime.shutdown()
 
 
-def verify_signal_receipts(archive: sqlite3.Connection) -> None:
+def verify_signal_receipts(archive: sqlite3.Connection, expected_owner: str) -> None:
     deadline = monotonic() + 30
     while archive.execute(
         "SELECT count(*) FROM analytics_raw_batches WHERE projection_state IN ('pending', 'processing')"
@@ -63,13 +65,14 @@ def verify_signal_receipts(archive: sqlite3.Connection) -> None:
             marker = f"{prefix}-{signal}".encode()
             rows = archive.execute(
                 "SELECT raw_payload, payload_sha256, owner_id, projection_state, "
-                "(SELECT count(*) FROM analytics_projection_evidence WHERE receipt_id = analytics_raw_batches.id) "
+                "(SELECT count(*) FROM analytics_projection_evidence WHERE receipt_id = analytics_raw_batches.id "
+                "AND owner_id = analytics_raw_batches.owner_id) "
                 "FROM analytics_raw_batches WHERE signal = ? AND encoding = ? AND instr(raw_payload, ?) > 0",
                 (signal, encoding, marker),
             ).fetchall()
             assert len(rows) == 2, (signal, encoding, len(rows))
             for payload, digest, owner, state, evidence_count in rows:
-                assert owner is None
+                assert owner == expected_owner
                 assert state == "completed"
                 assert evidence_count == 1, (signal, encoding, evidence_count)
                 assert digest == sha256(payload).hexdigest()
@@ -82,17 +85,18 @@ def verify_analytics() -> None:
     assert analytics_path != application_path
     archive = sqlite3.connect(analytics_path.as_uri() + "?mode=ro", uri=True)
     try:
-        verify_signal_receipts(archive)
+        expected_owner = analytics_owner_id(LOCAL_DEVELOPMENT_ISSUER, config.admin_authentication.simulated_user_id)
+        verify_signal_receipts(archive, expected_owner)
         asyncio.run(verify_log_counts(config))
         rows = archive.execute(
             "SELECT raw.id, raw.raw_payload, raw.encoding, raw.owner_id, log.raw_record_index, log.normalization_json "
             "FROM analytics_logs AS log JOIN analytics_raw_batches AS raw ON raw.id = log.raw_batch_id "
-            "WHERE log.source = ?",
+            "WHERE log.source = ? AND log.owner_id = raw.owner_id",
             ("umbod-otlp-runtime",),
         ).fetchall()
         assert len(rows) == 2
         for _, payload, encoding, owner, record_index, normalization in rows:
-            assert (encoding, owner, record_index) == ("json", None, 0)
+            assert (encoding, owner, record_index) == ("json", expected_owner, 0)
             assert b'"skill.name"' in payload and b'"runtime-fixture-skill"' in payload
             assert json.dumps(json.loads(payload)).encode() == payload
             assert "runtime-fixture-skill" not in normalization

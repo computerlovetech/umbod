@@ -10,7 +10,6 @@ from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
-from umbod.config.telemetry import TelemetryAppConfig
 from umbod.hosting.http_logging import configure_http_log_adapters
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.listeners import (
@@ -26,7 +25,7 @@ from umbod.logging import configure_server_logging
 from umbod.rest.main import create_app_with_shared_persistence
 from umbod.infrastructure import create_rest_metrics_recorder
 from umbod.infrastructure import create_receiver_app_with_registry
-from umbod.rest.telemetry.token_authentication import install_telemetry_token_verifier
+from umbod.rest.authentication.access_tokens import install_access_token_verifier
 
 
 def validate_listener_ports(settings: AppConfig, port: int) -> None:
@@ -103,14 +102,8 @@ async def serve_configured_api(
             )
         ]
         if settings.otlp_receiver.enabled:
-            collector_settings = TelemetryAppConfig(
-                runtime=settings.runtime,
-                otlp_receiver=settings.otlp_receiver,
-                telemetry_analytics=settings.telemetry_analytics,
-                connector_store=settings.connector_store,
-            )
-            collector = create_receiver_app_with_registry(collector_settings, runtime, metrics_recorder.registry)
-            install_telemetry_token_verifier(collector, persistence, settings)
+            collector = create_receiver_app_with_registry(settings, runtime, metrics_recorder.registry)
+            install_access_token_verifier(collector, persistence, settings)
             listeners.append(
                 HttpListener(
                     name="collector",

@@ -91,14 +91,25 @@ def test_running_receiver_accepts_authenticated_exports(
     assert response.headers["content-type"] == "application/json"
 
 
+def test_local_opt_in_accepts_missing_credentials(runtime_endpoints: RuntimeEndpoints) -> None:
+    response = httpx.post(f"{runtime_endpoints.otlp_base_url}/v1/logs", json={}, timeout=10)
+    assert response.status_code == 200
+
+
 @pytest.mark.parametrize("signal", ["logs", "metrics", "traces"])
-def test_running_receiver_requires_dedicated_credentials(
-    runtime_endpoints: RuntimeEndpoints, signal: str
+@pytest.mark.parametrize("credential", ["user", "former-shared-secret", "malformed"])
+def test_local_opt_in_rejects_invalid_credentials(
+    runtime_endpoints: RuntimeEndpoints, signal: str, credential: str,
 ) -> None:
+    authorization = {
+        "user": f"Bearer {runtime_endpoints.bearer_token}",
+        "former-shared-secret": "Bearer former-shared-collector-secret",
+        "malformed": "Basic invalid",
+    }
     response = httpx.post(
         f"{runtime_endpoints.otlp_base_url}/v1/{signal}",
         json={},
-        headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"},
+        headers={"Authorization": authorization[credential]},
         timeout=10,
     )
     assert response.status_code == 401

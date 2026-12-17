@@ -240,7 +240,6 @@ otlp_port="${UMBOD_TEST_OTLP_PORT:-24318}"
 export UMBOD_TEST_OTLP_BASE_URL="http://127.0.0.1:${otlp_port}"
 export UMBOD_TEST_API_BASE_URL="http://127.0.0.1:${api_port}"
 export UMBOD_TEST_MCP_URL="http://127.0.0.1:${mcp_port}/mcp"
-export UMBOD_TEST_OTLP_BEARER_TOKEN="$(python3 -c 'import secrets; import sys; sys.stdout.write(secrets.token_urlsafe(32))')"
 export UMBOD_TEST_ROOT_SECRET="$(python3 -c 'import secrets; import sys; sys.stdout.write(secrets.token_urlsafe(48))')"
 export UMBOD_TEST_BEARER_TOKEN="eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJraW5kLWNpIiwiZW1haWwiOiJraW5kLWNpQGV4YW1wbGUuaW52YWxpZCIsImdyb3VwcyI6WyJhZG1pbiJdfQ."
 
@@ -388,8 +387,6 @@ kubectl --context "${kube_context}" create secret generic umbod-ci \
     --from-literal="UMBOD_MCP_TEST_BEARER_TOKEN=${UMBOD_TEST_BEARER_TOKEN}" \
     --from-literal="UMBOD_MCP_TEST_BEARER_TOKEN_B=${UMBOD_TEST_BEARER_TOKEN_B}" \
     --from-literal="UMBOD_ROOT_SECRET=${UMBOD_TEST_ROOT_SECRET}"
-kubectl --context "${kube_context}" create secret generic umbod-collector-ci \
-    --from-literal="token=${UMBOD_TEST_OTLP_BEARER_TOKEN}"
 helm_values=(--values "${chart_directory}/ci/kind-values.yaml" --values "${script_directory}/values.yaml")
 if [[ "${readiness_profile}" == fast ]]; then
     helm_values+=(--set 'readinessProbe.initialDelaySeconds=0,readinessProbe.periodSeconds=2')

@@ -1,8 +1,16 @@
 import os
+from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
+from pydantic import SecretStr
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from umbod.core.personal_access_tokens import PersonalAccessTokenMetadata
+
+
+TOKEN_API_PATH = "/api/me/personal-access-tokens"
 
 
 RUNTIME_STAGES = {
@@ -24,9 +32,47 @@ def pytest_itemcollected(item: pytest.Item) -> None:
         raise pytest.UsageError(f"{item.nodeid} needs a live runtime stage marker")
 
 
-@pytest.fixture(scope="session")
-def otlp_bearer_token() -> str:
-    return os.environ["UMBOD_TEST_OTLP_BEARER_TOKEN"]
+@pytest.fixture
+def token_has_expiry() -> bool:
+    return True
+
+
+@pytest.fixture
+def personal_token(
+    runtime_endpoints: RuntimeEndpoints, token_has_expiry: bool,
+) -> Iterator[tuple[PersonalAccessTokenMetadata, SecretStr]]:
+    headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
+    with httpx.Client(
+        base_url=runtime_endpoints.api_base_url,
+        headers=headers,
+        timeout=30,
+    ) as client:
+        response = client.post(
+            TOKEN_API_PATH,
+            json={
+                "permissions": {"telemetry": "write"},
+                "name": "Codex runtime verification",
+                "expires_at": (
+                    datetime.now(timezone.utc) + timedelta(hours=1)
+                ).isoformat() if token_has_expiry else None,
+            },
+        )
+        assert response.status_code == 201
+        assert response.headers["cache-control"] == "no-store"
+        data = response.json()
+        metadata = PersonalAccessTokenMetadata.model_validate(data["metadata"])
+        token = SecretStr(data["token"])
+        try:
+            assert (data["metadata"]["expires_at"] is not None) == token_has_expiry
+            yield metadata, token
+        finally:
+            revoked = client.delete(TOKEN_API_PATH + "/" + metadata.token_id)
+            assert revoked.status_code in (204, 404)
+
+
+@pytest.fixture
+def otlp_bearer_token(personal_token: tuple[PersonalAccessTokenMetadata, SecretStr]) -> str:
+    return personal_token[1].get_secret_value()
 
 
 @pytest.fixture(scope="session")

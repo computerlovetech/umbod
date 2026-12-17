@@ -32,7 +32,7 @@ def test_managed_telemetry_access_logs_follow_lifespan(
         return {"status": request.state.status}
 
     settings = SimpleNamespace(runtime=SimpleNamespace(app_name="telemetry", log_level="INFO"))
-    monkeypatch.setattr(telemetry_service, "load_telemetry_app_config", Mock(return_value=settings))
+    monkeypatch.setattr(telemetry_service, "load_server_app_config", Mock(return_value=settings))
     monkeypatch.setattr(telemetry_service, "configure_server_logging", Mock())
     monkeypatch.setattr(telemetry_service, "create_telemetry_app", Mock(return_value=application))
     logger = logging.getLogger("umbod.http.access")

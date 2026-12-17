@@ -64,7 +64,6 @@ _SECRET_FIELDS: tuple[tuple[str, str], ...] = (
     ("oidc", "jwt_signing_key"),
     ("oauth_storage", "encryption_key"),
     ("mcp", "test_bearer_token"),
-    ("otlp_receiver", "bearer_token"),
 )
 
 _CATALOG: tuple[ConfigurationCatalogEntry, ...] = (

@@ -9,8 +9,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, RestConfig, RuntimeConfig, TelemetryAnalyticsConfig
-from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.telemetry import TelemetryExport, TelemetrySink
 from umbod.core.telemetry.analytics import InstanceScope, LogCountQuery, NoTimeBuckets, TelemetryAnalyticsRuntime, TelemetryAnalyticsUnavailable, TimeRange
 from umbod.rest.telemetry import application as telemetry_application
@@ -41,17 +41,20 @@ class AcceptedTelemetrySink:
         self.exports.append(batch)
 
 
-def collector_settings() -> TelemetryAppConfig:
-    return TelemetryAppConfig(
+def collector_settings() -> AppConfig:
+    return AppConfig(
         runtime=RuntimeConfig(),
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="collector-test"),
+        connector_store={"type": "inmemory"},
+        otlp_receiver=OtlpReceiverConfig(enabled=True),
         telemetry_analytics=TelemetryAnalyticsConfig(enabled=False),
     )
 
 
 @pytest.mark.parametrize("signal", ["logs", "metrics", "traces"])
 def test_standalone_receiver_serves_only_collection_and_health(signal: str) -> None:
-    with TestClient(create_telemetry_app(collector_settings())) as client:
+    app = create_telemetry_app(collector_settings())
+    authorize_telemetry_token(app, "collector-test")
+    with TestClient(app) as client:
         assert client.get("/health").json() == {"status": "ok"}
         assert client.get("/ready").status_code == 200
         assert client.post(f"/v1/{signal}", json={}, headers={"Authorization": "Bearer collector-test"}).status_code == 200
@@ -61,6 +64,7 @@ def test_standalone_receiver_serves_only_collection_and_health(signal: str) -> N
 
 def test_receiver_can_be_mounted_with_explicit_lifespan() -> None:
     collector = create_telemetry_app(collector_settings())
+    authorize_telemetry_token(collector, "collector-test")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -87,9 +91,9 @@ async def test_standalone_analytics_retains_records_across_application_reconstru
         filters=(), group_by=(), bucketing=NoTimeBuckets(kind="none"), pagination={"limit": 10, "offset": 0},
     )
     persistence = create_inmemory_runtime()
-    selected_settings: list[AppConfig | TelemetryAppConfig] = []
+    selected_settings: list[AppConfig] = []
 
-    def select_runtime(config: AppConfig | TelemetryAppConfig) -> TelemetryAnalyticsRuntime:
+    def select_runtime(config: AppConfig) -> TelemetryAnalyticsRuntime:
         selected_settings.append(config)
         return InMemoryTelemetryAnalyticsRuntime(persistence.database, persistence.readiness)
 
@@ -101,6 +105,7 @@ async def test_standalone_analytics_retains_records_across_application_reconstru
     try:
         monkeypatch.setattr(telemetry_application, "create_configured_analytics_runtime", select_runtime)
         app = create_telemetry_app(settings)
+        authorize_telemetry_token(app, "collector-test")
         app.dependency_overrides[get_telemetry_sink] = provide_sink
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://collector") as client:
@@ -137,7 +142,7 @@ def test_api_never_includes_ingestion(
         connector_store={"type": "inmemory"},
         telemetry_analytics=TelemetryAnalyticsConfig(enabled=False),
         rest=RestConfig(metrics_enabled=False),
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="collector-test"),
+        otlp_receiver=OtlpReceiverConfig(enabled=True),
     )
     app = create_app(settings=settings, connector_registrations=())
     with TestClient(app) as client:

@@ -23,4 +23,3 @@ description: "Operator settings, validation and conversion into runtime applicat
 - [server_settings.py](./server_settings.py) — Server root-secret preflight.
 - [system_settings.py](./system_settings.py) — Deployment default for the MCP file deletion approval setting.
 - [validate.py](./validate.py) — Cross-field validation.
-- [telemetry.py](./telemetry.py) — Collector-only settings and security validation independent of REST and MCP configuration.

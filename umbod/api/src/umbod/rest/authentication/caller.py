@@ -11,7 +11,13 @@ from umbod.rest.authentication.verifiers import (
     ProductionJwksJwtVerifier,
     SemanticJwtVerifier,
     SimulatedJwtVerifier,
+    verify_request_jwt,
 )
+
+
+async def verify_workspace_caller(verifier: JwtVerifier, token: str) -> tuple[JwtClaims, CallerContext]:
+    claims = await verify_request_jwt(verifier, token)
+    return claims, caller_context_from_claims(claims, authentication_provenance(verifier))
 
 
 def caller_context_from_claims(

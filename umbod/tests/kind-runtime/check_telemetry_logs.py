@@ -7,9 +7,6 @@ from check_secret_logs import check_secret_logs
 def main() -> None:
     output = sys.stdin.read()
     check_secret_logs(output)
-    token = os.environ["UMBOD_TEST_OTLP_BEARER_TOKEN"]
-    if token in output:
-        raise SystemExit("Telemetry credentials appeared in API stdout")
     if os.environ["UMBOD_TEST_ROOT_SECRET"] in output:
         raise SystemExit("Encryption credentials appeared in API stdout")
     callback_sentinels = (

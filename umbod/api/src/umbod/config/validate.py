@@ -118,13 +118,6 @@ def _validate_otlp_auth(operator: OperatorSettings) -> None:
         raise ValueError(
             "UMBOD_OTLP_ALLOW_UNAUTHENTICATED is only allowed with UMBOD_PROFILE=local"
         )
-    if operator.otlp_enabled and not operator.otlp_allow_unauthenticated:
-        if not operator.otlp_bearer_token.strip():
-            raise ValueError(
-                "UMBOD_OTLP_BEARER_TOKEN is required when OTLP ingestion is enabled"
-            )
-        if any(character.isspace() for character in operator.otlp_bearer_token):
-            raise ValueError("UMBOD_OTLP_BEARER_TOKEN must not contain whitespace")
 
 
 def validate_operator(operator: OperatorSettings, auth_recipe: str) -> None:

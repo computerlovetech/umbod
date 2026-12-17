@@ -56,7 +56,7 @@ def main() -> None:
             require(re.search(rf'name: UMBOD_{key}_PORT\s+value: "{port}"', container) is not None, "both containers must receive actual application ports")
     for port in (8000, 8011, 8001, 8012, 14318):
         values = configured("separate", True, port)
-        values["telemetry"] = {"enabled": True, "port": 14318, "bearerTokenSecret": {"name": "collector-secret"}}
+        values["telemetry"] = {"enabled": True, "port": 14318}
         require(render(chart, values).returncode != 0, f"administrator collision accepted: {port}")
         values["config"]["features"]["mcp"]["administratorEnabled"] = False
         require(render(chart, values).returncode == 0, "disabled administrator must not reserve a port")

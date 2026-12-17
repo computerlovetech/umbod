@@ -4,7 +4,6 @@ from typing import Any
 __all__ = [
     "PrometheusCollectorMetrics",
     "create_collector_metrics_recorder",
-    "create_receiver_app",
     "create_receiver_app_with_registry",
     "create_telemetry_app",
     "install_telemetry_receiver",
@@ -14,7 +13,6 @@ __all__ = [
 _EXPORTS: dict[str, str] = {
     "PrometheusCollectorMetrics": ".prometheus",
     "create_collector_metrics_recorder": ".composition",
-    "create_receiver_app": ".composition",
     "create_receiver_app_with_registry": ".composition",
     "create_telemetry_app": ".composition",
     "install_telemetry_receiver": ".composition",

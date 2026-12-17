@@ -17,14 +17,13 @@ def test_public_exports_and_explicit_keyword_only_signatures() -> None:
         "InMemoryGroupConnectorToolPermissions", "JwtClaims", "JwtVerificationError",
         "JwtVerifier", "MCPAuthProvider", "McpToolInvocationEvent",
         "McpToolInvocationLogSink", "OAuthService", "TokenVerifier",
-        "create_mcp_app", "create_rest_app", "create_telemetry_app", "TelemetryAppConfig",
+        "create_mcp_app", "create_rest_app", "create_telemetry_app",
     }
     assert set(hosting.__all__) == expected_exports
     assert dir(hosting) == sorted(expected_exports)
     for name in expected_exports:
         owner = (
             "umbod.hosting.applications" if name in {"create_rest_app", "create_mcp_app"}
-            else "umbod.config.telemetry" if name == "TelemetryAppConfig"
             else "umbod.infrastructure" if name == "create_telemetry_app"
             else "umbod.hosting.contracts"
         )

@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 from google.protobuf.json_format import MessageToDict
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
 
+from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
-from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.diagnostics import ApplicationFailure, PublishingSignalFailureHandler
 from umbod.core.signals import Signal
 from umbod.core.telemetry import TelemetryExport, TelemetrySink, TelemetryUnavailable
@@ -64,7 +64,7 @@ def collector() -> Collector:
     writer = RecordingWriter()
     app = FastAPI()
     install_telemetry_receiver_with_registry(app, AppConfig(otlp_receiver=OtlpReceiverConfig(
-        enabled=True, bearer_token="credential-sentinel",
+        enabled=True,
     )), metrics.registry)
 
     def provide_sink() -> TelemetrySink:
@@ -73,6 +73,7 @@ def collector() -> Collector:
     def provide_writer() -> TelemetryAnalyticsWriter:
         return writer
 
+    authorize_telemetry_token(app, "credential-sentinel")
     app.dependency_overrides[get_telemetry_sink] = provide_sink
     app.dependency_overrides[get_analytics_writer] = provide_writer
     accepted = app.dependency_overrides[get_accepted_logs_publisher]()
@@ -238,11 +239,12 @@ def test_completed_request_receiver_failure_does_not_change_response(
     app = FastAPI()
     metrics = PrometheusRestMetricsRecorder()
     install_telemetry_receiver_with_registry(app, AppConfig(otlp_receiver=OtlpReceiverConfig(
-        enabled=True, bearer_token="credential-sentinel",
+        enabled=True,
     )), metrics.registry)
     def provide_sink() -> TelemetrySink:
         return RecordingSink()
 
+    authorize_telemetry_token(app, "credential-sentinel")
     app.dependency_overrides[get_telemetry_sink] = provide_sink
     response = TestClient(app).post("/v1/logs", json={}, headers={
         "Authorization": "Bearer credential-sentinel",
@@ -255,9 +257,10 @@ def test_completed_request_receiver_failure_does_not_change_response(
 
 
 def test_repeated_standalone_factories_do_not_duplicate_registrations() -> None:
-    settings = TelemetryAppConfig(
+    settings = AppConfig(
         runtime=RuntimeConfig(),
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="credential-sentinel"),
+        connector_store={"type": "inmemory"},
+        otlp_receiver=OtlpReceiverConfig(enabled=True),
         telemetry_analytics=TelemetryAnalyticsConfig(),
     )
     first = create_telemetry_app(settings)
@@ -274,6 +277,7 @@ def test_repeated_standalone_factories_do_not_duplicate_registrations() -> None:
         return RecordingSink()
 
     for app in (first, second):
+        authorize_telemetry_token(app, "credential-sentinel")
         app.dependency_overrides[get_telemetry_sink] = provide_sink
         with TestClient(app) as client:
             response = client.post("/v1/logs", json={}, headers={

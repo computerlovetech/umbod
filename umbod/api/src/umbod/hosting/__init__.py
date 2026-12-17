@@ -3,7 +3,6 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from umbod.hosting.applications import create_mcp_app, create_rest_app
-    from umbod.config.telemetry import TelemetryAppConfig
     from umbod.infrastructure import create_telemetry_app
     from umbod.hosting.contracts import (
         AccessToken,
@@ -33,7 +32,6 @@ __all__ = [
     "McpToolInvocationLogSink",
     "OAuthService",
     "TokenVerifier",
-    "TelemetryAppConfig",
     "create_telemetry_app",
     "create_mcp_app",
     "create_rest_app"
@@ -52,7 +50,6 @@ _EXPORTS: dict[str, str] = {
     "McpToolInvocationLogSink": ".contracts",
     "OAuthService": ".contracts",
     "TokenVerifier": ".contracts",
-    "TelemetryAppConfig": "umbod.config.telemetry",
     "create_telemetry_app": "umbod.infrastructure",
     "create_mcp_app": ".applications",
     "create_rest_app": ".applications",

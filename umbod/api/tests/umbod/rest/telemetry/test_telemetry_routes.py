@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import JsonValue
 
+from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig
 from umbod.core.telemetry import TelemetryExport, TelemetrySink, TelemetryUnavailable
 from umbod.infrastructure import install_telemetry_receiver
@@ -29,6 +30,7 @@ class UnavailableSink:
 def _client(config: AppConfig, sink: TelemetrySink) -> TestClient:
     app = FastAPI()
     install_telemetry_receiver(app, config)
+    authorize_telemetry_token(app, "ingestion-secret")
 
     def provide_sink() -> TelemetrySink:
         return sink
@@ -40,7 +42,7 @@ def _client(config: AppConfig, sink: TelemetrySink) -> TestClient:
 @pytest.fixture
 def config() -> AppConfig:
     return AppConfig(
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="ingestion-secret")
+        otlp_receiver=OtlpReceiverConfig(enabled=True)
     )
 
 
@@ -274,6 +276,20 @@ def test_explicit_local_development_allows_unauthenticated_ingestion(
     response = _client(config, sink).post("/v1/logs", json=_EXPORTS[0][1])
     assert response.status_code == 200
     assert len(sink.batches) == 1
+
+
+@pytest.mark.parametrize("authorization", ["", "Basic ingestion-secret", "Bearer incorrect", "Bearer"])
+def test_local_anonymous_ingestion_never_ignores_supplied_credentials(
+    sink: RecordingSink, authorization: str,
+) -> None:
+    config = AppConfig(
+        otlp_receiver=OtlpReceiverConfig(enabled=True, allow_unauthenticated=True)
+    )
+    response = _client(config, sink).post(
+        "/v1/logs", json=_EXPORTS[0][1], headers={"Authorization": authorization},
+    )
+    assert response.status_code == 401
+    assert not sink.batches
 
 
 def test_direct_production_config_cannot_enable_unauthenticated_ingestion(

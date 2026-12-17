@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig
 from umbod.core.telemetry import TelemetryExport, TelemetrySink
 from umbod.rest.telemetry import install_telemetry_receiver
@@ -29,8 +30,10 @@ def test_receiver_records_observations_through_injected_metrics() -> None:
     metrics = RecordingCollectorMetrics()
     app = FastAPI()
     install_telemetry_receiver(app, AppConfig(otlp_receiver=OtlpReceiverConfig(
-        enabled=True, bearer_token="collector-test-token",
+        enabled=True,
     )), metrics)
+
+    authorize_telemetry_token(app, "collector-test-token")
 
     def provide_sink() -> TelemetrySink:
         return RecordingSink()
@@ -52,7 +55,7 @@ def test_receiver_records_rejected_request_without_accepted_logs() -> None:
     metrics = RecordingCollectorMetrics()
     app = FastAPI()
     install_telemetry_receiver(app, AppConfig(otlp_receiver=OtlpReceiverConfig(
-        enabled=True, bearer_token="collector-test-token",
+        enabled=True,
     )), metrics)
     with TestClient(app) as client:
         response = client.post("/v1/logs", json={})

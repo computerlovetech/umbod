@@ -8,16 +8,24 @@ from umbod.core.signals import SignalPublisher
 from umbod.core.telemetry import TelemetrySignal, TelemetrySink
 from umbod.core.telemetry.analytics import (
     LogOwnership,
+    OwnedLog,
+    UnownedLog,
+    analytics_owner_id,
     TelemetryAnalyticsReader,
     TelemetryAnalyticsWriter,
 )
 from umbod.core.telemetry.adapters import StdoutTelemetrySink
-from umbod.rest.telemetry.outages import CollectorOutage, get_collector_outage_publisher
-from umbod.rest.telemetry.token_authentication import (
-    TelemetryPersonalAccessTokenVerifier,
-    authenticate_export,
-    get_telemetry_token_verifier,
+from umbod.core.personal_access_tokens.access import TELEMETRY_INGEST_SCOPE, TELEMETRY_TOKEN_AUDIENCE
+from umbod.rest.authentication.access_tokens import (
+    AccessTokenUnavailable,
+    AccessTokenVerifier,
+    InsufficientScope,
+    InvalidAccessToken,
+    get_access_token_verifier,
+    require_bearer_token,
 )
+from umbod.rest.telemetry.errors import TelemetryHttpError
+from umbod.rest.telemetry.outages import CollectorOutage, CollectorOutageCause, get_collector_outage_publisher
 
 
 def get_receiver_config() -> OtlpReceiverConfig:
@@ -47,17 +55,32 @@ def get_analytics_reader() -> TelemetryAnalyticsReader:
 def export_authentication_dependency(
     signal: TelemetrySignal,
 ) -> Callable[
-    [Request, OtlpReceiverConfig, TelemetryPersonalAccessTokenVerifier, SignalPublisher[CollectorOutage]],
+    [Request, OtlpReceiverConfig, AccessTokenVerifier, SignalPublisher[CollectorOutage]],
     Awaitable[LogOwnership],
 ]:
     async def provide_owner(
         request: Request,
         config: Annotated[OtlpReceiverConfig, Depends(get_receiver_config)],
-        personal_tokens: Annotated[
-            TelemetryPersonalAccessTokenVerifier, Depends(get_telemetry_token_verifier)
-        ],
+        verifier: Annotated[AccessTokenVerifier, Depends(get_access_token_verifier)],
         outages: Annotated[SignalPublisher[CollectorOutage], Depends(get_collector_outage_publisher)],
     ) -> LogOwnership:
-        return await authenticate_export(signal, request.headers, config, personal_tokens, outages)
+        if not config.enabled:
+            raise TelemetryHttpError(503, "Telemetry ingestion is disabled")
+        if config.allow_unauthenticated and "authorization" not in request.headers:
+            return UnownedLog(kind="unowned")
+        try:
+            token = require_bearer_token(request.headers)
+        except InvalidAccessToken:
+            raise TelemetryHttpError(401, "Bearer authentication is required") from None
+        try:
+            owner = await verifier.verify(token, TELEMETRY_TOKEN_AUDIENCE, TELEMETRY_INGEST_SCOPE)
+        except InvalidAccessToken:
+            raise TelemetryHttpError(401, "Invalid bearer credentials") from None
+        except InsufficientScope:
+            raise TelemetryHttpError(403, "Insufficient scope") from None
+        except AccessTokenUnavailable:
+            outages.send(CollectorOutage(signal, CollectorOutageCause.VERIFIER_UNAVAILABLE))
+            raise TelemetryHttpError(503, "Telemetry authentication is unavailable") from None
+        return OwnedLog(kind="owned", owner_id=analytics_owner_id(owner.issuer, owner.subject))
 
     return provide_owner

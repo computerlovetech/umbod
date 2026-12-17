@@ -11,6 +11,10 @@ class JwtVerificationError(Exception):
     pass
 
 
+class JwtVerificationUnavailable(JwtVerificationError):
+    pass
+
+
 class JwtVerifier(Protocol):
     def verify(self, token: str) -> JwtClaims: ...
 

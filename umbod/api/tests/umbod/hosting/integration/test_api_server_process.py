@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -103,14 +104,13 @@ def test_api_command_serves_private_collector_and_shared_analytics(
     environment.update(
         {
             "UMBOD_PROFILE": "local",
-            "UMBOD_AUTH": "none",
+            "UMBOD_AUTH": "dev",
             "UMBOD_ROOT_SECRET": "listener-test-root",
             "UMBOD_REST_PORT": str(api_port),
             "UMBOD_REST_METRICS_PORT": str(rest_metrics),
             "UMBOD_MCP_PORT": str(mcp_port),
             "UMBOD_MCP_METRICS_PORT": str(mcp_metrics),
             "UMBOD_OTLP_ENABLED": "true",
-            "UMBOD_OTLP_BEARER_TOKEN": "listener-test-token",
             "UMBOD_OTLP_HOST": "127.0.0.1",
             "UMBOD_OTLP_PORT": str(collector_port),
             "UMBOD_TELEMETRY_ANALYTICS_ENABLED": "true",
@@ -162,6 +162,17 @@ def test_api_command_serves_private_collector_and_shared_analytics(
                 client.post(f"{origins[1]}/v1/logs", json={}, timeout=3).status_code
                 == 401
             )
+            created = client.post(
+                f"{origins[0]}/api/me/personal-access-tokens",
+                json={
+                    "name": "Collector listener test",
+                    "permissions": {"telemetry": "write"},
+                    "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+                },
+                timeout=3,
+            )
+            assert created.status_code == 201, created.text
+            token = created.json()["token"]
             exported = client.post(
                 f"{origins[1]}/v1/logs",
                 json={
@@ -180,7 +191,7 @@ def test_api_command_serves_private_collector_and_shared_analytics(
                         }
                     ]
                 },
-                headers={"Authorization": "Bearer listener-test-token"},
+                headers={"Authorization": f"Bearer {token}"},
                 timeout=3,
             )
             assert exported.status_code == 200, exported.text
@@ -201,7 +212,7 @@ def test_api_command_serves_private_collector_and_shared_analytics(
             assert metrics.status_code == 200
             assert expected_samples.issubset(metrics.text.splitlines()), metrics.text
             assert 'route="/ready"' not in metrics.text
-            assert "listener-test-token" not in metrics.text
+            assert token not in metrics.text
             serving_pids = {row.split(",")[0] for row in pids.read_text().splitlines()}
             assert len(serving_pids) == 1
             assert {

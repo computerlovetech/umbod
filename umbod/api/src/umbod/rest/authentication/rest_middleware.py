@@ -7,12 +7,12 @@ from starlette.types import ASGIApp
 from umbod.config import AppConfig
 from umbod.core.agent_tokens import is_agent_credential_bearer
 from umbod.rest.authentication.authorization import JwtVerificationError, JwtVerifier
-from umbod.rest.authentication.caller import authentication_provenance, caller_context_from_claims
+from umbod.rest.authentication.caller import verify_workspace_caller
 from umbod.rest.authentication.deps import CALLER_CONTEXT_STATE_KEY, VERIFIED_ACCESS_CLAIMS_STATE_KEY
 from umbod.rest.authentication.local import local_rest_identity_enabled
 from umbod.rest.authentication.middleware import JwtVerifierFactory
 from umbod.rest.authentication.tokens import extract_request_jwt_token
-from umbod.rest.authentication.verifiers import SimulatedJwtVerifier, verify_request_jwt
+from umbod.rest.authentication.verifiers import SimulatedJwtVerifier
 from umbod.rest.authentication.rest_paths import delegated_upload_request, protected_rest_request, within_namespace
 
 
@@ -71,13 +71,11 @@ class RestAuthenticationMiddleware(BaseHTTPMiddleware):
         ) or (default_simulation and not self._local):
             return self._unauthorized()
         try:
-            claims = await verify_request_jwt(verifier, token)
+            claims, caller = await verify_workspace_caller(verifier, token)
         except JwtVerificationError:
             return self._unauthorized()
         setattr(request.state, VERIFIED_ACCESS_CLAIMS_STATE_KEY, claims)
-        setattr(request.state, CALLER_CONTEXT_STATE_KEY, caller_context_from_claims(
-            claims, authentication_provenance(verifier),
-        ))
+        setattr(request.state, CALLER_CONTEXT_STATE_KEY, caller)
         response = await call_next(request)
         if response.status_code in (401, 403):
             response.headers["Cache-Control"] = "no-store"

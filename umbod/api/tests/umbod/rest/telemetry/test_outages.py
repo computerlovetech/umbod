@@ -5,8 +5,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from prometheus_client import CollectorRegistry
 
-from umbod.config import OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
-from umbod.config.telemetry import TelemetryAppConfig
+from tests.support.telemetry_authentication import authorize_telemetry_token
+from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
 from umbod.core.signals import Signal
 from umbod.core.telemetry import TelemetryExport, TelemetrySignal, TelemetrySink, TelemetryUnavailable
 from umbod.core.telemetry.analytics import ArchivedSignalBatch, LogAppendBatch, TelemetryAnalyticsUnavailable, TelemetryAnalyticsWriter
@@ -25,7 +25,7 @@ def test_stdout_outage_logs_once_per_installed_receiver_without_leaking_request(
     standalone: bool, caplog: pytest.LogCaptureFixture,
 ) -> None:
     for _ in range(2):
-        app = _create_receiver(standalone, OtlpReceiverConfig(enabled=True, bearer_token="private-token"))
+        app = _create_receiver(standalone, OtlpReceiverConfig(enabled=True))
         app.dependency_overrides[get_telemetry_sink] = _unavailable_sink
         with TestClient(app) as client:
             for _ in range(2):
@@ -79,7 +79,7 @@ def test_analytics_outage_is_published_after_stdout_even_if_another_receiver_fai
     def fail_receiver(event: CollectorOutage) -> None:
         raise RuntimeError("private-receiver-error")
 
-    app = _create_receiver(False, OtlpReceiverConfig(enabled=True, bearer_token="private-token"))
+    app = _create_receiver(False, OtlpReceiverConfig(enabled=True))
     app.dependency_overrides[get_telemetry_sink] = provide_sink
     app.dependency_overrides[get_analytics_writer] = provide_writer
     publisher = app.dependency_overrides[get_collector_outage_publisher]()
@@ -102,25 +102,20 @@ def test_analytics_outage_is_published_after_stdout_even_if_another_receiver_fai
 
 
 @pytest.mark.parametrize(
-    "enabled,configured_token,bearer,expected_status,expected_message,expected_outages",
+    "enabled,bearer,expected_status,expected_message",
     [
-        (True, "", "private-token", 503, "Telemetry authentication is not configured", [
-            CollectorOutage(TelemetrySignal.METRICS, CollectorOutageCause.AUTHENTICATION_UNCONFIGURED),
-        ]),
-        (True, "configured", "private-token", 401, "Invalid bearer credentials", []),
-        (True, "", "umbod_pat_private", 401, "Invalid bearer credentials", []),
-        (False, "", "private-token", 503, "Telemetry ingestion is disabled", []),
+        (True, "invalid", 401, "Invalid bearer credentials"),
+        (True, "umbod_pat_private", 401, "Invalid bearer credentials"),
+        (False, "private-token", 503, "Telemetry ingestion is disabled"),
     ],
-    ids=["unconfigured", "invalid-bearer", "no-personal-token-registry", "disabled"],
 )
-def test_standalone_authentication_only_reports_unconfigured_bearer_authentication(
-    enabled: bool, configured_token: str, bearer: str, expected_status: int, expected_message: str,
-    expected_outages: list[CollectorOutage],
+def test_invalid_credentials_and_disabled_ingestion_do_not_report_outages(
+    enabled: bool, bearer: str, expected_status: int, expected_message: str,
 ) -> None:
     def provide_config() -> OtlpReceiverConfig:
-        return OtlpReceiverConfig(enabled=enabled, bearer_token=configured_token)
+        return OtlpReceiverConfig(enabled=enabled)
 
-    app = _create_receiver(True, OtlpReceiverConfig(enabled=True, bearer_token="startup-token"))
+    app = _create_receiver(True, OtlpReceiverConfig(enabled=True))
     app.dependency_overrides[get_receiver_config] = provide_config
     outages: list[CollectorOutage] = []
     publisher = app.dependency_overrides[get_collector_outage_publisher]()
@@ -134,7 +129,7 @@ def test_standalone_authentication_only_reports_unconfigured_bearer_authenticati
 
     assert response.status_code == expected_status
     assert response.json() == {"code": 14 if expected_status == 503 else 16, "message": expected_message}
-    assert outages == expected_outages
+    assert outages == []
 
 
 class UnavailableSink:
@@ -147,11 +142,15 @@ def _unavailable_sink() -> TelemetrySink:
 
 
 def _create_receiver(standalone: bool, config: OtlpReceiverConfig) -> FastAPI:
-    settings = TelemetryAppConfig(
+    settings = AppConfig(
         runtime=RuntimeConfig(),
+        connector_store={"type": "inmemory"},
         otlp_receiver=config,
         telemetry_analytics=TelemetryAnalyticsConfig(enabled=False),
     )
     if standalone:
-        return create_telemetry_app(settings)
-    return create_receiver_app_with_registry(settings, create_disabled_analytics_runtime(), CollectorRegistry())
+        app = create_telemetry_app(settings)
+    else:
+        app = create_receiver_app_with_registry(settings, create_disabled_analytics_runtime(), CollectorRegistry())
+    authorize_telemetry_token(app, "private-token")
+    return app

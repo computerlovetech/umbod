@@ -6,7 +6,7 @@ from starlette.types import ASGIApp
 from uvicorn import Config, Server
 from uvicorn.supervisors import ChangeReload, Multiprocess
 
-from umbod.config.telemetry import load_telemetry_app_config
+from umbod.config import load_server_app_config
 from umbod.core.access_logging.adapters import create_access_log_delivery, with_access_logging
 from umbod.hosting.listener_sockets import bind_telemetry_sockets
 from umbod.infrastructure import create_telemetry_app
@@ -14,13 +14,13 @@ from umbod.logging import configure_logging, configure_server_logging
 
 
 def create_app() -> FastAPI:
-    settings = load_telemetry_app_config(".env")
+    settings = load_server_app_config(".env")
     configure_logging(settings.runtime.app_name, settings.runtime.log_level)
     return create_telemetry_app(settings)
 
 
 def _create_managed_app(access_log_enabled: bool) -> ASGIApp:
-    settings = load_telemetry_app_config(".env")
+    settings = load_server_app_config(".env")
     configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
     application = create_telemetry_app(settings)
     if not access_log_enabled:

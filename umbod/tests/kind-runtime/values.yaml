@@ -1,6 +1,7 @@
 core:
   api:
     env:
+      UMBOD_OTLP_ALLOW_UNAUTHENTICATED: "true"
       UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED: "true"
       UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS: "true"
       UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE: "test:kind-personal-catalogue"
@@ -14,9 +15,6 @@ core:
 telemetry:
   enabled: true
   publicBaseUrl: https://collector.runtime.invalid/otlp
-  bearerTokenSecret:
-    name: umbod-collector-ci
-    key: token
 config:
   filesystem:
     uploadMaxBytes: 11534336

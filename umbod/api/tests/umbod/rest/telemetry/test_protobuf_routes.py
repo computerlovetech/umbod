@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from google.protobuf.message import Message
 from google.rpc.status_pb2 import Status
 from httpx import Response
+from pydantic import SecretStr
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
     ExportLogsServiceResponse,
@@ -23,7 +24,10 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceResponse,
 )
 
+from tests.support.telemetry_authentication import TELEMETRY_OWNER, authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig
+from umbod.core.personal_access_tokens import TokenOwner
+from umbod.rest.authentication.access_tokens import AccessTokenUnavailable, get_access_token_verifier
 from umbod.core.telemetry import TelemetryExport, TelemetrySignal, TelemetryUnavailable
 from umbod.core.telemetry.analytics import (
     ArchivedLogWriteBatch,
@@ -31,7 +35,8 @@ from umbod.core.telemetry.analytics import (
     LogAppendBatch,
     LogDimension,
     LogWriteBatch,
-    UnownedLog,
+    OwnedLog,
+    analytics_owner_id,
     TelemetryAnalyticsUnavailable,
     TelemetryAnalyticsWriter,
 )
@@ -72,7 +77,7 @@ class RecordingAnalyticsWriter:
 @pytest.fixture
 def config() -> AppConfig:
     return AppConfig(
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="ingestion-secret")
+        otlp_receiver=OtlpReceiverConfig(enabled=True)
     )
 
 
@@ -92,6 +97,7 @@ def receiver_client(
 ) -> Iterator[TestClient]:
     app = FastAPI()
     install_telemetry_receiver(app, config)
+    authorize_telemetry_token(app, "ingestion-secret")
 
     def provide_sink() -> RecordingSink:
         return sink
@@ -381,13 +387,17 @@ def test_export_at_request_size_limit_is_accepted(
     assert len(writer.batches) == 1
 
 
-def test_missing_configured_token_returns_safe_binary_unavailable(
-    config: AppConfig, sink: RecordingSink, writer: RecordingAnalyticsWriter
+def test_verifier_outage_returns_safe_binary_unavailable_before_parsing(
+    client: TestClient, sink: RecordingSink, writer: RecordingAnalyticsWriter,
 ) -> None:
-    config.otlp_receiver.bearer_token = ""
-    with receiver_client(config, sink, writer) as client:
-        response = client.post("/v1/logs", content=b"\xffprivate", headers=headers())
-    assert_binary_error(response, 503, 14, "Telemetry authentication is not configured")
+    class UnavailableVerifier:
+        async def verify(self, token: SecretStr, audience: str, scope: str) -> TokenOwner:
+            raise AccessTokenUnavailable("private verifier failure")
+
+    assert isinstance(client.app, FastAPI)
+    client.app.dependency_overrides[get_access_token_verifier] = UnavailableVerifier
+    response = client.post("/v1/logs", content=b"\xffprivate", headers=headers())
+    assert_binary_error(response, 503, 14, "Telemetry authentication is unavailable")
     assert not sink.batches
     assert not writer.batches
 
@@ -470,7 +480,9 @@ def test_all_signal_archive_preserves_binary_exports_without_stdout(
         assert archive.signal == signal
     assert archive.raw_payload == body
     assert archive.encoding == "protobuf"
-    assert archive.owner == UnownedLog(kind="unowned")
+    assert archive.owner == OwnedLog(
+        kind="owned", owner_id=analytics_owner_id(TELEMETRY_OWNER.issuer, TELEMETRY_OWNER.subject),
+    )
     assert archive.received_at.tzinfo == timezone.utc
 
 
@@ -515,9 +527,12 @@ def test_archive_captures_exact_decompressed_body_and_normalization_receipt(
     assert isinstance(archive, ArchivedLogWriteBatch)
     assert archive.raw_payload == body
     assert archive.encoding == encoding
-    assert archive.owner == UnownedLog(kind="unowned")
+    assert archive.owner == OwnedLog(
+        kind="owned", owner_id=analytics_owner_id(TELEMETRY_OWNER.issuer, TELEMETRY_OWNER.subject),
+    )
     assert archive.received_at.tzinfo == timezone.utc
     (record,) = archive.records
+    assert record.owner == archive.owner
     assert record.occurred_at == archive.received_at
 
 

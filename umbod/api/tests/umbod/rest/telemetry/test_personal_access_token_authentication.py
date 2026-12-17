@@ -33,7 +33,7 @@ from umbod.core.personal_access_tokens.access import (
 from umbod.infrastructure import install_telemetry_receiver
 from umbod.rest.telemetry.dependencies import get_receiver_config, get_telemetry_sink
 from umbod.rest.telemetry.outages import CollectorOutage, CollectorOutageCause, get_collector_outage_publisher
-from umbod.rest.telemetry.token_authentication import install_telemetry_token_verifier
+from umbod.rest.authentication.access_tokens import install_access_token_verifier
 from fastapi import FastAPI
 
 
@@ -83,11 +83,11 @@ async def receiver() -> AsyncIterator[TokenReceiver]:
             app,
             AppConfig(
                 otlp_receiver=OtlpReceiverConfig(
-                    enabled=True, bearer_token="legacy-token"
+                    enabled=True
                 ),
             ),
         )
-        install_telemetry_token_verifier(app, runtime, AppConfig())
+        install_access_token_verifier(app, runtime, AppConfig())
 
         def provide_sink() -> TelemetrySink:
             return AcceptedSink()
@@ -214,7 +214,7 @@ async def test_expired_token_is_denied(receiver: TokenReceiver) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("expires", [True, False], ids=["finite", "never"])
-async def test_revocation_is_immediate_and_never_falls_back_to_shared_bearer(
+async def test_revocation_is_immediate_and_cannot_fall_back_to_anonymous_access(
     receiver: TokenReceiver, expires: bool
 ) -> None:
     issued = await issue(
@@ -226,7 +226,7 @@ async def test_revocation_is_immediate_and_never_falls_back_to_shared_bearer(
 
     def provide_config() -> OtlpReceiverConfig:
         return OtlpReceiverConfig(
-            enabled=True, bearer_token=issued.token.get_secret_value()
+            enabled=True, allow_unauthenticated=True
         )
 
     receiver.app.dependency_overrides[get_receiver_config] = provide_config
@@ -254,7 +254,7 @@ async def test_registry_failure_rejects_export_without_exposing_diagnostics(
         (TELEMETRY_INGEST_SCOPE,),
         datetime.now(timezone.utc) + timedelta(hours=1),
     )
-    install_telemetry_token_verifier(
+    install_access_token_verifier(
         receiver.app,
         UnavailableTokenRuntime(receiver.runtime.database),
         AppConfig(),
@@ -293,7 +293,7 @@ async def test_receiver_without_authoritative_registry_refuses_personal_tokens(
     install_telemetry_receiver(
         app,
         AppConfig(
-            otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="legacy-token"),
+            otlp_receiver=OtlpReceiverConfig(enabled=True),
         ),
     )
     async with httpx.AsyncClient(

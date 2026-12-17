@@ -113,9 +113,6 @@ telemetry:
   publicBaseUrl: ""
   port: 4318
   servicePort: 4318
-  bearerTokenSecret:
-    name: ""
-    key: UMBOD_OTLP_BEARER_TOKEN
 
 frontend:
   apiBaseUrl: /api

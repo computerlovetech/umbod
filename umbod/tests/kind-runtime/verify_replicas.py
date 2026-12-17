@@ -85,10 +85,24 @@ def begin(api: httpx.Client) -> str:
     return session['complete_url']
 
 
-def export_telemetry() -> None:
+def export_telemetry(api: httpx.Client) -> None:
+    path = '/api/me/personal-access-tokens'
+    response = api.post(path, headers=authorization(), json={
+        'name': 'Replica telemetry check', 'permissions': {'telemetry': 'write'}, 'expires_at': None,
+    })
+    assert response.status_code == 201
+    issued = response.json()
+    try:
+        send_log(issued['token'])
+    finally:
+        revoked = api.delete(path + '/' + issued['metadata']['token_id'], headers=authorization())
+        assert revoked.status_code == 204
+
+
+def send_log(token: str) -> None:
     httpx.post(
         'http://127.0.0.1:4318/v1/logs',
-        headers={'Authorization': 'Bearer ' + os.environ['UMBOD_OTLP_BEARER_TOKEN']},
+        headers={'Authorization': 'Bearer ' + token},
         json={'resourceLogs': [{'scopeLogs': [{'logRecords': [{
             'eventName': 'replica.analytics.check', 'timeUnixNano': '1767226200000000000',
         }]}]}]},
@@ -97,14 +111,16 @@ def export_telemetry() -> None:
 
 
 def read_telemetry(api: httpx.Client) -> None:
-    response = api.post('/api/admin/telemetry/log-counts', headers=authorization(), json={
+    query = {
         'time_range': {'start': '2026-01-01T00:00:00Z', 'end': '2026-01-02T00:00:00Z'},
         'filters': [{'dimension': 'event_name', 'values': ['replica.analytics.check']}],
         'group_by': ['event_name'], 'bucketing': {'kind': 'none'},
         'pagination': {'limit': 10, 'offset': 0},
-    })
-    rows = response.raise_for_status().json()['rows']
-    assert len(rows) == 1 and rows[0]['count'] == 1
+    }
+    for scope in ('admin', 'me'):
+        response = api.post(f'/api/{scope}/telemetry/log-counts', headers=authorization(), json=query)
+        rows = response.raise_for_status().json()['rows']
+        assert len(rows) == 1 and rows[0]['count'] == 1
 
 
 def verify(operation: str, target: str) -> None:
@@ -113,7 +129,7 @@ def verify(operation: str, target: str) -> None:
         return
     with httpx.Client(base_url='http://127.0.0.1:8000', timeout=30) as api:
         if operation == 'export-telemetry':
-            export_telemetry()
+            export_telemetry(api)
         elif operation == 'read-telemetry':
             read_telemetry(api)
         elif operation == 'begin':

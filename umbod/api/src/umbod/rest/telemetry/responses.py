@@ -7,7 +7,7 @@ from .errors import TelemetryHttpError
 
 JSON_MEDIA_TYPE = "application/json"
 PROTOBUF_MEDIA_TYPE = "application/x-protobuf"
-_STATUS_CODES = {400: 3, 401: 16, 413: 8, 415: 3, 503: 14}
+_STATUS_CODES = {400: 3, 401: 16, 403: 7, 413: 8, 415: 3, 503: 14}
 
 
 def export_media_type(request: Request) -> str:

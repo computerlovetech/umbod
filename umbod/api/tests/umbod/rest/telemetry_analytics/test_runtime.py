@@ -2,8 +2,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, TelemetryAnalyticsConfig
-from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.telemetry.analytics import TelemetryAnalyticsRuntime, TelemetryAnalyticsUnavailable
 from umbod.rest import main as rest_application
 from umbod.rest.telemetry import application as telemetry_application
@@ -44,7 +44,7 @@ async def test_admin_reader_queries_private_collector_records_after_application_
 ) -> None:
     settings = AppConfig.model_validate(configuration.model_dump() | {
         "connector_store": {"type": "inmemory"},
-        "otlp_receiver": OtlpReceiverConfig(enabled=True, bearer_token="analytics-ingestion"),
+        "otlp_receiver": OtlpReceiverConfig(enabled=True),
         "telemetry_analytics": TelemetryAnalyticsConfig(enabled=False),
     })
     payload = {"resourceLogs": [{
@@ -57,16 +57,11 @@ async def test_admin_reader_queries_private_collector_records_after_application_
             "attributes": [{"key": "tool.name", "value": {"stringValue": "shell"}}],
         }]}],
     }]}
-    collector_settings = TelemetryAppConfig(
-        runtime=settings.runtime,
-        otlp_receiver=settings.otlp_receiver,
-        telemetry_analytics=settings.telemetry_analytics,
-    )
     persistence = create_inmemory_runtime()
-    selected_settings: list[AppConfig | TelemetryAppConfig] = []
+    selected_settings: list[AppConfig] = []
     runtimes: list[TelemetryAnalyticsRuntime] = []
 
-    def select_runtime(config: AppConfig | TelemetryAppConfig) -> TelemetryAnalyticsRuntime:
+    def select_runtime(config: AppConfig) -> TelemetryAnalyticsRuntime:
         selected_settings.append(config)
         runtime = InMemoryTelemetryAnalyticsRuntime(persistence.database, persistence.readiness)
         runtimes.append(runtime)
@@ -80,7 +75,8 @@ async def test_admin_reader_queries_private_collector_records_after_application_
     try:
         monkeypatch.setattr(telemetry_application, "create_configured_analytics_runtime", select_runtime)
         monkeypatch.setattr(rest_application, "create_configured_analytics_runtime", select_runtime)
-        collector = create_telemetry_app(collector_settings)
+        collector = create_telemetry_app(settings)
+        authorize_telemetry_token(collector, "analytics-ingestion")
         collector.dependency_overrides[get_telemetry_sink] = provide_sink
         async with collector.router.lifespan_context(collector):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=collector), base_url="http://collector") as client:
@@ -104,7 +100,7 @@ async def test_admin_reader_queries_private_collector_records_after_application_
                 })
         assert len(runtimes) == 2
         assert runtimes[0] is not runtimes[1]
-        assert selected_settings[0] is collector_settings
+        assert selected_settings[0] is settings
         assert selected_settings[1] is settings
         with pytest.raises(TelemetryAnalyticsUnavailable):
             await runtimes[1].ensure_ready()

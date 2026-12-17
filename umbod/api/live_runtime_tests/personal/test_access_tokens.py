@@ -1,5 +1,4 @@
 import os
-from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -125,42 +124,31 @@ verified_user_stage = pytest.mark.skipif(
 )
 
 
-@pytest.fixture
-def token_has_expiry() -> bool:
-    return True
+@pytest.mark.live_signed_identity
+@verified_user_stage
+@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer former-shared-collector-secret"}])
+def test_running_collector_requires_personal_credentials(
+    runtime_endpoints: RuntimeEndpoints, headers: dict[str, str],
+) -> None:
+    response = httpx.post(
+        runtime_endpoints.otlp_base_url + "/v1/logs", json={}, headers=headers, timeout=10,
+    )
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
 
 
-@pytest.fixture
-def personal_token(
-    runtime_endpoints: RuntimeEndpoints, token_has_expiry: bool,
-) -> Iterator[tuple[PersonalAccessTokenMetadata, SecretStr]]:
-    headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
-    with httpx.Client(
-        base_url=runtime_endpoints.api_base_url,
-        headers=headers,
-        timeout=30,
-    ) as client:
-        response = client.post(
-            TOKEN_API_PATH,
-            json={
-                "permissions": {"telemetry": "write"},
-                "name": "Codex runtime verification",
-                "expires_at": (
-                    datetime.now(timezone.utc) + timedelta(hours=1)
-                ).isoformat() if token_has_expiry else None,
-            },
-        )
-        assert response.status_code == 201
-        assert response.headers["cache-control"] == "no-store"
-        data = response.json()
-        metadata = PersonalAccessTokenMetadata.model_validate(data["metadata"])
-        token = SecretStr(data["token"])
-        try:
-            assert (data["metadata"]["expires_at"] is not None) == token_has_expiry
-            yield metadata, token
-        finally:
-            revoked = client.delete(TOKEN_API_PATH + "/" + metadata.token_id)
-            assert revoked.status_code in (204, 404)
+@pytest.mark.live_signed_identity
+@verified_user_stage
+def test_collector_requires_telemetry_scope_on_workspace_access_tokens(
+    runtime_endpoints: RuntimeEndpoints,
+) -> None:
+    with httpx.Client(base_url=runtime_endpoints.otlp_base_url, timeout=10) as client:
+        for bearer, expected in (
+            (runtime_endpoints.bearer_token, 200),
+            (os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"], 403),
+        ):
+            response = client.post("/v1/traces", json={}, headers={"Authorization": "Bearer " + bearer})
+            assert response.status_code == expected
 
 
 @pytest.mark.live_signed_identity
@@ -201,10 +189,9 @@ def test_running_personal_token_allows_only_telemetry_ingestion(
 
 @pytest.mark.live_signed_identity
 @verified_user_stage
-def test_running_personal_log_counts_exclude_foreign_and_shared_exports(
+def test_running_personal_log_counts_exclude_foreign_exports(
     runtime_endpoints: RuntimeEndpoints,
     personal_token: tuple[PersonalAccessTokenMetadata, SecretStr],
-    otlp_bearer_token: str,
 ) -> None:
     _, token = personal_token
     source = f"personal-log-counts-{uuid4().hex}"
@@ -220,13 +207,12 @@ def test_running_personal_log_counts_exclude_foreign_and_shared_exports(
         "pagination": {"limit": 10, "offset": 0},
     }
     with httpx.Client(timeout=30) as client:
-        for credential in (token.get_secret_value(), otlp_bearer_token):
-            exported = client.post(
-                runtime_endpoints.otlp_base_url + "/v1/logs",
-                json=payload,
-                headers={"Authorization": "Bearer " + credential},
-            )
-            assert exported.status_code == 200
+        exported = client.post(
+            runtime_endpoints.otlp_base_url + "/v1/logs",
+            json=payload,
+            headers={"Authorization": "Bearer " + token.get_secret_value()},
+        )
+        assert exported.status_code == 200
         for credential, expected_count in (
             (runtime_endpoints.bearer_token, 1),
             (os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"], 0),
@@ -248,7 +234,6 @@ def test_running_personal_log_counts_exclude_foreign_and_shared_exports(
 def test_running_activity_reports_include_only_owned_exports(
     runtime_endpoints: RuntimeEndpoints,
     personal_token: tuple[PersonalAccessTokenMetadata, SecretStr],
-    otlp_bearer_token: str,
 ) -> None:
     _, token = personal_token
     session_id = f"activity-{uuid4().hex}"
@@ -268,12 +253,11 @@ def test_running_activity_reports_include_only_owned_exports(
     owner_headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
     foreign_headers = {"Authorization": "Bearer " + os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]}
     with httpx.Client(timeout=30) as client:
-        for credential in (token.get_secret_value(), otlp_bearer_token):
-            exported = client.post(
-                runtime_endpoints.otlp_base_url + "/v1/logs", json=payload,
-                headers={"Authorization": "Bearer " + credential},
-            )
-            assert exported.status_code == 200
+        exported = client.post(
+            runtime_endpoints.otlp_base_url + "/v1/logs", json=payload,
+            headers={"Authorization": "Bearer " + token.get_secret_value()},
+        )
+        assert exported.status_code == 200
         now = datetime.now(timezone.utc)
         selection = {
             "from": (now - timedelta(days=1)).isoformat(), "to": (now + timedelta(days=1)).isoformat(),

@@ -8,7 +8,6 @@ from umbod.core.telemetry import TelemetrySignal
 class CollectorOutageCause(Enum):
     STDOUT_UNAVAILABLE = ("stdout_delivery", "stdout_unavailable")
     ANALYTICS_UNAVAILABLE = ("analytics_append", "analytics_unavailable")
-    AUTHENTICATION_UNCONFIGURED = ("authentication", "authentication_unconfigured")
     VERIFIER_UNAVAILABLE = ("authentication", "verifier_unavailable")
 
 

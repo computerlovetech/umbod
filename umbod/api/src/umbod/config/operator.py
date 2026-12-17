@@ -80,7 +80,6 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
     otlp_host: str = "0.0.0.0"
     otlp_port: int = Field(default=4318, gt=0, le=65535)
     otlp_enabled: bool = False
-    otlp_bearer_token: str = Field(default="", repr=False)
     otlp_allow_unauthenticated: bool = False
     otlp_max_request_bytes: int = Field(default=defaults.OTLP_MAX_REQUEST_BYTES, gt=0)
 

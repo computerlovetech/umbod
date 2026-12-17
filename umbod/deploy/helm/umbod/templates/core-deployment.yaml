@@ -216,11 +216,6 @@ spec:
             - name: UMBOD_OTLP_ALLOW_UNAUTHENTICATED
               value: "false"
             {{- end }}
-            - name: UMBOD_OTLP_BEARER_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "telemetry.bearerTokenSecret.name is required" $.Values.telemetry.bearerTokenSecret.name | quote }}
-                  key: {{ $.Values.telemetry.bearerTokenSecret.key | quote }}
             {{- end }}
             {{- if not (hasKey $container.env "UMBOD_TELEMETRY_ANALYTICS_ENABLED") }}
             - name: UMBOD_TELEMETRY_ANALYTICS_ENABLED
@@ -248,7 +243,7 @@ spec:
             {{- if and $multipleReplicas $.Values.telemetry.enabled (eq $name "api") (ne $key $setting) (has $setting $rawArchiveSettings) }}
             {{- fail (printf "Multi-replica collection requires uppercase core.api.env.%s" $setting) }}
             {{- end }}
-            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_OTLP_ALLOW_UNAUTHENTICATED" "UMBOD_OTLP_BEARER_TOKEN" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
+            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_OTLP_ALLOW_UNAUTHENTICATED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
             {{- fail (printf "Multi-replica testing reserves core.%s.env.%s" $name $key) }}
             {{- end }}
             {{- if and (eq $.Values.config.filesystem.contentBackend "s3") (or (hasPrefix "UMBOD_FILESYSTEM_S3_" $setting) (hasPrefix "UMBOD_FILESYSTEM_CONTENT_" $setting) (has $setting (list "AWS_ENDPOINT_URL" "AWS_ENDPOINT_URL_S3"))) }}

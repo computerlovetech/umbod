@@ -4,10 +4,10 @@ import json
 import jwt
 from anyio import to_thread
 from jwt import PyJWKClient
-from jwt.exceptions import InvalidTokenError, PyJWKClientError, PyJWKSetError
+from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError, PyJWKSetError
 from pydantic import ValidationError
 
-from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError, JwtVerifier
+from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError, JwtVerificationUnavailable, JwtVerifier
 from umbod.core.connectors.downstream_mcp.adapters.identity import simulated_user_claims
 from umbod.core.connectors.downstream_mcp.personal.connections.development_identity_models import SimulatedUserIdentity
 
@@ -46,6 +46,8 @@ class ProductionJwksJwtVerifier:
                 audience=self.audience,
                 options={"require": ["iss", "aud", "exp", "sub"]},
             )
+        except PyJWKClientConnectionError as error:
+            raise JwtVerificationUnavailable() from error
         except (InvalidTokenError, PyJWKClientError, PyJWKSetError) as error:
             raise JwtVerificationError("Invalid JWT") from error
         return JwtClaims(claims=dict(claims))

@@ -34,7 +34,7 @@ done
 
 replicas=deploymentMode=cluster,core.replicaCount=2
 analytics=config.telemetryAnalytics.enabled=true
-collector=telemetry.enabled=true,telemetry.bearerTokenSecret.name=test
+collector=telemetry.enabled=true
 archive=core.api.env.UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED
 signals=core.api.env.UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS
 manifest="$workspace/core-replicas-analytics.yaml"
@@ -68,7 +68,7 @@ for flag in '' --skip-schema-validation; do
     reject ${flag} --set deploymentMode=cluster,core.replicaCount=2 --set-string "core.$key=false"
   done
   reject ${flag} --set "$replicas,$collector,$archive=true,$signals=true"
-  for key in UMBOD_OTLP_ALLOW_UNAUTHENTICATED umbod_otlp_allow_unauthenticated UMBOD_OTLP_BEARER_TOKEN; do
+  for key in UMBOD_OTLP_ALLOW_UNAUTHENTICATED umbod_otlp_allow_unauthenticated; do
     reject ${flag} --set "$replicas,$collector,$analytics,$archive=true,$signals=true,core.api.env.$key=true"
   done
   for consent in "$archive=true" "$signals=true" "$archive=true,$signals=false" "$archive=false,$signals=true" \

@@ -204,10 +204,9 @@ def test_configuration_validation_does_not_create_database_files(tmp_path: Path)
     assert list(tmp_path.iterdir()) == []
 
 
-def test_safe_inspection_exposes_separate_analytics_group_without_ingestion_secret() -> None:
+def test_safe_inspection_exposes_separate_analytics_group() -> None:
     config = AppConfig(
         telemetry_analytics={"enabled": True, "sqlite_path": "analytics.sqlite3"},
-        otlp_receiver={"bearer_token": "private-ingestion-token"},
     )
 
     inspection = inspect_app_config(config)
@@ -227,5 +226,3 @@ def test_safe_inspection_exposes_separate_analytics_group_without_ingestion_secr
         "raw_archive_all_signals": False,
         "raw_archive_retention_days": 30,
     }
-    assert "private-ingestion-token" not in inspection.model_dump_json()
-    assert "bearer_token" not in safe_app_config_dump(config)["otlp_receiver"]

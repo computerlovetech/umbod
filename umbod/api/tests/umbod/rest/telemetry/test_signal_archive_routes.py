@@ -5,11 +5,10 @@ from datetime import datetime, timezone
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from pydantic import SecretStr
 from starlette.types import Message, Receive, Scope, Send
 
+from tests.support.telemetry_authentication import TELEMETRY_OWNER, authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig
-from umbod.core.personal_access_tokens import TokenOwner
 from umbod.core.signals import Signal
 from umbod.core.telemetry import TelemetryExport, TelemetrySignal
 from umbod.core.telemetry.analytics import (
@@ -25,11 +24,9 @@ from umbod.core.telemetry.analytics import (
 from umbod.infrastructure import install_telemetry_receiver
 from umbod.rest.telemetry.dependencies import get_analytics_writer, get_raw_archive_all_signals, get_raw_archive_enabled, get_telemetry_sink
 from umbod.rest.telemetry.outages import CollectorOutage, CollectorOutageCause, get_collector_outage_publisher
-from umbod.rest.telemetry.token_authentication import get_telemetry_token_verifier
 
 pytestmark = pytest.mark.asyncio
 
-OWNER = TokenOwner(issuer="https://issuer.example.test", subject="alice")
 RESOURCE = b'"resource":{"attributes":[{"key":"user.id","value":{"stringValue":"mallory"}}]},'
 EXPORTS = {
     TelemetrySignal.LOGS: b'{ "resourceLogs":[{' + RESOURCE + b'"scopeLogs":[{"logRecords":[{"severityText":"INFO"}]}]}]}\n',
@@ -41,12 +38,6 @@ EXPORTS = {
         b'"spanId":"1234567890abcdef"}]}]}]}\n'
     ),
 }
-
-
-class PersonalTokenVerifier:
-    async def verify(self, token: SecretStr) -> TokenOwner:
-        assert token.get_secret_value() == "umbod_pat_alice"
-        return OWNER
 
 
 class ArchiveRecorder:
@@ -84,7 +75,7 @@ def archive() -> ArchiveRecorder:
 def transport(archive: ArchiveRecorder) -> ASGITransport:
     app = FastAPI()
     install_telemetry_receiver(app, AppConfig(
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="ingestion-secret"),
+        otlp_receiver=OtlpReceiverConfig(enabled=True, allow_unauthenticated=True),
     ))
 
     def enable_capture() -> bool:
@@ -98,7 +89,7 @@ def transport(archive: ArchiveRecorder) -> ASGITransport:
 
     app.dependency_overrides[get_analytics_writer] = recorder
     app.dependency_overrides[get_telemetry_sink] = recorder
-    app.dependency_overrides[get_telemetry_token_verifier] = PersonalTokenVerifier
+    authorize_telemetry_token(app, "ingestion-secret")
     publisher = app.dependency_overrides[get_collector_outage_publisher]()
     assert isinstance(publisher, Signal)
     publisher.connect("test.archive", archive.outages.append)
@@ -115,12 +106,14 @@ def transport(archive: ArchiveRecorder) -> ASGITransport:
 
 
 @pytest.mark.parametrize("signal", list(TelemetrySignal))
-@pytest.mark.parametrize("token,owner", [
-    ("ingestion-secret", UnownedLog(kind="unowned")),
-    ("umbod_pat_alice", OwnedLog(kind="owned", owner_id=analytics_owner_id(OWNER.issuer, OWNER.subject))),
+@pytest.mark.parametrize("credentials,owner", [
+    ({}, UnownedLog(kind="unowned")),
+    ({"Authorization": "Bearer ingestion-secret"}, OwnedLog(
+        kind="owned", owner_id=analytics_owner_id(TELEMETRY_OWNER.issuer, TELEMETRY_OWNER.subject),
+    )),
 ])
-async def test_success_follows_storage_of_exact_json_with_authenticated_owner(
-    transport: ASGITransport, archive: ArchiveRecorder, signal: TelemetrySignal, token: str, owner: LogOwnership,
+async def test_success_follows_storage_of_exact_json_with_request_ownership(
+    transport: ASGITransport, archive: ArchiveRecorder, signal: TelemetrySignal, credentials: dict[str, str], owner: LogOwnership,
 ) -> None:
     body = EXPORTS[signal]
     before = datetime.now(timezone.utc)
@@ -128,7 +121,7 @@ async def test_success_follows_storage_of_exact_json_with_authenticated_owner(
         response = await client.post(
             f"/v1/{signal.value}", content=gzip.compress(body),
             headers={
-                "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                **credentials, "Content-Type": "application/json",
                 "Content-Encoding": "gzip", "X-Owner-Id": "mallory",
             },
         )

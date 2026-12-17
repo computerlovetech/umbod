@@ -2,9 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from umbod.config import OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
-from umbod.config.app import AppConfig
-from umbod.config.telemetry import TelemetryAppConfig
+from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.infrastructure.telemetry import create_configured_analytics_runtime
 
@@ -42,11 +40,12 @@ async def test_enabled_config_uses_independent_database(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("enabled", [False, True])
-async def test_standalone_config_selects_analytics_storage(tmp_path: Path, enabled: bool) -> None:
+async def test_collector_config_selects_analytics_storage(tmp_path: Path, enabled: bool) -> None:
     path = tmp_path / "analytics.sqlite3"
-    config = TelemetryAppConfig(
+    config = AppConfig(
         runtime=RuntimeConfig(),
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="collector-test"),
+        connector_store={"type": "inmemory"},
+        otlp_receiver=OtlpReceiverConfig(enabled=True),
         telemetry_analytics=TelemetryAnalyticsConfig(enabled=enabled, sqlite_path=str(path)),
     )
     runtime = create_configured_analytics_runtime(config)

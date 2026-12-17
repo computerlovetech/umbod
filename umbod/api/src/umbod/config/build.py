@@ -249,7 +249,6 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
             host=operator.otlp_host,
             port=operator.otlp_port,
             enabled=operator.otlp_enabled,
-            bearer_token=operator.otlp_bearer_token,
             allow_unauthenticated=operator.otlp_allow_unauthenticated,
             max_request_bytes=operator.otlp_max_request_bytes,
         ),

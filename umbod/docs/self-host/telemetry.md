@@ -11,29 +11,20 @@ Let agents send their logs to Umbod so you can see what they do in [Insights](..
 
 ## Turn it on
 
-1. Create a secret with an ingestion token:
-
-    ```bash
-    kubectl -n umbod create secret generic umbod-telemetry \
-      --from-literal=UMBOD_OTLP_BEARER_TOKEN="$(openssl rand -hex 32)"
-    ```
-
-2. Add to your values file:
+1. Add to your values file:
 
     ```yaml
     telemetry:
       enabled: true
       publicBaseUrl: https://telemetry.example.com   # the address agents reach the collector at
-      bearerTokenSecret:
-        name: umbod-telemetry
 
     config:
       telemetryAnalytics:
         enabled: true
     ```
 
-3. Run the `helm upgrade --install` command from [Install](install.md#4-install) again.
-4. Make the collector reachable for your agents at `publicBaseUrl`, over HTTPS. It is the `umbod-telemetry` Service on port `4318`. Keep it off the public Umbod ingress.
+2. Run the `helm upgrade --install` command from [Install](install.md#4-install) again.
+3. Make the collector reachable for your agents at `publicBaseUrl`, over HTTPS. It is the `umbod-telemetry` Service on port `4318`. Keep it off the public Umbod ingress.
 
 `telemetry.enabled` turns on the collector. `config.telemetryAnalytics.enabled` stores the logs so the reports in [Insights](../use/insights.md) work. `publicBaseUrl` only tells the installer where to point agents.
 
@@ -41,7 +32,7 @@ Let agents send their logs to Umbod so you can see what they do in [Insights](..
 
 In **cluster mode**, enabling analytics creates `analytics_*` tables in the configured PostgreSQL database and schema. Every API replica uses the same tables for receipts, background processing, reports and retention. There is no local fallback on failure. Use a trusted schema, grant the application role permission to create tables and indexes there, protect database connections and backups, and budget up to eight extra database connections per API replica.
 
-Use identical PostgreSQL credentials, schema and retention settings on all replicas. The standalone collector command in cluster mode also reads `UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN` and `UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA`. For Helm's isolated multi-replica test profile, enabling collection requires analytics and both raw archive settings below. Do not opt in unless storing all three signals is approved.
+Use identical PostgreSQL credentials, schema and retention settings on all replicas. `umbod telemetry serve` uses the same server configuration as the API, including authentication, root secret and application database. Point it at the same token registry so issuance and revocation apply to both processes. For Helm's isolated multi-replica test profile, enabling collection requires analytics and both raw archive settings below. Do not opt in unless storing all three signals is approved.
 
 In **standalone mode**, analytics still uses its own SQLite file, even when application storage uses PostgreSQL. Do not share that file across nodes. Switching deployment modes does not import, delete or merge existing SQLite history. Back it up before switching; PostgreSQL reports only show data in the selected database and schema.
 
@@ -55,18 +46,24 @@ To configure an exporter by hand:
 | --- | --- |
 | Protocol | OTLP over HTTP, JSON or protobuf. gRPC is not supported |
 | Endpoints | `/v1/logs`, `/v1/metrics`, `/v1/traces` |
-| Authorization | `Bearer <token>`: the ingestion token, or a user's [personal access token](../reference/rest-api.md#personal-access-tokens) |
+| Authorization | `Bearer <token>`: a user's [personal access token](../reference/rest-api.md#personal-access-tokens) or a signed workspace access token with `telemetry:write` |
 | Maximum request size | 10 MiB |
 
-Exports sent with the shared ingestion token are not attributed to a user. Only logs feed current reports. A log dimension containing a NUL character is treated as missing; the original payload is unchanged when archived. By default the collector sends exports to standard output. Enabling the all-signal archive replaces that output with durable storage.
+Use a separate personal token for each user's exporter. For OAuth, the workspace issuer must grant `telemetry:write` in the access token's space-separated `scope` or `scp` claim, with the same issuer and API audience used by REST. Use an API audience distinct from the OIDC client ID. If the audience includes the client ID, the issuer must explicitly identify access tokens with `token_use: access` or the signed `at+jwt` header type. ID tokens, cookies and MCP agent credentials are not ingestion credentials.
+
+When upgrading, remove `telemetry.bearerTokenSecret` and the old shared secret. Switch exporters to user credentials before upgrading. Existing unowned records stay unowned. Only local development can explicitly allow requests without credentials; supplied credentials are always verified.
+
+Umbod attributes exports to the verified issuer and subject, not to names in the payload. Only logs feed current log reports. A log dimension containing a NUL character is treated as missing; the original payload is unchanged when archived. By default the collector sends exports to standard output. Enabling the all-signal archive replaces that output with durable storage.
 
 **Check:** send one test log and expect `200`. It then shows up in **Administration → Insights → Log analytics**.
 
 | Response | Cause |
 | --- | --- |
 | `401` | Wrong or missing token |
+| `403` | Workspace token lacks `telemetry:write` |
 | `413` | Batch too large |
 | `415` | Wrong content type or encoding |
+| `503` | Ingestion is disabled, or verification or storage is unavailable |
 
 ## Raw telemetry archive
 
@@ -92,7 +89,7 @@ PostgreSQL workers use the database clock and skip locked receipts. No leader el
 
 `GET /api/me/activity/collection` reports retained batches for the signed-in account. Supply RFC 3339 timestamps for `from` (inclusive) and `to` (exclusive), up to 90 days apart. Optionally select a single `signal`: `logs`, `metrics` or `traces`.
 
-Counts are grouped by signal and processing state, not by operation. The report includes the last receipt time and the age of the oldest pending batch in that window. Shared-token traffic and expired batches are excluded. An empty result does not prove that no exports arrived. The report does not yet identify gaps or attribute receipts to harnesses.
+Counts are grouped by signal and processing state, not by operation. The report includes the last receipt time and the age of the oldest pending batch in that window. Unowned traffic and expired batches are excluded. An empty result does not prove that no exports arrived. The report does not yet identify gaps or attribute receipts to harnesses.
 
 ## Mark your own activity
 

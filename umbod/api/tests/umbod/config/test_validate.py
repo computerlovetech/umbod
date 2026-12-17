@@ -42,7 +42,6 @@ def test_enabled_otlp_port_must_be_distinct_from_all_service_ports(
     with raises(ValueError, match="UMBOD_OTLP_PORT must be distinct"):
         _config(
             monkeypatch, UMBOD_OTLP_ENABLED="true", UMBOD_OTLP_PORT=port,
-            UMBOD_OTLP_BEARER_TOKEN="ingestion-test",
             UMBOD_REST_PORT="8000", UMBOD_REST_METRICS_PORT="8001",
             UMBOD_MCP_PORT="9001", UMBOD_MCP_METRICS_PORT="9002",
         )

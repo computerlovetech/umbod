@@ -14,12 +14,7 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.infrastructure import install_telemetry_receiver
 from umbod.rest.telemetry.dependencies import get_telemetry_sink
-from umbod.rest.telemetry.token_authentication import (
-    DatabaseTelemetryTokenVerifier,
-    TelemetryPersonalAccessTokenVerifier,
-    get_telemetry_token_verifier,
-    install_telemetry_token_verifier,
-)
+from umbod.rest.authentication.access_tokens import install_access_token_verifier
 
 from .test_application_boundary import URL, body
 
@@ -58,14 +53,14 @@ def local_api(
             "environment": "development",
             "simulated_user_id": "local-pat-user",
         },
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="legacy-token"),
+        otlp_receiver=OtlpReceiverConfig(enabled=True),
     )
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
     app = create_app_with_dependency_factories(factories)
     collector = FastAPI()
     install_telemetry_receiver(collector, settings)
-    install_telemetry_token_verifier(collector, runtime, settings)
+    install_access_token_verifier(collector, runtime, settings)
     collector.dependency_overrides[get_telemetry_sink] = accepted_sink
     with TestClient(app) as user, TestClient(collector) as ingestion:
         yield LocalApi(
@@ -124,28 +119,19 @@ def test_local_tokens_in_reused_registry_are_denied_outside_full_local_gate(
     assert local_api.collector.post("/v1/logs", json={}, headers=headers).status_code == 200
     changed_section = getattr(local_api.settings, section).model_copy(update={field: value})
     changed_settings = local_api.settings.model_copy(update={section: changed_section})
-    install_telemetry_token_verifier(
+    install_access_token_verifier(
         local_api.collector_app, local_api.runtime, changed_settings
     )
     denied = local_api.collector.post("/v1/logs", json={}, headers=headers)
     assert denied.status_code == 401
-    install_telemetry_token_verifier(
+    install_access_token_verifier(
         local_api.collector_app, local_api.runtime, local_api.settings
     )
     assert local_api.collector.post("/v1/logs", json={}, headers=headers).status_code == 200
 
 
-def test_collector_verifier_with_local_tokens_disabled_denies_local_namespace_tokens(
-    local_api: LocalApi,
-) -> None:
-    created = local_api.user.post(URL, json=body())
-    assert created.status_code == 201
-    def default_verifier() -> TelemetryPersonalAccessTokenVerifier:
-        return DatabaseTelemetryTokenVerifier(local_api.runtime, False)
-
-    local_api.collector_app.dependency_overrides[get_telemetry_token_verifier] = default_verifier
+def test_simulated_workspace_login_cannot_authenticate_arbitrary_bearers(local_api: LocalApi) -> None:
     denied = local_api.collector.post(
-        "/v1/logs", json={},
-        headers={"Authorization": "Bearer " + created.json()["token"]},
+        "/v1/logs", json={}, headers={"Authorization": "Bearer arbitrary"},
     )
     assert denied.status_code == 401

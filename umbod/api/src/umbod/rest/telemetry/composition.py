@@ -13,7 +13,6 @@ from umbod.rest.telemetry.observations import (
 )
 
 from umbod.config import AppConfig, OtlpReceiverConfig
-from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.telemetry.analytics import (
     TelemetryAnalyticsReader,
     TelemetryAnalyticsRuntime,
@@ -33,11 +32,10 @@ from umbod.rest.telemetry.outage_logging import CollectorOutageLoggingReceiver
 from umbod.rest.telemetry.outages import CollectorOutage, get_collector_outage_publisher
 from umbod.rest.telemetry.responses import telemetry_error_response
 from umbod.rest.telemetry.routes import router
-from umbod.rest.telemetry.token_authentication import install_unavailable_telemetry_token_verifier
 
 
 def install_telemetry_receiver(
-    app: FastAPI, config: AppConfig | TelemetryAppConfig, metrics: CollectorMetricsRecorder,
+    app: FastAPI, config: AppConfig, metrics: CollectorMetricsRecorder,
 ) -> None:
     if config.otlp_receiver.allow_unauthenticated and config.runtime.profile != "local":
         raise ValueError("Unauthenticated telemetry ingestion is only allowed locally")
@@ -59,7 +57,6 @@ def install_telemetry_receiver(
         return config.otlp_receiver
 
     install_analytics_dependencies(app, create_disabled_analytics_runtime())
-    install_unavailable_telemetry_token_verifier(app)
 
     def provide_raw_archive_all_signals() -> bool:
         return config.telemetry_analytics.raw_archive_all_signals

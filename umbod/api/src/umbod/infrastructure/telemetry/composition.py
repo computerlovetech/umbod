@@ -3,7 +3,6 @@ from pathlib import Path
 
 from umbod.config.app import AppConfig
 from umbod.config.defaults import TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS
-from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.telemetry.analytics import (
     ArchivedLogWriteBatch,
     ArchivedSignalBatch,
@@ -56,12 +55,12 @@ class DisabledTelemetryAnalyticsRuntime:
         raise TelemetryAnalyticsUnavailable("Telemetry analytics is disabled")
 
 
-def create_configured_analytics_runtime(config: AppConfig | TelemetryAppConfig) -> TelemetryAnalyticsRuntime:
+def create_configured_analytics_runtime(config: AppConfig) -> TelemetryAnalyticsRuntime:
     return create_configured_analytics_runtime_with_schedule(config, ASYNCIO_ARCHIVE_RETENTION_SCHEDULE)
 
 
 def create_configured_analytics_runtime_with_schedule(
-    config: AppConfig | TelemetryAppConfig,
+    config: AppConfig,
     retention_schedule: ArchiveRetentionSchedule,
 ) -> TelemetryAnalyticsRuntime:
     if not config.telemetry_analytics.enabled:
@@ -103,7 +102,7 @@ def create_configured_analytics_runtime_with_schedule(
     return runtime
 
 
-def analytics_protected_paths(config: AppConfig | TelemetryAppConfig) -> tuple[Path, ...]:
+def analytics_protected_paths(config: AppConfig) -> tuple[Path, ...]:
     if not isinstance(config, AppConfig) or config.connector_store.type != "sqlite":
         return ()
     application_path = config.connector_store.sqlite_path

@@ -14,6 +14,7 @@ description: "FastAPI delivery for administration, authenticated users, system e
 - [skills/](./skills/README.md) — Administrator-only source configuration, publication, and group skill grants.
 - [agent_tokens/](./agent_tokens/README.md) — Administrator lifecycle endpoints for MCP-only agent tokens.
 - [authentication/](./authentication/) — Authentication and cookie safeguards.
+- [authentication/access_tokens.py](./authentication/access_tokens.py) — Scoped access checks for workspace JWTs and personal tokens with verified owner resolution.
 - [authentication/membership.py](./authentication/membership.py) — Shared request-scoped caller snapshot for group authorization.
 - [connectors/](./connectors/README.md) — Connector administration and personal delivery.
 - [dependencies.py](./dependencies.py) — Shared dependency providers.

@@ -6,8 +6,8 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
 )
 
+from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
-from umbod.config.telemetry import TelemetryAppConfig
 from umbod.core.telemetry import TelemetryExport, TelemetrySink
 from umbod.core.telemetry.analytics import (
     InstanceScope,
@@ -38,9 +38,14 @@ class RecordingSink:
 async def test_standalone_collector_retains_protobuf_logs_across_application_reconstruction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = TelemetryAppConfig(
-        runtime=RuntimeConfig(profile="production"),
-        otlp_receiver=OtlpReceiverConfig(enabled=True, bearer_token="collector-token"),
+    settings = AppConfig(
+        runtime=RuntimeConfig(profile="production", auth="auth0"),
+        connector_store={"type": "inmemory"},
+        admin_authentication={
+            "mode": "jwt", "environment": "production", "jwks_url": "https://issuer.example.test/jwks",
+        },
+        oidc={"issuer_url": "https://issuer.example.test/", "audience": "api"},
+        otlp_receiver=OtlpReceiverConfig(enabled=True),
         telemetry_analytics=TelemetryAnalyticsConfig(enabled=False),
     )
     request = ExportLogsServiceRequest(
@@ -96,9 +101,9 @@ async def test_standalone_collector_retains_protobuf_logs_across_application_rec
         pagination={"limit": 10, "offset": 0},
     )
     persistence = create_inmemory_runtime()
-    selected_settings: list[AppConfig | TelemetryAppConfig] = []
+    selected_settings: list[AppConfig] = []
 
-    def select_runtime(config: AppConfig | TelemetryAppConfig) -> TelemetryAnalyticsRuntime:
+    def select_runtime(config: AppConfig) -> TelemetryAnalyticsRuntime:
         selected_settings.append(config)
         return InMemoryTelemetryAnalyticsRuntime(persistence.database, persistence.readiness)
 
@@ -110,6 +115,7 @@ async def test_standalone_collector_retains_protobuf_logs_across_application_rec
     try:
         monkeypatch.setattr(telemetry_application, "create_configured_analytics_runtime", select_runtime)
         app = create_telemetry_app(settings)
+        authorize_telemetry_token(app, "collector-token")
         app.dependency_overrides[get_telemetry_sink] = provide_sink
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://collector") as client:

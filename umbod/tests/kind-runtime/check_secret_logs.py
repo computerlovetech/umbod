@@ -6,7 +6,7 @@ from urllib.parse import unquote
 
 
 S3_CREDENTIAL_MARKER = re.compile(r"x-amz-(?:signature|credential|security-token)", re.IGNORECASE)
-AGENT_CREDENTIAL_MARKER = re.compile(r"umbod_agent_v1_[0-9a-f]{32}_[A-Za-z0-9_-]{43}")
+ACCESS_TOKEN_MARKER = re.compile(r"umbod_(?:agent|pat)_v1_[0-9a-f]{32}_[A-Za-z0-9_-]{43}")
 
 
 def decoded_log_line(line: str) -> str:
@@ -19,7 +19,7 @@ def decoded_log_line(line: str) -> str:
 
 
 def sensitive_values() -> list[str]:
-    values = [os.environ[key] for key in ("UMBOD_TEST_OTLP_BEARER_TOKEN", "UMBOD_TEST_ROOT_SECRET", "UMBOD_TEST_BEARER_TOKEN", "UMBOD_TEST_BEARER_TOKEN_B", "UMBOD_TEST_AWS_ACCESS_KEY_ID", "UMBOD_TEST_AWS_SECRET_ACCESS_KEY") if os.environ.get(key)]
+    values = [os.environ[key] for key in ("UMBOD_TEST_ROOT_SECRET", "UMBOD_TEST_BEARER_TOKEN", "UMBOD_TEST_BEARER_TOKEN_B", "UMBOD_TEST_AWS_ACCESS_KEY_ID", "UMBOD_TEST_AWS_SECRET_ACCESS_KEY") if os.environ.get(key)]
     proxy_tokens = os.environ.get("UMBOD_TEST_PERSONAL_PROXY_TOKENS", "")
     if proxy_tokens and Path(proxy_tokens).exists():
         values.extend(Path(proxy_tokens).read_text().splitlines())
@@ -33,7 +33,7 @@ def check_secret_logs(output: str) -> None:
         any(value in output for value in sensitive_values())
         or re.search(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", output)
         or S3_CREDENTIAL_MARKER.search(decoded_log_line(output))
-        or AGENT_CREDENTIAL_MARKER.search(decoded_log_line(output))
+        or ACCESS_TOKEN_MARKER.search(decoded_log_line(output))
     ):
         raise SystemExit("Sensitive credentials or OAuth parameters appeared in service stdout")
 
@@ -47,7 +47,7 @@ def redacted_diagnostics(output: str) -> str:
     redacted = re.sub(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", "[REDACTED JWT]", redacted)
     redacted = re.sub(r"kind-personal-(?:downstream|refresh)-token-[A-Za-z0-9_-]+", "[REDACTED TOKEN]", redacted)
     redacted = "".join(
-        "[REDACTED AGENT TOKEN]\n" if AGENT_CREDENTIAL_MARKER.search(decoded_log_line(line)) else line
+        "[REDACTED ACCESS TOKEN]\n" if ACCESS_TOKEN_MARKER.search(decoded_log_line(line)) else line
         for line in redacted.splitlines(keepends=True)
     )
     redacted = re.sub(r"kind-personal-dcr-secret-[A-Za-z0-9_-]+", "[REDACTED CLIENT SECRET]", redacted)

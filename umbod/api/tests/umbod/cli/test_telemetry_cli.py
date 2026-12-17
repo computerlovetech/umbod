@@ -1,8 +1,10 @@
+import asyncio
 import os
 import socket
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -11,6 +13,12 @@ import pytest
 from typer.testing import CliRunner
 
 from umbod.cli.main import app
+from umbod.config import load_server_app_config
+from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
+from umbod.core.personal_access_tokens import (
+    IssuePersonalAccessToken, create_personal_access_token_service, personal_access_token_policy,
+)
+from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +29,7 @@ def isolated_telemetry_environment(
         if name.upper().startswith("UMBOD_"):
             monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UMBOD_ROOT_SECRET", "secret token")
 
 
 @pytest.fixture
@@ -74,20 +83,15 @@ def test_telemetry_serve_preserves_explicit_cli_overrides(
     assert uvicorn_run.call_args.kwargs["reload"]
 
 
-def test_telemetry_serve_production_needs_no_rest_authentication(
+def test_telemetry_serve_requires_server_authentication_and_storage(
     monkeypatch: pytest.MonkeyPatch, uvicorn_run: Mock
 ) -> None:
     monkeypatch.setenv("UMBOD_PROFILE", "production")
     monkeypatch.setenv("UMBOD_OTLP_ENABLED", "true")
-    monkeypatch.setenv("UMBOD_OTLP_BEARER_TOKEN", "receiver-token")
-    monkeypatch.setenv("UMBOD_REST_PORT", "invalid")
-    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "invalid")
-    monkeypatch.setenv("UMBOD_AUTH", "invalid")
-
     result = CliRunner().invoke(app, ["telemetry", "serve"])
 
-    assert result.exit_code == 0, result.output
-    uvicorn_run.assert_called_once()
+    assert result.exit_code == 1
+    uvicorn_run.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -96,8 +100,6 @@ def test_telemetry_serve_production_needs_no_rest_authentication(
         ("UMBOD_OTLP_PORT", "0"),
         ("UMBOD_OTLP_PORT", "65536"),
         ("UMBOD_OTLP_ENABLED", "invalid"),
-        ("UMBOD_OTLP_BEARER_TOKEN", "secret token"),
-        ("UMBOD_OTLP_BEARER_TOKEN", ""),
         ("UMBOD_PROFILE", "staging"),
     ],
 )
@@ -105,7 +107,6 @@ def test_telemetry_serve_rejects_config_without_echoing_secrets(
     monkeypatch: pytest.MonkeyPatch, uvicorn_run: Mock, name: str, value: str
 ) -> None:
     monkeypatch.setenv("UMBOD_OTLP_ENABLED", "true")
-    monkeypatch.setenv("UMBOD_OTLP_BEARER_TOKEN", "secret token")
     monkeypatch.setenv(name, value)
 
     result = CliRunner().invoke(app, ["telemetry", "serve"])
@@ -162,6 +163,27 @@ def _wait_for_telemetry_health(client: httpx.Client, process: subprocess.Popen[b
         time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
 
 
+async def _issue_export_credential() -> str:
+    settings = load_server_app_config(".env")
+    runtime = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
+    try:
+        await runtime.readiness.ensure_ready()
+        service = create_personal_access_token_service(runtime.database, personal_access_token_policy())
+        issued = await service.issue(
+            CallerContext(
+                authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
+                subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://example.test/"), subject="alice"),
+            ),
+            IssuePersonalAccessToken(
+                name="Standalone collector", audience="umbod:telemetry", scopes=("telemetry:write",),
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            ),
+        )
+        return issued.token.get_secret_value()
+    finally:
+        await runtime.shutdown()
+
+
 def test_telemetry_cli_serves_authenticated_production_receiver_in_subprocess(
     unused_tcp_port: int, tmp_path: Path
 ) -> None:
@@ -175,11 +197,17 @@ def test_telemetry_cli_serves_authenticated_production_receiver_in_subprocess(
             "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "src"),
             "UMBOD_PROFILE": "production",
             "UMBOD_OTLP_ENABLED": "true",
-            "UMBOD_OTLP_BEARER_TOKEN": "subprocess-collector-token",
+            "UMBOD_ROOT_SECRET": "receiver-test-secret",
+            "UMBOD_AUTH": "auth0",
+            "UMBOD_OIDC_DOMAIN": "example.test",
+            "UMBOD_OIDC_CLIENT_ID": "client",
+            "UMBOD_OIDC_CLIENT_SECRET": "client-secret",
+            "UMBOD_OIDC_AUDIENCE": "api",
             "UMBOD_OTLP_HOST": "127.0.0.1",
             "UMBOD_OTLP_PORT": str(unused_tcp_port),
         }
     )
+    token = asyncio.run(_issue_export_credential())
     with (tmp_path / "telemetry-process.log").open("w+") as process_output:
         process = subprocess.Popen(
             [
@@ -208,7 +236,9 @@ def test_telemetry_cli_serves_authenticated_production_receiver_in_subprocess(
                     json={},
                     headers={"Authorization": "Bearer subprocess-collector-token"},
                 )
-                assert response.status_code == 200
+                assert response.status_code == 401
+                accepted = client.post("/v1/logs", json={}, headers={"Authorization": f"Bearer {token}"})
+                assert accepted.status_code == 200
                 assert client.get("/api/admin/connectors").status_code == 404
         finally:
             process.terminate()

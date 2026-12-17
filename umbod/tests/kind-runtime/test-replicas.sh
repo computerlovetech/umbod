@@ -41,11 +41,10 @@ for attempt in {1..60}; do
     sleep 1
 done
 docker exec "$postgres" pg_isready -h 127.0.0.1 -U postgres
-openssl rand -hex 24 | tr -d '\n' | "${kube[@]}" create secret generic replica-collector --from-file=UMBOD_OTLP_BEARER_TOKEN=/dev/stdin
 helm --kube-context "$context" install "$release" "$chart" -f "$chart/ci/kind-values.yaml" \
     --set-string "core.image.tag=${image##*:}" \
     --set deploymentMode=cluster,core.replicaCount=2,config.telemetryAnalytics.enabled=true \
-    --set telemetry.enabled=true,telemetry.bearerTokenSecret.name=replica-collector \
+    --set telemetry.enabled=true \
     --set-string core.api.env.UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED=true \
     --set-string core.api.env.UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS=true \
     --set config.publicOrigins.api=https://umbod-runtime.kind.invalid \
@@ -84,7 +83,7 @@ for attempt in {1..30}; do
         JOIN analytics_raw_batches r ON l.raw_batch_id = r.id
         JOIN analytics_projection_evidence e ON e.receipt_id = r.id AND e.position = l.raw_record_index
         WHERE l.event_name = 'replica.analytics.check' AND r.projection_state = 'completed'
-          AND e.owner_id IS NULL AND e.signal = 'logs'")
+          AND e.owner_id = r.owner_id AND l.owner_id = r.owner_id AND e.signal = 'logs'")
     if [[ "$projected" == 1 ]]; then break; fi
     sleep 1
 done

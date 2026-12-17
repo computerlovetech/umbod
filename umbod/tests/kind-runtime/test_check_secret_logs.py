@@ -35,8 +35,9 @@ def test_dynamic_registration_secrets_are_detected_and_fully_redacted() -> None:
 
 
 @pytest.mark.parametrize("percent_encoded", [False, True])
-def test_agent_bearer_diagnostics_are_detected_and_redacted(percent_encoded: bool) -> None:
-    bearer = "umbod_agent_v1_" + "a" * 32 + "_" + "b" * 43
+@pytest.mark.parametrize("kind", ["agent", "pat"])
+def test_bearer_diagnostics_are_detected_and_redacted(percent_encoded: bool, kind: str) -> None:
+    bearer = f"umbod_{kind}_v1_" + "a" * 32 + "_" + "b" * 43
     if percent_encoded:
         bearer = "".join(f"%{byte:02x}" for byte in bearer.encode())
     output = "safe before\nAuthorization: Bearer " + bearer + "\nsafe after\n"
@@ -44,7 +45,7 @@ def test_agent_bearer_diagnostics_are_detected_and_redacted(percent_encoded: boo
     with pytest.raises(SystemExit, match="Sensitive credentials"):
         check_secret_logs(output)
     redacted = redacted_diagnostics(output)
-    assert redacted == "safe before\n[REDACTED AGENT TOKEN]\nsafe after\n"
+    assert redacted == "safe before\n[REDACTED ACCESS TOKEN]\nsafe after\n"
     check_secret_logs(redacted)
 
 

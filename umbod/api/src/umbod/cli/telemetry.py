@@ -8,7 +8,6 @@ from typing import Annotated, Any, Optional
 import typer
 
 from umbod.config import load_server_app_config
-from umbod.config.telemetry import load_telemetry_app_config
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.core.telemetry.analytics.backfill import (
     BackfillSelectionLimitExceeded,
@@ -61,7 +60,7 @@ class ServeCommand:
 
     def __call__(self, **kwargs: Any) -> None:
         try:
-            settings = load_telemetry_app_config(".env")
+            settings = load_server_app_config(".env")
         except ValueError:
             typer.echo("Invalid telemetry configuration.", err=True)
             raise typer.Exit(code=1) from None

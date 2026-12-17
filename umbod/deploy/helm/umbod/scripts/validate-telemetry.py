@@ -36,7 +36,7 @@ def main() -> None:
     require("otlp-http" not in configured_disabled.stdout, "advertising a collector URL must not enable its listener")
     require(document(configured_disabled.stdout, "ingress.yaml") == document(baseline.stdout, "ingress.yaml"), "advertising a collector URL must not expose ingestion")
     for port, service_port, public_base in ((4318, 4318, "https://collector.example/otlp"), (14318, 14319, "http://localhost:14319")):
-        result = render(chart, {"ingress": {"enabled": True}, "telemetry": {"enabled": True, "publicBaseUrl": public_base, "port": port, "servicePort": service_port, "bearerTokenSecret": {"name": "collector-secret", "key": "token"}}})
+        result = render(chart, {"ingress": {"enabled": True}, "telemetry": {"enabled": True, "publicBaseUrl": public_base, "port": port, "servicePort": service_port}})
         require(result.returncode == 0, result.stderr)
         core = document(result.stdout, "core-deployment.yaml")
         api, mcp = core.split("        - name: mcp\n")
@@ -45,8 +45,7 @@ def main() -> None:
         require(re.search(rf'name: UMBOD_OTLP_PUBLIC_BASE_URL\s+value: "{re.escape(public_base)}"', api) is not None, "API must receive the operator-declared public collector base URL")
         for key, value in (("ENABLED", "true"), ("HOST", "0.0.0.0"), ("PORT", str(port))):
             require(re.search(rf'name: UMBOD_OTLP_{key}\s+value: "{value}"', api) is not None, f"collector {key} mismatch")
-        require('name: "collector-secret"' in api and 'key: "token"' in api and "secretKeyRef:" in api, "API must use dedicated token secret")
-        require("UMBOD_OTLP_" not in mcp and "collector-secret" not in mcp and "otlp-http" not in mcp, "MCP must not receive collector configuration")
+        require("UMBOD_OTLP_" not in mcp and "otlp-http" not in mcp, "MCP must not receive collector configuration")
         service = document(result.stdout, "telemetry.yaml")
         require("kind: Deployment" not in service and "kind: PersistentVolumeClaim" not in service, "collector must not have independent deployment or storage")
         require(f"port: {service_port}" in service and "targetPort: otlp-http" in service and "type: ClusterIP" in service and "component: core" in service, "private collector service must select core pod")
@@ -54,28 +53,27 @@ def main() -> None:
         require(result.stdout.count("kind: Deployment\n") == baseline.stdout.count("kind: Deployment\n"), "collector must not add a deployment")
         subprocess.run(["kubeconform", "-strict", "-summary"], input=result.stdout, text=True, check=True)
     invalid = [
-        {"enabled": "true"}, {"enabled": True},
+        {"enabled": "true"},
         *[{"publicBaseUrl": value} for value in (None, 4318, "relative", "http://collector.example", "https://user:pass@collector.example", "https://collector.example?x=1", "https://collector.example#fragment", "https://collector.example/with space")],
-        {"enabled": True, "bearerTokenSecret": {"name": " "}},
+        {"enabled": True, "bearerTokenSecret": {"name": "legacy-secret"}},
         {"port": 0}, {"port": 65536}, {"servicePort": 0}, {"servicePort": 65536},
-        {"bearerTokenSecret": {"key": ""}}, {"bearerTokenSecret": {"key": "bad/key"}},
         {"bearerToken": "literal"}, {"host": "0.0.0.0"},
         {"image": {}}, {"analytics": {}}, {"persistence": {}}, {"resources": {}},
     ]
     for telemetry in invalid:
         require(render(chart, {"telemetry": telemetry}).returncode != 0, f"unsafe telemetry values accepted: {telemetry}")
     for port in (8000, 8011, 8001, 8012):
-        values = {"telemetry": {"enabled": True, "port": port, "bearerTokenSecret": {"name": "collector-secret"}}}
+        values = {"telemetry": {"enabled": True, "port": port}}
         require(render(chart, values).returncode != 0, f"collector port collision accepted: {port}")
         values["telemetry"]["enabled"] = False
         require(render(chart, values).returncode == 0, "disabled collector must not reserve its port")
     for component in ("api", "mcp"):
-        for key in ("UMBOD_OTLP_ENABLED", "UMBOD_OTLP_HOST", "UMBOD_OTLP_PORT", "UMBOD_OTLP_BEARER_TOKEN", "UMBOD_OTLP_PUBLIC_BASE_URL", "UMBOD_REST_METRICS_PORT", "UMBOD_MCP_METRICS_PORT"):
+        for key in ("UMBOD_OTLP_ENABLED", "UMBOD_OTLP_HOST", "UMBOD_OTLP_PORT", "UMBOD_OTLP_PUBLIC_BASE_URL", "UMBOD_REST_METRICS_PORT", "UMBOD_MCP_METRICS_PORT"):
             require(render(chart, {"core": {component: {"env": {key: "override"}}}}).returncode != 0, "managed listener settings must reject environment overrides")
     for component in ("api", "mcp", "frontend", "telemetry"):
         require(render(chart, {"ingress": {"paths": {component: "/v1"}}}).returncode != 0, "ingress must reject OTLP path overrides")
     for component in ("api", "mcp"):
-        values = {"core": {component: {"port": 14318}}, "telemetry": {"enabled": True, "port": 14318, "bearerTokenSecret": {"name": "collector-secret"}}}
+        values = {"core": {component: {"port": 14318}}, "telemetry": {"enabled": True, "port": 14318}}
         require(render(chart, values).returncode != 0, "custom application port collision accepted")
 
 

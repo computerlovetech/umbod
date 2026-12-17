@@ -202,7 +202,6 @@
                         "UMBOD_OTLP_ENABLED",
                         "UMBOD_OTLP_HOST",
                         "UMBOD_OTLP_PORT",
-                        "UMBOD_OTLP_BEARER_TOKEN",
                         "UMBOD_OTLP_PUBLIC_BASE_URL",
                         "UMBOD_REST_METRICS_PORT",
                         "UMBOD_MCP_METRICS_PORT",
@@ -237,7 +236,6 @@
                         "UMBOD_OTLP_ENABLED",
                         "UMBOD_OTLP_HOST",
                         "UMBOD_OTLP_PORT",
-                        "UMBOD_OTLP_BEARER_TOKEN",
                         "UMBOD_OTLP_PUBLIC_BASE_URL",
                         "UMBOD_REST_METRICS_PORT",
                         "UMBOD_MCP_METRICS_PORT",
@@ -293,8 +291,7 @@
         "enabled",
         "publicBaseUrl",
         "port",
-        "servicePort",
-        "bearerTokenSecret"
+        "servicePort"
       ],
       "properties": {
         "enabled": {
@@ -314,48 +311,8 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 65535
-        },
-        "bearerTokenSecret": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "name",
-            "key"
-          ],
-          "properties": {
-            "name": {
-              "type": "string",
-              "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-            },
-            "key": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9._-]+$"
-            }
-          }
         }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "enabled": {
-                "const": true
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "bearerTokenSecret": {
-                "properties": {
-                  "name": {
-                    "minLength": 1
-                  }
-                }
-              }
-            }
-          }
-        }
-      ]
+      }
     },
     "frontend": {
       "type": "object",

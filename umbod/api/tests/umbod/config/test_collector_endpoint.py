@@ -60,9 +60,7 @@ def test_collector_url_rejects_unsafe_or_malformed_values(url: str) -> None:
 
 
 def test_enabled_receiver_does_not_require_public_url() -> None:
-    config = build_app_config(
-        OperatorSettings(_env_file=None, otlp_enabled=True, otlp_bearer_token="ingestion-secret")
-    )
+    config = build_app_config(OperatorSettings(_env_file=None, otlp_enabled=True))
     assert config.otlp_receiver.enabled is True
     assert config.endpoints.collector_base_url == ""
     assert AppConfig(otlp_receiver={"enabled": True}).endpoints.collector_base_url == ""
