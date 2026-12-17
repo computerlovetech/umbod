@@ -25,22 +25,16 @@ from umbod.core.publishing.factories import ConfiguredConnectorPublishingStoreFa
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
-from umbod.core.network.http import AsyncHttpClient
 from umbod.infrastructure import (
     ConfiguredPersistenceRuntimeProvider,
-    OutboundHttpBackend,
-    OutboundHttpClientFactory,
-    OutboundHttpClientOptions,
     open_portable_tool_runtime,
 )
-from umbod.async_lifecycle import complete_cleanup
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
-from typing import Literal
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.http_metadata import HttpMetadataStarlette
 from fastmcp import FastMCP
@@ -63,6 +57,7 @@ from umbod.core.capabilities.tools.names import PublicToolIdentity
 from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
 from umbod_sdk.connectors.discovery import load_connector_plugins
 from umbod.mcp.agent_instructions import register_agent_instructions
+from umbod.mcp.administrator.gateway import mount_administrator_gateways
 from umbod.mcp.agent_behaviour.composition import register_configured_agent_behaviour
 from umbod.mcp.agent_behaviour.reservations import ensure_connector_tool_name_available
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES
@@ -76,8 +71,7 @@ from umbod.core.capabilities import (
 )
 from umbod.mcp.connectors.portable.provider import ManagedPortableToolProvider, PortableToolVisibility
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
-from umbod.core.tool_exposure import ProviderExposureMap
-from umbod.core.system_settings.provider_exposure import read_provider_exposure
+from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
@@ -122,7 +116,7 @@ from umbod.mcp.filesystem import (
     StaticFilesystemGroupClaimFields,
     create_filesystem_mcp_app,
 )
-from umbod.mcp.tools.internal import InternalToolProvider
+from umbod.mcp.public_tools import diagnostics_provider, filesystem_provider, install_public_tool_exposure, public_exposure
 from umbod.mcp.tools import McpToolRegistry
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.connectors.downstream_mcp.adapters.settings import (
@@ -137,19 +131,20 @@ from umbod.mcp.authorization import agent_aware_capability_permission_check, con
 from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, ConnectorStorePair, LocalConnectorRuntimeStateSourceStrategy, resolve_connector_runtime_state_source_strategy
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config import AppConfig, load_server_app_config
-from umbod.logging import flush_logging
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.skills import PublishedSkillCatalogProvider
 from umbod.core.responses import ToolResponseMetadataFactory
 from umbod.core.skills import DatabasePublishedSkillReader
 from umbod.mcp.usage import McpUsageRuntime, create_mcp_usage_runtime
-from umbod.mcp.messaging import McpHttpClientDisabled, McpMessagingAdapterFactory, RuntimeProjectionHealth, RuntimeProjectionSynchronizer
+from umbod.mcp.messaging import McpMessagingAdapterFactory, RuntimeProjectionHealth, RuntimeProjectionSynchronizer
+from umbod.mcp.messaging.lifecycle import (
+    INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS, bootstrap_projection, projection_adapters, start_projection,
+)
 _CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
 _MCP_HTTP_PATH = '/mcp'
 _HEALTH_ROUTE = '/system/health'
 _LOGO_ROUTE = '/assets/logo.png'
 _LOGO_FILE = Path(__file__).resolve().parent / 'assets' / 'logo.png'
-_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS = 60.0
 logger = logging.getLogger(__name__)
 RuntimeStateArgument = InMemoryConnectorToolRuntimeStateStore | InMemoryGroupConnectorToolPermissions | None
 RuntimeStateStores = tuple[InMemoryConnectorToolRuntimeStateStore | None, InMemoryGroupConnectorToolPermissions | None]
@@ -253,7 +248,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
         if group_permission_runtime_state is not None or auth_provider is not None or settings.mcp.auth_mode != "none"
         else UnrestrictedCapabilityPermissionPolicy()
     )
-    policies = await read_provider_exposure(persistence_runtime.database)
+    policies = await public_exposure(persistence_runtime.database, settings)
     tool_runtime = runtime
     if runtime.connector_configuration_store is None or runtime.connector_publishing_store is None:
         tool_runtime = replace(
@@ -265,11 +260,18 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
             ),
             connector_publishing_store=await ConfiguredConnectorPublishingStoreFactory(persistence_runtime.database)(),
         )
-    await _register_connector_capabilities(mcp, tool_runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, policies, settings.mcp.connector_code_execution_timeout_seconds, settings.mcp.maximum_uploaded_file_bytes, execution_permissions=execution_permissions, reserved_tool_names=reserved_builtin_names)
-    tools.mount_gateway(
-        InternalToolProvider(mcp, filesystem_app.provider, mcp.connector_tool_registry.routing.searchable),
-        mcp.connector_tool_registry,
+    exposure = install_public_tool_exposure(
+        mcp, publisher, policies, tool_runtime.connector_tool_mappings, settings.mcp.connector_code_execution_timeout_seconds,
     )
+    await _register_connector_capabilities(
+        mcp, tool_runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, exposure,
+        settings.mcp.maximum_uploaded_file_bytes, execution_permissions=execution_permissions,
+        reserved_tool_names=reserved_builtin_names,
+    )
+    tools.mount_gateway(filesystem_provider(mcp, filesystem_app.provider, exposure.routing.searchable), exposure)
+    tools.mount_gateway(diagnostics_provider(mcp, exposure.routing.searchable), exposure)
+    if administrator_tools_enabled:
+        mount_administrator_gateways(tools, exposure)
     shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else UnrestrictedDownstreamToolPermissionPolicy()
     downstream_permission_policy = InstanceAwareDownstreamToolPermissionPolicy(mcp, shared_downstream_permissions)
     await _register_downstream_mcp_provider(tools, settings, downstream_permission_policy, execution_permissions, membership_source, persistence_runtime.database, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers, reserved_tool_names=reserved_builtin_names)
@@ -319,7 +321,7 @@ def _register_connector_provider(
     provider: ConnectorAwareDownstreamMcpToolProvider | ManagedPortableToolProvider,
 ) -> None:
     tools.mount(provider)
-    tools.mount_gateway(provider, tools.server.connector_tool_registry)
+    tools.mount_gateway(provider, tools.server.tool_exposure_runtime)
 
 
 async def _register_downstream_mcp_provider(tools: McpToolRegistry, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, execution_permissions: CapabilityPermissionPolicy, membership_source: ConfiguredGroupMembershipSource, database: Database, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers, reserved_tool_names: frozenset[str]) -> None:
@@ -368,14 +370,14 @@ def _default_connector_tool_runtime_state_store(runtime: ConnectorRuntime) -> In
         store.save_runtime_state(ConnectorToolRuntimeState(key=ConnectorToolRef(mapping.connector_id, mapping.operation_name), status='enabled'))
     return store
 
-async def _register_connector_capabilities(mcp: FastMCP, runtime: ConnectorRuntime, connector_tool_runtime_state_store: InMemoryConnectorToolRuntimeStateStore, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, provider_exposure: ProviderExposureMap, connector_code_execution_timeout_seconds: float, maximum_uploaded_file_bytes: int, *, execution_permissions: CapabilityPermissionPolicy, reserved_tool_names: frozenset[str]) -> None:
+async def _register_connector_capabilities(mcp: FastMCP, runtime: ConnectorRuntime, connector_tool_runtime_state_store: InMemoryConnectorToolRuntimeStateStore, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, exposure: ToolExposureRuntime, maximum_uploaded_file_bytes: int, *, execution_permissions: CapabilityPermissionPolicy, reserved_tool_names: frozenset[str]) -> None:
     for mapping in runtime.connector_tool_mappings:
         ensure_connector_tool_name_available(getattr(mapping, 'tool_name_prefix', '') or mapping.connector_id, mapping.operation_name, additional_reserved_names=reserved_tool_names)
     await register_connector_tools(
-        mcp,
+        mcp, exposure,
         execution_activation=ConnectorStoreCapabilityActivation("native", mcp.capability_activation_store),
         execution_permissions=execution_permissions,
-        connector_registrations=runtime.connector_registrations, connector_configuration_store=runtime.connector_configuration_store, connector_publishing_store=runtime.connector_publishing_store, connector_tool_mappings=runtime.connector_tool_mappings, capability_description_overrides=mcp.capability_description_overrides, connector_tool_runtime_state_store=connector_tool_runtime_state_store, signals=signals, execution_pipelines=execution_pipelines, provider_exposure=provider_exposure, connector_code_execution_timeout_seconds=connector_code_execution_timeout_seconds, maximum_uploaded_file_bytes=maximum_uploaded_file_bytes)
+        connector_registrations=runtime.connector_registrations, connector_configuration_store=runtime.connector_configuration_store, connector_publishing_store=runtime.connector_publishing_store, connector_tool_mappings=runtime.connector_tool_mappings, capability_description_overrides=mcp.capability_description_overrides, connector_tool_runtime_state_store=connector_tool_runtime_state_store, signals=signals, execution_pipelines=execution_pipelines, maximum_uploaded_file_bytes=maximum_uploaded_file_bytes)
     connector_options = {'connector_registrations': runtime.connector_registrations, 'connector_configuration_store': runtime.connector_configuration_store, 'connector_publishing_store': runtime.connector_publishing_store, 'activation_store': mcp.capability_activation_store, 'execution_permissions': execution_permissions}
     await register_connector_prompts(mcp, ConnectorPromptRegistrationOptions(**connector_options, connector_prompt_mappings=runtime.connector_prompt_mappings))
     await register_connector_resources(mcp, ConnectorResourceRegistrationOptions(**connector_options, connector_resource_mappings=runtime.connector_resource_mappings))
@@ -488,7 +490,7 @@ class DynamicPublicMcpDispatcher:
             reset_request_connector_scope(token)
 
 async def build_starlette_app(context: PublicAppRuntimeContext) -> Starlette:
-    return await build_starlette_app_with_projection_bootstrap_timeout(context, timeout_seconds=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
+    return await build_starlette_app_with_projection_bootstrap_timeout(context, timeout_seconds=INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
 
 
 async def build_starlette_app_with_projection_bootstrap_timeout(
@@ -498,7 +500,7 @@ async def build_starlette_app_with_projection_bootstrap_timeout(
 
 
 async def build_starlette_app_with_shared_persistence(context: PublicAppRuntimeContext) -> Starlette:
-    return await _build_starlette_app(context, owns_persistence=False, projection_bootstrap_timeout_seconds=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
+    return await _build_starlette_app(context, owns_persistence=False, projection_bootstrap_timeout_seconds=INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
 
 
 async def _build_starlette_app(
@@ -526,8 +528,6 @@ async def create_configured_production_app(settings: AppConfig) -> Starlette:
     from umbod.hosting import create_mcp_app
 
     return await create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
-
-_RuntimeHttpClient = AsyncHttpClient | McpHttpClientDisabled
 
 
 def _local_connector_synchronizer(
@@ -564,79 +564,6 @@ def create_group_permission_runtime_synchronizer(context: PublicAppRuntimeContex
     reader = DatabaseGroupPermissionReader(context.persistence_runtime.database)
     return RuntimeGroupPermissionSynchronizer(permission_state_reloader=GroupPermissionStateReloader(permission_reader=reader, runtime_permissions=runtime_permissions), client_notifier=notifier)
 
-def _effective_messaging_transport(context: PublicAppRuntimeContext) -> Literal['http', 'sql']:
-    transport = context.settings.mcp.messaging_transport
-    if transport == 'http' and context.api_base_url is None:
-        return 'sql'
-    return transport
-
-
-def _create_runtime_http_client() -> AsyncHttpClient:
-    timeout = 10.0
-    return OutboundHttpClientFactory(
-        connect_timeout_seconds=timeout,
-        read_timeout_seconds=timeout,
-        write_timeout_seconds=timeout,
-        pool_timeout_seconds=timeout,
-        options=OutboundHttpClientOptions(
-            use_environment_settings=True,
-            follow_redirects=True,
-            max_connections=100,
-            max_idle_connections=20,
-            idle_connection_timeout_seconds=5.0,
-        ),
-        backend=OutboundHttpBackend.HTTPX2,
-    ).create()
-
-
-async def _shutdown_runtime_projection(
-    synchronizer: RuntimeProjectionSynchronizer, task: asyncio.Task[None],
-) -> None:
-    synchronizer.stop()
-    cancelled_for_shutdown = task.cancelling() == 0 and task.cancel()
-    try:
-        await asyncio.wait((task,))
-        if not (cancelled_for_shutdown and task.cancelled()):
-            task.result()
-    except BaseException as projection_error:
-        try:
-            flush_logging()
-        except Exception as logging_error:
-            if isinstance(projection_error, Exception):
-                raise ExceptionGroup("Projection shutdown and log flushing failed", [projection_error, logging_error]) from None
-            BaseException.add_note(projection_error, "Log flushing failed during projection shutdown.")
-        raise
-    else:
-        flush_logging()
-
-
-async def _finish_runtime_projection_shutdown(
-    synchronizer: RuntimeProjectionSynchronizer, task: asyncio.Task[None],
-    _error_type: object, active_error: object, _traceback: object,
-) -> None:
-    shutdown_error: Exception | asyncio.CancelledError | None = None
-    failure_note = "Projection shutdown or log flushing did not complete during lifespan exit."
-
-    async def settle() -> None:
-        nonlocal shutdown_error
-        try:
-            await _shutdown_runtime_projection(synchronizer, task)
-        except (Exception, asyncio.CancelledError) as error:
-            shutdown_error = error
-
-    try:
-        await complete_cleanup(settle())
-    except asyncio.CancelledError as cancellation:
-        if shutdown_error is not None:
-            BaseException.add_note(cancellation, failure_note)
-        raise
-    if shutdown_error is not None:
-        if isinstance(active_error, BaseException) and not isinstance(active_error, Exception):
-            BaseException.add_note(active_error, failure_note)
-        else:
-            raise shutdown_error
-
-
 def _create_public_http_lifespan(
     context: PublicAppRuntimeContext, *, owns_persistence: bool, projection_bootstrap_timeout_seconds: float,
 ) -> object:
@@ -646,12 +573,13 @@ def _create_public_http_lifespan(
         try:
             await context.persistence_runtime.readiness.ensure_ready()
             async with AsyncExitStack() as stack:
-                runtime_http_client: _RuntimeHttpClient = McpHttpClientDisabled.DISABLED
-                if _effective_messaging_transport(context) == 'http':
-                    runtime_http_client = _create_runtime_http_client()
-                    stack.push_async_callback(runtime_http_client.aclose)
+                adapters = projection_adapters(
+                    stack, context.settings.mcp.messaging_transport, context.api_base_url or "", context.persistence_runtime.database,
+                )
                 stack.push_async_callback(context.mcp.capability_list_change_notifier.stop)
-                synchronizer = await _initialize_runtime_projection(context, runtime_http_client, bootstrap_timeout_seconds=projection_bootstrap_timeout_seconds)
+                synchronizer = await _initialize_runtime_projection(
+                    context, adapters, bootstrap_timeout_seconds=projection_bootstrap_timeout_seconds,
+                )
                 await stack.enter_async_context(context.http_app.lifespan(context.http_app))
                 if context.settings.mcp.metrics_enabled:
                     metrics_server = context.telemetry.metrics_server_factory.create()
@@ -660,8 +588,7 @@ def _create_public_http_lifespan(
                 downstream_coordinator: DownstreamDiscoveryCoordinator | None = getattr(context.mcp, 'downstream_mcp_discovery_coordinator', None)
                 if downstream_coordinator is not None:
                     await downstream_coordinator.initialize_native_capabilities()
-                synchronizer_task = asyncio.create_task(synchronizer.run())
-                stack.push_async_exit(partial(_finish_runtime_projection_shutdown, synchronizer, synchronizer_task))
+                start_projection(stack, synchronizer)
                 downstream_task = asyncio.create_task(downstream_coordinator.run()) if downstream_coordinator is not None and getattr(context.mcp, 'downstream_mcp_periodic_discovery_enabled', False) else None
                 try:
                     yield
@@ -680,14 +607,16 @@ def _create_public_http_lifespan(
                     await context.persistence_runtime.shutdown()
     return lifespan
 
-def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient) -> RuntimeProjectionSynchronizer:
-    transport = _effective_messaging_transport(context)
-    adapters = McpMessagingAdapterFactory(transport, context.api_base_url or '', context.persistence_runtime.database, runtime_http_client)
-    health = context.mcp.runtime_projection_health
+async def _initialize_runtime_projection(
+    context: PublicAppRuntimeContext, adapters: McpMessagingAdapterFactory, *, bootstrap_timeout_seconds: float,
+) -> RuntimeProjectionSynchronizer:
+    if isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
+        await _local_connector_synchronizer(context, context.source_strategy).sync_all()
 
     async def refresh() -> None:
         tool_registry = getattr(context.mcp, "connector_tool_registry", None)
-        policies = await read_provider_exposure(context.persistence_runtime.database) if tool_registry is not None else {}
+        exposure = getattr(context.mcp, "tool_exposure_runtime", None)
+        policies = await public_exposure(context.persistence_runtime.database, context.settings) if exposure is not None else {}
         await context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities()
         for mapping in context.connector_runtime.connector_tool_mappings:
             ref = CapabilityRef(connector_kind='native', connector_id=mapping.connector_id, capability_kind='tool', capability_key=mapping.operation_name)
@@ -704,26 +633,18 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, ru
             await portable_provider.reconcile()
         if tool_registry is not None:
             await tool_registry.reconcile_all()
-            tool_registry.replace_exposure(policies)
+        if exposure is not None:
+            exposure.replace_exposure(policies)
 
     async def reconcile() -> None:
         with context.mcp.capability_list_change_notifier.refresh_capability_lists():
             await refresh()
 
-    return RuntimeProjectionSynchronizer(
-        adapters.create_projection_reader(), adapters.create_checkpoint_store(), reconcile, health,
-        interval_seconds=1.0, batch_limit=100, application_failures=context.telemetry.application_failures,
+    return await bootstrap_projection(
+        adapters, reconcile, context.mcp.runtime_projection_health,
+        context.telemetry.application_failures, bootstrap_timeout_seconds,
     )
 
-
-async def _initialize_runtime_projection(
-    context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient, *, bootstrap_timeout_seconds: float,
-) -> RuntimeProjectionSynchronizer:
-    if isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
-        await _local_connector_synchronizer(context, context.source_strategy).sync_all()
-    synchronizer = _create_runtime_projection_synchronizer(context, runtime_http_client)
-    await asyncio.wait_for(synchronizer.bootstrap(), timeout=bootstrap_timeout_seconds)
-    return synchronizer
 
 def api_base_url_from_settings(settings: MCPAppSettings) -> str | None:
     private_api_base_url = settings.endpoints.private_api_base_url.strip()

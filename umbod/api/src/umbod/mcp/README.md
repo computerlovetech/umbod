@@ -51,7 +51,8 @@ description: "MCP application composition, capability exposure, authentication a
 - [signals/](./signals/README.md) — Neutral execution events.
 - [telemetry/](./telemetry/README.md) — Required application telemetry and listener composition.
 - [usage/](./usage/README.md) — Trusted personal usage completion collection and bounded asynchronous persistence.
-- [tools/](./tools/) — Shared tool registration, caller-specific provider routing, internal gateway access and output validation.
+- [Public tool composition](./public_tools.py) — Server-owned exposure setup and independent filesystem and diagnostics providers.
+- [Tools](./tools/README.md) — Provider registration, direct visibility, shared discovery and execution.
 
 # Architecture
 

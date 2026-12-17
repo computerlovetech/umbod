@@ -23,10 +23,14 @@ from umbod.core.mcp_registry import McpRegistry, RegistryEndpoint, RegistryPage,
 from umbod.core.persistence import Database
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.logging import create_application_failure_signal
-from umbod.hosting.administrator import build_administrator_app
+from umbod.core.tool_exposure import BuiltinProvider
+from umbod.hosting.administrator import build_administrator_app, build_administrator_mcp
+from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.tools import ObservedFunctionTool
 from umbod.mcp.logging import McpAuditRecorder
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
+from umbod.mcp.messaging import RuntimeProjectionHealth
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
@@ -101,10 +105,28 @@ async def application(
         if provision is not None:
             await persistence.readiness.ensure_ready()
             await provision(persistence.database)
-        app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry)
+        app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry, api_base_url="")
         async with app.router.lifespan_context(app):
             yield app
         await persistence.readiness.ensure_ready()
+    finally:
+        await persistence.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_admin_server_registers_distinct_tool_owners(telemetry: McpTelemetryDependencies) -> None:
+    settings = application_settings()
+    persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
+    try:
+        runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
+        server = await build_administrator_mcp(settings, runtime, persistence, telemetry=telemetry)
+        tools = await server.local_provider.list_tools()
+        owners = {tool.name: tool.owner for tool in tools if isinstance(tool, ObservedFunctionTool)}
+        assert owners == {
+            **dict.fromkeys(ADMIN_TOOLS, BuiltinProvider.ADMINISTRATOR),
+            **dict.fromkeys(PORTABLE_DRAFT_TOOL_NAMES, BuiltinProvider.PORTABLE_AUTHORING),
+            "connector_setup_action": "infrastructure",
+        }
     finally:
         await persistence.shutdown()
 
@@ -528,6 +550,24 @@ async def test_non_tool_policy_calls_are_rejected_before_mutations(
 
 
 @pytest.mark.asyncio
+async def test_dedicated_mcp_rejects_stale_requests_until_projection_recovers(
+    telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    health = RuntimeProjectionHealth()
+    monkeypatch.setattr("umbod.hosting.administrator.RuntimeProjectionHealth", lambda: health)
+    settings = application_settings()
+    async with application(settings, telemetry) as app, httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="https://administrator.example.test",
+    ) as client:
+        health.ready = False
+        assert (await client.get("/system/health")).status_code == 503
+        assert (await client.post("/mcp", json={})).status_code == 503
+        health.ready = True
+        assert (await client.get("/system/health")).status_code == 200
+        assert (await client.post("/mcp", json={})).status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_dedicated_health_and_oauth_metadata_use_own_endpoint(telemetry: McpTelemetryDependencies) -> None:
     settings = application_settings()
     async with application(settings, telemetry) as app, httpx2.AsyncClient(
@@ -573,7 +613,7 @@ async def test_administrator_lifespan_does_not_close_caller_persistence(
     monkeypatch.setattr(type(persistence), 'shutdown', shutdown)
     try:
         runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
-        app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry)
+        app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry, api_base_url="")
         async with app.router.lifespan_context(app):
             pass
         shutdown.assert_not_awaited()

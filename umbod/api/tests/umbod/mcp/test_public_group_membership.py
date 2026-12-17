@@ -53,7 +53,7 @@ from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.connectors.downstream_mcp.permissions import GroupDownstreamToolPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, PersonalExecutionCaller
-from umbod.mcp.connectors.native.tools.infrastructure.dependencies import get_allowed_connector_tool_refs
+from umbod.mcp.tools.gateway.dependencies import get_allowed_connector_tool_refs
 from umbod.mcp.filesystem import CurrentFilesystemCallerCapture, RuntimeFilesystemGroupClaimFields, StaticFilesystemGroupClaimFields
 from umbod.mcp.messaging import RuntimeProjectionHealth
 from umbod.mcp.public_app import DynamicPublicMcpDispatcher, build_mcp

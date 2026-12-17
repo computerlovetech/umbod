@@ -6,7 +6,6 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 
 # Native tools
 
-- [Discovery](./native/tools/discovery/README.md) — Search and manifests for accessible connector capabilities.
 - [Invocation](./native/tools/invocation/README.md) — Argument preparation, execution admission and public failure adaptation.
 - [Runtime](./native/tools/runtime/README.md) — Tool exposure, discovery projections and lifecycle reconciliation.
 - [Native availability](./native/availability.py) — Separates discovery from execution checks for tools, prompts and resources.

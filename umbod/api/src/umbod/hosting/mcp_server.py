@@ -101,7 +101,7 @@ async def serve_configured_mcp(
                 ):
                     administrator = await build_administrator_app(
                         settings, context.connector_runtime, config.persistence_runtime,
-                        telemetry=config.telemetry,
+                        telemetry=config.telemetry, api_base_url=context.api_base_url or "",
                     )
                     listeners.append(HttpListener(
                         name="administrator-mcp", app=administrator,

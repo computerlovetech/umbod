@@ -4,21 +4,16 @@ from umbod.core.callers import LegacyGroupClaimPolicy
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller, restricted_mcp_grants
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
+from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
     RestrictedConnectorTools,
     UnrestrictedConnectorTools,
 )
-from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearch
+from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 
 
-def get_connector_tool_search() -> ConnectorToolSearch:
-    return get_server().connector_tool_search
-
-
-def get_connector_tool_registry() -> RuntimeConnectorToolRegistry:
-    return get_server().connector_tool_registry
+def get_tool_exposure_runtime() -> ToolExposureRuntime:
+    return get_server().tool_exposure_runtime
 
 
 def get_allowed_connector_tool_refs() -> ConnectorToolAuthorizationScope:

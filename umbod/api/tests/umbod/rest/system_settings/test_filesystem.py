@@ -139,9 +139,7 @@ def test_filesystem_section_has_typed_admin_openapi(
     request_schema = path["patch"]["requestBody"]["content"]["application/json"][
         "schema"
     ]
-    assert {item["$ref"].split("/")[-1] for item in request_schema["anyOf"]} == {
-        "FilesystemSettingsPatch", "SetToolExposure",
-    }
+    assert request_schema["$ref"] == "#/components/schemas/FilesystemSettingsPatch"
     field = schema["components"]["schemas"]["FilesystemSettingsPatch"]["properties"][
         _FIELD
     ]
@@ -150,9 +148,7 @@ def test_filesystem_section_has_typed_admin_openapi(
         response_schema = path[method]["responses"]["200"]["content"][
             "application/json"
         ]["schema"]
-        assert {item["$ref"].split("/")[-1] for item in response_schema["anyOf"]} == {
-            "FilesystemSettingsResponse", "ExposureResponse",
-        }
+        assert response_schema["$ref"] == "#/components/schemas/FilesystemSettingsResponse"
 
 
 @pytest.mark.parametrize(

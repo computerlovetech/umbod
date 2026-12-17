@@ -2,13 +2,8 @@ from asyncio import Lock
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any
 
-from umbod.core.tool_exposure import ProviderExposureMap
-from umbod.mcp.connector_scope import current_request_connector_scope
-from umbod.mcp.tools.exposure import ProviderRouting, validate_provider_exposure
-
-from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from umbod.proxies import Model
 
@@ -34,7 +29,7 @@ from umbod.core.connectors.native.capabilities import (
 )
 from umbod.core.connectors.native.runtime.tools import ConnectorToolMapping
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
+from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
 )
 
@@ -47,28 +42,12 @@ from umbod.mcp.connectors.native.tools.invocation.ports import NativeToolExecuti
 from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolErrorFormatter
 from umbod.mcp.connectors.native.tools.definition.naming import _mangle_tool_name
 from umbod.mcp.connectors.native.tools.runtime.ports import RuntimeReconciliationResult
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 from umbod.mcp.connectors.native.tools.runtime.native_capabilities import (
     NativeCapabilityRuntime,
     NativeCapabilitySearch,
-    ensure_unique_candidates,
 )
 from umbod.mcp.signals.execution import McpToolExecutionPipelineFactory
-
-
-@runtime_checkable
-class PersonalToolNamespace(Protocol):
-    async def is_personal_tool_name(self, name: str) -> bool: ...
-
-
-class ConnectorToolGatewayProvider(Protocol):
-    async def eligible_search_candidates(self) -> list[ConnectorToolSearchCandidate]: ...
-
-    async def configured_tool_name_claims(self) -> tuple[str, ...]: ...
-
-    async def owns_tool(self, tool_name: str) -> bool: ...
-
-    async def execute_tool(self, tool_name: str, arguments: Mapping[str, Any]) -> ToolResult: ...
 
 
 @dataclass(frozen=True)
@@ -120,7 +99,6 @@ class _RegistryState:
     schemas: Mapping[str, type[Model]]
     client_notifier: ToolListChangedClientNotifier
     exposure_strategy: ConnectorToolExposureStrategy
-    gateway_providers: list[ConnectorToolGatewayProvider]
     native: NativeCapabilityRuntime
     search: NativeCapabilitySearch
     reconciliation_lock: Lock
@@ -168,7 +146,6 @@ def _create_registry_state(configuration: _NativeRuntimeConfiguration) -> _Regis
         configuration.schemas,
         configuration.client_notifier,
         configuration.exposure_strategy,
-        [],
         native,
         NativeCapabilitySearch(
             native, configuration.display_names, configuration.capability_descriptions,
@@ -244,103 +221,29 @@ class _RegistryReconciliation:
         )
 
 
-class _RegistryGateway:
+class _NativeGatewayProvider:
     _state: _RegistryState
-    routing: ProviderRouting
-    _direct_only: frozenset[str]
-
-    def replace_exposure(self, policies: ProviderExposureMap) -> None:
-        validate_provider_exposure(policies, self._direct_only)
-        self.routing.replace(policies)
 
     async def admit_execution(self, identity: CapabilityIdentity) -> None:
         await self._state.native.admit_execution(identity)
 
-    def add_gateway_provider(self, provider: ConnectorToolGatewayProvider) -> None:
-        self._state.gateway_providers.append(provider)
-
-    async def _validate_configured_name_claims(self) -> None:
-        names: set[str] = set()
-        for capability in await self._state.native.catalog.list_capabilities():
-            if capability.identity.capability_kind != "tool":
-                continue
-            name = self._state.native.catalog.resolve_binding(capability.identity).public_tool_name
-            if name in names:
-                raise ToolError("Tool is not available")
-            names.add(name)
-        checked_providers: list[ConnectorToolGatewayProvider] = []
-        for provider in self._state.gateway_providers:
-            if isinstance(provider, PersonalToolNamespace):
-                for name in names:
-                    if await provider.is_personal_tool_name(name):
-                        raise ToolError("Tool is not available")
-            for name in await provider.configured_tool_name_claims():
-                if name in names:
-                    raise ToolError("Tool is not available")
-                for previous in checked_providers:
-                    if isinstance(previous, PersonalToolNamespace) and await previous.is_personal_tool_name(name):
-                        raise ToolError("Tool is not available")
-                names.add(name)
-            checked_providers.append(provider)
-
-    async def execute_tool(
-        self,
-        tool_name: str,
-        arguments: Mapping[str, Any],
-        authorization_scope: ConnectorToolAuthorizationScope,
-    ) -> ToolResult:
-        return await self.execute_gateway_tool(tool_name, arguments, authorization_scope, route="execute_tool")
-
-    async def execute_gateway_tool(
-        self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope,
-        *, route: Literal["execute_tool", "execute_code"],
-    ) -> ToolResult:
-        candidates = await self.gateway_candidates(authorization_scope, route=route)
-        if not any(candidate.tool_name == tool_name for candidate in candidates):
-            raise ToolError("Unknown tool or tool not available")
-        result = await self._state.native.execute(tool_name, arguments, authorization_scope)
-        if result is not None:
-            return result
-        for provider in self._state.gateway_providers:
-            if await provider.owns_tool(tool_name):
-                return await provider.execute_tool(tool_name, arguments)
-        raise ToolError(f"Unknown tool: '{tool_name}'")
+    async def configured_tool_name_claims(self) -> tuple[str, ...]:
+        catalog = self._state.native.catalog
+        return tuple(
+            catalog.resolve_binding(capability.identity).public_tool_name
+            for capability in await catalog.list_capabilities()
+            if capability.identity.capability_kind == "tool"
+        )
 
     async def eligible_search_candidates(
-        self,
-        authorization_scope: ConnectorToolAuthorizationScope,
+        self, authorization_scope: ConnectorToolAuthorizationScope,
     ) -> list[ConnectorToolSearchCandidate]:
-        candidates = await self._state.search.candidates(authorization_scope)
-        await self._validate_configured_name_claims()
-        for provider in self._state.gateway_providers:
-            for candidate in await provider.eligible_search_candidates():
-                ref = ConnectorToolRef(candidate.connector_id, candidate.operation_name)
-                if not authorization_scope.allows(ref) and isinstance(provider, PersonalToolNamespace):
-                    if await provider.is_personal_tool_name(candidate.tool_name):
-                        continue
-                candidates.append(candidate)
-        ensure_unique_candidates(candidates)
-        return candidates
+        return await self._state.search.candidates(authorization_scope)
 
-    async def gateway_candidates(
-        self, authorization_scope: ConnectorToolAuthorizationScope, *,
-        route: Literal["search", "execute_tool", "execute_code"],
-    ) -> list[ConnectorToolSearchCandidate]:
-        candidates = await self.eligible_search_candidates(authorization_scope)
-        available: list[ConnectorToolSearchCandidate] = []
-        scope = current_request_connector_scope()
-        for candidate in candidates:
-            if scope and candidate.connector_id != scope:
-                continue
-            policy = self.routing.resolve(candidate.connector_id, candidate.operation_name)
-            executors = policy.executors
-            if not executors or (route != "search" and route not in executors):
-                continue
-            available.append(candidate.model_copy(update={
-                "executors": executors,
-                "code_function_name": candidate.code_function_name if policy.mode == "code_mode" else "",
-            }))
-        return available
+    async def execute_tool(
+        self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope,
+    ) -> ToolResult | None:
+        return await self._state.native.execute(tool_name, arguments, authorization_scope)
 
 
 class _RegistryMetadata:
@@ -355,11 +258,9 @@ class _RegistryMetadata:
 
 
 class RuntimeConnectorToolRegistry(
-    _RegistryReconciliation, _RegistryGateway, _RegistryMetadata
+    _RegistryReconciliation, _NativeGatewayProvider, _RegistryMetadata
 ):
     def __init__(self, *,
-        routing: ProviderRouting,
-        direct_only: frozenset[str],
         schemas: Mapping[str, type[Model]],
         connector_display_names: Mapping[str, str],
         connector_capability_descriptions: Mapping[str, str],
@@ -376,8 +277,6 @@ class RuntimeConnectorToolRegistry(
         connector_tool_runtime_state_store: ConnectorToolRuntimeStateReader,
         exposure_strategy: ConnectorToolExposureStrategy,
     ) -> None:
-        self.routing = routing
-        self._direct_only = direct_only
         configuration = _NativeRuntimeConfiguration(
             schemas, connector_configuration_store, connector_publishing_store,
             connector_tool_mappings, connector_display_names, error_formatter,

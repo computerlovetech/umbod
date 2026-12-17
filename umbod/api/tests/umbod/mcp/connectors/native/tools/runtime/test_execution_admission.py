@@ -7,6 +7,7 @@ import pytest_asyncio
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
+from tests.support.public_tools import register_public_connector_tools
 from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import native_tool_options
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
@@ -21,7 +22,7 @@ from umbod.mcp.connectors.native.tools import (
     InMemoryConnectorToolRuntimeStateStore,
     registration,
 )
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import UnrestrictedConnectorTools
+from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 from umbod.mcp.signals import McpSignals
 from umbod.mcp.signals.events import (
     McpToolInvocationCompleted,
@@ -63,8 +64,9 @@ async def registered_tool(monkeypatch: pytest.MonkeyPatch) -> RegisteredTool:
         return {"executed": True}
 
     server = FastMCP("native-admission")
-    await registration.register_connector_tools(
+    await register_public_connector_tools(
         server,
+        connector_code_execution_timeout_seconds=30.0,
         provider_exposure=provider_exposure("direct", "native"),
         connector_registrations=[{
             "id": "native", "capability_description": "Read data", "configuration_schema": Model,

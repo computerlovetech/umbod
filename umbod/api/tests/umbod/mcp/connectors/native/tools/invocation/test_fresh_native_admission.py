@@ -17,7 +17,8 @@ from umbod.core.connectors.native.runtime.tools import ConcreteConnectorToolMapp
 from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
 from umbod.core.invocation import ConnectorInvocation, DirectInvocationDecision
 from umbod.core.permissions import ConnectorToolPermission, InMemoryGroupConnectorToolPermissions
-from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore, register_connector_tools
+from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore
+from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.signals.channels import McpSignals
 from umbod.mcp.signals.execution import SignalToolExecutionPipelineFactory
 from umbod.proxies import Model
@@ -126,8 +127,9 @@ async def test_native_rechecks_admission_after_approval_before_any_connector_io(
 
     policy = MutatingApprovalPolicy(mutate_during_approval)
     signals = McpSignals(UnexpectedSignalFailure())
-    await register_connector_tools(
+    await register_public_connector_tools(
         server,
+        connector_code_execution_timeout_seconds=30.0,
         connector_registrations=[{
             "id": "slack", "display_name": "Slack", "capability_description": "Manage channels",
             "configuration_schema": SlackAdminConfiguration,

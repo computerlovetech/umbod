@@ -19,7 +19,7 @@ from umbod.core.connectors.portable.managed.runtime_projection import (
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.responses import ToolResponseMetadataFactory
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 from umbod.mcp.connectors.portable.code_names import portable_code_function
 from umbod.mcp.connectors.portable.execution import (
     PortableOperation,

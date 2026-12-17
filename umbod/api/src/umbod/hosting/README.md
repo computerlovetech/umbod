@@ -19,7 +19,7 @@ description: "Supported composition boundary for REST, MCP, telemetry services a
 - [local_browser.py](./local_browser.py) — Browser-origin checks for credential-free standalone REST.
 - [local_runtime.py](./local_runtime.py) — Packaged Local mode identity, durable state, and coordination of loopback REST and MCP.
 - [local_sockets.py](./local_sockets.py) — Reserves loopback sockets and applies fallback only to automatic ports.
-- [administrator.py](./administrator.py) — Shared administrator dependencies, dedicated MCP transport, authentication and HTTP lifespan.
+- [administrator.py](./administrator.py) — Shared administrator dependencies, dedicated authentication, tool exposure projection and HTTP lifespan.
 - [mcp_logging.py](./mcp_logging.py) — Configures MCP SDK logger levels and registers authentication, transport and session adapters at startup.
 - [mcp_server.py](./mcp_server.py) — Supervised shared or separate administrator MCP listeners with shared persistence and development reload.
 - [mcp_service.py](./mcp_service.py) — Single-listener MCP ASGI entrypoint for shared hosting.

@@ -17,7 +17,7 @@ from tests.support.configuration import InMemoryConnectorCurrentConfigurationSto
 from umbod.logging import create_application_failure_signal
 from umbod.logging import OpenTelemetryJsonFormatter
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
-from umbod.mcp.connectors.native.tools import register_connector_tools
+from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.logging import (
     McpAuditIdentityAdapter,
     McpAuditRecorder,
@@ -55,7 +55,7 @@ async def _observed_server(mode: str, *, timeout_seconds: float = 30.0) -> tuple
             raise ValueError("Connector operation rejected limit")
         return {"limit": limit}
 
-    await register_connector_tools(
+    await register_public_connector_tools(
         server,
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),

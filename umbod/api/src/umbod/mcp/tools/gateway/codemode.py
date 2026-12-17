@@ -8,14 +8,13 @@ from pydantic import Field
 
 from umbod.mcp.authorization import agent_platform_tool_auth
 from umbod.mcp.connectors.native.approval import codemode_invocation_scope
-from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import (
+from umbod.mcp.tools.gateway.sandbox import (
     FastMcpMontyCodeModeAdapter,
 )
-from umbod.mcp.connectors.native.tools.infrastructure.dependencies import (
+from umbod.mcp.tools.gateway.dependencies import (
     get_allowed_connector_tool_refs,
-    get_connector_tool_registry,
+    get_tool_exposure_runtime,
 )
-from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
 
 CodeInput = Annotated[
     str,
@@ -45,7 +44,7 @@ CODEMODE_EXECUTE_DESCRIPTION = (
 async def execute_code(
     code: CodeInput,
 ) -> ToolResult:
-    registry = get_connector_tool_registry()
+    registry = get_tool_exposure_runtime()
     allowed_tool_refs = get_allowed_connector_tool_refs()
     adapter: FastMcpMontyCodeModeAdapter = registry.code_mode_adapter
     with codemode_invocation_scope():
@@ -60,10 +59,7 @@ def code_execution_result_is_error(result: ToolResult) -> bool:
 def register_connector_code_mode_tool(
     mcp: FastMCP,
     registrar: McpObservedToolRegistrar,
-    registry: RuntimeConnectorToolRegistry,
-    timeout_seconds: float,
 ) -> None:
-    registry.code_mode_adapter = FastMcpMontyCodeModeAdapter(timeout_seconds)
     registrar.register(
         execute_code,
         auth=agent_platform_tool_auth(mcp),

@@ -7,14 +7,14 @@ from fastmcp.tools import ToolResult
 from pydantic import Field
 
 from umbod.mcp.authorization import agent_platform_tool_auth
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
+from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
 )
-from umbod.mcp.connectors.native.tools.infrastructure.dependencies import (
+from umbod.mcp.tools.gateway.dependencies import (
     get_allowed_connector_tool_refs,
-    get_connector_tool_registry,
+    get_tool_exposure_runtime,
 )
-from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
+from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 
 ExecuteToolName = Annotated[
     str, Field(description="Generated name of the connector tool to execute.")
@@ -30,7 +30,7 @@ DEFERRED_SEARCH_DESCRIPTION = (
 async def execute_tool(
     tool_name: ExecuteToolName,
     arguments: ExecuteArguments,
-    registry: RuntimeConnectorToolRegistry = Depends(get_connector_tool_registry),
+    registry: ToolExposureRuntime = Depends(get_tool_exposure_runtime),
     allowed_tool_refs: ConnectorToolAuthorizationScope = Depends(get_allowed_connector_tool_refs),
 ) -> ToolResult:
     return await registry.execute_tool(tool_name, arguments, allowed_tool_refs)

@@ -1,9 +1,6 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-
-from umbod.core.administrator.connector_configuration.models import SetToolExposure
-from umbod.rest.system_settings.exposure import ExposureResponse, ExposureSettings, SettingsSection, update_exposure
+from fastapi import APIRouter, Depends, HTTPException
 
 from umbod.config import AppConfig
 from umbod.rest.instance_configuration.dependencies import get_app_config
@@ -98,12 +95,8 @@ def _filesystem_response(
 
 
 @router.get("")
-async def get_filesystem_settings(
-    access: SystemSettingsAccess, exposure: ExposureSettings, include: SettingsSection,
-) -> FilesystemSettingsResponse | ExposureResponse:
+async def get_filesystem_settings(access: SystemSettingsAccess) -> FilesystemSettingsResponse:
     await access.ensure_ready()
-    if include == "exposure":
-        return ExposureResponse(exposure=await exposure.read("filesystem"))
     return _filesystem_response(
         await access.service.get_effective_settings(access.actor)
     )
@@ -111,12 +104,9 @@ async def get_filesystem_settings(
 
 @router.patch("")
 async def patch_filesystem_settings(
-    body: FilesystemSettingsPatch | SetToolExposure, request: Request,
-    access: SystemSettingsAccess, exposure: ExposureSettings,
-) -> FilesystemSettingsResponse | ExposureResponse:
+    body: FilesystemSettingsPatch, access: SystemSettingsAccess,
+) -> FilesystemSettingsResponse:
     await access.ensure_ready()
-    if isinstance(body, SetToolExposure):
-        return await update_exposure(request, exposure, "filesystem", body)
     operation = body.require_mcp_file_deletion_approval
     if isinstance(operation, SetDeletionApproval):
         effective = await access.service.set_settings(

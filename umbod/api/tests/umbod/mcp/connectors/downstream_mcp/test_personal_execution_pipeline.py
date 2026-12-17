@@ -26,9 +26,9 @@ from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, Replac
 from tests.umbod.mcp.connectors.downstream_mcp.test_provider import RecordingInvocationPolicy, _downstream, _provider
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, SetPersonalConnectionEnabled
 from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationPolicy, PermitAllConnectorInvocationPolicy
-from umbod.mcp.connectors.native.tools import ConnectorToolSearchCandidate
-from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import FailedNestedConnectorCall, FastMcpMontyCodeModeAdapter
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import ConnectorToolAuthorizationScope, UnrestrictedConnectorTools
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
+from umbod.mcp.tools.gateway.sandbox import FailedNestedConnectorCall, FastMcpMontyCodeModeAdapter
+from umbod.mcp.tools.gateway.authorization import ConnectorToolAuthorizationScope, UnrestrictedConnectorTools
 from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, UnrestrictedDownstreamToolPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import personal_tool_permission_check
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope

@@ -22,9 +22,6 @@ from umbod.core.agent_behaviour import (
     StorageUnavailable,
 )
 
-from umbod.core.administrator.connector_configuration.models import SetToolExposure
-from umbod.rest.system_settings.exposure import ExposureResponse, ExposureSettings, SettingsSection, update_exposure
-
 from .dependencies import get_agent_behaviour_service
 
 
@@ -68,21 +65,14 @@ async def get_defaults(service: AgentBehaviourDependency) -> BehaviourConfigurat
 
 
 @router.get("/configuration")
-async def get_configuration(
-    service: AgentBehaviourDependency, exposure: ExposureSettings, include: SettingsSection,
-) -> BehaviourConfiguration | ExposureResponse:
-    if include == "exposure":
-        return ExposureResponse(exposure=await exposure.read("agent-behaviour"))
+async def get_configuration(service: AgentBehaviourDependency) -> BehaviourConfiguration:
     return await service.get_configuration()
 
 
 @router.put("/configuration")
 async def publish_configuration(
-    command: PublishConfiguration | SetToolExposure, request: Request,
-    service: AgentBehaviourDependency, exposure: ExposureSettings,
-) -> BehaviourConfiguration | ExposureResponse:
-    if isinstance(command, SetToolExposure):
-        return await update_exposure(request, exposure, "agent-behaviour", command)
+    command: PublishConfiguration, service: AgentBehaviourDependency,
+) -> BehaviourConfiguration:
     return await service.publish_configuration(command)
 
 

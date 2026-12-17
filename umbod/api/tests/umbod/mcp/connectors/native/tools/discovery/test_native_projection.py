@@ -20,8 +20,8 @@ from umbod.core.invocation.policy import PermitAllConnectorInvocationPolicy
 from umbod.core.publishing import ConnectorPublishingStore
 from tests.support.signals import InMemorySignalFailureHandler
 from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import UnrestrictedConnectorTools
-from umbod.mcp.connectors.native.tools.registration import register_connector_tools
+from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
+from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
 from umbod.mcp.signals import McpSignals
 from umbod.mcp.signals.execution import SignalToolExecutionPipelineFactory
@@ -46,8 +46,9 @@ async def _build_mcp(
         key=ConnectorToolRef("slack", "list_readable_channels"), status="enabled",
     ))
     mcp = FastMCP()
-    await register_connector_tools(
+    await register_public_connector_tools(
         mcp,
+        connector_code_execution_timeout_seconds=30.0,
         connector_registrations=[builder._connector_registration()],
         connector_configuration_store=configuration,
         connector_publishing_store=publication,

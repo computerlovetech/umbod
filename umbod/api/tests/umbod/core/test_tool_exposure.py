@@ -1,7 +1,32 @@
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from umbod.core.tool_exposure import Exposure, ExposureMode, ProviderExposure
+from umbod.core.tool_exposure import Exposure, ExposureMode, InternalProvider, ProviderDefinition, ProviderExposure, ProviderKey
+
+
+@pytest.mark.parametrize("name", ["unknown", "*", "internal:administrator", "portable_authoring"])
+def test_unknown_providers_cannot_receive_policies(name: str) -> None:
+    with pytest.raises(ValidationError):
+        TypeAdapter(InternalProvider).validate_python(name)
+    with pytest.raises(ValidationError):
+        TypeAdapter(ProviderKey).validate_python(f"internal:{name}")
+
+
+@pytest.mark.parametrize("name", ["filesystem", "agent-behaviour", "administrator", "portable-authoring"])
+def test_configurable_providers_keep_their_original_keys(name: str) -> None:
+    assert TypeAdapter(InternalProvider).validate_python(name) == name
+    key = f"internal:{name}"
+    assert TypeAdapter(ProviderKey).validate_python(key) == key
+
+
+def test_provider_capabilities_restrict_default_and_group_modes() -> None:
+    restricted = ProviderDefinition("restricted", "Restricted", ("direct", "deferred"), True)
+    no_groups = ProviderDefinition("global", "Global", ("direct", "deferred"), False)
+    policy = ProviderExposure(groups={"staff": Exposure(mode="deferred")})
+    assert restricted.supports(policy)
+    assert not no_groups.supports(policy)
+    assert not restricted.supports(ProviderExposure(mode="code_mode"))
+    assert not restricted.supports(ProviderExposure(groups={"staff": Exposure(mode="code_mode")}))
 
 
 @pytest.mark.parametrize("policy", [

@@ -2,6 +2,7 @@ from fastmcp import FastMCP
 
 from umbod.core.agent_behaviour import AgentBehaviourService, create_agent_behaviour_service_with_defaults
 from umbod.core.persistence import Database
+from umbod.core.tool_exposure import BuiltinProvider
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import tool_result_is_error
 
@@ -17,6 +18,7 @@ def register_agent_behaviour(
     server: FastMCP, registrar: McpObservedToolRegistrar,
     service: AgentBehaviourService, callers: DiagnosticCallerCapture, *, allow_local: bool,
 ) -> None:
+    registrar = registrar.for_provider(BuiltinProvider.AGENT_BEHAVIOUR)
     policy = DiagnosticCallerPolicy(callers, allow_local)
     tool = registrar.register_tool(DiagnosticReportTool(service, policy), result_is_error=tool_result_is_error,
                                    operation_names=frozenset(), builtin_response=True)

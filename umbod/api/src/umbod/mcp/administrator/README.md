@@ -17,6 +17,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [group_operations.py](./group_operations.py) — Group lifecycle and mandatory elicitation before revision-checked deletion.
 - [operation_inputs.py](./operation_inputs.py) — Typed administrator operation requests.
 - [operation_results.py](./operation_results.py) — Operation-tagged results, including connector-compatible and typed group grant inspection.
+- [gateway.py](./gateway.py) — Independent administrator and portable authoring providers with caller-specific setup schemas and private invocation handling.
 - [setup_app.py](./setup_app.py) — MCP Apps client negotiation and access to the bundled connector setup resource.
 - [setup_actions.py](./setup_actions.py) — App-only portable settings review, approval and publication of the approved revision.
 - [setup_tools.py](./setup_tools.py) — Connector setup routing and access-specific schemas for administrator inspection and changes.

@@ -36,8 +36,9 @@ from umbod.core.connectors.native.runtime.tools import ConcreteConnectorToolMapp
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.mcp.connectors.native.tools import RuntimeConnectorToolRegistry, register_connector_tools
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import UnrestrictedConnectorTools
+from tests.support.public_tools import register_public_connector_tools
+from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
+from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -165,8 +166,9 @@ async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrel
         ))
     public = FastMCP("catalogue-collision-parity")
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
-    await register_connector_tools(
+    await register_public_connector_tools(
         public,
+        connector_code_execution_timeout_seconds=30.0,
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
         connector_registrations=_registrations(),
@@ -184,7 +186,7 @@ async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrel
             assert "healthy_echo" in {tool.name for tool in await client.list_tools()}
             assert not (await client.call_tool("healthy_echo", {})).is_error
     else:
-        registry = cast(RuntimeConnectorToolRegistry, public.connector_tool_registry)
+        registry = cast(ToolExposureRuntime, public.tool_exposure_runtime)
         registry.add_gateway_provider(provider)
         if mode == "mixed":
             async with Client(public) as client:

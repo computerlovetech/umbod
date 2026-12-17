@@ -1,6 +1,6 @@
 import pytest
 
-from umbod.mcp.connectors.native.tools.discovery.search import (
+from umbod.mcp.tools.gateway.search import (
     ConnectorToolSearch,
     ConnectorToolSearchCandidate,
     ConnectorToolSearchInput,

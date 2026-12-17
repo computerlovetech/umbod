@@ -15,7 +15,7 @@ from umbod.core.capabilities import (
 from umbod.core.capabilities.descriptions import SystemConnectorCapabilityDescriptionOverrideStore
 from umbod.core.connectors.native.capabilities import NativeCapabilityBinding, NativeCapabilityCatalog
 from umbod.core.connectors.native.runtime.tools import ConnectorToolMapping
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import UnrestrictedConnectorTools
+from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 from umbod.mcp.connectors.native.tools.invocation.runner import ConnectorToolInvocationRunner
 from umbod.mcp.connectors.native.tools.runtime.native_capabilities import (
     NativeCapabilityRuntime,

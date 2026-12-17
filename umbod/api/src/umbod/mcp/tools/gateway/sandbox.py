@@ -4,7 +4,7 @@ import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import Context, copy_context
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastmcp.experimental.transforms.code_mode import MontySandboxProvider
 from fastmcp.tools import ToolResult
@@ -12,13 +12,16 @@ from pydantic import JsonValue, TypeAdapter
 
 from umbod.proxies import Model
 from umbod.mcp.responses.adapter import GuidedToolResult
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
+from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
 )
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
-from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 from umbod.mcp.connectors.portable.code_names import PORTABLE_CODE_FUNCTION_PREFIX
 from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolFailureResult, ConnectorToolRecoveryResult
+
+
+if TYPE_CHECKING:
+    from .runtime import ToolExposureRuntime
 
 
 class SuccessfulNestedConnectorCall(Model):
@@ -97,7 +100,7 @@ class FastMcpMontyCodeModeAdapter:
     async def execute(
         self,
         code: str,
-        registry: RuntimeConnectorToolRegistry,
+        registry: "ToolExposureRuntime",
         authorization_scope: ConnectorToolAuthorizationScope,
     ) -> CodeExecutionResult:
         request_context = copy_context()

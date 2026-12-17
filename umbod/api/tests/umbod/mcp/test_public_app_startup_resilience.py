@@ -13,6 +13,7 @@ from messaging.ports import EventCheckpointStore
 from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.mcp import public_app
+from umbod.mcp.messaging import lifecycle
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
 from umbod.mcp.settings import MCPAppSettings
@@ -52,7 +53,7 @@ def context(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 def adapters(monkeypatch: pytest.MonkeyPatch) -> Mock:
     adapters = Mock(spec=McpMessagingAdapterFactory)
     adapters.create_checkpoint_store.return_value = InMemoryEventCheckpointStoreFactory(InMemoryEventCheckpointStoreMessages()).create()
-    monkeypatch.setattr(public_app, 'McpMessagingAdapterFactory', Mock(return_value=adapters))
+    monkeypatch.setattr(lifecycle, 'McpMessagingAdapterFactory', Mock(return_value=adapters))
     return adapters
 
 
@@ -216,7 +217,7 @@ async def test_lifespan_reports_projection_failure_and_still_flushes_logs(
             raise logging_failure
 
     flush = Mock(side_effect=flush_after_projection_diagnostic)
-    monkeypatch.setattr(public_app, 'flush_logging', flush)
+    monkeypatch.setattr(lifecycle, 'flush_logging', flush)
 
     async def read(sequence: int, limit: int) -> list[StreamEvent]:
         if context.mcp.runtime_projection_health.ready:
@@ -261,7 +262,7 @@ async def test_lifespan_reports_flush_only_failure_after_stopping_projection(
         assert stopped.is_set()
         raise failure
 
-    monkeypatch.setattr(public_app, 'flush_logging', flush)
+    monkeypatch.setattr(lifecycle, 'flush_logging', flush)
     adapters.create_projection_reader.return_value = SimpleNamespace(list_after=read)
     app = await public_app.build_starlette_app(context)
 
@@ -280,7 +281,7 @@ async def test_lifespan_preserves_independent_projection_cancellation_when_log_f
 ) -> None:
     cancelling = asyncio.Event()
     flush = Mock(side_effect=OSError("private log destination"))
-    monkeypatch.setattr(public_app, 'flush_logging', flush)
+    monkeypatch.setattr(lifecycle, 'flush_logging', flush)
 
     async def read(sequence: int, limit: int) -> list[StreamEvent]:
         if context.mcp.runtime_projection_health.ready:
@@ -316,7 +317,7 @@ async def test_lifespan_cancellation_waits_for_projection_cleanup_even_if_flush_
     cleaning_up = asyncio.Event()
     finish_cleanup = asyncio.Event()
     flush = Mock(side_effect=OSError("private log destination") if flush_fails else None)
-    monkeypatch.setattr(public_app, 'flush_logging', flush)
+    monkeypatch.setattr(lifecycle, 'flush_logging', flush)
 
     async def read(sequence: int, limit: int) -> list[StreamEvent]:
         if context.mcp.runtime_projection_health.ready:

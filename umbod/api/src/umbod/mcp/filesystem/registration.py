@@ -8,6 +8,7 @@ from fastmcp.tools.base import ToolResult
 from mcp.types import ToolAnnotations
 
 from umbod.core.filesystem.models import InputName
+from umbod.core.tool_exposure import BuiltinProvider
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import tool_result_is_error
 from umbod.proxies import Model
@@ -43,6 +44,7 @@ def register_filesystem_tools(
     visibility: FilesystemToolVisibility,
     deletion_approval: FilesystemDeletionApproval,
 ) -> None:
+    registrar = registrar.for_provider(BuiltinProvider.FILESYSTEM)
     for tool, operation_names in (
         (FilesystemBrowseTool(callers, services), frozenset({"ls", "tree", "stat", "home", "namespaces"})),
         (FilesystemUploadTool(callers, services), frozenset()),

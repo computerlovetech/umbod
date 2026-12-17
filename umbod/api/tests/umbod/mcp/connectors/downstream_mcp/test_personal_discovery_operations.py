@@ -17,7 +17,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import RestrictedConnectorTools
+from umbod.mcp.tools.gateway.authorization import RestrictedConnectorTools
 from fastmcp.server.middleware import AuthMiddleware
 
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
@@ -37,7 +37,8 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import PersonalDiscoveryMiddleware, PersonalToolReservationMiddleware, personal_tool_permission_check
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
-from umbod.mcp.connectors.native.tools import RuntimeConnectorToolRegistry, register_connector_tools
+from tests.support.public_tools import register_public_connector_tools
+from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from tests.support import InMemoryMcpMetricsRecorder
 from umbod.mcp.signals import SignalToolExecutionPipelineFactory
 
@@ -113,8 +114,8 @@ async def test_public_discovery_reads_one_inventory_with_outer_authorization(run
         public.add_provider(provider)
     else:
         signals = invocation_signals(InMemoryMcpMetricsRecorder())
-        await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], **native_tool_options(enabled_native_tool_states()), provider_exposure=provider_exposure(exposure, runtime_case.query.key.connector_id))
-        cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)
+        await register_public_connector_tools(public, connector_code_execution_timeout_seconds=30.0, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], **native_tool_options(enabled_native_tool_states()), provider_exposure=provider_exposure(exposure, runtime_case.query.key.connector_id))
+        cast(ToolExposureRuntime, public.tool_exposure_runtime).add_gateway_provider(provider)
 
     async def forbidden(*args: object, **kwargs: object) -> None:
         raise AssertionError("Discovery must not read authoritative stores")
@@ -262,8 +263,8 @@ async def test_deferred_search_reports_sanitized_snapshot_outage_and_retries(
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     public = FastMCP("personal-outage", middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
-    await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], **native_tool_options(enabled_native_tool_states()), provider_exposure=provider_exposure("deferred", runtime_case.query.key.connector_id))
-    cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)
+    await register_public_connector_tools(public, connector_code_execution_timeout_seconds=30.0, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], **native_tool_options(enabled_native_tool_states()), provider_exposure=provider_exposure("deferred", runtime_case.query.key.connector_id))
+    cast(ToolExposureRuntime, public.tool_exposure_runtime).add_gateway_provider(provider)
 
     read_session = runtime_case.database.read_session
 
@@ -365,14 +366,14 @@ async def test_gateway_scope_cannot_find_or_invoke_an_excluded_personal_tool(run
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     public = FastMCP("personal-restricted")
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
-    await register_connector_tools(
-        public, signals=signals,
+    await register_public_connector_tools(
+        public, connector_code_execution_timeout_seconds=30.0, signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
         connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
         connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[],
         **native_tool_options(enabled_native_tool_states()), provider_exposure=provider_exposure("deferred", runtime_case.query.key.connector_id),
     )
-    registry = cast(RuntimeConnectorToolRegistry, public.connector_tool_registry)
+    registry = cast(ToolExposureRuntime, public.tool_exposure_runtime)
     registry.add_gateway_provider(provider)
     allowed = RestrictedConnectorTools(frozenset({ConnectorToolRef("personal", "read")}))
     denied = RestrictedConnectorTools(frozenset({ConnectorToolRef("other", "read")}))

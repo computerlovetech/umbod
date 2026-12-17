@@ -1,6 +1,6 @@
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 
 from fastmcp import FastMCP
@@ -9,9 +9,12 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
+from starlette.types import Receive, Scope, Send
 
 from umbod.build_identity import UMBOD_RELEASE
 from umbod.config.connector_encryption import ConnectorCiphers
+from umbod.config.group_membership import ConfiguredGroupMembershipSource
+from umbod.core.permissions.factories import create_group_instance_permission_reader
 from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, CallerContext
@@ -25,7 +28,16 @@ from umbod.hosting.config import validate_site_origin
 from umbod.core.persistence import PersistenceRuntime
 from umbod.http_metadata import HttpMetadataStarlette
 from umbod.mcp.administrator.composition import AdministratorIdentityPolicy, register_administrator_tools
+from umbod.mcp.administrator.gateway import administrator_exposure, mount_administrator_gateways
 from umbod.mcp.auth import MCPAuthProviderFactory
+from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
+from umbod.mcp.connectors.native.tools import install_tool_list_changed_notifier
+from umbod.mcp.messaging import RuntimeProjectionHealth
+from umbod.mcp.messaging.lifecycle import (
+    INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS, bootstrap_projection, projection_adapters, start_projection,
+)
+from umbod.mcp.tools.gateway.composition import install_tool_exposure
+from umbod.mcp.tools.registry import McpToolRegistry
 from umbod.mcp.auth.consent_screen import install_umbod_consent_screen
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
 from umbod.mcp.listeners import create_mcp_signals
@@ -125,18 +137,32 @@ async def build_administrator_mcp(
             McpAuditMiddleware(
                 recorder=telemetry.audit_recorder,
                 identity_source=McpAuditIdentityAdapter(),
-                exposure_mode="direct",
+                exposure_mode="provider",
                 sensitive_tool_names=ADMINISTRATOR_SENSITIVE_TOOL_NAMES,
                 administrator_tools_enabled=settings.feature_toggles.mcp_administrator_enabled,
             ),
         ],
     )
     await persistence_runtime.readiness.ensure_ready()
+    publisher = McpInvocationPublisher(signals)
     draft_validation = await register_configured_administrator_tools(
-        mcp, McpInvocationPublisher(signals), settings, runtime, persistence_runtime,
+        mcp, publisher, settings, runtime, persistence_runtime,
         ciphers=ConnectorCiphers.from_settings(settings.connector_security),
         application_failures=telemetry.application_failures,
     )
+    if draft_validation is not None:
+        database = persistence_runtime.database
+        mcp.permission_group_claim = settings.mcp.permission_group_claim
+        snapshots = McpCallerSnapshotMiddleware(
+            mcp, ConfiguredGroupMembershipSource(settings, database), create_group_instance_permission_reader(database),
+        )
+        mcp.caller_snapshot_middleware = snapshots
+        mcp.middleware.insert(0, snapshots)
+        exposure = install_tool_exposure(
+            mcp, publisher, await administrator_exposure(database), direct_only=frozenset(), tool_identities={},
+            timeout_seconds=settings.mcp.connector_code_execution_timeout_seconds,
+        )
+        mount_administrator_gateways(McpToolRegistry(mcp), exposure)
     return mcp
 
 
@@ -146,22 +172,50 @@ async def build_administrator_app(
     persistence_runtime: PersistenceRuntime,
     *,
     telemetry: McpTelemetryDependencies,
+    api_base_url: str,
 ) -> Starlette:
     mcp = await build_administrator_mcp(settings, runtime, persistence_runtime, telemetry=telemetry)
+    notifier = install_tool_list_changed_notifier(mcp)
+    health = RuntimeProjectionHealth()
     http_app = create_mcp_http_app(
         mcp, path='/mcp',
         max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
     )
 
+    async def reconcile() -> None:
+        policies = await administrator_exposure(persistence_runtime.database)
+        mcp.tool_exposure_runtime.replace_exposure(policies)
+        notifier.notify_tool_list_changed()
+
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
-        async with http_app.lifespan(http_app):
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(notifier.stop)
+            await stack.enter_async_context(http_app.lifespan(http_app))
+            if settings.feature_toggles.mcp_administrator_enabled:
+                adapters = projection_adapters(
+                    stack, settings.mcp.messaging_transport, api_base_url, persistence_runtime.database,
+                )
+                synchronizer = await bootstrap_projection(
+                    adapters, reconcile, health, telemetry.application_failures, INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS,
+                )
+                start_projection(stack, synchronizer)
+            else:
+                health.ready = True
             yield
 
+    async def synchronized_mcp(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("path", "").startswith("/mcp") and not health.ready:
+            await JSONResponse({"detail": "Runtime synchronization unavailable"}, status_code=503)(scope, receive, send)
+            return
+        await http_app(scope, receive, send)
+
     async def health_response(_request: Request) -> JSONResponse:
+        if not health.ready:
+            return JSONResponse({'status': 'unavailable'}, status_code=503)
         return JSONResponse({'status': 'ok'})
 
     return HttpMetadataStarlette(
-        routes=[Route('/system/health', health_response, methods=['GET']), Mount('/', app=http_app)],
+        routes=[Route('/system/health', health_response, methods=['GET']), Mount('/', app=synchronized_mcp)],
         lifespan=lifespan,
     )

@@ -18,7 +18,7 @@ from fastmcp import Client, FastMCP
 from pydantic import SecretStr
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
-from umbod.mcp.connectors.native.tools import register_connector_tools
+from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.logging import McpAuditIdentityAdapter, McpAuditRecorder, StdoutMcpAuditEventSink, StructuredMcpAuditFormatter, create_default_mcp_tool_invocation_log_sink
 from umbod.mcp.middleware import McpAuditMiddleware
 from tests.support.connector_plugins import SlackAdminConfiguration
@@ -63,8 +63,9 @@ async def _audited_deferred() -> tuple[FastMCP, StringIO]:
     audit_recorder = McpAuditRecorder(StdoutMcpAuditEventSink(StructuredMcpAuditFormatter(), stream), 'test', application_failures=application_failures)
     mcp = FastMCP(name='test', middleware=[McpAuditMiddleware(audit_recorder, McpAuditIdentityAdapter(), exposure_mode='deferred', sensitive_tool_names=frozenset(), administrator_tools_enabled=False)])
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), audit_recorder, application_failures=application_failures)
-    await register_connector_tools(
+    await register_public_connector_tools(
         mcp,
+        connector_code_execution_timeout_seconds=30.0,
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
         connector_registrations=[{'id': 'slack', 'display_name': 'Slack', 'capability_description': 'Access connector capabilities.', 'description': 'Slack', 'configuration_schema': SlackAdminConfiguration}],

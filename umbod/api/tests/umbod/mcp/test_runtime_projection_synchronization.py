@@ -26,6 +26,7 @@ from umbod.mcp.messaging import RuntimeProjectionHealth, RuntimeProjectionSynchr
 from umbod.mcp.messaging.projection import TransientProjectionReadError
 from umbod.mcp.public_app import DynamicPublicMcpDispatcher
 from umbod.mcp import public_app
+from umbod.mcp.messaging import lifecycle
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
 from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
@@ -692,7 +693,7 @@ async def test_sql_bootstrap_without_api_url_never_copies_authoritative_store_st
 
     context.persistence_runtime.shutdown.side_effect = shutdown
     adapters = SimpleNamespace(create_projection_reader=lambda: events, create_checkpoint_store=lambda: checkpoints)
-    monkeypatch.setattr(public_app, 'McpMessagingAdapterFactory', lambda *_args: adapters)
+    monkeypatch.setattr(lifecycle, 'McpMessagingAdapterFactory', lambda *_args: adapters)
     app = await public_app.build_starlette_app(context)
     async with app.router.lifespan_context(app):
         assert context.mcp.runtime_projection_health.ready

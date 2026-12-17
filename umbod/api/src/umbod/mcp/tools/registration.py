@@ -2,7 +2,7 @@ import json
 
 from collections.abc import Callable
 from functools import lru_cache
-from typing import Any, Protocol, TypedDict, Unpack
+from typing import Any, Literal, Protocol, TypedDict, Unpack
 
 from fastmcp.tools import FunctionTool, InputRequiredToolResult, ToolResult
 from fastmcp.tools.base import Tool
@@ -24,6 +24,7 @@ from umbod.core.invocation.failure_evidence import (
 )
 from umbod.core.invocation.tools.ordered_execution import OrderedExecutionRunner, PreparedExecution
 from umbod.core.responses import ToolResponseMetadataFactory
+from umbod.core.tool_exposure import BuiltinProvider
 from umbod.core.usage.models import BuiltinUsageToolTarget
 from umbod.mcp.responses.ports import ToolResponseAdapter
 from umbod.mcp.signals import McpInvocationPublisher, McpInvocationPublishing
@@ -65,7 +66,12 @@ class ObservedToolOptions(ToolResponseOptions, total=False):
     result_is_error: Callable[[ToolResult], bool]
 
 
+type ToolOwner = BuiltinProvider | Literal["infrastructure"]
+
+
 class ObservedFunctionTool(Tool):
+    _owner: ToolOwner = PrivateAttr()
+
     _delegate: Tool = PrivateAttr()
     _publisher: IsolatedInvocationPublishing = PrivateAttr()
     _runner: OrderedExecutionRunner[McpToolIdentity, None, ObservedToolResponse] = PrivateAttr()
@@ -76,15 +82,20 @@ class ObservedFunctionTool(Tool):
     def __init__(
         self, delegate: Tool, publisher: McpInvocationPublishing,
         result_is_error: Callable[[ToolResult], bool],
-        operation_names: frozenset[str], response_adapter: ToolResponseAdapter,
+        operation_names: frozenset[str], response_adapter: ToolResponseAdapter, owner: ToolOwner,
     ) -> None:
         super().__init__(**{field: getattr(delegate, field) for field in Tool.model_fields})
+        self._owner = owner
         self._delegate = delegate
         self._publisher = IsolatedInvocationPublishing(publisher)
         self._runner = OrderedExecutionRunner((ObservedToolSignalInterceptor(self._publisher),))
         self._result_is_error = result_is_error
         self._operation_names = operation_names
         self._response_adapter = response_adapter
+
+    @property
+    def owner(self) -> ToolOwner:
+        return self._owner
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         with self._response_adapter.invocation_context():
@@ -158,9 +169,15 @@ class ToolRegistry(Protocol):
 
 class McpObservedToolRegistrar:
     def __init__(self, registry: ToolRegistry, publisher: McpInvocationPublisher) -> None:
+        self._owner: ToolOwner = "infrastructure"
         self._registry = registry
         self._publisher = publisher
         self._response_factory = ToolResponseMetadataFactory(UMBOD_RELEASE, UMBOD_REVISION)
+
+    def for_provider(self, provider: BuiltinProvider) -> "McpObservedToolRegistrar":
+        scoped = McpObservedToolRegistrar(self._registry, self._publisher)
+        scoped._owner = provider
+        return scoped
 
     def register(
         self,
@@ -191,7 +208,7 @@ class McpObservedToolRegistrar:
         builtin_response = options.get("builtin_response", False)
         response_adapter = GuidedToolResponseAdapter(self._response_factory, delegate) if builtin_response else UnmodifiedToolResponseAdapter()
         observed_delegate = BuiltinArgumentErrorsTool(delegate) if builtin_response else delegate
-        tool = ObservedFunctionTool(observed_delegate, self._publisher, result_is_error, operation_names, response_adapter)
+        tool = ObservedFunctionTool(observed_delegate, self._publisher, result_is_error, operation_names, response_adapter, self._owner)
         self._registry.add_tool(tool)
         self._publisher.tool_registered(McpToolIdentity(tool_name=delegate.name, connector_id=None, operation_name=None, usage_target=BuiltinUsageToolTarget(kind='builtin', registered_name=delegate.name)))
         return tool

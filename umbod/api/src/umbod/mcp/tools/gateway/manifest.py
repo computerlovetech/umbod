@@ -4,7 +4,7 @@ from pydantic import ConfigDict, Field
 
 from umbod.proxies import Model
 from umbod.core.capabilities.descriptions import CapabilityDescription
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 
 
 class ConnectorCapabilityDomain(Model):

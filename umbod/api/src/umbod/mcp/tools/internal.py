@@ -6,29 +6,17 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import AuthorizationError, ToolError
 from fastmcp.server.auth import AuthContext, run_auth_checks
 from fastmcp.server.dependencies import get_access_token
-from fastmcp.server.middleware import AuthMiddleware, CallNext, MiddlewareContext
+from fastmcp.server.middleware import AuthMiddleware, CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers import LocalProvider
 from fastmcp.server.transforms.visibility import apply_session_transforms, is_enabled
 from fastmcp.tools import Tool, ToolResult
 from mcp.types import ListToolsRequest
 
-from umbod.mcp.agent_behaviour.reservations import DIAGNOSTIC_TOOL_NAME
+from umbod.core.tool_exposure import BuiltinProvider
 from umbod.mcp.connector_scope import current_request_connector_scope
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
-from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES, FilesystemVisibilityMiddleware
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
+from umbod.mcp.tools.exposure import DirectToolExposure
 from umbod.mcp.tools.registration import ObservedFunctionTool
-
-
-_FILESYSTEM = "internal:filesystem"
-_AGENT_BEHAVIOUR = "internal:agent-behaviour"
-
-
-def internal_provider_key(name: str) -> str:
-    if name in FILESYSTEM_TOOL_NAMES:
-        return _FILESYSTEM
-    if name == DIAGNOSTIC_TOOL_NAME:
-        return _AGENT_BEHAVIOUR
-    return ""
 
 
 async def _authorized(tool: Tool) -> bool:
@@ -41,24 +29,28 @@ async def _authorized(tool: Tool) -> bool:
 
 
 class InternalToolProvider:
-    def __init__(self, server: FastMCP, filesystem: LocalProvider, enabled: Callable[[str], bool]) -> None:
+    def __init__(
+        self, server: FastMCP, source: LocalProvider, enabled: Callable[[str], bool], *,
+        owner: BuiltinProvider, visibility: type[Middleware],
+    ) -> None:
         self._server = server
-        self._sources = {_FILESYSTEM: filesystem, _AGENT_BEHAVIOUR: server.local_provider}
+        self._source = source
+        self._owner = owner
+        self._visibility = visibility
         self._enabled = enabled
 
     async def configured_tool_name_claims(self) -> tuple[str, ...]:
         return tuple(sorted(tool.name for tool in await self._registered_tools()))
 
     async def _registered_tools(self) -> list[ObservedFunctionTool]:
+        if not self._enabled(self._owner.value.key):
+            return []
         return [
-            tool for key, source in self._sources.items() if self._enabled(key) for tool in await source.list_tools()
-            if isinstance(tool, ObservedFunctionTool) and internal_provider_key(tool.name) == key
+            tool for tool in await self._source.list_tools()
+            if isinstance(tool, ObservedFunctionTool) and tool.owner is self._owner
         ]
 
     async def _visible(self, tools: Sequence[ObservedFunctionTool]) -> Sequence[Tool]:
-        from umbod.mcp.agent_behaviour.visibility import DiagnosticVisibilityMiddleware
-        from umbod.mcp.tools.exposure import DirectToolExposure
-
         if not tools or current_request_connector_scope():
             return ()
 
@@ -74,35 +66,28 @@ class InternalToolProvider:
                 if id(tool) in originals and await _authorized(tool)
             ]
 
-        keys = {internal_provider_key(tool.name) for tool in tools}
         discover: CallNext[ListToolsRequest, Sequence[Tool]] = authorized
         for layer in reversed(self._server.middleware):
-            if (
-                isinstance(layer, AuthMiddleware)
-                or (_FILESYSTEM in keys and isinstance(layer, FilesystemVisibilityMiddleware))
-                or (_AGENT_BEHAVIOUR in keys and isinstance(layer, DiagnosticVisibilityMiddleware))
-            ):
+            if isinstance(layer, (AuthMiddleware, self._visibility)):
                 discover = partial(layer.on_list_tools, call_next=discover)
         return await discover(MiddlewareContext(message=ListToolsRequest(method="tools/list"), method="tools/list"))
 
     async def eligible_search_candidates(self) -> list[ConnectorToolSearchCandidate]:
         return [
             ConnectorToolSearchCandidate(
-                tool_name=tool.name, operation_name=tool.name, connector_id=internal_provider_key(tool.name),
+                tool_name=tool.name, operation_name=tool.name, connector_id=self._owner.value.key,
                 description=tool.description or "", input_schema=tool.parameters,
             )
             for tool in await self._visible(await self._registered_tools())
         ]
 
     async def _resolve(self, name: str) -> Sequence[Tool]:
-        key = internal_provider_key(name)
-        source = self._sources.get(key)
-        if source is None or not self._enabled(key):
+        if not self._enabled(self._owner.value.key):
             return ()
-        tool = await source.get_tool(name)
-        if not isinstance(tool, ObservedFunctionTool) or tool.name != name:
-            return ()
-        return await self._visible([tool])
+        tool = await self._source.get_tool(name)
+        if isinstance(tool, ObservedFunctionTool) and tool.owner is self._owner and tool.name == name:
+            return await self._visible([tool])
+        return ()
 
     async def owns_tool(self, tool_name: str) -> bool:
         return bool(await self._resolve(tool_name))

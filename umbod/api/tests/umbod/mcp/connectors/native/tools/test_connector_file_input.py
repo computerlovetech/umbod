@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.runtime.tools import ConcreteConnectorToolMapping
 from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationPolicy, DirectInvocationDecision
-from umbod.mcp.connectors.native.tools import register_connector_tools
+from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
 from umbod.mcp.connectors.native.tools.deployment_modes.direct.exposure import FastMcpConnectorToolExposureLifecycle
 from umbod.mcp.tools import McpToolRegistry
@@ -150,8 +150,9 @@ async def test_safe_arguments_distinguish_files_with_identical_metadata() -> Non
     policy: ConnectorInvocationPolicy = recording_policy
     mcp = FastMCP("file-policy-test")
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
-    await register_connector_tools(
+    await register_public_connector_tools(
         mcp,
+        connector_code_execution_timeout_seconds=30.0,
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, policy),
         provider_exposure=provider_exposure("direct", "files"),

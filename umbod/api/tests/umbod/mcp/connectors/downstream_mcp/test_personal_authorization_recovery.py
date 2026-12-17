@@ -11,8 +11,8 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizat
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, ProviderGateway, provider_for
-from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import FastMcpMontyCodeModeAdapter, FailedNestedConnectorCall
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import UnrestrictedConnectorTools
+from umbod.mcp.tools.gateway.sandbox import FastMcpMontyCodeModeAdapter, FailedNestedConnectorCall
+from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import RejectPersonalAuthorization
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalToolRuntime, PersonalDiscoveryMiddleware, PersonalToolReservationMiddleware, personal_tool_permission_check

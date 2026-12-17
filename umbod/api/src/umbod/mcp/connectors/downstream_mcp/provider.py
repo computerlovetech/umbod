@@ -42,9 +42,7 @@ from umbod.core.connectors.downstream_mcp.catalog import DownstreamCapabilityRec
 from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredTool
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, EncryptedCredentialStore, ToolCatalogFound, ToolCatalogStore
 from umbod.core.connectors.downstream_mcp.runtime import DownstreamRuntimeUnavailable, SharedDownstreamRuntimeResolver
-from umbod.mcp.connectors.native.tools import (
-    ConnectorToolSearchCandidate,
-)
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 from umbod.mcp.connectors.downstream_mcp.tool_invocation import AuthorizedDownstreamProxyTool, AuthorizedPersonalTool
 from umbod.mcp.connectors.downstream_mcp.tool_projection import tool_descriptor_options
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolRuntime, PersonalToolRecord

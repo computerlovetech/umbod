@@ -1,4 +1,8 @@
 from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import Enum
+from re import escape
+from types import MappingProxyType
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, StringConstraints
@@ -6,11 +10,46 @@ from pydantic import ConfigDict, Field, StringConstraints
 from umbod.proxies import Model
 
 
-type InternalProvider = Literal["filesystem", "agent-behaviour"]
-
-
 type ExposureMode = Literal["direct", "deferred", "code_mode"]
 _MODE_PRECEDENCE: tuple[ExposureMode, ...] = ("direct", "deferred", "code_mode")
+
+
+@dataclass(frozen=True)
+class ProviderDefinition:
+    name: str
+    display_name: str
+    modes: tuple[ExposureMode, ...]
+    group_overrides: bool
+
+    @property
+    def configurable(self) -> bool:
+        return len(self.modes) > 1 or self.group_overrides
+
+    def supports(self, policy: "ProviderExposure") -> bool:
+        return (self.group_overrides or not policy.groups) and all(
+            option.mode in self.modes for option in policy.options
+        )
+
+    @property
+    def key(self) -> str:
+        return f"internal:{self.name}"
+
+
+class BuiltinProvider(Enum):
+    FILESYSTEM = ProviderDefinition("filesystem", "Filesystem", _MODE_PRECEDENCE, True)
+    AGENT_BEHAVIOUR = ProviderDefinition("agent-behaviour", "Agent diagnostics", _MODE_PRECEDENCE, True)
+    ADMINISTRATOR = ProviderDefinition("administrator", "Administration", _MODE_PRECEDENCE, True)
+    PORTABLE_AUTHORING = ProviderDefinition("portable-authoring", "Portable connector authoring", _MODE_PRECEDENCE, True)
+
+
+CONFIGURABLE_INTERNAL_PROVIDERS = MappingProxyType({
+    provider.value.name: provider.value for provider in BuiltinProvider if provider.value.configurable
+})
+_INTERNAL_PATTERN = "|".join(map(escape, CONFIGURABLE_INTERNAL_PROVIDERS))
+InternalProvider = Annotated[
+    str, StringConstraints(pattern=rf"^({_INTERNAL_PATTERN})$"), Field(json_schema_extra={"enum": list(CONFIGURABLE_INTERNAL_PROVIDERS)}),
+]
+CONFIGURABLE_INTERNAL_KEYS = frozenset(provider.key for provider in CONFIGURABLE_INTERNAL_PROVIDERS.values())
 
 
 class Exposure(Model):
@@ -62,7 +101,7 @@ class ExposureState(Model):
         return cls(revision=0, policy=ProviderExposure())
 
 
-ProviderKey = Annotated[str, StringConstraints(pattern=r"^(connector:[^\s*]+|internal:(filesystem|agent-behaviour))$")]
+ProviderKey = Annotated[str, StringConstraints(pattern=rf"^(connector:[^\s*]+|internal:({_INTERNAL_PATTERN}))$")]
 ProviderExposureMap = dict[ProviderKey, ProviderExposure]
 
 

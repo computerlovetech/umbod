@@ -15,6 +15,7 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.ports import GroupPermissionReader
 from umbod.infrastructure import OutboundHttpBackend, OutboundHttpClientOptions
 from umbod.mcp import public_app
+from umbod.mcp.messaging import lifecycle
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
 from umbod.mcp.connectors.native.tools.infrastructure.client_notifications import ToolListChangedClientNotifier
@@ -73,7 +74,7 @@ def messaging_adapter_factory(monkeypatch: pytest.MonkeyPatch) -> Mock:
     adapters.create_projection_reader.return_value = InMemoryEventStreamFactory("closed").create()
     adapters.create_checkpoint_store.return_value = InMemoryEventCheckpointStoreFactory(InMemoryEventCheckpointStoreMessages()).create()
     adapter_factory = Mock(return_value=adapters)
-    monkeypatch.setattr(public_app, "McpMessagingAdapterFactory", adapter_factory)
+    monkeypatch.setattr(lifecycle, "McpMessagingAdapterFactory", adapter_factory)
     return adapter_factory
 
 
@@ -98,7 +99,7 @@ async def test_event_transport_does_not_select_runtime_data_readers(monkeypatch:
     http_client = Mock(spec=AsyncHttpClient)
     create_http_client = Mock(return_value=http_client)
     client_factory = Mock(return_value=SimpleNamespace(create=create_http_client))
-    monkeypatch.setattr(public_app, "OutboundHttpClientFactory", client_factory)
+    monkeypatch.setattr(lifecycle, "OutboundHttpClientFactory", client_factory)
     running = asyncio.Event()
     shutdown = asyncio.Event()
 
@@ -161,7 +162,7 @@ async def test_runtime_http_client_closes_when_projection_startup_fails(monkeypa
     context = runtime_context(source, "http", "http://data-service")
     client = Mock(spec=AsyncHttpClient)
     factory = Mock(return_value=SimpleNamespace(create=Mock(return_value=client)))
-    monkeypatch.setattr(public_app, "OutboundHttpClientFactory", factory)
+    monkeypatch.setattr(lifecycle, "OutboundHttpClientFactory", factory)
     context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities.side_effect = RuntimeError("Projection startup failed")
 
     app = await public_app.build_starlette_app(context)

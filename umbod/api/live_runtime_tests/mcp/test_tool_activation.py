@@ -67,8 +67,8 @@ async def test_admin_mcp_write_changes_running_connector_tool_visibility(runtime
 
 @pytest.mark.asyncio
 async def test_rest_and_mcp_share_internal_exposure_revisions(runtime_endpoints: RuntimeEndpoints) -> None:
-    url = f"{runtime_endpoints.api_base_url}/api/admin/agent-behaviour/configuration"
-    current = _request_json("GET", f"{url}?include=exposure")["exposure"]
+    url = f"{runtime_endpoints.api_base_url}/api/admin/system-settings/internal-providers/agent-behaviour/exposure"
+    current = _request_json("GET", url)["exposure"]
     transport = StreamableHttpTransport(
         runtime_endpoints.admin_mcp_url, headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"},
     )
@@ -82,11 +82,11 @@ async def test_rest_and_mcp_share_internal_exposure_revisions(runtime_endpoints:
             "expected_revision": current["revision"], "policy": policy,
         }})
         try:
-            saved = _request_json("GET", f"{url}?include=exposure")["exposure"]
+            saved = _request_json("GET", url)["exposure"]
             assert saved == changed.structured_content["result"]["result"]
             assert saved == {"revision": current["revision"] + 1, "policy": policy}
         finally:
-            restored = _request_json("PUT", url, {
+            restored = _request_json("PATCH", url, {
                 "operation": "set_tool_exposure", "expected_revision": current["revision"] + 1,
                 "policy": current["policy"],
             })

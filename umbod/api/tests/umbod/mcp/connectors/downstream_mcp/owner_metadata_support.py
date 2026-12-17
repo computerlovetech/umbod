@@ -25,7 +25,8 @@ from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import P
 from umbod.core.connectors.downstream_mcp.personal.tools.service import PersonalToolDiscoveryService
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, McpPersonalToolRuntime, PersonalDiscoveryMiddleware, PersonalToolReservationMiddleware, personal_tool_permission_check
-from umbod.mcp.connectors.native.tools import RuntimeConnectorToolRegistry, register_connector_tools
+from tests.support.public_tools import register_public_connector_tools
+from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
 
 
@@ -59,8 +60,9 @@ async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
         public.add_provider(provider)
         return public
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
-    await register_connector_tools(
+    await register_public_connector_tools(
         public,
+        connector_code_execution_timeout_seconds=30.0,
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
         connector_registrations=[],
@@ -70,5 +72,5 @@ async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
         **native_tool_options(enabled_native_tool_states()),
         provider_exposure=provider_exposure(exposure, case.query.key.connector_id),
     )
-    cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)
+    cast(ToolExposureRuntime, public.tool_exposure_runtime).add_gateway_provider(provider)
     return public

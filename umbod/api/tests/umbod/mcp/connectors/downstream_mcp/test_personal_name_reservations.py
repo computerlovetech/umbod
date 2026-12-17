@@ -18,11 +18,12 @@ from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntim
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE
 from umbod.core.persistence import DeleteQuery, NoFilter, TransactionMode
-from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import FastMcpMontyCodeModeAdapter
+from umbod.mcp.tools.gateway.sandbox import FastMcpMontyCodeModeAdapter
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore, RuntimeConnectorToolRegistry
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import UnrestrictedConnectorTools
+from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore
+from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
+from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import PersonalToolReservationMiddleware
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
@@ -58,7 +59,7 @@ async def test_deferred_rejects_native_collision_before_execution(runtime_case: 
         return {"owner": "shared"}
 
     public = await build_test_mcp(MCPAppSettings(mcp=MCPSettings(_env_file=None), _env_file=None), None, provider_exposure=provider_exposure("deferred", "Personal", runtime_case.query.key.connector_id), connector_registrations=[{"id": "Personal", "display_name": "Alternate", "capability_description": "Alternate", "description": "Alternate", "configuration_schema": SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping("Personal", operation, "Alternate", alternate_native_source)], connector_tool_runtime_state_store=activations)
-    registry = cast(RuntimeConnectorToolRegistry, public.connector_tool_registry)
+    registry = cast(ToolExposureRuntime, public.tool_exposure_runtime)
     registry.add_gateway_provider(provider)
     assert await provider.owns_tool(f"Personal_{operation}")
     with pytest.raises(ToolError, match="Tool is not available"):

@@ -24,7 +24,8 @@ from fastmcp import Client, FastMCP
 from fastmcp.client.messages import MessageHandler
 from pydantic import ConfigDict, SecretStr, ValidationError
 from umbod.proxies import Model
-from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore, RuntimeConnectorToolRegistry, register_connector_tools
+from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore, RuntimeConnectorToolRegistry
+from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.logging import McpAuditRecorder, StdoutMcpAuditEventSink, StructuredMcpAuditFormatter, create_default_mcp_tool_invocation_log_sink
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
 from umbod.mcp.logging.invocation.sink import StdoutMcpToolInvocationLogSink
@@ -59,8 +60,9 @@ async def test_connector_tool_invocation_emits_invocation_and_audit_logs() -> No
     await publishing_store.publish_connector('slack')
     mcp = FastMCP(name='test')
     signals = create_mcp_signals(StdoutMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter(), invocation_stream), InMemoryMcpMetricsRecorder(), McpAuditRecorder(StdoutMcpAuditEventSink(StructuredMcpAuditFormatter(), audit_stream), 'test', application_failures=application_failures), application_failures=application_failures)
-    await register_connector_tools(
+    await register_public_connector_tools(
         mcp,
+        connector_code_execution_timeout_seconds=30.0,
         provider_exposure=provider_exposure("direct", "slack"),
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
@@ -86,8 +88,9 @@ async def test_registration_observes_all_configured_tools_before_publication() -
     signals = McpSignals(InMemorySignalFailureHandler())
     inventories: list[ToolInventoryObserved] = []
     signals.tool_inventory_observed.connect("test.inventory", inventories.append)
-    await register_connector_tools(
+    await register_public_connector_tools(
         FastMCP("inventory-test"),
+        connector_code_execution_timeout_seconds=30.0,
         provider_exposure=provider_exposure("direct", "slack", "github"),
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(
@@ -299,8 +302,9 @@ async def _build_mcp_with_runtime_state(configuration_store: InMemoryConnectorCu
     application_failures = create_application_failure_signal()
     mcp = FastMCP(name='test')
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
-    await register_connector_tools(
+    await register_public_connector_tools(
         mcp,
+        connector_code_execution_timeout_seconds=30.0,
         provider_exposure=provider_exposure("direct", "slack"),
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
@@ -319,8 +323,9 @@ async def test_registration_requires_an_explicit_activation_reader(state_options
     options = native_tool_options(enabled_native_tool_states())
     del options["connector_tool_runtime_state_store"]
     with pytest.raises(ValidationError, match="connector_tool_runtime_state_store"):
-        await register_connector_tools(
+        await register_public_connector_tools(
             FastMCP("missing-activation"),
+            connector_code_execution_timeout_seconds=30.0,
             provider_exposure={},
             signals=signals,
             execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),

@@ -15,7 +15,7 @@ from fastmcp import FastMCP
 
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
-from umbod.mcp.connectors.native.tools import register_connector_tools
+from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
 from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
     ConnectorToolExposureMcpBuilder,
@@ -56,8 +56,9 @@ async def test_codemode_registration_does_not_mutate_unrelated_tools() -> None:
 
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
     builder = ConnectorToolExposureMcpBuilder()
-    await register_connector_tools(
+    await register_public_connector_tools(
         mcp,
+        connector_code_execution_timeout_seconds=30.0,
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
         connector_registrations=[builder._connector_registration()],

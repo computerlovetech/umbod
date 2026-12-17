@@ -6,7 +6,7 @@ from fastmcp.server.transforms import GetToolNext, Transform
 from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
-from umbod.core.tool_exposure import Exposure, ProviderExposureMap, exposure_options
+from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposureMap, exposure_options
 from umbod.mcp.connector_scope import current_request_connector_scope
 from umbod.mcp.tools.exposure_groups import granting_groups
 
@@ -30,7 +30,12 @@ def validate_provider_exposure(policies: ProviderExposureMap, direct_only: froze
 class ProviderRouting:
     def __init__(self, server: FastMCP, policies: ProviderExposureMap) -> None:
         self._server = server
+        self._visibility_required: frozenset[str] = frozenset()
         self.replace(policies)
+
+    def require_visible_candidates(self, keys: frozenset[str]) -> None:
+        self._visibility_required |= keys
+        self.replace(self._policies)
 
     def replace(self, policies: ProviderExposureMap) -> None:
         executors = frozenset(name for option in exposure_options(policies) for name in option.executors)
@@ -38,10 +43,21 @@ class ProviderRouting:
         self.gateways = executors | {"search_tools"} if executors else executors
 
         self._group_overrides = any(policy.groups for policy in policies.values())
+        unconditional = frozenset(
+            executor for key, policy in policies.items()
+            if key not in self._visibility_required for executor in policy.executors
+        )
+        self._unconditional = unconditional | {"search_tools"} if unconditional else unconditional
+
+    @property
+    def unconditional_gateways(self) -> frozenset[str]:
+        if self._group_overrides or current_request_connector_scope():
+            return frozenset()
+        return self._unconditional
 
     @property
     def caller_specific(self) -> bool:
-        return self._group_overrides or bool(current_request_connector_scope())
+        return self.gateways != self.unconditional_gateways
 
     def searchable(self, key: str) -> bool:
         policy = self._policies.get(key)
@@ -67,14 +83,14 @@ class DirectToolExposure(Transform):
         self._native = native
 
     def _visible(self, tool: Tool) -> bool:
-        from umbod.mcp.tools.internal import internal_provider_key
+        from umbod.mcp.tools.registration import ObservedFunctionTool
 
         if isinstance(tool, ProviderTool):
             identity = tool.exposure_identity
         elif tool.name in self._native:
             identity = self._native[tool.name]
-        elif provider := internal_provider_key(tool.name):
-            identity = provider, tool.name
+        elif isinstance(tool, ObservedFunctionTool) and isinstance(tool.owner, BuiltinProvider):
+            identity = tool.owner.value.key, tool.name
         else:
             return True
         return self._routing.resolve(*identity).mode == "direct"

@@ -1,8 +1,8 @@
 from typing import Annotated, Unpack
 
 from umbod.mcp.tools.exposure import ProviderRouting, ToolLookup
-from umbod.mcp.connectors.native.tools.deployment_modes.codemode.tools import CODEMODE_SEARCH_DESCRIPTION
-from umbod.mcp.connectors.native.tools.deployment_modes.deferred.tools import DEFERRED_SEARCH_DESCRIPTION
+from umbod.mcp.tools.gateway.codemode import CODEMODE_SEARCH_DESCRIPTION
+from umbod.mcp.tools.gateway.deferred import DEFERRED_SEARCH_DESCRIPTION
 
 from umbod.mcp.tools.registration import McpObservedToolRegistrar
 
@@ -15,21 +15,20 @@ from fastmcp.server.transforms import GetToolNext, Transform
 from fastmcp.tools import Tool
 from pydantic import Field
 
-from umbod.mcp.connectors.native.tools.discovery.manifest import (
+from umbod.mcp.tools.gateway.manifest import (
     ConnectorCapabilityManifest,
     ConnectorCapabilityManifestFormatter,
     ConnectorCapabilityManifestService,
 )
 from umbod.mcp.authorization import agent_platform_tool_auth
-from umbod.mcp.connectors.native.tools.discovery.search import (
+from umbod.mcp.tools.gateway.search import (
     ConnectorToolSearchCandidate,
     ConnectorToolSearchInput,
     ConnectorToolSearchOutput,
 )
-from umbod.mcp.connectors.native.tools.infrastructure.dependencies import (
+from umbod.mcp.tools.gateway.dependencies import (
     get_allowed_connector_tool_refs,
-    get_connector_tool_registry,
-    get_connector_tool_search,
+    get_tool_exposure_runtime,
 )
 
 SearchQuery = Annotated[str, Field(description="Text used to find accessible connector tools.")]
@@ -55,11 +54,10 @@ async def search_tools(
     limit: SearchLimit,
     connector_ids: ConnectorIds,
 ) -> ConnectorToolSearchOutput:
-    search = get_connector_tool_search()
-    registry = get_connector_tool_registry()
+    registry = get_tool_exposure_runtime()
     allowed_tool_refs = get_allowed_connector_tool_refs()
     candidates = await registry.gateway_candidates(allowed_tool_refs, route="search")
-    return search.search(
+    return registry.search.search(
         ConnectorToolSearchInput(
             query=query,
             limit=limit,
@@ -99,14 +97,14 @@ class ConnectorSearchManifestTransform(Transform):
         enabled = self._routing.gateways
         if not enabled:
             return tuple(tool for tool in tools if tool.name not in _GATEWAY_TOOLS)
-        registry = get_connector_tool_registry()
+        registry = get_tool_exposure_runtime()
         authorization_scope = get_allowed_connector_tool_refs()
         try:
             candidates = await registry.gateway_candidates(authorization_scope, route="search")
         except ToolError:
             return tuple(tool for tool in tools if tool.name not in _GATEWAY_TOOLS)
         if self._routing.caller_specific:
-            enabled = frozenset(_available_gateways(candidates))
+            enabled = self._routing.unconditional_gateways.union(_available_gateways(candidates))
         manifest = self._manifest_service.derive(candidates)
         return tuple(
             self._search_tool(tool, enabled, manifest) if tool.name == "search_tools" else tool
@@ -123,12 +121,12 @@ class ConnectorSearchManifestTransform(Transform):
         if tool.name not in enabled:
             return None
         if self._routing.caller_specific:
-            registry = get_connector_tool_registry()
+            registry = get_tool_exposure_runtime()
             try:
                 candidates = await registry.gateway_candidates(get_allowed_connector_tool_refs(), route="search")
             except ToolError:
                 return None
-            enabled = frozenset(_available_gateways(candidates))
+            enabled = self._routing.unconditional_gateways.union(_available_gateways(candidates))
             if tool.name not in enabled:
                 return None
         return self._search_tool(tool, enabled, ConnectorCapabilityManifest(domains=())) if tool.name == "search_tools" else tool

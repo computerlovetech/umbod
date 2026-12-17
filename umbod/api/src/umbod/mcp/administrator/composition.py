@@ -87,6 +87,7 @@ from umbod.mcp.tools import McpObservedToolRegistrar, McpToolRegistry
 from .authorization import current_administrator_is_authorized
 from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .group_operations import AdministratorGroupOperations
+from umbod.core.tool_exposure import BuiltinProvider
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
 from .internal_exposure import InternalExposureOperations
 from .operation_facade import AdministratorOperationFacade
@@ -217,7 +218,7 @@ async def register_administrator_tools(
     )
     inspector = ConnectorSetupInspector(database, native_setup, access.check_access)
     visibility = await _register_administrator_operations(
-        registrar, identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
+        registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
         personal_connections=personal_connections,
         setup=ConnectorSetup(access, inspector, setup, workspace_origin),
         portable_administration=portable_administration,
@@ -225,7 +226,7 @@ async def register_administrator_tools(
     register_setup_app(server, access)
     register_setup_actions(registrar, access, portable_setup, portable_administration)
     register_portable_drafts(
-        server, registrar, database, access, draft_validation,
+        server, registrar.for_provider(BuiltinProvider.PORTABLE_AUTHORING), database, access, draft_validation,
         submission_presentation=submission_presentation(database),
     )
     server.add_middleware(visibility)

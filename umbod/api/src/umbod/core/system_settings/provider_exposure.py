@@ -4,7 +4,13 @@ from messaging.models import MessagingEvent
 from umbod.core.groups.stores.reads import read_registered_group_ids
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.persistence import Database, DatabaseSession, ReadSession, TransactionMode
-from umbod.core.tool_exposure import ExposureState, InternalProvider, ProviderExposure, ProviderExposureMap
+from umbod.core.tool_exposure import (
+    CONFIGURABLE_INTERNAL_PROVIDERS,
+    ExposureState,
+    InternalProvider,
+    ProviderExposure,
+    ProviderExposureMap,
+)
 
 from .models import SystemSettings
 from .ports import ExposureReader
@@ -99,13 +105,19 @@ class InternalExposureSettings:
         self._database = database
 
     async def read(self, provider: InternalProvider) -> ExposureState:
+        definition = CONFIGURABLE_INTERNAL_PROVIDERS[provider]
         async with self._database.read_session() as session:
-            return await read_exposure_state(session, f"internal:{provider}")
+            return await read_exposure_state(session, definition.key)
 
     async def update(
         self, provider: InternalProvider, expected_revision: int, policy: ProviderExposure,
     ) -> ExposureState | ExposureRejection:
-        key = f"internal:{provider}"
+        if provider not in CONFIGURABLE_INTERNAL_PROVIDERS:
+            return ExposureRejection("unknown_provider", "Unknown internal provider")
+        definition = CONFIGURABLE_INTERNAL_PROVIDERS[provider]
+        if not definition.supports(policy):
+            return ExposureRejection("unsupported_exposure", "Provider does not support this exposure policy")
+        key = definition.key
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             change = await prepare_exposure(session, key, expected_revision, policy)
             if isinstance(change, ExposureRejection):

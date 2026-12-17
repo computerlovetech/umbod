@@ -2,7 +2,6 @@ from asyncio import Lock
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 
 from umbod.core.capabilities import (
@@ -19,8 +18,8 @@ from umbod.core.capabilities.descriptions import (
 from umbod.core.connectors.native.runtime.tools import ConnectorToolMapping
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.mcp.connectors.native.tools.definition.registrar import build_connector_tool_definition
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
+from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
 )
 from umbod.mcp.connectors.native.tools.invocation.runner import ConnectorToolInvocationRunner
@@ -158,11 +157,3 @@ class NativeCapabilitySearch:
             operation_name=identity.capability_key,
             input_schema=capability.input_schema,
         )
-
-
-def ensure_unique_candidates(candidates: Sequence[ConnectorToolSearchCandidate]) -> None:
-    candidate_names: set[str] = set()
-    for candidate in candidates:
-        if candidate.tool_name in candidate_names:
-            raise ToolError(f"public_tool_name_conflict:{candidate.tool_name}")
-        candidate_names.add(candidate.tool_name)

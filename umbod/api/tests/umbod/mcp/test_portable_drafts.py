@@ -71,6 +71,7 @@ from umbod.core.persistence import (
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.system_settings import SettingsStorageUnavailable, SystemSettingsService, create_system_settings_service_with_defaults
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
+from umbod.core.tool_exposure import ProviderExposure, ProviderExposureMap
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.hosting.local_runtime import configure_local_runtime
 from umbod.hosting.administrator import build_administrator_app
@@ -179,14 +180,15 @@ class _GroupScopedTokenVerifier(StaticTokenVerifier):
 async def _harness(
     monkeypatch: pytest.MonkeyPatch, *,
     surface: Literal["administrator", "public", "proxy", "separate_public"] = "administrator",
-    mode: Literal["direct", "deferred", "codemode"] = "direct",
+    mode: Literal["direct", "deferred", "codemode"] | ProviderExposureMap = "direct",
     authentication: MCPAuthProvider | None = None,
     configured_settings: MCPAppSettings | None = None,
     registrations: tuple[ConnectorRegistration, ...] = (),
 ) -> AsyncIterator[_Harness]:
     persistence = await prepared_inmemory_runtime()
     if configured_settings is None:
-        await seed_provider_exposure(persistence.database, provider_exposure(mode, "slack"))
+        policies = provider_exposure(mode, "slack") if isinstance(mode, str) else mode
+        await seed_provider_exposure(persistence.database, policies)
     settings = configured_settings or MCPAppSettings(
         mcp=MCPSettings(metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None),
         mcp_administrator={"hosting": "separate" if surface in {"administrator", "separate_public"} else "shared"},
@@ -218,7 +220,7 @@ async def _harness(
                     return provider
 
                 monkeypatch.setattr(MCPAuthProviderFactory, "create_for_base_url", create_provider)
-            app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry)
+            app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry, api_base_url="")
         else:
             public_provider = (
                 create_public_agent_auth(provider, create_agent_credential_verifier(persistence.database))
@@ -343,11 +345,139 @@ async def test_shared_mcp_keeps_admin_tools_direct_and_out_of_search(
         assert all(name not in repr(search.content) for name in _NAMES)
 
 
+_ADMIN_GATEWAY: ProviderExposureMap = {
+    "internal:administrator": ProviderExposure(mode="deferred"),
+    "internal:portable-authoring": ProviderExposure(mode="code_mode"),
+}
+
+
+async def _gateway_matches(client: Client, query: str) -> dict[str, dict[str, Any]]:
+    result = await client.call_tool("search_tools", {"query": query, "limit": 50})
+    return {match["tool_name"]: match for match in _payload(result)["matches"]}
+
+
+@pytest.mark.parametrize("surface", ["administrator", "public"])
+async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availability(
+    monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
+) -> None:
+    async with _harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness, harness.connect("admin") as client:
+        direct = {tool.name for tool in await client.list_tools()}
+        assert not direct.intersection(_ADMIN_TOOLS | _NAMES)
+        assert {"search_tools", "execute_tool"} <= direct
+        assert "execute_code" not in direct
+        disabled = await _gateway_matches(client, _APPLY)
+        assert not _NAMES.intersection(await _gateway_matches(client, "portable_connector"))
+        apply = disabled[_APPLY]
+        assert apply["connector_id"] == "internal:administrator"
+        assert apply["executors"] == ["execute_tool"]
+        assert "delete_group" not in repr(apply)
+        assert "update_group" in _request_operations(apply["input_schema"])
+        assert len(_proposal_operations(apply["input_schema"])["configure"]) == 2
+
+        await harness.set_enabled(True)
+        assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
+        enabled = await _gateway_matches(client, _APPLY)
+        assert len(_proposal_operations(enabled[_APPLY]["input_schema"])["configure"]) == 3
+        drafts = await _gateway_matches(client, "portable_connector")
+        assert _NAMES <= drafts.keys()
+        assert "connector_setup_action" not in drafts
+        for name in _NAMES:
+            assert drafts[name]["connector_id"] == "internal:portable-authoring"
+            assert drafts[name]["executors"] == ["execute_code"]
+        result = await client.call_tool("execute_tool", {
+            "tool_name": "admin_discover", "arguments": {"request": {"operation": "list_groups"}},
+        })
+        assert not result.is_error
+        wrong_route = await client.call_tool("execute_tool", {"tool_name": _LIST, "arguments": {}}, raise_on_error=False)
+        assert wrong_route.is_error
+        code = {"code": f"{_LIST}()"}
+        assert _payload(await client.call_tool("execute_code", code))["outcome"] == "success"
+        records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _LIST]
+        assert len(records) == 1
+        for private in (_ISSUER, _AUTHOR, _CLIENT_ID, client.transport.get_session_id()):
+            assert private not in repr(records)
+        await harness.set_enabled(False)
+        assert not _NAMES.intersection(await _gateway_matches(client, "portable_connector"))
+        assert (await client.call_tool("execute_code", code, raise_on_error=False)).is_error
+
+
+@pytest.mark.parametrize("surface", ["administrator", "public"])
+async def test_administrator_gateway_denies_unprivileged_and_scoped_callers(
+    monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
+) -> None:
+    async with _harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness:
+        await harness.set_enabled(True)
+        async with harness.connect("member") as member:
+            assert {"search_tools", "execute_tool", "execute_code"}.isdisjoint(tool.name for tool in await member.list_tools())
+            denied = await member.call_tool("execute_tool", {
+                "tool_name": "admin_discover", "arguments": {"request": {"operation": "list_groups"}},
+            }, raise_on_error=False)
+            assert denied.is_error
+        async with harness.connect("scoped_admin") as scoped:
+            assert not _NAMES.intersection(await _gateway_matches(scoped, "portable_connector"))
+            restricted = await _gateway_matches(scoped, _APPLY)
+            assert "prepare_connector_setup" not in _request_operations(restricted[_APPLY]["input_schema"])
+            inspection = await _gateway_matches(scoped, _INSPECT)
+            assert _SETUP_INSPECTIONS.isdisjoint(_request_operations(inspection[_INSPECT]["input_schema"]))
+            code = await scoped.call_tool("execute_code", {"code": f"{_LIST}()"}, raise_on_error=False)
+            assert code.is_error
+
+
+@pytest.mark.parametrize("surface", ["administrator", "public"])
+async def test_administrator_gateway_keeps_setup_proposals_and_caller_private(
+    monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
+) -> None:
+    async with _harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness, harness.connect("admin") as admin:
+        proposal = _downstream_arguments()
+        request = {"tool_name": _APPLY, "arguments": _setup_request(proposal)}
+        prepared = _payload(await admin.call_tool("execute_tool", request))
+        setup_id = prepared["result"]["result"]["setup_id"]
+        invalid = _setup_request({**proposal, "unexpected": _PRIVATE_SOURCE})
+        denied = await admin.call_tool("execute_tool", {"tool_name": _APPLY, "arguments": invalid}, raise_on_error=False)
+        assert denied.is_error
+        records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _APPLY]
+        assert len(records) == 2
+        for private in (
+            _ISSUER, _AUTHOR, _CLIENT_ID, admin.transport.get_session_id(), setup_id, _PRIVATE_SOURCE,
+            proposal["idempotency_key"], *proposal["configuration"].values(),
+        ):
+            assert private not in repr(records)
+
+
+async def test_draft_gateway_execution_preserves_private_observation_and_authorization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    policies = {"internal:portable-authoring": ProviderExposure(mode="deferred")}
+    async with _harness(monkeypatch, surface="public", mode=policies) as harness, harness.connect("admin") as admin:
+        await harness.set_enabled(True)
+        direct = {tool.name for tool in await admin.list_tools()}
+        assert _ADMIN_TOOLS <= direct
+        assert _NAMES.isdisjoint(direct)
+        assert _ADMIN_TOOLS.isdisjoint(await _gateway_matches(admin, "admin"))
+        request = {"tool_name": _CREATE, "arguments": {"source": _PRIVATE_SOURCE}}
+        assert (await admin.call_tool(_CREATE, request["arguments"], raise_on_error=False)).is_error
+        created = _payload(await admin.call_tool("execute_tool", request))
+        state = await harness.authoring_state()
+        assert len(state[0]) == 1
+        async with harness.connect("member") as member:
+            assert (await member.call_tool("execute_tool", request, raise_on_error=False)).is_error
+        await harness.set_enabled(False)
+        assert (await admin.call_tool("execute_tool", request, raise_on_error=False)).is_error
+        assert await harness.authoring_state() == state
+        records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _CREATE]
+        assert len(records) == 1
+        for private in (_ISSUER, _AUTHOR, _CLIENT_ID, _PRIVATE_SOURCE, created["draft_id"]):
+            assert private not in repr(records)
+
+
 async def test_public_mcp_does_not_expose_admin_tools_when_hosted_separately(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness(monkeypatch, surface="separate_public") as harness, harness.connect("admin") as client:
+    async with (
+        _harness(monkeypatch, surface="separate_public", mode=_ADMIN_GATEWAY) as harness,
+        harness.connect("admin") as client,
+    ):
         await harness.set_enabled(True)
         tools = {tool.name for tool in await client.list_tools()}
-        assert not (_NAMES | _ADMIN_TOOLS) & tools
+        assert not (_NAMES | _ADMIN_TOOLS | {"search_tools", "execute_tool", "execute_code"}) & tools
         assert (await client.call_tool(_CREATE, {"source": "1"}, raise_on_error=False)).is_error
         assert await harness.authoring_state() == ([], [], [])
 
@@ -747,13 +877,19 @@ async def test_create_rejects_bad_arguments_without_echoing_values(
                 assert await harness.authoring_state() == ([], [], [])
 
 
-async def test_draft_tools_are_not_exposed_on_a_connector_scoped_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_administrator_and_draft_tools_are_not_exposed_on_a_connector_scoped_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _harness(monkeypatch, surface="proxy") as harness, harness.connect("admin") as public:
         await harness.set_enabled(True)
         assert _NAMES <= {tool.name for tool in await public.list_tools()}
         assert any(str(resource.uri) == _AUTHORING_GUIDE for resource in await public.list_resources())
         async with harness.connect("admin", _PROXY_PATH) as client:
-            assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
+            assert (_NAMES | _ADMIN_TOOLS).isdisjoint(tool.name for tool in await client.list_tools())
+            for name, request in (
+                ("admin_discover", {"operation": "list_groups"}),
+                (_INSPECT, {"operation": "read_internal_tool_exposure", "provider": "filesystem"}),
+                (_APPLY, {"operation": "create_group", "group_id": "proxy-group"}),
+            ):
+                assert (await client.call_tool(name, {"request": request}, raise_on_error=False)).is_error
             assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
             with pytest.raises(MCPError, match="not found"):
                 await client.read_resource(_AUTHORING_GUIDE)

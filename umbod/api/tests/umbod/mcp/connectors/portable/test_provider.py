@@ -138,7 +138,7 @@ from umbod.mcp.connector_scope import (
     set_request_connector_scope,
 )
 from umbod.mcp.connectors.native.approval import require_supported_connector_approval_protocol
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 from umbod.mcp.connectors.portable import execution as portable_execution, http_execution
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
 from umbod.mcp.live_permission_updates import (
@@ -1381,7 +1381,7 @@ class _CompetingCodeCandidate:
 async def test_an_unrelated_tool_with_non_python_argument_names_does_not_block_code_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _session(monkeypatch, "exact", exposure="codemode") as session:
         competitor = _CompetingCodeCandidate("other_tool", _ARGUMENT_SCHEMA)
-        session.server.connector_tool_registry.add_gateway_provider(competitor)
+        session.server.tool_exposure_runtime.add_gateway_provider(competitor)
         result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
         assert result["outcome"] == "success"
         assert result["final_value"] == {"result": "Hallo, world!"}
@@ -1393,7 +1393,7 @@ async def test_reserved_alias_cannot_dispatch_to_a_competing_tool(monkeypatch: p
     async with _session(monkeypatch, "exact", exposure="codemode") as session:
         alias = session.code_name("hallo_world")
         competitor = _CompetingCodeCandidate(alias)
-        session.server.connector_tool_registry.add_gateway_provider(competitor)
+        session.server.tool_exposure_runtime.add_gateway_provider(competitor)
         result = await session.execute_code(f"{alias}(arguments={{}})")
         assert result["outcome"] == "failure"
         assert not result["nested_calls"]

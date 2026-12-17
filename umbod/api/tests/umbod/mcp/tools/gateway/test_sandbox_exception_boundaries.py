@@ -6,14 +6,14 @@ import pytest
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
-from umbod.mcp.connectors.native.tools.deployment_modes.codemode import sandbox
-from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
-from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
+from umbod.mcp.tools.gateway import sandbox
+from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
+from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
     UnrestrictedConnectorTools,
 )
 from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolRecoveryResult
-from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
+from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 
 
 ExternalFunctions = dict[str, Callable[..., Awaitable[Any]]]
@@ -89,7 +89,7 @@ async def test_connector_failure_is_sanitized_and_recorded_once(
             raise
 
     result = await make_adapter(run).execute(
-        "42", cast(RuntimeConnectorToolRegistry, FakeRegistry(execute)),
+        "42", cast(ToolExposureRuntime, FakeRegistry(execute)),
         UnrestrictedConnectorTools(),
     )
 
@@ -121,7 +121,7 @@ async def test_sandbox_runtime_failure_preserves_completed_calls_and_printed_out
         raise error_type("private runtime diagnostics")
 
     result = await make_adapter(run).execute(
-        "42", cast(RuntimeConnectorToolRegistry, FakeRegistry(_successful_connector)),
+        "42", cast(ToolExposureRuntime, FakeRegistry(_successful_connector)),
         UnrestrictedConnectorTools(),
     )
 
@@ -157,7 +157,7 @@ async def test_caller_cancellation_propagates_through_sandbox_boundaries(
 
     async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
         task = tasks.create_task(make_adapter(run).execute(
-            "42", cast(RuntimeConnectorToolRegistry, FakeRegistry(connector)),
+            "42", cast(ToolExposureRuntime, FakeRegistry(connector)),
             UnrestrictedConnectorTools(),
         ))
         await entered.wait()
