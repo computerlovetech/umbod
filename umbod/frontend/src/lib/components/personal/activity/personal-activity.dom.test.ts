@@ -32,6 +32,29 @@ const totals = activityTotals(3);
 const group = { key: 'fourth', label: harness.display_name, filters: { harness: harness.id }, totals };
 
 describe('Personal Activity', () => {
+  test('filters by harness and variant through the shared dropdowns', async (): Promise<void> => {
+    const api = dashboardActivityApi(3);
+    await render(api);
+
+    async function choose(label: string, option: string): Promise<void> {
+      const trigger = document.querySelector<HTMLButtonElement>(`button[role="combobox"][aria-label="${label}"]`);
+      if (!trigger) throw new Error('Missing dropdown: ' + label);
+      trigger.click();
+      await tick();
+      const item = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((row): boolean => row.textContent.trim() === option);
+      if (!item) throw new Error('Missing option: ' + option);
+      item.click();
+      await tick();
+    }
+
+    await choose('Harness', harness.display_name);
+    await choose('Variant', 'CLI');
+    expect(api.summary.mock.calls.at(-1)?.[0]).toMatchObject({ harness: harness.id, variant: 'CLI' });
+    await choose('Harness', 'All harnesses');
+    expect(document.querySelector('[aria-label="Variant"]')).toBeNull();
+  });
+
   test('loads only Overview and completes daily pages before presenting the series', async (): Promise<void> => {
     const api = dashboardActivityApi(3);
     api.summary.mockResolvedValueOnce({ ...page, items: [group], totals })
