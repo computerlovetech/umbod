@@ -50,8 +50,12 @@ class CountingReader:
         self.queries: list[PersonalToolDiscoveryQuery] = []
 
     async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
+        raise AssertionError("MCP discovery must not filter by execution readiness")
+
+
+    async def read_discoverable(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
         self.queries.append(query)
-        return await self.reader.read_available(query)
+        return await self.reader.read_discoverable(query)
 
 
 class PausedReader(CountingReader):
@@ -61,7 +65,7 @@ class PausedReader(CountingReader):
         self.resume = asyncio.Event()
         self.cancelled = asyncio.Event()
 
-    async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
+    async def read_discoverable(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
         self.queries.append(query)
         self.started.set()
         try:
@@ -69,7 +73,7 @@ class PausedReader(CountingReader):
         except asyncio.CancelledError:
             self.cancelled.set()
             raise
-        return await self.reader.read_available(query)
+        return await self.reader.read_discoverable(query)
 
 
 class PausedReadSession:

@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 
 
 class PersonalToolDiscoveryReader(Protocol):
+    async def read_discoverable(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]: ...
+
     async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]: ...
 
 

@@ -23,17 +23,23 @@ class PersonalToolDiscoveryStore:
         self._cipher = cipher
         self._binding_policy = binding_policy
 
+    async def read_discoverable(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
+        return await self._read(query, executable_only=False)
+
     async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
+        return await self._read(query, executable_only=True)
+
+    async def _read(self, query: PersonalToolDiscoveryQuery, *, executable_only: bool) -> tuple[PersonalToolRecord, ...]:
         try:
             async with self._database.read_session() as session:
-                records = await self._read_snapshot(session, query)
+                records = await self._read_snapshot(session, query, executable_only=executable_only)
         except (PersistenceBusyError, PersistenceOperationError):
             unavailable = PersonalRuntimeUnavailable("Personal tools are temporarily unavailable")
         else:
             return records
         raise unavailable from None
 
-    async def _read_snapshot(self, session: ReadSession, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
+    async def _read_snapshot(self, session: ReadSession, query: PersonalToolDiscoveryQuery, *, executable_only: bool) -> tuple[PersonalToolRecord, ...]:
         records: list[PersonalToolRecord] = []
         for definition in query.definitions:
             if not definition.is_personal or not self._binding_policy.supports(definition):
@@ -42,16 +48,16 @@ class PersonalToolDiscoveryStore:
             state = await self._binding_policy.read_projected_binding(session, key, query.now)
             if not isinstance(state, ProjectedPersonalBinding) or state.key != key:
                 continue
-            if state.endpoint_url != definition.endpoint_url or not state.usable:
+            if state.endpoint_url != definition.endpoint_url or state.inventory_valid_from > query.now or state.inventory_expires_at <= state.inventory_valid_from:
                 continue
-            if not state.inventory_valid_from <= query.now < state.inventory_expires_at:
+            if executable_only and (not state.usable or state.inventory_expires_at <= query.now):
                 continue
             observation = await self._observation(session, key)
             if observation is None or observation.configuration_revision != state.configuration_revision:
                 continue
-            if observation.authorization_revision != state.authorization_revision:
+            if executable_only and (observation.expires_at <= query.now or observation.authorization_revision != state.authorization_revision):
                 continue
-            if not query.now < observation.expires_at <= state.inventory_expires_at:
+            if _observation_conflicts_with_authorization(observation, state):
                 continue
             records.extend(PersonalToolRecord(definition=definition, tool=tool, inventory_revision=observation.inventory_revision, fingerprint=contract_fingerprint(tool)) for tool in observation.tools)
         return tuple(records)
@@ -68,3 +74,11 @@ class PersonalToolDiscoveryStore:
         except (ConnectorConfigurationDecryptionError, ValidationError):
             return None
         return observation if observation.key == key else None
+
+
+def _observation_conflicts_with_authorization(
+    observation: PersonalToolObservation, state: ProjectedPersonalBinding,
+) -> bool:
+    if observation.authorization_revision == state.authorization_revision:
+        return observation.expires_at <= state.inventory_valid_from or observation.expires_at > state.inventory_expires_at
+    return observation.authorization_revision != state.expected_authorization_revision

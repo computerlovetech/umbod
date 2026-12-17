@@ -78,20 +78,17 @@ async def test_concurrent_wire_metadata_is_owner_local_and_anonymous_has_no_inve
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exposure", ("direct", "deferred", "codemode"))
-@pytest.mark.parametrize("change", ("disable", "expiry"))
-async def test_later_public_discovery_rechecks_owner_availability(runtime_case: RuntimeCase, exposure: str, change: str) -> None:
+async def test_public_discovery_retains_owner_metadata_on_expiry_but_not_disablement(runtime_case: RuntimeCase, exposure: str) -> None:
     public = await metadata_server(runtime_case, exposure)
     _assert_owner(await _observe(public, "owner", exposure), "owner", exposure)
-    if change == "disable":
-        await runtime_case.bundle.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=runtime_case.query.key, enabled=False))
-    else:
-        async with public.downstream_mcp_tool_provider.discovery_operation() as operation:
-            operation.owner.clock = lambda: runtime_case.query.now + timedelta(days=1)
+    async with public.downstream_mcp_tool_provider.discovery_operation() as operation:
+        operation.owner.clock = lambda: runtime_case.query.now + timedelta(days=1)
+    _assert_owner(await _observe(public, "owner", exposure), "owner", exposure)
+    await runtime_case.bundle.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=runtime_case.query.key, enabled=False))
     observation = await _observe(public, "owner", exposure)
     if exposure == "direct":
         assert observation["tools"] == []
     else:
         assert observation["search"]["matches"] == []
     assert "Private owner description" not in str(observation)
-    if change == "disable":
-        _assert_owner(await _observe(public, "bob", exposure), "bob", exposure)
+    _assert_owner(await _observe(public, "bob", exposure), "bob", exposure)

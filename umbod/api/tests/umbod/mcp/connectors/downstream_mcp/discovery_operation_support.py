@@ -33,6 +33,9 @@ class UnavailableCallers:
 
 class RejectingDiscoveryReader:
     async def read_available(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
+        raise AssertionError("MCP discovery must not filter by execution readiness")
+
+    async def read_discoverable(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
         raise AssertionError("Private readiness must not be read")
 
 

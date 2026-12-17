@@ -59,7 +59,7 @@ class PersonalDiscoveryOperation:
         definitions = tuple(definition for definition in self.snapshot.definitions if uses_personal_oauth(definition) and definition.connector_id in self.snapshot.published_connector_ids and (not self.scope or definition.connector_id == self.scope) and self.allows(definition.connector_id))
         if not definitions:
             return ()
-        records = await self.owner.reader.read_available(PersonalToolDiscoveryQuery(principal=self.caller.principal, definitions=definitions, now=self.owner.clock()))
+        records = await self.owner.reader.read_discoverable(PersonalToolDiscoveryQuery(principal=self.caller.principal, definitions=definitions, now=self.owner.clock()))
         selected = {definition.connector_id: definition for definition in definitions}
         records = tuple(record for record in records if selected.get(record.definition.connector_id) == record.definition)
         self._index = MappingProxyType({self.record_key(record): record for record in records})
