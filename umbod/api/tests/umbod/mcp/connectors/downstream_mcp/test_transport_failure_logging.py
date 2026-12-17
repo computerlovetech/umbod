@@ -9,7 +9,7 @@ import pytest
 from tests.umbod.infrastructure.mcp_client.personal_runtime.conftest import ScriptedNetwork, ScriptedResolver, ScriptedStream, make_transport
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
-from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
+from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case, renewal_for
 from tests.umbod.mcp.connectors.downstream_mcp.test_failure_logging import SENSITIVE, assert_failure, completion_records, configured_signals
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import provider_for
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.http import PersonalHttpTransport
@@ -28,7 +28,7 @@ def _script_network_behavior(network: ScriptedNetwork, scenario: str) -> Persona
     limits = PersonalRuntimeLimits(operation_timeout_seconds=1, maximum_response_bytes=2048, maximum_total_bytes=8192, maximum_request_bytes=2048, maximum_tool_pages=3)
     if scenario.isdecimal():
         network.status = int(scenario)
-        network.response_headers["www-authenticate"] = SENSITIVE
+        network.response_headers["www-authenticate"] = f'Bearer realm="{SENSITIVE}", error="invalid_token"'
     elif scenario == "interim":
         network.interim_response = True
         network.status = 503
@@ -146,7 +146,7 @@ async def test_scripted_network_failures_reach_public_tool_and_serialized_stdout
         return runtime_case.query.now + (timedelta(days=1) if scenario == "expired" else timedelta())
 
     transport = make_transport(limits, network, ScriptedResolver(), clock=clock)
-    runtime = McpPersonalToolRuntime(execution.contexts, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, transport, lambda: runtime_case.query.now, "https://umbod.example")
+    runtime = McpPersonalToolRuntime(execution.contexts, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, transport, lambda: runtime_case.query.now, "https://umbod.example", open_renewal=renewal_for(runtime_case))
     execution = replace(execution, runtime=runtime)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), configured_signals.invocation_completed.send)
     held = await provider.get_tool("Personal_read")

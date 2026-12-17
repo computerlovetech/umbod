@@ -1,5 +1,3 @@
-from datetime import UTC, datetime, timedelta
-
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
@@ -50,7 +48,7 @@ class ObservedHealthStore:
         self.queries.append(query)
         if self.failing:
             raise RuntimeError("secret-token https://private-provider.example")
-        return LocallyAuthorized(expires_at=datetime.now(UTC) + timedelta(hours=1), refresh_supported=False)
+        return LocallyAuthorized(refresh_supported=False)
 
 
 @pytest.mark.parametrize("failing", [True, False])
@@ -64,5 +62,5 @@ def test_health_is_owner_scoped_and_operational_failures_are_sanitized(personal_
     assert "secret-token" not in result.text
     assert "private-provider" not in result.text
     if not failing:
-        assert result.json()["state"] == "authorized"
+        assert result.json() == {"state": "authorized", "refresh_supported": False}
         assert personal_api.client.get(personal_api.url, headers=personal_api.headers("alice")).json()["enabled"] is False

@@ -14,6 +14,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.refresh import (
     PersonalRefreshConflict,
     PersonalRefreshReconnectRequired,
     PersonalRefreshService,
+    PersonalRefreshTemporary,
     PersonalRefreshUnsupported,
 )
 
@@ -72,6 +73,8 @@ async def refresh_personal_authorization(
         raise refresh_error(409, "personal_refresh_changed") from None
     except PersonalRefreshReconnectRequired:
         raise refresh_error(409, "personal_refresh_reconnect_required") from None
+    except PersonalRefreshTemporary:
+        raise refresh_error(503, "personal_refresh_unavailable") from None
     except Exception:
         raise refresh_error(503, "personal_refresh_unavailable") from None
     return PersonalRefreshResponse()

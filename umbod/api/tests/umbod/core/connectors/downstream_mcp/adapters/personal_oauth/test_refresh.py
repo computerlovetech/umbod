@@ -31,6 +31,8 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import (
 from umbod.core.connectors.downstream_mcp.personal.connections.models import CanonicalPrincipal, PersonalConnectionKey
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.provider_models import (
     PersonalOAuthRefreshDenied,
+    PersonalOAuthRefreshTemporary,
+    PersonalOAuthRefreshUnsupported,
     PersonalOAuthRefreshUncertain,
     RefreshPersonalOAuth,
 )
@@ -122,7 +124,7 @@ async def test_refresh_posts_only_bound_refresh_parameters(refresh_command: Refr
     assert parse_qs(request.body.get_secret_value()) == expected
     assert transport.destinations == []
     assert renewed.granted_scopes == ("read",)
-    assert renewed.refresh_token == command.grant.refresh_token
+    assert renewed.refresh_token == (AbsentPersonalRefreshToken() if method == "none" else command.grant.refresh_token)
     assert renewed.lifetime == ExpiringPersonalToken(expires_at=command.now + timedelta(hours=1))
     for field in ("key", "resource", "issuer", "client_id", "token_endpoint", "redirect_uri", "requested_scopes", "configuration_revision", "client_mode", "token_endpoint_auth_method"):
         assert getattr(renewed, field) == getattr(command.grant, field)
@@ -191,7 +193,6 @@ async def test_invalid_success_is_uncertain_without_retry(refresh_command: Refre
     (400, b'{"error":"invalid_grant","error_description":123}', False),
     (400, b'{"error":"invalid_grant","access_token":"reflected"}', False),
     (400, b'{"error":"invalid_grant","error":"invalid_grant"}', False),
-    (200, b'{"access_token":"new-access","token_type":"Bearer"}', False),
     (200, b'not json', False), (302, b'{}', False), (503, b'{}', False),
 ])
 async def test_only_definitive_endpoint_errors_are_denied(
@@ -203,6 +204,7 @@ async def test_only_definitive_endpoint_errors_are_denied(
         await provider.refresh(refresh_command)
     assert caught.value.__context__ is None
     assert caught.value.evidence.stage == "refresh"
+    assert isinstance(caught.value, PersonalOAuthRefreshUnsupported) == (status == 401)
     assert caught.value.evidence.reason == ("provider_rejected" if not 200 <= status < 300 else "invalid_response")
     assert caught.value.evidence.downstream_response == DownstreamHttpResponse(status_code=status)
     assert len(transport.requests) == 1
@@ -212,7 +214,7 @@ async def test_only_definitive_endpoint_errors_are_denied(
 @pytest.mark.parametrize("changes", [
     {"client_id": "different"}, {"issuer": "https://other.example"}, {"configuration_revision": "different"},
     {"requested_scopes": ()}, {"client_mode": "dynamic_public"},
-    {"refresh_token": AbsentPersonalRefreshToken()}, {"lifetime": UnknownPersonalTokenLifetime()},
+    {"refresh_token": AbsentPersonalRefreshToken()},
     {"token_endpoint": "https://127.0.0.1/token"}, {"issued_at": datetime(2099, 1, 1, tzinfo=timezone.utc)},
 ])
 async def test_unsupported_bindings_do_not_call_network(refresh_command: RefreshPersonalOAuth, changes: dict[str, object]) -> None:
@@ -221,6 +223,21 @@ async def test_unsupported_bindings_do_not_call_network(refresh_command: Refresh
     with pytest.raises(PersonalOAuthRefreshUncertain):
         await provider.refresh(refresh_command.model_copy(update={"grant": refresh_command.grant.model_copy(update=changes)}))
     assert transport.requests == []
+
+
+@pytest.mark.asyncio
+async def test_unknown_lifetime_grant_can_renew_without_inventing_expiry(refresh_command: RefreshPersonalOAuth) -> None:
+    command = refresh_command.model_copy(update={
+        "grant": refresh_command.grant.model_copy(update={"lifetime": UnknownPersonalTokenLifetime()}),
+    })
+    transport = InMemoryOAuthHttpTransport([OAuthHttpResponse(
+        status=200, body=b'{"access_token":"new-access","token_type":"Bearer"}',
+    )])
+    provider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, transport, InMemoryPersonalOAuthApplicationStore(application_clock), application_clock)
+    result = await provider.refresh(command)
+    renewed = PersonalOAuthGrant.model_validate_json(result.authorization.get_secret_value())
+    assert renewed.lifetime == UnknownPersonalTokenLifetime()
+    assert renewed.refresh_token == AbsentPersonalRefreshToken()
 
 
 class FailingRefreshTransport(InMemoryOAuthHttpTransport):
@@ -281,6 +298,24 @@ async def test_reflected_credentials_never_reach_debug_logs(
     assert network.targets == [("93.184.216.34", 443)]
     assert stream.server_hostname == "tokens.example"
     assert stream.written.count(b"POST ") == 1
+
+
+class FailingTLS(MemoryStream):
+    async def start_tls(self, ssl_context: ssl.SSLContext, server_hostname: str, timeout: float | None) -> httpcore.AsyncNetworkStream:
+        raise httpcore.ConnectTimeout("private connection failure")
+
+
+@pytest.mark.asyncio
+async def test_connect_timeout_before_submission_is_temporary(refresh_command: RefreshPersonalOAuth, public_dns: list[str]) -> None:
+    stream = FailingTLS(b"")
+    async with httpcore.AsyncConnectionPool(network_backend=MemoryNetwork(stream), retries=0) as pool:
+        transport = SafeOAuthHttpTransport(pool, McpAddressPolicy(require_public_ip=True))
+        provider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, transport, InMemoryPersonalOAuthApplicationStore(application_clock), application_clock)
+        with pytest.raises(PersonalOAuthRefreshTemporary) as caught:
+            await provider.refresh(refresh_command)
+    assert not stream.written
+    assert "private" not in str(caught.value)
+    assert caught.value.__context__ is None
 
 
 class SlowRefreshTransport(InMemoryOAuthHttpTransport):

@@ -22,6 +22,15 @@ class PersonalOAuthRefreshDenied(OAuthEvidenceError):
     message = "Personal OAuth refresh denied"
 
 
+class PersonalOAuthRefreshTemporary(OAuthEvidenceError):
+    stage: OAuthFailureStage = "refresh"
+    message = "Personal OAuth refresh not submitted"
+
+
+class PersonalOAuthRefreshUnsupported(PersonalOAuthRefreshDenied):
+    message = "Personal OAuth refresh client unsupported"
+
+
 class PersonalOAuthRefreshUncertain(OAuthEvidenceError):
     stage: OAuthFailureStage = "refresh"
     message = "Personal OAuth refresh outcome uncertain"

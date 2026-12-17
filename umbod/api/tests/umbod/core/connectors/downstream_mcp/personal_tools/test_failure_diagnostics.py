@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import FixedPersonalCaller, UnsupportedRenewal
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 
@@ -91,7 +92,7 @@ async def test_rejection_health_persistence_failure_keeps_its_distinct_exception
         runtime_case.bundle.personal_tool_access,
         FaultingPersonalRuntimeCredentials(runtime_case.bundle.personal_runtime_credentials, unavailable),
         FaultingPersonalMcpTransport(execution.transport, rejected),
-        lambda: runtime_case.query.now,
+        lambda: runtime_case.query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(execution.caller),
     )
     with invocation_failure_scope():
         with pytest.raises(PersonalAuthorizationHealthUnavailable, match="sensitive-persistence-token"):
@@ -124,7 +125,7 @@ async def test_runtime_preserves_original_safe_exception_evidence(runtime_case: 
         runtime_case.bundle.personal_tool_access,
         runtime_case.bundle.personal_runtime_credentials,
         FaultingPersonalMcpTransport(execution.transport, fail),
-        lambda: runtime_case.query.now,
+        lambda: runtime_case.query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(execution.caller),
     )
     with invocation_failure_scope():
         with pytest.raises(PersonalRuntimeUnavailable):

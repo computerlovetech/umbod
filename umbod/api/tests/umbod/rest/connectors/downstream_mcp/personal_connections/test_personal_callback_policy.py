@@ -5,6 +5,10 @@ from unittest.mock import Mock
 import pytest
 
 from umbod.config.app import AppConfig
+from umbod.core.connectors.downstream_mcp.adapters.personal_oauth import factory as oauth_providers
+from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCaller, PersonalConnectorInventory
+from umbod.core.connectors.downstream_mcp.personal.oauth.refresh import PersonalRefreshService
+from tests.support.personal_oauth_diagnostics import RecordingOAuthFailureObserver
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
 from umbod.core.connectors.downstream_mcp.personal.oauth.applications.ports import PersonalOAuthApplicationStore
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
@@ -92,10 +96,12 @@ async def test_refresh_dependency_passes_trusted_policy_to_provider_factory(
     settings = callback_settings.model_copy(update={
         "mcp": callback_settings.mcp.model_copy(update={"require_public_ip": require_public_ip}),
     })
+    if policy is CallbackURLPolicy.STRICT:
+        settings = settings.model_copy(update={"runtime": settings.runtime.model_copy(update={"profile": "production"})})
     factories = Mock(spec=ConnectorApiDependencyFactories, settings=settings)
     captured: list[tuple[CallbackURLPolicy, PersonalOAuthApplicationStore, bool]] = []
     applications = Mock(spec=PersonalOAuthApplicationStore)
-    stores = Mock(spec=DownstreamMcpStores, personal_oauth_applications=applications)
+    stores = Mock(spec=DownstreamMcpStores, personal_oauth_applications=applications, personal_refresh=Mock())
     provider: PersonalOAuthRefreshProvider = Mock(spec=PersonalOAuthRefreshProvider)
 
     @asynccontextmanager
@@ -103,7 +109,10 @@ async def test_refresh_dependency_passes_trusted_policy_to_provider_factory(
         captured.append((callback_policy, applications, require_public_ip))
         yield provider
 
-    monkeypatch.setattr(refresh_dependencies, "configured_personal_oauth_refresh_provider", configured)
-    async with aclosing(refresh_dependencies.get_personal_refresh_provider(stores=stores, callback_policy=policy, enabled=None, factories=factories)) as generated:
-        assert await anext(generated) is provider
+    monkeypatch.setattr(oauth_providers, "configured_personal_oauth_refresh_provider", configured)
+    async with aclosing(refresh_dependencies.get_personal_refresh_service(
+        enabled=None, caller=Mock(spec=PersonalCaller), inventory=Mock(spec=PersonalConnectorInventory),
+        stores=stores, factories=factories, failures=RecordingOAuthFailureObserver(),
+    )) as generated:
+        assert isinstance(await anext(generated), PersonalRefreshService)
     assert captured == [(policy, applications, require_public_ip)]

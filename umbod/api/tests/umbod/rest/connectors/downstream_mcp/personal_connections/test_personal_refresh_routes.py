@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api, unseeded_personal_api
-from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import PersonalRefreshChanged, PersonalRefreshConflict, PersonalRefreshReconnectRequired, PersonalRefreshUnsupported
+from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import PersonalRefreshChanged, PersonalRefreshConflict, PersonalRefreshReconnectRequired, PersonalRefreshTemporary, PersonalRefreshUnsupported
 from umbod.rest.connectors.downstream_mcp.personal_connections.refresh_dependencies import get_personal_refresh_service
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_dependencies import require_personal_oauth
 
@@ -32,7 +32,7 @@ class ObservedRefreshService:
 
     async def refresh(self, connector_id: str) -> None:
         self.calls.append(connector_id)
-        failures = {"unsupported": PersonalRefreshUnsupported, "conflict": PersonalRefreshConflict, "changed": PersonalRefreshChanged, "reconnect_required": PersonalRefreshReconnectRequired, "unavailable": RuntimeError}
+        failures = {"unsupported": PersonalRefreshUnsupported, "conflict": PersonalRefreshConflict, "changed": PersonalRefreshChanged, "reconnect_required": PersonalRefreshReconnectRequired, "unavailable": RuntimeError, "temporary": PersonalRefreshTemporary}
         if self.result in failures:
             raise failures[self.result]("secret-refresh-token https://issuer.example/token")
 
@@ -64,7 +64,7 @@ def test_mounted_refresh_rejects_oversized_body(unseeded_refresh_api: PersonalAp
     assert not service.calls
 
 
-@pytest.mark.parametrize("result,expected", [("success", 200), ("unavailable", 503)])
+@pytest.mark.parametrize("result,expected", [("success", 200), ("unavailable", 503), ("temporary", 503)])
 def test_mounted_refresh_returns_secret_free_response(refresh_api: PersonalApi, result: str, expected: int) -> None:
     service = ObservedRefreshService(result)
     refresh_api.personal_app.dependency_overrides[get_personal_refresh_service] = lambda: service

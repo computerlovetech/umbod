@@ -1,4 +1,6 @@
+import re
 from collections.abc import AsyncIterator, Iterator
+from urllib.request import parse_http_list
 from contextlib import contextmanager
 from typing import Protocol
 
@@ -20,6 +22,23 @@ from .wire_parsing import ProtocolInputValidator, ValidatedProtocolStream
 
 
 _TIMEOUT = InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="timeout")
+
+
+def _invalid_bearer_token(response: httpcore2.Response) -> bool:
+    challenges = [value for name, value in response.headers if name.lower() == b"www-authenticate"]
+    if len(challenges) != 1 or not challenges[0].isascii():
+        return False
+    scheme, _, parameters = challenges[0].decode("ascii").strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return False
+    errors: list[str] = []
+    for parameter in parse_http_list(parameters):
+        name, separator, value = parameter.partition("=")
+        if not separator or not re.fullmatch(r"[\w.-]+", name.strip()):
+            return False
+        if name.strip().lower() == "error":
+            errors.append(value.strip())
+    return errors in (["invalid_token"], ['"invalid_token"'])
 
 
 class ResponseHeaderObserver:
@@ -216,7 +235,7 @@ class PersonalHttpTransport(httpx2.AsyncBaseTransport):
 
     def _response(self, request: httpx2.Request, response: httpcore2.Response) -> httpx2.Response:
         self._state.response_evidence = DownstreamHttpResponse(status_code=response.status)
-        if response.status == 401 and request.method != "DELETE" and not self._state.cleaning_up:
+        if response.status == 401 and request.method != "DELETE" and not self._state.cleaning_up and _invalid_bearer_token(response):
             self._state.authorization_rejected = True
             self._state.fail(InvocationFailureDiagnostic(execution_mode="personal", stage="authorization", reason="authorization_rejected"))
         incoming = self._response_headers(response)

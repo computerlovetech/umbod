@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import UnsupportedRenewal
 from tests.support.tool_exposure import provider_exposure
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from dataclasses import replace
@@ -15,7 +16,7 @@ from pydantic import SecretStr
 
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
-from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import ExecutionCase, execution_case
+from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import ExecutionCase, execution_case, renewal_for
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
 from tests.umbod.mcp.test_personal_caller import _settings
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
@@ -42,7 +43,7 @@ async def _install_bob(case: RuntimeCase) -> RuntimeCase:
 async def _discover(execution: ExecutionCase, case: RuntimeCase) -> None:
     tool = approved_tool("read").model_copy(update={"description": f"Private {case.query.key.principal.subject} description"})
     execution.transport.inventories[case.query.key] = PersonalToolInventory(tools=(tool,))
-    await PersonalToolDiscoveryService(case.bundle.personal_runtime_credentials, case.bundle.personal_tool_access, execution.transport, lambda: case.query.now).discover(case.query)
+    await PersonalToolDiscoveryService(case.bundle.personal_runtime_credentials, case.bundle.personal_tool_access, execution.transport, lambda: case.query.now, renewal=UnsupportedRenewal()).discover(case.query)
 
 
 async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
@@ -52,7 +53,7 @@ async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
     await _discover(execution, await _install_bob(case))
     settings = _settings(namespace="trusted")
     settings = settings.model_copy(update={"mcp": settings.mcp.model_copy(update={"permission_group_claim": "groups"})})
-    runtime = McpPersonalToolRuntime(McpPersonalCallerProvider(settings, FastMCP()), case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, execution.transport, lambda: case.query.now, "https://umbod.example")
+    runtime = McpPersonalToolRuntime(McpPersonalCallerProvider(settings, FastMCP()), case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, execution.transport, lambda: case.query.now, "https://umbod.example", open_renewal=renewal_for(case))
     provider = await provider_for(replace(execution, runtime=runtime, contexts=McpPersonalCallerProvider(settings, FastMCP())), PermitAllConnectorInvocationPolicy(), InvocationLog())
     public = FastMCP("owner-metadata", middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])
     public.downstream_mcp_tool_provider = provider

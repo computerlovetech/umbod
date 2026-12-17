@@ -32,6 +32,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
     contract_fingerprint,
     validate_contract_schema,
 )
+from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalAuthorizationRejectedBeforeDispatch
 from umbod.core.connectors.downstream_mcp.adapters.tool_mapping import bind_tool, map_sdk_tool
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.http import PersonalHttpTransport, ResponseHeaderObserver
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.network import PinnedPublicNetworkBackend, PublicAddressResolver
@@ -183,8 +184,9 @@ class FastMCPPersonalMcpTransport:
             if current_invocation_failure() is None:
                 capture_invocation_exception(error, _transport_failure_origin(error))
             diagnostic = wire.diagnostic if wire.failed else InvocationFailureDiagnostic(execution_mode="personal", stage="transport" if _transport_failure_origin(error) == InvocationFailureOrigin.MCP else "runtime", reason="protocol_rejected" if _transport_failure_origin(error) == InvocationFailureOrigin.MCP else "runtime_failure", downstream_response=wire.response_evidence)
-        if wire.authorization_rejected:
-            raise PersonalAuthorizationRejected("Personal MCP unavailable", diagnostic=wire.diagnostic) from None
+        if wire.authorization_rejected and wire.diagnostic.reason == "authorization_rejected":
+            rejection = PersonalAuthorizationRejectedBeforeDispatch if wire.calls == 0 else PersonalAuthorizationRejected
+            raise rejection("Personal MCP unavailable", diagnostic=wire.diagnostic) from None
         if wire.failed:
             diagnostic = wire.diagnostic
         elif anyio.current_time() >= wire.deadline:

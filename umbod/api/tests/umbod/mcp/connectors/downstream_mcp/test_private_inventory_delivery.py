@@ -1,4 +1,5 @@
 import pytest
+from tests.support.personal_renewal import UnsupportedRenewal
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
@@ -31,7 +32,7 @@ async def test_rediscovery_keeps_approved_tool_available_without_enabling_new_to
     assert [tool.name for tool in await provider.list_tools()] == ["Personal_read"]
     with pytest.raises(ToolError, match="not available"):
         await provider.execute_tool("Personal_new_private", {"value": "same"})
-    await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now).discover(runtime_case.query)
+    await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now, renewal=UnsupportedRenewal()).discover(runtime_case.query)
     assert await provider.configured_tool_name_claims() == ()
     assert (await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))).snapshot.tools == (approved_tool("read"),)
     public = FastMCP("private-inventory", providers=[provider], middleware=[PersonalToolReservationMiddleware(provider)])

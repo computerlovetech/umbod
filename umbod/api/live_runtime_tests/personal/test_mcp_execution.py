@@ -527,6 +527,165 @@ def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
             checked(fixture.post("/control", json={"owner": "metadata", "mode": "normal"}))
 
 
+async def wait_for_expiry(client: httpx.Client, personal: str) -> None:
+    async with asyncio.timeout(12):
+        while checked(client.get(personal + "/authorization"))["state"] != "expired":
+            await asyncio.sleep(0.1)
+
+
+@asynccontextmanager
+async def expired_tool(
+    endpoints: RuntimeEndpoints, fixture: httpx.Client,
+) -> AsyncIterator[tuple[httpx.Client, str, Client[Any], str]]:
+    with personal_clients(endpoints, fixture) as (alice, _, connector_id):
+        token = proxy_token(endpoints.mcp_url, endpoints.bearer_token, fixture)
+        async with mcp_client(endpoints.mcp_url, token) as client:
+            checked(fixture.post("/control", json={"owner": "alice", "mode": "short_lived"}))
+            try:
+                authorize(alice, fixture, connector_id, "alice")
+                before = checked(fixture.get("/control"))
+                discover(alice, connector_id)
+                enable_initial_tools(alice, connector_id)
+                name = await find_tool(client, "echo_owner")
+                await wait_for_expiry(alice, f"/api/me/connectors/mcp/{connector_id}")
+                assert checked(fixture.get("/control"))["refreshes"] == before["refreshes"]
+                yield alice, connector_id, client, name
+            finally:
+                checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
+
+
+def assert_one_renewal(fixture: httpx.Client, before: dict[str, int], executions: int) -> dict[str, int]:
+    after = checked(fixture.get("/control"))
+    assert after["refreshes"] == before["refreshes"] + 1
+    assert after["token_requests"] == before["token_requests"] + 1
+    assert after["exchanges"] == before["exchanges"]
+    assert after["forwarded"] == before["forwarded"] + executions
+    assert after["calls"] == before["calls"] + executions
+    return after
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_signed_identity
+async def test_expired_inventory_lists_passively_then_invocation_renews_and_executes_once(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    async with expired_tool(runtime_endpoints, fixture) as (alice, connector_id, client, name):
+        before = checked(fixture.get("/control"))
+        for _ in range(3):
+            await assert_private_inventory(client, "alice", INITIAL_TOOLS)
+            assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}/authorization"))["state"] == "expired"
+        assert checked(fixture.get("/control")) == before
+
+        await owner_result(client, name, "alice")
+        after = assert_one_renewal(fixture, before, executions=1)
+        assert after["unauthorized"] == before["unauthorized"]
+        assert after["discoveries"] > before["discoveries"]
+        assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_signed_identity
+async def test_expired_first_explicit_load_renews_and_discovers_once(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id):
+        checked(fixture.post("/control", json={"owner": "alice", "mode": "short_lived"}))
+        try:
+            authorize(alice, fixture, connector_id, "alice")
+        finally:
+            checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
+        before = checked(fixture.get("/control"))
+        await wait_for_expiry(alice, f"/api/me/connectors/mcp/{connector_id}")
+        assert checked(fixture.get("/control")) == before
+        discover(alice, connector_id)
+        after = assert_one_renewal(fixture, before, executions=0)
+        assert after["discoveries"] == before["discoveries"] + 1
+        assert after["unauthorized"] == before["unauthorized"]
+        assert sorted(map(candidate_name, candidates(alice, connector_id))) == sorted(INITIAL_TOOLS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_signed_identity
+async def test_renewal_does_not_dispatch_or_approve_changed_contract(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    async with expired_tool(runtime_endpoints, fixture) as (alice, connector_id, client, name):
+        before = checked(fixture.post("/control", json={"owner": "alice", "mode": "change_echo"}))
+        await denied(client, name, fixture)
+        after = assert_one_renewal(fixture, before, executions=0)
+        assert after["discoveries"] > before["discoveries"]
+        await wait_until_tool_hidden(client, name)
+        revised, = [item for item in candidates(alice, connector_id)
+                    if candidate_name(item) == "echo_owner" and item["activation_status"] == "disabled"]
+        assert revised["contract"]["input_schema"]["properties"]["message"]["minLength"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_signed_identity
+async def test_two_mcp_workers_share_one_renewal_and_each_execute_once(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    second_url = os.environ["UMBOD_TEST_MCP_B_URL"]
+    token = proxy_token(second_url, runtime_endpoints.bearer_token, fixture)
+    async with expired_tool(runtime_endpoints, fixture) as (_, _, first, name), mcp_client(second_url, token) as second:
+        exclusive = await find_tool(second, "exclusive_alice")
+        before = checked(fixture.post("/control", json={"owner": "alice", "mode": "refresh_hold"}))
+        async with asyncio.TaskGroup() as tasks:
+            try:
+                leader = tasks.create_task(owner_result(first, name, "alice"))
+                async with asyncio.timeout(5):
+                    while checked(fixture.get("/control"))["refreshes"] == before["refreshes"]:
+                        await asyncio.sleep(0.05)
+                waiter = tasks.create_task(owner_result(second, exclusive, "alice"))
+                finished, _ = await asyncio.wait((leader, waiter), timeout=0.25)
+                assert not finished
+                assert_one_renewal(fixture, before, executions=0)
+            finally:
+                checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
+        assert_one_renewal(fixture, before, executions=2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_signed_identity
+async def test_pre_dispatch_rejection_renews_and_continues_once(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    async with shared_tool(runtime_endpoints, fixture) as (_, _, _, client, _, name):
+        before = checked(fixture.post("/control", json={"owner": "alice", "mode": "reject_once"}))
+        await owner_result(client, name, "alice")
+        after = assert_one_renewal(fixture, before, executions=1)
+        assert after["unauthorized"] == before["unauthorized"] + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.live_signed_identity
+async def test_rejection_after_execution_reports_unknown_outcome_without_replay(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    fixture = personal_provider
+    async with shared_tool(runtime_endpoints, fixture) as (_, _, _, client, _, name):
+        before = checked(fixture.post("/control", json={"owner": "alice", "mode": "reject_after_execution"}))
+        result = await client.call_tool(name, {"message": "same-arguments"}, raise_on_error=False)
+        assert result.is_error is True
+        assert result.structured_content is None
+        message = " ".join(item.text for item in result.content if item.type == "text").lower()
+        if "kind-personal-" in message or "invalid_token" in message:
+            pytest.fail("Uncertain outcome disclosed downstream credentials or provider details")
+        assert "unknown" in message
+        assert "verify" in message or "inspect" in message
+        assert "retry" in message
+        after = checked(fixture.get("/control"))
+        assert after["unauthorized"] == before["unauthorized"] + 1
+        assert after["forwarded"] == before["forwarded"] + 1
+        assert after["calls"] == before["calls"] + 1
+        assert after["refreshes"] - before["refreshes"] in (0, 1)
+
+
 @pytest.mark.parametrize("mode,status", (("refresh_denied", 409), ("refresh_uncertain", 503)))
 @pytest.mark.live_signed_identity
 def test_failed_refresh_requires_reconnect_without_provider_replay(
@@ -592,12 +751,7 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
                 discover(bob, connector_id)
                 alice_token = proxy_token(os.environ["UMBOD_TEST_MCP_B_URL"], runtime_endpoints.bearer_token, fixture)
                 bob_token = proxy_token(runtime_endpoints.mcp_url, os.environ["UMBOD_TEST_BEARER_TOKEN_B"], fixture)
-                for _ in range(100):
-                    if checked(alice.get(personal + "/authorization"))["state"] == "expired":
-                        break
-                    await asyncio.sleep(0.1)
-                else:
-                    raise AssertionError("Short-lived authorization did not expire")
+                await wait_for_expiry(alice, personal)
                 checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
                 before_refresh = checked(fixture.get("/control"))
                 assert checked(alice_worker_b.post(personal + "/authorization/refresh", json={})) == {
@@ -710,21 +864,22 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
                     assert conflicting.json() == {"detail": {"code": "personal_refresh_conflict"}}
                     assert second_worker.post(f"/api/me/connectors/mcp/{connector_id}/oauth/attempts", json={}).status_code == 409
                     assert checked(second_worker.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
-                    await recovery_required(a, name, fixture, connector_id, "recovery is in progress")
+                    waiting_call = asyncio.create_task(owner_result(a, name, "alice"))
+                    finished, _ = await asyncio.wait((waiting_call,), timeout=0.25)
+                    assert not finished
                     assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
             finally:
                 checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
             refreshed = await pending_refresh
+            await waiting_call
             assert refreshed.headers["cache-control"] == "no-store"
             assert checked(refreshed) == {"status": "refreshed", "discovery_required": True}
             after_refresh = checked(fixture.get("/control"))
             assert after_refresh["refreshes"] == before_refresh["refreshes"] + 1
             assert after_refresh["exchanges"] == before_refresh["exchanges"]
-            assert after_refresh["discoveries"] == before_refresh["discoveries"]
-            assert after_refresh["calls"] == before_refresh["calls"]
-            assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
-            await recovery_required(a, name, fixture, connector_id, "load tools")
-            discover(alice, connector_id)
+            assert after_refresh["discoveries"] > before_refresh["discoveries"]
+            assert after_refresh["calls"] == before_refresh["calls"] + 1
+            assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
             await owner_result(a, name, "alice")
             await owner_result(a, exclusive, "alice")
             assert not any(tool.name == exclusive for tool in await b.list_tools())
@@ -744,8 +899,9 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
             await denied(a, name, fixture)
             await owner_result(b, name, "bob")
-            checked(fixture.post("/control", json={"owner": "bob", "mode": "forbidden"}))
+            before_forbidden = checked(fixture.post("/control", json={"owner": "bob", "mode": "forbidden"}))
             await denied(b, name, fixture)
+            assert checked(fixture.get("/control"))["token_requests"] == before_forbidden["token_requests"]
             assert checked(bob.get(health_url))["state"] == "authorized"
             checked(fixture.post("/control", json={"owner": "bob", "mode": "normal"}))
             await owner_result(b, name, "bob")
@@ -757,11 +913,8 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             message = " ".join(item.text for item in result.content if item.type == "text")
             assert "Sign in again" in message
             assert_recovery_link(message, connector_id)
-            after = checked(fixture.get("/control"))
-            assert after["unauthorized"] == before["unauthorized"] + 1
-            assert after["calls"] == before["calls"]
-            assert after["refreshes"] == before["refreshes"]
-            assert after["exchanges"] == before["exchanges"]
+            after = assert_one_renewal(fixture, before, executions=0)
+            assert after["unauthorized"] == before["unauthorized"] + 2
             rejected_health = bob.get(health_url)
             assert rejected_health.headers["cache-control"] == "no-store"
             assert checked(rejected_health) == {"state": "reconnect_required", "reason": "provider_rejected"}

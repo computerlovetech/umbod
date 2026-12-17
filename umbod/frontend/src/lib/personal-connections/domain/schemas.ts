@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nullishOptional } from '#lib/admin/infrastructure/schema.js';
 import { capabilityDescriptionSchema } from '#lib/admin/capability-descriptions.js';
 
 export const selectionSchema = z.object({
@@ -30,7 +31,7 @@ export const startAttemptSchema = attemptSchema.extend({ authorization_url: auth
 
 export const authorizationHealthSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('not_authorized') }).strict(),
-  z.object({ state: z.literal('authorized'), expires_at: z.iso.datetime({ offset: true }), refresh_supported: z.boolean() }).strict(),
+  z.object({ state: z.literal('authorized'), expires_at: nullishOptional(z.iso.datetime({ offset: true })), refresh_supported: z.boolean() }).strict(),
   z.object({ state: z.literal('expired'), expires_at: z.iso.datetime({ offset: true }), refresh_supported: z.boolean() }).strict(),
   z.object({ state: z.literal('unsupported') }).strict(),
   z.object({ state: z.literal('reconnect_required'), reason: z.enum(['provider_rejected', 'refresh_uncertain', 'refresh_denied']) }).strict(),

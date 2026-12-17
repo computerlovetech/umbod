@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -88,6 +88,12 @@ class PersonalOAuthGrant(PersonalGrantModel):
         if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", value.get_secret_value()):
             raise ValueError("Invalid access token")
         return value
+
+    @property
+    def inventory_deadline(self) -> datetime:
+        if isinstance(self.lifetime, ExpiringPersonalToken):
+            return self.lifetime.expires_at
+        return datetime.max.replace(tzinfo=UTC)
 
     @model_validator(mode="after")
     def validate_binding(self) -> "PersonalOAuthGrant":

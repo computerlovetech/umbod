@@ -1,6 +1,7 @@
 from prometheus_client import CollectorRegistry, Counter, GCCollector, Histogram
 from prometheus_client import PlatformCollector, ProcessCollector, generate_latest
 
+from ..personal_refresh import PersonalRefreshCollector
 from umbod.rest.metrics.models import CompletedRestRequest
 
 
@@ -13,6 +14,7 @@ class PrometheusRestMetricsRecorder:
         ProcessCollector(registry=self._registry)
         PlatformCollector(registry=self._registry)
         GCCollector(registry=self._registry)
+        self._registry.register(PersonalRefreshCollector())
         self._requests = Counter(
             "umbod_rest_requests_total",
             "Completed REST requests",

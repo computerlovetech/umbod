@@ -12,7 +12,10 @@ from umbod.mcp.middleware.capability_completion import McpCapabilityCompletionMi
 from umbod.infrastructure import create_downstream_mcp_discovery, create_downstream_mcp_probe
 from umbod.mcp.connectors.downstream_mcp.ports import DownstreamClientFactory
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
-from umbod.infrastructure import create_personal_mcp_transport, oauth_token_provider
+from umbod.infrastructure import create_personal_connector_inventory, create_personal_mcp_transport, oauth_correlation, oauth_token_provider, open_personal_refresh_service
+from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCaller
+from umbod.core.connectors.downstream_mcp.personal.oauth.refresh import PersonalRefreshService
+from umbod.core.diagnostics.oauth import PublishingOAuthFailureObserver
 from umbod.core.connectors.downstream_mcp.management import utc_clock
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolRuntime
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
@@ -32,7 +35,7 @@ from umbod.infrastructure import (
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
@@ -78,7 +81,7 @@ from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http
 from umbod.hosting.administrator import ADMINISTRATOR_SENSITIVE_TOOL_NAMES, register_configured_administrator_tools
 from umbod.mcp.auth.transport import AuthenticatedMcpTransport, McpTransportAuthentication, UnauthenticatedMcpTransport, configured_mcp_transport_authentication, fastmcp_authentication_provider
 from umbod.core.agent_tokens import create_agent_credential_verifier
-from umbod.core.permissions.factories import create_group_instance_permission_reader
+from umbod.core.permissions.factories import create_group_instance_permission_reader, create_group_permission_store
 from umbod.mcp.auth.agent_tokens import PublicAgentMultiAuth, create_public_agent_auth
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.auth.consent_screen import install_umbod_consent_screen
@@ -348,9 +351,16 @@ async def _register_downstream_mcp_provider(tools: McpToolRegistry, settings: MC
     personal_runtime: PersonalToolRuntime = DisabledPersonalToolRuntime()
     if settings.personal_connections.enabled and settings.personal_connections.oauth_enabled:
         personal_transport = create_personal_mcp_transport(require_public_ip=settings.mcp.require_public_ip)
+        permissions = await create_group_permission_store(database)
+
+        def open_renewal(caller: PersonalCaller) -> AbstractAsyncContextManager[PersonalRefreshService]:
+            inventory = create_personal_connector_inventory(caller, stores, permissions, mcp.capability_description_overrides)
+            failures = PublishingOAuthFailureObserver(application_failures, oauth_correlation(), operation="authorize")
+            return open_personal_refresh_service(caller, inventory, stores, settings, utc_clock, failures)
+
         personal_runtime = McpPersonalToolRuntime(
             PersonalExecutionCaller(callers, membership_source), stores.personal_tool_access, stores.personal_runtime_credentials,
-            personal_transport, utc_clock, settings.endpoints.site_base_url,
+            personal_transport, utc_clock, settings.endpoints.site_base_url, open_renewal=open_renewal,
         )
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_runtime=personal_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=downstream_client_factory, execution_permissions=execution_permissions, connector_scope='', signals=mcp.invocation_signals, execution_pipelines=mcp.execution_pipelines, reserved_tool_names=reserved_tool_names)
     mcp.invocation_signals.tool_inventory_observed.send(shared_tool_inventory(discovery_runtime.capture().records))

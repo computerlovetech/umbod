@@ -6,14 +6,13 @@ from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSn
 from umbod.core.callers.groups import resolve_legacy_group_membership
 from umbod.core.connectors.downstream_mcp.personal.connections import (
     PersonalCaller,
-    PersonalConnectionService,
     PersonalConnectorInventory,
-    PersonalConnectorInventoryService,
     ResolvedPersonalIdentity,
     canonical_principal,
 )
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
 from umbod.core.permissions import GroupPermissionStore
+from umbod.infrastructure import create_personal_connector_inventory
 from umbod.core.connectors.downstream_mcp.adapters.identity import personal_identity_facts
 from umbod.core.connectors.downstream_mcp.adapters.settings import personal_identity_policy_from_app_config
 from umbod.rest.authentication.authorization import JwtClaims
@@ -54,11 +53,4 @@ async def get_personal_connector_inventory(
     factories: Factories,
 ) -> PersonalConnectorInventory:
     descriptions = await factories.connector_capability_description_override_store.create()
-    return PersonalConnectorInventoryService(
-        definitions=stores.definitions,
-        publishing=stores.publishing,
-        permissions=permissions,
-        groups=caller.groups,
-        connections=PersonalConnectionService(caller, stores.personal_connections),
-        descriptions=descriptions,
-    )
+    return create_personal_connector_inventory(caller, stores, permissions, descriptions)

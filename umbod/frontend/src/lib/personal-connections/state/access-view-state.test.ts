@@ -30,7 +30,7 @@ describe('personal access presentation contract', () => {
     { health: authorizationHealth, overrides: { enabled: false }, label: 'Disabled', tone: 'neutral', action: 'toggle' },
     { health: { state: 'not_authorized' }, overrides: { has_authorization: false }, label: 'Sign-in required', tone: 'warning', action: 'sign-in' },
     { health: authorizationHealth, overrides: { runtime_available: false }, label: 'Tools not ready', tone: 'warning', action: 'discover' },
-    { health: { state: 'expired', expires_at: '2030-01-01T00:00:00Z', refresh_supported: true }, overrides: {}, label: 'Authorization expired', tone: 'warning', action: 'renew' },
+    { health: { state: 'expired', expires_at: '2030-01-01T00:00:00Z', refresh_supported: true }, overrides: {}, label: 'Authorization expired', tone: 'warning', action: 'discover' },
     { health: { state: 'expired', expires_at: '2030-01-01T00:00:00Z', refresh_supported: false }, overrides: {}, label: 'Authorization expired', tone: 'warning', action: 'sign-in' },
     { health: { state: 'unsupported' }, overrides: {}, label: 'Sign-in required', tone: 'warning', action: 'sign-in' },
     { health: { state: 'reconnect_required', reason: 'provider_rejected' }, overrides: {}, label: 'Sign-in required', tone: 'warning', action: 'sign-in' },
@@ -71,7 +71,25 @@ describe('personal access presentation contract', () => {
   });
 
   test.each<AuthorizationHealth>([
-    { state: 'expired', expires_at: '2030-01-01T00:00:00Z', refresh_supported: true },
+    { state: 'authorized', refresh_supported: true },
+    { state: 'expired', expires_at: '2030-01-01T00:00:00Z', refresh_supported: true }
+  ])('$state permits explicit discovery without a separate renewal request', async (health): Promise<void> => {
+    const { connection, view, api } = harness(health, { runtime_available: false });
+    const discover = vi.spyOn(api.connections, 'discover');
+    const renew = vi.spyOn(api.authorization, 'renew');
+    await connection.loadHealth();
+    expect(view.menuActions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: 'Load tools', disabled: false }),
+      expect.objectContaining({ label: 'Renew access', disabled: false })
+    ]));
+    expect(discover).not.toHaveBeenCalled();
+    await view.perform('discover');
+    expect(discover).toHaveBeenCalledExactlyOnceWith('calendar', {});
+    expect(renew).not.toHaveBeenCalled();
+  });
+
+  test.each<AuthorizationHealth>([
+    { state: 'expired', expires_at: '2030-01-01T00:00:00Z', refresh_supported: false },
     { state: 'unsupported' },
     { state: 'reconnect_required', reason: 'provider_rejected' },
     { state: 'not_authorized' },

@@ -23,6 +23,7 @@ export interface PersonalConnectionController {
   readonly readingDetails: boolean;
   readonly renewableAuthorization: boolean;
   readonly canRenew: boolean;
+  readonly discoveryAvailable: boolean;
   readonly canDiscover: boolean;
   readonly cleanupBlocked: boolean;
   readonly renewalInProgress: boolean;

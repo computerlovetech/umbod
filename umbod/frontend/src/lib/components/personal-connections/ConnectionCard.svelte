@@ -38,7 +38,7 @@
         <div><dt>Authorization</dt><dd>{state.selection.has_authorization ? 'Authorization saved' : 'No authorization saved'}</dd></div>
         <div><dt>Authorization status</dt><dd>{view.healthLabel}</dd></div>
         <div><dt>Tools</dt><dd>{state.selection.runtime_available ? 'Tools available' : 'Not available'}</dd></div>
-        {#if state.healthPhase === 'ready' && state.health && (state.health.state === 'authorized' || state.health.state === 'expired')}
+        {#if state.healthPhase === 'ready' && state.health && 'expires_at' in state.health && state.health.expires_at}
           <div><dt>Expires</dt><dd><time datetime={state.health.expires_at}>{new Date(state.health.expires_at).toLocaleString()}</time></dd></div>
         {/if}
         {#if state.healthCheckedAt}<div><dt>Last checked</dt><dd>{state.healthCheckedAt}</dd></div>{/if}

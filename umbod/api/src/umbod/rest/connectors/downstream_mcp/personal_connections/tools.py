@@ -10,9 +10,12 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
     PersonalAuthorizationHealthUnavailable,
     PersonalCaller,
     PersonalConnectionKey,
+    PersonalConnectorUnavailable,
 )
+from umbod.core.connectors.downstream_mcp.personal.oauth.refresh import PersonalRefreshService
 from umbod.core.connectors.downstream_mcp.personal.tools import (
     PersonalMcpTransport,
+    PersonalRenewalTemporary,
     PersonalRuntimeAuthorizationQuery,
     PersonalRuntimeUnavailable,
     PersonalToolDiscoveryService,
@@ -23,6 +26,7 @@ from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_sto
 
 from .dependencies import Factories, get_personal_caller
 from .oauth_policy import OAuthPolicy
+from .refresh_dependencies import get_personal_refresh_service
 
 
 class DiscoverPersonalToolsRequest(Model):
@@ -39,13 +43,11 @@ def get_personal_tool_transport(
 
 
 def get_personal_tool_discovery(
-    policy: OAuthPolicy,
+    renewal: Annotated[PersonalRefreshService, Depends(get_personal_refresh_service)],
     stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)],
     transport: Annotated[PersonalMcpTransport, Depends(get_personal_tool_transport)],
 ) -> PersonalToolDiscoveryService:
-    if not policy.enabled:
-        raise HTTPException(status_code=404, detail={"code": "personal_oauth_unavailable"})
-    return PersonalToolDiscoveryService(stores.personal_runtime_credentials, stores.personal_tool_access, transport, utc_clock)
+    return PersonalToolDiscoveryService(stores.personal_runtime_credentials, stores.personal_tool_access, transport, utc_clock, renewal=renewal)
 
 
 router = APIRouter(prefix="/connectors/mcp", tags=["personal-mcp-connections"])
@@ -73,8 +75,12 @@ async def discover_personal_tools(
     owner = caller.principal
     try:
         await discovery.discover(PersonalRuntimeAuthorizationQuery(key=PersonalConnectionKey(principal=owner, connector_id=connector_id), group_ids=caller.groups.group_ids, now=utc_clock()))
+    except PersonalConnectorUnavailable:
+        raise HTTPException(status_code=404, detail={"code": "personal_connector_not_found"}, headers={"Cache-Control": "no-store"}) from None
     except PersonalAuthorizationHealthUnavailable:
         raise HTTPException(status_code=503, detail={"code": "personal_authorization_health_unavailable"}, headers={"Cache-Control": "no-store"}) from None
+    except PersonalRenewalTemporary:
+        raise HTTPException(status_code=503, detail={"code": "personal_refresh_unavailable"}, headers={"Cache-Control": "no-store"}) from None
     except (PersonalRuntimeUnavailable, PersonalToolPolicyUnavailable):
         raise HTTPException(status_code=409, detail={"code": "personal_tool_discovery_unavailable"}) from None
     return Response(status_code=204, headers={"Cache-Control": "no-store"})

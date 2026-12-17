@@ -20,6 +20,16 @@ class ReservePersonalRefresh(RefreshModel):
     now: AwareDatetime
 
 
+class ReservePersonalRenewal(ReservePersonalRefresh):
+    expected_revision: str = Field(min_length=1)
+
+
+class PersonalRefreshSuccessor(RefreshModel):
+    key: PersonalConnectionKey
+    previous_revision: str = Field(min_length=1)
+    revision: str = Field(min_length=1)
+
+
 class PersonalRefreshClaim(RefreshModel):
     key: PersonalConnectionKey
     claim_id: str = Field(min_length=1, max_length=128)
@@ -44,7 +54,7 @@ class CompletePersonalRefresh(PersonalRefreshCommand):
 
 
 class FailPersonalRefresh(PersonalRefreshCommand):
-    reason: Literal["refresh_uncertain", "refresh_denied"]
+    reason: Literal["refresh_uncertain", "refresh_denied", "not_sent", "client_unsupported"]
 
 
 class PersonalRefreshConflict(ValueError):
@@ -55,11 +65,19 @@ class PersonalRefreshUnsupported(ValueError):
     pass
 
 
+class PersonalRefreshClientUnsupported(PersonalRefreshUnsupported):
+    pass
+
+
 class PersonalRefreshChanged(ValueError):
     pass
 
 
 class PersonalRefreshReconnectRequired(ValueError):
+    pass
+
+
+class PersonalRefreshTemporary(ValueError):
     pass
 
 

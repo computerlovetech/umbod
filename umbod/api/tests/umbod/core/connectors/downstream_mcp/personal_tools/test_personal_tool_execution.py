@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import FixedPersonalCaller, UnsupportedRenewal
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support import read_available
 
 from tests.umbod.core.connectors.downstream_mcp.personal_caller_support import captured_personal_caller
@@ -96,7 +97,7 @@ async def assert_current_admission_rejects_withdrawn_or_invalid_authority(runtim
         await install_authorization(runtime_case, authorization)
     with pytest.raises(PersonalRuntimeUnavailable) as caught:
         await runtime.execute(execution.command)
-    assert str(caught.value) == ({"rotation": "Personal tools need to be loaded in Connections"}.get(revocation, "Personal tool unavailable"))
+    assert str(caught.value) == ("Personal tools need to be loaded in Connections" if revocation in ("rotation", "unknown_lifetime") else "Personal tool unavailable")
     assert caught.value.__context__ is None
     assert execution.transport.calls == []
 
@@ -137,7 +138,7 @@ async def test_held_contract_identity_and_arguments_are_revalidated(runtime_case
 async def test_explicit_rediscovery_invalidates_held_handle_but_preserves_active_contract(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
     policy = await runtime_case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal"))
-    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now, renewal=UnsupportedRenewal())
     await service.discover(runtime_case.query)
     assert await runtime_case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal")) == policy
     with pytest.raises(PersonalRuntimeUnavailable):
@@ -153,7 +154,7 @@ async def test_explicit_rediscovery_invalidates_held_handle_but_preserves_active
 async def test_recreated_worker_uses_persisted_authority(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
     stores = await create_downstream_mcp_stores("runtime-secret", runtime_case.database)
-    runtime = PersonalToolRuntimeService(execution.caller, stores.personal_tool_access, stores.personal_runtime_credentials, execution.transport, lambda: runtime_case.query.now)
+    runtime = PersonalToolRuntimeService(execution.caller, stores.personal_tool_access, stores.personal_runtime_credentials, execution.transport, lambda: runtime_case.query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(execution.caller))
     assert len(await read_available(runtime_case.bundle, runtime_case.query)) == 1
     assert (await runtime.execute(execution.command)).result["structuredContent"] == {"owner": "owner"}
 

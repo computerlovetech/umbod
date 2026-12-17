@@ -16,8 +16,8 @@ description: "Owner-scoped downstream MCP selection, authorization and discovery
 - [oauth_policy.py](./oauth_policy.py) — Explicit OAuth feature policy and settings-backed dependency.
 - [oauth_routes.py](./oauth_routes.py) — Authorization attempt routes.
 - [oauth_schemas.py](./oauth_schemas.py) — Authorization transport models.
-- [refresh_dependencies.py](./refresh_dependencies.py) — Refresh service composition.
-- [refresh_routes.py](./refresh_routes.py) — Owner authorization refresh.
+- [refresh_dependencies.py](./refresh_dependencies.py) — Shared request-scoped renewal for explicit discovery and manual refresh.
+- [refresh_routes.py](./refresh_routes.py) — Optional manual renewal of a personal authorization.
 - [routes.py](./routes.py) — Catalogue, enablement and disconnect.
 - [discovery.py](./discovery.py) — Credential-free availability snapshots for already-authorized owner selections.
 - [schemas.py](./schemas.py) — Secret-free user projections.

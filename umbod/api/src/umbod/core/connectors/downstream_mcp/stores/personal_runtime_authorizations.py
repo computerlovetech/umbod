@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Literal
 
@@ -11,7 +11,8 @@ from umbod.core.invocation.diagnostics import InvocationFailureDiagnostic
 from umbod.core.persistence import Database, DatabaseSession, PersistenceDecodingError, ReadSession
 
 from ..models import ConnectorDefinitionModel, OAuthConnectorDefinition, uses_personal_oauth
-from ..personal.oauth.grants import ExpiringPersonalToken, PersonalOAuthGrant, validated_bound_grant
+from ..personal.oauth.grants import ExpiringPersonalToken, PersonalOAuthGrant, PresentPersonalRefreshToken, validated_bound_grant
+from ..personal.tools.runtime_models import RenewalNeeded
 from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey, RejectPersonalAuthorization
 from ..personal.tools import (
     PersonalAuthorizationRequired,
@@ -38,6 +39,13 @@ from .queries import query_all
 
 
 class SavedOAuthPersonalBinding(PersonalRuntimeBinding):
+    issued_at: datetime
+    proactive: bool
+
+    def renewal_due(self, now: datetime) -> bool:
+        margin = min(timedelta(seconds=30), (self.inventory_expires_at - self.issued_at) / 10)
+        return self.proactive and self.inventory_expires_at - now <= margin
+
     authorization_fence: str = Field(pattern="^[0-9a-f]{64}$", exclude=True, repr=False)
 
 
@@ -125,8 +133,6 @@ async def _load_saved_personal_runtime_target(
         ):
             raise PersonalRuntimeUnavailable("Personal authorization unavailable")
         grant = PersonalOAuthGrant.model_validate_json(connection.authorization.authorization.get_secret_value())
-        if not isinstance(grant.lifetime, ExpiringPersonalToken):
-            raise PersonalRuntimeUnavailable("Personal authorization unavailable")
     except PersonalRuntimeUnavailable:
         raise
     except Exception:
@@ -136,7 +142,7 @@ async def _load_saved_personal_runtime_target(
         authorization_revision=binding.authorization_revision,
         configuration_revision=binding.configuration_revision,
         endpoint_url=binding.endpoint_url,
-        expires_at=grant.lifetime.expires_at,
+        expires_at=grant.inventory_deadline,
         access_token=grant.access_token,
     )
 
@@ -157,20 +163,21 @@ async def _require_saved_grant_usable(
         raise PersonalRuntimeUnavailable(result.value)
     if isinstance(result, _AuthorizationRequired):
         if result.reason == "expired":
-            raise PersonalAuthorizationRequired(
-                result.reason,
+            raise RenewalNeeded(
+                binding, result.reason,
                 diagnostic=InvocationFailureDiagnostic(
                     execution_mode="personal",
                     stage="authorization",
                     reason="authorization_expired",
                 ),
             )
+        if result.reason == "refresh_in_progress":
+            raise RenewalNeeded(binding, result.reason)
         raise PersonalAuthorizationRequired(result.reason)
 
 
 class _RuntimeRejection(Enum):
     AUTHORIZATION_UNAVAILABLE = "Personal authorization unavailable"
-    UNSUPPORTED_LIFETIME = "Personal authorization has unsupported lifetime"
 
 
 @dataclass(frozen=True)
@@ -222,13 +229,17 @@ async def _read_saved_binding(
     grant = validated_bound_grant(
         connection.authorization, query.key, query.now, definition, policy
     )
-    if not isinstance(grant.lifetime, ExpiringPersonalToken):
-        return _RuntimeRejection.UNSUPPORTED_LIFETIME
     return SavedOAuthPersonalBinding(
         key=query.key,
         authorization_revision=connection.revision,
         configuration_revision=policy.revision,
         endpoint_url=definition.endpoint_url,
-        inventory_expires_at=grant.lifetime.expires_at,
+        inventory_expires_at=grant.inventory_deadline,
+        issued_at=grant.issued_at,
+        proactive=(
+            isinstance(grant.lifetime, ExpiringPersonalToken)
+            and isinstance(grant.refresh_token, PresentPersonalRefreshToken)
+            and grant.client_mode != "dynamic_public"
+        ),
         authorization_fence=authorization_fingerprint(connection.authorization),
     )

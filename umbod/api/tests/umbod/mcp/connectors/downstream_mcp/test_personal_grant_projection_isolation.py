@@ -1,4 +1,5 @@
 import asyncio
+from tests.support.personal_renewal import UnsupportedRenewal
 from dataclasses import replace
 
 import pytest
@@ -23,6 +24,7 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts
     approved_tool,
 )
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import (
+    renewal_for,
     CurrentContext,
     ExecutionCase,
     execution_case,
@@ -143,11 +145,11 @@ async def install_bob(execution: ExecutionCase, principal: CanonicalPrincipal) -
         result={"content": [], "structuredContent": {"owner": "bob"}}
     )
     await PersonalToolDiscoveryService(
-        bob.bundle.personal_runtime_credentials, bob.bundle.personal_tool_access, execution.transport, lambda: query.now
+        bob.bundle.personal_runtime_credentials, bob.bundle.personal_tool_access, execution.transport, lambda: query.now, renewal=UnsupportedRenewal(),
     ).discover(query)
     contexts = CurrentContext(captured_personal_caller(key.principal, query.group_ids))
     runtime = McpPersonalToolRuntime(
-        contexts, bob.bundle.personal_tool_access, bob.bundle.personal_runtime_credentials, execution.transport, lambda: query.now, "https://umbod.example",
+        contexts, bob.bundle.personal_tool_access, bob.bundle.personal_runtime_credentials, execution.transport, lambda: query.now, "https://umbod.example", open_renewal=renewal_for(bob),
     )
     return replace(execution, case=bob, contexts=contexts, runtime=runtime)
 
@@ -329,7 +331,7 @@ async def test_alice_revocation_concurrent_with_bob_call_preserves_bob_state_and
     permissions.grant_tool("team", "personal", "read")
     gated = GatedPersonalTransport(bob.transport)
     bob = replace(bob, runtime=McpPersonalToolRuntime(
-        bob.contexts, bob.case.bundle.personal_tool_access, bob.case.bundle.personal_runtime_credentials, gated, lambda: bob.case.query.now, "https://umbod.example",
+        bob.contexts, bob.case.bundle.personal_tool_access, bob.case.bundle.personal_runtime_credentials, gated, lambda: bob.case.query.now, "https://umbod.example", open_renewal=renewal_for(bob.case),
     ))
     alice_provider = await projected_provider(alice, permissions)
     bob_provider = await projected_provider(bob, permissions)

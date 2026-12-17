@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import FixedPersonalCaller, UnsupportedRenewal
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support import read_available
 
 import pytest
@@ -77,7 +78,7 @@ class DisconnectingTransport:
 @pytest.mark.asyncio
 async def test_operation_admitted_before_invalidation_can_finish_but_next_call_cannot(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
-    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, DisconnectingTransport(execution.transport, runtime_case.bundle.personal_connections), lambda: runtime_case.query.now)
+    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, DisconnectingTransport(execution.transport, runtime_case.bundle.personal_connections), lambda: runtime_case.query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(execution.caller))
     assert (await runtime.execute(execution.command)).result["structuredContent"] == {"owner": "owner"}
     with pytest.raises(PersonalRuntimeUnavailable):
         await runtime.execute(execution.command)

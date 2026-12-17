@@ -43,6 +43,12 @@ if TYPE_CHECKING:
         create_downstream_mcp_discovery,
         create_downstream_mcp_probe,
     )
+    from umbod.infrastructure.mcp_oauth.personal_composition import (
+        create_personal_connector_inventory,
+        open_personal_refresh_service,
+        personal_callback_policy,
+        oauth_correlation,
+    )
     from umbod.infrastructure.mcp_client.personal_composition import create_personal_mcp_transport
     from umbod.infrastructure.mcp_client.client import is_mcp_client_error
     from umbod.infrastructure.mcp_endpoint_access import open_anonymous_mcp_initialization
@@ -128,6 +134,10 @@ __all__ = [
     "create_downstream_mcp_connections",
     "create_downstream_mcp_discovery",
     "create_downstream_mcp_probe",
+    "create_personal_connector_inventory",
+    "open_personal_refresh_service",
+    "personal_callback_policy",
+    "oauth_correlation",
     "create_personal_mcp_transport",
     "is_mcp_client_error",
     "open_anonymous_mcp_initialization",
@@ -241,6 +251,10 @@ _EXPORTS: dict[str, str] = {
     "create_downstream_mcp_connections": ".mcp_client.shared_composition",
     "create_downstream_mcp_discovery": ".mcp_client.shared_composition",
     "create_downstream_mcp_probe": ".mcp_client.shared_composition",
+    "create_personal_connector_inventory": ".mcp_oauth.personal_composition",
+    "open_personal_refresh_service": ".mcp_oauth.personal_composition",
+    "personal_callback_policy": ".mcp_oauth.personal_composition",
+    "oauth_correlation": ".mcp_oauth.personal_composition",
     "create_personal_mcp_transport": ".mcp_client.personal_composition",
     "is_mcp_client_error": ".mcp_client.client",
     "open_anonymous_mcp_initialization": ".mcp_endpoint_access",

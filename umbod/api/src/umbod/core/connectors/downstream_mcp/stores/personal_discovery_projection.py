@@ -8,7 +8,7 @@ from umbod.core.persistence import AllOf, DatabaseSession, Equals, UpsertCommand
 
 from ..models import DomainModel, uses_personal_oauth
 from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
-from ..personal.oauth.grants import ExpiringPersonalToken, PersonalOAuthGrant, validated_bound_grant
+from ..personal.oauth.grants import PersonalOAuthGrant, validated_bound_grant
 from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_NAMESPACE, PERSONAL_DISCOVERY_SUBJECT, PERSONAL_DISCOVERY_CONNECTOR_ID
 from .queries import query_all
 from .schema import PersonalConnectionRecord, PersonalConnectionRecordKey, CONNECTOR_DEFINITION_TABLE, CONNECTOR_DEFINITION_CONNECTOR_ID
@@ -75,8 +75,6 @@ async def _project(session: DatabaseSession, cipher: TextCipher, key: PersonalCo
     configuration = await load_personal_oauth_configuration(session, cipher, key.connector_id)
     parsed = PersonalOAuthGrant.model_validate_json(connection.authorization.authorization.get_secret_value())
     grant = validated_bound_grant(connection.authorization, key, parsed.issued_at, definition, configuration.policy)
-    if not isinstance(grant.lifetime, ExpiringPersonalToken):
-        return UnavailableDiscovery(version=2, kind="unavailable", key=key)
     refresh: AvailableRefresh | PreparingRefresh | BlockedRefresh = AvailableRefresh(kind="available")
     claim = await load_refresh(session, cipher, key)
     if claim is not None and claim.credential_fingerprint == authorization_fingerprint(connection.authorization):
@@ -97,7 +95,7 @@ async def _project(session: DatabaseSession, cipher: TextCipher, key: PersonalCo
                     observation = None
                 if observation is not None and observation.key == key and observation.configuration_revision == previous.configuration_revision and ((observation.authorization_revision == previous.authorization_revision and previous.issued_at < observation.expires_at <= previous.expires_at) or (observation.authorization_revision == previous.expected_authorization_revision and previous.expected_authorization_revision != previous.authorization_revision)):
                     expected_revision = observation.authorization_revision
-    return AvailableDiscovery(version=2, kind="available", key=key, authorization_revision=connection.revision, expected_authorization_revision=expected_revision, authorization_rejected=await matching_rejection(session, cipher, connection), configuration_revision=configuration.policy.revision, endpoint_url=definition.endpoint_url, issued_at=grant.issued_at, expires_at=grant.lifetime.expires_at, refresh=refresh)
+    return AvailableDiscovery(version=2, kind="available", key=key, authorization_revision=connection.revision, expected_authorization_revision=expected_revision, authorization_rejected=await matching_rejection(session, cipher, connection), configuration_revision=configuration.policy.revision, endpoint_url=definition.endpoint_url, issued_at=grant.issued_at, expires_at=grant.inventory_deadline, refresh=refresh)
 
 
 async def update_personal_discovery(session: DatabaseSession, cipher: TextCipher, key: PersonalConnectionKey) -> None:

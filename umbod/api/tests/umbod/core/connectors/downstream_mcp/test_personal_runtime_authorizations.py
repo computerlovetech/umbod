@@ -92,6 +92,16 @@ async def runtime_case() -> AsyncIterator[RuntimeCase]:
 
 
 @pytest.mark.asyncio
+async def test_unknown_lifetime_uses_stored_grant_until_rejected(runtime_case: RuntimeCase) -> None:
+    grant = runtime_case.grant.model_copy(update={"lifetime": UnknownPersonalTokenLifetime()})
+    await install_authorization(runtime_case, authorize_personal_grant(grant))
+    target = await runtime_case.store.resolve(runtime_case.query.model_copy(
+        update={"now": runtime_case.query.now + timedelta(days=30)},
+    ))
+    assert target.access_token == grant.access_token
+
+
+@pytest.mark.asyncio
 async def test_resolution_survives_store_recreation_without_resetting_expiry(
     runtime_case: RuntimeCase,
 ) -> None:
@@ -183,7 +193,6 @@ async def test_owners_have_independent_authorizations(
         "expired",
         "zero",
         "future",
-        "unknown",
         "key",
         "resource",
         "policy",
@@ -204,7 +213,6 @@ async def test_invalid_grant_binding_and_lifetime_are_denied(
         },
         "zero": {"lifetime": ExpiringPersonalToken(expires_at=now)},
         "future": {"issued_at": now + timedelta(seconds=1)},
-        "unknown": {"lifetime": UnknownPersonalTokenLifetime()},
         "key": {
             "key": runtime_case.query.key.model_copy(
                 update={

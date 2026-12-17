@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import FixedPersonalCaller, UnsupportedRenewal
 from datetime import timedelta
 
 import pytest
@@ -49,7 +50,7 @@ async def test_known_authorization_block_hides_descriptors_without_downstream_ca
             await refresh_store.fail(FailPersonalRefresh(**command(runtime_case).model_dump(), reason=block))
     query = runtime_case.query.model_copy(update={"now": now})
     assert await read_available(runtime_case.bundle, query) == ()
-    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now)
+    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(execution.caller))
     for _ in range(2):
         with pytest.raises(PersonalAuthorizationRequired) as caught:
             await runtime.execute(execution.command)
@@ -80,12 +81,12 @@ async def test_expected_inventory_requires_loading_tools_after_staleness_without
             assert await read_available(runtime_case.bundle, runtime_case.query.model_copy(update={"now": now})) == ()
     query = runtime_case.query.model_copy(update={"now": now})
     assert await read_available(runtime_case.bundle, query) == ()
-    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now)
+    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(execution.caller))
     with pytest.raises(PersonalInventoryRefreshRequired):
         await runtime.execute(invocation)
     assert execution.transport.calls == []
     assert execution.transport.list_requests == []
-    discovery = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: now)
+    discovery = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: now, renewal=UnsupportedRenewal())
     await discovery.discover(query)
     assert len(await read_available(runtime_case.bundle, query)) == 1
     assert execution.transport.calls == []

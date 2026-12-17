@@ -11,7 +11,8 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
 from .oauth_callback import callback_response, router
-from .oauth_diagnostics import install_oauth_diagnostics, oauth_correlation
+from umbod.infrastructure import oauth_correlation
+from .oauth_diagnostics import install_oauth_diagnostics
 from .oauth_policy import PersonalOAuthPolicy, get_personal_oauth_policy
 
 

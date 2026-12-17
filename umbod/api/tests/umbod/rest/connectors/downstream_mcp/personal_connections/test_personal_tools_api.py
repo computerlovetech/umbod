@@ -1,6 +1,6 @@
 import pytest
 
-from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeAuthorizationQuery
+from umbod.core.connectors.downstream_mcp.personal.tools import PersonalRenewalTemporary, PersonalRuntimeAuthorizationQuery
 from umbod.rest.connectors.downstream_mcp.personal_connections.tools import get_personal_tool_discovery
 
 from .test_personal_connection_routes import PersonalApi, personal_api as personal_api
@@ -83,6 +83,18 @@ def test_discovery_identity_and_groups_come_only_from_verified_request(personal_
     assert [query.key.principal.subject for query in discovery_capture.calls] == ["alice", "bob"]
     assert all(query.group_ids == ("team",) for query in discovery_capture.calls)
     assert all(query.key.connector_id == personal_api.connector_id for query in discovery_capture.calls)
+
+
+def test_discovery_temporary_renewal_failure_is_retryable_and_sanitized(personal_api: PersonalApi) -> None:
+    class TemporaryDiscovery:
+        async def discover(self, query: PersonalRuntimeAuthorizationQuery) -> None:
+            raise PersonalRenewalTemporary("never-reflect-provider-details")
+
+    personal_api.personal_app.dependency_overrides[get_personal_tool_discovery] = TemporaryDiscovery
+    response = personal_api.client.post(personal_api.url + "/tools/discovery", headers=personal_api.headers("alice"), json={})
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"detail": {"code": "personal_refresh_unavailable"}}
 
 
 def test_discovery_rejects_overrides_without_io_or_secret_reflection(

@@ -3,15 +3,10 @@ from typing import Annotated
 from fastapi import Depends, FastAPI
 
 from umbod.core.connectors.downstream_mcp.personal.oauth.diagnostics import PersonalOAuthFailureObserver
-from umbod.core.diagnostics import ApplicationFailure, CorrelatedFailureContext, NoFailureContext
+from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.diagnostics.oauth import PublishingOAuthFailureObserver
 from umbod.core.signals import SignalPublisher
-from umbod.tracing import current_trace
-
-
-def oauth_correlation() -> CorrelatedFailureContext | NoFailureContext:
-    active = current_trace()
-    return CorrelatedFailureContext(active.trace_id, active.span_id) if active else NoFailureContext()
+from umbod.infrastructure import oauth_correlation
 
 
 def get_oauth_application_failures() -> SignalPublisher[ApplicationFailure]:

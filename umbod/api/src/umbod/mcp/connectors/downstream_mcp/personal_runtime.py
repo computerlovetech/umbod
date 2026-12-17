@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any
 
@@ -24,16 +25,20 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
     UnavailablePersonalCaller,
     canonical_principal,
 )
+from umbod.core.connectors.downstream_mcp.personal.oauth.refresh import PersonalRefreshService
 from umbod.core.connectors.downstream_mcp.personal.tools import (
     InvokePersonalTool,
     PersonalAuthorizationRequired,
     PersonalInventoryRefreshRequired,
     PersonalMcpTransport,
+    PersonalRenewalTemporary,
     PersonalRuntimeCredentialSource,
+    PersonalRuntimeUnavailable,
     PersonalToolAccessStore,
     PersonalToolResult,
     PersonalToolRuntimeService,
 )
+from umbod.core.invocation.diagnostics import InvocationFailureDiagnostic
 from umbod.mcp.signals.diagnostics import invocation_failure
 
 from .personal_recovery import personal_authorization_failure, personal_inventory_failure, validate_recovery_origin
@@ -116,7 +121,10 @@ class McpPersonalToolRuntime:
         transport: PersonalMcpTransport,
         clock: Callable[[], datetime],
         recovery_origin: str,
+        *,
+        open_renewal: Callable[[PersonalCaller], AbstractAsyncContextManager[PersonalRefreshService]],
     ) -> None:
+        self._open_renewal = open_renewal
         self._recovery_origin = validate_recovery_origin(recovery_origin)
         self._callers = callers
         self._access = access
@@ -124,14 +132,25 @@ class McpPersonalToolRuntime:
         self._transport = transport
         self._clock = clock
 
-    async def _operation(self) -> PersonalToolRuntimeService:
-        caller = await self._callers.get_caller()
-        return PersonalToolRuntimeService(caller, self._access, self._credentials, self._transport, self._clock)
-
     async def execute(self, command: InvokePersonalTool) -> PersonalToolResult:
-        operation = await self._operation()
+        caller = await self._callers.get_caller()
+        if isinstance(caller, UnavailablePersonalCaller):
+            diagnostic = InvocationFailureDiagnostic(execution_mode="personal", stage="context", reason="context_unavailable")
+            raise PersonalRuntimeUnavailable("Personal identity unavailable", diagnostic=diagnostic)
+        async with self._open_renewal(caller) as renewal:
+            operation = PersonalToolRuntimeService(
+                caller, self._access, self._credentials, self._transport, self._clock,
+                renewal=renewal, callers=self._callers,
+            )
+            return await self._execute(operation, command)
+
+    async def _execute(self, operation: PersonalToolRuntimeService, command: InvokePersonalTool) -> PersonalToolResult:
         try:
             return await operation.execute(command)
+        except PersonalRenewalTemporary as error:
+            invocation_failure.set(error.diagnostic)
+            message = "Access renewal is temporarily unavailable. Wait a moment, then retry only if safe."
+            return PersonalToolResult(result={"isError": True, "content": [{"type": "text", "text": message}]})
         except PersonalAuthorizationRequired as error:
             invocation_failure.set(error.diagnostic)
             return personal_authorization_failure(self._recovery_origin, command.identity.connector_id, error)

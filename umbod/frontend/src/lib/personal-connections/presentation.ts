@@ -55,12 +55,12 @@ export function personalAccessStatus(state: PersonalConnectionController): Acces
   if ((health.state === 'authorized' || health.state === 'expired') && !state.selection.has_authorization) return { label: 'Status needs checking', description: 'Your saved access details have changed. Check status before continuing.', tone: 'warning', action: 'refresh' };
   switch (health.state) {
     case 'not_authorized': return { label: 'Sign-in required', description: 'Sign in to connect your account and discover tools.', tone: 'warning', action: 'sign-in' };
-    case 'expired': return { label: 'Authorization expired', description: state.canRenew ? 'Your authorization has expired. Renew access to use this connector again.' : 'Your authorization has expired. Sign in again to restore access.', tone: 'warning', action: state.canRenew ? 'renew' : 'sign-in' };
+    case 'expired': return { label: 'Authorization expired', description: health.refresh_supported ? 'Umbod will try to renew access when you use or load tools.' : 'Your authorization has expired. Sign in again to restore access.', tone: 'warning', action: health.refresh_supported ? 'discover' : 'sign-in' };
     case 'unsupported': return { label: 'Sign-in required', description: 'Your saved authorization is no longer supported. Sign in again to replace it.', tone: 'warning', action: 'sign-in' };
     case 'reconnect_required': return { label: 'Sign-in required', description: reconnectDescriptions[health.reason], tone: 'warning', action: 'sign-in' };
     case 'refreshing': return { label: 'Renewal in progress', description: 'Renewal is already in progress. Check status before another action.', tone: 'pending', action: 'refresh' };
     case 'authorized': return state.selection.runtime_available && !state.toolsNeedLoading
       ? { label: 'Ready to use', description: 'Your account is connected. You can use active tools permitted by your groups.', tone: 'success', action: null }
-      : { label: 'Tools not ready', description: 'Your authorization is valid, but tools are not available. Refresh tools, or contact your administrator if this continues.', tone: 'warning', action: 'discover' };
+      : { label: 'Tools not ready', description: 'Your authorization is saved, but tools are not available. Try loading tools or contact your administrator if this continues.', tone: 'warning', action: 'discover' };
   }
 }

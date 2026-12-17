@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import UnsupportedRenewal
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support import read_available
 
 from datetime import timedelta
@@ -229,7 +230,7 @@ class InventoryTransport:
 async def test_discovery_keeps_private_metadata_out_of_global_catalogue(runtime_case: RuntimeCase) -> None:
     tool = approved_tool("read")
     private = tool.model_copy(update={"title": "Private title", "description": "Private description"})
-    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((private, approved_tool("unapproved"))), lambda: runtime_case.query.now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((private, approved_tool("unapproved"))), lambda: runtime_case.query.now, renewal=UnsupportedRenewal())
     result = await service.discover(runtime_case.query)
     assert result.tool_count == 2
     catalog = await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))
@@ -279,7 +280,7 @@ async def test_two_principals_keep_distinct_inventories_and_reject_cipher_transp
     await runtime_case.bundle.personal_connections.replace_authorization(ReplacePersonalAuthorization(key=other_key, expected_revision=other_connection.revision, authorization=authorize_personal_grant(other_grant)))
     other_query = runtime_case.query.model_copy(update={"key": other_key})
     for query, tool in ((runtime_case.query, first), (other_query, second)):
-        await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((tool,)), lambda: runtime_case.query.now).discover(query)
+        await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((tool,)), lambda: runtime_case.query.now, renewal=UnsupportedRenewal()).discover(query)
     assert tuple(record.tool.identity.downstream_name for record in await read_available(runtime_case.bundle, runtime_case.query)) == ("read",)
     assert tuple(record.tool for record in await read_available(runtime_case.bundle, other_query)) == (second,)
     assert not (await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))).found
@@ -297,7 +298,7 @@ async def test_live_schema_difference_becomes_private_inventory_after_explicit_d
     await replace_policy(runtime_case, (tool,))
     await enable_tool(runtime_case, "read")
     changed = tool.model_copy(update={"input_schema": {}})
-    result = await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((changed,)), lambda: runtime_case.query.now).discover(runtime_case.query)
+    result = await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((changed,)), lambda: runtime_case.query.now, renewal=UnsupportedRenewal()).discover(runtime_case.query)
     assert result.tool_count == 1
     assert (await read_available(runtime_case.bundle, runtime_case.query))[0].tool == changed
 
@@ -379,7 +380,7 @@ async def test_discovery_rechecks_time_after_network(runtime_case: RuntimeCase) 
             now += timedelta(hours=2)
             return await super().list_tools(target)
 
-    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, ExpiringDuringDiscovery((tool,)), lambda: now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, ExpiringDuringDiscovery((tool,)), lambda: now, renewal=UnsupportedRenewal())
     with pytest.raises(PersonalRuntimeUnavailable):
         await service.discover(runtime_case.query)
     assert now == runtime_case.query.now + timedelta(hours=2)

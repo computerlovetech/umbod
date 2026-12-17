@@ -12,7 +12,7 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizat
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate, DownstreamConnectorUnitOfWorkService, utc_clock
 from umbod.core.connectors.downstream_mcp.stores.personal_connections import EncryptedPersonalConnectionStore
-from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import UnknownPersonalTokenLifetime, authorize_personal_grant
+from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import PresentPersonalRefreshToken, UnknownPersonalTokenLifetime, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, PersonalAuthorizationHealthUnavailable, RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized, CanonicalPrincipal, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeUnavailable
@@ -75,13 +75,22 @@ async def test_local_health_does_not_require_enablement_publication_tools_or_gro
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change,expected", [("expired", "expired"), ("unknown", "unsupported"), ("future", "unsupported"), ("binding", "unsupported"), ("legacy", "unsupported"), ("malformed", "unsupported")])
+@pytest.mark.parametrize("renewable", [True, False])
+async def test_unknown_lifetime_omits_expiry_and_preserves_refresh_capability(runtime_case: RuntimeCase, renewable: bool) -> None:
+    grant = runtime_case.grant.model_copy(update={"lifetime": UnknownPersonalTokenLifetime()})
+    if renewable:
+        grant = grant.model_copy(update={"refresh_token": PresentPersonalRefreshToken(token=SecretStr("refresh-token"))})
+    await install_authorization(runtime_case, authorize_personal_grant(grant))
+    health = await runtime_case.bundle.personal_authorization_health.get(health_query(runtime_case))
+    assert health.model_dump() == {"state": "authorized", "refresh_supported": renewable}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change,expected", [("expired", "expired"), ("future", "unsupported"), ("binding", "unsupported"), ("legacy", "unsupported"), ("malformed", "unsupported")])
 async def test_health_classifies_only_validated_saved_facts(runtime_case: RuntimeCase, change: str, expected: str) -> None:
     grant = runtime_case.grant
     if change == "expired":
         grant = grant.model_copy(update={"issued_at": runtime_case.query.now - timedelta(hours=2), "lifetime": grant.lifetime.model_copy(update={"expires_at": runtime_case.query.now})})
-    elif change == "unknown":
-        grant = grant.model_copy(update={"lifetime": UnknownPersonalTokenLifetime()})
     elif change == "future":
         grant = grant.model_copy(update={"issued_at": runtime_case.query.now + timedelta(seconds=1)})
     elif change == "binding":

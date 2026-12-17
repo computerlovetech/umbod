@@ -26,7 +26,11 @@ def personal_inventory_failure(origin: str, connector_id: str) -> PersonalToolRe
 
 def personal_authorization_failure(origin: str, connector_id: str, error: PersonalAuthorizationRequired) -> PersonalToolResult:
     destination = _recovery_destination(origin, connector_id)
-    if error.reason == "refresh_in_progress":
+    if error.reason in ("client_unsupported", "client_unsupported_after_dispatch"):
+        message = "The provider rejected the connector's OAuth client configuration. Ask the connector administrator to check it. Do not retry automatically."
+        if error.reason == "client_unsupported_after_dispatch":
+            message += " The operation outcome is unknown. Verify it before retrying."
+    elif error.reason == "refresh_in_progress":
         message = f"Authorization recovery is in progress. Open {destination} to check its status. After recovery, rediscover the tools. Do not retry until recovery finishes or automatically replay this operation."
     else:
         explanation = {

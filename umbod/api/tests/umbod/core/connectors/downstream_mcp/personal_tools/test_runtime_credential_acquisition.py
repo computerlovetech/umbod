@@ -1,4 +1,5 @@
 import asyncio
+from tests.support.personal_renewal import FixedPersonalCaller, UnsupportedRenewal
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -71,8 +72,8 @@ async def test_discovery_and_invocation_share_the_saved_grant_and_dispatch_outsi
     credentials = Mock(spec=PersonalRuntimeCredentialSource, wraps=bundle.personal_runtime_credentials)
     transport = execution.transport
     guard_transport_transactions(runtime_case, transport, monkeypatch)
-    discovery = PersonalToolDiscoveryService(credentials, bundle.personal_tool_access, transport, lambda: query.now)
-    runtime = PersonalToolRuntimeService(execution.caller, bundle.personal_tool_access, credentials, transport, lambda: query.now)
+    discovery = PersonalToolDiscoveryService(credentials, bundle.personal_tool_access, transport, lambda: query.now, renewal=UnsupportedRenewal())
+    runtime = PersonalToolRuntimeService(execution.caller, bundle.personal_tool_access, credentials, transport, lambda: query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(execution.caller))
 
     assert (await discovery.discover(query)).tool_count == 1
     record, = await read_available(bundle, query)
@@ -101,7 +102,7 @@ async def test_discovery_withdrawn_connector_permission_skips_credentials_and_tr
     bundle = runtime_case.bundle
     query = runtime_case.query
     credentials = Mock(spec=PersonalRuntimeCredentialSource, wraps=bundle.personal_runtime_credentials)
-    discovery = PersonalToolDiscoveryService(credentials, bundle.personal_tool_access, execution.transport, lambda: query.now)
+    discovery = PersonalToolDiscoveryService(credentials, bundle.personal_tool_access, execution.transport, lambda: query.now, renewal=UnsupportedRenewal())
     async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.delete(CONNECTOR_PERMISSION_TABLE, DeleteQuery(NoFilter()))
 
@@ -125,7 +126,7 @@ async def test_denied_invocation_skips_credentials_and_transport(runtime_case: R
         command = command.model_copy(update={"identity": command.identity.model_copy(update={"capability_key": "unknown"})})
     if denial == "mismatched_fingerprint":
         command = command.model_copy(update={"fingerprint": "0" * 64})
-    runtime = PersonalToolRuntimeService(caller, bundle.personal_tool_access, credentials, execution.transport, lambda: runtime_case.query.now)
+    runtime = PersonalToolRuntimeService(caller, bundle.personal_tool_access, credentials, execution.transport, lambda: runtime_case.query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(caller))
 
     with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal tool unavailable$") as caught:
         await runtime.execute(command)
@@ -148,7 +149,7 @@ async def test_discovery_grant_rotation_between_admission_and_acquisition_preven
         return await bundle.personal_runtime_credentials.acquire(admission, clock)
 
     credentials.acquire.side_effect = rotate_grant
-    discovery = PersonalToolDiscoveryService(credentials, bundle.personal_tool_access, execution.transport, lambda: query.now)
+    discovery = PersonalToolDiscoveryService(credentials, bundle.personal_tool_access, execution.transport, lambda: query.now, renewal=UnsupportedRenewal())
 
     with pytest.raises(PersonalRuntimeUnavailable) as caught:
         await discovery.discover(query)
@@ -165,14 +166,14 @@ async def test_invocation_inventory_rotation_between_admission_and_acquisition_p
     bundle = runtime_case.bundle
     query = runtime_case.query
     credentials = Mock(spec=PersonalRuntimeCredentialSource, wraps=bundle.personal_runtime_credentials)
-    discovery = PersonalToolDiscoveryService(bundle.personal_runtime_credentials, bundle.personal_tool_access, execution.transport, lambda: query.now)
+    discovery = PersonalToolDiscoveryService(bundle.personal_runtime_credentials, bundle.personal_tool_access, execution.transport, lambda: query.now, renewal=UnsupportedRenewal())
 
     async def rotate_inventory(admission: PersonalToolAdmission, clock: Callable[[], datetime]) -> PersonalRuntimeTarget:
         await discovery.discover(query)
         return await bundle.personal_runtime_credentials.acquire(admission, clock)
 
     credentials.acquire.side_effect = rotate_inventory
-    runtime = PersonalToolRuntimeService(execution.caller, bundle.personal_tool_access, credentials, execution.transport, lambda: query.now)
+    runtime = PersonalToolRuntimeService(execution.caller, bundle.personal_tool_access, credentials, execution.transport, lambda: query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(execution.caller))
 
     with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal tool unavailable$") as caught:
         await runtime.execute(execution.command)
@@ -211,7 +212,7 @@ async def test_discovery_cannot_acquire_or_save_after_expiry_while_waiting_for_t
             yield session
 
     monkeypatch.setattr(runtime_case.database, "session", delayed_session)
-    service = PersonalToolDiscoveryService(bundle.personal_runtime_credentials, bundle.personal_tool_access, execution.transport, lambda: now)
+    service = PersonalToolDiscoveryService(bundle.personal_runtime_credentials, bundle.personal_tool_access, execution.transport, lambda: now, renewal=UnsupportedRenewal())
     async with asyncio.TaskGroup() as tasks:
         async def discover() -> str:
             with pytest.raises(PersonalAuthorizationRequired) as caught:

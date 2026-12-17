@@ -36,6 +36,7 @@ class ScriptedNetwork(httpcore2.AsyncNetworkBackend):
         self.response_headers: dict[str, str] = {}
         self.call_response_headers: dict[str, str] = {}
         self.status = 200
+        self.rpc_status: dict[str, int] = {}
         self.call_result: dict[str, object] = {"content": [{"type": "text", "text": "done"}]}
         self.tools: list[dict[str, object]] = [{"name": "lookup", "inputSchema": {"type": "object"}}]
         self.tool_pages: list[list[dict[str, object]]] = []
@@ -113,7 +114,7 @@ class ScriptedStream(httpcore2.AsyncNetworkStream):
         self.ready.set()
 
     def _build_response(self, method: str, rpc_method: str, payload: bytes) -> bytes:
-        status = self.network.status
+        status = self.network.rpc_status.get(rpc_method, self.network.status)
         response_headers = {"content-type": "application/json", **self.network.response_headers}
         if self.network.session:
             response_headers["mcp-session-id"] = "fixture-session"

@@ -5,8 +5,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException
 
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
-from umbod.core.connectors.downstream_mcp.adapters.settings import personal_identity_policy_from_app_config
-from umbod.core.connectors.downstream_mcp.personal.connections.development_identity import local_personal_identity_enabled
+from umbod.infrastructure import personal_callback_policy
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_provider
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization import (
     PersonalOAuthCallbackService,
@@ -34,7 +33,7 @@ def require_personal_oauth(policy: OAuthPolicy) -> None:
 
 
 def get_personal_callback_policy(factories: Factories) -> CallbackURLPolicy:
-    return CallbackURLPolicy.LOCAL_DEVELOPMENT if local_personal_identity_enabled(personal_identity_policy_from_app_config(factories.settings)) else CallbackURLPolicy.STRICT
+    return personal_callback_policy(factories.settings)
 
 
 async def get_personal_oauth_provider(

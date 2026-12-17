@@ -74,9 +74,13 @@ export class ConnectionState implements PersonalConnectionController {
     return this.renewableAuthorization && this.selection.enabled && !this.attempt && !this.busy && !this.checking && !this.needsRefresh;
   }
 
+  get discoveryAvailable(): boolean {
+    return this.selection.enabled && this.selection.has_authorization && this.healthPhase === 'ready' &&
+      (this.health?.state === 'authorized' || this.renewableAuthorization);
+  }
+
   get canDiscover(): boolean {
-    return this.healthPhase === 'ready' && this.health?.state === 'authorized' &&
-      this.selection.enabled && this.selection.has_authorization && !this.attempt && !this.busy && !this.checking && !this.needsRefresh;
+    return this.discoveryAvailable && !this.attempt && !this.busy && !this.checking && !this.needsRefresh;
   }
 
   get cleanupBlocked(): boolean {
@@ -570,7 +574,7 @@ export class ConnectionState implements PersonalConnectionController {
         await this.readDetails(revision);
         if (!this.current(revision)) return;
         this.needsRefresh = false;
-        if (!this.selection.enabled || this.health?.state !== 'authorized' || !this.selection.has_authorization) {
+        if (!this.discoveryAvailable) {
           this.toolsRecovery = false;
           return;
         }

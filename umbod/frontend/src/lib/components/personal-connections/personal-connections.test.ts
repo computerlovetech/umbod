@@ -74,6 +74,7 @@ describe('personal connections presentation', () => {
   });
   test.each<{ health: AuthorizationHealth; copy: string; renew: boolean }>([
     { health: { state: 'not_authorized' }, copy: 'Sign-in required', renew: false },
+    { health: { state: 'authorized', refresh_supported: true }, copy: 'Authorization valid locally', renew: true },
     { health: authorizationHealth, copy: 'Authorization valid locally', renew: true },
     { health: { state: 'expired', expires_at: '2030-01-01T00:00:00Z', refresh_supported: true }, copy: 'Authorization expired', renew: true },
     { health: { state: 'unsupported' }, copy: 'Your saved authorization is no longer supported', renew: false },
@@ -99,7 +100,8 @@ describe('personal connections presentation', () => {
     if (health.state === 'authorized' || health.state === 'expired') {
       expect(body).toContain('Last checked');
       expect(body).not.toContain('Based on saved records.');
-      expect(body).toContain('Expires');
+      expect(body.includes('Expires')).toBe(health.expires_at !== undefined);
+      expect(body).not.toContain('Invalid Date');
     }
   });
   test('unavailable health exposes safe manual recovery, never expiry or unsupported claims', async (): Promise<void> => {

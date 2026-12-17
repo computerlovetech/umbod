@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import FixedPersonalCaller, UnsupportedRenewal
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support import read_available
 
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCaller, UnavailablePersonalCaller
@@ -23,7 +24,7 @@ class ExecutionCase:
 
 def runtime_for_caller(execution: ExecutionCase, caller: PersonalCaller | UnavailablePersonalCaller) -> PersonalToolRuntime:
     case = execution.case
-    return PersonalToolRuntimeService(caller, case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, execution.transport, lambda: case.query.now)
+    return PersonalToolRuntimeService(caller, case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, execution.transport, lambda: case.query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(caller))
 
 
 async def execution_case(case: RuntimeCase) -> ExecutionCase:
@@ -37,6 +38,6 @@ async def execution_case(case: RuntimeCase) -> ExecutionCase:
     transport = InMemoryPersonalMcpTransport()
     transport.inventories[case.query.key] = PersonalToolInventory(tools=(tool,))
     transport.results[(case.query.key, "read")] = PersonalToolResult(result={"content": [], "structuredContent": {"owner": "owner"}})
-    runtime: PersonalToolRuntime = PersonalToolRuntimeService(caller, case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, transport, lambda: case.query.now)
+    runtime: PersonalToolRuntime = PersonalToolRuntimeService(caller, case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, transport, lambda: case.query.now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(caller))
     command = InvokePersonalTool(identity=CapabilityIdentity(connector_kind="downstream_mcp", connector_id="personal", capability_kind="tool", capability_key="read"), inventory_revision=record.inventory_revision, fingerprint=contract_fingerprint(tool), arguments={"value": "same"})
     return ExecutionCase(case, caller, runtime, transport, command)

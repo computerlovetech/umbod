@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal, TypedDict, Unpack
 
 from umbod.core.invocation.diagnostics import InvocationFailureDiagnostic, PERSONAL_RUNTIME_FAILURE
@@ -26,6 +27,10 @@ class PersonalRuntimeBinding(PersonalRuntimeModel):
     configuration_revision: str = Field(min_length=1)
     endpoint_url: str = Field(min_length=1)
     inventory_expires_at: AwareDatetime
+
+    def renewal_due(self, now: datetime) -> bool:
+        del now
+        return False
 
 
 class PersonalRuntimeTarget(PersonalRuntimeModel):
@@ -81,9 +86,25 @@ class PersonalRuntimeUnavailable(ValueError):
 
 
 class PersonalAuthorizationRequired(PersonalRuntimeUnavailable):
-    def __init__(self, reason: Literal["expired", "rejected", "refresh_blocked", "refresh_in_progress"], **options: Unpack[PersonalRuntimeFailureOptions]) -> None:
+    def __init__(self, reason: Literal["expired", "rejected", "refresh_blocked", "refresh_in_progress", "client_unsupported", "client_unsupported_after_dispatch"], **options: Unpack[PersonalRuntimeFailureOptions]) -> None:
         super().__init__("Personal authorization required", **options)
         self.reason = reason
+
+
+class PersonalRenewalTemporary(PersonalRuntimeUnavailable):
+    pass
+
+
+class RenewalNeeded(PersonalAuthorizationRequired):
+    def __init__(self, binding: PersonalRuntimeBinding, reason: Literal["expired", "refresh_in_progress"], **options: Unpack[PersonalRuntimeFailureOptions]) -> None:
+        super().__init__(reason, **options)
+        self.binding = binding
+
+
+class RenewedInventoryPending(PersonalRuntimeUnavailable):
+    def __init__(self, revision: str) -> None:
+        super().__init__("Renewed authorization requires rediscovery")
+        self.revision = revision
 
 
 class PersonalInventoryRefreshRequired(PersonalRuntimeUnavailable):
@@ -92,4 +113,8 @@ class PersonalInventoryRefreshRequired(PersonalRuntimeUnavailable):
 
 
 class PersonalAuthorizationRejected(PersonalRuntimeUnavailable):
+    pass
+
+
+class PersonalAuthorizationRejectedBeforeDispatch(PersonalAuthorizationRejected):
     pass

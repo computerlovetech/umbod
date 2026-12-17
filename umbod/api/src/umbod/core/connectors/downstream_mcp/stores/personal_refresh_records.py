@@ -2,13 +2,14 @@ import hashlib
 import json
 from datetime import datetime
 
-from pydantic import SecretStr
+from pydantic import SecretStr, TypeAdapter
 
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import AllOf, DatabaseSession, DeleteQuery, Equals, PersistenceDecodingError, UpsertCommand
 
 from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
-from ..personal.oauth.refresh import PersonalRefreshClaim
+from ..personal.oauth.refresh import PersonalRefreshClaim, PersonalRefreshSuccessor
+from ..personal.oauth.refresh.models import RefreshModel
 from .personal_refresh_schema import (
     PERSONAL_REFRESH_CONNECTOR_ID,
     PERSONAL_REFRESH_DOCUMENT,
@@ -20,16 +21,35 @@ from .queries import query_all
 from .schema import PersonalConnectionRecord, PersonalConnectionRecordKey
 
 
+class UnsupportedRefreshClient(RefreshModel):
+    key: PersonalConnectionKey
+    revision: str
+
+
+class RefreshedInventory(PersonalRefreshSuccessor):
+    previous_inventory: str
+    inventory: str
+
+
+type RefreshRecord = PersonalRefreshClaim | PersonalRefreshSuccessor | RefreshedInventory | UnsupportedRefreshClient
+_REFRESH_RECORD = TypeAdapter(RefreshRecord)
+
+
 def refresh_filter(key: PersonalConnectionKey) -> AllOf:
     return AllOf((Equals(PERSONAL_REFRESH_NAMESPACE, key.principal.namespace), Equals(PERSONAL_REFRESH_SUBJECT, key.principal.subject), Equals(PERSONAL_REFRESH_CONNECTOR_ID, key.connector_id)))
 
 
 async def load_refresh(session: DatabaseSession, cipher: TextCipher, key: PersonalConnectionKey) -> PersonalRefreshClaim | None:
+    record = await load_refresh_record(session, cipher, key)
+    return record if isinstance(record, PersonalRefreshClaim) else None
+
+
+async def load_refresh_record(session: DatabaseSession, cipher: TextCipher, key: PersonalConnectionKey) -> RefreshRecord | None:
     row = await session.find_one(PERSONAL_REFRESH_TABLE, query_all(refresh_filter(key)))
     if row is None:
         return None
-    claim = PersonalRefreshClaim.model_validate_json(cipher.decrypt(row.document))
-    if claim.key != key or (row.namespace, row.subject, row.connector_id) != (key.principal.namespace, key.principal.subject, key.connector_id) or claim.grant.key != key:
+    claim = _REFRESH_RECORD.validate_json(cipher.decrypt(row.document))
+    if claim.key != key or (row.namespace, row.subject, row.connector_id) != (key.principal.namespace, key.principal.subject, key.connector_id) or (isinstance(claim, PersonalRefreshClaim) and claim.grant.key != key):
         raise PersistenceDecodingError(
             PERSONAL_REFRESH_TABLE.name,
             PERSONAL_REFRESH_DOCUMENT.name,
@@ -50,7 +70,7 @@ def serialize_refresh(value: object) -> str:
     raise TypeError("Invalid refresh document")
 
 
-async def save_refresh(session: DatabaseSession, cipher: TextCipher, claim: PersonalRefreshClaim) -> None:
+async def save_refresh(session: DatabaseSession, cipher: TextCipher, claim: RefreshRecord) -> None:
     key = PersonalConnectionRecordKey(namespace=claim.key.principal.namespace, subject=claim.key.principal.subject, connector_id=claim.key.connector_id)
     await session.upsert(PERSONAL_REFRESH_TABLE, UpsertCommand(key=key, row=PersonalConnectionRecord(**key.model_dump(), document=cipher.encrypt(json.dumps(claim.model_dump(mode="python"), default=serialize_refresh)))))
 

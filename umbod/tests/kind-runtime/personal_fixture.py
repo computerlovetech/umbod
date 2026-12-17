@@ -23,10 +23,10 @@ ISSUER = "https://personal-runtime.kind.invalid"
 RESOURCE = ISSUER + "/mcp"
 identity_codes: dict[str, dict[str, str]] = {}
 codes: dict[str, dict[str, str]] = {}
-tokens: dict[str, str] = {}
+tokens: dict[str, tuple[str, float]] = {}
 refresh_tokens: dict[str, dict[str, str]] = {}
 registered_clients: dict[str, dict[str, Any]] = {}
-counters: dict[str, int] = {"calls": 0, "forwarded": 0, "exchanges": 0, "token_requests": 0, "refreshes": 0, "unauthorized": 0, "discoveries": 0, "registrations": 0, "authorizations": 0}
+counters: dict[str, int] = {"resource_requests": 0, "calls": 0, "forwarded": 0, "exchanges": 0, "token_requests": 0, "refreshes": 0, "unauthorized": 0, "discoveries": 0, "registrations": 0, "authorizations": 0}
 modes: dict[str, str] = {}
 refresh_release: dict[str, asyncio.Event] = {}
 
@@ -244,11 +244,8 @@ async def exchange(request: Request) -> Response:
             return JSONResponse({"error": "invalid_grant"}, status_code=400)
         if mode == "refresh_uncertain":
             return JSONResponse({"error": "temporarily_unavailable"}, status_code=503)
-        token = "kind-personal-downstream-token-" + secrets.token_urlsafe(32)
-        refresh = "kind-personal-refresh-token-" + secrets.token_urlsafe(32)
-        tokens[token] = owner
-        refresh_tokens[refresh] = {"owner": owner, "client_id": client_id}
-        return JSONResponse({"access_token": token, "token_type": "Bearer", "expires_in": 3600, "scope": "read", "refresh_token": refresh})
+        tokens.pop(saved_refresh["access_token"], None)
+        return issue_grant(owner, client_id, 3600)
     if parameters.get("grant_type") != "authorization_code":
         return JSONResponse({"error": "unsupported_grant_type"}, status_code=400)
     saved = codes.pop(parameters.get("code", ""), {})
@@ -256,11 +253,15 @@ async def exchange(request: Request) -> Response:
     if not saved or digest != saved["code_challenge"] or any(parameters.get(key) != saved[key] for key in ("resource", "redirect_uri", "client_id")):
         return JSONResponse({"error": "invalid_grant"}, status_code=400)
     counters["exchanges"] += 1
-    token = "kind-personal-downstream-token-" + secrets.token_urlsafe(32)
-    tokens[token] = saved["owner"]
-    refresh = "kind-personal-refresh-token-" + secrets.token_urlsafe(32)
-    refresh_tokens[refresh] = {"owner": saved["owner"], "client_id": client_id}
     expires_in = 3 if modes.get(saved["owner"]) == "short_lived" else 3600
+    return issue_grant(saved["owner"], client_id, expires_in)
+
+
+def issue_grant(owner: str, client_id: str, expires_in: int) -> JSONResponse:
+    token = "kind-personal-downstream-token-" + secrets.token_urlsafe(32)
+    refresh = "kind-personal-refresh-token-" + secrets.token_urlsafe(32)
+    tokens[token] = (owner, time.monotonic() + expires_in)
+    refresh_tokens[refresh] = {"owner": owner, "client_id": client_id, "access_token": token}
     return JSONResponse({"access_token": token, "token_type": "Bearer", "expires_in": expires_in, "scope": "read", "refresh_token": refresh})
 
 
@@ -279,14 +280,26 @@ async def control(request: Request) -> Response:
 router = Starlette(routes=[Route("/.well-known/{path:path}", metadata), Route("/authorize", authorize), Route("/token", exchange, methods=["POST"]), Route("/register", register, methods=["POST"]), Route("/oauth/token", identity_exchange, methods=["POST"]), Route("/control", control, methods=["GET", "POST"]), Route("/health", control)], lifespan=lifespan)
 
 
+def invalid_token() -> JSONResponse:
+    counters["unauthorized"] += 1
+    return JSONResponse({"error": "invalid_token"}, status_code=401, headers={"WWW-Authenticate": f'Bearer error="invalid_token", resource_metadata="{ISSUER}/.well-known/oauth-protected-resource/mcp"'})
+
+
+async def discard_response(_message: dict[str, Any]) -> None:
+    return None
+
+
 async def application(scope: dict[str, Any], receive: Any, send: Any) -> None:
     if scope["type"] == "http" and scope["path"] == "/mcp":
+        counters["resource_requests"] += 1
         token = dict(scope["headers"]).get(b"authorization", b"").decode().removeprefix("Bearer ")
-        owner = tokens.get(token)
-        if owner is None or modes.get(owner) == "unauthorized":
-            counters["unauthorized"] += 1
-            response = JSONResponse({"error": "invalid_token"}, status_code=401, headers={"WWW-Authenticate": f'Bearer resource_metadata="{ISSUER}/.well-known/oauth-protected-resource/mcp"'})
-            await response(scope, receive, send)
+        owner, deadline = tokens.get(token, ("", 0.0))
+        if owner and modes.get(owner) == "reject_once" and scope["method"] == "POST":
+            modes[owner] = "normal"
+            tokens.pop(token)
+            owner = ""
+        if not owner or modes.get(owner) == "unauthorized" or time.monotonic() >= deadline:
+            await invalid_token()(scope, receive, send)
             return
         if modes.get(owner) == "forbidden":
             response = JSONResponse({"error": "insufficient_scope"}, status_code=403)
@@ -310,6 +323,11 @@ async def application(scope: dict[str, Any], receive: Any, send: Any) -> None:
                 body_delivered = True
                 return {"type": "http.request", "body": body, "more_body": False}
 
+            if method == "tools/call" and modes.get(owner) == "reject_after_execution":
+                modes[owner] = "normal"
+                await app(scope, replay_body, discard_response)
+                await invalid_token()(scope, receive, send)
+                return
             await app(scope, replay_body, send)
             return
         await app(scope, receive, send)

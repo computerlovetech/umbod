@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import UnsupportedRenewal
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support import read_available
 
 import asyncio
@@ -29,7 +30,7 @@ __all__ = ["runtime_case"]
 
 
 def discovery(case: RuntimeCase, tools: tuple[DiscoveredTool, ...]) -> PersonalToolDiscoveryService:
-    return PersonalToolDiscoveryService(case.bundle.personal_runtime_credentials, case.bundle.personal_tool_access, InventoryTransport(tools), lambda: case.query.now)
+    return PersonalToolDiscoveryService(case.bundle.personal_runtime_credentials, case.bundle.personal_tool_access, InventoryTransport(tools), lambda: case.query.now, renewal=UnsupportedRenewal())
 
 
 async def observation_row(case: RuntimeCase) -> PersonalToolObservationRecord:
@@ -100,7 +101,7 @@ async def test_overlapping_discoveries_cannot_overwrite_completed_inventory(runt
         document["version"] = 2
         await replace_document(runtime_case, cipher.encrypt(json.dumps(document)))
     blocked = BlockingInventory((approved_tool("older"),))
-    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now, renewal=UnsupportedRenewal())
     pending = asyncio.create_task(service.discover(runtime_case.query))
     await blocked.started.wait()
     await discovery(runtime_case, (approved_tool("newer"),)).discover(runtime_case.query)
@@ -118,7 +119,7 @@ async def test_failed_discovery_preserves_previous_inventory(runtime_case: Runti
     await discovery(runtime_case, (approved_tool("initial"),)).discover(runtime_case.query)
     before = await read_available(runtime_case.bundle, runtime_case.query)
     blocked = BlockingInventory((approved_tool("replacement"),))
-    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now, renewal=UnsupportedRenewal())
     pending = asyncio.create_task(service.discover(runtime_case.query))
     await blocked.started.wait()
     if failure == "cancelled":

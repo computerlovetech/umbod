@@ -35,6 +35,8 @@ from .ports import (
 from .runtime import DisabledPersonalToolRuntime, PersonalToolRuntimeService
 from .runtime_models import (
     PersonalAuthorizationRejected,
+    PersonalAuthorizationRejectedBeforeDispatch,
+    PersonalRenewalTemporary,
     PersonalAuthorizationRequired,
     PersonalInventoryRefreshRequired,
     PersonalRuntimeAuthorizationQuery,
@@ -55,6 +57,8 @@ __all__ = [
     "InvokePersonalTool",
     "MissingInventoryRevision",
     "PersonalAuthorizationRejected",
+    "PersonalAuthorizationRejectedBeforeDispatch",
+    "PersonalRenewalTemporary",
     "PersonalAuthorizationRequired",
     "PersonalDiscoveryAdmission",
     "PersonalInventoryRefreshRequired",

@@ -1,6 +1,7 @@
 from prometheus_client import CollectorRegistry, Counter, GCCollector, Histogram
 from prometheus_client import PlatformCollector, ProcessCollector, generate_latest
 
+from ..personal_refresh import PersonalRefreshCollector
 from umbod.mcp.metrics.models import (
     CompletedToolInvocation,
     InvocationOutcome,
@@ -19,6 +20,7 @@ class PrometheusMcpMetricsRecorder:
         ProcessCollector(registry=self._registry)
         PlatformCollector(registry=self._registry)
         GCCollector(registry=self._registry)
+        self._registry.register(PersonalRefreshCollector())
         self._invocations = Counter(
             "umbod_mcp_tool_invocations_total",
             "Completed MCP connector tool invocations",

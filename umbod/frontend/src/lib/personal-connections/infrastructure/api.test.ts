@@ -93,6 +93,7 @@ describe('HTTP route adapter contracts through Transport', () => {
   });
   test.each([
     { state: 'not_authorized' }, authorizationHealth,
+    { state: 'authorized', refresh_supported: false },
     { state: 'expired', expires_at: '2030-01-01T00:00:00+01:00', refresh_supported: true },
     { state: 'unsupported' },
     { state: 'reconnect_required', reason: 'provider_rejected' },
@@ -107,7 +108,12 @@ describe('HTTP route adapter contracts through Transport', () => {
     ];
     for (const api of adapters) expect(await api.authorization.getHealth('calendar')).toEqual(health);
   });
+  test('normalizes an unknown authorization expiry', (): void => {
+    const health = authorizationHealthSchema.parse({ state: 'authorized', expires_at: null, refresh_supported: true });
+    expect(health).toStrictEqual({ state: 'authorized', expires_at: undefined, refresh_supported: true });
+  });
   test.each([
+    { state: 'expired', refresh_supported: true },
     { state: 'authorized' },
     { state: 'authorized', expires_at: '2030-01-01T00:00:00', refresh_supported: true },
     { state: 'expired', expires_at: 'bad', refresh_supported: true },

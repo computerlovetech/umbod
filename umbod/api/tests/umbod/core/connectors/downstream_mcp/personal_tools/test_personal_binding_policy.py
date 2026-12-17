@@ -1,4 +1,5 @@
 import asyncio
+from tests.support.personal_renewal import FixedPersonalCaller, UnsupportedRenewal
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -168,8 +169,8 @@ async def binding_case() -> AsyncIterator[BindingCase]:
         yield BindingCase(
             database=database, query=query, listing=PersonalToolDiscoveryQuery(principal=key.principal, definitions=(definition,), now=now),
             policy=policy, credential_strategy=credential_strategy, transport=transport,
-            discovery=PersonalToolDiscoveryService(credentials, access, transport, lambda: now),
-            runtime=PersonalToolRuntimeService(caller, access, credentials, transport, lambda: now),
+            discovery=PersonalToolDiscoveryService(credentials, access, transport, lambda: now, renewal=UnsupportedRenewal()),
+            runtime=PersonalToolRuntimeService(caller, access, credentials, transport, lambda: now, renewal=UnsupportedRenewal(), callers=FixedPersonalCaller(caller)),
             reader=PersonalToolDiscoveryStore(database, cipher, policy),
         )
     finally:

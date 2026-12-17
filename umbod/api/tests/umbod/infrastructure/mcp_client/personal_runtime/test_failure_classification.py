@@ -20,7 +20,7 @@ async def test_transport_failures_use_typed_evidence_not_cancellation_or_content
         network.response_headers = {"content-encoding": "gzip"}
     elif failure in {"rejected", "forbidden"}:
         network.status = 401 if failure == "rejected" else 403
-        network.response_headers = {"content-type": "invalid/header-sentinel", "www-authenticate": "timeout contract_mismatch"}
+        network.response_headers = {"content-type": "invalid/header-sentinel", "www-authenticate": 'Bearer error="invalid_token", realm="timeout contract_mismatch"'}
         network.session = True
         network.cleanup_status = 500
     elif failure == "missing":

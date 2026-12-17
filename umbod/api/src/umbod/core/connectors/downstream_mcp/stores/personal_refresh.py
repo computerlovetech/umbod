@@ -31,17 +31,22 @@ from ..personal.oauth.refresh import (
     FailPersonalRefresh,
     PersonalRefreshChanged,
     PersonalRefreshClaim,
+    PersonalRefreshClientUnsupported,
     PersonalRefreshCommand,
     PersonalRefreshConflict,
     PersonalRefreshReconnectRequired,
+    PersonalRefreshSuccessor,
+    PersonalRefreshTemporary,
+    PersonalRefreshUnavailable,
     PersonalRefreshUnsupported,
+    ReservePersonalRenewal,
     ReservePersonalRefresh,
 )
 from .personal_authorization_rejection_records import authorization_fingerprint, clear_rejection, matching_rejection
 from .personal_connection_records import load_personal_connection
 from .personal_oauth_configurations import load_personal_oauth_configuration
 from .personal_oauth_schema import PERSONAL_OAUTH_ATTEMPT_TABLE, PERSONAL_OAUTH_ATTEMPT_NAMESPACE, PERSONAL_OAUTH_ATTEMPT_SUBJECT, PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID
-from .personal_refresh_records import clear_refresh, load_refresh, save_refresh
+from .personal_refresh_records import UnsupportedRefreshClient, clear_refresh, load_refresh, load_refresh_record, save_refresh
 from .ports import CONNECTOR_DEFINITION_ADAPTER
 from .queries import query_all
 from .schema import CONNECTOR_DEFINITION_TABLE, CONNECTOR_DEFINITION_CONNECTOR_ID, PERSONAL_CONNECTION_TABLE, PersonalConnectionRecord, PersonalConnectionRecordKey
@@ -69,8 +74,6 @@ class EncryptedPersonalRefreshStore:
             await require_grant_application(session, self._cipher, grant, now)
         except ValueError:
             raise PersonalRefreshUnsupported() from None
-        if grant.client_mode == "dynamic_public" or not isinstance(grant.refresh_token, PresentPersonalRefreshToken):
-            raise PersonalRefreshUnsupported()
         publication = await session.find_one(PUBLICATION_STATE_TABLE, query_all(Equals(PUBLICATION_STATE_CONNECTOR_ID, key.connector_id)))
         permission = await session.find_one(CONNECTOR_PERMISSION_TABLE, query_all(AllOf((Equals(CONNECTOR_PERMISSION_CONNECTOR_ID, key.connector_id), OneOf(CONNECTOR_PERMISSION_GROUP_ID, groups))))) if groups else None
         if publication is None or not publication.published or permission is None:
@@ -82,26 +85,76 @@ class EncryptedPersonalRefreshStore:
 
     async def reserve(self, command: ReservePersonalRefresh) -> PersonalRefreshClaim:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            now = max(command.now, self._clock())
-            claim = await self._capture(session, command.key, command.group_ids, now, command.claim_id, now + timedelta(seconds=30))
-            existing = await load_refresh(session, self._cipher, command.key)
-            if existing is not None and existing.credential_fingerprint == claim.credential_fingerprint:
-                if existing.status != "preparing" or existing.deadline > now:
-                    if existing.status in ("refresh_uncertain", "refresh_denied") or existing.deadline <= now:
-                        raise PersonalRefreshReconnectRequired()
-                    raise PersonalRefreshConflict()
-            from .personal_oauth_attempts import EncryptedPersonalOAuthAttemptStore, TerminalAttempt
+            return await self._reserve(session, command)
 
-            attempts = EncryptedPersonalOAuthAttemptStore(self._database, self._cipher, self._clock)
-            rows = await session.find_many(PERSONAL_OAUTH_ATTEMPT_TABLE, query_all(AllOf((Equals(PERSONAL_OAUTH_ATTEMPT_NAMESPACE, command.key.principal.namespace), Equals(PERSONAL_OAUTH_ATTEMPT_SUBJECT, command.key.principal.subject), Equals(PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID, command.key.connector_id)))))
-            for row in rows:
-                attempt = attempts._decode(row)
-                if not isinstance(attempt, TerminalAttempt) and attempt.expires_at > now:
-                    raise PersonalRefreshConflict()
-            await save_refresh(session, self._cipher, claim)
-            await update_personal_discovery(session, self._cipher, claim.key)
-            await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", claim.key.connector_id))
-            return claim
+    async def reserve_renewal(self, command: ReservePersonalRenewal) -> PersonalRefreshClaim | PersonalRefreshSuccessor:
+        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            result = await self._current(session, command)
+            if isinstance(result, PersonalRefreshSuccessor):
+                return result
+            return await self._reserve(session, command)
+
+    async def _current(self, session: DatabaseSession, command: ReservePersonalRenewal) -> PersonalConnection | PersonalRefreshSuccessor:
+        connection = await load_personal_connection(session, self._cipher, command.key)
+        if not isinstance(connection, PersonalConnection) or not connection.enabled:
+            raise PersonalRefreshChanged()
+        if connection.revision == command.expected_revision:
+            return connection
+        record = await load_refresh_record(session, self._cipher, command.key)
+        if not isinstance(record, PersonalRefreshSuccessor) or record.previous_revision != command.expected_revision or record.revision != connection.revision:
+            raise PersonalRefreshChanged()
+        now = self._clock()
+        await self._capture(session, command.key, command.group_ids, now, command.claim_id, now + timedelta(seconds=30))
+        return record
+
+    async def successor(self, command: ReservePersonalRenewal) -> PersonalRefreshSuccessor:
+        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
+            result = await self._current(session, command)
+            if isinstance(result, PersonalRefreshSuccessor):
+                return result
+            record = await load_refresh_record(session, self._cipher, command.key)
+            if isinstance(record, PersonalRefreshClaim):
+                if record.expected_revision != command.expected_revision:
+                    raise PersonalRefreshChanged()
+                self._check_claim(record, self._clock(), automatic=True)
+            if isinstance(record, UnsupportedRefreshClient) and record.revision == command.expected_revision:
+                raise PersonalRefreshClientUnsupported()
+            raise PersonalRefreshTemporary()
+
+    @staticmethod
+    def _check_claim(claim: PersonalRefreshClaim, now: datetime, *, automatic: bool) -> None:
+        if claim.status == "preparing" and claim.deadline <= now:
+            return
+        if claim.status == "refresh_denied":
+            raise PersonalRefreshReconnectRequired()
+        if claim.status == "refresh_uncertain" or claim.deadline <= now:
+            if automatic:
+                raise PersonalRefreshUnavailable()
+            raise PersonalRefreshReconnectRequired()
+        raise PersonalRefreshConflict()
+
+    async def _reserve(self, session: DatabaseSession, command: ReservePersonalRefresh) -> PersonalRefreshClaim:
+        now = max(command.now, self._clock())
+        claim = await self._capture(session, command.key, command.group_ids, now, command.claim_id, now + timedelta(seconds=30))
+        if claim.grant.client_mode == "dynamic_public" or not isinstance(claim.grant.refresh_token, PresentPersonalRefreshToken):
+            raise PersonalRefreshUnsupported()
+        existing = await load_refresh_record(session, self._cipher, command.key)
+        if isinstance(existing, UnsupportedRefreshClient) and existing.revision == claim.expected_revision:
+            raise PersonalRefreshClientUnsupported()
+        if isinstance(existing, PersonalRefreshClaim) and existing.credential_fingerprint == claim.credential_fingerprint:
+            self._check_claim(existing, now, automatic=isinstance(command, ReservePersonalRenewal))
+        from .personal_oauth_attempts import EncryptedPersonalOAuthAttemptStore, TerminalAttempt
+
+        attempts = EncryptedPersonalOAuthAttemptStore(self._database, self._cipher, self._clock)
+        rows = await session.find_many(PERSONAL_OAUTH_ATTEMPT_TABLE, query_all(AllOf((Equals(PERSONAL_OAUTH_ATTEMPT_NAMESPACE, command.key.principal.namespace), Equals(PERSONAL_OAUTH_ATTEMPT_SUBJECT, command.key.principal.subject), Equals(PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID, command.key.connector_id)))))
+        for row in rows:
+            attempt = attempts._decode(row)
+            if not isinstance(attempt, TerminalAttempt) and attempt.expires_at > now:
+                raise PersonalRefreshConflict()
+        await save_refresh(session, self._cipher, claim)
+        await update_personal_discovery(session, self._cipher, claim.key)
+        await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", claim.key.connector_id))
+        return claim
 
     async def _owned(self, session: DatabaseSession, command: PersonalRefreshCommand) -> PersonalRefreshClaim:
         claim = await load_refresh(session, self._cipher, command.key)
@@ -143,11 +196,16 @@ class EncryptedPersonalRefreshStore:
                 return
             connection = await load_personal_connection(session, self._cipher, command.key)
             if isinstance(connection, PersonalConnection) and isinstance(connection.authorization, Authorized) and authorization_fingerprint(connection.authorization) == claim.credential_fingerprint:
-                await save_refresh(session, self._cipher, claim.model_copy(update={"status": command.reason}))
+                if command.reason == "client_unsupported":
+                    await save_refresh(session, self._cipher, UnsupportedRefreshClient(key=claim.key, revision=claim.expected_revision))
+                elif command.reason == "not_sent":
+                    await clear_refresh(session, command.key)
+                else:
+                    await save_refresh(session, self._cipher, claim.model_copy(update={"status": command.reason}))
                 await update_personal_discovery(session, self._cipher, command.key)
                 await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", command.key.connector_id))
 
-    async def complete(self, command: CompletePersonalRefresh) -> None:
+    async def complete(self, command: CompletePersonalRefresh) -> str:
         changed = False
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             claim = await self._owned(session, command)
@@ -159,7 +217,7 @@ class EncryptedPersonalRefreshStore:
                 grant = PersonalOAuthGrant.model_validate_json(command.authorization.authorization.get_secret_value())
                 old_binding = claim.grant.model_dump(exclude={"access_token", "refresh_token", "issued_at", "lifetime", "granted_scopes"})
                 new_binding = grant.model_dump(exclude={"access_token", "refresh_token", "issued_at", "lifetime", "granted_scopes"})
-                if old_binding != new_binding or not set(grant.granted_scopes).issubset(claim.grant.granted_scopes) or not isinstance(grant.lifetime, ExpiringPersonalToken) or grant.lifetime.expires_at <= now or grant.issued_at > now or not isinstance(grant.refresh_token, PresentPersonalRefreshToken):
+                if old_binding != new_binding or not set(grant.granted_scopes).issubset(claim.grant.granted_scopes) or (isinstance(grant.lifetime, ExpiringPersonalToken) and grant.lifetime.expires_at <= now) or grant.issued_at > now:
                     raise PersonalRefreshChanged()
             except (
                 PersonalRefreshChanged,
@@ -183,9 +241,12 @@ class EncryptedPersonalRefreshStore:
                 payload["authorization"]["authorization"] = command.authorization.authorization.get_secret_value()
                 key = PersonalConnectionRecordKey(namespace=claim.key.principal.namespace, subject=claim.key.principal.subject, connector_id=claim.key.connector_id)
                 await session.upsert(PERSONAL_CONNECTION_TABLE, UpsertCommand(key=key, row=PersonalConnectionRecord(**key.model_dump(), document=self._cipher.encrypt(json.dumps(payload)))))
-                await clear_refresh(session, command.key)
+                await save_refresh(session, self._cipher, PersonalRefreshSuccessor(
+                    key=claim.key, previous_revision=claim.expected_revision, revision=replacement.revision,
+                ))
                 await clear_rejection(session, command.key)
                 await update_personal_discovery(session, self._cipher, command.key)
                 await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", command.key.connector_id))
         if changed:
             raise PersonalRefreshChanged()
+        return replacement.revision

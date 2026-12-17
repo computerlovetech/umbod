@@ -16,7 +16,7 @@ from fastmcp.server.providers.proxy import ProxyTool
 from umbod.logging import create_application_failure_signal
 from umbod.core.invocation.failure_evidence import current_invocation_failure
 
-from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import ExecutionCase, execution_case
+from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import ExecutionCase, execution_case, renewal_for
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import provider_for
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthUnavailable
@@ -295,7 +295,7 @@ async def test_expired_personal_authorization_warns_in_invocation_and_audit_logs
     execution = await execution_case(runtime_case)
     runtime = McpPersonalToolRuntime(
         execution.contexts, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport,
-        lambda: runtime_case.query.now + timedelta(days=1), "https://workspace.example",
+        lambda: runtime_case.query.now + timedelta(days=1), "https://workspace.example", open_renewal=renewal_for(runtime_case),
     )
     provider = await provider_for(
         replace(execution, runtime=runtime), PermitAllConnectorInvocationPolicy(),

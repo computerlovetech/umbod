@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, ConfigDict, Field
+from pydantic import MISSING, AwareDatetime, ConfigDict, Field
 
 from umbod.proxies import Model
 
@@ -27,7 +27,7 @@ class NotAuthorized(AuthorizationHealthModel):
 
 class LocallyAuthorized(AuthorizationHealthModel):
     state: Literal["authorized"] = "authorized"
-    expires_at: AwareDatetime
+    expires_at: AwareDatetime | MISSING = MISSING
     refresh_supported: bool
 
 

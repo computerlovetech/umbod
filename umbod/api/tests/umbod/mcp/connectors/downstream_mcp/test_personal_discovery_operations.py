@@ -1,4 +1,5 @@
 import asyncio
+from tests.support.personal_renewal import UnsupportedRenewal
 from dataclasses import replace
 from fastmcp.server.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import auth_context_var
@@ -23,7 +24,7 @@ from fastmcp.server.middleware import AuthMiddleware
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool, enable_tool, replace_policy
-from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
+from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case, renewal_for
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
 from tests.umbod.mcp.connectors.downstream_mcp.signal_support import invocation_signals
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
@@ -103,7 +104,7 @@ async def test_public_discovery_reads_one_inventory_with_outer_authorization(run
     await replace_policy(runtime_case, tools)
     for tool in tools:
         await enable_tool(runtime_case, tool.identity.downstream_name)
-    await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now).discover(runtime_case.query)
+    await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now, renewal=UnsupportedRenewal()).discover(runtime_case.query)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     async with provider.discovery_operation() as operation:
         owner = operation.owner
@@ -339,7 +340,7 @@ async def test_public_execution_rechecks_admission_after_discovery_authorization
     settings = _settings(namespace="trusted")
     settings = settings.model_copy(update={"mcp": settings.mcp.model_copy(update={"permission_group_claim": "groups"})})
     callers = McpPersonalCallerProvider(settings, FastMCP())
-    runtime = McpPersonalToolRuntime(callers, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: runtime_case.query.now, "https://umbod.example")
+    runtime = McpPersonalToolRuntime(callers, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: runtime_case.query.now, "https://umbod.example", open_renewal=renewal_for(runtime_case))
     policy = PausedInvocationPolicy()
     provider = await provider_for(replace(execution, runtime=runtime, contexts=callers), policy, InvocationLog())
     public = FastMCP("paused-personal-execution", providers=[provider], middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])

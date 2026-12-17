@@ -1,3 +1,4 @@
+from tests.support.personal_renewal import UnsupportedRenewal
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import replace_policy
 from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
@@ -194,7 +195,7 @@ async def test_shared_and_personal_listing_preserve_same_descriptor_without_trus
     if output_schema_present:
         tool = DiscoveredToolWithOutputSchema(**tool.model_dump(exclude={"output_schema_status"}), output_schema={})
     execution.transport.inventories[runtime_case.query.key] = PersonalToolInventory(tools=(tool,))
-    await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now).discover(runtime_case.query)
+    await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now, renewal=UnsupportedRenewal()).discover(runtime_case.query)
     await replace_policy(runtime_case, (tool,))
     personal_policy = RecordingInvocationPolicy([])
     personal = await provider_for(execution, personal_policy, InvocationLog())

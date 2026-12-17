@@ -84,7 +84,7 @@ class EncryptedPersonalAuthorizationHealthStore:
                 return RefreshingAuthorization(deadline=refresh.deadline)
             refresh_supported = grant.client_mode != "dynamic_public" and isinstance(grant.refresh_token, PresentPersonalRefreshToken)
             if not isinstance(grant.lifetime, ExpiringPersonalToken):
-                return UnsupportedAuthorization()
+                return LocallyAuthorized(refresh_supported=refresh_supported)
             if grant.lifetime.expires_at <= query.now:
                 return ExpiredAuthorization(expires_at=grant.lifetime.expires_at, refresh_supported=refresh_supported)
             return LocallyAuthorized(expires_at=grant.lifetime.expires_at, refresh_supported=refresh_supported)

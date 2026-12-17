@@ -1,4 +1,5 @@
 import base64
+import socket
 from urllib.parse import quote_plus
 
 import anyio
@@ -87,6 +88,15 @@ async def _read_bounded_response(response: httpcore.Response) -> OAuthHttpRespon
     return OAuthHttpResponse(status=response.status, body=bytes(content))
 
 
+class OAuthRequestNotSent(OAuthTransportFailure):
+    pass
+
+
+def _check_submission(error: Exception, progress: OAuthOperationProgress, response: DownstreamResponseEvidence) -> None:
+    if isinstance(response, NoDownstreamResponse) and isinstance(error, (httpcore.ConnectError, httpcore.ConnectTimeout, httpcore.PoolTimeout, socket.gaierror)):
+        raise OAuthRequestNotSent(response_failure_evidence(error, progress.stage, response)) from None
+
+
 class SafeOAuthHttpTransport:
     def __init__(self, pool: httpcore.AsyncConnectionPool, address_policy: McpAddressPolicy) -> None:
         self._pool = pool
@@ -138,6 +148,7 @@ class SafeOAuthHttpTransport:
             elif cancellation is not None:
                 raise cancellation from None
             else:
+                _check_submission(error, progress, downstream_response)
                 evidence = evidence or response_failure_evidence(error, progress.stage, downstream_response)
         except Exception as error:
             cancellation = cancellation or request_cancellation(error, cancelled_error)
@@ -146,6 +157,7 @@ class SafeOAuthHttpTransport:
                     raise cancellation from None
                 evidence = evidence or progress.evidence
             else:
+                _check_submission(error, progress, downstream_response)
                 evidence = evidence or response_failure_evidence(error, progress.stage, downstream_response)
         progress.evidence = evidence
         raise OAuthTransportFailure(evidence) from None

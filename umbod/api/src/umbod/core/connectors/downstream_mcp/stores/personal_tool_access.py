@@ -47,6 +47,9 @@ from ..personal.tools import (
     SavePersonalToolObservation,
     contract_fingerprint,
 )
+from ..personal.oauth.refresh import PersonalRefreshSuccessor
+from ..personal.tools.runtime_models import RenewedInventoryPending
+from .personal_refresh_records import RefreshedInventory, load_refresh_record, save_refresh
 from .personal_binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
 from .personal_tool_policies import load_personal_tool_policy
 from .personal_connector_admission import bind_admitted_personal_connector
@@ -90,10 +93,10 @@ class EncryptedPersonalToolAccessStore:
         self._cipher = cipher
         self._binding_policy = binding_policy
 
-    async def _observation(self, session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery) -> PersonalToolObservation | None:
+    async def _observation(self, session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery) -> PersonalToolObservation | MissingInventoryRevision:
         row = await session.find_one(PERSONAL_TOOL_OBSERVATION_TABLE, _query(AllOf((Equals(PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID, query.key.connector_id), Equals(PERSONAL_TOOL_OBSERVATION_NAMESPACE, query.key.principal.namespace), Equals(PERSONAL_TOOL_OBSERVATION_SUBJECT, query.key.principal.subject)))))
         if row is None:
-            return None
+            return MissingInventoryRevision(kind="missing")
         if (row.namespace, row.subject, row.connector_id) != (query.key.principal.namespace, query.key.principal.subject, query.key.connector_id):
             raise PersonalRuntimeUnavailable("Personal inventory unavailable")
         document = _OBSERVATION_DOCUMENT_ADAPTER.validate_json(self._cipher.decrypt(row.document))
@@ -102,12 +105,12 @@ class EncryptedPersonalToolAccessStore:
         try:
             return PersonalToolObservation.model_validate(document)
         except ValidationError:
-            return None
-
-    async def _inventory_revision(self, session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery) -> PersonalInventoryRevision:
-        observation = await self._observation(session, query)
-        if observation is None:
             return MissingInventoryRevision(kind="missing")
+
+    @staticmethod
+    def _inventory_revision(observation: PersonalToolObservation | MissingInventoryRevision) -> PersonalInventoryRevision:
+        if isinstance(observation, MissingInventoryRevision):
+            return observation
         return PresentInventoryRevision(kind="present", revision=observation.inventory_revision)
 
     async def _prepare_discovery(
@@ -116,7 +119,7 @@ class EncryptedPersonalToolAccessStore:
         binding = await bind_admitted_personal_connector(session, query, self._binding_policy)
         await self._binding_policy.require_usable(session, query, binding)
         try:
-            revision = await self._inventory_revision(session, query)
+            revision = self._inventory_revision(await self._observation(session, query))
         except Exception:
             raise PersonalRuntimeUnavailable("Personal inventory unavailable") from None
         return PersonalDiscoveryAdmission(query=query, binding=binding, inventory_revision=revision)
@@ -137,6 +140,8 @@ class EncryptedPersonalToolAccessStore:
         query = admission.command.query.model_copy(update={"now": now})
         command = admission.command.model_copy(update={"query": query})
         current_tool = await self._prepare_tool(session, command)
+        if current_tool.command.inventory_revision != command.inventory_revision:
+            raise RenewedInventoryPending(current_tool.binding.authorization_revision)
         if current_tool != admission.model_copy(update={"command": command}):
             raise PersonalRuntimeUnavailable("Personal tool unavailable")
         return current_tool.binding
@@ -147,12 +152,22 @@ class EncryptedPersonalToolAccessStore:
                 query = command.query.model_copy(update={"now": clock()})
                 binding = await bind_admitted_personal_connector(session, query, self._binding_policy)
                 await self._binding_policy.require_usable(session, query, binding)
-                revision = await self._inventory_revision(session, query)
-                if binding != command.binding or revision != command.expected_inventory_revision:
+                previous = await self._observation(session, query)
+                revision = self._inventory_revision(previous)
+                if binding != command.binding:
                     raise PersonalRuntimeUnavailable("Personal discovery became stale")
+                if revision != command.expected_inventory_revision:
+                    raise PersonalInventoryRefreshRequired()
                 if command.expires_at > binding.inventory_expires_at or command.expires_at <= query.now:
                     raise PersonalRuntimeUnavailable("Invalid personal observation")
                 observation = PersonalToolObservation(version=3, key=binding.key, authorization_revision=binding.authorization_revision, configuration_revision=binding.configuration_revision, inventory_revision=str(uuid4()), tools=command.tools, expires_at=command.expires_at)
+                if isinstance(previous, PersonalToolObservation) and previous.authorization_revision != binding.authorization_revision:
+                    record = await load_refresh_record(session, self._cipher, binding.key)
+                    if isinstance(record, PersonalRefreshSuccessor) and record.previous_revision == previous.authorization_revision and record.revision == binding.authorization_revision:
+                        await save_refresh(session, self._cipher, RefreshedInventory(
+                            key=binding.key, previous_revision=record.previous_revision, revision=record.revision,
+                            previous_inventory=previous.inventory_revision, inventory=observation.inventory_revision,
+                        ))
                 key = PersonalToolObservationRecordKey(namespace=binding.key.principal.namespace, subject=binding.key.principal.subject, connector_id=binding.key.connector_id)
                 await session.upsert(PERSONAL_TOOL_OBSERVATION_TABLE, UpsertCommand(key=key, row=PersonalToolObservationRecord(**key.model_dump(), document=self._cipher.encrypt(observation.model_dump_json()))))
                 await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", binding.key.connector_id))
@@ -190,21 +205,46 @@ class EncryptedPersonalToolAccessStore:
             binding = await bind_admitted_personal_connector(session, query, self._binding_policy)
             await _require_active_granted_contract(session, command)
             observation = await self._observation(session, query)
-            if observation is None or observation.inventory_revision != command.inventory_revision:
+            if isinstance(observation, MissingInventoryRevision):
                 raise PersonalRuntimeUnavailable("Personal tool unavailable")
+            if observation.inventory_revision != command.inventory_revision:
+                record = await load_refresh_record(session, self._cipher, binding.key)
+                if not (
+                    isinstance(record, RefreshedInventory) and record.revision == binding.authorization_revision
+                    and record.previous_inventory == command.inventory_revision and record.inventory == observation.inventory_revision
+                ):
+                    raise PersonalRuntimeUnavailable("Personal tool unavailable")
+                command = command.model_copy(update={"inventory_revision": observation.inventory_revision})
             if not await self._recognizes_revision(session, binding, observation, query.now):
                 raise PersonalRuntimeUnavailable("Personal tool unavailable")
             for tool in observation.tools:
                 if tool.identity.downstream_name == identity.capability_key and contract_fingerprint(tool) == command.fingerprint:
                     await self._binding_policy.require_usable(session, query, binding)
-                    if observation.authorization_revision != binding.authorization_revision or observation.expires_at <= query.now:
+                    if observation.authorization_revision != binding.authorization_revision:
+                        record = await load_refresh_record(session, self._cipher, binding.key)
+                        if isinstance(record, PersonalRefreshSuccessor) and record.previous_revision == observation.authorization_revision and record.revision == binding.authorization_revision:
+                            raise RenewedInventoryPending(binding.authorization_revision)
+                        raise PersonalInventoryRefreshRequired()
+                    if observation.expires_at <= query.now:
                         raise PersonalInventoryRefreshRequired()
                     return PersonalToolAdmission(command=command, binding=binding, tool=tool)
-        except (PersonalAuthorizationRequired, PersonalInventoryRefreshRequired):
+        except (PersonalAuthorizationRequired, PersonalInventoryRefreshRequired, RenewedInventoryPending):
             raise
         except Exception:
             raise PersonalRuntimeUnavailable("Personal tool unavailable") from None
         raise PersonalRuntimeUnavailable("Personal tool unavailable")
+
+    async def readmit(self, command: AdmitPersonalTool, authorization_revision: str) -> PersonalToolAdmission:
+        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            observation = await self._observation(session, command.query)
+            if isinstance(observation, MissingInventoryRevision) or observation.authorization_revision != authorization_revision:
+                await _require_active_granted_contract(session, command)
+                raise PersonalInventoryRefreshRequired()
+            current = command.model_copy(update={"inventory_revision": observation.inventory_revision})
+            admission = await self._prepare_tool(session, current)
+            if admission.binding.authorization_revision != authorization_revision:
+                raise PersonalRuntimeUnavailable("Personal authorization changed")
+            return admission
 
     async def admit(self, command: AdmitPersonalTool) -> PersonalToolAdmission:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

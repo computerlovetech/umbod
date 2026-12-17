@@ -9,7 +9,7 @@ from pydantic import SecretStr
 
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
-from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
+from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case, renewal_for
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, ProviderGateway, provider_for
 from umbod.mcp.tools.gateway.sandbox import FastMcpMontyCodeModeAdapter, FailedNestedConnectorCall
 from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
@@ -38,7 +38,7 @@ async def test_expected_tool_returns_wire_recovery_error_without_downstream_call
         target = await runtime_case.store.resolve(runtime_case.query)
         await runtime_case.store.reject_authorization(RejectPersonalAuthorization(key=runtime_case.query.key, expected_connection_revision=target.authorization_revision))
         current = runtime_case
-    runtime = McpPersonalToolRuntime(execution.contexts, current.bundle.personal_tool_access, current.bundle.personal_runtime_credentials, execution.transport, lambda: current.query.now, "https://workspace.example")
+    runtime = McpPersonalToolRuntime(execution.contexts, current.bundle.personal_tool_access, current.bundle.personal_runtime_credentials, execution.transport, lambda: current.query.now, "https://workspace.example", open_renewal=renewal_for(current))
     provider = await provider_for(replace(execution, case=current, runtime=runtime), PermitAllConnectorInvocationPolicy(), InvocationLog())
     public = FastMCP("personal-recovery", providers=[provider], middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])
     token = set_request_connector_scope(connector_scope)
@@ -75,7 +75,7 @@ async def test_expected_tool_returns_wire_recovery_error_without_downstream_call
 async def test_code_mode_preserves_recovery_guidance_in_failed_nested_call(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
     current = replace(runtime_case, query=runtime_case.query.model_copy(update={"now": runtime_case.query.now + timedelta(days=1)}))
-    runtime = McpPersonalToolRuntime(execution.contexts, current.bundle.personal_tool_access, current.bundle.personal_runtime_credentials, execution.transport, lambda: current.query.now, "https://workspace.example")
+    runtime = McpPersonalToolRuntime(execution.contexts, current.bundle.personal_tool_access, current.bundle.personal_runtime_credentials, execution.transport, lambda: current.query.now, "https://workspace.example", open_renewal=renewal_for(current))
     provider = await provider_for(replace(execution, case=current, runtime=runtime), PermitAllConnectorInvocationPolicy(), InvocationLog())
     result = await FastMcpMontyCodeModeAdapter(5).execute('Personal_read(value="same")', ProviderGateway(provider), UnrestrictedConnectorTools())
     assert result.outcome == "failure"

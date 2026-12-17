@@ -8,6 +8,10 @@ from .models import PersonalDiscoveryAdmission, PersonalToolAdmission
 from .runtime_models import PersonalRuntimeTarget, PersonalToolCall, PersonalToolInventory, PersonalToolResult
 
 
+class PersonalRenewal(Protocol):
+    async def renew(self, connector_id: str, expected_revision: str) -> str: ...
+
+
 class PersonalRuntimeCredentialSource(Protocol):
     async def acquire(
         self, admission: PersonalDiscoveryAdmission | PersonalToolAdmission, clock: Callable[[], datetime]
