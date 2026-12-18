@@ -49,6 +49,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
     SaveCredential,
     ToolCatalogStore,
 )
+
 from umbod.core.connectors.downstream_mcp.management import (
     ApplyDiscoveredCatalog,
     CreateDownstreamConnectorAggregate,
@@ -69,6 +70,7 @@ from umbod.core.connectors.downstream_mcp.management import (
     ReplaceCatalog,
     ReplaceCredential,
     ReplaceDownstreamConnectorAggregate,
+
     ReplaceHealth,
     UnpublishConnector,
     UpdateDownstreamConnectorMetadata,
@@ -125,6 +127,10 @@ class InMemoryDownstreamConnectorUnitOfWork:
             catalog_revision=PresentCatalogRevision(state="present", fingerprint=catalog_revision(catalog.snapshot)) if isinstance(catalog, ToolCatalogFound) else MissingCatalogRevision(state="missing"),
         )
 
+    async def configuration_generation(self, connector_id: str) -> int:
+        async with self._lock:
+            return self._discovery_revisions.get(connector_id, 0)
+
     async def admit_discovery(self, connector_id: str) -> DiscoveryAdmission:
         async with self._lock:
             return await self._admit_discovery(connector_id)
@@ -145,7 +151,13 @@ class InMemoryDownstreamConnectorUnitOfWork:
         await self._atomic(mutate, command.aggregate.definition.connector_id)
 
     async def replace(self, command: ReplaceDownstreamConnectorAggregate) -> None:
-        await self._atomic(lambda: self._replace(command), command.definition.connector_id)
+        connector_id = command.definition.connector_id
+
+        async def mutate() -> None:
+            command.require_current(self._discovery_revisions.get(connector_id, 0))
+            await self._replace(command)
+
+        await self._atomic(mutate, connector_id)
 
     async def publish(self, command: PublishDownstreamConnectorAggregate) -> bool:
         async def mutate() -> bool:

@@ -219,7 +219,7 @@ class ConnectorResponse(ApiModel):
 
 
 class ConnectorSummaryResponse(ApiModel):
-    connector_id: str
+    connector_id: str = Field(serialization_alias="id")
     display_name: str
     icon_url: str = ""
     auth_mode: Literal["none", "static_bearer", "oauth"] = "none"

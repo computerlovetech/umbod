@@ -139,10 +139,25 @@ describe('tool exposure', () => {
 });
 
 describe('shared connector capabilities', () => {
+  test.each([
+    new HttpError(409, 'Conflict', { detail: { code: 'unsupported_configuration_schema' } }),
+    new SchemaValidationError('inbound', [])
+  ])('keeps native capabilities available when configuration is unsupported', async (failure): Promise<void> => {
+    const transport = new CapabilityTransport([{ ...native, ...catalogs }, failure]);
+    const result = await loadNativeDetail(new AdminApi(transport), 'a b');
+    expect(result.configurationFields).toBeUndefined();
+    expect(result.detail.tools).toMatchObject([{ operationName: 'run' }]);
+    expect(result.invocationPolicies).toEqual([{ tool_id: 'run', mode: 'ask', revision: 4 }]);
+  });
+
   test('loads native metadata, activations and policy in one selected catalogue read alongside configuration', async (): Promise<void> => {
     const transport = new CapabilityTransport([
       { ...native, ...catalogs },
-      { connector: { id: 'a b', display_name: 'Example' }, schema: { fields: [] }, configuration: null }
+      {
+        resource: { kind: 'native', id: 'a b' }, display_name: 'Example', description: 'Example', configured: false,
+        schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+        values: {}, configured_secrets: [], available_actions: ['validate', 'save'], revision: 'b'.repeat(64)
+      }
     ]);
     const result = await loadNativeDetail(new AdminApi(transport), 'a b');
     expect(result.detail.tools).toMatchObject([{ operationName: 'run', label: 'Run', activationStatus: 'enabled', outputSchema: { status: 'not-declared' } }]);

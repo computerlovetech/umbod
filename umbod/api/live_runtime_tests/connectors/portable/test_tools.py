@@ -20,7 +20,7 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.exposure import Exposure, change_exposure
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
-    _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SETTINGS, _SUBMIT, _VALIDATE, failure_code,
+    _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SUBMIT, _VALIDATE, failure_code, set_portable_authoring,
 )
 
 pytestmark = pytest.mark.parametrize("exposure", [
@@ -236,7 +236,7 @@ async def _submit_connector(
 ) -> tuple[dict[str, str], dict[str, Any]]:
     token = _issue_proxy_token(tls, admin_url, admin_token)
     async with mcp_client(admin_url, token) as author:
-        checked(api.patch(_SETTINGS, json={"enabled": True}))
+        set_portable_authoring(api, True)
         try:
             created = await author.call_tool(_CREATE, {"source": source})
             assert created.structured_content is not None
@@ -245,7 +245,7 @@ async def _submit_connector(
             assert submitted.structured_content is not None
             return revision, submitted.structured_content
         finally:
-            checked(api.patch(_SETTINGS, json={"enabled": False}))
+            set_portable_authoring(api, False)
 
 
 @pytest.mark.asyncio
@@ -273,7 +273,7 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
             mcp_client(public_url, consumer_token) as setup_consumer,
             mcp_client(public_url, ungranted_token) as ungranted,
         ):
-            checked(api.patch(_SETTINGS, json={"enabled": True}))
+            set_portable_authoring(api, True)
             try:
                 endpoint = f"{_CATALOG}/{connector_id}"
                 try:
@@ -281,12 +281,12 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
                                                consumer_token, connector_id, original, editor, source, exposure)
                     repeated = await author.call_tool(_SUBMIT, original)
                     assert repeated.structured_content == submitted
-                    assert checked(api.get(f"{endpoint}/configuration"))["connector"]["name"] == "Hallo World revised"
+                    assert checked(api.get(f"{endpoint}/configuration"))["display_name"] == "Hallo World revised"
                 finally:
                     set_grant(api, connector_id, "disabled")
                     checked(api.post(f"{endpoint}/unpublish"))
             finally:
-                checked(api.patch(_SETTINGS, json={"enabled": False}))
+                set_portable_authoring(api, False)
 
 
 async def _exercise_live_apply(
@@ -333,7 +333,7 @@ async def _exercise_live_apply(
     assert stale.json() == {"detail": {"code": "portable_active_revision_changed"}}
     runtime = checked(api.get(f"{endpoint}/runtime"))
     assert runtime["published"] and runtime["ready"]
-    assert checked(api.get(f"{endpoint}/configuration"))["configuration"] == configuration
+    assert checked(api.get(f"{endpoint}/configuration"))["values"] == configuration
     updated_tools = checked(api.get(f"{endpoint}/capabilities?include=tools"))["tools"]
     state_fields = ("name", "activation_status", "invocation_mode", "policy_revision")
     assert [tuple(tool[key] for key in state_fields) for tool in updated_tools] == [
@@ -458,7 +458,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
             assert initial["tools"][0]["enabled"] is False
             assert initial["diagnostic"] == "not_configured"
             assert checked(api.post(f"{endpoint}/configuration/validations", json={"configuration": {}}))["valid"] is True
-            assert checked(second_api.get(f"{endpoint}/configuration"))["configuration"] is None
+            assert checked(second_api.get(f"{endpoint}/configuration"))["configured"] is False
             assert checked(second_api.get(f"{endpoint}/runtime")) == initial
             try:
                 checked(api.put(f"{endpoint}/configuration", json={"configuration": {}}))
@@ -490,7 +490,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                 await wait_on_both_workers(visible=True)
                 await second_worker_tools.assert_pinned_result(tool_name)
 
-                checked(api.patch(_SETTINGS, json={"enabled": True}))
+                set_portable_authoring(api, True)
                 try:
                     later_source = source.replace("Hallo, world!", "Draft head must never run").replace('== "ready"', '== "offline"')
                     advanced = await draft_editor.call_tool(_SAVE, {
@@ -514,7 +514,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                     assert checked(second_api.get(f"{endpoint}/runtime")) == armed
                     await second_worker_tools.assert_pinned_result(tool_name)
                 finally:
-                    checked(api.patch(_SETTINGS, json={"enabled": False}))
+                    set_portable_authoring(api, False)
 
                 def set_mode(mode: Literal["ask", "direct"], revision: int) -> None:
                     response = checked(api.patch(activation, json={"operations": [{
@@ -556,13 +556,13 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
                 await second_worker_tools.assert_pinned_result(tool_name)
 
-                checked(api.put(f"{endpoint}/configuration", json=proposal))
+                offline = checked(api.put(f"{endpoint}/configuration", json=proposal))
                 not_ready = checked(second_api.get(f"{endpoint}/runtime"))
                 assert not_ready["published"] and not not_ready["ready"]
                 assert not_ready["diagnostic"] == "rejected"
                 await second_worker_tools.assert_denied(tool_name)
                 await wait_on_both_workers(visible=False)
-                checked(api.put(f"{endpoint}/configuration", json={"configuration": {}}))
+                checked(api.put(f"{endpoint}/configuration", json={"configuration": {}, "expected_revision": offline["revision"]}))
                 await second_worker_tools.wait_for_tool(tool_name, visible=True)
 
                 set_activation("disabled")

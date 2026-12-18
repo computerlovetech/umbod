@@ -1,9 +1,10 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, assert_never, get_args
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from umbod.config import AppConfig
 from umbod.core.administrator.native_inventory import (
@@ -59,22 +60,59 @@ class InventoryRoute(PortableCatalogRoute):
     validation_error_code = "invalid_inventory_request"
 
 
-router = APIRouter(prefix="/connectors/inventory", tags=["connector inventory"], route_class=InventoryRoute)
+class InvalidInventoryRequest(Model):
+    code: Literal["invalid_inventory_request"]
 
 
-class Available[Item](Model):
+class InventoryValidationError(Model):
+    detail: InvalidInventoryRequest
+
+
+router = APIRouter(
+    prefix="/connectors/inventory", tags=["connector inventory"], route_class=InventoryRoute,
+    responses={422: {"model": InventoryValidationError, "description": "Invalid connector inventory request"}},
+)
+
+
+class PortableInventorySummary(Model):
+    id: UUID
+    display_name: str
+    description: str
+    status: Literal["inactive"]
+    configured: bool
+
+
+class NativeSection(Model):
+    kind: Literal["native"]
     status: Literal["available"]
-    connectors: tuple[Item, ...]
+    connectors: tuple[NativeConnectorSummary, ...]
+
+
+class DownstreamSection(Model):
+    kind: Literal["downstream_mcp"]
+    status: Literal["available"]
+    connectors: tuple[ConnectorSummaryResponse, ...]
+
+
+class PortableSection(Model):
+    kind: Literal["portable"]
+    status: Literal["available"]
+    connectors: tuple[PortableInventorySummary, ...]
 
 
 class Unavailable(Model):
+    kind: ConnectorKind
     status: Literal["unavailable"]
 
 
-class InventoryResponse(TypedDict, total=False):
-    native: Available[NativeConnectorSummary] | Unavailable
-    downstream_mcp: Available[ConnectorSummaryResponse] | Unavailable
-    portable: Available[ManagedConnectorSummary] | Unavailable
+type AvailableSection = Annotated[
+    NativeSection | DownstreamSection | PortableSection,
+    Field(discriminator="kind"),
+]
+
+
+class InventoryResponse(Model):
+    items: tuple[AvailableSection | Unavailable, ...]
 
 
 type Publishing = Callable[[], Awaitable[ConnectorPublishingStore]]
@@ -106,8 +144,15 @@ class Inventory:
         )
         return tuple(summary_response(item) for item in await reader.read())
 
-    async def portable(self) -> tuple[ManagedConnectorSummary, ...]:
-        return await (await self.portable_catalog()).list_connectors()
+    async def portable(self) -> tuple[PortableInventorySummary, ...]:
+        connectors = await (await self.portable_catalog()).list_connectors()
+        return tuple(
+            PortableInventorySummary(
+                id=item.connector_id, display_name=item.name, description=item.description,
+                status=item.status, configured=item.configured,
+            )
+            for item in connectors
+        )
 
     async def downstream_detail(self, connector_id: str) -> ConnectorResponse:
         stores = await get_downstream_stores(self.factories)
@@ -136,32 +181,28 @@ def get_inventory(
 InventoryAccess = Annotated[Inventory, Depends(get_inventory)]
 
 
-async def _section[Item](
-    read: Callable[[], Awaitable[tuple[Item, ...]]], *, scoped: bool,
-) -> Available[Item] | Unavailable:
+async def _section(inventory: Inventory, kind: ConnectorKind, *, scoped: bool) -> AvailableSection | Unavailable:
     try:
-        return Available(status="available", connectors=await read())
+        if kind == "native":
+            return NativeSection(kind=kind, status="available", connectors=await inventory.native())
+        if kind == "downstream_mcp":
+            return DownstreamSection(kind=kind, status="available", connectors=await inventory.downstream())
+        if kind == "portable":
+            return PortableSection(kind=kind, status="available", connectors=await inventory.portable())
+        assert_never(kind)
     except (ManagedCatalogUnavailable, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
             PersistenceStartupError, OSError, ValidationError, HTTPException):
         if scoped:
             raise
-        return Unavailable(status="unavailable")
+        return Unavailable(kind=kind, status="unavailable")
 
 
 @router.get("")
 async def list_connectors(
-    inventory: InventoryAccess, kind: Annotated[list[ConnectorKind], Query(default_factory=list)],
+    inventory: InventoryAccess, kind: Annotated[list[ConnectorKind], Query(default_factory=list, max_length=1)],
 ) -> InventoryResponse:
-    if len(kind) > 1:
-        raise HTTPException(422, detail={"code": "invalid_inventory_request"})
-    result: InventoryResponse = {}
-    if not kind or "native" in kind:
-        result["native"] = await _section(inventory.native, scoped=bool(kind))
-    if not kind or "downstream_mcp" in kind:
-        result["downstream_mcp"] = await _section(inventory.downstream, scoped=bool(kind))
-    if not kind or "portable" in kind:
-        result["portable"] = await _section(inventory.portable, scoped=bool(kind))
-    return result
+    items = [await _section(inventory, selected, scoped=bool(kind)) for selected in kind or get_args(ConnectorKind)]
+    return InventoryResponse(items=tuple(items))
 
 
 @router.get("/{connector_kind}/{connector_id}")
@@ -174,5 +215,7 @@ async def read_connector(connector_kind: ConnectorKind, connector_id: str, inven
             return await reader.read_summary(connector_id)
         except NativeConnectorNotFound:
             raise HTTPException(404, detail="Connector not found") from None
-    catalog = await inventory.portable_catalog()
-    return await catalog.read_summary(canonical_managed_id(connector_id))
+    if connector_kind == "portable":
+        catalog = await inventory.portable_catalog()
+        return await catalog.read_summary(canonical_managed_id(connector_id))
+    assert_never(connector_kind)

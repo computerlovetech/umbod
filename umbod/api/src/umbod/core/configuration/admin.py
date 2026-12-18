@@ -1,86 +1,50 @@
-from typing import Any, get_args, get_origin
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from hashlib import sha256
+from json import dumps
 
-from pydantic import SecretStr
+from umbod.core.persistence import AllFields, DatabaseSession, Equals, Query, ReadSession, Unordered
 from umbod.proxies import Model
 
-from umbod.core.configuration.ports import ConnectorCurrentConfigurationStore
-from umbod.core.configuration.models import ConnectorConfigurationField
-
-MASKED_SECRET_VALUE = "**********"
-
-
-def configuration_fields_from_schema(schema: type[Model]) -> list[ConnectorConfigurationField]:
-    return [
-        ConnectorConfigurationField(
-            name=name,
-            type=_configuration_field_type(field_info.annotation),
-            required=field_info.is_required(),
-            secret=_is_secret_annotation(field_info.annotation),
-        )
-        for name, field_info in schema.model_fields.items()
-    ]
+from .models import EncryptedConnectorConfiguration
+from .persistence.cipher import TextCipher
+from .persistence.crypto import _configuration_plain_json
+from .persistence.stores.schema import CONNECTOR_CONFIGURATION_CONNECTOR_ID, CONNECTOR_CONFIGURATION_TABLE
+from .persistence.stores.service import save_configuration_in_session
 
 
-def masked_configuration_dump(configuration: Model) -> dict[str, Any]:
-    masked: dict[str, Any] = {}
-    for name, value in configuration.model_dump().items():
-        if _is_secret_annotation(configuration.__class__.model_fields[name].annotation):
-            masked[name] = MASKED_SECRET_VALUE
-        elif isinstance(value, SecretStr):
-            masked[name] = MASKED_SECRET_VALUE
-        else:
-            masked[name] = value
-    return masked
+class AbsentConfiguration(Enum):
+    NOT_SAVED = auto()
 
 
-async def validate_connector_configuration_input(
-    *, connector_id: str, schema: type[Model], store: ConnectorCurrentConfigurationStore,
-    configuration: dict[str, Any],
-) -> Model:
-    existing_configuration = await store.get_current_configuration(connector_id)
-    if existing_configuration is None:
-        return schema.model_validate(configuration)
-    merged_configuration = _merge_with_existing_secret_values(
-        schema=schema,
-        existing_configuration=existing_configuration,
-        configuration=configuration,
-    )
-    return schema.model_validate(merged_configuration)
+@dataclass(frozen=True, slots=True)
+class NativeSnapshot:
+    revision: str
+    configuration: Model | AbsentConfiguration = field(repr=False)
 
 
-def _merge_with_existing_secret_values(
-    *,
-    schema: type[Model],
-    existing_configuration: Model,
-    configuration: dict[str, Any],
-) -> dict[str, Any]:
-    merged_configuration = dict(configuration)
-    for name, field_info in schema.model_fields.items():
-        if name not in merged_configuration and _is_secret_annotation(field_info.annotation):
-            existing_value = getattr(existing_configuration, name)
-            if isinstance(existing_value, SecretStr):
-                merged_configuration[name] = existing_value.get_secret_value()
-            else:
-                merged_configuration[name] = existing_value
-    return merged_configuration
+@dataclass(frozen=True, slots=True)
+class NativeSettings:
+    connector_id: str
+    schema: type[Model]
+    cipher: TextCipher
 
+    def snapshot(self, ciphertext: str, configuration: Model | AbsentConfiguration) -> NativeSnapshot:
+        payload = dumps([self.connector_id, self.schema.model_json_schema(), ciphertext], sort_keys=True)
+        return NativeSnapshot(sha256(payload.encode()).hexdigest(), configuration)
 
-def _configuration_field_type(annotation: Any) -> str:
-    if _is_secret_annotation(annotation) or _contains_annotation(annotation, str):
-        return "string"
-    return "string"
+    async def read(self, session: ReadSession) -> NativeSnapshot:
+        row = await session.find_one(CONNECTOR_CONFIGURATION_TABLE, Query(
+            Equals(CONNECTOR_CONFIGURATION_CONNECTOR_ID, self.connector_id), AllFields(), Unordered(),
+        ))
+        if row is None:
+            return self.snapshot("", AbsentConfiguration.NOT_SAVED)
+        current = self.schema.model_validate_json(self.cipher.decrypt(row.ciphertext), extra="forbid")
+        return self.snapshot(row.ciphertext, current)
 
-
-def _is_secret_annotation(annotation: Any) -> bool:
-    return _contains_annotation(annotation, SecretStr)
-
-
-def _contains_annotation(annotation: Any, expected: type[Any]) -> bool:
-    if annotation is expected:
-        return True
-    origin = get_origin(annotation)
-    return (
-        any(_contains_annotation(argument, expected) for argument in get_args(annotation))
-        if origin
-        else False
-    )
+    async def save(self, session: DatabaseSession, candidate: Model) -> NativeSnapshot:
+        ciphertext = self.cipher.encrypt(_configuration_plain_json(candidate))
+        await save_configuration_in_session(session, CONNECTOR_CONFIGURATION_TABLE, EncryptedConnectorConfiguration(
+            connector_id=self.connector_id, ciphertext=ciphertext,
+        ))
+        return self.snapshot(ciphertext, candidate)

@@ -21,6 +21,7 @@ it('discloses only the selected source’s skills and stored grant statuses', as
   const change = vi.fn<GroupSkillGrants['change']>();
   const configured = storedSkillSource();
   const state = new SkillGrantsState({ listForGroup: grants, change }, new InMemorySkillSources([
+    { type: 'unsupported', provider: 'future', id: source2, configuration_version: 1, name: configured.name },
     { ...configured, id: source1, configuration_version: 4 }
   ]));
   const target = document.createElement('div');
@@ -34,6 +35,7 @@ it('discloses only the selected source’s skills and stored grant statuses', as
       expect(rows[0]?.textContent).toContain(configured.config.repository_url);
       expect(rows[0]?.textContent).toContain('GitHub · Revision 4');
       expect(rows[1]?.textContent).not.toContain('Revision');
+      expect(rows[1]?.textContent).not.toContain(configured.config.repository_url);
       expect(rows[1]?.textContent).toContain(source2);
     });
     const first = target.querySelector<HTMLButtonElement>(`button[aria-label="Skills for Team skills (${source1})"]`);

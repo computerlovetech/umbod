@@ -18,7 +18,7 @@ from starlette.routing import Mount
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.access_logging import MemoryAccessLogSink
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
-from tests.support.portable_admin_applications import portable_admin_application
+from tests.support.portable_admin_applications import portable_admin_application, set_portable_authoring
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.access_logging import AccessLogTransformation
 from umbod.core.access_logging.adapters.asgi import AccessLogMiddleware
@@ -156,8 +156,7 @@ def workspace_app(service: SetupService, request: pytest.FixtureRequest) -> Fast
 @contextmanager
 def _enabled_client(app: FastAPI | AccessLogMiddleware) -> Iterator[TestClient]:
     with TestClient(app, base_url=_ORIGIN, follow_redirects=False) as client:
-        enabled = client.patch("/api/admin/system-settings/portable-connectors", json={"enabled": True}, headers=_HEADERS)
-        assert enabled.status_code == 200
+        set_portable_authoring(client, True, _HEADERS)
         yield client
 
 
@@ -263,8 +262,7 @@ def test_shared_routes_isolate_overlapping_clients_after_failure(setup_routes: F
     def abort_other_client(active: TestClient) -> None:
         with _enabled_client(_setup_application(setup_routes, second, packaged=False)) as other:
             assert other.get(_PATH).json()["status"] == "waiting_for_user"
-            disabled = other.patch("/api/admin/system-settings/portable-connectors", json={"enabled": False}, headers=_HEADERS)
-            assert disabled.status_code == 200
+            set_portable_authoring(other, False, _HEADERS)
             assert other.get(_PATH).status_code == 404
             assert active.get(_PATH).json()["status"] == "needs_attention"
             raise RuntimeError("abort second client")
@@ -654,8 +652,7 @@ def test_setup_post_denies_foreign_missing_origin_or_explicit_credentials(
 def test_setup_rechecks_authoring_switch(
     workspace: TestClient, service: SetupService, publish_setup: AsyncMock, method: str, suffix: str,
 ) -> None:
-    disabled = workspace.patch("/api/admin/system-settings/portable-connectors", json={"enabled": False}, headers=_HEADERS)
-    assert disabled.status_code == 200
+    set_portable_authoring(workspace, False, _HEADERS)
 
     path = _PUBLISH_PATH if suffix == "/publish" else f"{_PATH}{suffix}"
     response = workspace.request(method, path, headers=_HEADERS)

@@ -164,9 +164,10 @@ async def _has_runtime_evidence(session: ReadSession, connector_id: UUID) -> boo
     )
 
 
-async def replace_configuration_generation(session: DatabaseSession, connector_id: UUID) -> None:
+async def replace_configuration_generation(session: DatabaseSession, connector_id: UUID) -> str:
     state = await _new_generation(session, connector_id)
     await _record_configuration_write(session, connector_id, state.generation)
+    return state.generation
 
 
 async def configuration_generation(session: ReadSession, connector_id: UUID) -> str:

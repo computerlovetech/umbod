@@ -2,11 +2,11 @@ import json
 from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ConfigDict, SecretStr
+from pydantic import ConfigDict, Field, SecretStr
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.proxies import Model
 
@@ -15,6 +15,7 @@ from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.configuration import in_memory_app_settings
 from umbod.core.connectors.native.registry import ConnectorRegistration
 from umbod.rest.connectors.configuration import router as configuration_router
+from umbod.rest.connectors.configuration_contract import native_schema
 from umbod.rest.main import create_app
 
 
@@ -111,14 +112,121 @@ def test_configuration_requires_json_media_type(
     )
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "invalid_configuration_request"}}
-    assert validation_client.get(url).json()["configuration"] is None
+    assert validation_client.get(url).json()["configured"] is False
+
+
+@pytest.mark.parametrize("secret", ["", "  ", "**********", None, {"clear": True}])
+def test_ambiguous_secret_changes_do_not_replace_credentials(validation_client: TestClient, secret: object) -> None:
+    url = "/api/admin/connectors/native/slack/configuration"
+    values = {"workspace_name": "Acme", "default_channel_id": "C123"}
+    saved = validation_client.put(url, json={"configuration": {**values, "bot_token": "xoxb-valid"}}).raise_for_status()
+    candidate = {"configuration": {**values, "bot_token": secret}}
+    for method, suffix in (("PUT", ""), ("POST", "/validations")):
+        rejected = validation_client.request(method, url + suffix, json=candidate)
+        assert rejected.status_code == 422
+        assert rejected.json() == {"detail": {"code": "invalid_configuration_request"}}
+    assert validation_client.get(url).json() == saved.json()
+    assert validation_client.post(url + "/validations", json={"configuration": values}).json()["valid"]
+
+
+class DefaultValues(Model):
+    enabled: bool = False
+    retries: int = 3
+    label: str = "Example"
+    token: SecretStr = SecretStr("private-default")
+
+
+def test_native_schema_projects_public_defaults_only() -> None:
+    schema = native_schema(DefaultValues)
+    assert schema.required == []
+    assert schema.properties["enabled"]["default"] is False
+    assert schema.properties["retries"]["default"] == 3
+    assert schema.properties["label"]["default"] == "Example"
+    assert "default" not in schema.properties["token"]
+    assert "private-default" not in schema.model_dump_json()
+
+
+class PrimitiveConfiguration(Model):
+    prefix: str = Field(pattern=r"^[a-z]{2,6}$")
+    enabled: bool
+    retries: int = Field(ge=1, le=5)
+    ratio: float = Field(gt=0, lt=1)
+    token: SecretStr
+
+
+def test_native_text_forms_and_typed_requests_round_trip_primitives(
+    registrations: list[ConnectorRegistration],
+) -> None:
+    registrations[0]["configuration_schema"] = PrimitiveConfiguration
+    registrations[0].pop("configuration_check")
+    app = create_app(settings=in_memory_app_settings(), connector_registrations=registrations)
+    url = "/api/admin/connectors/native/slack/configuration"
+    with TestClient(app) as client:
+        fields = client.get(url).raise_for_status().json()["schema"]["properties"]
+        assert fields["prefix"]["pattern"] == "^[a-z]{2,6}$"
+        assert fields["enabled"]["type"] == "boolean"
+        assert fields["retries"]["maximum"] == 5
+        assert fields["ratio"]["exclusiveMinimum"] == 0
+        values = {"enabled": False, "retries": 2, "ratio": 0.3, "prefix": "demo"}
+        saved = client.put(url, json={"configuration": {**values, "token": "private-token"}}).raise_for_status()
+        assert saved.json()["values"] == values
+        assert saved.json()["configured_secrets"] == ["token"]
+        assert "private-token" not in saved.text
+        for change in ({"enabled": 1}, {"retries": 6}, {"ratio": "NaN"}, {"prefix": "UPPER"}, {"token": 10}):
+            assert client.put(url, json={"configuration": {**values, **change}}).status_code == 422
+        assert client.get(url).json() == saved.json()
+        form = {"enabled": "true", "retries": "3", "ratio": "0.5", "prefix": "team"}
+        assert client.post(f"{url}/validations", json={"configuration": form}).raise_for_status().json()["valid"]
+        updated = client.put(url, json={"configuration": form}).raise_for_status().json()
+        assert updated["values"] == {"enabled": True, "retries": 3, "ratio": 0.5, "prefix": "team"}
+        assert updated["configured_secrets"] == ["token"]
+
+
+class ConstrainedConfiguration(Model):
+    workspace: str = Field(min_length=2, max_length=10)
+    mode: Literal["test", "live"]
+    password: SecretStr
+
+
+def test_native_schema_and_strict_replacement_use_the_same_constraints(
+    registrations: list[ConnectorRegistration],
+) -> None:
+    registrations[0]["configuration_schema"] = ConstrainedConfiguration
+    app = create_app(settings=in_memory_app_settings(), connector_registrations=registrations)
+    url = "/api/admin/connectors/native/slack/configuration"
+    with TestClient(app) as client:
+        fields = client.get(url).raise_for_status().json()["schema"]["properties"]
+        assert fields["mode"]["enum"] == ["test", "live"]
+        assert fields["workspace"]["minLength"] == 2
+        assert fields["workspace"]["maxLength"] == 10
+        values = {"workspace": "team", "mode": "live", "password": "private-value"}
+        for change in ({"mode": "other"}, {"workspace": "x"}, {"unknown": "ignored-by-default"}):
+            rejected = client.put(url, json={"configuration": {**values, **change}})
+            assert rejected.status_code == 422
+            assert "private-value" not in rejected.text
+        saved = client.put(url, json={"configuration": values}).raise_for_status()
+        assert saved.json()["values"] == {"workspace": "team", "mode": "live"}
+        assert saved.json()["configured_secrets"] == ["password"]
+
+
+def test_native_stale_form_cannot_restore_an_old_credential(validation_client: TestClient) -> None:
+    url = "/api/admin/connectors/native/slack/configuration"
+    original = validation_client.get(url).json()
+    values = {"workspace_name": "Acme", "default_channel_id": "C123", "bot_token": "xoxb-valid"}
+    body = {"configuration": values, "expected_revision": original["revision"]}
+    saved = validation_client.put(url, json=body).raise_for_status().json()
+    assert saved["revision"] != original["revision"]
+    values["bot_token"] = "stale-token"
+    assert validation_client.put(url, json=body).status_code == 409
+    assert validation_client.post(url + "/validations", json=body).status_code == 409
+    assert validation_client.get(url).json() == saved
 
 
 def test_admin_gets_schema_driven_configuration_form_definition(client: TestClient) -> None:
     response = client.get("/api/admin/connectors/native/slack/configuration")
 
     assert response.status_code == 200
-    assert response.json() == slack_configuration_form_definition()
+    assert_slack_form(response.json())
 
 
 @pytest.mark.usefixtures("installed_test_connector_plugins")
@@ -134,7 +242,7 @@ def test_default_built_in_slack_connector_can_be_configured(
     response = default_client.get("/api/admin/connectors/native/slack/configuration")
 
     assert response.status_code == 200
-    assert response.json() == slack_configuration_form_definition()
+    assert_slack_form(response.json())
 
 
 @pytest.mark.usefixtures("installed_test_connector_plugins")
@@ -150,17 +258,12 @@ def test_default_built_in_test_connector_is_available_for_flow_testing(
     response = default_client.get("/api/admin/connectors/native/test/configuration")
 
     assert response.status_code == 200
-    assert response.json() == {
-        "connector": {"id": "test", "display_name": "Test Connector"},
-        "schema": {
-            "fields": [
-                {"name": "instance_name", "type": "string", "required": True, "secret": False},
-                {"name": "api_key", "type": "string", "required": True, "secret": True},
-                {"name": "default_response", "type": "string", "required": True, "secret": False},
-            ]
-        },
-        "configuration": None,
-    }
+    form = response.json()
+    assert form["resource"] == {"kind": "native", "id": "test"}
+    assert form["display_name"] == "Test Connector"
+    assert form["schema"]["required"] == ["instance_name", "api_key", "default_response"]
+    assert form["schema"]["properties"]["api_key"]["writeOnly"]
+    assert form["values"] == {}
 
 
 def test_admin_creates_current_global_configuration_without_reading_back_secret(
@@ -178,15 +281,9 @@ def test_admin_creates_current_global_configuration_without_reading_back_secret(
     )
 
     assert response.status_code == 200
-    assert response.json() == {
-        "connector_id": "slack",
-        "status": "configured",
-        "configuration": {
-            "workspace_name": "Acme",
-            "bot_token": "**********",
-            "default_channel_id": "C123",
-        },
-    }
+    assert response.json()["configured_secrets"] == ["bot_token"]
+    assert response.json()["values"] == {"workspace_name": "Acme", "default_channel_id": "C123"}
+    assert response.json() == client.get("/api/admin/connectors/native/slack/configuration").json()
     assert response.headers["Cache-Control"] == "no-store"
     assert "xoxb-secret" not in response.text
 
@@ -215,15 +312,15 @@ def test_admin_updates_current_global_configuration_and_replaces_secret(client: 
     )
 
     assert response.status_code == 200
-    assert response.json()["configuration"] == {
+    assert response.json()["configured_secrets"] == ["bot_token"]
+    assert response.json()["values"] == {
         "workspace_name": "Acme Europe",
-        "bot_token": "**********",
         "default_channel_id": "C456",
     }
     assert "xoxb-replacement" not in response.text
 
 
-def test_admin_views_existing_configuration_with_masked_secret(client: TestClient) -> None:
+def test_admin_views_existing_configuration_without_secret_value(client: TestClient) -> None:
     client.put(
         "/api/admin/connectors/native/slack/configuration",
         json={
@@ -238,9 +335,9 @@ def test_admin_views_existing_configuration_with_masked_secret(client: TestClien
     response = client.get("/api/admin/connectors/native/slack/configuration")
 
     assert response.status_code == 200
-    assert response.json()["configuration"] == {
+    assert response.json()["configured_secrets"] == ["bot_token"]
+    assert response.json()["values"] == {
         "workspace_name": "Acme",
-        "bot_token": "**********",
         "default_channel_id": "C123",
     }
     assert "xoxb-secret" not in response.text
@@ -266,9 +363,9 @@ def test_admin_updates_non_secret_fields_without_replacing_existing_secret(
     )
 
     assert response.status_code == 200
-    assert response.json()["configuration"] == {
+    assert response.json()["configured_secrets"] == ["bot_token"]
+    assert response.json()["values"] == {
         "workspace_name": "Acme Support",
-        "bot_token": "**********",
         "default_channel_id": "C789",
     }
     assert "xoxb-secret" not in response.text
@@ -311,10 +408,13 @@ def test_admin_sees_schema_validation_errors_without_changing_current_configurat
     current_response = validation_client.get("/api/admin/connectors/native/slack/configuration")
 
     assert response.status_code == 422
-    assert field_name in response.text
-    assert current_response.json()["configuration"] == {
+    if field_name == "admin_override":
+        assert response.json()["detail"]["code"] == "invalid_configuration_request"
+    else:
+        assert field_name in response.text
+    assert current_response.json()["configured_secrets"] == ["bot_token"]
+    assert current_response.json()["values"] == {
         "workspace_name": "Acme",
-        "bot_token": "**********",
         "default_channel_id": "C123",
     }
 
@@ -332,8 +432,7 @@ def test_admin_cannot_save_configuration_with_invalid_field_data_types(validatio
     )
 
     assert response.status_code == 422
-    assert "workspace_name" in response.text
-    assert "Input should be a valid string" in response.text
+    assert response.json()["detail"]["code"] == "invalid_configuration_request"
 
 
 def test_admin_cannot_configure_connector_that_is_not_available(client: TestClient) -> None:
@@ -359,7 +458,7 @@ def test_admin_checks_valid_configuration_without_saving_it(client: TestClient) 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {"valid": True, "message": None, "field_messages": {}}
-    assert current_response.json()["configuration"] is None
+    assert current_response.json()["configured"] is False
 
 
 def test_admin_checks_invalid_configuration_without_saving_it(client: TestClient) -> None:
@@ -381,7 +480,7 @@ def test_admin_checks_invalid_configuration_without_saving_it(client: TestClient
         "message": "Slack bot token is invalid.",
         "field_messages": {"bot_token": "Use a valid Slack bot token."},
     }
-    assert current_response.json()["configuration"] is None
+    assert current_response.json()["configured"] is False
 
 
 def test_admin_checks_configuration_with_existing_secret_when_secret_is_omitted(
@@ -449,21 +548,23 @@ def check_slack_configuration(
     )
 
 
-def slack_configuration_form_definition() -> dict[str, Any]:
-    return {
-        "connector": {
-            "id": "slack",
-            "display_name": "Slack",
+def assert_slack_form(form: dict[str, Any]) -> None:
+    assert form["resource"] == {"kind": "native", "id": "slack"}
+    assert form["display_name"] == "Slack"
+    assert form["schema"] == {
+        "type": "object", "additionalProperties": False,
+        "required": ["workspace_name", "bot_token", "default_channel_id"],
+        "properties": {
+            "workspace_name": {"type": "string", "title": "Workspace Name", "writeOnly": False},
+            "bot_token": {"type": "string", "title": "Bot Token", "writeOnly": True, "minLength": 1},
+            "default_channel_id": {"type": "string", "title": "Default Channel Id", "writeOnly": False},
         },
-        "schema": {
-            "fields": [
-                {"name": "workspace_name", "type": "string", "required": True, "secret": False},
-                {"name": "bot_token", "type": "string", "required": True, "secret": True},
-                {"name": "default_channel_id", "type": "string", "required": True, "secret": False},
-            ]
-        },
-        "configuration": None,
     }
+    assert form["available_actions"] == ["validate", "save"]
+    assert not form["configured"]
+    assert form["configured_secrets"] == []
+    assert form["values"] == {}
+    assert len(form["revision"]) == 64
 
 
 def test_current_global_configuration_is_in_memory_only(
@@ -498,4 +599,4 @@ def test_current_global_configuration_is_in_memory_only(
     response = restarted_client.get("/api/admin/connectors/native/slack/configuration")
 
     assert response.status_code == 200
-    assert response.json()["configuration"] is None
+    assert response.json()["configured"] is False

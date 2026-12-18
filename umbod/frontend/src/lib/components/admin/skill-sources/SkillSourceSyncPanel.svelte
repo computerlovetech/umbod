@@ -9,7 +9,7 @@
 
   let { name, sync, close, publish }: {
     name: string;
-    sync: SkillSourceSyncState;
+    sync: Pick<SkillSourceSyncState, 'view' | 'preview' | 'checkStatus'>;
     close: () => Promise<void>;
     publish: (mode: 'standard' | 'remove-all') => Promise<void>;
   } = $props();

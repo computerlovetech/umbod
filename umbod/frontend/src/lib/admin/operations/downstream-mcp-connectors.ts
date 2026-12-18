@@ -66,8 +66,8 @@ function createConnectorInput(data: FormData): DownstreamMcpConnectorCreateInput
 }
 
 function updateConnectorInput(data: FormData) {
-  if (hasFileInTextField(data, 'bearerToken')) return null;
-  const requestedMode = formText(data, 'authMode', 'none');
+  if (hasFileInTextField(data, 'bearerToken') || data.getAll('authMode').length !== 1) return null;
+  const requestedMode = formText(data, 'authMode');
   if (requestedMode !== 'none' && requestedMode !== 'static_bearer') return null;
   const authMode = requestedMode;
   const fields = connectorFields(data);

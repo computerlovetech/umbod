@@ -1,12 +1,12 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Any, Literal
 from unittest.mock import create_autospec
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
@@ -17,6 +17,7 @@ from umbod.core.skills.configuration import (
     ConfiguredSkillSource,
     GitHubSourceConfig,
     GitHubSourceDefinition,
+    SkillSourceConfigurationFailure,
 )
 from umbod.core.skills.ports import (
     SkillSourceAccessChecker,
@@ -125,6 +126,42 @@ def _create(client: TestClient) -> str:
     return response.headers["Location"]
 
 
+def test_source_pages_reuse_the_public_list_without_access_checks(client: TestClient, checker: InMemoryAccessChecker) -> None:
+    _create(client)
+    _create(client)
+    checker.checked.clear()
+    complete = client.get(SOURCES).json()
+    assert set(complete) == {"items"}
+    first = client.get(SOURCES, params={"page_size": 1})
+    assert first.headers["Cache-Control"] == "no-store"
+    assert first.json()["items"] == complete["items"][:1]
+    params = {"page_size": 1, "cursor": first.json()["page"]["next_cursor"]}
+    last = client.get(SOURCES, params=params)
+    assert last.json() == {"items": complete["items"][1:], "page": {"next_cursor": None, "has_more": False}}
+    invalid = client.get(SOURCES, params={**params, "cursor": "bad"})
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"]["issues"] == [{"path": "query.cursor", "code": "invalid_cursor"}]
+    assert checker.checked == []
+
+
+def test_source_continuation_preserves_storage_failure(client: TestClient) -> None:
+    _create(client)
+    _create(client)
+    first = client.get(SOURCES, params={"page_size": 1}).json()
+    store = create_autospec(SkillSourceConfigurationStore, instance=True)
+    store.list_sources.return_value = SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
+
+    def unavailable() -> SkillSourceConfigurationStore:
+        return store
+
+    assert isinstance(client.app, FastAPI)
+    _admin_app(client.app).dependency_overrides[get_skill_source_store] = unavailable
+    response = client.get(SOURCES, params={"page_size": 1, "cursor": first["page"]["next_cursor"]})
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE}}
+    store.list_sources.assert_awaited_once_with()
+
+
 def test_skill_source_persists_its_github_app_connection_reference(client: TestClient) -> None:
     access = {"type": "github_app", "connection_id": "team-skills"}
     created = client.post(SOURCES, json=_github_source(access=access))
@@ -135,11 +172,64 @@ def test_skill_source_persists_its_github_app_connection_reference(client: TestC
     assert source.json()["config"]["access"] == access
 
 
-def test_discovery_only_advertises_github(client: TestClient) -> None:
+def test_discovery_describes_github_without_storage_or_repository_access(
+    client: TestClient, checker: InMemoryAccessChecker,
+) -> None:
+    def unexpected_store() -> SkillSourceConfigurationStore:
+        pytest.fail("Discovery must not resolve the source store")
+
+    root = client.app
+    assert isinstance(root, FastAPI)
+    _admin_app(root).dependency_overrides[get_skill_source_store] = unexpected_store
+
     response = client.get(TYPES)
+
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.json() == {"items": [{"type": "github"}]}
+    assert checker.checked == []
+    public = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type"],
+        "properties": {"type": {"type": "string", "const": "public"}},
+    }
+    app = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["type", "connection_id"],
+        "properties": {
+            "type": {"type": "string", "const": "github_app"},
+            "connection_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            },
+        },
+    }
+    config = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["repository_url", "ref", "directory", "access"],
+        "properties": {
+            "repository_url": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 256,
+                "description": "HTTPS github.com repository URL, without a .git suffix.",
+            },
+            "ref": {"type": "string", "minLength": 1, "maxLength": 255},
+            "directory": {"type": "string", "minLength": 1, "maxLength": 1024},
+            "access": {"oneOf": [public, app]},
+        },
+    }
+    assert response.json() == {
+        "items": [
+            {
+                "type": "github",
+                "supported_operations": ["validate", "create", "replace", "delete", "sync"],
+                "configuration_schema": config,
+            }
+        ]
+    }
 
 
 def test_create_returns_and_persists_the_configured_source(client: TestClient) -> None:
@@ -261,6 +351,43 @@ def test_replacement_does_not_allow_stale_writes(client: TestClient) -> None:
     assert client.get(location).json() == committed.json()
 
 
+def test_replacement_does_not_overwrite_a_change_during_access_verification(
+    client: TestClient,
+) -> None:
+    location = _create(client)
+    source_id = UUID(client.get(location).json()["id"])
+    winner = GitHubSourceDefinition.model_validate(_github_source(ref="winner"))
+
+    class ConcurrentWriter:
+        def __init__(self, store: SkillSourceConfigurationStore) -> None:
+            self.store = store
+
+        async def verify_access(self, config: GitHubSourceConfig) -> Literal[True]:
+            await self.store.replace(source_id, 1, winner)
+            return True
+
+    def checker(
+        store: Annotated[SkillSourceConfigurationStore, Depends(get_skill_source_store)],
+    ) -> SkillSourceAccessChecker:
+        return ConcurrentWriter(store)
+
+    root = client.app
+    assert isinstance(root, FastAPI)
+    _admin_app(root).dependency_overrides[get_skill_source_access_checker] = checker
+    response = client.put(
+        location, json={**_github_source(ref="loser"), "expected_configuration_version": 1}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "skill_source_version_conflict",
+        "current_configuration_version": 2,
+    }
+    assert client.get(location).json() == {
+        **_github_source(ref="winner"), "configuration_version": 2, "id": str(source_id),
+    }
+
+
 def test_equivalent_repository_url_does_not_change_the_configuration_version(
     client: TestClient,
 ) -> None:
@@ -305,6 +432,8 @@ def test_missing_source_is_not_implicitly_created(
             repository_url="https://github.com/computerlovetech/private-value.git"
         ),
         _github_source(directory="../private-value"),
+        _github_source(configuration_schema="private-value"),
+        {**_github_source(), "supported_operations": ["private-value"]},
         _github_source(access={"type": "unknown"}),
         _github_source(access={"type": "public", "private-key": "private-value"}),
         _github_source(
@@ -318,10 +447,11 @@ def test_missing_source_is_not_implicitly_created(
     ],
 )
 def test_invalid_config_is_rejected_without_echoing_input(
-    validation_client: TestClient, command: dict[str, object]
+    validation_client: TestClient, command: dict[str, object], checker: InMemoryAccessChecker,
 ) -> None:
     response = validation_client.post(SOURCES, json=command)
 
+    assert checker.checked == []
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "validation_error"
     assert "private-value" not in response.text
@@ -418,6 +548,7 @@ def test_source_management_requires_an_administrator(
     with TestClient(create_app(denied_settings, [])) as client:
         assert client.get(TYPES).status_code == status
         assert client.get(SOURCES).status_code == status
+        assert client.get(SOURCES, params={"page_size": "bad"}).status_code == status
         assert client.post(SOURCES, json=_github_source()).status_code == status
         assert client.post(VALIDATE, json=_github_source()).status_code == status
         assert (
@@ -494,6 +625,53 @@ def test_failed_replacement_is_sanitized_and_preserves_the_saved_source(
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {"detail": {"code": "internal_server_error"}}
     assert client.get(location).json() == original
+
+
+def test_openapi_documents_discovery_and_matching_source_config(
+    client: TestClient,
+) -> None:
+    document = client.get("/api/admin/openapi.json").json()
+    schemas = document["components"]["schemas"]
+    paths = document["paths"]
+
+    def component(reference: dict[str, str]) -> dict[str, Any]:
+        return schemas[reference["$ref"].split("/")[-1]]
+
+    discovery = paths["/skill-source-types"]["get"]["responses"]["200"]
+    collection = component(discovery["content"]["application/json"]["schema"])
+    descriptor = component(collection["properties"]["items"]["items"])
+    assert set(descriptor["required"]) == {
+        "type", "supported_operations", "configuration_schema",
+    }
+    config_schema = component(descriptor["properties"]["configuration_schema"])
+    properties = component(config_schema["properties"]["properties"])
+    access_schema = component(properties["properties"]["access"])
+    assert len(access_schema["properties"]["oneOf"]["prefixItems"]) == 2
+
+    sources = paths["/skill-sources"]["get"]["responses"]["200"]
+    lists = sources["content"]["application/json"]["schema"]["anyOf"]
+    items = [component(variant)["properties"]["items"]["items"] for variant in lists]
+    assert len(items) == 2 and items[0] == items[1]
+    source = component(items[0])
+    assert set(source["required"]) == {"id", "name", "type", "config", "configuration_version"}
+    config = component(source["properties"]["config"])
+    advertised = client.get(TYPES).json()["items"][0]["configuration_schema"]
+    assert advertised["required"] == config["required"]
+    assert advertised["additionalProperties"] == config["additionalProperties"]
+    for field in ("repository_url", "ref", "directory"):
+        constraints = config["properties"][field]
+        structural = {key: value for key, value in constraints.items() if key != "title"}
+        assert structural.items() <= advertised["properties"][field].items()
+    variants = config["properties"]["access"]["oneOf"]
+    choices = advertised["properties"]["access"]["oneOf"]
+    for reference, choice in zip(variants, choices, strict=True):
+        variant = component(reference)
+        assert choice["required"] == variant["required"]
+        assert choice["additionalProperties"] == variant["additionalProperties"]
+        for field, constraints in variant["properties"].items():
+            assert choice["properties"][field] == {
+                key: value for key, value in constraints.items() if key != "title"
+            }
 
 
 def test_openapi_documents_source_headers_and_errors(client: TestClient) -> None:

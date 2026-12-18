@@ -5,6 +5,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalP
 from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import ApplyDiscoveredCatalog, DeleteCatalog, InvalidateDownstreamConnectorAggregate
+from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError
 from umbod.core.connectors.downstream_mcp.models import ConnectorUnhealthy
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -153,6 +154,26 @@ async def test_concurrent_prefix_updates_commit_only_one_conflicting_claim(share
     stored_alpha = await first.definitions.get(ConnectorIdQuery(connector_id='alpha'))
     stored_beta = await first.definitions.get(ConnectorIdQuery(connector_id='beta'))
     assert {stored_alpha.definition.tool_name_prefix, stored_beta.definition.tool_name_prefix} in ({'Shared', 'Alpha'}, {'Shared', 'Beta'})
+
+
+@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.asyncio
+async def test_stale_probe_cannot_restore_a_previous_connection(
+    tmp_path: Path, factory: Callable[[Path, Callable[[str], None]], Awaitable[AggregateHarness]],
+) -> None:
+    harness = await factory(tmp_path / "configuration.sqlite3", lambda phase: None)
+    created = _published_prefix_command("alpha", "Alpha")
+    await harness.unit_of_work.create(created)
+    pending = ReplaceDownstreamConnectorAggregate(
+        expected_generation=await harness.unit_of_work.configuration_generation("alpha"),
+        native_identities=(), definition=created.definition, credential=created.credential,
+        catalog=created.catalog, health=created.health, activation=created.activation, publication=created.publication,
+    )
+    changed = created.definition.model_copy(update={"endpoint_url": "https://new.test/mcp"})
+    await harness.unit_of_work.replace(pending.model_copy(update={"definition": changed}))
+    with pytest.raises(DownstreamConnectorConflictError):
+        await harness.unit_of_work.replace(pending)
+    assert (await harness.unit_of_work.admit_discovery("alpha")).definition == changed
 
 
 @pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))

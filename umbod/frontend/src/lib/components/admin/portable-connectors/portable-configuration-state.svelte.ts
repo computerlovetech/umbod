@@ -218,7 +218,8 @@ export class PortableConfigurationState {
   #validatedInput(): PortableConfigurationInput | undefined {
     this.#submitted = true;
     const configuration = this.#draft.validate(this.fields);
-    return configuration ? { configuration } : undefined;
+    const revision = this.#configuration.status === 'ready' ? this.#configuration.detail.revision : undefined;
+    return configuration ? { configuration, ...(revision ? { expected_revision: revision } : {}) } : undefined;
   }
 
   #accept(detail: PortableConnectorConfiguration, save: 'idle' | 'saved'): void {

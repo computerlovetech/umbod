@@ -1,6 +1,7 @@
 from typing import Callable, Literal, Protocol, TypedDict
 
 from umbod.core.capabilities.tools.names import PublicToolIdentity
+from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
@@ -113,6 +114,11 @@ class ReplaceDownstreamConnectorAggregate(DomainModel):
     health: HealthMutation
     activation: ActivationMutation
     publication: PublicationMutation
+    expected_generation: int | Literal["unchecked"] = "unchecked"
+
+    def require_current(self, generation: int) -> None:
+        if self.expected_generation != "unchecked" and generation != self.expected_generation:
+            raise DownstreamConnectorConflictError(self.definition.connector_id)
 
 
 class PublishDownstreamConnectorAggregate(DomainModel):
@@ -158,6 +164,8 @@ class ApplyDiscoveredCatalog(DomainModel):
 
 
 class DownstreamConnectorUnitOfWork(Protocol):
+    async def configuration_generation(self, connector_id: str) -> int: ...
+
     async def admit_discovery(self, connector_id: str) -> DiscoveryAdmission: ...
 
     async def create(self, command: CreateDownstreamConnectorAggregate) -> None: ...

@@ -16,8 +16,14 @@ describe('downstream MCP schemas', () => {
   });
 
   test('accepts blank bearer token for update retention', () => {
-    expect(downstreamMcpConnectorConfigurationInputSchema.parse({ endpoint_url: 'https://one.test/mcp', auth_mode: 'static_bearer', bearer_token: '' }).bearer_token).toBe('');
+    expect(downstreamMcpConnectorConfigurationInputSchema.parse({ endpoint_url: 'https://one.test/mcp', auth_mode: 'static_bearer', bearer_token: '' }).bearer_token).toBeNull();
   });
+
+  test.each(['http://example.test/mcp', 'https://user:pass@example.test/mcp', 'https://example.test/mcp#fragment'])(
+    'rejects unsafe configuration endpoints: %s', (endpoint_url): void => {
+      expect(downstreamMcpConnectorConfigurationInputSchema.safeParse({ endpoint_url, auth_mode: 'none', bearer_token: null }).success).toBe(false);
+    }
+  );
 
   test('rejects unknown static token configuration fields', () => {
     expect(downstreamMcpConnectorConfigurationInputSchema.safeParse({ endpoint_url: 'https://one.test/mcp', auth_mode: 'static_bearer', bearer_token: 'secret', header_typ: 'basic' }).success).toBe(false);

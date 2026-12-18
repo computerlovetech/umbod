@@ -38,7 +38,7 @@ def test_native_inventory_detail_matches_summary_by_raw_id(client: TestClient) -
     detail = client.get("/api/admin/connectors/inventory/native/test")
 
     assert detail.status_code == listed.status_code == 200
-    assert detail.json() == listed.json()["native"]["connectors"][0]
+    assert detail.json() == listed.json()["items"][0]["connectors"][0]
 
 
 @pytest.mark.parametrize("query", ["kind=mcp", "kind=native&kind=portable", "kind=portable&kind=portable"])
@@ -66,7 +66,7 @@ def test_inventory_reads_configuration_presence_without_decrypting_credentials(
     listed = client.get(inventory)
     detail = client.get(f"{inventory}/native/test")
     assert listed.status_code == detail.status_code == 200
-    assert listed.json()["native"]["connectors"] == [detail.json()]
+    assert listed.json()["items"][0]["connectors"] == [detail.json()]
     assert detail.json()["publication_status"] == "draft"
     assert "private-key" not in listed.text
 
@@ -147,7 +147,7 @@ def test_api_consumer_views_published_connector_status_with_tools(client: TestCl
 
     assert response.status_code == 200
     body = response.json()
-    connectors = client.get("/api/admin/connectors/inventory?kind=native").json()["native"]["connectors"]
+    connectors = client.get("/api/admin/connectors/inventory?kind=native").json()["items"][0]["connectors"]
     assert next(item for item in connectors if item["id"] == "test")["publication_status"] == "published"
     assert {tool["name"] for tool in body["tools"]} == {"get_default_response", "echo"}
 

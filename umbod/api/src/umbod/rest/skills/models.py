@@ -1,11 +1,15 @@
 from typing import Literal, Self
 from uuid import UUID
 
+from pydantic import ConfigDict
+
 from umbod.core.skills.configuration import (
     ConfigurationVersion,
     ConfiguredSkillSource,
+    GitHubSourceConfig,
     GitHubSourceDefinition,
     SkillSourceConfigurationFailure,
+    SourceName,
 )
 from umbod.core.skills.github_app_connections import GitHubAppConnectionFailure
 from umbod.core.skills.sources import SkillSourceReadFailure
@@ -21,9 +25,17 @@ class ReplaceGitHubSourceRequest(GitHubSourceDefinition):
         )
 
 
-class SkillSourceResponse(GitHubSourceDefinition):
+class SkillSourceIdentity(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     id: UUID
+    name: SourceName
     configuration_version: ConfigurationVersion
+
+
+class SkillSourceResponse(SkillSourceIdentity):
+    type: Literal["github"]
+    config: GitHubSourceConfig
 
     @classmethod
     def from_configured(cls, configured: ConfiguredSkillSource) -> Self:
@@ -39,14 +51,6 @@ class SkillSourceResponse(GitHubSourceDefinition):
 
 class SkillSourceList(Model):
     items: tuple[SkillSourceResponse, ...]
-
-
-class SkillSourceType(Model):
-    type: Literal["github"]
-
-
-class SkillSourceTypeList(Model):
-    items: tuple[SkillSourceType, ...]
 
 
 class ValidationIssue(Model):

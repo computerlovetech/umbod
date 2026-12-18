@@ -5,6 +5,7 @@ import {
   browserTransport, HttpError, SchemaValidationError, type Transport, type TransportRequest
 } from '../infrastructure/transport';
 import type { ReplaceSkillSource, SkillSource, SkillSourceDefinition } from './domain/schemas';
+import { githubDescriptor } from './in-memory.test-support.js';
 import type { SkillSources } from './port';
 import type { SkillSourceSync } from './sync-port.js';
 import { previewCandidate } from './sync.test-support.js';
@@ -21,6 +22,28 @@ const updated: SkillSourceDefinition = {
   config: { ...definition.config, access: { type: 'github_app', connection_id: 'team-app' } }
 };
 const replacement: ReplaceSkillSource = { ...updated, expected_configuration_version: 1 };
+
+const discovery = { type: 'github', supported_operations: ['validate', 'create', 'replace', 'delete', 'sync'], configuration_schema: {
+  type: 'object', additionalProperties: false,
+  required: ['repository_url', 'ref', 'directory', 'access'],
+  properties: {
+    repository_url: { type: 'string', format: 'uri', maxLength: 256, description: 'HTTPS github.com repository URL, without a .git suffix.' },
+    ref: { type: 'string', minLength: 1, maxLength: 255 },
+    directory: { type: 'string', minLength: 1, maxLength: 1024 },
+    access: { oneOf: [
+      { type: 'object', additionalProperties: false, required: ['type'], properties: { type: { type: 'string', const: 'public' } } },
+      {
+        type: 'object', additionalProperties: false, required: ['type', 'connection_id'],
+        properties: {
+          type: { type: 'string', const: 'github_app' },
+          connection_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }
+        }
+      }
+    ] }
+  }
+}};
+const schema = discovery.configuration_schema;
+const future = { ...saved, type: 'future', id: '00000000-0000-4000-8000-000000000003' };
 
 class RecordingTransport implements Transport {
   readonly requests: TransportRequest<unknown>[] = [];
@@ -44,10 +67,10 @@ function browserClient(response: Response): { api: SkillSources & SkillSourceSyn
 describe('skill sources HTTP adapter', (): void => {
   it('discovers, lists, reads, creates and replaces source configuration through the admin transport', async (): Promise<void> => {
     const replaced: SkillSource = { ...updated, id, configuration_version: 2 };
-    const transport = new RecordingTransport([{ items: [{ type: 'github' }] }, { items: [saved] }, saved, saved, replaced]);
+    const transport = new RecordingTransport([{ items: [discovery] }, { items: [saved] }, saved, saved, replaced]);
     const api = new AdminApi(transport).skillSources;
 
-    await expect(api.listTypes()).resolves.toEqual(['github']);
+    await expect(api.listTypes()).resolves.toEqual([githubDescriptor()]);
     const { signal } = new AbortController();
     await expect(api.list(signal)).resolves.toEqual([saved]);
     expect(transport.requests[1]?.signal).toBe(signal);
@@ -61,6 +84,68 @@ describe('skill sources HTTP adapter', (): void => {
       ['GET', '/admin/skill-source-types', undefined], ['GET', path, undefined], ['GET', `${path}/${id}`, undefined],
       ['POST', path, definition], ['PUT', `${path}/${id}`, replacement]
     ]);
+  });
+
+  it('ignores future types, operations, annotations and additional access choices', async (): Promise<void> => {
+    const access = { oneOf: [
+      { properties: { type: { const: 'future' } } },
+      { type: 'object', required: ['type'], properties: { type: { type: 'string', enum: ['another'] } } },
+      ...schema.properties.access.oneOf
+    ].reverse() };
+    const github = {
+      ...discovery, supported_operations: [...discovery.supported_operations, 'future'],
+      configuration_schema: { ...schema, title: 'Source', properties: { ...schema.properties, access, optional: {} } }
+    };
+    const { api } = browserClient(Response.json({ items: [{ type: 'other' }, github], total: 2 }));
+    await expect(api.listTypes()).resolves.toEqual([githubDescriptor()]);
+  });
+
+  it.each([
+    { type: 'github' }, { type: ' ' }, { ...discovery, supported_operations: [42] },
+    { ...discovery, configuration_schema: { ...schema, required: ['access'] } },
+    { ...discovery, configuration_schema: { ...schema, properties: { ...schema.properties, ref: { type: 'number' } } } },
+    { ...discovery, configuration_schema: { ...schema, properties: { ...schema.properties, access: { oneOf: [] } } } }
+  ])('rejects invalid discovery %#', async (descriptor): Promise<void> => {
+    const { api } = browserClient(Response.json({ items: [descriptor] }));
+    await expect(api.listTypes()).rejects.toMatchObject({ direction: 'inbound' });
+  });
+
+  it.each([{ required: [...schema.required, 'other'] }, { allOf: [{}] }])(
+    'marks additional mandatory constraints incompatible %#', async (constraints): Promise<void> => {
+      const github = { ...discovery, configuration_schema: { ...schema, ...constraints } };
+      const { api } = browserClient(Response.json({ items: [github] }));
+      await expect(api.listTypes()).resolves.toEqual([{ ...githubDescriptor(), compatibleConfiguration: false }]);
+    });
+
+  it('discards unknown configuration and nested metadata while retaining recognized rows', async (): Promise<void> => {
+    const github = { ...saved, extra: true, config: { ...saved.config, extra: true, access: { type: 'public', extra: true } } };
+    const { api } = browserClient(Response.json({ items: [github, future], total: 2 }));
+    await expect(api.list()).resolves.toEqual([saved, {
+      type: 'unsupported', provider: 'future', name: future.name, id: future.id, configuration_version: 1
+    }]);
+  });
+
+  it.each([
+    { ...future, type: ' ' }, { ...future, config: [] }, { ...future, id: 'invalid' },
+    { ...future, configuration_version: Number.MAX_SAFE_INTEGER + 1 },
+    { ...saved, config: { ...saved.config, access: { type: 'private' } } },
+    { ...saved, config: { ...saved.config, access: { type: 'github_app' } } }
+  ])('fails malformed mixed lists instead of downgrading an invalid source %#', async (item): Promise<void> => {
+    const { api } = browserClient(Response.json({ items: [saved, item] }));
+    await expect(api.list()).rejects.toMatchObject({ direction: 'inbound' });
+  });
+
+  it('never confirms an unknown detail or write response', async (): Promise<void> => {
+    await expect(browserClient(Response.json(future)).api.get(id)).rejects.toMatchObject({ direction: 'inbound' });
+    await expect(browserClient(Response.json(future)).api.replace(id, replacement)).rejects.toMatchObject({ direction: 'inbound' });
+    await expect(browserClient(Response.json(future, { status: 201 })).api.create(definition)).rejects.toMatchObject({ direction: 'inbound' });
+  });
+
+  it('rejects nested outbound metadata before sending', async (): Promise<void> => {
+    const { api, fetch } = browserClient(Response.json(saved));
+    const access = { ...definition.config.access, extra: true };
+    await expect(api.create({ ...definition, config: { ...definition.config, access } })).rejects.toMatchObject({ direction: 'outbound' });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('checks a configuration without sending a create request', async (): Promise<void> => {

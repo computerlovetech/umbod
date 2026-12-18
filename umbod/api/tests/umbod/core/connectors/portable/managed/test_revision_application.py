@@ -28,7 +28,7 @@ from umbod.core.connectors.portable.draft_validation import DraftValidationUnava
 from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.drafts.schema import SHARED_DRAFT_ID, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
-from umbod.core.connectors.portable.managed.catalog_models import ConfigurationFieldRejection, ManagedConnectorConfiguration, SavedConfiguration
+from umbod.core.connectors.portable.managed.catalog_models import ConfigurationFieldRejection, ManagedConnectorConfiguration, SavedConfiguration, StaleConfiguration
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSourceUnavailable, read_managed_connector
@@ -130,6 +130,27 @@ async def test_old_profile_can_switch_without_changing_original_submission(scena
         str(original.draft_id), str(original.revision_id), original.source_sha256, "old-shared-profile",
     )
     assert await scenario.submission.submit(AUTHOR, original.draft_id, original.revision_id) == receipt
+
+
+@pytest.mark.parametrize("concurrent_change", ["implementation", "same_values"])
+async def test_catalog_commit_requires_current_pin_and_write_generation(
+    scenario: RevisionApplyScenario, concurrent_change: str,
+) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    original = await scenario.catalog.read_configuration(command.connector_id)
+    if concurrent_change == "implementation":
+        scenario.runtime.manifests[CANDIDATE_SOURCE] = scenario.runtime.manifests[BASELINE_SOURCE]
+        await scenario.application.apply(EDITOR, command)
+    else:
+        await scenario.catalog.replace_configuration(command.connector_id, SAVED_VALUES)
+    current = await scenario.catalog.read_configuration(command.connector_id)
+    assert original.configuration == current.configuration
+    assert original.fields == current.fields
+    with pytest.raises(StaleConfiguration):
+        await scenario.catalog.replace_if_current(
+            command.connector_id, {"workspace": "stale"}, expected_revision=original.revision,
+        )
+    assert await scenario.catalog.read_configuration(command.connector_id) == current
 
 
 async def test_implementation_only_switch_still_emits_one_discovery_event(scenario: RevisionApplyScenario) -> None:

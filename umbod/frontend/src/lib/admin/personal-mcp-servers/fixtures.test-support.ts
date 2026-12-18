@@ -8,6 +8,10 @@ export function summaryFixture(id: string = 'personal'): DownstreamMcpConnectorS
   const { connector_id, display_name, icon_url, auth_mode, authorization_mode, publication_status, health } = serverFixture(id);
   return { connector_id, display_name, icon_url, auth_mode, authorization_mode, publication_status, health };
 }
+export function inventorySummaryFixture(id: string = 'personal'): Omit<DownstreamMcpConnectorSummary, 'connector_id'> & { id: string } {
+  const { connector_id, ...summary } = summaryFixture(id);
+  return { id: connector_id, ...summary };
+}
 export function policyFixture(id: string = 'personal'): PersonalPolicy {
   return { connector_id: id, revision: 'r1', requested_scopes: [], client: { kind: 'dynamic_public' } };
 }

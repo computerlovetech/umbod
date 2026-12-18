@@ -1,38 +1,63 @@
 from dataclasses import dataclass
 
-from umbod.core.configuration import (
-    ConnectorCurrentConfigurationStore,
-    masked_configuration_dump,
-    validate_connector_configuration_input,
-)
+from pydantic import SecretStr, TypeAdapter, ValidationError
+
+from umbod.core.configuration.admin import AbsentConfiguration, NativeSettings, NativeSnapshot
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.core.connectors.native.registry import ConnectorDefinition, ConnectorRegistry
+from umbod.core.persistence import Database, ReadSession, TransactionMode
 from umbod.proxies import Model
+
+
+class ConfigurationConflict(Exception):
+    pass
 
 
 @dataclass(frozen=True)
 class NativeConfiguration:
     definition: ConnectorDefinition
     registry: ConnectorRegistry
-    store: ConnectorCurrentConfigurationStore
+    database: Database
+    settings: NativeSettings
 
-    async def read(self) -> dict[str, object] | None:
-        current = await self.store.get_current_configuration(self.definition.metadata.id)
-        return None if current is None else masked_configuration_dump(current)
+    async def read(self) -> NativeSnapshot:
+        async with self.database.read_session() as session:
+            return await self._current(session)
 
-    async def check(self, values: dict[str, object]) -> ConnectorConfigurationCheckResult:
-        validated = await self._validate(values)
-        return self.registry.check_configuration(self.definition.metadata.id, validated)
+    async def check(self, values: dict[str, str | int | float | bool], expected: str) -> ConnectorConfigurationCheckResult:
+        validated = self._candidate(await self.read(), values, expected)
+        result = self.registry.check_configuration(self.definition.metadata.id, validated)
+        secrets = [
+            value.get_secret_value() for name in self.settings.schema.model_fields
+            if isinstance(value := getattr(validated, name), SecretStr) and value.get_secret_value()
+        ]
+        messages = [result.message or "", *result.field_messages.keys(), *result.field_messages.values()]
+        if any(secret in message for secret in secrets for message in messages):
+            return ConnectorConfigurationCheckResult(valid=result.valid)
+        return result
 
-    async def save(self, values: dict[str, object]) -> dict[str, object]:
-        validated = await self._validate(values)
-        await self.store.save_current_configuration(self.definition.metadata.id, validated)
-        return masked_configuration_dump(validated)
+    async def save(self, values: dict[str, str | int | float | bool], expected: str) -> NativeSnapshot:
+        async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            validated = self._candidate(await self._current(session), values, expected)
+            return await self.settings.save(session, validated)
 
-    async def _validate(self, values: dict[str, object]) -> Model:
-        return await validate_connector_configuration_input(
-            connector_id=self.definition.metadata.id,
-            schema=self.definition.configuration_schema,
-            store=self.store,
-            configuration=values,
-        )
+    async def _current(self, session: ReadSession) -> NativeSnapshot:
+        try:
+            return await self.settings.read(session)
+        except ValidationError:
+            raise ConfigurationConflict() from None
+
+    def _candidate(self, snapshot: NativeSnapshot, values: dict[str, str | int | float | bool], expected: str) -> Model:
+        if expected and snapshot.revision != expected:
+            raise ConfigurationConflict()
+        current = snapshot.configuration
+        retained = {
+            name: getattr(current, name) for name, info in self.settings.schema.model_fields.items()
+            if current is not AbsentConfiguration.NOT_SAVED and (not info.is_required() or isinstance(getattr(current, name), SecretStr))
+        }
+        typed = dict(values)
+        for name, value in values.items():
+            annotation = self.settings.schema.model_fields[name].annotation
+            if isinstance(value, str) and annotation in (int, float, bool):
+                typed[name] = TypeAdapter(annotation, config={"allow_inf_nan": False}).validate_python(value)
+        return self.settings.schema.model_validate(retained | typed, extra="forbid", strict=True)

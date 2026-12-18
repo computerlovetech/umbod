@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 
 from fastapi import Request, Response
 from fastapi.exception_handlers import http_exception_handler
@@ -6,13 +6,34 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException
+from starlette.routing import Match
+from starlette.types import Scope
 
 from umbod.core.system_settings import (
+    InvalidSettingsOperation,
     SettingsPermissionDenied,
+    SettingsRevisionConflict,
     SettingsStorageUnavailable,
 )
-
 from umbod.rest.authentication.deps import ADMIN_AUTHORIZED_STATE_KEY
+
+from .models import InvalidSettingsRequest, SettingsIssue
+
+
+def _issue(location: Sequence[str | int], kind: str) -> SettingsIssue:
+    fields = location[:-1] if kind in {"extra_forbidden", "invalid_key"} else location
+    return SettingsIssue(loc=list(fields), type=kind, msg="Invalid settings request")
+
+
+def _invalid(*issues: SettingsIssue) -> JSONResponse:
+    error = InvalidSettingsRequest(detail=list(issues))
+    return JSONResponse(status_code=422, content=error.model_dump())
+
+
+async def _http_error(request: Request, error: HTTPException) -> Response:
+    if error.status_code == 400 and isinstance(error.__cause__, (ValueError, RecursionError)):
+        return _invalid(_issue(["body"], "json_invalid"))
+    return await http_exception_handler(request, error)
 
 
 class SystemSettingsRoute(APIRoute):
@@ -25,49 +46,32 @@ class SystemSettingsRoute(APIRoute):
                     raise HTTPException(status_code=401, detail="Unauthorized")
                 response = await handler(request)
             except SettingsPermissionDenied:
+                response = JSONResponse(status_code=403, content={"detail": "Forbidden"})
+            except SettingsRevisionConflict:
                 response = JSONResponse(
-                    status_code=403, content={"detail": "Forbidden"}
+                    status_code=409, content={"detail": {"code": "revision_conflict"}}
                 )
+            except InvalidSettingsOperation:
+                response = _invalid(_issue(["body", "operations"], "invalid_settings_operation"))
             except SettingsStorageUnavailable:
                 response = JSONResponse(
-                    status_code=503,
-                    content={"detail": {"code": "system_settings_unavailable"}},
+                    status_code=503, content={"detail": {"code": "system_settings_unavailable"}}
                 )
             except RequestValidationError as error:
-                response = JSONResponse(
-                    status_code=422,
-                    content={
-                        "detail": [
-                            {
-                                "loc": issue["loc"][:-1]
-                                if issue["type"] == "extra_forbidden"
-                                else issue["loc"],
-                                "type": issue["type"],
-                                "msg": "Invalid settings request",
-                            }
-                            for issue in error.errors()
-                        ]
-                    },
-                )
+                response = _invalid(*(_issue(e["loc"], e["type"]) for e in error.errors()))
             except HTTPException as error:
-                if error.status_code == 400 and isinstance(
-                    error.__cause__, UnicodeDecodeError
-                ):
-                    response = JSONResponse(
-                        status_code=422,
-                        content={
-                            "detail": [
-                                {
-                                    "loc": ["body"],
-                                    "type": "json_invalid",
-                                    "msg": "Invalid settings request",
-                                }
-                            ]
-                        },
-                    )
-                else:
-                    response = await http_exception_handler(request, error)
+                response = await _http_error(request, error)
             response.headers["Cache-Control"] = "no-store"
             return response
 
         return handle
+
+
+class SettingsNamespaceRoute(SystemSettingsRoute):
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        match, child = super().matches(scope)
+        if child.get("path_params", {}).get("namespace") in {
+            "internal-providers", "provider-group-mappings"
+        }:
+            return Match.NONE, {}
+        return match, child

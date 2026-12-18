@@ -86,7 +86,7 @@ def test_invalid_scope_policies_are_rejected_without_creation(validation_client:
     settings = {"requested_scopes": scopes, "client": {"kind": "dynamic_public"}}
     response = validation_client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(settings))
     assert response.status_code == 422
-    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"] == []
+    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"] == []
 
 
 @pytest.mark.parametrize("invalidity", ("extra", "unknown_kind", "bad_id", "bad_issuer", "unsupported_method", "missing_secret", "metadata", "bad_scopes"))
@@ -115,7 +115,7 @@ def test_invalid_confidential_requests_never_reflect_secret_inputs(validation_cl
     response = validation_client.post("/api/admin/connectors/mcp/personal-oauth", json=request)
     assert response.status_code == 422
     assert SECRET not in response.text
-    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"] == []
+    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"] == []
 
 
 @pytest.mark.parametrize("policy_settings", [""], indirect=True)
@@ -124,7 +124,7 @@ def test_confidential_writes_require_encryption_before_creation(client: TestClie
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "personal_oauth_encryption_required"
     assert SECRET not in response.text
-    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"] == []
+    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"] == []
 
 
 @pytest.mark.parametrize("method", ["client_secret_basic", "client_secret_post"])

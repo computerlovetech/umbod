@@ -59,7 +59,7 @@ export class ConnectorListState {
     const selectedConnector = this.selection.selectedItem as ConnectorListItem;
     const mounted = this.selection.detail;
     return selectedConnector && mounted && selectedConnector.id === this.selection.selectedId
-      ? { ...selectedConnector, tools: mounted.detail.tools, configurationFields: mounted.configurationFields }
+      ? { ...selectedConnector, tools: mounted.detail.tools, configurationFields: mounted.configurationFields, configurationRevision: mounted.configurationRevision ?? selectedConnector.configurationRevision }
       : selectedConnector;
   });
 
@@ -178,7 +178,7 @@ export class ConnectorListState {
 
   private mountDetail = (connectorId: string, bundle: ConnectorDetailBundle): void => {
     this.connectors = this.connectors.map((connector) => connector.id === connectorId
-      ? { ...connector, tools: bundle.detail.tools, configurationFields: bundle.configurationFields }
+      ? { ...connector, tools: bundle.detail.tools, configurationFields: bundle.configurationFields, configurationRevision: bundle.configurationRevision }
       : connector);
   };
 

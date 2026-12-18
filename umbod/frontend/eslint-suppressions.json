@@ -124,16 +124,6 @@
       "count": 4
     }
   },
-  "src/lib/admin/system-settings/filesystem-settings-route.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
-  "src/lib/admin/system-settings/portable-connector-settings-route.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "src/lib/admin/system-settings/provider-group-mappings-route.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1

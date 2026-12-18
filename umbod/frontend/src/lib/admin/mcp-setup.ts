@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  downstreamMcpCapabilityDescriptionSchema, downstreamMcpConnectorConfigurationSchema, downstreamMcpCustomHeaderNameSchema, downstreamMcpHeaderTypeSchema,
+  downstreamMcpCapabilityDescriptionSchema, downstreamMcpCustomHeaderNameSchema, downstreamMcpHeaderTypeSchema,
   downstreamMcpPublicPathSchema, downstreamMcpToolNamePrefixSchema
 } from './downstream-mcp-connectors.js';
 import { discoveryEndpointSchema } from './personal-mcp-servers/domain/discovery.js';
@@ -32,7 +32,7 @@ const pending = {
 
 const configuration = z.strictObject({
   ...metadata,
-  endpoint_url: downstreamMcpConnectorConfigurationSchema.shape.endpoint_url,
+  endpoint_url: z.url(),
   authentication,
   credential_action: credentialAction
 }).refine(({ authentication: auth, credential_action }): boolean => {

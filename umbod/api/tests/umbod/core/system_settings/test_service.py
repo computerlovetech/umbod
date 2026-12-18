@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import pytest
 from pydantic import ValidationError
 
+from tests.support.system_settings import save_raw_settings
 from umbod.core.persistence import (
     Database,
     DatabaseSession,
@@ -13,6 +14,9 @@ from umbod.core.persistence import (
     TransactionMode,
 )
 from umbod.core.system_settings import (
+    ResetSetting,
+    SetSetting,
+    SettingsNamespace,
     SettingsPermissionDenied,
     SettingsSource,
     SettingsStorageUnavailable,
@@ -123,20 +127,25 @@ async def test_mutations_return_effective_settings_without_a_separate_read(
     def reject_read() -> ReadSession:
         pytest.fail("Mutations must not reread the settings after committing")
 
-    monkeypatch.setattr(database, "read_session", reject_read)
     service = create_system_settings_service_with_defaults(
         database, defaults=_FixedDefaultsReader(False)
     )
+    namespace = SettingsNamespace.FILESYSTEM
+    initial = await service.get_namespace(_ADMINISTRATOR, namespace)
+    key = initial.settings[0].key
+    monkeypatch.setattr(database, "read_session", reject_read)
 
-    saved = await service.set_settings(
-        _ADMINISTRATOR, UpdateSystemSettings(require_mcp_file_deletion_approval=True)
+    saved = await service.patch_namespace(
+        _ADMINISTRATOR, namespace, initial.revision, (SetSetting(key=key, value=True),)
     )
-    reset = await service.reset_mcp_file_deletion_approval(_ADMINISTRATOR)
+    reset = await service.patch_namespace(
+        _ADMINISTRATOR, namespace, saved.revision, (ResetSetting(key=key),)
+    )
 
-    assert saved.source is SettingsSource.ADMIN_OVERRIDE
-    assert saved.settings.require_mcp_file_deletion_approval is True
-    assert reset.source is SettingsSource.DEPLOYMENT_DEFAULT
-    assert reset.settings.require_mcp_file_deletion_approval is False
+    assert saved.settings[0].source is SettingsSource.ADMIN_OVERRIDE
+    assert saved.settings[0].value is True
+    assert reset.settings[0].source is SettingsSource.DEPLOYMENT_DEFAULT
+    assert reset.settings[0].value is False
 
 
 @pytest.mark.asyncio
@@ -238,26 +247,27 @@ async def test_read_cancellation_propagates_through_policy_lookup(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("operation", "transaction_error", "expected_error"),
+    ("operation", "errors"),
     [
-        ("set", PersistenceOperationError, SettingsStorageUnavailable),
-        ("reset", PersistenceOperationError, SettingsStorageUnavailable),
-        ("reset", OSError, OSError),
-        ("set", asyncio.CancelledError, asyncio.CancelledError),
-        ("reset", asyncio.CancelledError, asyncio.CancelledError),
+        ("set", (PersistenceOperationError, SettingsStorageUnavailable)),
+        ("reset", (PersistenceOperationError, SettingsStorageUnavailable)),
+        ("reset", (OSError, OSError)),
+        ("set", (asyncio.CancelledError, asyncio.CancelledError)),
+        ("reset", (asyncio.CancelledError, asyncio.CancelledError)),
     ],
 )
 async def test_failed_write_transaction_rolls_back_without_reporting_success(
     database: Database,
     monkeypatch: pytest.MonkeyPatch,
-    transaction_error: type[BaseException],
-    expected_error: type[BaseException],
+    errors: tuple[type[BaseException], type[BaseException]],
     operation: str,
 ) -> None:
+    transaction_error, expected_error = errors
     service = create_system_settings_service(database)
-    saved = await service.set_settings(
-        _ADMINISTRATOR, UpdateSystemSettings(require_mcp_file_deletion_approval=False)
-    )
+    namespace = SettingsNamespace.FILESYSTEM
+    key = "require_mcp_file_deletion_approval"
+    await save_raw_settings(database, {key: False})
+    saved = await service.get_namespace(_ADMINISTRATOR, namespace)
     original_session = database.session
 
     @asynccontextmanager
@@ -271,14 +281,8 @@ async def test_failed_write_transaction_rolls_back_without_reporting_success(
 
     monkeypatch.setattr(database, "session", interrupt_write)
 
-    if operation == "reset":
-        attempt = service.reset_mcp_file_deletion_approval(_ADMINISTRATOR)
-    else:
-        attempt = service.set_settings(
-            _ADMINISTRATOR,
-            UpdateSystemSettings(require_mcp_file_deletion_approval=True),
-        )
+    edit = ResetSetting(key=key) if operation == "reset" else SetSetting(key=key, value=True)
     with pytest.raises(expected_error):
-        await attempt
+        await service.patch_namespace(_ADMINISTRATOR, namespace, saved.revision, (edit,))
 
-    assert await service.get_effective_settings(_ADMINISTRATOR) == saved
+    assert await service.get_namespace(_ADMINISTRATOR, namespace) == saved

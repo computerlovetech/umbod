@@ -12,7 +12,7 @@ test('writes one atomic patch with the token from the original read, then reload
       connectors: [{ connector_id: 'target', display_name: 'Target', direct_only: false, exposure: { revision: 0, policy: { mode: 'direct', groups: {} } } }],
       capabilities: [{ connector_id: 'target', capability_kind: 'tool', capability_key: 'read', display_name: 'Read' }]
     }))
-    .mockResolvedValueOnce(Response.json({ downstream_mcp: { status: 'available', connectors: [] } }))
+    .mockResolvedValueOnce(Response.json({ items: [{ kind: 'downstream_mcp', status: 'available', connectors: [] }] }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(Response.json({
       group_id: groupId,

@@ -2,8 +2,21 @@ import { describe, expect, test } from 'vitest';
 import { ConnectorConfigurationFormState } from '#lib/components/admin/connectors/connector-configuration-form-state.svelte.js';
 
 describe('connector configuration form state', () => {
+  test('pins the edited revision across a refresh and rejects a late successful check', (): void => {
+    const owner = { id: 'one', configurationRevision: 'initial' };
+    const state = new ConnectorConfigurationFormState(() => owner);
+    state.pinDraft();
+    state.replaceCurrentSignature('initial:workspace=acme');
+    owner.configurationRevision = 'newer';
+    state.markChecked('initial:workspace=acme');
+    expect(state.revision).toBe('initial');
+    expect(state.saveEnabled).toBe(false);
+    expect(state.checkedSignature).toBeNull();
+    expect(state.feedback('check-valid', undefined).tone).toBe('error');
+  });
+
   test('allows saving only after the current form signature has passed a check', () => {
-    const state = new ConnectorConfigurationFormState();
+    const state = new ConnectorConfigurationFormState(() => ({ id: 'one' }));
 
     state.replaceCurrentSignature('workspace=acme&token=secret');
 
@@ -15,7 +28,7 @@ describe('connector configuration form state', () => {
   });
 
   test('disables saving when form values change after a successful check', () => {
-    const state = new ConnectorConfigurationFormState();
+    const state = new ConnectorConfigurationFormState(() => ({ id: 'one' }));
 
     state.replaceCurrentSignature('workspace=acme&token=secret');
     state.markChecked('workspace=acme&token=secret');

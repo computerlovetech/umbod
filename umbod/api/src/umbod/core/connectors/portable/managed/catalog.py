@@ -44,6 +44,11 @@ class PortableConnectorCatalog:
     ) -> ConfigurationReplacementResult:
         return await self._store.replace_configuration(connector_id, values)
 
+    async def replace_if_current(
+        self, connector_id: UUID, values: Mapping[str, object], *, expected_revision: str,
+    ) -> ConfigurationReplacementResult:
+        return await self._store.replace_if_current(connector_id, values, expected_revision=expected_revision)
+
 
 def check_configuration(
     fields: tuple[ManagedConfigurationField, ...],

@@ -63,7 +63,7 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
                 approved = browser.post(f"{path}/approve", json={"settings": {"instance_name": "Kind"}})
                 assert approved.raise_for_status().json() == {"status": "ready", "connector_id": "test"}
                 saved = browser.get("/api/admin/connectors/native/test/configuration").raise_for_status().json()
-                assert saved["configuration"] == {"instance_name": "Kind"}
+                assert saved["values"] == {"instance_name": "Kind"}
             status = await author.call_tool("admin_inspect", {"request": {
                 "operation": "recover_setup", "idempotency_key": key,
             }})

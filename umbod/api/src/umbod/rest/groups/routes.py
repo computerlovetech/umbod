@@ -9,6 +9,7 @@ from umbod.core.groups import (
     RegisterGroupMetadata, UpdateGroupMetadata, GroupNotFound, GroupRevisionConflict,
 )
 from umbod.core.groups.models import GroupLabel, GroupDescription
+from umbod.rest.pagination import PAGE_PARAMETERS, PAGE_RESPONSES, CollectionPage, Complete, Paging
 from .deletion import delete_group_with_policy
 from .deps import get_group_management
 
@@ -45,11 +46,14 @@ class UpdateGroupRequest(UpdateGroupMetadata):
 router = APIRouter(prefix="/groups", tags=["groups"])
 
 
-@router.get("")
+@router.get("", openapi_extra=PAGE_PARAMETERS, responses=PAGE_RESPONSES)
 async def list_groups(
     management: Annotated[GroupManagementService, Depends(get_group_management)],
-) -> GroupListResponse:
-    return GroupListResponse(groups=await management.list_groups())
+    paging: Paging,
+) -> CollectionPage[Group] | GroupListResponse:
+    groups = await management.list_groups()
+    page = paging.select(groups, "admin.groups", parent="", caller="admin")
+    return GroupListResponse(groups=groups) if isinstance(page, Complete) else page
 
 
 @router.post("", status_code=204)

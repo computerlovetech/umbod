@@ -112,6 +112,7 @@ class ManagedCatalogDraftRow(ManagedCatalogRow):
 
 
 class ManagedCatalogDetailRow(ManagedCatalogRow):
+    revision_id: str = ModelField(repr=False)
     configuration_schema_json: str = ModelField(repr=False)
 
 
@@ -121,7 +122,8 @@ MANAGED_CATALOG_DRAFT_PROJECTION = Fields(
     ManagedCatalogDraftRow, (*_CATALOG_FIELDS, cast(Field[ManagedConnectorRow, object], DRAFT_ID)),
 )
 MANAGED_CATALOG_DETAIL_PROJECTION = Fields(
-    ManagedCatalogDetailRow, (*_CATALOG_FIELDS, cast(Field[ManagedConnectorRow, object], _CONFIGURATION_SCHEMA)),
+    ManagedCatalogDetailRow, (*_CATALOG_FIELDS, cast(Field[ManagedConnectorRow, object], _REVISION_ID),
+                              cast(Field[ManagedConnectorRow, object], _CONFIGURATION_SCHEMA)),
 )
 
 

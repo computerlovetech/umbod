@@ -1,4 +1,6 @@
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from hashlib import sha256
+from json import dumps
 from enum import Enum, auto
 from typing import Literal
 from uuid import UUID
@@ -79,6 +81,18 @@ class ManagedConnectorConfiguration:
     connector: ManagedConnectorSummary
     fields: tuple[ManagedConfigurationField, ...]
     configuration: SavedConfiguration | UnsavedConfiguration
+    active_revision_id: str
+    generation: str
+
+    @property
+    def revision(self) -> str:
+        values = self.configuration.values if isinstance(self.configuration, SavedConfiguration) else None
+        payload = [str(self.connector.connector_id), self.active_revision_id, self.generation, [asdict(item) for item in self.fields], values]
+        return sha256(dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+class StaleConfiguration(Exception):
+    pass
 
 
 type ConfigurationFieldRejectionCode = Literal[

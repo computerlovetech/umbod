@@ -14,6 +14,7 @@ from umbod.core.filesystem.access import CallerNodeSummary
 from umbod.core.filesystem.homes import HomeService
 
 from umbod.core.filesystem.namespaces import NamespaceService, NamespaceSummary
+from umbod.rest.pagination import PAGE_PARAMETERS, PAGE_RESPONSES, CollectionPage, Complete, Paging
 from .access import Access, CallerBrowseResult
 from .deps import (
     get_filesystem_browsing, get_filesystem_caller, get_filesystem_creation, get_filesystem_homes,
@@ -58,16 +59,26 @@ async def browse(
         )
 
 
+_LIST_RESPONSES = {
+    **PAGE_RESPONSES,
+    500: {"description": "Filesystem operation failed"},
+    503: {"description": "Filesystem policy unavailable"},
+}
+
+
 @router.get(
-    "/shared-with-me", response_model=ChildrenResponse,
+    "/shared-with-me", openapi_extra=PAGE_PARAMETERS, responses=_LIST_RESPONSES,
     description="Lists discoverable items with a direct user or group grant. An undiscoverable parent "
     "is represented by an empty object; namespace location is restricted if its root is undiscoverable.",
 )
-async def list_shared_with_me(caller: Caller, access: Access, response: Response) -> ChildrenResponse:
+async def list_shared_with_me(
+    caller: Caller, access: Access, response: Response, paging: Paging,
+) -> CollectionPage[CallerNodeSummary] | ChildrenResponse:
     with filesystem_errors():
         nodes = await access.list_shared_with_me(caller)
     response.headers["Cache-Control"] = "no-store"
-    return ChildrenResponse(nodes=nodes)
+    page = paging.select(nodes, "filesystem.shared-with-me", parent="", caller=caller.caller)
+    return ChildrenResponse(nodes=nodes) if isinstance(page, Complete) else page
 
 
 @router.get("/namespaces")
@@ -96,10 +107,27 @@ async def get_breadcrumbs(node_id: UUID, caller: Caller, browsing: Browsing) -> 
         return await browsing.get_breadcrumbs(caller, node_id)
 
 
-@router.get("/nodes/{parent_id}/children", response_model=ChildrenResponse)
-async def list_children(parent_id: UUID, caller: Caller, browsing: Browsing, access: Access) -> ChildrenResponse:
+@router.get(
+    "/nodes/{parent_id}/children", openapi_extra=PAGE_PARAMETERS,
+    responses={
+        **_LIST_RESPONSES,
+        409: {"description": "Invalid filesystem node kind"},
+        422: {
+            "description": "Invalid parent ID or pagination request",
+            "content": {"application/json": {"schema": {"anyOf": [
+                {"$ref": "#/components/schemas/HTTPValidationError"},
+                {"$ref": "#/components/schemas/PaginationError"},
+            ]}}},
+        },
+    },
+)
+async def list_children(
+    parent_id: UUID, caller: Caller, browsing: Browsing, access: Access, paging: Paging,
+) -> CollectionPage[CallerNodeSummary] | ChildrenResponse:
     with filesystem_errors():
-        return ChildrenResponse(nodes=await access.enrich_nodes(caller, await browsing.list_children(caller, parent_id)))
+        nodes = await access.enrich_nodes(caller, await browsing.list_children(caller, parent_id))
+    page = paging.select(nodes, "filesystem.children", str(parent_id), caller=caller.caller)
+    return ChildrenResponse(nodes=nodes) if isinstance(page, Complete) else page
 
 
 @router.get(

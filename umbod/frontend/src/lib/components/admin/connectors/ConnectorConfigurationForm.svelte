@@ -12,11 +12,13 @@
   type Connector = {
     id: string;
     name: string;
+    configurationRevision?: string;
   };
 
   type FormData = {
     status?: string;
     connectorId?: string;
+    configurationRevision?: string;
     errorMessage?: string;
     successMessage?: string;
     values?: Record<string, string>;
@@ -45,10 +47,11 @@
 
   let formElement: HTMLFormElement | undefined;
 
-  const form = $derived(submittedForm?.connectorId === connector.id ? submittedForm : null);
+  const form = $derived(submittedForm?.connectorId === connector.id &&
+    (!submittedForm.values || submittedForm.configurationRevision === connector.configurationRevision) ? submittedForm : null);
   const pendingState = new FormPendingState();
   const toast = useToast();
-  const state = new ConnectorConfigurationFormState();
+  const state = new ConnectorConfigurationFormState(() => connector);
   const saveConfigurationKey = $derived(`save-configuration:${connector.id}`);
   const checkConfigurationKey = $derived(`check-configuration:${connector.id}`);
   const saveConfigurationPending = $derived(pendingState.isPending(saveConfigurationKey));
@@ -61,6 +64,7 @@
   );
 
   $effect(() => {
+    if (state.stale) state.invalidateCheck();
     if (formElement) {
       state.replaceCurrentSignature(configurationSignature(formElement));
     }
@@ -70,7 +74,7 @@
     const entries: Array<[string, string]> = [];
 
     for (const [key, value] of new FormData(form).entries()) {
-      if (key !== 'connectorId' && !key.startsWith('__') && typeof value === 'string') {
+      if ((!key.startsWith('__') || key === '__revision') && typeof value === 'string') {
         entries.push([key, value]);
       }
     }
@@ -99,6 +103,7 @@
       return;
     }
 
+    state.pinDraft();
     state.replaceCurrentSignature(configurationSignature(formElement));
   }
   function focusHeading(heading: HTMLElement): void {
@@ -127,19 +132,21 @@
     oninput={updateSignature}
     use:browserSubmit={({ submitter, cancel, onComplete }) => {
       const checkingConfiguration = actionIsCheck(submitter);
-      if (checkConfigurationPending || saveConfigurationPending || (progress && !checkingConfiguration && !reviewing)) {
+      state.pinDraft();
+      const submittedSignature = formElement ? configurationSignature(formElement) : '';
+      if (state.stale || checkConfigurationPending || saveConfigurationPending ||
+        (!checkingConfiguration && (!state.saveEnabled || submittedSignature !== state.checkedSignature))) {
         cancel();
         return;
       }
       const pendingKey = checkingConfiguration ? checkConfigurationKey : saveConfigurationKey;
-      const submittedSignature = formElement ? configurationSignature(formElement) : '';
+      if (checkingConfiguration) state.invalidateCheck();
       onComplete(() => pendingState.stop(pendingKey));
       pendingState.start(pendingKey);
 
       return async ({ update, result }) => {
-        await update({ reset: false });
-
         const status = actionStatus(result);
+        await update({ reset: false, invalidateAll: !checkingConfiguration && status === 'saved' });
         if (checkingConfiguration && status === 'check-valid') {
           state.markChecked(submittedSignature);
         }
@@ -160,6 +167,9 @@
 
     <input type="hidden" name="__secret_fields" value={secretFieldNames.join(',')} />
     <input type="hidden" name="connectorId" value={connector.id} />
+    {#if state.revision}
+      <input type="hidden" name="__revision" value={state.revision} />
+    {/if}
 
     <div class="configuration-fields" hidden={reviewing} inert={reviewing}>
     {#each fields as field (field.name)}
@@ -197,7 +207,7 @@
         label={progress ? 'Next' : 'Check configuration'}
         loadingLabel="Checking configuration..."
         loading={checkConfigurationPending}
-        disabled={hasRequiredUnsupportedFields}
+        disabled={hasRequiredUnsupportedFields || state.stale}
         variant={progress ? 'primary' : 'secondary'}
         data-operation={checkAction}
       />

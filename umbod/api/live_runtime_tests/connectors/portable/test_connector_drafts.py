@@ -13,8 +13,8 @@ from umbod.core.identity.portable import managed_id_from_permission_id
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
-    _SETTINGS, _CATALOG, _INVENTORY, _CREATE, _LIST, _READ, _SAVE, _VALIDATE, _SUBMIT, _DRAFT_TOOLS,
-    _ADMIN_ISSUER, _SOURCE_FIXTURE, _CONFIGURATION_PROBE, failure_code,
+    _CATALOG, _INVENTORY, _CREATE, _LIST, _READ, _SAVE, _VALIDATE, _SUBMIT, _DRAFT_TOOLS,
+    _ADMIN_ISSUER, _SOURCE_FIXTURE, _CONFIGURATION_PROBE, failure_code, portable_authoring_enabled, set_portable_authoring,
 )
 
 pytestmark = pytest.mark.live_unmapped_identity
@@ -80,7 +80,7 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
         ) as admin,
         httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
     ):
-        assert checked(admin.get(_SETTINGS)) == {"enabled": False}
+        assert not portable_authoring_enabled(admin)
         public_url = runtime_endpoints.mcp_url
         admin_url = runtime_endpoints.admin_mcp_url
         admin_token = runtime_endpoints.bearer_token
@@ -95,7 +95,7 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
             await assert_draft_tools_hidden(author, missing, "portable_drafts_disabled")
             await assert_draft_tools_hidden(public_admin, missing, None)
             try:
-                assert checked(admin.patch(_SETTINGS, json={"enabled": True})) == {"enabled": True}
+                set_portable_authoring(admin, True)
                 assert await listed_draft_tools(author) == _DRAFT_TOOLS
                 guide = next(resource for resource in await author.list_resources()
                              if str(resource.uri) == "umbod://admin/portable-connectors/authoring")
@@ -139,7 +139,7 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
                     assert report["status"] == status
                     assert report["checks"]["handler_execution"] == "not_checked"
             finally:
-                assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
+                set_portable_authoring(admin, False)
 
             await assert_draft_tools_hidden(
                 author, draft_tool_arguments(draft_id, replacement, source), "portable_drafts_disabled",
@@ -161,7 +161,7 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
     ):
         admin_url = runtime_endpoints.admin_mcp_url
         async with mcp_client(admin_url, proxy_token(admin_url, runtime_endpoints.bearer_token, identity)) as author:
-            assert checked(admin.patch(_SETTINGS, json={"enabled": True})) == {"enabled": True}
+            set_portable_authoring(admin, True)
             try:
                 created = await author.call_tool(_CREATE, {"source": source})
                 assert created.structured_content is not None
@@ -224,7 +224,7 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                 finally:
                     assert admin.post(f"{connector}/unpublish").status_code == 200
             finally:
-                assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
+                set_portable_authoring(admin, False)
 
 
 @pytest.mark.asyncio
@@ -248,10 +248,10 @@ async def test_portable_http_target_binding_is_required_to_publish(
                      headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=30) as admin,
         httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
     ):
-        assert checked(admin.get(_SETTINGS)) == {"enabled": False}
+        assert not portable_authoring_enabled(admin)
         admin_url = runtime_endpoints.admin_mcp_url
         async with mcp_client(admin_url, proxy_token(admin_url, runtime_endpoints.bearer_token, identity)) as author:
-            assert checked(admin.patch(_SETTINGS, json={"enabled": True})) == {"enabled": True}
+            set_portable_authoring(admin, True)
             try:
                 created = await author.call_tool(_CREATE, {"source": source})
                 assert created.structured_content is not None
@@ -273,7 +273,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
                     }],
                 }
                 saved = checked(admin.put(f"{connector}/configuration", json={"configuration": {"project": "kind"}}))
-                assert saved["connector"]["configured"]
+                assert saved["configured"]
                 assert admin.post(f"{connector}/publish").status_code == 409
                 runtime = checked(admin.get(f"{connector}/runtime"))
                 assert not any(runtime[key] for key in ("supported", "published", "ready", "can_publish"))
@@ -289,7 +289,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert invalid.json() == {"detail": {"code": "invalid_portable_request"}}
                 assert admin.put(target_url, json=payload).status_code == 204
                 assert checked(admin.get(authentication_url))["targets"][0]["authentication"] == metadata
-                assert checked(admin.get(f"{connector}/configuration"))["configuration"] == {"project": "kind"}
+                assert checked(admin.get(f"{connector}/configuration"))["values"] == {"project": "kind"}
                 assert admin.post(f"{connector}/publish").status_code == 200
                 assert checked(admin.get(f"{connector}/runtime"))["ready"]
 
@@ -316,7 +316,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert admin.post(f"{connector}/unpublish").status_code == 200
                 await _review_http_setup(author, receipt.structured_content, metadata, "tracker", {})
             finally:
-                assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
+                set_portable_authoring(admin, False)
 
 
 async def _review_http_setup(
@@ -463,20 +463,20 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
             mcp_client(mcp_url, proxy_token(mcp_url, admin_token, identity)) as admin,
             mcp_client(mcp_url, proxy_token(mcp_url, other_token, identity)) as other_admin,
         ):
-            assert checked(admin_api.get(_SETTINGS)) == {"enabled": False}
+            assert not portable_authoring_enabled(admin_api)
             try:
-                assert checked(admin_api.patch(_SETTINGS, json={"enabled": True})) == {"enabled": True}
+                set_portable_authoring(admin_api, True)
                 assert await listed_draft_tools(other_admin) == _DRAFT_TOOLS
 
                 connector_id = await _submit_shared_configuration_probe(admin, other_admin, source)
             finally:
-                assert checked(admin_api.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
+                set_portable_authoring(admin_api, False)
 
             summary = next(
-                entry for entry in checked(admin_api.get(_INVENTORY))["portable"]["connectors"]
-                if entry["connector_id"] == connector_id
+                entry for entry in checked(admin_api.get(_INVENTORY))["items"][0]["connectors"]
+                if entry["id"] == connector_id
             )
-            assert summary["name"] == "Configuration probe"
+            assert summary["display_name"] == "Configuration probe"
             assert summary["status"] == "inactive"
             assert summary["configured"] is False
             assert checked(admin_api.get(f"{_CATALOG}/{connector_id}/capabilities?include=tools")) == {
@@ -491,16 +491,18 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
             }
             configuration_url = f"{_CATALOG}/{connector_id}/configuration"
             detail = checked(admin_api.get(configuration_url))
-            assert detail["connector"] == summary
-            assert detail["configuration"] is None
-            fields = {field["name"]: field for field in detail["fields"]}
-            assert fields["workspace"]["label"] == "Workspace"
-            assert fields["workspace"]["required"] is True
-            assert fields["mode"]["choices"] == ["preview", "review"]
+            assert detail["resource"] == {"kind": "portable", "id": summary["id"]}
+            assert detail["display_name"] == summary["display_name"]
+            assert not detail["configured"]
+            assert detail["values"] == {}
+            fields = detail["schema"]["properties"]
+            assert fields["workspace"]["title"] == "Workspace"
+            assert "workspace" in detail["schema"]["required"]
+            assert fields["mode"]["enum"] == ["preview", "review"]
 
             configuration = {"workspace": "kind-probe", "mode": "preview"}
             saved = checked(admin_api.put(configuration_url, json={"configuration": configuration}))
-            assert saved["configuration"] == configuration
-            assert saved["connector"]["configured"] is True
-            assert saved["connector"]["status"] == "inactive"
+            assert saved["values"] == configuration
+            assert saved["configured"] is True
+            assert saved["revision"] != detail["revision"]
             assert checked(admin_api.get(configuration_url)) == saved

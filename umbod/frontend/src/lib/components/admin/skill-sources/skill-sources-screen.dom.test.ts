@@ -1,6 +1,6 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
-import { deferred, InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
+import { deferred, githubDescriptor, InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
 import { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
 import { InMemoryGitHubAppConnections, storedGitHubAppConnection } from '#lib/admin/skill-sources/github-app-connections.test-support.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
@@ -69,6 +69,30 @@ function openDialog(target: HTMLElement, title: string): HTMLDialogElement {
   expect(heading?.textContent).toBe(title);
   return dialog;
 }
+
+it('shows future sources without actions and only the advertised GitHub workflows', async (): Promise<void> => {
+  const api = new InMemorySkillSources([storedSkillSource(), {
+    type: 'unsupported', provider: 'future', id: crypto.randomUUID(), configuration_version: 2, name: 'External skills'
+  }]);
+  vi.spyOn(api, 'listTypes').mockResolvedValue([{ ...githubDescriptor(), supported_operations: ['sync'] }]);
+  const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
+  const target = document.createElement('div');
+  const screen = mountScreen(target, state);
+  try {
+    await state.refreshList();
+    flushSync();
+    expect(target.textContent).toContain('External skills');
+    expect(target.textContent).toContain('Unsupported source · future');
+    expect(findButton(target, 'Preview sync for Team skills')).toBeDefined();
+    expect(findButton(target, 'Preview sync for External skills')).toBeUndefined();
+    expect(findButton(target, 'New skill source')).toBeUndefined();
+    expect(findButton(target, 'Delete Team skills')).toBeUndefined();
+    expect(findButton(target, 'Edit Team skills')).toBeUndefined();
+  } finally {
+    state.dispose();
+    await unmount(screen);
+  }
+});
 
 it('shows accessible icon actions and removes only the confirmed source', async (): Promise<void> => {
   const source = storedSkillSource();

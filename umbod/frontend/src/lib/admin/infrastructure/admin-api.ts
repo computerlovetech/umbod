@@ -1,6 +1,6 @@
 import { InternalProvidersRoute } from '../tool-exposure-api';
-import { FilesystemSettingsRoute } from '../system-settings/filesystem-settings-route';
-import { PortableConnectorSettingsRoute } from '../system-settings/portable-connector-settings-route';
+import { BooleanSettingRoute } from '../system-settings/boolean-setting-route';
+import type { FilesystemSettingsAdministration } from '../system-settings/boolean-setting-port';
 import { ProviderGroupMappingsRoute } from '../system-settings/provider-group-mappings-route';
 import { NamespacesRoute } from '../filesystem/namespaces-route';
 import { AgentTokensRoute } from '../agent-tokens/http-route';
@@ -46,8 +46,8 @@ export class AdminApi {
   readonly publication: ConnectorPublication;
   readonly namespaces: NamespacesRoute;
   readonly internalProviders: InternalProvidersRoute;
-  readonly filesystemSettings: FilesystemSettingsRoute;
-  readonly portableConnectorSettings: PortableConnectorSettingsRoute;
+  readonly filesystemSettings: FilesystemSettingsAdministration;
+  readonly portableConnectorSettings: BooleanSettingRoute;
   readonly providerGroupMappings: ProviderGroupMappingsRoute;
   readonly agentTokens: AgentTokens;
   readonly analytics: AnalyticsRoute;
@@ -73,8 +73,11 @@ export class AdminApi {
   constructor(transport: Transport) {
     this.namespaces = new NamespacesRoute(transport);
     this.internalProviders = new InternalProvidersRoute(transport);
-    this.filesystemSettings = new FilesystemSettingsRoute(transport);
-    this.portableConnectorSettings = new PortableConnectorSettingsRoute(transport);
+    this.filesystemSettings = {
+      approval: new BooleanSettingRoute(transport, 'filesystem'),
+      mcp: new BooleanSettingRoute(transport, 'filesystem-mcp')
+    };
+    this.portableConnectorSettings = new BooleanSettingRoute(transport, 'portable-connectors');
     this.providerGroupMappings = new ProviderGroupMappingsRoute(transport);
     this.agentTokens = new AgentTokensRoute(transport);
     this.analytics = new AnalyticsRoute(transport);

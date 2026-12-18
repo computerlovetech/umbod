@@ -17,6 +17,8 @@ from umbod.core.skills.ports import (
 )
 from umbod.core.skills.sources import SkillSourceReadFailure
 
+from umbod.rest.pagination import PAGE_PARAMETERS, CollectionPage, Complete, Paging, PaginationError
+
 from .dependencies import get_skill_source_access_checker, get_skill_source_store
 from .models import (
     ConflictResponse,
@@ -24,12 +26,11 @@ from .models import (
     ReplaceGitHubSourceRequest,
     SkillSourceList,
     SkillSourceResponse,
-    SkillSourceType,
-    SkillSourceTypeList,
     SourceFailureResponse,
     ValidationFailureResponse,
 )
 from .route_policy import SkillSourceRoute, raise_read_failure
+from .source_types import SKILL_SOURCE_TYPES, SkillSourceTypeList
 
 router = APIRouter(
     tags=["skill-sources"],
@@ -116,7 +117,7 @@ def _raise_version_conflict(current_version: int) -> Never:
 
 @router.get("/skill-source-types")
 async def list_skill_source_types() -> SkillSourceTypeList:
-    return SkillSourceTypeList(items=(SkillSourceType(type="github"),))
+    return SKILL_SOURCE_TYPES
 
 
 @router.post(
@@ -161,14 +162,20 @@ async def validate_skill_source(
     return await _verify_access(source, checker)
 
 
-@router.get("/skill-sources", responses={503: _UNAVAILABLE})
-async def list_skill_sources(store: Store) -> SkillSourceList:
+@router.get(
+    "/skill-sources", openapi_extra=PAGE_PARAMETERS,
+    responses={
+        422: {"model": PaginationError | ValidationFailureResponse, "description": "Invalid source list request"},
+        503: _UNAVAILABLE,
+    },
+)
+async def list_skill_sources(store: Store, paging: Paging) -> CollectionPage[SkillSourceResponse] | SkillSourceList:
     result = await store.list_sources()
     if isinstance(result, SkillSourceConfigurationFailure):
         _raise_failure(result)
-    return SkillSourceList(
-        items=tuple(SkillSourceResponse.from_configured(item) for item in result)
-    )
+    items = tuple(SkillSourceResponse.from_configured(item) for item in result)
+    page = paging.select(items, "admin.skill-sources", parent="", caller="admin")
+    return SkillSourceList(items=items) if isinstance(page, Complete) else page
 
 
 @router.get(

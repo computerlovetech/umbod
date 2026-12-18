@@ -1,7 +1,9 @@
 from pathlib import Path
 
+import httpx
 from fastmcp.client.client import CallToolResult
 
+from live_runtime_tests.support.mcp import checked
 
 
 _SETTINGS = "/api/admin/system-settings/portable-connectors"
@@ -21,6 +23,23 @@ _FIXTURE_DIRECTORY = (
 )
 _SOURCE_FIXTURE = _FIXTURE_DIRECTORY / "issue_tracker.py"
 _CONFIGURATION_PROBE = _FIXTURE_DIRECTORY / "configuration_probe.py"
+
+
+def portable_authoring_enabled(api: httpx.Client) -> bool:
+    snapshot = checked(api.get(_SETTINGS))
+    value = next(item["value"] for item in snapshot["settings"] if item["key"] == "enabled")
+    assert isinstance(value, bool)
+    return value
+
+
+def set_portable_authoring(api: httpx.Client, enabled: bool) -> None:
+    current = checked(api.get(_SETTINGS))
+    updated = checked(api.patch(_SETTINGS, json={
+        "expected_revision": current["revision"],
+        "operations": [{"operation": "set", "key": "enabled", "value": enabled}],
+    }))
+    setting = next(item for item in updated["settings"] if item["key"] == "enabled")
+    assert setting["value"] is enabled
 
 
 def failure_code(result: CallToolResult) -> str:

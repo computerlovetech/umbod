@@ -243,14 +243,34 @@ async def _upload_from_files(rest: httpx2.AsyncClient, parent_id: str, data: byt
     return completed.json()["id"]
 
 
+async def _set_switch(rest: httpx2.AsyncClient, path: str, revision: str, enabled: bool) -> str:
+    response = await rest.patch(path, json={
+        "expected_revision": revision,
+        "operations": [{"operation": "set", "key": "enabled", "value": enabled}],
+    })
+    updated = response.raise_for_status().json()
+    setting = next(item for item in updated["settings"] if item["key"] == "enabled")
+    assert setting["value"] is enabled and setting["source"] == "admin_override"
+    return updated["revision"]
+
+
+_PORTABLE_SETTINGS = "/api/admin/system-settings/portable-connectors"
+
+
+async def _disable_portable_authoring(rest: httpx2.AsyncClient) -> None:
+    current = (await rest.get(_PORTABLE_SETTINGS)).raise_for_status().json()
+    await _set_switch(rest, _PORTABLE_SETTINGS, current["revision"], False)
+
+
 async def _check_local_portable_authoring(mcp: Client, rest: httpx2.AsyncClient) -> None:
-    switch = "/api/admin/system-settings/portable-connectors"
-    assert (await rest.get(switch)).raise_for_status().json() == {"enabled": True}
+    current = (await rest.get(_PORTABLE_SETTINGS)).raise_for_status().json()
+    setting = next(item for item in current["settings"] if item["key"] == "enabled")
+    assert setting["value"] is True and setting["source"] == "deployment_default"
     assert PORTABLE_DRAFT_TOOL_NAMES <= {tool.name for tool in await mcp.list_tools()}
     drafts = await mcp.call_tool("portable_connector_list_drafts", {})
     assert drafts.structured_content == {"drafts": [], "next_after_draft_id": None}
 
-    assert (await rest.patch(switch, json={"enabled": False})).raise_for_status().json() == {"enabled": False}
+    await _set_switch(rest, _PORTABLE_SETTINGS, current["revision"], False)
     assert PORTABLE_DRAFT_TOOL_NAMES.isdisjoint(tool.name for tool in await mcp.list_tools())
     cached = await mcp.call_tool("portable_connector_list_drafts", {}, raise_on_error=False)
     assert cached.is_error and cached.meta is not None
@@ -316,7 +336,7 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 bindings = (await rest.get(f"{connector}/http-authentication")).raise_for_status().json()
                 assert bindings["targets"][0]["authentication"] == approved
                 configuration = (await rest.get(f"{connector}/configuration")).raise_for_status().json()
-                assert configuration["configuration"] == values and configuration["connector"]["configured"]
+                assert configuration["values"] == values and configuration["configured"]
                 assert "corrected-team" not in repr(status)
                 runtime = (await rest.get(f"{connector}/runtime")).raise_for_status().json()
                 assert runtime["ready"] and runtime["can_publish"] and not runtime["published"]
@@ -336,8 +356,7 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )
             async with Client(transport) as agent:
-                switch = "/api/admin/system-settings/portable-connectors"
-                (await rest.patch(switch, json={"enabled": False})).raise_for_status()
+                await _disable_portable_authoring(rest)
                 inspection = await agent.call_tool("admin_inspect", {"request": {
                     "operation": "inspect_new", "connector_kind": "downstream_mcp",
                 }})
@@ -426,7 +445,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                     "http_targets": {"listings": {"origin": review["http_targets"][0]["origin"], "authentication_type": "none"}},
                     "configuration": review["configuration"],
                 })).raise_for_status()
-                (await rest.patch("/api/admin/system-settings/portable-connectors", json={"enabled": False})).raise_for_status()
+                await _disable_portable_authoring(rest)
                 initial = await agent.call_tool("admin_inspect", inspect)
                 state = initial.structured_content["result"]["result"]
                 assert state["ready"] and state["can_publish"] and state["can_enable"]
@@ -554,7 +573,7 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
     bindings = (await rest.get(f"{endpoint}/http-authentication")).raise_for_status().json()
     assert {item["target_id"]: item["authentication"] for item in bindings["targets"]} == targets
     configuration = (await rest.get(f"{endpoint}/configuration")).raise_for_status().json()
-    assert configuration["configuration"] == {**values, "region": "Americas"}
+    assert configuration["values"] == {**values, "region": "Americas"}
     inspected = await agent.call_tool("admin_inspect", {"request": {"operation": "inspect_existing", "connector": connector}})
     assert "from-browser" not in repr(inspected)
     assert inspected.structured_content["result"]["result"]["replaceable_target_ids"] == ["calendar", "listings"]
@@ -658,18 +677,22 @@ async def test_packaged_local_mcp_oauth_and_files_rest_share_the_same_private_ho
                 assert resource.text == "Uploaded by Files"
 
                 settings_path = "/api/admin/system-settings/filesystem"
-                switch = f"{settings_path}/mcp"
+                switch = "/api/admin/system-settings/filesystem-mcp"
                 initial = (await rest.get(switch)).raise_for_status()
-                assert initial.json() == {"enabled": True}
+                assert next(item["value"] for item in initial.json()["settings"] if item["key"] == "enabled") is True
                 assert initial.headers["Cache-Control"] == "no-store"
                 approval = (await rest.get(settings_path)).raise_for_status().json()
-                assert (await rest.patch(switch, json={"enabled": "false"})).status_code == 422
-                assert (await rest.patch(switch, json={"enabled": False})).raise_for_status().json() == {"enabled": False}
+                revision = initial.json()["revision"]
+                assert (await rest.patch(switch, json={
+                    "expected_revision": revision,
+                    "operations": [{"operation": "set", "key": "enabled", "value": "false"}],
+                })).status_code == 422
+                disabled_revision = await _set_switch(rest, switch, revision, False)
                 assert (await rest.get(settings_path)).raise_for_status().json() == approval
                 assert FILESYSTEM_TOOL_NAMES.isdisjoint(tool.name for tool in await mcp.list_tools())
                 assert (await mcp.call_tool("filesystem_browse", {"operation": "home"}, raise_on_error=False)).is_error
                 with pytest.raises(MCPError, match="Filesystem access denied"):
                     await mcp.read_resource(FILE_RESOURCE_TEMPLATE.format(node_id=browser_file))
                 assert (await rest.get(f"{_FILESYSTEM}/browse")).raise_for_status().json()["node"]["id"] == home_id
-                assert (await rest.patch(switch, json={"enabled": True})).raise_for_status().json() == {"enabled": True}
+                await _set_switch(rest, switch, disabled_revision, True)
                 assert FILESYSTEM_TOOL_NAMES <= {tool.name for tool in await mcp.list_tools()}

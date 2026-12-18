@@ -8,6 +8,7 @@ description: Connector administration and personal connection REST boundaries.
 
 - [Native](./native/) — Native setup and configuration contracts.
 - [Configuration](./configuration.py) — Reads and checks native and portable forms and saves settings for all three connector kinds.
+- [Configuration contract](./configuration_contract.py) — Closed scalar schemas, public values, write-only credential presence and conditional revisions for connector settings.
 - [Configuration dependencies](./configuration_dependencies.py) — Opens a downstream probe only for downstream saves and checks portable administrator access before reading settings.
 - [Inventory](./inventory.py) — Lists independent connector sections or reads one connector by kind and raw ID.
 - [Publication](./publication_routes.py) — Publishes or withdraws a connector by kind and ID without changing activation or access.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { configurationDocument, nativeConfigurationInputSchema } from './configuration-contract';
 import { normalizeNullableToolOutputSchema } from './tool-output-schema';
 import type { Capabilities } from './capability-contract';
 import type { ToolOutputSchemaState, ToolParameter } from '#lib/components/domains/tools/presentation.js';
@@ -25,33 +26,6 @@ export const connectorApiItemSchema = z.object({
   available_actions: z.array(connectorAvailableActionSchema)
 }).strict();
 
-export const connectorConfigurationApiFieldSchema = z.object({
-  name: z.string(),
-  type: z.string(),
-  required: z.boolean(),
-  secret: z.boolean()
-});
-
-export const connectorConfigurationApiResponseSchema = z.object({
-  connector: z.object({
-    id: z.string(),
-    display_name: z.string()
-  }),
-  schema: z.object({
-    fields: z.array(connectorConfigurationApiFieldSchema)
-  }),
-  configuration: z.record(z.string(), z.unknown()).nullable()
-});
-
-export const savedConnectorConfigurationSchema = z.strictObject({
-  connector_id: z.string().min(1),
-  status: z.literal('configured'),
-  configuration: z.record(z.string(), z.unknown())
-});
-
-export const saveConnectorConfigurationRequestSchema = z.strictObject({
-  configuration: z.record(z.string(), z.string())
-});
 
 export const connectorConfigurationCheckResultSchema = z.object({
   valid: z.boolean(),
@@ -60,9 +34,8 @@ export const connectorConfigurationCheckResultSchema = z.object({
 });
 
 export type ConnectorApiItem = z.infer<typeof connectorApiItemSchema>;
-type ConnectorConfigurationApiField = z.infer<typeof connectorConfigurationApiFieldSchema>;
-export type ConnectorConfigurationApiResponse = z.infer<typeof connectorConfigurationApiResponseSchema>;
-export type SaveConnectorConfigurationRequest = z.infer<typeof saveConnectorConfigurationRequestSchema>;
+export type ConnectorConfigurationApiResponse = z.infer<typeof configurationDocument>;
+export type SaveConnectorConfigurationRequest = z.infer<typeof nativeConfigurationInputSchema>;
 export type ConnectorConfigurationCheckResult = z.infer<typeof connectorConfigurationCheckResultSchema>;
 
 export type ConnectorListItem = {
@@ -78,6 +51,7 @@ export type ConnectorListItem = {
   canUnpublish: boolean;
   tools: ConnectorTool[];
   configurationFields?: ConnectorConfigurationField[];
+  configurationRevision?: string;
 };
 
 export type ConnectorConfigurationField = {
@@ -95,6 +69,7 @@ export type ConnectorConfigurationReadyPageData = {
   connector: {
     id: string;
     name: string;
+    configurationRevision?: string;
   };
   fields: ConnectorConfigurationField[];
   errorMessage: string | null;
@@ -182,10 +157,16 @@ export function mapConnectorConfigurationApiResponse(
   return {
     status: 'ready',
     connector: {
-      id: response.connector.id,
-      name: response.connector.display_name
+      id: response.resource.id,
+      name: response.display_name,
+      configurationRevision: response.revision
     },
-    fields: response.schema.fields.map((field) => mapConnectorConfigurationField(field, response.configuration)),
+    fields: Object.entries(response.schema.properties).map(([name, field]): ConnectorConfigurationField => ({
+      name, label: formatFieldLabel(name), inputType: field.writeOnly ? 'password' : 'text',
+      required: response.schema.required.includes(name), unsupported: false,
+      value: field.writeOnly ? '' : String(response.values[name] ?? field.default ?? ''),
+      ...(field.writeOnly ? { secretConfigured: response.configured_secrets.includes(name) } : {})
+    })),
     errorMessage: null
   };
 }
@@ -202,35 +183,9 @@ export function formatConnectorConfigurationError(body: unknown): string {
   return 'Connector configuration could not be saved';
 }
 
-function mapConnectorConfigurationField(
-  field: ConnectorConfigurationApiField,
-  configuration: Record<string, unknown> | null
-): ConnectorConfigurationField {
-  const isSupported = field.type === 'string';
-  const configuredValue = configuration?.[field.name];
-  const fieldData: ConnectorConfigurationField = {
-    name: field.name,
-    label: formatFieldLabel(field.name),
-    inputType: field.secret ? 'password' : 'text',
-    required: field.required,
-    value: field.secret ? '' : formatFieldValue(configuredValue),
-    unsupported: !isSupported
-  };
-
-  if (field.secret) {
-    fieldData.secretConfigured = typeof configuredValue === 'string' && configuredValue.length > 0;
-  }
-
-  return fieldData;
-}
-
 export function formatFieldLabel(name: string): string {
   const label = name.replaceAll('_', ' ');
   return label.charAt(0).toUpperCase() + label.slice(1);
-}
-
-function formatFieldValue(value: unknown): string {
-  return typeof value === 'string' ? value : '';
 }
 
 type ValidationDetail = {

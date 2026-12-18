@@ -1,5 +1,3 @@
-from typing import Literal
-
 from umbod.proxies import Model
 
 
@@ -10,10 +8,3 @@ class EncryptedConnectorConfiguration(Model):
 
 class ConnectorConfigurationResult(Model):
     accepted: bool
-
-
-class ConnectorConfigurationField(Model):
-    name: str
-    type: Literal["string"]
-    required: bool
-    secret: bool

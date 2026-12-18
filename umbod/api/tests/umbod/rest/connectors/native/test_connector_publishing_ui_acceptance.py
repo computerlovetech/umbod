@@ -35,7 +35,7 @@ def test_connector_list_shows_unconfigured_status_and_no_publication_actions(
     response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert set(response.json()["native"]["connectors"][0]) == {
+    assert set(response.json()["items"][0]["connectors"][0]) == {
         "id",
         "display_name",
         "description",
@@ -43,7 +43,8 @@ def test_connector_list_shows_unconfigured_status_and_no_publication_actions(
         "publication_status",
         "available_actions",
     }
-    assert response.json()["native"] == {
+    assert response.json()["items"][0] == {
+        "kind": "native",
         "status": "available",
         "connectors": [
             {
@@ -118,7 +119,7 @@ def test_native_publication_rejects_nonempty_bodies_without_changing_status(clie
 
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "publication_body_not_allowed"}}
-    connector = client.get("/api/admin/connectors/inventory?kind=native").json()["native"]["connectors"][0]
+    connector = client.get("/api/admin/connectors/inventory?kind=native").json()["items"][0]["connectors"][0]
     assert connector["publication_status"] == ("draft" if action == "publish" else "published")
 
 
@@ -147,15 +148,15 @@ def test_admin_saves_valid_configuration_as_draft_and_can_publish_it(client: Tes
 
     assert configuration_response.status_code == 200
     assert list_response.status_code == 200
-    assert list_response.json()["native"]["connectors"][0]["publication_status"] == "draft"
-    assert list_response.json()["native"]["connectors"][0]["available_actions"] == ["configure", "publish"]
+    assert list_response.json()["items"][0]["connectors"][0]["publication_status"] == "draft"
+    assert list_response.json()["items"][0]["connectors"][0]["available_actions"] == ["configure", "publish"]
     assert publish_response.status_code == 200
     assert publish_response.json() == {
         "connector_id": "test",
         "publication_status": "published",
     }
-    assert published_list_response.json()["native"]["connectors"][0]["publication_status"] == "published"
-    assert published_list_response.json()["native"]["connectors"][0]["available_actions"] == [
+    assert published_list_response.json()["items"][0]["connectors"][0]["publication_status"] == "published"
+    assert published_list_response.json()["items"][0]["connectors"][0]["available_actions"] == [
         "configure",
         "unpublish",
     ]
@@ -207,11 +208,11 @@ def test_admin_unpublishes_connector_and_keeps_configuration_for_later_publishin
         "connector_id": "test",
         "publication_status": "unpublished",
     }
-    assert list_response.json()["native"]["connectors"][0]["publication_status"] == "unpublished"
-    assert list_response.json()["native"]["connectors"][0]["available_actions"] == ["configure", "publish"]
-    assert configuration_response.json()["configuration"] == {
+    assert list_response.json()["items"][0]["connectors"][0]["publication_status"] == "unpublished"
+    assert list_response.json()["items"][0]["connectors"][0]["available_actions"] == ["configure", "publish"]
+    assert configuration_response.json()["configured_secrets"] == ["api_key"]
+    assert configuration_response.json()["values"] == {
         "instance_name": "Demo",
-        "api_key": "**********",
         "default_response": "Hello from test connector",
     }
     assert publication_events_response.status_code == 200
@@ -246,4 +247,4 @@ def test_publish_is_blocked_when_saved_configuration_fails_connector_check(
         "message": 'Test Connector API key must be "test-key" before publishing.',
         "field_messages": {"api_key": 'Use "test-key" for the local Test Connector.'},
     }
-    assert list_response.json()["native"]["connectors"][0]["publication_status"] == "draft"
+    assert list_response.json()["items"][0]["connectors"][0]["publication_status"] == "draft"

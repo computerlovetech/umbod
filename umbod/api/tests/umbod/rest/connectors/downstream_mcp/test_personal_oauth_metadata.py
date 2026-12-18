@@ -54,7 +54,7 @@ def test_preview_is_read_only_without_oauth_execution(client: TestClient, metada
     assert result.json()["kind"] == "discovered"
     assert result.headers["Cache-Control"] == "no-store"
     assert len(metadata_provider.commands) == 1
-    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"downstream_mcp": {"status": "available", "connectors": []}}
+    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"items": [{"kind": "downstream_mcp", "status": "available", "connectors": []}]}
 
 
 @pytest.mark.parametrize("body", [{}, [], {"endpoint_url": "http://private-secret.example", "issuer_selection": {"kind": "automatic"}}, BODY | {"extra": "private-secret"}, BODY | {"issuer_selection": {"kind": "selected"}}, BODY | {"endpoint_url": "https://resource.example/" + "x" * 4096}])

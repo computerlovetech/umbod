@@ -95,6 +95,7 @@ from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     ReplaceCatalog,
     ReplaceCredential,
     ReplaceDownstreamConnectorAggregate,
+
     ReplaceHealth,
     UnpublishConnector,
     UpdateDownstreamConnectorMetadata,
@@ -550,6 +551,10 @@ class DownstreamConnectorUnitOfWorkService:
         self._database = database
         self._context = MutationContext(cipher=cipher, fault=fault, clock=clock)
 
+    async def configuration_generation(self, connector_id: str) -> int:
+        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            return await discovery_generation(session, connector_id)
+
     async def admit_discovery(self, connector_id: str) -> DiscoveryAdmission:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             return await _admit_discovery(session, connector_id, self._context.cipher)
@@ -569,7 +574,14 @@ class DownstreamConnectorUnitOfWorkService:
         await self._run(mutate, command.aggregate.definition.connector_id)
 
     async def replace(self, command: ReplaceDownstreamConnectorAggregate) -> None:
-        await self._run(lambda session: _replace(session, command, self._context), command.definition.connector_id)
+        connector_id = command.definition.connector_id
+
+        async def mutate(session: DatabaseSession) -> None:
+            if command.expected_generation != "unchecked":
+                command.require_current(await discovery_generation(session, connector_id))
+            await _replace(session, command, self._context)
+
+        await self._run(mutate, connector_id)
 
     async def publish(self, command: PublishDownstreamConnectorAggregate) -> bool:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

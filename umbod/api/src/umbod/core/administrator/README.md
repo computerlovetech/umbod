@@ -13,7 +13,7 @@ description: Transport-neutral administrator discovery, inspection and changes.
 - [grant_policy_changes.py](./grant_policy_changes.py) — Authorize atomic connector changes and revision-checked namespace group access.
 - [models.py](./models.py) — Validated connector references, including namespaced portable IDs, user search and group permission patch contracts.
 - [ports.py](./ports.py) — Dependencies for group, permission and identity directory operations, including exact grant reads and writes.
-- [Native configuration](./native_configuration.py) — Masks saved settings, retains omitted secrets and checks candidate values without saving.
+- [Native configuration](./native_configuration.py) — Checks candidates without saving and retains omitted credentials in a serialized, revision-checked write.
 - [Native inventory](./native_inventory.py) — Reads available connector metadata, configuration presence and publication history without decrypting credentials.
 - [connector_inventory.py](./connector_inventory.py) — Native, downstream MCP and managed portable inventory without credentials or upstream requests.
 - [Publication](./publication.py) — Applies publication commands and checks native connector availability and saved configuration.

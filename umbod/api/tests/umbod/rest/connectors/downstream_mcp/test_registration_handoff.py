@@ -201,7 +201,7 @@ def test_cancel_after_preflight_rolls_back_registration(workspace: Workspace, pa
     response = workspace.client.post(path, json=_payload(mode))
     assert response.status_code == 409
     assert response.json() == {"detail": {"code": "downstream_setup_conflict"}}
-    assert workspace.client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"downstream_mcp": {"status": "available", "connectors": []}}
+    assert workspace.client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"items": [{"kind": "downstream_mcp", "status": "available", "connectors": []}]}
 
 
 def test_invalid_setup_id_is_not_echoed_or_treated_as_standalone(workspace: Workspace) -> None:

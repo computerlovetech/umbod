@@ -55,7 +55,7 @@ def test_connector_configuration_round_trips_through_routes(
 
     assert response.status_code == 200
     assert configuration_response.status_code == 200
-    assert configuration_response.json()["configuration"]["instance_name"] == "Demo"
+    assert configuration_response.json()["values"]["instance_name"] == "Demo"
 
 
 def _set_empty_deployment_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

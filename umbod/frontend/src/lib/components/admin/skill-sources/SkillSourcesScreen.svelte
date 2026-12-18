@@ -5,7 +5,7 @@
   import type { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
   import { gitHubRepositoryUrlSchema } from '#lib/admin/skill-sources/domain/schemas.js';
   import type { SkillSourceAccess } from '#lib/admin/skill-sources/skill-source-state-model.js';
-  import type { SkillSourceRow, SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
+  import type { InventoryRow, SkillSourceRow, SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
@@ -110,7 +110,7 @@
 
   async function focusAfterDelete(preferredId: string): Promise<void> {
     await tick();
-    const first = state.inventory.kind === 'ready' ? state.inventory.items[0] : undefined;
+    const first = state.inventory.kind === 'ready' ? state.inventory.items.find((item) => item.type === 'github') : undefined;
     const fallback = first && document.getElementById(deleteButtonId(first.id));
     const button = document.getElementById(deleteButtonId(preferredId)) ?? fallback;
     (button || document.getElementById(pageTitleId))?.focus({ preventScroll: true });
@@ -329,29 +329,49 @@
     {#if editable}<Button variant="secondary" onclick={state.refreshList}>Retry</Button>{/if}
   {:else if state.inventory.kind === 'ready'}
     {#if editable}
-      <AdminRecordList --record-actions-width="8.25rem" items={state.inventory.items} keyOf={(item: SkillSourceRow): string => item.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No skill sources configured.">
-        {#snippet identity(item: SkillSourceRow)}
-          <SkillSourceIdentity name={item.draft.name} reference={item.draft.repository_url} />
+      <AdminRecordList --record-actions-width="8.25rem" items={state.inventory.items} keyOf={(item: InventoryRow): string => item.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No skill sources configured.">
+        {#snippet identity(item: InventoryRow)}
+          {#if item.type === 'github'}
+            <SkillSourceIdentity name={item.draft.name} reference={item.draft.repository_url} />
+          {:else}
+            <strong>{item.name}</strong>
+          {/if}
         {/snippet}
-        {#snippet detail(item: SkillSourceRow)}
-          <SkillSourceRevision revision={item.revision} />
+        {#snippet detail(item: InventoryRow)}
+          {#if item.type === 'github'}
+            <SkillSourceRevision revision={item.revision} />
+          {:else}
+            Unsupported source · {item.provider}
+          {/if}
         {/snippet}
-        {#snippet actions(item: SkillSourceRow)}
-          <Button id={editButtonId(item.id)} variant="secondary" iconOnly aria-label={`Edit ${item.draft.name}`} tooltip="Edit skill source" aria-haspopup="dialog" onclick={() => state.open(item.id)}>
-            <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14zM4 20h16" /></svg>
-          </Button>
-          <Button id={syncButtonId(item.id)} variant="secondary" iconOnly aria-label={`Preview sync for ${item.draft.name}`} tooltip="Preview sync" aria-haspopup="dialog" onclick={() => state.openSync(item.id)}>
-            <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 13.2-3L20 10M4 14l2.2 4a8 8 0 0 0 13.2-3" /></svg>
-          </Button>
-          <Button id={deleteButtonId(item.id)} variant="danger" iconOnly aria-label={`Delete ${item.draft.name}`} tooltip="Delete skill source" onclick={() => state.requestDelete(item.id)}>
-            <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
-          </Button>
+        {#snippet actions(item: InventoryRow)}
+          {#if item.type === 'github' && state.canEdit}
+            <Button id={editButtonId(item.id)} variant="secondary" iconOnly aria-label={`Edit ${item.draft.name}`} tooltip="Edit skill source" aria-haspopup="dialog" onclick={() => state.open(item.id)}>
+              <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14zM4 20h16" /></svg>
+            </Button>
+          {/if}
+          {#if item.type === 'github' && state.canSync}
+            <Button id={syncButtonId(item.id)} variant="secondary" iconOnly aria-label={`Preview sync for ${item.draft.name}`} tooltip="Preview sync" aria-haspopup="dialog" onclick={() => state.openSync(item.id)}>
+              <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 13.2-3L20 10M4 14l2.2 4a8 8 0 0 0 13.2-3" /></svg>
+            </Button>
+          {/if}
+          {#if item.type === 'github' && state.canDelete}
+            <Button id={deleteButtonId(item.id)} variant="danger" iconOnly aria-label={`Delete ${item.draft.name}`} tooltip="Delete skill source" onclick={() => state.requestDelete(item.id)}>
+              <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
+            </Button>
+          {/if}
         {/snippet}
       </AdminRecordList>
     {:else}
       <ul class="verification-list">
         {#each state.inventory.items as item (item.id)}
-          <li>{@render savedConfiguration(item)}</li>
+          <li>
+            {#if item.type === 'github'}
+              {@render savedConfiguration(item)}
+            {:else}
+              <strong>{item.name}</strong> · Unsupported source · {item.provider}
+            {/if}
+          </li>
         {:else}
           <li>No skill sources configured.</li>
         {/each}

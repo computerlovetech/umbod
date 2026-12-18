@@ -4,7 +4,12 @@ from pydantic import ValidationError
 from tests.support.system_settings import read_raw_settings
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import Database, TransactionMode
-from umbod.core.system_settings.models import UpdatePortableConnectorSettings, UpdateSystemSettings
+from umbod.core.system_settings import (
+    ResetSetting,
+    SetSetting,
+    SettingsNamespace,
+    create_system_settings_service,
+)
 from umbod.core.system_settings.provider_exposure import (
     ExposureRejection,
     ExposureStore,
@@ -13,7 +18,6 @@ from umbod.core.system_settings.provider_exposure import (
     read_provider_exposure,
     save_exposure_state,
 )
-from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
 
 pytestmark = pytest.mark.asyncio
@@ -77,13 +81,25 @@ async def test_direct_reset_keeps_revision_and_other_provider_policy(database: D
 
 
 async def test_exposure_and_independent_overrides_remain_sparse_across_updates(database: Database) -> None:
-    settings = DatabaseSystemSettingsStore(database)
-    await settings.update(UpdatePortableConnectorSettings(portable_connectors_enabled=False))
+    service = create_system_settings_service(database)
+    actor = "administrator"
+    namespace = SettingsNamespace.FILESYSTEM
+    key = "require_mcp_file_deletion_approval"
+    initial = await service.get_namespace(actor, namespace)
+    portable = await service.get_namespace(actor, SettingsNamespace.PORTABLE_CONNECTORS)
+    await service.patch_namespace(
+        actor, portable.namespace, portable.revision, (SetSetting(key="enabled", value=False),)
+    )
     state = ExposureState(revision=3, policy=ProviderExposure(mode="deferred"))
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await save_exposure_state(session, _KEY, state)
-    await settings.update(UpdateSystemSettings(require_mcp_file_deletion_approval=False))
-    await settings.reset_mcp_file_deletion_approval()
+    saved = await service.patch_namespace(
+        actor, namespace, initial.revision, (SetSetting(key=key, value=False),)
+    )
+    restored = await service.patch_namespace(
+        actor, namespace, saved.revision, (ResetSetting(key=key),)
+    )
+    assert restored == initial
 
     assert await read_raw_settings(database) == [{
         "portable_connectors_enabled": False,

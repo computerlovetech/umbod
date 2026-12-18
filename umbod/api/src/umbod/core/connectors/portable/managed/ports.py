@@ -75,6 +75,10 @@ class ManagedConnectorCatalogStore(Protocol):
         self, connector_id: UUID, values: Mapping[str, object],
     ) -> ConfigurationReplacementResult: ...
 
+    async def replace_if_current(
+        self, connector_id: UUID, values: Mapping[str, object], *, expected_revision: str,
+    ) -> ConfigurationReplacementResult: ...
+
     async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory: ...
 
 

@@ -164,14 +164,14 @@
       <p class="notice" role="alert">{failure}</p>
     {/each}
     {#if state.canRetry}
-      <div><Button variant="secondary" onclick={state.load}>Try again</Button></div>
+      <div><Button variant="secondary" onclick={state.load}>{state.conflicted ? 'Reload' : 'Try again'}</Button></div>
     {/if}
 
     {#if state.mcpReady}
-      <AdminToggleSetting title="Enable filesystem access over MCP" description="Make filesystem tools available over MCP to users with file permissions. This does not change file access in the browser." checked={state.mcpEnabled} disabled={state.busy} onChange={state.changeMcp} />
+      <AdminToggleSetting title="Enable filesystem access over MCP" description="Make filesystem tools available over MCP to users with file permissions. This does not change file access in the browser." checked={state.mcpEnabled} disabled={!state.canChangeMcp} onChange={state.changeMcp} />
     {/if}
     {#if state.approvalReady}
-      <AdminToggleSetting title={approvalLabel} description="Ask for human confirmation before an MCP tool deletes a file. Turning this off doesn’t grant delete permission or change the browser’s confirmation dialog." checked={state.checked} disabled={state.busy || state.resetting} onChange={state.change} children={state.resetting || !state.checked ? approvalDetails : undefined}>
+      <AdminToggleSetting title={approvalLabel} description="Ask for human confirmation before an MCP tool deletes a file. Turning this off doesn’t grant delete permission or change the browser’s confirmation dialog." checked={state.checked} disabled={!state.canChange} onChange={state.change} children={state.resetting || !state.checked ? approvalDetails : undefined}>
         {#snippet metadata()}
           <div class="source-line">
             <span class="source">{state.sourceLabel}</span>
@@ -196,10 +196,10 @@
     <p class="notice" role="alert">{portableConnectors.failure}</p>
   {/if}
   {#if portableConnectors.canRetry}
-    <Button variant="secondary" onclick={portableConnectors.load}>Try again</Button>
+    <Button variant="secondary" onclick={portableConnectors.load}>{portableConnectors.conflicted ? 'Reload' : 'Try again'}</Button>
   {/if}
   {#if portableConnectors.ready}
-    <AdminToggleSetting title="Enable portable connector authoring" description="Let administrators collaborate on drafts and submit revisions using MCP. This does not affect published tools." checked={portableConnectors.checked} disabled={portableConnectors.busy} onChange={portableConnectors.change} />
+    <AdminToggleSetting title="Enable portable connector authoring" description="Let administrators collaborate on drafts and submit revisions using MCP. This does not affect published tools." checked={portableConnectors.checked} disabled={!portableConnectors.canSet} onChange={portableConnectors.change} />
     <AdminSettingsActions busy={portableConnectors.busy} dirty={portableConnectors.dirty} onDiscard={portableConnectors.discard} onSave={portableConnectors.save} />
   {/if}
 {/snippet}

@@ -26,7 +26,7 @@ export async function loadConnectorConfiguration(api: NativeConfiguration, conne
     const apiResponse = await api.get(connectorId);
     return mapConnectorConfigurationApiResponse(apiResponse);
   } catch (error) {
-    if (!isOperationalError(error)) throw error;
+    if (!isOperationalError(error) && !(error instanceof SchemaValidationError && error.direction === 'inbound')) throw error;
     return configurationLoadFailure;
   }
 }
@@ -34,10 +34,11 @@ export async function loadConnectorConfiguration(api: NativeConfiguration, conne
 export async function saveConnectorConfiguration(
   api: NativeConfiguration,
   connectorId: string,
-  configuration: Record<string, string>
+  configuration: Record<string, string>,
+  revision?: string
 ): Promise<SaveConnectorConfigurationResult> {
   try {
-    await api.replace(connectorId, { configuration });
+    await api.replace(connectorId, { configuration, ...(revision ? { expected_revision: revision } : {}) });
     return { status: 'saved' };
   } catch (error) {
     if (error instanceof HttpError) {
@@ -51,10 +52,11 @@ export async function saveConnectorConfiguration(
 export async function checkConnectorConfiguration(
   api: NativeConfiguration,
   connectorId: string,
-  configuration: Record<string, string>
+  configuration: Record<string, string>,
+  revision?: string
 ): Promise<CheckConnectorConfigurationResult> {
   try {
-    const result = await api.validate(connectorId, { configuration });
+    const result = await api.validate(connectorId, { configuration, ...(revision ? { expected_revision: revision } : {}) });
     if (result.valid) {
       return { status: 'valid' };
     }

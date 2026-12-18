@@ -3,7 +3,14 @@ from typing import Protocol
 
 from umbod.core.tool_exposure import ExposureState
 
-from .models import SystemSettings, UpdateMcpFilesystemSettings, UpdatePortableConnectorSettings, UpdateSystemSettings
+from .models import (
+    NamespaceSnapshot,
+    SystemSettings,
+    UpdateMcpFilesystemSettings,
+    UpdatePortableConnectorSettings,
+    UpdateSystemSettings,
+)
+from .registry import NamespacePatch
 
 
 class SettingsNotConfigured(Enum):
@@ -19,6 +26,8 @@ class SystemSettingsReader(Protocol):
 
 
 class SystemSettingsWriter(Protocol):
+    async def patch(self, patch: NamespacePatch) -> NamespaceSnapshot: ...
+
     async def update(
         self, command: UpdateSystemSettings | UpdatePortableConnectorSettings | UpdateMcpFilesystemSettings
     ) -> SystemSettings: ...

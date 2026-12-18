@@ -1,5 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import ConnectorConfigurationForm from './ConnectorConfigurationForm.svelte';
 import { goto, refreshAll } from '$app/navigation';
 import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import type { BrowserSubmitFunction, BrowserSubmitUpdate } from '#lib/admin/operations/browser-submit.js';
@@ -30,9 +32,11 @@ vi.mock('#lib/admin/operations/browser-submit.js', () => ({
     const submit = async (event: Event): Promise<void> => {
       event.preventDefault();
       const cleanups: Array<() => void> = [];
-      const after = await callback?.({ formData: new FormData(form), formElement: form, submitter: null, cancel: (): void => {}, onComplete: (cleanup): void => { cleanups.push(cleanup); } });
+      const submitter = event instanceof SubmitEvent ? event.submitter : null;
+      const status = submitter?.dataset.operation === 'checkConfiguration' ? 'check-valid' : 'saved';
+      const after = await callback?.({ formData: new FormData(form), formElement: form, submitter, cancel: (): void => {}, onComplete: (cleanup): void => { cleanups.push(cleanup); } });
       try {
-        await after?.({ result: { type: 'success', status: 200, data: { status: 'saved', connectorId: 'b' } }, update: submission.update });
+        await after?.({ result: { type: 'success', status: 200, data: { status, connectorId: 'b' } }, update: submission.update });
       } finally {
         cleanups.forEach((cleanup): void => cleanup());
       }
@@ -62,6 +66,29 @@ function submitConfiguration(): void {
   expect(form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }))).toBe(false);
 }
 
+
+test('native checks do not refresh the draft or inherit another administrator’s revision', async (): Promise<void> => {
+  const versions = new SvelteMap([['b', 'original']]);
+  component = mount(ConnectorConfigurationForm, { target: document.body, props: {
+    connector: { id: 'b', name: 'Example', get configurationRevision(): string | undefined { return versions.get('b'); } },
+    fields: [{ name: 'workspace', label: 'Workspace', value: 'old', inputType: 'text', required: true, unsupported: false }]
+  } });
+  await tick();
+  const field = document.querySelector<HTMLInputElement>('input[name="workspace"]');
+  const check = document.querySelector<HTMLButtonElement>('button[data-operation="checkConfiguration"]');
+  const save = document.querySelector<HTMLButtonElement>('button[type="submit"]:not([data-operation])');
+  if (!field?.form || !check || !save) throw new Error('Missing native configuration controls');
+  field.value = 'draft';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.form.dispatchEvent(new SubmitEvent('submit', { submitter: check, bubbles: true, cancelable: true }));
+  await afterPendingUpdates(() => expect(save.disabled).toBe(false));
+  expect(submission.update).toHaveBeenCalledWith({ reset: false, invalidateAll: false });
+  versions.set('b', 'newer');
+  await tick();
+  expect(new FormData(field.form).get('__revision')).toBe('original');
+  expect(save.disabled).toBe(true);
+  expect(check.disabled).toBe(true);
+});
 
 test('MCP configuration submits through the browser operation', async (): Promise<void> => {
   const connector = { ...serverFixture(), authorization_mode: 'shared' as const };

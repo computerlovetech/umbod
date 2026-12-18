@@ -48,7 +48,7 @@
       unavailableKinds={data.unavailableKinds}
       connectors={data.connectors.filter((connector) => connector.isConfigured)}
       selectedConnectorId={data.selectedConnectorId}
-      initialDetail={data.selectedDetail && data.selectedConnectorId ? { detail: data.selectedDetail, configurationFields: data.connectors.find((connector) => connector.id === data.selectedConnectorId)?.configurationFields ?? [], promptCatalog: data.selectedPromptCatalog ?? emptyPromptCatalog(), resourceCatalog: data.selectedResourceCatalog ?? emptyResourceCatalog(), invocationPolicies: data.invocationPolicies ?? [] } : undefined}
+      initialDetail={data.selectedDetail && data.selectedConnectorId ? { detail: data.selectedDetail, configurationFields: data.connectors.find((connector) => connector.id === data.selectedConnectorId)?.configurationFields, promptCatalog: data.selectedPromptCatalog ?? emptyPromptCatalog(), resourceCatalog: data.selectedResourceCatalog ?? emptyResourceCatalog(), invocationPolicies: data.invocationPolicies ?? [] } : undefined}
       initialDetailFailed={data.selectedDetailFailed}
       {form}
       onconfigure={configureConnector}

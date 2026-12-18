@@ -112,8 +112,8 @@ def test_inventory_read_budget_grows_by_batch_not_by_connector(
 
     response = _get_inventory(client, counts)
 
-    connectors = response.json()["downstream_mcp"]["connectors"]
-    assert [item["connector_id"] for item in connectors] == connector_ids
+    connectors = response.json()["items"][0]["connectors"]
+    assert [item["id"] for item in connectors] == connector_ids
     assert connectors[-1]["icon_url"] == "https://example.test/icon.png"
     assert connectors[-1]["health"]["status"] == "healthy"
     assert connectors[-1]["publication_status"] == "published"
@@ -125,7 +125,7 @@ def test_empty_inventory_reads_only_definitions(inventory_http: InventoryHttp) -
 
     response = _get_inventory(client, counts)
 
-    assert response.json() == {"downstream_mcp": {"status": "available", "connectors": []}}
+    assert response.json() == {"items": [{"kind": "downstream_mcp", "status": "available", "connectors": []}]}
     _assert_read_budget(counts, {CONNECTOR_DEFINITION_TABLE.name: 1}, sessions=1)
 
 
@@ -173,9 +173,9 @@ def test_inventory_preserves_order_and_projects_mixed_connector_state(
 
     response = _get_inventory(client, counts)
 
-    assert response.json()["downstream_mcp"] == {"status": "available", "connectors": [
+    assert response.json()["items"][0] == {"kind": "downstream_mcp", "status": "available", "connectors": [
         {
-            "connector_id": "alpha",
+            "id": "alpha",
             "display_name": "Shared Bearer",
             "icon_url": "https://example.test/z-icon.png",
             "auth_mode": "static_bearer",
@@ -184,7 +184,7 @@ def test_inventory_preserves_order_and_projects_mixed_connector_state(
             "health": {"status": "unhealthy", "checked_at": "2026-01-01T00:00:00Z", "reason": "timeout"},
         },
         {
-            "connector_id": "beta",
+            "id": "beta",
             "display_name": "Personal",
             "icon_url": "",
             "auth_mode": "oauth",
@@ -193,7 +193,7 @@ def test_inventory_preserves_order_and_projects_mixed_connector_state(
             "health": {"status": "unknown", "checked_at": None, "reason": None},
         },
         {
-            "connector_id": "gamma",
+            "id": "gamma",
             "display_name": "First by Name",
             "icon_url": "",
             "auth_mode": "none",
@@ -211,12 +211,12 @@ def test_inventory_observes_committed_publication_changes_on_next_request(
     client, stores, counts = inventory_http
     client.portal.call(_seed_mixed_inventory, stores)
 
-    before = _get_inventory(client, counts).json()["downstream_mcp"]["connectors"][0]
+    before = _get_inventory(client, counts).json()["items"][0]["connectors"][0]
     assert before["publication_status"] == "published"
     _assert_nonempty_read_budget(counts, state_batches=1)
 
-    client.portal.call(stores.publishing.unpublish_connector, before["connector_id"])
-    after = _get_inventory(client, counts).json()["downstream_mcp"]["connectors"][0]
+    client.portal.call(stores.publishing.unpublish_connector, before["id"])
+    after = _get_inventory(client, counts).json()["items"][0]["connectors"][0]
 
     assert after == {**before, "publication_status": "unpublished"}
     _assert_nonempty_read_budget(counts, state_batches=1)
@@ -244,7 +244,7 @@ def test_inventory_and_detail_use_the_configured_publication_store(
             return provide
 
         admin_app.dependency_overrides[get_inventory_publishing] = get_alternative_publishing_store
-        listing = _get_inventory(client, counts).json()["downstream_mcp"]["connectors"]
+        listing = _get_inventory(client, counts).json()["items"][0]["connectors"]
         detail = client.get("/api/admin/connectors/inventory/downstream_mcp/gamma")
         assert detail.status_code == 200, detail.text
         assert listing[-1]["publication_status"] == detail.json()["publication_status"] == "published"

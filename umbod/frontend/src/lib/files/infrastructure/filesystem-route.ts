@@ -1,3 +1,4 @@
+import { requestPage, type CollectionPage, type PageRequest } from '#lib/collection-page.js';
 import { HttpError, SchemaValidationError, type Transport } from '#lib/admin/infrastructure/transport.js';
 import { filesystemNamespacesSchema, type FilesystemNamespace } from '../domain/schemas';
 import { UploadPhaseError } from '../errors';
@@ -16,6 +17,9 @@ export class FilesystemRoute implements FilesystemApi {
     const result = await this.transport.request({ method: 'GET', path: '/me/filesystem/shared-with-me', outputSchema: childrenSchema, signal });
     return result.nodes;
   };
+
+  listSharedWithMePage = (request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<NodeSummary>> =>
+    requestPage(this.transport, '/me/filesystem/shared-with-me', nodeSummarySchema, request, signal);
 
   getHome = (signal?: AbortSignal): Promise<NodeSummary> =>
     this.transport.request({ method: 'POST', path: '/me/filesystem/home', outputSchema: nodeSummarySchema, signal });
@@ -41,6 +45,12 @@ export class FilesystemRoute implements FilesystemApi {
       method: 'GET', path: this.nodePath(parentId) + '/children', outputSchema: childrenSchema, signal
     });
     return result.nodes;
+  };
+
+  listChildrenPage = async (parentId: string, request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<NodeSummary>> => {
+    const parent = nodeIdSchema.safeParse(parentId);
+    if (!parent.success) throw new SchemaValidationError('outbound', parent.error.issues);
+    return requestPage(this.transport, this.nodePath(parent.data) + '/children', nodeSummarySchema, request, signal);
   };
 
   createFolder = (parentId: string, input: CreateFolder): Promise<NodeSummary> =>

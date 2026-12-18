@@ -1,8 +1,17 @@
 from umbod.core.persistence import Database
 
-from .errors import SettingsPermissionDenied, SettingsStorageUnavailable
+from .errors import (
+    InvalidSettingsOperation,
+    SettingsPermissionDenied,
+    SettingsRevisionConflict,
+    SettingsStorageUnavailable,
+)
 from .models import (
     EffectiveFilesystemSettings,
+    NamespaceSnapshot,
+    ResetSetting,
+    SetSetting,
+    SettingsNamespace,
     SettingsSource,
     SystemSettings,
     UpdateMcpFilesystemSettings,
@@ -15,7 +24,13 @@ from .store import DatabaseSystemSettingsStore
 
 __all__ = [
     "EffectiveFilesystemSettings",
+    "InvalidSettingsOperation",
+    "NamespaceSnapshot",
+    "ResetSetting",
+    "SetSetting",
+    "SettingsNamespace",
     "SettingsNotConfigured",
+    "SettingsRevisionConflict",
     "SettingsPermissionDenied",
     "SettingsSource",
     "SettingsStorageUnavailable",

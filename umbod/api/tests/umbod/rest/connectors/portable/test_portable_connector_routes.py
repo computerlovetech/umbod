@@ -20,7 +20,7 @@ from tests.support.connector_grant_http import patch_connector_grants, register_
 from tests.support.connector_permissions import permission_grants
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.messaging import reject_database_event_appends
-from tests.support.portable_admin_applications import portable_admin_application
+from tests.support.portable_admin_applications import portable_admin_application, set_portable_authoring
 from tests.support.system_settings import save_raw_settings
 from tests.umbod.infrastructure.portable_connectors.fixtures import configuration_probe
 from umbod.core.activation.factories import create_capability_activation_store
@@ -85,7 +85,6 @@ from umbod.rest.settings import APISettings
 _BASE = "/api/admin/connectors/portable"
 _INVENTORY = "/api/admin/connectors/inventory"
 _PORTABLE_INVENTORY = f"{_INVENTORY}?kind=portable"
-_SETTINGS = "/api/admin/system-settings/portable-connectors"
 _VALID = {"workspace": "demo", "mode": "preview"}
 _HTTP_SECRET = "test-portable-configuration-secret"
 _HTTP_TOKEN = "private-tracker-token"
@@ -578,16 +577,25 @@ def test_inventory_combines_exactly_the_three_scoped_sections(portable_admin: Po
     combined = client.get(_INVENTORY, headers=headers)
 
     assert combined.status_code == 200
-    sections = combined.json()
-    assert set(sections) == {"native", "downstream_mcp", "portable"}
-    for kind, section in sections.items():
+    sections = combined.json()["items"]
+    assert sorted(section["kind"] for section in sections) == ["downstream_mcp", "native", "portable"]
+    for section in sections:
+        kind = section["kind"]
         scoped = client.get(_INVENTORY, params={"kind": kind}, headers=headers)
         assert scoped.status_code == 200
-        assert scoped.json() == {kind: section}
-        assert set(section) == {"status", "connectors"}
+        assert scoped.json() == {"items": [section]}
+        assert set(section) == {"kind", "status", "connectors"}
         assert section["status"] == "available"
         assert isinstance(section["connectors"], list)
-    assert sections["portable"]["connectors"][0]["connector_id"] == str(portable_admin.connector_id)
+    portable = next(section for section in sections if section["kind"] == "portable")
+    assert portable["connectors"][0]["id"] == str(portable_admin.connector_id)
+
+
+@pytest.mark.parametrize("query", ["kind=unknown", "kind=native&kind=portable", "kind=native&kind=native"])
+def test_inventory_rejects_unknown_or_repeated_filter(portable_admin: PortableAdmin, query: str) -> None:
+    response = portable_admin.client.get(f"{_INVENTORY}?{query}", headers=_headers("umbod-admins"))
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_inventory_request"}}
 
 
 def test_portable_catalog_failure_is_isolated_only_in_combined_inventory(
@@ -605,10 +613,17 @@ def test_portable_catalog_failure_is_isolated_only_in_combined_inventory(
     assert scoped.status_code == 503
     assert scoped.json() == {"detail": {"code": "portable_connector_catalog_unavailable"}}
     assert combined.status_code == 200
-    assert combined.json() == {
-        "native": {"status": "available", "connectors": []},
-        "downstream_mcp": {"status": "available", "connectors": []},
-        "portable": {"status": "unavailable"},
+    assert combined.json() == {"items": [
+        {"kind": "native", "status": "available", "connectors": []},
+        {"kind": "downstream_mcp", "status": "available", "connectors": []},
+        {"kind": "portable", "status": "unavailable"},
+    ]}
+
+
+def _inventory_summary(detail: dict[str, object]) -> dict[str, object]:
+    return {
+        "id": detail["connector_id"], "display_name": detail["name"], "description": detail["description"],
+        "status": detail["status"], "configured": detail["configured"],
     }
 
 
@@ -619,7 +634,7 @@ def test_portable_inventory_detail_matches_summary_by_raw_id(portable_admin: Por
     detail = client.get(f"{_INVENTORY}/portable/{portable_admin.connector_id}", headers=headers)
 
     assert detail.status_code == listed.status_code == 200
-    assert detail.json() == listed.json()["portable"]["connectors"][0]
+    assert _inventory_summary(detail.json()) == listed.json()["items"][0]["connectors"][0]
 
 
 def test_portable_inventory_detail_rejects_unknown_and_private_ids(portable_admin: PortableAdmin) -> None:
@@ -644,7 +659,7 @@ def test_portable_configuration_rejects_noncanonical_connector_ids_without_write
         assert response.headers["Cache-Control"] == "no-store"
         assert response.json() == {"detail": {"code": "portable_connector_not_found"}}
 
-    assert client.get(portable_admin.url, headers=headers).json()["configuration"] is None
+    assert client.get(portable_admin.url, headers=headers).json()["configured"] is False
 
 
 def test_existing_submission_exposes_only_admin_summary_and_pinned_fields(
@@ -667,34 +682,26 @@ def test_existing_submission_exposes_only_admin_summary_and_pinned_fields(
         == configuration.headers["Cache-Control"]
         == "no-store"
     )
-    assert listed.json() == {"portable": {"status": "available", "connectors": [summary]}}
-    detail = configuration.json()
-    assert {
-        "connector": detail["connector"],
-        "configuration": detail["configuration"],
-    } == {
-        "connector": summary,
-        "configuration": None,
+    assert listed.json() == {
+        "items": [{"kind": "portable", "status": "available", "connectors": [_inventory_summary(summary)]}]
     }
-    assert sorted(detail["fields"], key=lambda field: field["name"]) == [
-        {
-            "name": "mode",
-            "label": "Mode",
-            "required": True,
-            "min_length": 0,
-            "max_length": 1024,
-            "choices": ["preview", "review"],
-        },
-        {
-            "name": "workspace",
-            "label": "Workspace",
-            "required": True,
-            "min_length": 1,
-            "max_length": 1024,
-            "choices": [],
-        },
-    ]
-    assert set(detail) == {"connector", "configuration", "fields"}
+    detail = configuration.json()
+    assert detail["resource"] == {"kind": "portable", "id": summary["connector_id"]}
+    assert detail["display_name"] == summary["name"]
+    assert detail["description"] == summary["description"]
+    assert detail["values"] == {}
+    assert not detail["configured"]
+    assert detail["configured_secrets"] == []
+    assert detail["available_actions"] == ["validate", "save"]
+    schema = detail["schema"]
+    assert schema["type"] == "object"
+    assert schema["additionalProperties"] is False
+    assert sorted(schema["required"]) == ["mode", "workspace"]
+    common = {"type": "string", "writeOnly": False, "maxLength": 1024, "description": "Single-line text without CR or LF."}
+    assert schema["properties"] == {
+        "mode": {**common, "title": "Mode", "minLength": 0, "enum": ["preview", "review"]},
+        "workspace": {**common, "title": "Workspace", "minLength": 1},
+    }
 
 
 def test_inactive_connector_tools_show_only_pinned_declarations(portable_admin: PortableAdmin) -> None:
@@ -722,12 +729,7 @@ def test_off_or_unreadable_creation_gate_does_not_prevent_admin_configuration(
     client = portable_admin.client
     headers = _headers("umbod-admins")
     if isinstance(enabled, bool):
-        assert (
-            client.patch(
-                _SETTINGS, json={"enabled": enabled}, headers=headers
-            ).status_code
-            == 200
-        )
+        set_portable_authoring(client, enabled, headers)
     else:
         assert client.portal is not None
         client.portal.call(
@@ -741,13 +743,29 @@ def test_off_or_unreadable_creation_gate_does_not_prevent_admin_configuration(
     )
 
     assert updated.status_code == 200
-    assert updated.json()["configuration"] == _VALID
-    assert updated.json()["connector"]["status"] == "inactive"
-    assert updated.json()["connector"]["configured"] is True
+    assert updated.json()["values"] == _VALID
+    assert updated.json()["configured"] is True
     assert client.get(portable_admin.url, headers=headers).json() == updated.json()
-    assert client.get(_PORTABLE_INVENTORY, headers=headers).json() == {
-        "portable": {"status": "available", "connectors": [updated.json()["connector"]]}
-    }
+    listed = client.get(_PORTABLE_INVENTORY, headers=headers).json()["items"][0]["connectors"]
+    assert len(listed) == 1
+    assert listed[0]["id"] == updated.json()["resource"]["id"]
+    assert listed[0]["configured"] is True
+
+
+def test_portable_revision_guards_saves_and_validation(validation_admin: PortableAdmin) -> None:
+    client, url = validation_admin.client, validation_admin.url
+    headers = _headers("umbod-admins")
+    original = client.get(url, headers=headers).json()
+    body = {"configuration": _VALID, "expected_revision": original["revision"]}
+    saved = client.put(url, headers=headers, json=body).raise_for_status().json()
+    assert saved["revision"] != original["revision"]
+    same = {**body, "expected_revision": saved["revision"]}
+    rewritten = client.put(url, headers=headers, json=same).raise_for_status().json()
+    assert rewritten["revision"] != saved["revision"]
+    stale = {**same, "configuration": {**_VALID, "workspace": "stale"}}
+    assert client.put(url, headers=headers, json=stale).status_code == 409
+    assert client.post(f"{url}/validations", headers=headers, json=stale).status_code == 409
+    assert client.get(url, headers=headers).json() == rewritten
 
 
 def _forbid_configuration_recheck(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -774,7 +792,7 @@ def _forbid_configuration_recheck(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
         (
             '{"configuration":{"workspace":"demo","mode":12}}',
-            {"code": "invalid_type", "field": "mode"},
+            {"code": "invalid_configuration_request"},
         ),
         (
             '{"configuration":{"workspace":"demo","mode":"review","private-unknown-field":"private-rejected-value"}}',
@@ -782,13 +800,13 @@ def _forbid_configuration_recheck(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
         (
             '{"configuration":{"workspace":"demo","mode":"preview","mode":"review"}}',
-            {"code": "invalid_configuration"},
+            {"code": "invalid_configuration_request"},
         ),
         (
             '{"configuration":{"workspace":"demo","mode":"preview"},"extra":"private"}',
-            {"code": "invalid_configuration"},
+            {"code": "invalid_configuration_request"},
         ),
-        ('{"configuration":null}', {"code": "invalid_configuration"}),
+        ('{"configuration":null}', {"code": "invalid_configuration_request"}),
         (
             '{"configuration":{"workspace":"first\\nsecond","mode":"preview"}}',
             {"code": "invalid_value", "field": "workspace"},
@@ -910,9 +928,9 @@ def test_non_admin_is_denied_at_every_route(
     )
     assert (
         client.get(portable_admin.url, headers=_headers("umbod-admins")).json()[
-            "configuration"
+            "configured"
         ]
-        is None
+        is False
     )
 
 
@@ -927,11 +945,11 @@ def test_disabled_admin_middleware_never_opens_catalog_or_configuration(
         assert client.get(f"{_INVENTORY}/portable/{admin.connector_id}", headers=headers).status_code == 401
         combined = client.get(_INVENTORY, headers=headers)
         assert combined.status_code == 200
-        assert combined.json() == {
-            "native": {"status": "available", "connectors": []},
-            "downstream_mcp": {"status": "available", "connectors": []},
-            "portable": {"status": "unavailable"},
-        }
+        assert combined.json() == {"items": [
+            {"kind": "native", "status": "available", "connectors": []},
+            {"kind": "downstream_mcp", "status": "available", "connectors": []},
+            {"kind": "portable", "status": "unavailable"},
+        ]}
         assert admin.client.get(admin.url, headers=headers).status_code == 401
         assert admin.client.get(admin.tools_url, headers=headers).status_code == 401
         assert (
@@ -1162,14 +1180,14 @@ def test_delete_removes_a_configured_published_connector_without_drafts_or_mcp_a
     assert saved.status_code == 200
     assert saved.json()["description"]["effective_description"] == "Curated probe"
     assert saved.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1)]
-    assert client.patch(_SETTINGS, json={"enabled": False}, headers=headers).status_code == 200
+    set_portable_authoring(client, False, headers)
     settings.mcp.auth_mode = "none"
 
     deleted = client.delete(portable_admin.connector_url, headers=headers)
 
     assert deleted.status_code == 204
     assert deleted.content == b""
-    assert client.get(_PORTABLE_INVENTORY, headers=headers).json() == {"portable": {"status": "available", "connectors": []}}
+    assert client.get(_PORTABLE_INVENTORY, headers=headers).json() == {"items": [{"kind": "portable", "status": "available", "connectors": []}]}
     assert client.get(portable_admin.url, headers=headers).status_code == 404
     missing = client.delete(portable_admin.connector_url, headers=headers)
     assert missing.status_code == 404
@@ -1325,7 +1343,7 @@ def test_proposed_configuration_check_uses_unsaved_values_without_touching_live_
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {"valid": True, "message": None, "field_messages": {}}
-    assert client.get(portable_admin.url, headers=headers).json()["configuration"] is None
+    assert client.get(portable_admin.url, headers=headers).json()["configured"] is False
     assert client.put(portable_admin.url, json=configuration, headers=headers).status_code == 200
     assert client.post(f"{portable_admin.connector_url}/publish", headers=headers).status_code == 200
     runtime = f"{portable_admin.connector_url}/runtime"
@@ -1342,7 +1360,7 @@ def test_proposed_configuration_check_uses_unsaved_values_without_touching_live_
         "message": "Correct the highlighted setting.",
         "field_messages": {"mode": "Choose an allowed operating mode."},
     }
-    assert client.get(portable_admin.url, headers=headers).json()["configuration"] == _VALID
+    assert client.get(portable_admin.url, headers=headers).json()["values"] == _VALID
     assert client.get(runtime, headers=headers).json() == before
     assert client.portal.call(readiness.read_ready_configuration, portable_admin.connector_id) == before_generation
 
@@ -1360,7 +1378,7 @@ def test_proposed_configuration_check_maps_unsupported_handler_return_to_unavail
         response = admin.client.post(f"{admin.url}/validations", json={"configuration": _VALID}, headers=headers)
         assert response.status_code == 503
         assert response.json() == {"detail": {"code": "portable_runtime_unavailable"}}
-        assert admin.client.get(admin.url, headers=headers).json()["configuration"] is None
+        assert admin.client.get(admin.url, headers=headers).json()["configured"] is False
 
 
 def test_proposed_configuration_check_uses_admin_boundary_and_sanitized_validation(
@@ -1390,7 +1408,7 @@ def test_proposed_check_distinguishes_an_incompatible_pinned_manifest_from_an_ou
         response = admin.client.post(f"{admin.url}/validations", json={"configuration": _VALID}, headers=headers)
         assert response.status_code == 409
         assert response.json() == {"detail": {"code": "portable_runtime_not_eligible", "reason": "unsupported_inventory"}}
-        assert admin.client.get(admin.url, headers=headers).json()["configuration"] is None
+        assert admin.client.get(admin.url, headers=headers).json()["configured"] is False
 
 
 def test_first_publication_returns_sanitized_503_when_runtime_preparation_fails(
@@ -1813,7 +1831,7 @@ def test_configuration_confirmation_survives_a_followup_runtime_failure(
         saved = client.put(portable_admin.url, json={"configuration": updated}, headers=headers)
 
     assert saved.status_code == 200
-    assert saved.json()["configuration"] == updated
+    assert saved.json()["values"] == updated
     (event,) = captured
     assert event.kind is ApplicationFailureKind.PORTABLE_READINESS_RECHECK
     assert "private publication state" not in repr(event)

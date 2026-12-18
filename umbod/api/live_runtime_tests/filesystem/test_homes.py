@@ -73,6 +73,14 @@ async def test_home_is_stable_private_and_independent_of_legacy_root_access(home
         "name": "nested-" + uuid4().hex, "metadata": {"content_type": {}, "attributes": {}},
     }), 201)
     checked_breadcrumbs(runtime.api.get(FILESYSTEM + "/nodes/" + child["id"] + "/breadcrumbs"), [home, child], True)
+    children = home_path + "/children"
+    complete = runtime.api.get(children)
+    assert complete.status_code == 200
+    first = runtime.api.get(children, params={"page_size": 1})
+    assert first.status_code == 200
+    assert first.headers["Cache-Control"] == "no-store"
+    assert first.json()["items"] == complete.json()["nodes"][:1]
+    assert runtime.other_api.get(children, params={"page_size": 1}).status_code == 403
     by_path = tool_payload(await runtime.second_client.call_tool("filesystem_browse", {
         "operation": "stat", "target": {"type": "path", "path": "/" + child["name"]},
     }))["result"]

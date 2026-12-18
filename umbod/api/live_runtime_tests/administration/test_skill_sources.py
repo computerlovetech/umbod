@@ -10,6 +10,24 @@ pytestmark = pytest.mark.live_unmapped_identity
 
 
 @pytest.mark.asyncio
+async def test_running_skill_source_discovery_requires_an_administrator(
+    runtime_endpoints: RuntimeEndpoints,
+) -> None:
+    endpoint = runtime_endpoints.api_base_url + "/api/admin/skill-source-types"
+    member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
+    admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
+    async with httpx.AsyncClient(timeout=10) as api:
+        discovery = await api.get(endpoint, headers=admin)
+        assert discovery.status_code == 200
+        assert discovery.headers["Cache-Control"] == "no-store"
+        github = next(item for item in discovery.json()["items"] if item["type"] == "github")
+        assert "validate" in github["supported_operations"]
+        assert "access" in github["configuration_schema"]["required"]
+        assert (await api.get(endpoint)).status_code == 401
+        assert (await api.get(endpoint, headers=member)).status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_running_skill_sources_reject_an_unconfigured_github_app_connection(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
