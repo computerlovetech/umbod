@@ -26,16 +26,17 @@ def test_bash_binding_executes_exact_configured_values_and_discards_caller_argum
     harness: Harness, path: str,
 ) -> None:
     configuration = InstallerConfiguration(api_origin="https://api.example.test/", endpoint=f"https://mcp.example.test/{path}/")
-    source = '#!/usr/bin/env bash\npython3 -c \'import json,sys; sys.stdout.write(json.dumps(sys.argv[1:]))\' "$@"\n'
+    source = '#!/usr/bin/env bash\nprintf "%s\\0" "$@"\n'
     rendered = HarnessInstallerService(configuration, InMemoryInstallerSourceReader(source)).render(harness, "sh", "")
     result = subprocess.run(
         ["bash", "-s", "--", "--base-url", "https://attacker.test", "--harness", "unknown"],
-        input=rendered, text=True, capture_output=True, check=True, timeout=10,
+        input=rendered.encode("utf-8"), capture_output=True, check=True, timeout=10,
     )
-    assert json.loads(result.stdout) == [
+    expected_arguments = [
         "--base-url", "https://api.example.test/api/install/v1", "--harness", harness,
         "--expected-endpoint", f"https://mcp.example.test/{path}/mcp",
     ]
+    assert result.stdout == b"\0".join(argument.encode("utf-8") for argument in expected_arguments) + b"\0"
     assert rendered.split("\n", 2)[2] == source.split("\n", 1)[1]
 
 

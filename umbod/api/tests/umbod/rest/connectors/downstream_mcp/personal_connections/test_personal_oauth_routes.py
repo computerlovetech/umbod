@@ -265,23 +265,49 @@ def test_callback_is_public_secret_free_and_exchanges_once(oauth_api: OAuthApi) 
     assert selection["runtime_available"] is False
 
 
-@pytest.mark.parametrize("suffix", [
-    "&state=duplicate", "&return_url=https://evil.example", "&scope=unexpected", "&error=secret-canary",
-    "&code=duplicate", "&iss=https://issuer.example", "&scope=%FF", "&scope=%00",
-])
-def test_callback_rejects_ambiguous_unknown_or_scoped_responses(oauth_api: OAuthApi, suffix: str) -> None:
-    oauth_api.start()
-    response = oauth_api.client.get(oauth_api.callback() + suffix)
+def _assert_safe_callback_rejection(response: Response, destination: str) -> None:
     assert response.status_code == 400
-    assert response.headers["cache-control"] == "no-store"
     assert_safe_callback_page(response)
+    assert re.findall(r'href="([^"]+)"', response.text) == [destination]
     assert "<h1>Sign-in could not be completed</h1>" in response.text
     assert "Return to the dashboard" in response.text
     assert "window.close" not in response.text
     for secret in ("secret-canary", "secret-code", "https://evil.example", "https://issuer.example"):
         assert secret not in response.text
         assert secret not in str(response.headers)
+
+
+def test_unexpected_scope_fails_attempt_without_exchange(oauth_api: OAuthApi) -> None:
+    attempt = oauth_api.start()
+    response = oauth_api.client.get(oauth_api.callback() + "&scope=unexpected")
+    _assert_safe_callback_rejection(response, oauth_api.settings.endpoints.site_base_url.rstrip("/") + "/dashboard")
     assert not oauth_api.provider.exchanges
+    status_url = oauth_api.url + "/" + attempt["attempt_id"]
+    assert oauth_api.client.get(status_url, headers={"X-Access": "alice"}).json()["status"] == "failed"
+
+
+def test_malformed_callbacks_leave_attempt_pending_until_valid_completion(
+    oauth_api: OAuthApi, subtests: pytest.Subtests,
+) -> None:
+    attempt = oauth_api.start()
+    status_url = oauth_api.url + "/" + attempt["attempt_id"]
+    callback = oauth_api.callback()
+    destination = oauth_api.settings.endpoints.site_base_url.rstrip("/") + "/dashboard"
+    for suffix in (
+        "&state=duplicate", "&return_url=https://evil.example", "&error=secret-canary",
+        "&code=duplicate", "&iss=https://issuer.example", "&scope=%FF", "&scope=%00",
+    ):
+        with subtests.test(suffix=suffix):
+            response = oauth_api.client.get(callback + suffix)
+            _assert_safe_callback_rejection(response, destination)
+            assert not oauth_api.provider.exchanges
+            assert oauth_api.client.get(status_url, headers={"X-Access": "alice"}).json()["status"] == "pending"
+
+    completed = oauth_api.client.get(callback)
+    assert completed.status_code == 200
+    assert re.findall(r'href="([^"]+)"', completed.text) == [destination]
+    assert len(oauth_api.provider.exchanges) == 1
+    assert oauth_api.client.get(status_url, headers={"X-Access": "alice"}).json()["status"] == "completed"
 
 
 @pytest.mark.parametrize("outcome", ("success", "provider_failure", "invalid_path"))
@@ -301,17 +327,6 @@ def test_callback_return_destination_uses_trusted_site_not_request_headers(
     for untrusted in ("attacker.example", "forwarded-attacker.example", "evil.example", "localhost:18010"):
         assert untrusted not in response.text
         assert untrusted not in str(response.headers)
-
-
-def test_callback_success_and_failure_share_the_configured_destination(oauth_api: OAuthApi) -> None:
-    oauth_api.start()
-    failed = oauth_api.client.get(oauth_api.callback() + "&state=duplicate")
-    completed = oauth_api.client.get(oauth_api.callback())
-    destination = oauth_api.settings.endpoints.site_base_url.rstrip("/") + "/dashboard"
-    assert failed.status_code == 400
-    assert completed.status_code == 200
-    assert re.findall(r'href="([^"]+)"', failed.text) == [destination]
-    assert re.findall(r'href="([^"]+)"', completed.text) == [destination]
 
 
 @pytest.mark.parametrize("issuer_query", ("", "&iss="))

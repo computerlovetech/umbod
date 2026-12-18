@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { deferred, InMemoryAgentBehaviourApi, storedReport } from '#lib/agent-behaviour/in-memory.test-support.js';
 import { ConfigurationState } from '#lib/agent-behaviour/state/configuration-state.svelte.js';
 import { ReportsState } from '#lib/agent-behaviour/state/reports-state.svelte.js';
@@ -86,7 +87,7 @@ test('inspects a pattern inline and keeps its labelled actions independent of th
     expect(target.textContent).toContain('No patterns configured.');
     expect(api.current.patterns).toHaveLength(1);
     const discard = button(target, 'Discard changes');
-    await vi.waitFor((): void => expect(document.activeElement).toBe(discard));
+    await afterPendingUpdates((): void => expect(document.activeElement).toBe(discard));
     discard.click(); flushSync();
     expect(target.querySelector('li button[aria-expanded="false"]')?.textContent?.trim()).toBe('Missing context');
     expect(findButton(target, 'Save changes')).toBeUndefined();
@@ -113,7 +114,7 @@ test.each(['Missing context', 'Neighbor pattern'] as const)('deleting %s focuses
     const remove = button(target, `Delete ${name}`);
     remove.focus();
     remove.click();
-    await vi.waitFor((): void => expect(document.activeElement).toBe(neighbor));
+    await afterPendingUpdates((): void => expect(document.activeElement).toBe(neighbor));
     expect(neighbor.getAttribute('aria-expanded')).toBe('false');
   } finally { await unmount(component); target.remove(); state.dispose(); }
 });
@@ -148,7 +149,7 @@ test('uses one reporting switch and preserves collection instructions and member
 
     toggle.click(); flushSync();
     button(target, 'Save changes').click();
-    await vi.waitFor((): void => expect(settings.textContent).toContain('Saved: Off'));
+    await afterPendingUpdates((): void => expect(settings.textContent).toContain('Saved: Off'));
     expect(api.current.reporting_enabled).toBe(false);
     expect(api.current.patterns).toEqual(patterns);
     expect(api.current.playbooks).toEqual(playbooks);
@@ -160,13 +161,13 @@ test('uses one reporting switch and preserves collection instructions and member
     instructions.value = 'Collect updated facts';
     instructions.dispatchEvent(new Event('input', { bubbles: true })); flushSync();
     button(target, 'Save changes').click();
-    await vi.waitFor((): void => expect(findButton(target, 'Discard changes')).toBeUndefined());
+    await afterPendingUpdates((): void => expect(findButton(target, 'Discard changes')).toBeUndefined());
     expect(api.current.playbooks[1].collection_instructions).toBe('Collect updated facts');
     expect(toggle.checked).toBe(false);
     toggle.click(); flushSync();
     expect(settings.textContent).toContain('Draft: On');
     button(target, 'Save changes').click();
-    await vi.waitFor((): void => expect(settings.textContent).toContain('Saved: On'));
+    await afterPendingUpdates((): void => expect(settings.textContent).toContain('Saved: On'));
     expect(settings.textContent).not.toContain('Draft:');
     expect(api.current.reporting_enabled).toBe(true);
     expect(api.current.patterns).toEqual(patterns);
@@ -203,9 +204,9 @@ test('recovers a single excluded playbook without enabling it when the global sw
     expect(target.textContent).not.toContain('No usable playbook');
     expect(findButton(target, 'Include playbook')).toBeUndefined();
     expect(findButton(target, 'Exclude playbook')).toBeUndefined();
-    await vi.waitFor((): void => expect(document.activeElement).toBe(button(target, 'Edit instructions')));
+    await afterPendingUpdates((): void => expect(document.activeElement).toBe(button(target, 'Edit instructions')));
     button(target, 'Save changes').click();
-    await vi.waitFor((): void => expect(target.textContent).toContain('Saved: On'));
+    await afterPendingUpdates((): void => expect(target.textContent).toContain('Saved: On'));
     expect(api.current.playbooks[0]).toMatchObject({ enabled: true, pattern_ids: ['pattern'], collection_instructions: 'Collect facts' });
   } finally { await unmount(component); target.remove(); state.dispose(); }
 });
@@ -222,7 +223,7 @@ test('keeps the saved unavailability visible until a usable playbook is publishe
     button(target, 'Include playbook').click(); await tick();
     expect(target.textContent).toContain('No usable playbook in the saved configuration.');
     button(target, 'Save changes').click();
-    await vi.waitFor((): void => expect(target.textContent).not.toContain('No usable playbook'));
+    await afterPendingUpdates((): void => expect(target.textContent).not.toContain('No usable playbook'));
   } finally { await unmount(component); target.remove(); state.dispose(); }
 });
 
@@ -263,7 +264,7 @@ test('keeps the reporting draft separate from the saved setting when publishing 
     toggle.click(); flushSync();
     api.current = { ...api.current, revision: 1, reporting_enabled: true };
     button(target, 'Save changes').click();
-    await vi.waitFor((): void => expect(target.textContent).toContain('Another administrator saved changes.'));
+    await afterPendingUpdates((): void => expect(target.textContent).toContain('Another administrator saved changes.'));
     expect(toggle.checked).toBe(false);
     expect(target.textContent).toContain('Saved: On');
     expect(target.textContent).toContain('Draft: Off');
@@ -353,7 +354,7 @@ test('adds and removes category tags without publishing the pattern', async (): 
     }
     flushSync();
     save.click();
-    await vi.waitFor((): void => expect(target.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates((): void => expect(target.querySelector('dialog')).toBeNull());
     expect(target.querySelector('li button[aria-expanded="false"]')?.textContent?.trim()).toBe('Tool context');
     expect(button(target, 'Save changes').disabled).toBe(false);
     button(target, 'Edit Tool context').click(); flushSync();
@@ -389,7 +390,7 @@ test('uses labelled shared dropdowns to draft filters before explicitly running 
       [2, 'status', 'Status', 'observed', ['All statuses', 'Observed', 'Not observed', 'Not assessed']]
     ] as const) {
       state.paginate(1);
-      await vi.waitFor((): void => expect(state.busy).toBe(false));
+      await afterPendingUpdates((): void => expect(state.busy).toBe(false));
       expect(state.query.offset).toBe(25);
       const control = controls[index];
       expect(target.querySelector(`label[for="${control.id}"]`)?.textContent).toBe(label);
@@ -400,7 +401,7 @@ test('uses labelled shared dropdowns to draft filters before explicitly running 
       const options = listbox.querySelectorAll<HTMLElement>('[role="option"]');
       expect(Array.from(options, (option): string | null | undefined => option.querySelector('span')?.textContent)).toEqual(choices);
       options[1].click(); await tick(); flushSync();
-      await vi.waitFor((): void => expect(control.getAttribute('aria-expanded')).toBe('false'));
+      await afterPendingUpdates((): void => expect(control.getAttribute('aria-expanded')).toBe('false'));
       expect(control.textContent).toContain(choices[1]);
       expect(state.draftQuery[key]).toBe(value);
       expect(state.query.offset).toBe(25);
@@ -408,7 +409,7 @@ test('uses labelled shared dropdowns to draft filters before explicitly running 
       const form = target.querySelector('form');
       expect(form).not.toBeNull();
       form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await vi.waitFor((): void => expect(list).toHaveBeenCalledTimes(callsBeforeRun + 1));
+      await afterPendingUpdates((): void => expect(list).toHaveBeenCalledTimes(callsBeforeRun + 1));
       expect(state.query[key]).toBe(value);
       expect(state.query.offset).toBe(0);
       expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ [key]: value, offset: 0 }), expect.anything());
@@ -459,7 +460,7 @@ test('focuses a linked pattern once the report arrives', async (): Promise<void>
   try {
     expect(target.querySelector('#pattern-fallback')).toBeNull();
     pending.resolve(report);
-    await vi.waitFor((): void => expect(document.activeElement?.id).toBe('pattern-fallback'));
+    await afterPendingUpdates((): void => expect(document.activeElement?.id).toBe('pattern-fallback'));
   } finally {
     await unmount(component);
     target.remove();
@@ -474,7 +475,7 @@ test('renders original report snapshots and evidence only as escaped text', asyn
   const target = document.createElement('div'); document.body.append(target);
   const component = mount(ReportDetailView, { target, props: { state, reportId: api.rows[0].report_id, listHref: '/insights/agent-behaviour' } });
   try {
-    await vi.waitFor((): void => expect(target.querySelector('h2')?.textContent).toBe('Original review'));
+    await afterPendingUpdates((): void => expect(target.querySelector('h2')?.textContent).toBe('Original review'));
     expect(target.querySelector('dialog')).toBeNull();
     expect(target.querySelector('img')).toBeNull();
     expect(target.textContent).toContain('<img src=x onerror=alert(1)>');

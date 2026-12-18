@@ -95,7 +95,6 @@ class Memberships:
 @dataclass
 class OAuthFlow:
     provider: TestScopedOAuth
-    administrator: OAuthProxy
     memberships: Memberships
     browser: httpx.AsyncClient
 
@@ -110,8 +109,26 @@ def account_claims(request: pytest.FixtureRequest) -> Mapping[str, object]:
     return getattr(request, "param", {})
 
 
+@pytest.fixture
+def storage() -> MemoryStore:
+    return MemoryStore()
+
+
+@pytest.fixture
+def administrator(storage: MemoryStore) -> OAuthProxy:
+    return OAuthProxy(
+        upstream_authorization_endpoint=f"{_ISSUER}authorize",
+        upstream_token_endpoint=f"{_ISSUER}token",
+        upstream_client_id="umbod",
+        token_verifier=TestIdentityVerifier({}),
+        base_url="https://admin.umbod.test",
+        client_storage=storage,
+        jwt_signing_key="a" * 32,
+    )
+
+
 @pytest_asyncio.fixture
-async def flow(account_claims: Mapping[str, object]) -> AsyncIterator[OAuthFlow]:
+async def flow(account_claims: Mapping[str, object], storage: MemoryStore) -> AsyncIterator[OAuthFlow]:
     memberships = Memberships(
         {
             "role-a": ("admin",),
@@ -120,7 +137,6 @@ async def flow(account_claims: Mapping[str, object]) -> AsyncIterator[OAuthFlow]
             "role-d": ("unheld",),
         }
     )
-    storage = MemoryStore()
     provider = TestScopedOAuth(
         upstream_authorization_endpoint=f"{_ISSUER}authorize",
         upstream_token_endpoint=f"{_ISSUER}token",
@@ -130,22 +146,13 @@ async def flow(account_claims: Mapping[str, object]) -> AsyncIterator[OAuthFlow]
         client_storage=storage,
         jwt_signing_key="a" * 32,
     )
-    administrator = OAuthProxy(
-        upstream_authorization_endpoint=f"{_ISSUER}authorize",
-        upstream_token_endpoint=f"{_ISSUER}token",
-        upstream_client_id="umbod",
-        token_verifier=TestIdentityVerifier({}),
-        base_url="https://admin.umbod.test",
-        client_storage=storage,
-        jwt_signing_key="a" * 32,
-    )
     provider.scope_memberships = memberships
     provider.read_consent_group_labels = _read_group_labels
     app = Starlette(routes=provider.get_routes("/mcp"))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://umbod.test"
     ) as browser:
-        yield OAuthFlow(provider, administrator, memberships, browser)
+        yield OAuthFlow(provider, memberships, browser)
 
 
 async def _start_login(browser: httpx.AsyncClient) -> tuple[str, str]:
@@ -327,11 +334,11 @@ async def test_urlencoded_consent_accepts_more_than_eight_explicit_groups(flow: 
 
 
 async def test_pending_consent_is_not_an_authorization_code_on_either_listener(
-    flow: OAuthFlow,
+    flow: OAuthFlow, administrator: OAuthProxy,
 ) -> None:
     client_id, page = await _start_consent(flow.browser)
     assert page.status_code == 200
-    client = await flow.administrator.get_client(client_id)
+    client = await administrator.get_client(client_id)
     assert client is not None
     pending = next(
         cookie.value
@@ -339,7 +346,7 @@ async def test_pending_consent_is_not_an_authorization_code_on_either_listener(
         if cookie.name.startswith("umbod_mcp_group_")
     )
     assert await flow.provider.load_authorization_code(client, pending) is None
-    assert await flow.administrator.load_authorization_code(client, pending) is None
+    assert await administrator.load_authorization_code(client, pending) is None
 
 
 async def test_denied_consent_returns_the_client_state_without_an_authorization_code(flow: OAuthFlow) -> None:

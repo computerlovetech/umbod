@@ -1,8 +1,9 @@
 import asyncio
-from typing import Any
+import json
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from fastmcp import Client
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import TypeAdapter
@@ -69,6 +70,16 @@ async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: Fi
     assert "owner" not in descriptors[CREATE].output_schema["properties"]
 
 
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def full_inventory_json() -> str:
+    async with open_filesystem_state() as state:
+        full = create_filesystem_server(state, filtered=False)
+        return json.dumps({
+            tool.name: tool.to_mcp_tool().model_dump(mode="json")
+            for tool in await full.server.local_provider.list_tools()
+        })
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("factory,names", [
     (BROWSING, {"filesystem_browse"}),
@@ -80,14 +91,12 @@ async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: Fi
 ])
 async def test_focused_tools_match_full_registration_and_own_their_schemas(
     filesystem_state: FilesystemState, factory: FastMcpTestApplicationFactory[FilesystemState], names: set[str],
+    full_inventory_json: str,
 ) -> None:
-    full = create_filesystem_server(filesystem_state, filtered=False)
     first = create_filesystem_server(filesystem_state, filtered=False, focused=factory)
     second = create_filesystem_server(filesystem_state, filtered=False, focused=factory)
-    expected = {
-        tool.name: tool.to_mcp_tool().model_dump(mode="json")
-        for tool in await full.server.local_provider.list_tools() if tool.name in names
-    }
+    inventory = json.loads(full_inventory_json)
+    expected = {name: schema for name, schema in inventory.items() if name in names}
     assert set(expected) == names
     first_tools = await first.server.local_provider.list_tools()
     assert {tool.name: tool.to_mcp_tool().model_dump(mode="json") for tool in first_tools} == expected
@@ -103,27 +112,29 @@ async def test_focused_tools_match_full_registration_and_own_their_schemas(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name,code", [
-    ("filesystem_browse", "filesystem_invalid_browse"),
-    ("filesystem_delete_file", "filesystem_invalid_delete"),
-    ("filesystem_upload", "filesystem_invalid_upload"),
-    ("filesystem_begin_upload", "filesystem_invalid_upload"),
-    ("filesystem_complete_upload", "filesystem_invalid_upload"),
-    ("update_filesystem_node", "filesystem_invalid_update"),
-    ("filesystem_search_sharing_recipients", "filesystem_invalid_sharing"),
-    ("filesystem_share", "filesystem_invalid_sharing"),
-])
 async def test_full_registration_rejects_private_arguments_before_caller_capture(
-    filesystem_invocation_mcp: FilesystemMcp, name: str, code: str,
+    filesystem_invocation_mcp: FilesystemMcp, subtests: pytest.Subtests,
 ) -> None:
-    captures = filesystem_invocation_mcp.callers.count
+    cases = (
+        ("filesystem_browse", "filesystem_invalid_browse"),
+        ("filesystem_delete_file", "filesystem_invalid_delete"),
+        ("filesystem_upload", "filesystem_invalid_upload"),
+        ("filesystem_begin_upload", "filesystem_invalid_upload"),
+        ("filesystem_complete_upload", "filesystem_invalid_upload"),
+        ("update_filesystem_node", "filesystem_invalid_update"),
+        ("filesystem_search_sharing_recipients", "filesystem_invalid_sharing"),
+        ("filesystem_share", "filesystem_invalid_sharing"),
+    )
     async with Client(filesystem_invocation_mcp.server) as client:
-        result = await client.call_tool(name, {"owner": "private-authority"}, raise_on_error=False)
-    assert result.is_error
-    assert result.content[0].text.startswith(code + ":")
-    assert result.structured_content is None
-    assert "private-authority" not in repr((result.content, result.meta))
-    assert filesystem_invocation_mcp.callers.count == captures
+        for name, code in cases:
+            with subtests.test(tool=name):
+                captures = filesystem_invocation_mcp.callers.count
+                result = await client.call_tool(name, {"owner": "private-authority"}, raise_on_error=False)
+                assert result.is_error
+                assert result.content[0].text.startswith(code + ":")
+                assert result.structured_content is None
+                assert "private-authority" not in repr((result.content, result.meta))
+                assert filesystem_invocation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio
@@ -322,21 +333,25 @@ async def test_same_group_identifier_from_other_issuer_has_no_access(filesystem_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("arguments", [
-    {"parent_id": "not-a-uuid", "name": "file", "metadata": METADATA},
-    {"name": "file"},
-    {"name": "file", "metadata": METADATA, "owner": "alice"},
-    {"name": "file", "metadata": METADATA, "caller": {}},
-    {"name": "file", "metadata": METADATA, "grants": []},
-    {"name": "file", "metadata": METADATA, "content": "secret"},
-])
 async def test_invalid_body_and_authority_injection_are_rejected(
-    filesystem_invocation_mcp: FilesystemMcp, arguments: dict[str, Any],
+    filesystem_invocation_mcp: FilesystemMcp, subtests: pytest.Subtests,
 ) -> None:
+    cases = {
+        "invalid parent": {"parent_id": "not-a-uuid", "name": "file", "metadata": METADATA},
+        "missing metadata": {"name": "file"},
+        "owner": {"name": "file", "metadata": METADATA, "owner": "alice"},
+        "caller": {"name": "file", "metadata": METADATA, "caller": {}},
+        "grants": {"name": "file", "metadata": METADATA, "grants": []},
+        "content": {"name": "file", "metadata": METADATA, "content": "secret"},
+    }
     async with Client(filesystem_invocation_mcp.server) as client:
         root = await root_id(client)
-        result = await client.call_tool(CREATE, {"parent_id": root, **arguments}, raise_on_error=False)
-    assert result.is_error
+        for label, arguments in cases.items():
+            with subtests.test(case=label):
+                captures = filesystem_invocation_mcp.callers.count
+                result = await client.call_tool(CREATE, {"parent_id": root, **arguments}, raise_on_error=False)
+                assert result.is_error
+                assert filesystem_invocation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio

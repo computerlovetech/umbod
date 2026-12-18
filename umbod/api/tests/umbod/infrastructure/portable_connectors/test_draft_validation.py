@@ -29,7 +29,7 @@ from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, 
 from umbod.infrastructure.portable_connectors import draft_validator
 from umbod.infrastructure.portable_connectors.handler_signatures import handler_signature_errors
 
-pytestmark = pytest.mark.asyncio
+pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 _FIXTURES = Path(__file__).with_name("fixtures")
 _AUTHOR = AdministratorDraftAuthor(DraftAuthor("https://accounts.example", "author"))
@@ -55,7 +55,7 @@ class _GatedValidator:
         )
 
 
-@pytest_asyncio.fixture
+@pytest_asyncio.fixture(loop_scope="module")
 async def author_drafts() -> AsyncIterator[PortableConnectorDrafts]:
     runtime = await prepared_inmemory_runtime()
     try:
@@ -64,7 +64,7 @@ async def author_drafts() -> AsyncIterator[PortableConnectorDrafts]:
         await runtime.shutdown()
 
 
-@pytest_asyncio.fixture
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def validator() -> AsyncIterator[MontyDraftSourceValidator]:
     with portable_sdk_mount() as mount:
         async with AsyncMonty(max_processes=1) as pool:

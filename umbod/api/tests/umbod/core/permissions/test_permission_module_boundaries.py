@@ -3,8 +3,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 
 def test_permissions_core_does_not_import_delivery_frameworks() -> None:
     root = Path(__file__).parents[4] / "src" / "umbod" / "core" / "permissions"
@@ -24,15 +22,10 @@ def test_permissions_core_does_not_import_delivery_frameworks() -> None:
     assert violations == []
 
 
-@pytest.mark.parametrize("public_name", [
-    "ConnectorCapabilityPermission",
-    "ConnectorToolPermission",
-    "GroupConnectorToolPermissionState",
-    "InMemoryGroupConnectorToolPermissions",
-])
-def test_public_permission_runtime_import_does_not_load_delivery_frameworks(public_name: str) -> None:
+def test_public_permission_runtime_import_does_not_load_delivery_frameworks() -> None:
     program = (
-        f"from umbod.core.permissions import {public_name}; import sys; "
+        "from umbod.core.permissions import (ConnectorCapabilityPermission, ConnectorToolPermission, "
+        "GroupConnectorToolPermissionState, InMemoryGroupConnectorToolPermissions); import sys; "
         "prefixes = ('fastmcp', 'mcp', 'umbod.mcp', 'umbod.rest'); "
         "loaded = [name for name in sys.modules "
         "if any(name == prefix or name.startswith(prefix + '.') for prefix in prefixes)]; "

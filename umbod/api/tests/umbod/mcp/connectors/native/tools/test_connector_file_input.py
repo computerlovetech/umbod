@@ -292,12 +292,13 @@ async def test_two_file_apps_have_unique_app_only_backends_and_removal() -> None
     lifecycle = FastMcpConnectorToolExposureLifecycle(registry, registrations)
     removed_registration = registrations["alpha_upload"]
     lifecycle.remove_tool("alpha_upload")
-    remaining_names = {tool.name for tool in await mcp.list_tools()}
+    remaining_tools = await mcp.list_tools()
+    remaining_names = {tool.name for tool in remaining_tools}
 
     assert "alpha_upload" not in remaining_names
     assert not any(
         tool.meta.get("fastmcp", {}).get("app") == "connector-file-alpha-upload"
-        for tool in await mcp.list_tools()
+        for tool in remaining_tools
     )
     assert removed_registration.eligible is False
 

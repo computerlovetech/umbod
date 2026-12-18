@@ -1,4 +1,6 @@
 import re
+from collections.abc import Mapping
+from types import MappingProxyType
 from uuid import uuid4
 
 import pytest
@@ -6,14 +8,20 @@ import pytest
 from tests.deployment.test_proxy_compose import authentication_compose_configuration
 
 
-@pytest.fixture
-def upload_transfer_labels() -> dict[str, str]:
+@pytest.fixture(scope="module")
+def upload_transfer_labels() -> Mapping[str, str]:
     configuration = authentication_compose_configuration()
-    return configuration["services"]["api"]["labels"]
+    return MappingProxyType(configuration["services"]["api"]["labels"])
+
+
+@pytest.fixture(scope="module")
+def transfer_path_pattern(upload_transfer_labels: Mapping[str, str]) -> re.Pattern[str]:
+    rule = upload_transfer_labels["traefik.http.routers.umbod-upload-transfer.rule"]
+    return re.compile(rule.split("PathRegexp(`", 1)[1].split("`)", 1)[0])
 
 
 def test_upload_transfer_router_uses_capability_authentication_without_browser_login(
-    upload_transfer_labels: dict[str, str],
+    upload_transfer_labels: Mapping[str, str],
 ) -> None:
     labels = upload_transfer_labels
     prefix = "traefik.http.routers.umbod-upload-transfer"
@@ -34,10 +42,11 @@ def test_upload_transfer_router_uses_capability_authentication_without_browser_l
     ("", False),
 ])
 def test_upload_transfer_router_exempts_only_the_exact_transfer_path(
-    upload_transfer_labels: dict[str, str], suffix: str, allowed: bool,
+    transfer_path_pattern: re.Pattern[str], suffix: str, allowed: bool,
 ) -> None:
-    rule = upload_transfer_labels["traefik.http.routers.umbod-upload-transfer.rule"]
-    expression = rule.split("PathRegexp(`", 1)[1].split("`)", 1)[0]
     path = "/api/filesystem/uploads/" + str(uuid4()) + suffix
-    assert bool(re.search(expression, path)) is allowed
-    assert re.search(expression, "/api/filesystem/uploads/not-a-uuid/transfer") is None
+    assert bool(transfer_path_pattern.search(path)) is allowed
+
+
+def test_upload_transfer_router_rejects_malformed_uuid(transfer_path_pattern: re.Pattern[str]) -> None:
+    assert transfer_path_pattern.search("/api/filesystem/uploads/not-a-uuid/transfer") is None

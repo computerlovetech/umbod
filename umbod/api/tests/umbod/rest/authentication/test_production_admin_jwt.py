@@ -159,36 +159,48 @@ def test_signing_key_fetch_timeout_fails_closed(
     assert response.json() == {"detail": "Unauthorized"}
 
 
+_PROTECTED_PATHS = ("/api/admin/groups", "/api/me/profile")
+
+
+def _assert_unauthorized(
+    client: TestClient, subtests: pytest.Subtests, headers: dict[str, str], paths: tuple[str, ...],
+) -> None:
+    for path in paths:
+        with subtests.test(path=path):
+            assert client.get(path, headers=headers).status_code == 401
+
+
 @pytest.mark.parametrize("issuer,audience,status", [
     ("https://identity.example.com/", "umbod-api", 200),
     ("https://attacker.example.com/", "umbod-api", 401),
     ("https://identity.example.com/", "web-client-id", 401),
 ])
 @pytest.mark.parametrize("header", ["Authorization", "X-Auth-Request-Access-Token"])
-@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_production_requires_configured_issuer_and_audience(
-    client: TestClient, signing_key: rsa.RSAPrivateKey, issuer: str, audience: str, status: int, header: str, path: str
+    client: TestClient, signing_key: rsa.RSAPrivateKey, issuer: str, audience: str,
+    status: int, header: str, subtests: pytest.Subtests,
 ) -> None:
-    response = client.get(path, headers={header: "Bearer " + _token(signing_key, issuer, audience)})
-    assert response.status_code == status
-    if status == 200:
-        if path == "/api/me/profile":
-            assert response.json()["user"]["id"] == "admin-123"
-            assert response.json()["capabilities"] == {"administration": True}
-        else:
-            assert response.json() == {"groups": []}
+    headers = {header: "Bearer " + _token(signing_key, issuer, audience)}
+    for path in _PROTECTED_PATHS:
+        with subtests.test(path=path):
+            response = client.get(path, headers=headers)
+            assert response.status_code == status
+            if status == 200 and path == "/api/me/profile":
+                assert response.json()["user"]["id"] == "admin-123"
+                assert response.json()["capabilities"] == {"administration": True}
+            elif status == 200:
+                assert response.json() == {"groups": []}
 
 
 @pytest.mark.parametrize("forwarded", ["invalid", ""])
-@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_invalid_selected_forwarded_token_does_not_fall_back_to_bearer(
-    client: TestClient, signing_key: rsa.RSAPrivateKey, forwarded: str, path: str
+    client: TestClient, signing_key: rsa.RSAPrivateKey, forwarded: str, subtests: pytest.Subtests,
 ) -> None:
-    response = client.get(path, headers={
+    headers = {
         "X-Auth-Request-Access-Token": forwarded,
         "Authorization": "Bearer " + _token(signing_key, "https://identity.example.com/", "umbod-api"),
-    })
-    assert response.status_code == 401
+    }
+    _assert_unauthorized(client, subtests, headers, (*_PROTECTED_PATHS, "/api/probe", "/api/me/docs"))
 
 
 @pytest.mark.parametrize("profile", [{}, {"email": None}, {"email": 123}])
@@ -196,9 +208,10 @@ def test_invalid_selected_forwarded_token_does_not_fall_back_to_bearer(
 def test_verified_production_profile_without_email(
     client: TestClient, signing_key: rsa.RSAPrivateKey, profile: dict[str, object], header: str
 ) -> None:
-    claims = jwt.decode(_token(signing_key, "https://identity.example.com/", "umbod-api"), options={"verify_signature": False})
-    claims.pop("email")
-    claims.update(profile)
+    claims = {
+        "iss": "https://identity.example.com/", "aud": "umbod-api", "sub": "admin-123",
+        "groups": ["umbod-admins"], "exp": int(time()) + 600, **profile,
+    }
     token = jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": "trusted-key"})
     response = client.get("/api/me/profile", headers={header: "Bearer " + token})
     assert response.status_code == 200
@@ -216,22 +229,20 @@ def test_verified_production_profile_without_email(
     {"sub": None},
     {"sub": 123},
 ])
-@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_invalid_production_token_without_email_remains_unauthorized(
-    client: TestClient, signing_key: rsa.RSAPrivateKey, changes: dict[str, object], path: str
+    client: TestClient, signing_key: rsa.RSAPrivateKey, changes: dict[str, object], subtests: pytest.Subtests
 ) -> None:
     claims = {"iss": "https://identity.example.com/", "aud": "umbod-api", "sub": "admin-123", "groups": ["umbod-admins"], "exp": int(time()) + 600, **changes}
-    response = client.get(path, headers={"Authorization": "Bearer " + jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": "trusted-key"})})
-    assert response.status_code == 401
+    headers = {"Authorization": "Bearer " + jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": "trusted-key"})}
+    _assert_unauthorized(client, subtests, headers, _PROTECTED_PATHS)
 
 
-@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_production_missing_subject_without_email_is_unauthorized(
-    client: TestClient, signing_key: rsa.RSAPrivateKey, path: str
+    client: TestClient, signing_key: rsa.RSAPrivateKey, subtests: pytest.Subtests
 ) -> None:
     claims = {"iss": "https://identity.example.com/", "aud": "umbod-api", "groups": ["umbod-admins"], "exp": int(time()) + 600}
-    response = client.get(path, headers={"Authorization": "Bearer " + jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": "trusted-key"})})
-    assert response.status_code == 401
+    headers = {"Authorization": "Bearer " + jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": "trusted-key"})}
+    _assert_unauthorized(client, subtests, headers, _PROTECTED_PATHS)
 
 
 def test_current_user_openapi_requires_nullable_email(client: TestClient, signing_key: rsa.RSAPrivateKey) -> None:
@@ -246,12 +257,11 @@ def test_current_user_openapi_requires_nullable_email(client: TestClient, signin
     assert "default" not in schema["properties"]["email"]
 
 
-@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
-def test_wrong_signature_without_email_is_unauthorized(client: TestClient, path: str) -> None:
+def test_wrong_signature_without_email_is_unauthorized(client: TestClient, subtests: pytest.Subtests) -> None:
     attacker_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     claims = {"iss": "https://identity.example.com/", "aud": "umbod-api", "sub": "admin-123", "groups": ["umbod-admins"], "exp": int(time()) + 600}
-    response = client.get(path, headers={"Authorization": "Bearer " + jwt.encode(claims, attacker_key, algorithm="RS256", headers={"kid": "trusted-key"})})
-    assert response.status_code == 401
+    headers = {"Authorization": "Bearer " + jwt.encode(claims, attacker_key, algorithm="RS256", headers={"kid": "trusted-key"})}
+    _assert_unauthorized(client, subtests, headers, _PROTECTED_PATHS)
 
 
 def test_non_admin_without_email_has_profile_but_administration_remains_forbidden(client: TestClient, signing_key: rsa.RSAPrivateKey) -> None:
@@ -265,15 +275,16 @@ def test_non_admin_without_email_has_profile_but_administration_remains_forbidde
     assert client.get("/api/admin/groups", headers=headers).status_code == 403
 
 
-@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_forwarded_access_token_takes_precedence_over_wrong_audience_id_token(
-    client: TestClient, signing_key: rsa.RSAPrivateKey, path: str
+    client: TestClient, signing_key: rsa.RSAPrivateKey, subtests: pytest.Subtests
 ) -> None:
-    response = client.get(path, headers={
+    headers = {
         "X-Auth-Request-Access-Token": _token(signing_key, "https://identity.example.com/", "umbod-api"),
         "Authorization": "Bearer " + _token(signing_key, "https://identity.example.com/", "web-client-id"),
-    })
-    assert response.status_code == 200
+    }
+    for path in _PROTECTED_PATHS:
+        with subtests.test(path=path):
+            assert client.get(path, headers=headers).status_code == 200
 
 
 @pytest.mark.parametrize("issuer,audience", [("", "umbod-api"), ("https://identity.example.com/", "")])
@@ -313,15 +324,3 @@ def test_production_root_caller_retains_real_issuer_and_provenance(
         "subject": {"issuer": {"value": "https://identity.example.com/"}, "subject": "admin-123"},
     }
     assert client.get("/api/me/docs", headers={"Authorization": "Bearer " + token}).status_code == 200
-
-
-@pytest.mark.parametrize("path", ["/api/probe", "/api/me/docs"])
-@pytest.mark.parametrize("selected", ["", "invalid"])
-def test_shared_production_header_precedence_never_retries_valid_bearer(
-    client: TestClient, signing_key: rsa.RSAPrivateKey, path: str, selected: str,
-) -> None:
-    response = client.get(path, headers={
-        "X-Auth-Request-Access-Token": selected,
-        "Authorization": "Bearer " + _token(signing_key, "https://identity.example.com/", "umbod-api"),
-    })
-    assert response.status_code == 401

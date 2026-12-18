@@ -1,6 +1,5 @@
 import json
 from datetime import datetime, timezone
-from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
@@ -24,25 +23,27 @@ from .test_tools import root_id
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("patch", [
-    {"query": ""}, {"query": " \n "}, {"query": "a" * 201}, {"query": None},
-    {"query": 1}, {"query": True}, {"query": []}, {"node_id": 1},
-    {"recipient_type": None}, {"recipient_type": ""}, {"recipient_type": "both"},
-    {"recipient_type": ["group"]}, {"recipient_type": True},
-    *[{field: "SECRET"} for field in ("issuer", "subject", "limit", "offset", "unknown")],
-])
 async def test_invalid_search_never_captures_or_constructs_service(
-    sharing_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, patch: dict[str, Any],
+    sharing_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
+    patches = (
+        {"query": ""}, {"query": " \n "}, {"query": "a" * 201}, {"query": None},
+        {"query": 1}, {"query": True}, {"query": []}, {"node_id": 1},
+        {"recipient_type": None}, {"recipient_type": ""}, {"recipient_type": "both"},
+        {"recipient_type": ["group"]}, {"recipient_type": True},
+        *[{field: "SECRET"} for field in ("issuer", "subject", "limit", "offset", "unknown")],
+    )
     factory = Mock()
     monkeypatch.setattr(sharing_validation_mcp.services, "sharing", factory)
-    captures = sharing_validation_mcp.callers.count
     async with Client(sharing_validation_mcp.server) as client:
-        result = await client.call_tool(LIST, {"node_id": str(uuid4()), "query": "name", **patch}, raise_on_error=False)
-    assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
-    assert result.structured_content is None
-    assert sharing_validation_mcp.callers.count == captures
-    factory.assert_not_called()
+        for patch in patches:
+            with subtests.test(patch=patch):
+                captures = sharing_validation_mcp.callers.count
+                result = await client.call_tool(LIST, {"node_id": str(uuid4()), "query": "name", **patch}, raise_on_error=False)
+                assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
+                assert result.structured_content is None
+                assert sharing_validation_mcp.callers.count == captures
+                factory.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -245,15 +246,16 @@ async def test_global_limit_is_fifty_eligible_recipients_with_group_first_orderi
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["search_users", "filesystem_list_sharing_groups"])
 async def test_removed_tool_names_cannot_be_invoked(
-    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, name: str,
+    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
     factory = Mock()
     monkeypatch.setattr(filesystem_invocation_mcp.services, "sharing", factory)
     captures = filesystem_invocation_mcp.callers.count
     async with Client(filesystem_invocation_mcp.server) as client:
-        result = await client.call_tool(name, {"node_id": str(uuid4()), "query": "Observed"}, raise_on_error=False)
-    assert result.is_error
-    assert filesystem_invocation_mcp.callers.count == captures
-    factory.assert_not_called()
+        for name in ("search_users", "filesystem_list_sharing_groups"):
+            with subtests.test(name=name):
+                result = await client.call_tool(name, {"node_id": str(uuid4()), "query": "Observed"}, raise_on_error=False)
+                assert result.is_error
+                assert filesystem_invocation_mcp.callers.count == captures
+                factory.assert_not_called()

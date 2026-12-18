@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { mount, tick, unmount } from 'svelte';
 import NamespaceWorkspaceTestHarness from './NamespaceWorkspaceTestHarness.test-support.svelte';
 import { NamespaceManagementState } from './namespace-management-state.svelte';
@@ -144,8 +145,8 @@ test('radio changes are local until the native save form submits and status refl
   }
   const saved = { ...entry, revision: 2, groups: [{ group_id: 'readers', access: 'read' as const }] };
   pending.resolve(saved);
-  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-  await vi.waitFor(() => expect(button('Save permissions').disabled).toBe(true));
+  await afterPendingUpdates(() => expect(update).toHaveBeenCalledTimes(2));
+  await afterPendingUpdates(() => expect(button('Save permissions').disabled).toBe(true));
   expect(update).toHaveBeenNthCalledWith(1, entry.id, { name: 'Research', expected_revision: 1, groups: [{ group_id: 'readers', access: 'read' }] });
   expect(update).toHaveBeenLastCalledWith(second.id, { name: 'Archives', expected_revision: 1, groups: [{ group_id: 'readers', access: 'read_write' }] });
   expect(document.querySelector('[role="status"][aria-label="All changes saved"]')).not.toBeNull();
@@ -158,7 +159,7 @@ test('reload conflict recovery requires discard confirmation and cancel keeps th
   await api.update(entry.id, { name: entry.name, expected_revision: 1, groups: [{ group_id: 'readers', access: 'read_write' }] });
   await chooseAccess('Research', 'Read');
   button('Save permissions').click();
-  await vi.waitFor(() => expect(button('Save permissions').disabled).toBe(true));
+  await afterPendingUpdates(() => expect(button('Save permissions').disabled).toBe(true));
   const list = vi.spyOn(api, 'list');
   button('Reload namespaces').click();
   await tick();
@@ -172,7 +173,7 @@ test('reload conflict recovery requires discard confirmation and cancel keeps th
   button('Reload namespaces').click();
   await tick();
   button('Discard changes').click();
-  await vi.waitFor(() => expect(accessRadio('Research', 'Read and write').checked).toBe(true));
+  await afterPendingUpdates(() => expect(accessRadio('Research', 'Read and write').checked).toBe(true));
   expect(list).toHaveBeenCalledTimes(1);
   expect(button('Save permissions').disabled).toBe(true);
 });
@@ -197,7 +198,7 @@ test('creates and edits namespaces in feature-local modals without granting the 
   changeDescription('<img src=x onerror=alert(1)>\nRead first');
   await tick();
   button('Create namespace').click();
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(await api.list()).toMatchObject([{ name: 'Research', revision: 1, groups: [] }]);
   expect(document.querySelector('.namespace-description')?.textContent).toBe('<img src=x onerror=alert(1)>\nRead first');
   expect(document.querySelector('.namespace-description img')).toBeNull();
@@ -215,7 +216,7 @@ test('creates and edits namespaces in feature-local modals without granting the 
   changeDescription('');
   await tick();
   button('Save changes').click();
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(await api.list()).toMatchObject([{ name: 'Archives', revision: 2, groups: [] }]);
   expect(button('Edit Archives')).toBeDefined();
   expect((await api.list())[0].description).toBe('');
@@ -248,7 +249,7 @@ test('retains the groups sidebar and assigns namespace access independently for 
   expect(accessRadio('Research', 'Read and write').checked).toBe(true);
   await chooseAccess('Research', 'No access');
   button('Save permissions').click();
-  await vi.waitFor(async (): Promise<void> => expect(await api.list()).toMatchObject([{ groups: [{ group_id: 'a', access: 'read' }] }]));
+  await afterPendingUpdates(async (): Promise<void> => expect(await api.list()).toMatchObject([{ groups: [{ group_id: 'a', access: 'read' }] }]));
   expect(document.querySelector('dialog')).toBeNull();
   expect(accessRadio('Research', 'No access').checked).toBe(true);
   expect(document.querySelector('aside[aria-label="Groups"]')).toBe(sidebar);
@@ -261,7 +262,7 @@ test('recovers stale access separately from namespace creation and preserves oth
   await api.update(initial.id, { name: 'Research', expected_revision: 1, groups: [{ group_id: 'other', access: 'read_write' }] });
   await chooseAccess('Research', 'Read');
   button('Save permissions').click();
-  await vi.waitFor(() => expect(document.querySelector('.admin-save-action__status')?.getAttribute('aria-label')).toContain('Namespace access changed'));
+  await afterPendingUpdates(() => expect(document.querySelector('.admin-save-action__status')?.getAttribute('aria-label')).toContain('Namespace access changed'));
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Namespace access changed. Reload and review');
   expect(accessGroup('Research').disabled).toBe(true);
   button('Add Namespace').click();
@@ -272,10 +273,10 @@ test('recovers stale access separately from namespace creation and preserves oth
   button('Reload namespaces').click();
   await tick();
   button('Discard changes').click();
-  await vi.waitFor(() => expect(accessGroup('Research').disabled).toBe(false));
+  await afterPendingUpdates(() => expect(accessGroup('Research').disabled).toBe(false));
   await chooseAccess('Research', 'Read');
   button('Save permissions').click();
-  await vi.waitFor(async (): Promise<void> => expect((await api.list())[0].groups).toEqual([
+  await afterPendingUpdates(async (): Promise<void> => expect((await api.list())[0].groups).toEqual([
     { group_id: 'other', access: 'read_write' }, { group_id: 'readers', access: 'read' }
   ]));
 });
@@ -291,7 +292,7 @@ test('creates namespaces independently when no group exists without offering gro
   changeName('Archives');
   await tick();
   button('Create namespace').click();
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(await api.list()).toHaveLength(2);
 });
 
@@ -343,7 +344,7 @@ test('protects the name modal against dismissal and duplicate submission while s
   expect(descriptionInput().closest('fieldset')?.disabled).toBe(true);
   expect(create).toHaveBeenCalledTimes(1);
   pending.resolve({ id: crypto.randomUUID(), root_node_id: crypto.randomUUID(), name: 'Saved namespace', description: '', root_revision: 1, revision: 1, groups: [] });
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(button('Edit Saved namespace')).toBeDefined();
 });
 
@@ -356,7 +357,7 @@ test('explains a duplicate global namespace name without creating a group-specif
   changeName('Research');
   await tick();
   button('Create namespace').click();
-  await vi.waitFor(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('A shared namespace with this name already exists.'));
+  await afterPendingUpdates(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('A shared namespace with this name already exists.'));
   expect(nameInput().value).toBe('Research');
   expect(await api.list()).toHaveLength(1);
   button('Cancel').click();
@@ -373,7 +374,7 @@ test('retains the modal and name after a failed save', async (): Promise<void> =
   changeName('Retry draft');
   await tick();
   button('Create namespace').click();
-  await vi.waitFor(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('Could not save shared namespace.'));
+  await afterPendingUpdates(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('Could not save shared namespace.'));
   expect(nameInput().value).toBe('Retry draft');
   expect(button('Create namespace').disabled).toBe(false);
 });
@@ -389,14 +390,14 @@ test('refreshes a rename conflict without replacing another group’s concurrent
   await api.update(initial.id, { name: 'Concurrent change', description: 'Concurrent description', expected_root_revision: 1, expected_revision: 1, groups: [{ group_id: 'readers', access: 'read_write' }] });
   await tick();
   button('Save changes').click();
-  await vi.waitFor(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Namespace changed'));
+  await afterPendingUpdates(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Namespace changed'));
   expect(button('Save changes').disabled).toBe(true);
   button('Refresh revision').click();
-  await vi.waitFor(() => expect(button('Save changes').disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Save changes').disabled).toBe(false));
   expect(nameInput().value).toBe('My draft');
   expect(descriptionInput().value).toBe('My description');
   button('Save changes').click();
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(await api.list()).toMatchObject([{ name: 'My draft', description: 'My description', root_revision: 3, revision: 3, groups: [{ group_id: 'readers', access: 'read_write' }] }]);
 });
 
@@ -434,7 +435,7 @@ test('requires confirmation and removes only the confirmed namespace after one p
   expect(remove).toHaveBeenCalledExactlyOnceWith(target.id, { expected_revision: 1, expected_root_revision: 1 });
 
   pending.resolve();
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(state?.selected).toBeNull();
   expect(document.querySelector('button[aria-label="Delete namespace: Research"]')).toBeNull();
   expect(button('Delete namespace: Archives')).toBeDefined();
@@ -461,7 +462,7 @@ test('blocks deletion while permission edits are unsaved or being saved', async 
   await tick();
   expect(action.disabled).toBe(true);
   pending.resolve((await api.list())[0]);
-  await vi.waitFor(() => expect(action.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(action.disabled).toBe(false));
   expect(remove).not.toHaveBeenCalled();
 });
 
@@ -478,7 +479,7 @@ test('refreshes stale confirmation and requires another confirmation with both r
     name: 'Updated research', groups: [], description: 'New', expected_revision: 1, expected_root_revision: 1
   });
   button('Delete namespace', dialog()).click();
-  await vi.waitFor(() => expect(button('Delete namespace: Updated research').disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Delete namespace: Updated research').disabled).toBe(false));
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Namespace changed');
   expect(document.querySelector('dialog')).toBeNull();
   expect(list).toHaveBeenCalledTimes(1);
@@ -488,7 +489,7 @@ test('refreshes stale confirmation and requires another confirmation with both r
   await tick();
   expect(dialog().textContent).toContain('Updated research');
   button('Delete namespace', dialog()).click();
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(remove).toHaveBeenCalledTimes(2);
   expect(remove).toHaveBeenLastCalledWith(target.id, { expected_revision: refreshed.revision, expected_root_revision: refreshed.root_revision });
   expect(document.body.textContent).toContain('No shared namespaces');
@@ -506,7 +507,7 @@ test.each([
   button('Delete namespace: Research').click();
   await tick();
   button('Delete namespace', dialog()).click();
-  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(message));
+  await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(message));
   expect(document.querySelector('dialog')).toBeNull();
   expect(button('Delete namespace: Research').disabled).toBe(false);
   expect(list).not.toHaveBeenCalled();
@@ -525,6 +526,6 @@ test('shows namespace loading failures with reload outside the name modal', asyn
   await tick();
   expect(document.body.textContent).not.toContain('No shared namespaces');
   button('Reload namespaces').click();
-  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).toBeNull());
-  await vi.waitFor(() => expect(document.body.textContent).toContain('No shared namespaces'));
+  await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')).toBeNull());
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('No shared namespaces'));
 });

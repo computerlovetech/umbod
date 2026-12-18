@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { InMemoryPersonalAccessTokens } from '#lib/personal-access-tokens/in-memory-api.test-support.js';
 import type { ClipboardWriter } from '#lib/admin/clipboard.js';
@@ -60,7 +61,7 @@ function agentLogsCheckbox(target: ParentNode): HTMLInputElement {
 }
 
 async function openCreate(target: ParentNode): Promise<HTMLDialogElement> {
-  await vi.waitFor(() => expect(button(target, 'Create access token').disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button(target, 'Create access token').disabled).toBe(false));
   button(target, 'Create access token').click();
   await tick();
   return element<HTMLDialogElement>(target, 'dialog');
@@ -70,7 +71,7 @@ it('reports denied access without creation or token actions', async (): Promise<
   const api = new InMemoryPersonalAccessTokens();
   api.failure = new HttpError(403, 'Forbidden', null);
   const target = render(api);
-  await vi.waitFor(() => expect(target.textContent).toContain('Your account cannot manage personal access tokens on this instance.'));
+  await afterPendingUpdates(() => expect(target.textContent).toContain('Your account cannot manage personal access tokens on this instance.'));
   expect(target.querySelector('form, dialog, button')).toBeNull();
   expect(target.textContent).not.toContain('Simulated development identities');
 });
@@ -79,7 +80,7 @@ it.each([401, 403])('Local mode does not offer sign-in when access tokens return
   const api = new InMemoryPersonalAccessTokens();
   api.failure = status === 401 ? new AuthenticationRequiredError() : new HttpError(status, 'Forbidden', null);
   const target = render(api, undefined, resolveWorkspaceSession('local'));
-  await vi.waitFor(() => expect(target.textContent).toContain('Access tokens are unavailable in this workspace.'));
+  await afterPendingUpdates(() => expect(target.textContent).toContain('Access tokens are unavailable in this workspace.'));
   expect(target.querySelector('form, dialog, button')).toBeNull();
 });
 
@@ -87,7 +88,7 @@ it('opens the form on demand, selects options and updates the list after issuanc
   const api = new InMemoryPersonalAccessTokens();
   const copied: string[] = [];
   const target = render(api, { writeText: async (value: string): Promise<void> => { copied.push(value); } });
-  await vi.waitFor(() => expect(target.textContent).toContain('No personal access tokens.'));
+  await afterPendingUpdates(() => expect(target.textContent).toContain('No personal access tokens.'));
   expect(target.querySelector('form, dialog, details')).toBeNull();
   expect(target.textContent).not.toContain('Refresh');
   expect(button(target, 'Create access token').querySelector('svg[aria-hidden="true"]')).not.toBeNull();
@@ -105,16 +106,16 @@ it('opens the form on demand, selects options and updates the list after issuanc
   const options = [...dialog.querySelectorAll<HTMLElement>('[role="option"]')];
   expect(options.map((option): string | null | undefined => option.querySelector('span')?.textContent)).toEqual(['7 days', '30 days', '60 days', '90 days', 'Never']);
   options[0].click();
-  await vi.waitFor(() => expect(expiration.textContent).toContain('7 days'));
+  await afterPendingUpdates(() => expect(expiration.textContent).toContain('7 days'));
   expect(api.createCalls).toBe(0);
   fillName(dialog, 'Agent logs');
   button(dialog, 'Create token').click();
-  await vi.waitFor(() => expect(element<HTMLElement>(dialog, '[role="alert"]').textContent).toBe('Select at least one permission.'));
+  await afterPendingUpdates(() => expect(element<HTMLElement>(dialog, '[role="alert"]').textContent).toBe('Select at least one permission.'));
   expect(api.createCalls).toBe(0);
   permission.click();
   expect(permission.checked).toBe(true);
   button(dialog, 'Create token').click();
-  await vi.waitFor(() => expect(element<HTMLTextAreaElement>(dialog, 'textarea').value).toBe('test-only-secret'));
+  await afterPendingUpdates(() => expect(element<HTMLTextAreaElement>(dialog, 'textarea').value).toBe('test-only-secret'));
   expect(dialog.querySelector('form, input')).toBeNull();
   expect(document.activeElement).toBe(element<HTMLTextAreaElement>(dialog, 'textarea'));
   const list = element<HTMLUListElement>(target, 'ul[aria-label="Personal access tokens"]');
@@ -124,9 +125,9 @@ it('opens the form on demand, selects options and updates the list after issuanc
   expect(api.listCalls).toBe(1);
   expect(copied).toEqual([]);
   button(dialog, 'Copy token').click();
-  await vi.waitFor(() => expect(copied).toHaveLength(1));
+  await afterPendingUpdates(() => expect(copied).toHaveLength(1));
   expect(copied).toEqual(['test-only-secret']);
-  await vi.waitFor(() => expect(element<HTMLElement>(dialog, '[role="status"]').textContent).toBe('Token copied.'));
+  await afterPendingUpdates(() => expect(element<HTMLElement>(dialog, '[role="status"]').textContent).toBe('Token copied.'));
   button(dialog, 'Done').click();
   await tick();
   expect(target.querySelector('dialog, textarea')).toBeNull();
@@ -138,7 +139,7 @@ it('opens the form on demand, selects options and updates the list after issuanc
   button(reopened, 'Cancel').click();
   await tick();
   button(target, 'Delete Agent logs').click();
-  await vi.waitFor(() => expect(list.textContent).toContain('No personal access tokens.'));
+  await afterPendingUpdates(() => expect(list.textContent).toContain('No personal access tokens.'));
   expect(api.listCalls).toBe(1);
   expect(target.textContent).not.toContain('test-only-secret');
 });
@@ -158,7 +159,7 @@ it('creates and displays an access token that never expires', async (): Promise<
   agentLogsCheckbox(dialog).click();
   button(dialog, 'Create token').click();
   const list = element<HTMLUListElement>(target, 'ul[aria-label="Personal access tokens"]');
-  await vi.waitFor(() => expect(list.textContent).toContain('Never expires'));
+  await afterPendingUpdates(() => expect(list.textContent).toContain('Never expires'));
   expect(api.rows[0]?.expires_at).toBeNull();
   expect(list.querySelector('time')).toBeNull();
 });
@@ -173,7 +174,7 @@ it('lists every token by default and matches a selected scope within a combined-
   ];
   const target = render(api);
   const rows = (): string[] => [...target.querySelectorAll('ul[aria-label="Personal access tokens"] > li')].map((row): string => row.textContent ?? '');
-  await vi.waitFor(() => expect(rows()).toHaveLength(2));
+  await afterPendingUpdates(() => expect(rows()).toHaveLength(2));
   expect(rows()[0]).toContain('Files · read, Send agent logs');
   expect(rows()[1]).toContain('Tools · read');
   const filter = labelledControl<HTMLButtonElement>(target, 'Permission');
@@ -184,7 +185,7 @@ it('lists every token by default and matches a selected scope within a combined-
   const options = scopeOptions();
   expect(options.map((option): string | undefined => option.querySelector('span')?.textContent)).toEqual(['All permissions', 'Files · read', 'Send agent logs', 'Tools · read']);
   options[2].click();
-  await vi.waitFor(() => expect(filter.textContent).toContain('Send agent logs'));
+  await afterPendingUpdates(() => expect(filter.textContent).toContain('Send agent logs'));
   expect(rows()).toEqual([expect.stringContaining('Combined token')]);
   filter.click();
   await tick();
@@ -200,13 +201,13 @@ it('offers an icon-only delete action for already revoked tokens without changin
   api.rows = [{ ...issued.metadata, status: 'revoked' }];
   await api.create({ name: 'Keep token', expires_at: '2099-01-01T00:00:00Z', permissions: { telemetry: 'write' } });
   const target = render(api);
-  await vi.waitFor(() => expect(target.textContent).toContain('revoked'));
+  await afterPendingUpdates(() => expect(target.textContent).toContain('revoked'));
   const action = button(target, 'Delete Old token');
   expect(action.textContent?.trim()).toBe('');
   expect(action.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   expect(action.parentElement?.querySelector('button:last-of-type')).toBe(action);
   action.click();
-  await vi.waitFor(() => expect(target.textContent).not.toContain('Old token'));
+  await afterPendingUpdates(() => expect(target.textContent).not.toContain('Old token'));
   expect(target.textContent).toContain('Keep token');
   expect(api.rows.map((row): string => row.name)).toEqual(['Keep token']);
 });
@@ -230,7 +231,7 @@ it('blocks duplicate submission and dismissal while issuing', async (): Promise<
   expect(dialog.open).toBe(true);
   expect(api.createCalls).toBe(1);
   finish();
-  await vi.waitFor(() => expect(dialog.querySelector('textarea')).not.toBeNull());
+  await afterPendingUpdates(() => expect(dialog.querySelector('textarea')).not.toBeNull());
   dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
   await tick();
   expect(target.querySelector('dialog, textarea')).toBeNull();
@@ -246,7 +247,7 @@ it('allows dismissal while copying and fences the late result', async (): Promis
   fillName(dialog, 'Copy token');
   agentLogsCheckbox(dialog).click();
   button(dialog, 'Create token').click();
-  await vi.waitFor(() => expect(dialog.querySelector('textarea')).not.toBeNull());
+  await afterPendingUpdates(() => expect(dialog.querySelector('textarea')).not.toBeNull());
   button(dialog, 'Copy token').click();
   await tick();
   expect(button(dialog, 'Done').disabled).toBe(false);
@@ -266,7 +267,7 @@ it('removes secret output on unmount and never renders a late issued secret', as
   fillName(dialog, 'First token');
   agentLogsCheckbox(dialog).click();
   button(dialog, 'Create token').click();
-  await vi.waitFor(() => expect(target.querySelector('textarea')).not.toBeNull());
+  await afterPendingUpdates(() => expect(target.querySelector('textarea')).not.toBeNull());
   const cleanup = cleanups.pop();
   if (!cleanup) throw new Error('Missing cleanup');
   await cleanup();
@@ -292,7 +293,7 @@ it('shows a sanitized load error with no refresh control', async (): Promise<voi
   const api = new InMemoryPersonalAccessTokens();
   api.failure = new Error('secret backend details');
   const target = render(api);
-  await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('Could not load personal access tokens.'));
+  await afterPendingUpdates(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('Could not load personal access tokens.'));
   expect(target.textContent).not.toContain('secret backend details');
   expect(target.textContent).not.toContain('Refresh');
   expect(target.querySelector('dialog, button')).toBeNull();

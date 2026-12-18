@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
+import pytest
+
 
 APP_ROOT = Path(__file__).parents[3]
 
@@ -12,6 +14,20 @@ APP_ROOT = Path(__file__).parents[3]
 def authentication_compose_configuration(
     overrides: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
+    return json.loads(_render_authentication_compose(overrides or {}))
+
+
+@pytest.fixture(scope="module")
+def default_compose_json() -> str:
+    return _render_authentication_compose({})
+
+
+@pytest.fixture
+def configuration(default_compose_json: str) -> dict[str, Any]:
+    return json.loads(default_compose_json)
+
+
+def _render_authentication_compose(overrides: dict[str, str]) -> str:
     environment = {
         **os.environ,
         "UMBOD_OIDC_DOMAIN": "login.example.test",
@@ -28,7 +44,7 @@ def authentication_compose_configuration(
         "PUBLIC_AUTH0_DOMAIN": "",
         "PUBLIC_AUTH0_CLIENT_ID": "",
         "PUBLIC_LOGOUT_RETURN_URL": "",
-        **(overrides or {}),
+        **overrides,
     }
     compose_path = environment.get(
         "UMBOD_PROXY_COMPOSE_FILE", str(APP_ROOT / "docker-compose.yml")
@@ -51,7 +67,7 @@ def authentication_compose_configuration(
         capture_output=True,
         text=True,
     )
-    return json.loads(result.stdout)
+    return result.stdout
 
 
 def test_local_api_and_mcp_receive_the_same_simulation_settings() -> None:
@@ -68,8 +84,7 @@ def test_local_api_and_mcp_receive_the_same_simulation_settings() -> None:
         assert {name: environment[name] for name in simulation} == simulation
 
 
-def test_admin_authentication_headers_are_aligned_across_services() -> None:
-    configuration = authentication_compose_configuration()
+def test_admin_authentication_headers_are_aligned_across_services(configuration: dict[str, Any]) -> None:
     services = configuration["services"]
     proxy_labels = services["oauth2-proxy"]["labels"]
     api_header = services["api"]["environment"]["UMBOD_ADMIN_JWT_HEADER"]
@@ -104,8 +119,7 @@ def test_admin_authentication_headers_are_aligned_across_services() -> None:
     )
 
 
-def test_browser_pages_use_gateway_upstream_without_error_middleware() -> None:
-    configuration = authentication_compose_configuration()
+def test_browser_pages_use_gateway_upstream_without_error_middleware(configuration: dict[str, Any]) -> None:
     services = configuration["services"]
     frontend_labels = services["frontend"]["labels"]
     for router in ("umbod-frontend", "umbod-frontend-secure"):
@@ -127,8 +141,8 @@ def test_browser_pages_use_gateway_upstream_without_error_middleware() -> None:
     assert "static://" not in alpha
 
 
-def test_browser_api_uses_authenticated_python_router_without_html_redirect() -> None:
-    services = authentication_compose_configuration()["services"]
+def test_browser_api_uses_authenticated_python_router_without_html_redirect(configuration: dict[str, Any]) -> None:
+    services = configuration["services"]
     api_labels = services["api"]["labels"]
     for router in ("umbod-browser-api", "umbod-browser-api-secure"):
         prefix = f"traefik.http.routers.{router}"
@@ -154,8 +168,8 @@ def test_browser_api_uses_authenticated_python_router_without_html_redirect() ->
     assert not any("stripprefix" in label.lower() for label in api_labels)
 
 
-def test_public_signed_out_and_favicon_routes_bypass_authentication() -> None:
-    services = authentication_compose_configuration()["services"]
+def test_public_signed_out_and_favicon_routes_bypass_authentication(configuration: dict[str, Any]) -> None:
+    services = configuration["services"]
     labels = services["frontend"]["labels"]
     for router in ("umbod-signed-out", "umbod-signed-out-secure"):
         prefix = f"traefik.http.routers.{router}"
@@ -230,8 +244,8 @@ def test_default_local_logout_configuration_is_null() -> None:
     assert json.loads(generated.stdout)["logout"] is None
 
 
-def test_browser_response_stripping_does_not_change_internal_forwardauth() -> None:
-    services = authentication_compose_configuration()["services"]
+def test_browser_response_stripping_does_not_change_internal_forwardauth(configuration: dict[str, Any]) -> None:
+    services = configuration["services"]
     frontend_labels = services["frontend"]["labels"]
     stripping_prefix = (
         "traefik.http.middlewares.umbod-browser-response.headers.customresponseheaders"
@@ -303,8 +317,8 @@ def test_browser_response_stripping_does_not_change_internal_forwardauth() -> No
     ].endswith("/oauth2/auth")
 
 
-def test_browser_zip_routes_match_only_named_archives_in_the_public_router() -> None:
-    labels = authentication_compose_configuration()["services"]["frontend"]["labels"]
+def test_browser_zip_routes_match_only_named_archives_in_the_public_router(configuration: dict[str, Any]) -> None:
+    labels = configuration["services"]["frontend"]["labels"]
     for router in ("umbod-install", "umbod-install-secure"):
         rule = labels[f"traefik.http.routers.{router}.rule"]
         assert "(Method(`GET`) || Method(`HEAD`)) && PathRegexp" in rule
@@ -315,8 +329,7 @@ def test_browser_zip_routes_match_only_named_archives_in_the_public_router() -> 
         assert re.search(downloads, "/api/install/v1/browser/chatgpt/plugin.zip") is None
 
 
-def test_alpha_provider_fixes_audience_and_does_not_mix_legacy_flags() -> None:
-    configuration = authentication_compose_configuration()
+def test_alpha_provider_fixes_audience_and_does_not_mix_legacy_flags(configuration: dict[str, Any]) -> None:
     proxy = configuration["services"]["oauth2-proxy"]
     command = proxy["command"]
     alpha = configuration["configs"]["oauth2-proxy-alpha"]["content"]
@@ -360,8 +373,8 @@ def test_alpha_provider_fixes_audience_and_does_not_mix_legacy_flags() -> None:
     assert "offline_access" in alpha
 
 
-def test_https_gateway_contract_preserves_secure_csrf_cookie_configuration() -> None:
-    services = authentication_compose_configuration()["services"]
+def test_https_gateway_contract_preserves_secure_csrf_cookie_configuration(configuration: dict[str, Any]) -> None:
+    services = configuration["services"]
     proxy = services["oauth2-proxy"]
     labels = proxy["labels"]
     prefix = "traefik.http.middlewares.umbod-admin-forwarded-https.headers.customrequestheaders"

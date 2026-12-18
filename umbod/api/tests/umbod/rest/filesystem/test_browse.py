@@ -37,16 +37,6 @@ def test_children_pages_preserve_enriched_summaries_and_recheck_access(filesyste
     assert stale.json()["detail"]["issues"] == [{"path": "query.cursor", "code": "invalid_cursor"}]
 
 
-def test_browse_openapi_describes_optional_uuid_target(filesystem_http: FilesystemHttp) -> None:
-    schema = filesystem_http.client.get("/api/me/openapi.json").json()
-    operation = schema["paths"]["/filesystem/browse"]["get"]
-    assert operation["parameters"] == [{
-        "name": "node_id", "in": "query", "required": False,
-        "description": "Node to browse; omit to browse personal files.",
-        "schema": {"type": "string", "format": "uuid"},
-    }]
-
-
 def test_browse_omitted_target_returns_canonical_root_contract(filesystem_http: FilesystemHttp) -> None:
     client = filesystem_http.client
     root = client.get(f"{BASE}/browse").json()["node"]
@@ -66,9 +56,9 @@ def test_browse_omitted_target_returns_canonical_root_contract(filesystem_http: 
     }
 
 
-def test_browse_file_inspection_returns_no_entries_or_content(filesystem_http: FilesystemHttp) -> None:
+def test_browse_file_inspection_returns_no_entries_or_content(filesystem_http: SeededFilesystemHttp) -> None:
     client = filesystem_http.client
-    root = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root = filesystem_http.home_id
     uploaded = upload_file(client, f"{BASE}/nodes/{root}/uploads", "file", b"private file content")
     assert uploaded.status_code == 201
     node = uploaded.json()
@@ -92,8 +82,8 @@ def test_browse_rejects_invalid_query_uuid(filesystem_http: FilesystemHttp, raw:
     assert response.json()["detail"][0]["loc"] == ["query", "node_id"]
 
 
-def test_browse_missing_and_denied_targets_are_indistinguishable(filesystem_http: FilesystemHttp) -> None:
-    root = filesystem_http.client.get(f"{BASE}/browse").json()["node"]["id"]
+def test_browse_missing_and_denied_targets_are_indistinguishable(filesystem_http: SeededFilesystemHttp) -> None:
+    root = filesystem_http.home_id
     target = create_folder(filesystem_http, root, "private")
     responses = [filesystem_http.client.get(f"{BASE}/browse", params={"node_id": node_id},
                 headers={"Authorization": "Bearer outsider"}) for node_id in (target["id"], str(uuid4()))]

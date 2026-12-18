@@ -674,7 +674,9 @@ def test_openapi_documents_discovery_and_matching_source_config(
             }
 
 
-def test_openapi_documents_source_headers_and_errors(client: TestClient) -> None:
+def test_openapi_documents_source_headers_errors_and_delete_contract(
+    client: TestClient,
+) -> None:
     response = client.get("/api/admin/openapi.json")
     assert response.status_code == 200
     paths = response.json()["paths"]
@@ -690,16 +692,14 @@ def test_openapi_documents_source_headers_and_errors(client: TestClient) -> None
     assert put["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/ConflictResponse"
     )
-
-
-def test_openapi_documents_delete_query_and_empty_response(client: TestClient) -> None:
-    paths = client.get("/api/admin/openapi.json").json()["paths"]
     delete = paths["/skill-sources/{source_id}"]["delete"]
-    version = next(
+    versions = [
         parameter
         for parameter in delete["parameters"]
         if parameter["name"] == "expected_configuration_version"
-    )
+    ]
+    assert len(versions) == 1
+    version = versions[0]
 
     assert version["in"] == "query"
     assert version["required"] is True

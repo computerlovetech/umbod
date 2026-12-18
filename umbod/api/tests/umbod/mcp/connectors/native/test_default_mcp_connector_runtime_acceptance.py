@@ -57,7 +57,7 @@ async def test_default_public_mcp_has_connector_tool_registry_without_initial_co
     assert not any((tool.name.startswith('test_') for tool in tools))
 
 @pytest.mark.asyncio
-async def test_projection_replays_native_activation_and_advances_delivery_checkpoint() -> None:
+async def test_projection_without_api_base_url_bootstraps_and_replays_native_activation() -> None:
     config = await _default_public_app_config()
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
@@ -65,6 +65,7 @@ async def test_projection_replays_native_activation_and_advances_delivery_checkp
         app = await build_starlette_app(context)
         async with app.router.lifespan_context(app):
             assert context.mcp.runtime_projection_health.ready
+            assert not context.mcp.runtime_projection_health.failed
             await _configure_connector(context.mcp, 'test', True)
             await context.mcp.capability_activation_store.set_status(CapabilityRef(connector_kind='native', connector_id='test', capability_kind='tool', capability_key='echo'), ActivationStatus.ENABLED)
             stream = DatabaseEventStream(context.persistence_runtime.database)
@@ -75,20 +76,6 @@ async def test_projection_replays_native_activation_and_advances_delivery_checkp
             assert context.mcp.runtime_projection_health.last_applied_sequence == event.sequence
     finally:
         await context.persistence_runtime.shutdown()
-
-@pytest.mark.asyncio
-async def test_missing_api_base_url_bootstraps_durable_projection_without_http_source_options() -> None:
-    config = await _default_public_app_config()
-    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
-    try:
-        app = await build_starlette_app(context)
-        async with app.router.lifespan_context(app):
-            assert context.mcp.runtime_projection_health.ready
-            assert not context.mcp.runtime_projection_health.failed
-    finally:
-        await context.persistence_runtime.shutdown()
-
 
 @pytest.mark.asyncio
 async def test_no_api_bootstrap_preserves_explicit_host_owned_initial_configuration() -> None:

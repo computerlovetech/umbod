@@ -276,31 +276,35 @@ def test_reset_releases_mapping_target_for_deletion(client: TestClient) -> None:
     assert response.status_code == 204
 
 
-@pytest.mark.parametrize("method", ["GET", "PATCH"])
 def test_provider_claim_mapping_does_not_grant_admin_access(
-    client: TestClient, method: str
+    client: TestClient, subtests: pytest.Subtests
 ) -> None:
     user = _headers("provider-staff")
-    assert client.request(method, _PATH, json=_RESET, headers=user).status_code == 403
+    methods = ("GET", "PATCH")
+    for method in methods:
+        with subtests.test(method=method, phase="before mapping"):
+            assert client.request(method, _PATH, json=_RESET, headers=user).status_code == 403
+
     _register(client, _RULE["group_id"])
     saved = _set(client, {**_RULE, "external_value": "provider-staff"})
 
-    assert client.request(method, _PATH, json=_RESET, headers=user).status_code == 403
-    assert client.get(_PATH, headers=_ADMIN).json() == saved
+    for method in methods:
+        with subtests.test(method=method, phase="after mapping"):
+            assert client.request(method, _PATH, json=_RESET, headers=user).status_code == 403
+            assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
-@pytest.mark.parametrize("method", ["GET", "PATCH"])
 @pytest.mark.parametrize("mode", ["jwt", "disabled"])
 def test_non_authenticated_or_disabled_mode_cannot_use_resource(
-    method: str,
+    subtests: pytest.Subtests,
     mode: str,
 ) -> None:
     headers = _ADMIN if mode == "disabled" else {}
     with _client(mode) as client:
-        assert (
-            client.request(method, _PATH, json=_RESET, headers=headers).status_code
-            == 401
-        )
+        for method in ("GET", "PATCH"):
+            with subtests.test(method=method, mode=mode):
+                response = client.request(method, _PATH, json=_RESET, headers=headers)
+                assert response.status_code == 401
 
 
 def test_database_read_failure_does_not_return_built_in_default(

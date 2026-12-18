@@ -1,7 +1,7 @@
 from asyncio import CancelledError, Event, create_task, wait_for
 from collections import deque
 from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
@@ -33,7 +33,7 @@ from umbod.core.connectors.portable.ports import HttpDispatch, PortableExecution
 from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, MontyPortableSandbox, portable_sdk_mount
 
 
-pytestmark = pytest.mark.asyncio
+pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 _FIXTURES = Path(__file__).with_name("fixtures")
 _ISSUE_PATH = ("projects", "42", "issues")
@@ -72,11 +72,23 @@ class GatedTransport:
         return RawHttpResponse(200, b"[7]")
 
 
-@pytest_asyncio.fixture
-async def sandbox() -> AsyncIterator[MontyPortableSandbox]:
+@asynccontextmanager
+async def _open_sandbox() -> AsyncIterator[MontyPortableSandbox]:
     with portable_sdk_mount() as mount:
         async with AsyncMonty(max_processes=2) as pool:
             yield MontyPortableSandbox(pool, mount)
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def sandbox() -> AsyncIterator[MontyPortableSandbox]:
+    async with _open_sandbox() as shared:
+        yield shared
+
+
+@pytest_asyncio.fixture(loop_scope="module")
+async def isolated_sandbox() -> AsyncIterator[MontyPortableSandbox]:
+    async with _open_sandbox() as isolated:
+        yield isolated
 
 
 @pytest.fixture
@@ -87,6 +99,11 @@ def transport() -> RecordingTransport:
 @pytest.fixture
 def runtime(sandbox: MontyPortableSandbox, transport: RecordingTransport) -> PortableConnectorRuntime:
     return PortableConnectorRuntime(sandbox, transport, _LIMITS)
+
+
+@pytest.fixture
+def isolated_runtime(isolated_sandbox: MontyPortableSandbox, transport: RecordingTransport) -> PortableConnectorRuntime:
+    return PortableConnectorRuntime(isolated_sandbox, transport, _LIMITS)
 
 
 def _source(name: str) -> str:
@@ -500,12 +517,12 @@ async def test_runtime_rejects_different_source_even_with_the_same_manifest(
 
 
 async def test_sandbox_recursion_budget_rejects_loading(
-    runtime: PortableConnectorRuntime, transport: RecordingTransport
+    isolated_runtime: PortableConnectorRuntime, transport: RecordingTransport
 ) -> None:
     source = _source("greeting.py") + "\ndef recurse():\n    return recurse()\nrecurse()\n"
 
     with pytest.raises(PortableExecutionError, match="Could not load"):
-        await runtime.prepare(source)
+        await isolated_runtime.prepare(source)
     assert not transport.requests
 
 
@@ -524,15 +541,15 @@ async def test_invalid_check_result_is_sanitized(runtime: PortableConnectorRunti
         await runtime.check_configuration(prepared, {"prefix": "Hello"})
 
 
-async def test_unexpected_sdk_result_field_fails_the_check(runtime: PortableConnectorRuntime) -> None:
+async def test_unexpected_sdk_result_field_fails_the_check(isolated_runtime: PortableConnectorRuntime) -> None:
     source = _source("greeting.py").replace(
         'return ConfigurationCheckResult.valid()',
         'return ConfigurationCheckResult(valid=True, unexpected="hidden detail")',
     )
-    prepared = await runtime.prepare(source)
+    prepared = await isolated_runtime.prepare(source)
 
     with pytest.raises(PortableExecutionError, match=r"^Portable connector execution failed[.]$"):
-        await runtime.check_configuration(prepared, {"prefix": "Hello"})
+        await isolated_runtime.check_configuration(prepared, {"prefix": "Hello"})
 
 
 async def test_check_result_filters_reflected_values_and_unknown_fields(runtime: PortableConnectorRuntime) -> None:
@@ -600,11 +617,11 @@ async def test_success_json_is_not_reinterpreted(runtime: PortableConnectorRunti
     'failure = ToolFailure(code="conflict")\n    failure.code = "private"\n    return failure',
     'failure = ToolFailure(code="conflict")\n    failure.code = ["private"]\n    return failure',
 ])
-async def test_invalid_tool_failure_is_sanitized(runtime: PortableConnectorRuntime, body: str) -> None:
-    prepared = await runtime.prepare(_tool_source(body))
+async def test_invalid_tool_failure_is_sanitized(isolated_runtime: PortableConnectorRuntime, body: str) -> None:
+    prepared = await isolated_runtime.prepare(_tool_source(body))
 
     with pytest.raises(PortableExecutionError, match=r"^Portable connector execution failed\.$"):
-        await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
+        await isolated_runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
 
 
 @pytest.mark.parametrize("forged", [
@@ -671,9 +688,9 @@ async def test_host_call_budget_rejects_extra_requests(
     assert len(transport.requests) == 1
 
 
-async def test_execution_deadline_cancels_pending_transport(sandbox: MontyPortableSandbox) -> None:
+async def test_execution_deadline_cancels_pending_transport(isolated_sandbox: MontyPortableSandbox) -> None:
     transport = GatedTransport()
-    runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(1, 8))
+    runtime = PortableConnectorRuntime(isolated_sandbox, transport, PortableExecutionLimits(1, 8))
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
     with pytest.raises(PortableExecutionTimeout, match=r"^Portable connector execution timed out$"):
@@ -703,9 +720,9 @@ async def test_offline_tool_runs_without_http(runtime: PortableConnectorRuntime,
     assert not transport.requests
 
 
-async def test_cancelling_one_invocation_only_drains_its_request(sandbox: MontyPortableSandbox) -> None:
+async def test_cancelling_one_invocation_only_drains_its_request(isolated_sandbox: MontyPortableSandbox) -> None:
     transport = GatedTransport()
-    runtime = PortableConnectorRuntime(sandbox, transport, _LIMITS)
+    runtime = PortableConnectorRuntime(isolated_sandbox, transport, _LIMITS)
     prepared = await runtime.prepare(_source("issue_tracker.py"))
     first = create_task(runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ))
     second = create_task(runtime.invoke_tool(prepared, "read", {"project": "43"}, {}, _READ))

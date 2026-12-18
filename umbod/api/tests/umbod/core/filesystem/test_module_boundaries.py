@@ -35,51 +35,66 @@ def test_filesystem_core_does_not_import_host_filesystem_or_infrastructure() -> 
     assert violations == []
 
 
-@pytest.mark.parametrize("module", [
-    "umbod.core.filesystem",
-    "umbod.core.filesystem.models",
-    "umbod.core.filesystem.ports",
-    "umbod.core.filesystem.errors",
-    "umbod.core.filesystem.namespace",
-    "umbod.core.filesystem.service",
-    "umbod.core.filesystem.authorization",
-    "umbod.core.filesystem.authorization.models",
-    "umbod.core.filesystem.authorization.ports",
-    "umbod.core.filesystem.authorization.errors",
-    "umbod.core.filesystem.authorization.service",
-    "umbod.core.filesystem.browsing",
-    "umbod.core.filesystem.browsing.models",
-    "umbod.core.filesystem.browsing.ports",
-    "umbod.core.filesystem.browsing.service",
-    "umbod.core.filesystem.stores",
-    "umbod.core.filesystem.stores.schema",
-    "umbod.core.filesystem.stores.namespace",
-    "umbod.core.filesystem.stores.access_control",
-    "umbod.core.filesystem.stores.session",
-    "umbod.core.filesystem.stores.transactions",
-    "umbod.core.filesystem.stores.uploads",
-    "umbod.core.filesystem.uploads",
-    "umbod.core.filesystem.uploads.models",
-    "umbod.core.filesystem.uploads.ports",
-    "umbod.core.filesystem.uploads.service",
-    "umbod.core.filesystem.uploads.errors",
-    "umbod.core.filesystem.transactions",
-    "umbod.core.filesystem.creation",
-    "umbod.core.filesystem.creation.ports",
-    "umbod.core.filesystem.creation.service",
-    "umbod.core.filesystem.namespaces",
-    "umbod.core.filesystem.namespaces.models",
-    "umbod.core.filesystem.namespaces.ports",
-    "umbod.core.filesystem.namespaces.service",
-    "umbod.core.filesystem.authorization.resolver",
-])
-def test_importing_filesystem_core_does_not_load_infrastructure(module: str) -> None:
-    program = (
-        f"import importlib, sys; importlib.import_module({module!r}); "
-        "loaded = [name for name in sys.modules if name.startswith('umbod.infrastructure')]; "
-        "raise SystemExit(','.join(loaded) if loaded else 0)"
-    )
-    result = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, check=False)
+@pytest.mark.parametrize(
+    "modules",
+    [
+        (
+            "umbod.core.filesystem",
+            "umbod.core.filesystem.models",
+            "umbod.core.filesystem.ports",
+            "umbod.core.filesystem.errors",
+            "umbod.core.filesystem.namespace",
+            "umbod.core.filesystem.service",
+            "umbod.core.filesystem.authorization",
+            "umbod.core.filesystem.authorization.models",
+            "umbod.core.filesystem.authorization.ports",
+            "umbod.core.filesystem.authorization.errors",
+            "umbod.core.filesystem.authorization.service",
+            "umbod.core.filesystem.authorization.resolver",
+            "umbod.core.filesystem.browsing",
+            "umbod.core.filesystem.browsing.models",
+            "umbod.core.filesystem.browsing.ports",
+            "umbod.core.filesystem.browsing.service",
+            "umbod.core.filesystem.transactions",
+            "umbod.core.filesystem.creation",
+            "umbod.core.filesystem.creation.ports",
+            "umbod.core.filesystem.creation.service",
+            "umbod.core.filesystem.namespaces",
+            "umbod.core.filesystem.namespaces.models",
+            "umbod.core.filesystem.namespaces.ports",
+            "umbod.core.filesystem.namespaces.service",
+        ),
+        (
+            "umbod.core.filesystem.stores",
+            "umbod.core.filesystem.stores.schema",
+            "umbod.core.filesystem.stores.namespace",
+            "umbod.core.filesystem.stores.access_control",
+            "umbod.core.filesystem.stores.session",
+            "umbod.core.filesystem.stores.transactions",
+            "umbod.core.filesystem.stores.uploads",
+        ),
+        (
+            "umbod.core.filesystem.uploads",
+            "umbod.core.filesystem.uploads.models",
+            "umbod.core.filesystem.uploads.ports",
+            "umbod.core.filesystem.uploads.service",
+            "umbod.core.filesystem.uploads.errors",
+        ),
+    ],
+    ids=["core", "stores", "uploads"],
+)
+def test_importing_filesystem_core_does_not_load_infrastructure(modules: tuple[str, ...]) -> None:
+    program = """
+import importlib
+import sys
+
+for module in sys.argv[1:]:
+    importlib.import_module(module)
+    loaded = [name for name in sys.modules if name.startswith('umbod.infrastructure')]
+    if loaded:
+        raise SystemExit(f"{module} loaded {loaded}")
+"""
+    result = subprocess.run([sys.executable, "-c", program, *modules], capture_output=True, text=True, check=False)
 
     assert result.returncode == 0, result.stderr
 
