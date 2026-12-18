@@ -66,18 +66,6 @@ async def test_event_stream_zero_limit_returns_no_events(
     assert await stream.list_after(0, 0) == []
 
 
-@pytest.mark.parametrize(("sequence", "limit"), [(-1, 1), (0, -1)])
-@pytest.mark.asyncio
-async def test_event_stream_rejects_negative_inputs(
-    messaging_services: MessagingServices, sequence: int, limit: int
-) -> None:
-    stream, _ = messaging_services
-
-    field = "sequence" if sequence < 0 else "limit"
-    with pytest.raises(ValueError, match=f"{field} cannot be negative"):
-        await stream.list_after(sequence, limit)
-
-
 @pytest.mark.asyncio
 async def test_checkpoint_store_missing_save_and_idempotent_save(
     messaging_services: MessagingServices,

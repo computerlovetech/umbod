@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import pytest
@@ -58,7 +59,7 @@ class Collector:
 
 
 @pytest.fixture
-def collector() -> Collector:
+def collector() -> Iterator[Collector]:
     metrics = PrometheusRestMetricsRecorder()
     sink = RecordingSink()
     writer = RecordingWriter()
@@ -77,7 +78,8 @@ def collector() -> Collector:
     app.dependency_overrides[get_telemetry_sink] = provide_sink
     app.dependency_overrides[get_analytics_writer] = provide_writer
     accepted = app.dependency_overrides[get_accepted_logs_publisher]()
-    return Collector(TestClient(app), metrics, sink, writer, accepted)
+    with TestClient(app) as client:
+        yield Collector(client, metrics, sink, writer, accepted)
 
 
 def _logs(count: int) -> ExportLogsServiceRequest:

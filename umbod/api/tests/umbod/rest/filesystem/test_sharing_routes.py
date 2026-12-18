@@ -518,41 +518,47 @@ def mixed_policy(
     sharing_http: FilesystemHttp, private_node: dict[str, object], observed_user: str,
 ) -> dict[str, object]:
     path = access_path(private_node)
+    revision = sharing_http.client.get(path).headers["etag"]
     for recipient in (
         {"type": "group", "group_id": "team"},
         {"type": "user", "user_id": observed_user},
     ):
-        revision = sharing_http.client.get(path).headers["etag"]
         response = sharing_http.client.put(
             path, params={"recipient_type": recipient["type"]},
             json={"grants": [{"recipient": recipient, "permissions": ["discover", "read"]}]},
             headers={"If-Match": revision},
         )
         assert response.status_code == 200, response.text
+        revision = response.headers["etag"]
     return private_node
 
 
-@pytest.mark.parametrize("recipient_type", ["group", "user", "both"])
 def test_get_returns_canonical_labeled_recipients_with_one_global_revision(
     sharing_http: FilesystemHttp, mixed_policy: dict[str, object],
-    observed_user: str, recipient_type: str,
+    observed_user: str, subtests: pytest.Subtests,
 ) -> None:
     path = access_path(mixed_policy)
     complete = sharing_http.client.get(path)
-    params = {} if recipient_type == "both" else {"recipient_type": recipient_type}
-    response = sharing_http.client.get(path, params=params)
     expected = [
         {"recipient": {"type": "group", "group_id": "team", "label": "team"}, "permissions": ["discover", "read"], "recursive": True},
         {"recipient": {"type": "user", "user_id": observed_user, "label": "Bob Reader"}, "permissions": ["discover", "read"], "recursive": True},
     ]
-    assert response.status_code == 200
-    assert response.json() == {
-        "node_id": mixed_policy["id"], "revision": complete.json()["revision"],
-        "grants": [grant for grant in expected if recipient_type == "both" or grant["recipient"]["type"] == recipient_type],
-        "blocked_recipients": [],
+    assert complete.status_code == 200
+    policy = complete.json()
+    assert policy == {
+        "node_id": mixed_policy["id"], "revision": policy["revision"],
+        "grants": expected, "blocked_recipients": [],
     }
-    assert response.headers["etag"] == complete.headers["etag"]
-    assert response.headers["cache-control"] == "no-store"
+    assert complete.headers["etag"] == '"' + policy["revision"] + '"'
+    assert complete.headers["cache-control"] == "no-store"
+    for grant in expected:
+        recipient_type = grant["recipient"]["type"]
+        with subtests.test(recipient_type=recipient_type):
+            response = sharing_http.client.get(path, params={"recipient_type": recipient_type})
+            assert response.status_code == 200
+            assert response.json() == {**policy, "grants": [grant]}
+            assert response.headers["etag"] == complete.headers["etag"]
+            assert response.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize("recipient_type", ["group", "user"])

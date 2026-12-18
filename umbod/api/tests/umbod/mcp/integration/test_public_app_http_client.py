@@ -155,17 +155,21 @@ def _http_transport(app: Starlette, token: Optional[str], request_hook: Optional
     headers = {'Authorization': f'Bearer {token}'} if token is not None else None
     return StreamableHttpTransport('http://localhost/mcp', headers=headers, httpx_client_factory=create_http_client)
 
-@pytest.mark.parametrize('presented_token', [None, 'invalid-token'], ids=['missing', 'invalid'])
 @pytest.mark.asyncio
-async def test_agent_without_valid_authentication_is_rejected_during_http_initialization(runtime_resources: AsyncExitStack, presented_token: Optional[str]) -> None:
-    (app, _token, _context, _publishing_store) = await _build_public_app(runtime_resources)
-    client = Client(_http_transport(app, presented_token))
-    async with app.router.lifespan_context(app), AsyncExitStack() as clients:
-        with pytest.raises(MCPError, match=r'^Server returned an error response$') as rejection:
-            await clients.enter_async_context(client)
+async def test_agent_without_valid_authentication_is_rejected_during_http_initialization(
+    runtime_resources: AsyncExitStack, subtests: pytest.Subtests,
+) -> None:
+    app, _token, _context, _publishing_store = await _build_public_app(runtime_resources)
+    async with app.router.lifespan_context(app):
+        for label, presented_token in (('missing', None), ('invalid', 'invalid-token')):
+            with subtests.test(bearer=label):
+                client = Client(_http_transport(app, presented_token))
+                async with AsyncExitStack() as clients:
+                    with pytest.raises(MCPError, match=r'^Server returned an error response$') as rejection:
+                        await clients.enter_async_context(client)
 
-    assert rejection.value.code == -32603
-    assert rejection.value.message == 'Server returned an error response'
+                assert rejection.value.code == -32603
+                assert rejection.value.message == 'Server returned an error response'
 
 @pytest.mark.asyncio
 async def test_public_application_wires_configured_filesystem_resource_limit(runtime_resources: AsyncExitStack) -> None:

@@ -18,20 +18,20 @@ def test_signal_public_interfaces_import_without_ordering_dependencies(statement
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("module_path", (
-    "logging/invocation/event.py",
-    "logging/invocation/context.py",
-    "logging/invocation/recorder.py",
-    "tools/invocation/__init__.py",
-    "tools/invocation/lifecycle.py",
-    "tools/invocation/diagnostics.py",
-    "tools/invocation/telemetry.py",
-    "connectors/native/tools/invocation/lifecycle.py",
-    "connectors/native/tools/invocation/telemetry.py",
-))
-def test_removed_invocation_implementations_and_compatibility_paths_are_absent(module_path: str) -> None:
+def test_removed_invocation_implementations_and_compatibility_paths_are_absent() -> None:
     source_root = Path(__file__).resolve().parents[4] / "src" / "umbod" / "mcp"
-    assert not (source_root / module_path).exists()
+    removed = (
+        "logging/invocation/event.py",
+        "logging/invocation/context.py",
+        "logging/invocation/recorder.py",
+        "tools/invocation/__init__.py",
+        "tools/invocation/lifecycle.py",
+        "tools/invocation/diagnostics.py",
+        "tools/invocation/telemetry.py",
+        "connectors/native/tools/invocation/lifecycle.py",
+        "connectors/native/tools/invocation/telemetry.py",
+    )
+    assert [path for path in removed if (source_root / path).exists()] == []
 
 
 @pytest.mark.parametrize("package_name", ("umbod.mcp.logging", "umbod.mcp.logging.invocation"))
@@ -59,7 +59,10 @@ def test_source_imports_use_only_canonical_invocation_modules() -> None:
     )
     violations: list[str] = []
     for path in source_root.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
+        source = path.read_text()
+        if source.isascii() and "invocation" not in source:
+            continue
+        for node in ast.walk(ast.parse(source, filename=str(path))):
             modules = (
                 [node.module or ""] if isinstance(node, ast.ImportFrom)
                 else [alias.name for alias in node.names] if isinstance(node, ast.Import)

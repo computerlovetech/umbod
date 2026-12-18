@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import AnalyticsWorkspace from '#lib/components/shared/analytics/AnalyticsWorkspace.svelte';
 import { AnalyticsState } from '#lib/admin/analytics/analytics-state.svelte.js';
@@ -68,7 +69,7 @@ function render(source: InMemoryLogCounts = new InMemoryLogCounts(), onAccessLos
 
 async function ready(source: InMemoryLogCounts = new InMemoryLogCounts()): Promise<InMemoryLogCounts> {
   render(source);
-  await vi.waitFor(() => expect(document.querySelector('[aria-label="Query results"]')).not.toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('[aria-label="Query results"]')).not.toBeNull());
   await tick();
   return source;
 }
@@ -90,7 +91,7 @@ describe('analytics query workspace', () => {
     expect(status).toBeDefined();
     expect(document.querySelector('[aria-label="Query results"]')).toBeNull();
     complete({ rows: [], has_more: false });
-    await vi.waitFor((): void => expect(document.querySelector('[aria-label="Query results"]')).not.toBeNull());
+    await afterPendingUpdates((): void => expect(document.querySelector('[aria-label="Query results"]')).not.toBeNull());
     expect(queryExpanded()).toBe(false);
     expect(status!.isConnected).toBe(false);
   });
@@ -123,7 +124,7 @@ describe('analytics query workspace', () => {
     await openQuery();
     await select('Report', 'Custom log query');
     button('Run query').click();
-    await vi.waitFor((): void => expect(queryExpanded()).toBe(false));
+    await afterPendingUpdates((): void => expect(queryExpanded()).toBe(false));
     expect(document.querySelectorAll('details')).toHaveLength(0);
     expect(document.body.textContent).not.toContain('Log details');
     expect(source.queries).toHaveLength(2);
@@ -138,7 +139,7 @@ describe('analytics query workspace', () => {
     expect(source.reportQueries).toHaveLength(1);
     button('Run query').focus();
     button('Run query').click();
-    await vi.waitFor(() => expect(queryExpanded()).toBe(false));
+    await afterPendingUpdates(() => expect(queryExpanded()).toBe(false));
     expect(document.activeElement).toBe(queryTrigger());
     expect(document.querySelector('.query-summary')?.textContent).toBe('Tool calls · Last 24 hours');
     await openQuery();
@@ -159,7 +160,7 @@ describe('analytics query workspace', () => {
     await openQuery();
     await select('Time range', 'Custom range');
     button('Run query').click();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('both custom dates'));
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('both custom dates'));
     expect(queryExpanded()).toBe(true);
     expect(source.reportQueries).toHaveLength(1);
     input('analytics-start', '2026-10-31T09:00');
@@ -167,12 +168,12 @@ describe('analytics query workspace', () => {
     input('analytics-offset', '-04:00');
     source.failure = new HttpError(503, 'Unavailable', {});
     button('Run query').click();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('disabled'));
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('disabled'));
     expect(queryExpanded()).toBe(true);
     expect(document.querySelector('.query-summary')?.textContent).toBe('Stored logs · Last 7 days');
     source.failure = undefined;
     button('Retry query').click();
-    await vi.waitFor(() => expect(document.querySelector('.query-summary')?.textContent).toBe('Stored logs · Custom range'));
+    await afterPendingUpdates(() => expect(document.querySelector('.query-summary')?.textContent).toBe('Stored logs · Custom range'));
     expect(source.reportQueries[2]).toEqual(source.reportQueries[1]);
     expect(source.reportQueries[2].time_range).toEqual({ start: '2026-10-31T13:00:00.000Z', end: '2026-10-31T14:00:00.000Z' });
   });
@@ -181,23 +182,23 @@ describe('analytics query workspace', () => {
     const source = await ready(sessionSource());
     const submitted = source.reportQueries[0];
     button('Next').click();
-    await vi.waitFor(() => expect(document.querySelector('nav')?.textContent).toContain('Page 2'));
+    await afterPendingUpdates(() => expect(document.querySelector('nav')?.textContent).toContain('Page 2'));
     await openQuery();
     await select('Report', 'Custom log query');
     await select('Time range', 'Last hour');
     source.failure = new Error('offline');
     button('View session  exact session ').click();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
     expect(document.querySelector('.submitted-filters')).toBeNull();
     source.failure = undefined;
     source.response = { rows: [], has_more: false };
     button('Retry query').click();
-    await vi.waitFor(() => expect(document.querySelector('.submitted-filters')?.textContent).toBe('Session ID:  exact session '));
+    await afterPendingUpdates(() => expect(document.querySelector('.submitted-filters')?.textContent).toBe('Session ID:  exact session '));
     expect(source.reportQueries[3]).toEqual({ ...submitted, filters: [{ dimension: 'session_id', values: [' exact session '] }] });
     expect(document.querySelector('nav')?.textContent).toContain('Page 1');
     expect(document.querySelector('.query-summary')?.textContent).toBe('Stored logs · Last 7 days · Session ID:  exact session ');
     button('All sessions').click();
-    await vi.waitFor(() => expect(document.querySelector('.submitted-filters')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('.submitted-filters')).toBeNull());
     expect(source.reportQueries[4]).toEqual(submitted);
     expect(document.querySelector('.toolbar')?.textContent).toContain('Custom log query');
   });
@@ -231,7 +232,7 @@ describe('analytics query workspace', () => {
     sourceCheckbox!.click();
     source.response = { rows: [{ groups: [{ dimension: 'source', value: { kind: 'present', value: '' } }], count: 2, bucket: { kind: 'none' } }], has_more: false };
     button('+ Add filter').click();
-    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[role="combobox"]')?.disabled).toBe(false));
+    await afterPendingUpdates(() => expect(document.querySelector<HTMLInputElement>('input[role="combobox"]')?.disabled).toBe(false));
     const field = document.querySelector<HTMLInputElement>('input[role="combobox"]');
     expect(field).not.toBeNull();
     field!.focus();
@@ -246,7 +247,7 @@ describe('analytics query workspace', () => {
     await select('Report', 'Custom log query');
     source.response = { rows: [{ groups: [{ dimension: 'severity', value: { kind: 'missing' } }, { dimension: 'source', value: { kind: 'present', value: '' } }], count: 2, bucket: { kind: 'none' } }], has_more: false };
     button('Run query').click();
-    await vi.waitFor(() => expect(queryExpanded()).toBe(false));
+    await afterPendingUpdates(() => expect(queryExpanded()).toBe(false));
     expect(source.reportQueries.at(-1)).toMatchObject({ filters: [{ dimension: 'source', values: [''] }], group_by: ['severity', 'source'], bucketing: { kind: 'fixed', width: 'day' } });
     expect(document.querySelector('tbody')?.textContent).toContain('Missing attribute');
     expect(document.querySelector('tbody')?.textContent).toContain('Empty string');
@@ -259,7 +260,7 @@ describe('analytics query workspace', () => {
     await openQuery();
     await select('Report', 'Custom log query');
     button('+ Add filter').click();
-    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[role="combobox"]')?.disabled).toBe(false));
+    await afterPendingUpdates(() => expect(document.querySelector<HTMLInputElement>('input[role="combobox"]')?.disabled).toBe(false));
     await select('Filter by', 'Session ID');
     expect(button('Add session filter').disabled).toBe(true);
     input('analytics-session', ' exact session ');
@@ -269,13 +270,13 @@ describe('analytics query workspace', () => {
     expect(button('Add session filter').disabled).toBe(true);
     expect(document.querySelector('[aria-label="Selected filters"]')?.textContent).toContain('Session ID:  exact session ');
     button('Run query').click();
-    await vi.waitFor(() => expect(queryExpanded()).toBe(false));
+    await afterPendingUpdates(() => expect(queryExpanded()).toBe(false));
     expect(source.reportQueries.at(-1)?.filters).toEqual([{ dimension: 'session_id', values: [' exact session '] }]);
     await openQuery();
     await select('Report', 'Tool calls');
     expect(document.getElementById('analytics-session')).toBeNull();
     button('Run query').click();
-    await vi.waitFor(() => expect(queryExpanded()).toBe(false));
+    await afterPendingUpdates(() => expect(queryExpanded()).toBe(false));
     expect(source.reportQueries.at(-1)?.filters).toEqual([{ dimension: 'activity_kind', values: ['tool_call', 'file_read', 'file_edit'] }]);
   });
 
@@ -285,7 +286,7 @@ describe('analytics query workspace', () => {
     await select('Report', 'Custom log query');
     source.failure = new HttpError(422, 'Invalid query', {});
     button('+ Add filter').click();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('query settings'));
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('query settings'));
     expect(source.reportQueries).toHaveLength(2);
     source.failure = undefined;
     source.response = { rows: [
@@ -293,7 +294,7 @@ describe('analytics query workspace', () => {
       { groups: [{ dimension: 'source', value: { kind: 'present', value: 'api' } }], count: 3, bucket: { kind: 'none' } }
     ], has_more: false };
     button('Retry values').click();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')).toBeNull());
     const field = document.querySelector<HTMLInputElement>('input[role="combobox"]');
     expect(field).not.toBeNull();
     field!.focus();
@@ -306,7 +307,7 @@ describe('analytics query workspace', () => {
     expect(document.querySelector('[aria-label="Selected filters"]')?.textContent).toContain('worker');
     expect(document.querySelector('.section-heading h3')?.textContent).toBe('Stored logs');
     button('Run query').click();
-    await vi.waitFor(() => expect(queryExpanded()).toBe(false));
+    await afterPendingUpdates(() => expect(queryExpanded()).toBe(false));
     expect(source.reportQueries.at(-1)?.filters).toEqual([{ dimension: 'source', values: ['worker'] }]);
   });
 
@@ -314,12 +315,12 @@ describe('analytics query workspace', () => {
     const source = sessionSource();
     let accessLosses = 0;
     render(source, () => { accessLosses++; });
-    await vi.waitFor(() => expect(document.querySelector('table')).not.toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('table')).not.toBeNull());
     await openQuery();
     await select('Report', 'Custom log query');
     source.failure = new HttpError(403, 'Forbidden', {});
     button('+ Add filter').click();
-    await vi.waitFor(() => expect(document.querySelector('form')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('form')).toBeNull());
     expect(document.querySelector('table')).toBeNull();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Administration access');
     expect(accessLosses).toBe(1);

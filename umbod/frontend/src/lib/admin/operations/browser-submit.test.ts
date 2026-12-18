@@ -1,4 +1,5 @@
 import * as paths from '$app/paths';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Window } from 'happy-dom';
 import { AdminApi } from '../infrastructure/admin-api';
@@ -57,14 +58,14 @@ describe('browser submissions', () => {
   test('honors callback cancellation and completes pending cleanup', async () => {
     const cleanup = vi.fn();
     const setup = fixture(({ cancel, onComplete }) => { onComplete(cleanup); cancel(); });
-    setup.submit(); await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
+    setup.submit(); await afterPendingUpdates(() => expect(cleanup).toHaveBeenCalledOnce());
     expect(setup.operation).not.toHaveBeenCalled();
   });
   test('uses submitter operations and preserves callback form changes', async () => {
     const setup = fixture(({ formData }) => { formData.set('extra', 'prepared'); });
     setup.button.dataset.operation = 'check';
     setup.dependencies.operations.connectors.check = setup.operation;
-    setup.submit(); await vi.waitFor(() => expect(setup.operation).toHaveBeenCalledOnce());
+    setup.submit(); await afterPendingUpdates(() => expect(setup.operation).toHaveBeenCalledOnce());
     const submitted = setup.operation.mock.calls[0][1];
     expect(submitted.get('connectorId')).toBe('billing'); expect(submitted.get('extra')).toBe('prepared');
   });
@@ -76,7 +77,7 @@ describe('browser submissions', () => {
         if (stage === 'prepare') throw new Error('Preparation failed');
         return async () => { throw new Error('Completion failed'); };
       });
-      setup.submit(); await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
+      setup.submit(); await afterPendingUpdates(() => expect(cleanup).toHaveBeenCalledOnce());
       expect(setup.dependencies.replaceFeedback).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }), { route: '/admin/connectors', connectorId: 'billing' });
     }
   });
@@ -85,7 +86,7 @@ describe('browser submissions', () => {
       const cleanup = vi.fn(); const after = vi.fn<BrowserSubmitAfter>(async ({ update }): Promise<void> => { await update({ reset: false }); });
       const setup = fixture(({ onComplete }) => { onComplete(cleanup); return after; });
       setup.operation.mockRejectedValue(cause);
-      setup.submit(); await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
+      setup.submit(); await afterPendingUpdates(() => expect(cleanup).toHaveBeenCalledOnce());
       const expectedResult: unknown = expect.objectContaining({ status: cause instanceof HttpError ? 403 : 401 });
       expect(after).toHaveBeenCalledWith(expect.objectContaining({ result: expectedResult }));
       expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
@@ -93,7 +94,7 @@ describe('browser submissions', () => {
       expect(setup.operation).toHaveBeenCalledOnce();
       expect((setup.form.elements.namedItem('connectorId') as HTMLInputElement).value).toBe('billing');
       setup.submit();
-      await vi.waitFor(() => expect(cleanup).toHaveBeenCalledTimes(2));
+      await afterPendingUpdates(() => expect(cleanup).toHaveBeenCalledTimes(2));
       expect(setup.operation).toHaveBeenCalledTimes(2);
       expect(setup.dependencies.navigate).not.toHaveBeenCalled();
       expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
@@ -107,14 +108,14 @@ describe('browser submissions', () => {
     setup.dependencies.pathname = () => '/embedded/admin/connectors';
     setup.operation.mockImplementation((): Promise<unknown> => Promise.resolve(operationRedirect(paths.resolve('admin/connectors'))));
     setup.submit();
-    await vi.waitFor(() => expect(setup.dependencies.navigate).toHaveBeenCalledExactlyOnceWith('/embedded/admin/connectors'));
+    await afterPendingUpdates(() => expect(setup.dependencies.navigate).toHaveBeenCalledExactlyOnceWith('/embedded/admin/connectors'));
     expect(setup.operation).toHaveBeenCalledOnce();
     expect(resolved).toHaveBeenNthCalledWith(1, '/');
     expect(resolved).toHaveBeenNthCalledWith(2, 'admin/connectors');
   });
   test('navigates redirects without resetting form values', async () => {
     const setup = fixture(); setup.operation.mockResolvedValue(operationRedirect(paths.resolve('admin/connectors?connector=billing')));
-    setup.submit(); await vi.waitFor(() => expect(setup.dependencies.navigate).toHaveBeenCalledWith('/admin/connectors?connector=billing'));
+    setup.submit(); await afterPendingUpdates(() => expect(setup.dependencies.navigate).toHaveBeenCalledWith('/admin/connectors?connector=billing'));
     expect(setup.dependencies.replaceFeedback).toHaveBeenCalledWith(null);
   });
   test.each(['disposed', 'selection changed'])('suppresses obsolete completion feedback and reconciliation (%s)', async (scenario) => {
@@ -125,10 +126,10 @@ describe('browser submissions', () => {
     let location = '/admin/connectors?connector=billing';
     setup.dependencies.location = () => location;
     setup.submit();
-    await vi.waitFor(() => expect(setup.operation).toHaveBeenCalledOnce());
+    await afterPendingUpdates(() => expect(setup.operation).toHaveBeenCalledOnce());
     if (scenario === 'disposed') setup.destroy(); else location = '/admin/connectors?connector=other';
     resolve({ status: 'saved' });
-    await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
+    await afterPendingUpdates(() => expect(cleanup).toHaveBeenCalledOnce());
     expect(after).not.toHaveBeenCalled();
     expect(setup.dependencies.replaceFeedback).not.toHaveBeenCalled();
     expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
@@ -145,7 +146,7 @@ describe('browser submissions', () => {
     const input = setup.form.elements.namedItem('connectorId') as HTMLInputElement;
     input.name = 'groupId'; input.value = 'team';
     setup.submit();
-    await vi.waitFor(() => expect(setup.dependencies.invalidate).toHaveBeenCalledOnce());
+    await afterPendingUpdates(() => expect(setup.dependencies.invalidate).toHaveBeenCalledOnce());
     expect(operation).toHaveBeenCalledOnce();
     expect(operation.mock.calls[0][1].get('groupId')).toBe('team');
     expect(setup.operation).not.toHaveBeenCalled();
@@ -161,10 +162,10 @@ describe('browser submissions', () => {
     let complete!: (value: unknown) => void;
     setup.operation.mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
     setup.submit();
-    await vi.waitFor(() => expect(setup.operation).toHaveBeenCalledOnce());
+    await afterPendingUpdates(() => expect(setup.operation).toHaveBeenCalledOnce());
     pathname = '/admin/group-permissions/filesystem';
     complete({ status: 'saved', groupId: 'team' });
-    await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
+    await afterPendingUpdates(() => expect(cleanup).toHaveBeenCalledOnce());
     expect(after).not.toHaveBeenCalled();
     expect(setup.dependencies.replaceFeedback).not.toHaveBeenCalled();
     expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
@@ -178,7 +179,7 @@ describe('browser submissions', () => {
     setup.dependencies.operations['group-permissions'] = { save: setup.operation };
     setup.dependencies.replaceFeedback = feedback.replace;
     setup.submit();
-    await vi.waitFor(() => expect(setup.dependencies.invalidate).toHaveBeenCalledOnce());
+    await afterPendingUpdates(() => expect(setup.dependencies.invalidate).toHaveBeenCalledOnce());
     expect(feedback.forOwner(owner)).toEqual({ status: 'saved' });
     expect(feedback.forOwner({ ...owner, route: '/admin/group-permissions/filesystem' })).toBeNull();
     feedback.resetForPath('/admin/group-permissions/filesystem');
@@ -190,7 +191,7 @@ describe('browser submissions', () => {
       await update({ reset: false, invalidateAll: false });
     });
     setup.operation.mockResolvedValue(operationFailure(409, { status: 'conflict', snapshot: { activations: {} } }));
-    setup.submit(); await vi.waitFor(() => expect(setup.dependencies.replaceFeedback).toHaveBeenCalled());
+    setup.submit(); await afterPendingUpdates(() => expect(setup.dependencies.replaceFeedback).toHaveBeenCalled());
     expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
   });
 });

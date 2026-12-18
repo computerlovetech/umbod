@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { mountWorkspace } from '#lib/components/workspace/mount-workspace.test-support.js';
 import { tick, unmount } from 'svelte';
 import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
@@ -51,15 +52,15 @@ describe('Connectors identity source epochs', () => {
       createPersonalApi: () => personal,
       createWorkspaceApi: () => ({ profile: { get: () => initialProfile.promise } })
     } }, '/connectors');
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(1));
     if (initialPhase === 'loaded') {
       initialCatalogue.resolve(catalogue);
-      await vi.waitFor(() => expect(document.body.textContent).toContain(personalConnector.capability_description));
+      await afterPendingUpdates(() => expect(document.body.textContent).toContain(personalConnector.capability_description));
     }
     initialProfile.resolve(profile('A'));
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(2));
     initialCatalogue.resolve(catalogue);
-    await vi.waitFor(() => expect(document.body.textContent).toContain(personalConnector.capability_description));
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain(personalConnector.capability_description));
     expect(document.body.textContent).not.toContain(sharedConnector.capability_description);
     expect(start).not.toHaveBeenCalled();
     const sharedButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes(sharedConnector.display_name));
@@ -68,7 +69,7 @@ describe('Connectors identity source epochs', () => {
     await tick();
     expect(document.body.textContent).toContain(sharedConnector.capability_description);
     window.dispatchEvent(new Event('focus'));
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(3));
     expect(document.body.textContent).toContain(sharedConnector.capability_description);
   });
 
@@ -95,7 +96,7 @@ describe('Connectors identity source epochs', () => {
       createPersonalApi: () => new InMemoryPersonalConnectionsApi([]),
       createWorkspaceApi: () => ({ profile: { get: getProfile } })
     } }, '/connectors');
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Account A connector'));
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Account A connector'));
     const container = document.querySelector('.page-container');
     expect(container).not.toBeNull();
     const header = container!.querySelector('header');
@@ -108,7 +109,7 @@ describe('Connectors identity source epochs', () => {
     expect(document.querySelector('a[href="/admin/connectors"]')).not.toBeNull();
     if (pending) {
       window.dispatchEvent(new Event('focus'));
-      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+      await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(2));
     }
     const readsBeforeTransition = pending ? 2 : 1;
     const catalogueSignalA = list.mock.calls[readsBeforeTransition - 1][0];
@@ -134,7 +135,7 @@ describe('Connectors identity source epochs', () => {
     expect(list).toHaveBeenCalledTimes(readsBeforeTransition + 1);
     profileB.resolve(profile('B'));
     nextCatalogueB.resolve(catalogueB);
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Account B connector'));
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Account B connector'));
     expect(document.querySelector('[aria-label="Workspace sidebar"]')?.textContent).toContain('Account B');
   });
 
@@ -152,7 +153,7 @@ describe('Connectors identity source epochs', () => {
       createPersonalApi: () => new InMemoryPersonalConnectionsApi([]),
       createWorkspaceApi: () => ({ profile: { get: getProfile } })
     } }, '/connectors');
-    await vi.waitFor(() => expect(getProfile).toHaveBeenCalledTimes(1));
+    await afterPendingUpdates(() => expect(getProfile).toHaveBeenCalledTimes(1));
     inputs.replace(destination === 'B' ? identity('B') : { kind: 'hidden' });
     await tick();
     profileA.resolve(profile('A'));
@@ -167,8 +168,8 @@ describe('Connectors identity source epochs', () => {
       return;
     }
     profileB.resolve(profile('B'));
-    await vi.waitFor(() => expect(document.querySelector('[aria-label="Workspace sidebar"]')?.textContent).toContain('Account B'));
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Account B connector'));
+    await afterPendingUpdates(() => expect(document.querySelector('[aria-label="Workspace sidebar"]')?.textContent).toContain('Account B'));
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Account B connector'));
   });
 
   test.each(['pending', 'loaded'] as const)('resolved profile B fences %s catalogue A', async (initialPhase): Promise<void> => {
@@ -183,21 +184,21 @@ describe('Connectors identity source epochs', () => {
       createPersonalApi: () => new InMemoryPersonalConnectionsApi([]),
       createWorkspaceApi: () => ({ profile: { get: () => profileB.promise } })
     } }, '/connectors');
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(1));
     const signalA = list.mock.calls[0][0];
     if (initialPhase === 'loaded') {
       catalogueReadA.resolve(catalogueA);
-      await vi.waitFor(() => expect(document.body.textContent).toContain('Account A connector'));
+      await afterPendingUpdates(() => expect(document.body.textContent).toContain('Account A connector'));
     }
     profileB.resolve(profile('B'));
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(2));
     expect(signalA?.aborted).toBe(true);
     expect(document.body.textContent).not.toContain('Account A connector');
     catalogueReadA.resolve(catalogueA);
     await tick();
     expect(document.body.textContent).not.toContain('Account A connector');
     catalogueReadB.resolve(catalogueB);
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Account B connector'));
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Account B connector'));
     expect(document.querySelector('[aria-label="Workspace sidebar"]')?.textContent).toContain('Account B');
   });
 });

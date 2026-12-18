@@ -424,14 +424,19 @@ def verified_codex_home(
 
 
 @pytest.fixture
-def previous_codex_install(installation: BashInstallation, verified_codex_home: Path) -> Path:
+def verified_codex_install(installation: BashInstallation, verified_codex_home: Path) -> BashInstallation:
     destination = Path((verified_codex_home / "destination").read_text()).relative_to(verified_codex_home)
     data = destination.parts[0]
     shutil.copytree(verified_codex_home / data, installation.home / data, symlinks=True)
     for name in ("identity", "installed-version"):
         shutil.copy2(verified_codex_home / name, installation.home / name)
     (installation.home / "destination").write_text(str(installation.home / destination))
-    previous, _ = _downgrade_codex_install(installation)
+    return installation
+
+
+@pytest.fixture
+def previous_codex_install(verified_codex_install: BashInstallation) -> Path:
+    previous, _ = _downgrade_codex_install(verified_codex_install)
     return previous
 
 
@@ -450,10 +455,9 @@ def _downgrade_codex_install(installation: BashInstallation) -> tuple[Path, Path
 
 
 def test_bash_upgrades_verified_codex_install_before_redeeming_claim(
-    installation: BashInstallation, claim_exchange: ClaimExchange,
+    verified_codex_install: BashInstallation, claim_exchange: ClaimExchange,
 ) -> None:
-    installed = installation.run(None, "codex")
-    assert installed.returncode == 0, installed.stderr
+    installation = verified_codex_install
     previous, latest = _downgrade_codex_install(installation)
     result = installation.run(None, "codex", claim_exchange, b"1\n")
     assert result.returncode == 0, result.stderr
@@ -514,10 +518,9 @@ def test_bash_restores_previous_codex_registration_when_upgrade_fails(
 
 
 def test_bash_retry_does_not_redeem_if_codex_reports_an_unexpected_version(
-    installation: BashInstallation, claim_exchange: ClaimExchange,
+    verified_codex_install: BashInstallation, claim_exchange: ClaimExchange,
 ) -> None:
-    installed = installation.run(None, "codex")
-    assert installed.returncode == 0, installed.stderr
+    installation = verified_codex_install
     (installation.home / "installed-version").write_text("0.0.0")
     result = installation.run(None, "codex", claim_exchange)
     assert result.returncode != 0

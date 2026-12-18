@@ -6,7 +6,7 @@ from umbod.core.filesystem import ContentDriver
 from umbod.rest.filesystem.deps import get_filesystem_content_driver
 from tests.support.filesystem.downloads import DirectDownloadContent
 
-from .conftest import FilesystemHttp
+from .conftest import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_typed_file
 from .test_http_contract import BASE
 
@@ -22,15 +22,15 @@ def direct_content(filesystem_http: FilesystemHttp) -> DirectDownloadContent:
     return driver
 
 
-def uploaded_path(http: FilesystemHttp) -> str:
-    root = http.client.get(BASE + "/browse").json()["node"]["id"]
+def uploaded_path(http: SeededFilesystemHttp) -> str:
+    root = http.home_id
     uploaded = upload_typed_file(http.client, BASE + "/nodes/" + root + "/uploads", "notes.md", b"# Notes", "text/markdown")
     assert uploaded.status_code == 201
     return BASE + "/nodes/" + uploaded.json()["id"] + "/content"
 
 
 def test_download_redirect_is_temporary_private_and_does_not_read_storage(
-    filesystem_http: FilesystemHttp, direct_content: DirectDownloadContent,
+    filesystem_http: SeededFilesystemHttp, direct_content: DirectDownloadContent,
 ) -> None:
     path = uploaded_path(filesystem_http)
     before = len(direct_content.read_keys)
@@ -46,7 +46,7 @@ def test_download_redirect_is_temporary_private_and_does_not_read_storage(
 
 
 def test_explicit_stream_delivery_preserves_authorized_preview_bytes(
-    filesystem_http: FilesystemHttp, direct_content: DirectDownloadContent,
+    filesystem_http: SeededFilesystemHttp, direct_content: DirectDownloadContent,
 ) -> None:
     path = uploaded_path(filesystem_http)
     response = filesystem_http.client.get(path + "?delivery=stream", follow_redirects=False)
@@ -60,7 +60,7 @@ def test_explicit_stream_delivery_preserves_authorized_preview_bytes(
 @pytest.mark.parametrize("identity", ["bob", "outsider"])
 @pytest.mark.parametrize("delivery", ["auto", "stream"])
 def test_denied_download_never_signs_or_redirects(
-    filesystem_http: FilesystemHttp, direct_content: DirectDownloadContent, identity: str, delivery: str,
+    filesystem_http: SeededFilesystemHttp, direct_content: DirectDownloadContent, identity: str, delivery: str,
 ) -> None:
     path = uploaded_path(filesystem_http)
     response = filesystem_http.client.get(path + "?delivery=" + delivery, headers={"Authorization": "Bearer " + identity}, follow_redirects=False)
@@ -79,7 +79,7 @@ def test_missing_download_never_signs_or_redirects(
 
 
 def test_signing_failure_returns_sanitized_error_without_falling_back_to_storage_reads(
-    filesystem_http: FilesystemHttp, direct_content: DirectDownloadContent,
+    filesystem_http: SeededFilesystemHttp, direct_content: DirectDownloadContent,
 ) -> None:
     path = uploaded_path(filesystem_http)
     direct_content.fail_signing = True
@@ -93,7 +93,7 @@ def test_signing_failure_returns_sanitized_error_without_falling_back_to_storage
 
 
 def test_invalid_delivery_mode_is_rejected(
-    filesystem_http: FilesystemHttp, direct_content: DirectDownloadContent,
+    filesystem_http: SeededFilesystemHttp, direct_content: DirectDownloadContent,
 ) -> None:
     response = filesystem_http.client.get(uploaded_path(filesystem_http) + "?delivery=external", follow_redirects=False)
     assert response.status_code == 422

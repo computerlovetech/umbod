@@ -10,15 +10,15 @@ from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.errors import StorageFailure
 from umbod.rest.filesystem.deps import get_filesystem_access
 
-from .conftest import FilesystemHttp
+from .conftest import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_file
 from .test_http_contract import BASE
 
 
 @pytest.fixture(params=["file", "directory"])
-def editable_node(filesystem_http: FilesystemHttp, request: pytest.FixtureRequest) -> dict[str, object]:
+def editable_node(filesystem_http: SeededFilesystemHttp, request: pytest.FixtureRequest) -> dict[str, object]:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     if request.param == "file":
         response = upload_file(client, f"{BASE}/nodes/{root_id}/uploads", "file", b"bytes")
     else:

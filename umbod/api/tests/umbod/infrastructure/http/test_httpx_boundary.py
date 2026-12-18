@@ -17,7 +17,8 @@ def test_only_http_infrastructure_imports_httpx_in_production() -> None:
         f"{path.relative_to(source_root)}:{statement.lineno}"
         for path in sorted(source_root.rglob("*.py"))
         if not path.is_relative_to(allowed_directory)
-        for statement in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if "httpx" in (source := path.read_text(encoding="utf-8")) or not source.isascii()
+        for statement in ast.walk(ast.parse(source, filename=str(path)))
         if isinstance(statement, (ast.Import, ast.ImportFrom)) and _imports_httpx(statement)
     ]
     assert not violations, "HTTPX imports outside HTTP infrastructure: " + ", ".join(violations)

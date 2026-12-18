@@ -8,7 +8,6 @@ import pytest
 from fastmcp import Client, FastMCP
 from pydantic import ConfigDict, Field, SecretStr
 from umbod.core.activation import ActivationStatus, CapabilityRef
-from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.proxies import Model
@@ -57,19 +56,6 @@ class RuntimeOptions:
     resource_mappings: list[ResourceMapping] | None = None
 
 @pytest.mark.asyncio
-async def test_published_configured_connector_prompt_is_listed_with_connector_prefix() -> None:
-    runtime = _runtime(RuntimeOptions(prompt_mappings=[_prompt_mapping('knowledge_base', 'summarize_article')]))
-    await _configure(runtime, 'knowledge_base')
-    await _publish(runtime, 'knowledge_base')
-    mcp = await build_test_mcp(connector_runtime=runtime)
-    await _enable_prompt_and_resource_activations(mcp, runtime)
-    async with Client(mcp) as client:
-        prompts = await client.list_prompts()
-    prompt_names = [prompt.name for prompt in prompts]
-    assert 'knowledge_base_summarize_article' in prompt_names
-    assert 'summarize_article' not in prompt_names
-
-@pytest.mark.asyncio
 async def test_published_configured_connector_prompt_can_be_requested(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level('INFO', logger='umbod.structured')
     runtime = _runtime(RuntimeOptions(prompt_mappings=[_prompt_mapping('knowledge_base', 'summarize_article')]))
@@ -100,6 +86,7 @@ async def test_published_configured_connector_prompt_exposes_description_and_arg
     async with Client(mcp) as client:
         prompts = await client.list_prompts()
     prompt = next((prompt for prompt in prompts if prompt.name == 'knowledge_base_summarize_article'))
+    assert 'summarize_article' not in {item.name for item in prompts}
     assert prompt.description == 'Create a summary prompt for a knowledge base article.'
     assert prompt.arguments is not None
     assert prompt.arguments[0].name == 'article_id'
@@ -202,21 +189,6 @@ async def test_connector_prompts_and_resources_do_not_require_tool_activation_or
     async with Client(mcp) as client:
         prompts = await client.list_prompts()
         templates = await client.list_resource_templates()
-    assert 'knowledge_base_summarize_article' in [prompt.name for prompt in prompts]
-    assert 'kb://articles/{article_id}' in [template.uri_template for template in templates]
-
-@pytest.mark.asyncio
-async def test_group_tool_permissions_do_not_hide_connector_prompts_and_resources() -> None:
-    runtime = _runtime(RuntimeOptions(prompt_mappings=[_prompt_mapping('knowledge_base', 'summarize_article')], resource_mappings=[_resource_mapping('knowledge_base', 'kb://articles/{article_id}')]))
-    await _configure(runtime, 'knowledge_base')
-    await _publish(runtime, 'knowledge_base')
-    mcp = await build_test_mcp(connector_runtime=runtime, connector_tool_runtime_state_store=None)
-    await _enable_prompt_and_resource_activations(mcp, runtime)
-    async with Client(mcp) as client:
-        prompts = await client.list_prompts()
-        templates = await client.list_resource_templates()
-    group_permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=('groups',))
-    assert isinstance(group_permissions, InMemoryGroupConnectorToolPermissions)
     assert 'knowledge_base_summarize_article' in [prompt.name for prompt in prompts]
     assert 'kb://articles/{article_id}' in [template.uri_template for template in templates]
 

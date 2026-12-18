@@ -1,5 +1,6 @@
 import type { beforeNavigate as registerBeforeNavigate } from '$app/navigation';
 import { afterEach, expect, test, vi } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { InMemoryAgentBehaviourApi } from '#lib/agent-behaviour/in-memory.test-support.js';
 import { InMemoryLogCounts } from '#lib/admin/analytics/in-memory.test-support.js';
@@ -53,7 +54,7 @@ test('preserves pattern drafts across standalone diagnostics, findings and log a
   const factory = vi.fn((): InsightsState => new InsightsState(api, logs));
   const controls = new InsightsHarnessState(diagnostics);
   component = mount(InsightsHarness, { target: document.body, props: { controls, createState: factory } });
-  await vi.waitFor((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
+  await afterPendingUpdates((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
   expect(required('h1').textContent).toBe('Agent diagnostics');
   expect(document.querySelector('nav[aria-label="Insights views"]')).toBeNull();
   expect(document.querySelector('[aria-labelledby="reporting-settings-title"]')).toBeNull();
@@ -65,7 +66,7 @@ test('preserves pattern drafts across standalone diagnostics, findings and log a
   expect(document.body.textContent).toContain('Unsaved changes');
 
   follow(findingsLink);
-  await vi.waitFor((): void => expect(list).toHaveBeenCalledTimes(1));
+  await afterPendingUpdates((): void => expect(list).toHaveBeenCalledTimes(1));
   expect(required('h1').textContent).toBe('Insights');
   expect(required(findingsTab).getAttribute('aria-current')).toBe('page');
   expect(required('h2').textContent).toBe('Agent behaviour');
@@ -73,15 +74,15 @@ test('preserves pattern drafts across standalone diagnostics, findings and log a
   expect(required(settingsLink).textContent).toBe('Collection settings');
   expect(document.body.textContent).not.toContain('Add pattern');
   follow(logsTab);
-  await vi.waitFor((): void => expect(logs.reportQueries).toHaveLength(1));
+  await afterPendingUpdates((): void => expect(logs.reportQueries).toHaveLength(1));
   expect(required('h2').textContent).toBe('Log analytics');
   expect(required('.query-panel button[aria-controls]').getAttribute('aria-expanded')).toBe('false');
   expect(required(logsTab).getAttribute('aria-current')).toBe('page');
   expect(document.querySelector(settingsLink)).toBeNull();
   follow(findingsTab);
-  await vi.waitFor((): void => expect(list).toHaveBeenCalledTimes(2));
+  await afterPendingUpdates((): void => expect(list).toHaveBeenCalledTimes(2));
   follow(logsTab);
-  await vi.waitFor((): void => expect(logs.reportQueries).toHaveLength(2));
+  await afterPendingUpdates((): void => expect(logs.reportQueries).toHaveLength(2));
   expect(required('.query-panel button[aria-controls]').getAttribute('aria-expanded')).toBe('false');
   expect(document.querySelector('.query-summary')?.textContent).toBe('Stored logs · Last 7 days');
   follow(`nav[aria-label="Administration navigation"] a[href="${diagnostics}"]`);
@@ -115,7 +116,7 @@ test('guards unsaved pattern drafts only when leaving the shared Insights worksp
   const api = new InMemoryAgentBehaviourApi(); api.current = configuration();
   const controls = new InsightsHarnessState(diagnostics);
   component = mount(InsightsHarness, { target: document.body, props: { controls, createState: (): InsightsState => new InsightsState(api, new InMemoryLogCounts()) } });
-  await vi.waitFor((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
+  await afterPendingUpdates((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
 
   const guard = beforeNavigate.mock.lastCall?.[0];
   if (!guard) throw new Error('Missing navigation guard');
@@ -167,7 +168,7 @@ test('guards an unfinished pattern category before it is added to the draft', as
   const controls = new InsightsHarnessState(diagnostics);
   component = mount(InsightsHarness, { target: document.body, props: { controls, createState: (): InsightsState => new InsightsState(api, new InMemoryLogCounts()) } });
   const editButton = 'button[aria-label="Edit Missing context"]';
-  await vi.waitFor((): void => expect(document.querySelector(editButton)).not.toBeNull());
+  await afterPendingUpdates((): void => expect(document.querySelector(editButton)).not.toBeNull());
   required<HTMLButtonElement>(editButton).click();
   flushSync();
   const category = required<HTMLInputElement>('#pattern-categories');
@@ -191,12 +192,12 @@ test('identity changes and hidden identity destroy old pattern drafts rather tha
     const state = new InsightsState(api, new InMemoryLogCounts()); scopes.push(state); return state;
   };
   component = mount(InsightsHarness, { target: document.body, props: { controls, createState: factory } }); flushSync();
-  await vi.waitFor((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
+  await afterPendingUpdates((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
   required<HTMLInputElement>(patternToggle).click();
   flushSync();
   expect(document.body.textContent).toContain('Unsaved changes');
   controls.changeIdentity('account-b'); flushSync();
-  await vi.waitFor((): void => expect(required<HTMLInputElement>(patternToggle).checked).toBe(true));
+  await afterPendingUpdates((): void => expect(required<HTMLInputElement>(patternToggle).checked).toBe(true));
   expect(scopes).toHaveLength(2);
   expect(scopes[0].allowed).toBe(false);
   expect(scopes[0].behaviour.configuration.patterns).toEqual([]);
@@ -211,13 +212,13 @@ test('a log-query authorization failure clears cached configuration and removes 
   const logs = new InMemoryLogCounts();
   const state = new InsightsState(api, logs);
   component = mount(InsightsHarness, { target: document.body, props: { controls: new InsightsHarnessState(diagnostics), createState: (): InsightsState => state } });
-  await vi.waitFor((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
+  await afterPendingUpdates((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
   required<HTMLInputElement>(patternToggle).click();
   flushSync();
   logs.failure = new HttpError(403, 'Forbidden', null);
   follow(findingsLink);
   follow(logsTab);
-  await vi.waitFor((): void => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Administration access'));
+  await afterPendingUpdates((): void => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Administration access'));
   expect(state.behaviour.configuration.patterns).toEqual([]);
   expect(document.querySelector('nav[aria-label="Insights views"]')).toBeNull();
   expect(document.querySelector('.query-panel')).toBeNull();
@@ -228,7 +229,7 @@ test('a log-query authorization failure clears cached configuration and removes 
 test('findings offer setup when collection is unpublished and still show the query', async (): Promise<void> => {
   const state = new InsightsState(new InMemoryAgentBehaviourApi(), new InMemoryLogCounts());
   component = mount(InsightsHarness, { target: document.body, props: { controls: new InsightsHarnessState(), createState: (): InsightsState => state } });
-  await vi.waitFor((): void => expect(document.querySelector('.collection-notice')?.textContent).toContain('Collection isn’t configured'));
+  await afterPendingUpdates((): void => expect(document.querySelector('.collection-notice')?.textContent).toContain('Collection isn’t configured'));
   expect(required(`.collection-notice a[href="${diagnostics}"]`).textContent).toBe('Set up collection');
   expect(required('.query-panel button[aria-controls]').textContent).toContain('Query');
 });
@@ -237,7 +238,7 @@ test('findings show collection is unconfigured when the last usable pattern is d
   const api = new InMemoryAgentBehaviourApi(); api.current = configuration();
   const state = new InsightsState(api, new InMemoryLogCounts());
   component = mount(InsightsHarness, { target: document.body, props: { controls: new InsightsHarnessState(diagnostics), createState: (): InsightsState => state } });
-  await vi.waitFor((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
+  await afterPendingUpdates((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
   required<HTMLInputElement>(patternToggle).click();
   flushSync();
   follow(findingsLink);
@@ -248,7 +249,7 @@ test('findings show collection is unconfigured when the last usable pattern is d
   if (!save) throw new Error('Missing Save changes button');
   expect(save.disabled).toBe(false);
   save.click();
-  await vi.waitFor((): void => expect(document.body.textContent).toContain('Changes saved'));
+  await afterPendingUpdates((): void => expect(document.body.textContent).toContain('Changes saved'));
   follow(findingsLink);
   expect(required('.collection-notice').textContent).toContain('Collection isn’t configured');
   expect(api.current.reporting_enabled).toBe(true);
@@ -261,7 +262,7 @@ test('findings show collection is off when saved reporting is off even with an e
   api.current.playbooks[0].enabled = false;
   const state = new InsightsState(api, new InMemoryLogCounts());
   component = mount(InsightsHarness, { target: document.body, props: { controls: new InsightsHarnessState(), createState: (): InsightsState => state } });
-  await vi.waitFor((): void => expect(document.querySelector('.collection-notice')?.textContent).toContain('Collection is off'));
+  await afterPendingUpdates((): void => expect(document.querySelector('.collection-notice')?.textContent).toContain('Collection is off'));
   expect(required('.collection-notice').textContent).toContain('Existing entries remain available.');
   expect(required(`.collection-notice a[href="${reporting}"]`).textContent).toBe('Review collection settings');
   expect(required('.query-panel button[aria-controls]').textContent).toContain('Query');
@@ -273,13 +274,13 @@ test('a failed findings query shows the error instead of a false empty result', 
   const state = new InsightsState(api, new InMemoryLogCounts());
   const controls = new InsightsHarnessState('/admin/insights/agent-behaviour');
   component = mount(InsightsHarness, { target: document.body, props: { controls, createState: (): InsightsState => state } });
-  await vi.waitFor((): void => expect(document.body.textContent).toContain('Entries could not be loaded'));
+  await afterPendingUpdates((): void => expect(document.body.textContent).toContain('Entries could not be loaded'));
   expect(document.querySelector('section[aria-label="Entries"]')).toBeNull();
   const query = required<HTMLButtonElement>('.query-panel button[aria-controls]');
   query.click();
   await tick();
   required<HTMLButtonElement>('#agent-behaviour-query button[type="submit"]').click();
-  await vi.waitFor((): void => expect(document.body.textContent).toContain('No entries match this query.'));
+  await afterPendingUpdates((): void => expect(document.body.textContent).toContain('No entries match this query.'));
   expect(query.getAttribute('aria-expanded')).toBe('false');
   expect(document.body.textContent).not.toContain('Entries could not be loaded');
 });

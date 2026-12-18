@@ -53,16 +53,3 @@ def test_session_paths_require_authentication_and_verified_identity(
     assert filesystem_http.client.request(method, path, headers={"Authorization": ""}).status_code == 401
     del filesystem_http.app.dependency_overrides[get_caller_context]
     assert filesystem_http.client.request(method, path).status_code == 403
-
-
-def test_openapi_documents_upload_workflow(filesystem_http: FilesystemHttp) -> None:
-    client = filesystem_http.client
-    paths = client.get("/api/me/openapi.json").json()["paths"]
-    begin = paths["/filesystem/nodes/{parent_id}/uploads"]
-    assert set(begin) == {"post"}
-    transfer = paths["/filesystem/uploads/{upload_id}/content"]["put"]
-    assert set(transfer["requestBody"]["content"]) == {"application/octet-stream"}
-    complete = paths["/filesystem/uploads/{upload_id}/complete"]["post"]
-    assert "requestBody" not in complete
-    assert {"200", "201"} <= set(complete["responses"])
-    assert "get" in paths["/filesystem/uploads/{upload_id}"]

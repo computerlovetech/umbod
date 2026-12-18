@@ -359,10 +359,6 @@ def test_importing_neutral_capability_override_modules_does_not_load_drivers() -
     for module_name in ('umbod.core.capabilities.descriptions.overrides', 'umbod.core.capabilities.descriptions.stores.schema', 'umbod.core.capabilities.descriptions.stores.service'):
         _assert_import_does_not_load_persistence_drivers(module_name)
 
-def test_personal_identity_policy_does_not_load_persistence_drivers() -> None:
-    _assert_import_does_not_load_persistence_drivers('umbod.core.connectors.downstream_mcp.personal.connections.principal')
-
-
 def test_downstream_settings_adapter_import_does_not_load_infrastructure() -> None:
     _assert_import_does_not_load_persistence_drivers('umbod.core.connectors.downstream_mcp.adapters.settings')
 

@@ -1,5 +1,6 @@
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, expect, test, vi } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import {
   ToolExposureConflictError, ToolExposureRejectedError, type Exposure, type ToolExposureAdapter
 } from '#lib/admin/tool-exposure.js';
@@ -60,24 +61,24 @@ test('connector default edits and reset preserve all overrides from the loaded r
   selection.connector('native', 'calendar', 'Calendar', document.createElement('button'));
   if (!selection.editor) throw new Error('Missing connector editor');
   component = mount(ToolExposureEditor, { target: document.body, props: { ...selection.editor, close } });
-  await vi.waitFor(() => expect(control('[value="direct"]').checked).toBe(true));
+  await afterPendingUpdates((): void => expect(control('[value="direct"]').checked).toBe(true));
   expect(document.querySelector('dialog h2')?.textContent).toBe('Default tool exposure · Calendar');
   expect(document.querySelector('dialog')?.textContent).not.toContain('Group overrides');
   expect(document.querySelectorAll('dialog input[type="radio"]')).toHaveLength(3);
   control('[value="code_mode"]').click();
   await tick();
   button('Save').click();
-  await vi.waitFor(() => expect(control('[role="alert"]').textContent).toContain('changed elsewhere'));
+  await afterPendingUpdates((): void => expect(control('[role="alert"]').textContent).toContain('changed elsewhere'));
   expect(api.capabilities.patch.mock.calls[0][2]).toEqual({ operations: [{
     operation: 'set_tool_exposure', expected_revision: 2, policy: { mode: 'code_mode', groups }
   }] });
   expect(button('Save').disabled).toBe(true);
   button('Reload').click();
-  await vi.waitFor(() => expect(control('[value="deferred"]').checked).toBe(true));
+  await afterPendingUpdates((): void => expect(control('[value="deferred"]').checked).toBe(true));
   button('Reset default to Direct').click();
   await tick();
   button('Save').click();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await afterPendingUpdates((): void => expect(close).toHaveBeenCalledOnce());
   expect(api.capabilities.patch.mock.calls[1][2]).toEqual({ operations: [{
     operation: 'set_tool_exposure', expected_revision: 6, policy: { mode: 'direct', groups: latest.policy.groups }
   }] });
@@ -86,7 +87,7 @@ test('connector default edits and reset preserve all overrides from the loaded r
 
 test('selects one exposure mode per scope for registered groups and commits once', async (): Promise<void> => {
   const { close, save } = show();
-  await vi.waitFor(() => expect(control('[value="direct"]').checked).toBe(true));
+  await afterPendingUpdates((): void => expect(control('[value="direct"]').checked).toBe(true));
   expect([...document.querySelectorAll<HTMLInputElement>('dialog input[type="radio"]')].map((input) => input.value))
     .toEqual(['direct', 'deferred', 'code_mode']);
   expect(document.querySelector('dialog [role="switch"], dialog input[type="checkbox"]')).toBeNull();
@@ -109,7 +110,7 @@ test('selects one exposure mode per scope for registered groups and commits once
   expect(save).not.toHaveBeenCalled();
   button('Save').click();
   button('Save').click();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await afterPendingUpdates((): void => expect(close).toHaveBeenCalledOnce());
   expect(save).toHaveBeenCalledExactlyOnceWith({
     operation: 'set_tool_exposure', expected_revision: 2,
     policy: { mode: 'deferred', groups: { ['__proto__']: { mode: 'code_mode' } } }
@@ -121,7 +122,7 @@ test('removing an override and resetting defaults are drafts that Cancel discard
   const { close, save } = show({ revision: 1, policy: {
     mode: 'code_mode', groups: { constructor: { mode: 'deferred' as const } }
   } });
-  await vi.waitFor(() => expect(button('Remove override for constructor')).toBeDefined());
+  await afterPendingUpdates((): void => expect(button('Remove override for constructor')).toBeDefined());
   button('Remove override for constructor').click();
   await tick();
   expect(document.querySelector('[aria-label="Mode for group constructor"]')).toBeNull();
@@ -137,33 +138,33 @@ test('removing an override and resetting defaults are drafts that Cancel discard
 test('blocks stale writes until reloading the current policy and registered groups', async (): Promise<void> => {
   const { save, read, list, close } = show();
   const next: Exposure = { revision: 5, policy: { mode: 'code_mode', groups: {} } };
-  await vi.waitFor(() => expect(control('[value="direct"]').checked).toBe(true));
+  await afterPendingUpdates((): void => expect(control('[value="direct"]').checked).toBe(true));
   save.mockRejectedValueOnce(new ToolExposureConflictError(next));
   read.mockResolvedValueOnce(next);
   control('[value="deferred"]').click();
   await tick();
   button('Save').click();
-  await vi.waitFor(() => expect(control('[role="alert"]').textContent).toContain('changed elsewhere'));
+  await afterPendingUpdates((): void => expect(control('[role="alert"]').textContent).toContain('changed elsewhere'));
   expect(button('Save').disabled).toBe(true);
   expect(close).not.toHaveBeenCalled();
   button('Reload').click();
-  await vi.waitFor(() => expect(control('[value="code_mode"]').checked).toBe(true));
+  await afterPendingUpdates((): void => expect(control('[value="code_mode"]').checked).toBe(true));
   expect(list).toHaveBeenCalledTimes(2);
   button('Reset to defaults').click();
   await tick();
   button('Save').click();
-  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  await afterPendingUpdates((): void => expect(close).toHaveBeenCalledOnce());
   expect(save.mock.calls[1][0]).toEqual({ operation: 'set_tool_exposure', expected_revision: 5, policy: direct.policy });
 });
 
 test('retains the draft and explains file upload restrictions when the provider requires Direct', async (): Promise<void> => {
   const { save, close } = show();
   save.mockRejectedValueOnce(new ToolExposureRejectedError('direct_tools_required'));
-  await vi.waitFor(() => expect(control('[value="direct"]').checked).toBe(true));
+  await afterPendingUpdates((): void => expect(control('[value="direct"]').checked).toBe(true));
   control('[value="code_mode"]').click();
   await tick();
   button('Save').click();
-  await vi.waitFor(() => expect(control('[role="alert"]').textContent).toContain('Direct mode'));
+  await afterPendingUpdates((): void => expect(control('[role="alert"]').textContent).toContain('Direct mode'));
   expect(control('[value="code_mode"]').checked).toBe(true);
   expect(close).not.toHaveBeenCalled();
 });

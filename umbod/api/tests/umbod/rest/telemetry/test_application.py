@@ -131,9 +131,8 @@ async def test_standalone_analytics_retains_records_across_application_reconstru
         await persistence.shutdown()
 
 
-@pytest.mark.parametrize("signal", ["logs", "metrics", "traces"])
 def test_api_never_includes_ingestion(
-    signal: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    subtests: pytest.Subtests, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     deployment = tmp_path / "connectors.json"
     deployment.write_text('{"connectors":[]}', encoding="utf-8")
@@ -146,9 +145,11 @@ def test_api_never_includes_ingestion(
     )
     app = create_app(settings=settings, connector_registrations=())
     with TestClient(app) as client:
-        response = client.post(
-            f"/v1/{signal}", json={},
-            headers={"Authorization": "Bearer collector-test"},
-        )
-        assert response.status_code == 404
-        assert client.post(f"/v1/{signal}", json={}).status_code == 404
+        for signal in ("logs", "metrics", "traces"):
+            with subtests.test(signal=signal):
+                response = client.post(
+                    f"/v1/{signal}", json={},
+                    headers={"Authorization": "Bearer collector-test"},
+                )
+                assert response.status_code == 404
+                assert client.post(f"/v1/{signal}", json={}).status_code == 404

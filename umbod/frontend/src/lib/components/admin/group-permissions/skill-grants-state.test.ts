@@ -1,5 +1,5 @@
-import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { expect, it, vi } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { GroupSkill } from '#lib/admin/skill-grants/domain/schemas.js';
 import type { GroupSkillCatalogue, GroupSkillGrants, SkillGrantResult } from '#lib/admin/skill-grants/port.js';
@@ -59,9 +59,9 @@ it('ignores a source configuration response after switching groups', async (): P
   const state = new SkillGrantsState({ listForGroup, change: vi.fn<GroupSkillGrants['change']>() }, { list });
 
   state.show('a');
-  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(1));
   state.show('b');
-  await vi.waitFor(() => expect(state.configurationFor(sourceId)?.revision).toBe(2));
+  await afterPendingUpdates(() => expect(state.configurationFor(sourceId)?.revision).toBe(2));
   expect(list.mock.calls[0]?.[0]?.aborted).toBe(true);
   previous.resolve([source]);
   await previous.promise;
@@ -77,7 +77,7 @@ it('prevents duplicate writes through the authoritative refresh', async (): Prom
   const change = vi.fn<GroupSkillGrants['change']>().mockReturnValue(write.promise);
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   const skill = visibleSkill(state);
   stageToggle(state, skill);
   expect(change).not.toHaveBeenCalled();
@@ -85,7 +85,7 @@ it('prevents duplicate writes through the authoritative refresh', async (): Prom
   expect(state.pending).toBe(true);
   await state.save();
   write.resolve('applied');
-  await vi.waitFor(() => expect(listForGroup).toHaveBeenCalledTimes(2));
+  await afterPendingUpdates(() => expect(listForGroup).toHaveBeenCalledTimes(2));
   expect(state.pending).toBe(true);
   expect(visibleSkill(state).granted).toBe(false);
   await state.save();
@@ -108,7 +108,7 @@ it('reconciles partial saves across sources and retries only the remaining draft
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValueOnce('applied').mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce('applied');
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   if (state.view.kind !== 'ready') throw new Error('Expected published skills');
   for (const skill of state.view.sources.flatMap((source) => source.skills)) stageToggle(state, skill);
   expect(change).not.toHaveBeenCalled();
@@ -129,7 +129,7 @@ it('reports a clean draft when an authoritative refresh confirms a write whose r
   const change = vi.fn<GroupSkillGrants['change']>().mockRejectedValueOnce(new Error('Connection lost'));
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   stageToggle(state);
   await state.save();
   expect(visibleSkill(state).granted).toBe(true);
@@ -145,7 +145,7 @@ it('keeps publication conflict feedback when the editor is suspended before a re
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValue('publication_not_current');
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   stageToggle(state);
   await state.save();
   state.suspend();
@@ -153,7 +153,7 @@ it('keeps publication conflict feedback when the editor is suspended before a re
   expect(state.view.kind).toBe('unavailable');
   expect(state.changeNotice).toBe('publication-changed');
   state.retry();
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   expect(state.changeNotice).toBe('publication-changed');
   expect(state.hasUnsavedChanges).toBe(false);
 });
@@ -165,7 +165,7 @@ it('reloads a changed group instance without replaying and uses the new instance
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValueOnce('group_instance_changed').mockResolvedValueOnce('applied');
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   stageToggle(state);
   await state.save();
   expect(change).toHaveBeenCalledTimes(1);
@@ -184,7 +184,7 @@ it('refreshes the catalogue after a publication conflict without replaying the w
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValue('publication_not_current');
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   stageToggle(state);
   await state.save();
   expect(state.changeNotice).toBe('publication-changed');
@@ -200,7 +200,7 @@ it.each(['replacement-instance', null])('reports a changed group when a successf
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValue('applied');
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   stageToggle(state);
   await state.save();
   expect(state.changeNotice).toBe('group-changed');
@@ -215,7 +215,7 @@ it.each(['applied', 'group_instance_changed'] as const)('ignores a previous grou
   const change = vi.fn<GroupSkillGrants['change']>().mockReturnValue(write.promise);
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   stageToggle(state);
   const saving = state.save();
   state.show('b');
@@ -238,14 +238,14 @@ it('ignores a late refresh after the selection changes away and back', async ():
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValue('applied');
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   const oldSkill = visibleSkill(state);
   stageToggle(state, oldSkill);
   const saving = state.save();
-  await vi.waitFor(() => expect(listForGroup).toHaveBeenCalledTimes(2));
+  await afterPendingUpdates(() => expect(listForGroup).toHaveBeenCalledTimes(2));
   state.show('b');
   state.show('a');
-  await vi.waitFor(() => expect(state.view).toMatchObject({ kind: 'ready', groupId: 'a' }));
+  await afterPendingUpdates(() => expect(state.view).toMatchObject({ kind: 'ready', groupId: 'a' }));
   expect(listForGroup.mock.calls[1]?.[1].aborted).toBe(true);
   refresh.resolve(catalogue('a', 'old-instance', true));
   await saving;
@@ -260,7 +260,7 @@ it.each([new AuthenticationRequiredError(), new HttpError(403, 'Forbidden', null
   const change = vi.fn<GroupSkillGrants['change']>().mockRejectedValue(error);
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
-  await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.view.kind).toBe('ready'));
   stageToggle(state);
   await state.save();
   expect(state.view).toEqual({ kind: 'denied', groupId: 'a' });

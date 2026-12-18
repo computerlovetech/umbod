@@ -23,22 +23,22 @@ def creation_payload(kind: str, body: dict[str, object]) -> dict[str, Any]:
     return {"json": body}
 
 
-def test_openapi_exposes_implemented_metadata_and_no_placeholders(filesystem_unseeded_http: FilesystemHttp) -> None:
-    paths = filesystem_unseeded_http.client.get("/api/me/openapi.json").json()["paths"]
-    content = paths["/filesystem/nodes/{node_id}/content"]
-    assert "get" in content
-    patch = paths["/filesystem/nodes/{node_id}"]["patch"]
-    assert {"200", "403", "412", "422", "428"} <= set(patch["responses"])
-    assert any(p["name"] == "If-Match" and p["required"] for p in patch["parameters"])
+def test_filesystem_openapi_contract(filesystem_unseeded_http: FilesystemHttp, subtests: pytest.Subtests) -> None:
+    schema = filesystem_unseeded_http.client.get("/api/me/openapi.json").json()
+    paths = schema["paths"]
     assert all("x-umbod-status" not in operation for methods in paths.values() for operation in methods.values())
-    assert {"get", "put"} <= set(paths["/filesystem/nodes/{node_id}/access"])
-    assert "201" in paths["/filesystem/nodes/{parent_id}/uploads"]["post"]["responses"]
-    assert {"200", "307"} <= set(content["get"]["responses"])
-    children = paths["/filesystem/nodes/{parent_id}/children"]["get"]
-    assert [p for p in children["parameters"] if p["in"] == "path"] == [{
-        "name": "parent_id", "in": "path", "required": True,
-        "schema": {"type": "string", "format": "uuid", "title": "Parent Id"},
-    }]
+    with subtests.test(operation="metadata"):
+        content = paths["/filesystem/nodes/{node_id}/content"]
+        patch = paths["/filesystem/nodes/{node_id}"]["patch"]
+        assert {"200", "403", "412", "422", "428"} <= set(patch["responses"])
+        assert any(p["name"] == "If-Match" and p["required"] for p in patch["parameters"])
+        assert {"get", "put"} <= set(paths["/filesystem/nodes/{node_id}/access"])
+        assert {"200", "307"} <= set(content["get"]["responses"])
+        children = paths["/filesystem/nodes/{parent_id}/children"]["get"]
+        assert [p for p in children["parameters"] if p["in"] == "path"] == [{
+            "name": "parent_id", "in": "path", "required": True,
+            "schema": {"type": "string", "format": "uuid", "title": "Parent Id"},
+        }]
     for operation in (children, paths["/filesystem/shared-with-me"]["get"]):
         query = [p for p in operation["parameters"] if p["in"] == "query"]
         assert [p["name"] for p in query] == ["page_size", "cursor"]
@@ -51,6 +51,43 @@ def test_openapi_exposes_implemented_metadata_and_no_placeholders(filesystem_uns
         assert {"401", "403", "422", "500"} <= responses.keys()
     errors = children["responses"]["422"]["content"]["application/json"]["schema"]["anyOf"]
     assert {v["$ref"].split("/")[-1] for v in errors} == {"HTTPValidationError", "PaginationError"}
+    with subtests.test(operation="browse"):
+        operation = paths["/filesystem/browse"]["get"]
+        assert operation["parameters"] == [{
+            "name": "node_id", "in": "query", "required": False,
+            "description": "Node to browse; omit to browse personal files.",
+            "schema": {"type": "string", "format": "uuid"},
+        }]
+    with subtests.test(operation="delete"):
+        path = paths["/filesystem/nodes/{node_id}"]
+        delete = path["delete"]
+        assert {"204", "403", "409", "412", "422", "428"} <= set(delete["responses"])
+        assert "501" not in delete["responses"]
+        assert "204" in path["options"]["responses"]
+        conditional = next(p for p in delete["parameters"] if p["name"] == "If-Match")
+        assert "quoted positive numeric" in conditional["description"]
+        assert conditional["required"] is True
+        assert conditional["schema"]["pattern"] == r'^"[1-9][0-9]{0,18}"$'
+    with subtests.test(operation="breadcrumbs"):
+        operation = paths["/filesystem/nodes/{node_id}/breadcrumbs"]["get"]
+        assert "200" in operation["responses"]
+        assert "501" not in operation["responses"]
+        schemas = schema["components"]["schemas"]
+        response = schemas["Breadcrumbs"]
+        assert set(response["properties"]) == set(response["required"]) == {"items", "complete"}
+        assert response["properties"]["items"]["minItems"] == 1
+        assert set(schemas["BreadcrumbItem"]["properties"]) == {"id", "name", "kind"}
+        assert schemas["NodeKind"]["enum"] == ["file", "directory"]
+    with subtests.test(operation="uploads"):
+        begin = paths["/filesystem/nodes/{parent_id}/uploads"]
+        assert set(begin) == {"post"}
+        assert "201" in begin["post"]["responses"]
+        transfer = paths["/filesystem/uploads/{upload_id}/content"]["put"]
+        assert set(transfer["requestBody"]["content"]) == {"application/octet-stream"}
+        complete = paths["/filesystem/uploads/{upload_id}/complete"]["post"]
+        assert "requestBody" not in complete
+        assert {"200", "201"} <= set(complete["responses"])
+        assert "get" in paths["/filesystem/uploads/{upload_id}"]
 
 
 def test_personal_namespace_creation_and_private_children(filesystem_http: FilesystemHttp) -> None:
@@ -81,10 +118,10 @@ def test_personal_namespace_creation_and_private_children(filesystem_http: Files
     ("/nodes/{id}/uploads", "POST"), ("/nodes/{id}/directories", "POST"),
 ])
 def test_all_paths_deny_untrusted_or_ungranted_callers(
-    filesystem_http: FilesystemHttp, suffix: str, method: str,
+    filesystem_http: SeededFilesystemHttp, suffix: str, method: str,
 ) -> None:
     client = filesystem_http.client
-    identifier = client.get(f"{BASE}/browse").json()["node"]["id"]
+    identifier = filesystem_http.home_id
     path = BASE + suffix.format(id=identifier)
     payload = creation_payload("uploads" if suffix.endswith("/uploads") else "directories", BODY)
     outsider = client.request(method, path, **payload, headers={"Authorization": "Bearer outsider"})
@@ -130,10 +167,10 @@ def test_creation_rejects_nested_metadata_extras(
 
 
 def test_metadata_attributes_remain_arbitrary_data(
-    filesystem_http: FilesystemHttp,
+    filesystem_http: SeededFilesystemHttp,
 ) -> None:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     attributes = {"owner": "not-an-owner", "content": "not-content", "caller": "not-a-caller"}
     response = client.post(f"{BASE}/nodes/{root_id}/directories", **creation_payload("directories", {
         **BODY, "metadata": {**METADATA, "attributes": attributes},
@@ -158,9 +195,9 @@ def test_invalid_uuid_is_framework_validation(
     assert isinstance(response.json()["detail"], list)
 
 
-def test_creation_domain_errors_and_cookie_csrf(filesystem_http: FilesystemHttp) -> None:
+def test_creation_domain_errors_and_cookie_csrf(filesystem_http: SeededFilesystemHttp) -> None:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     path = f"{BASE}/nodes/{root_id}/directories"
     blocked = client.post(path, **creation_payload("directories", BODY), headers={"Cookie": "session=present"})
     assert blocked.status_code == 403
