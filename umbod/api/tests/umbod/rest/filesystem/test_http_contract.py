@@ -34,10 +34,23 @@ def test_filesystem_openapi_contract(filesystem_unseeded_http: FilesystemHttp, s
         assert any(p["name"] == "If-Match" and p["required"] for p in patch["parameters"])
         assert {"get", "put"} <= set(paths["/filesystem/nodes/{node_id}/access"])
         assert {"200", "307"} <= set(content["get"]["responses"])
-        assert paths["/filesystem/nodes/{parent_id}/children"]["get"]["parameters"] == [{
+        children = paths["/filesystem/nodes/{parent_id}/children"]["get"]
+        assert [p for p in children["parameters"] if p["in"] == "path"] == [{
             "name": "parent_id", "in": "path", "required": True,
             "schema": {"type": "string", "format": "uuid", "title": "Parent Id"},
         }]
+    for operation in (children, paths["/filesystem/shared-with-me"]["get"]):
+        query = [p for p in operation["parameters"] if p["in"] == "query"]
+        assert [p["name"] for p in query] == ["page_size", "cursor"]
+        assert all(not p["required"] for p in query)
+        responses = operation["responses"]
+        variants = responses["200"]["content"]["application/json"]["schema"]["anyOf"]
+        assert {v["$ref"].split("/")[-1] for v in variants} == {
+            "ChildrenResponse", "CollectionPage_CallerNodeSummary_",
+        }
+        assert {"401", "403", "422", "500"} <= responses.keys()
+    errors = children["responses"]["422"]["content"]["application/json"]["schema"]["anyOf"]
+    assert {v["$ref"].split("/")[-1] for v in errors} == {"HTTPValidationError", "PaginationError"}
     with subtests.test(operation="browse"):
         operation = paths["/filesystem/browse"]["get"]
         assert operation["parameters"] == [{

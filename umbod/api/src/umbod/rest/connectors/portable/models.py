@@ -7,14 +7,8 @@ from umbod.core.connectors.portable.draft_validation.models import (
     AbsentOutputSchema, DeclaredOutputSchema,
 )
 from umbod.proxies import Model
-from umbod.core.connectors.portable.managed.catalog_models import (
-    ManagedConfigurationField,
-    ManagedConnectorConfiguration,
-    ManagedConnectorSummary,
-    SavedConfiguration,
-)
 from umbod.core.connectors.portable.managed.configuration_schema import (
-    MAX_CONFIGURATION_FIELDS, MAX_HTTP_TARGETS,
+    MAX_HTTP_TARGETS,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication,
@@ -267,45 +261,3 @@ def _tool_field_response(change: ToolContractChange, field: ToolContractField) -
 
 def _output_schema(output: AbsentOutputSchema | DeclaredOutputSchema) -> RevisionOutputDeclaration:
     return output.json_schema if isinstance(output, DeclaredOutputSchema) else None
-
-
-class _ConnectorWithFields(Model):
-    connector: ManagedConnectorSummary
-    fields: tuple[ManagedConfigurationField, ...]
-
-
-class SavedConnectorConfigurationResponse(_ConnectorWithFields):
-    configuration: dict[str, str] = Field(repr=False)
-
-
-class UnconfiguredConnectorResponse(_ConnectorWithFields):
-    configuration: Literal[None]
-
-
-type ConnectorConfigurationResponse = (
-    SavedConnectorConfigurationResponse | UnconfiguredConnectorResponse
-)
-
-
-def configuration_response(
-    managed: ManagedConnectorConfiguration,
-) -> ConnectorConfigurationResponse:
-    saved = managed.configuration
-    if isinstance(saved, SavedConfiguration):
-        return SavedConnectorConfigurationResponse(
-            connector=managed.connector,
-            fields=managed.fields,
-            configuration=saved.values,
-        )
-    return UnconfiguredConnectorResponse(
-        connector=managed.connector, fields=managed.fields, configuration=None
-    )
-
-
-class ConfigurationInput(Model):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    configuration: Annotated[
-        dict[str, Annotated[object, WithJsonSchema({"type": "string"})]],
-        Field(max_length=MAX_CONFIGURATION_FIELDS, repr=False),
-    ]

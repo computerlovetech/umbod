@@ -4,7 +4,7 @@ import { AdminApi } from '../infrastructure/admin-api';
 import { browserTransport, SchemaValidationError } from '../infrastructure/transport';
 import { InMemoryPublicConfigurationProvider } from '../infrastructure/public-configuration';
 import type { PersonalServerAdministration } from './administration';
-import { createFixture, policyFixture, serverFixture, summaryFixture } from './fixtures.test-support';
+import { createFixture, policyFixture, serverFixture, inventorySummaryFixture } from './fixtures.test-support';
 import type { PersonalSettings } from './domain/schemas';
 
 function harness(response: (path: string, init: RequestInit) => unknown): { api: AdminApi; request: ReturnType<typeof vi.fn<typeof fetch>> } {
@@ -89,13 +89,13 @@ describe('personal server HTTP port contract', () => {
   test('rejects response plaintext, masking placeholders and malformed ownership', async () => {
     const { api } = harness((path) => path.endsWith('/personal-oauth') ? { ...policyFixture(), client: { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'id', token_endpoint_auth_method: 'client_secret_basic', client_secret_configured: true, client_secret: '********' } } : serverFixture());
     await expect(api.personalServers.policy('personal')).rejects.toMatchObject({ direction: 'inbound' });
-    const { connector_id, display_name, icon_url, auth_mode, publication_status, health } = summaryFixture();
-    const missingOwnership = { connector_id, display_name, icon_url, auth_mode, publication_status, health };
-    const malformed = harness(() => ({ downstream_mcp: { status: 'available', connectors: [missingOwnership] } }));
+    const { id, display_name, icon_url, auth_mode, publication_status, health } = inventorySummaryFixture();
+    const missingOwnership = { id, display_name, icon_url, auth_mode, publication_status, health };
+    const malformed = harness(() => ({ items: [{ kind: 'downstream_mcp', status: 'available', connectors: [missingOwnership] }] }));
     await expect(malformed.api.inventory.listKind('downstream_mcp')).rejects.toMatchObject({ direction: 'inbound' });
   });
   test('generic inventory and get include both modes and shared commands explicitly guard personal ownership', async () => {
-    const { api, request } = harness((path) => path.endsWith('?kind=downstream_mcp') ? { downstream_mcp: { status: 'available', connectors: [summaryFixture(), { ...summaryFixture('shared'), authorization_mode: 'shared', auth_mode: 'none' }] } } : serverFixture());
+    const { api, request } = harness((path) => path.endsWith('?kind=downstream_mcp') ? { items: [{ kind: 'downstream_mcp', status: 'available', connectors: [inventorySummaryFixture(), { ...inventorySummaryFixture('shared'), authorization_mode: 'shared', auth_mode: 'none' }] }] } : serverFixture());
     expect((await api.inventory.listKind('downstream_mcp')).connectors.map((row) => row.authorization_mode)).toEqual(['personal', 'shared']);
     expect(await api.inventory.get('downstream_mcp', 'personal')).toEqual(serverFixture());
     request.mockClear();
@@ -112,14 +112,29 @@ describe('personal server HTTP port contract', () => {
     const saved = { ...settings, authorization_mode: 'shared', credential_configured: true };
     const { api, request } = harness((_, init) => init.method === 'GET'
       ? { ...serverFixture('shared'), connector_id: id, authorization_mode: 'shared', auth_mode: 'static_bearer' }
-      : saved);
+      : {
+        resource: { kind: 'downstream_mcp', id }, display_name: 'Example', description: 'MCP',
+        configured: true, available_actions: ['save'], configured_secrets: ['bearer_token'],
+        values: { endpoint_url: settings.endpoint_url, auth_mode: settings.auth_mode, header_type: 'bearer' },
+        schema: {
+          type: 'object', required: ['endpoint_url', 'auth_mode'], additionalProperties: false,
+          properties: {
+            endpoint_url: { type: 'string', title: 'Endpoint', format: 'uri', writeOnly: false },
+            auth_mode: { type: 'string', title: 'Authentication', writeOnly: false, enum: ['none', 'static_bearer'] },
+            header_type: { type: 'string', title: 'Header', writeOnly: false },
+            bearer_token: { type: 'string', title: 'Token', writeOnly: true }
+          }
+        }
+      });
     const input = { ...settings, bearer_token: null };
     await expect(api.configuration.downstream_mcp.replace(id, input)).resolves.toEqual(saved);
     expect(request.mock.calls.map(([url, init]) => [init?.method, fetchUrl(url)])).toEqual([
       ['GET', '/api/admin/connectors/inventory/downstream_mcp/org%2Fserver'],
       ['PUT', '/api/admin/connectors/downstream_mcp/org%2Fserver/configuration']
     ]);
-    expect(parseJsonText(request.mock.calls[1][1]?.body)).toEqual(input);
+    expect(parseJsonText(request.mock.calls[1][1]?.body)).toEqual({
+      configuration: { endpoint_url: settings.endpoint_url, auth_mode: settings.auth_mode, header_type: 'bearer' }
+    });
   });
   test.each(['shared', 'personal'] as const)('generic publication, withdrawal and deletion support %s through common endpoints', async (mode) => {
     const { api, request } = harness((path, init) => {

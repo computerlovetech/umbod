@@ -1,15 +1,16 @@
+import { requestPage, type CollectionPage, type PageRequest } from '#lib/collection-page.js';
 import { SchemaValidationError, type Transport } from '../infrastructure/transport';
 import {
   deleteSkillSourceSchema,
   replaceSkillSourceSchema,
   skillSourceDefinitionSchema,
   skillSourceIdSchema,
+  skillSourceListItem,
   skillSourceListSchema,
   skillSourceSchema,
-  skillSourceTypesSchema,
   skillSourceValidationSchema,
   type DeleteSkillSource,
-  type SkillSourceType,
+  type SkillSourceListItem,
   type ReplaceSkillSource,
   type SkillSource,
   type SkillSourceDefinition
@@ -19,6 +20,7 @@ import {
   skillSourcePreviewSchema, skillSourceSyncStatusSchema,
   type PublishedSkillSource, type SkillSourcePreview, type SkillSourcePreviewCommand, type SkillSourceSyncStatus
 } from './domain/sync-schemas.js';
+import { skillSourceTypesSchema, type SkillSourceDescriptor } from './domain/source-types.js';
 import type { SkillSources } from './port';
 import type { SkillSourceSync } from './sync-port.js';
 
@@ -33,18 +35,22 @@ function sourcePath(id: string): string {
 export class SkillSourcesRoute implements SkillSources, SkillSourceSync {
   constructor(private readonly transport: Transport) {}
 
-  async listTypes(): Promise<readonly SkillSourceType[]> {
+  async listTypes(): Promise<readonly SkillSourceDescriptor[]> {
     const response = await this.transport.request({
       method: 'GET', path: '/admin/skill-source-types', outputSchema: skillSourceTypesSchema
     });
-    return response.items.map(({ type }) => type);
+    return response.items;
   }
 
-  async list(signal?: AbortSignal): Promise<readonly SkillSource[]> {
+  async list(signal?: AbortSignal): Promise<readonly SkillSourceListItem[]> {
     const response = await this.transport.request({
       method: 'GET', path: sourcesPath, outputSchema: skillSourceListSchema, signal
     });
     return response.items;
+  }
+
+  listPage(request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<SkillSourceListItem>> {
+    return requestPage(this.transport, sourcesPath, skillSourceListItem, request, signal);
   }
 
   async get(id: string): Promise<SkillSource> {

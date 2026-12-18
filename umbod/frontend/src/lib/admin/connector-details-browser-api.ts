@@ -1,5 +1,5 @@
 import { AdminApi } from './infrastructure/admin-api';
-import { browserTransport } from './infrastructure/transport';
+import { browserTransport, HttpError, SchemaValidationError } from './infrastructure/transport';
 import { browserRequest } from './infrastructure/browser-request';
 import type { PromptCatalog, ResourceCatalog } from './capability-catalogs';
 import { loadCatalogs } from './capability-views';
@@ -8,7 +8,8 @@ import { mapConnectorConfigurationApiResponse, mapConnectorTools, type Connector
 
 export type ConnectorDetailBundle = {
   detail: ConnectorDetailReadyPageData;
-  configurationFields: ConnectorConfigurationField[];
+  configurationFields?: ConnectorConfigurationField[];
+  configurationRevision?: string;
   promptCatalog: PromptCatalog;
   resourceCatalog: ResourceCatalog;
   invocationPolicies?: InvocationPolicyTool[];
@@ -23,13 +24,27 @@ export class ConnectorDetailsBrowserRoute {
   }
 }
 
+async function nativeSettings(api: AdminApi, id: string): Promise<Pick<ConnectorDetailBundle, 'configurationFields' | 'configurationRevision'>> {
+  try {
+    const settings = await api.configuration.native.get(id);
+    return {
+      configurationFields: mapConnectorConfigurationApiResponse(settings).fields,
+      configurationRevision: settings.revision
+    };
+  } catch (error) {
+    if (error instanceof SchemaValidationError && error.direction === 'inbound') return {};
+    if (error instanceof HttpError && error.status === 409) return {};
+    throw error;
+  }
+}
+
 export async function loadNativeDetail(api: AdminApi, id: string): Promise<ConnectorDetailBundle> {
   const [{ catalog, ...views }, configuration] = await Promise.all([
-    loadCatalogs(api.capabilities, 'native', id), api.configuration.native.get(id)
+    loadCatalogs(api.capabilities, 'native', id), nativeSettings(api, id)
   ]);
   return {
     detail: mapConnectorTools(id, catalog.tools),
-    configurationFields: mapConnectorConfigurationApiResponse(configuration).fields,
+    ...configuration,
     ...views
   };
 }

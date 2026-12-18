@@ -1,3 +1,5 @@
+import type { CollectionPage, PageRequest } from '#lib/collection-page.js';
+import { InMemoryPages } from '#lib/collection-page.test-support.js';
 import { InMemoryNodeSharing } from './in-memory-sharing.test-support';
 import { filesystemNode } from '../fixtures.test-support';
 import type { FilesApi, FilesystemApi } from '../api';
@@ -14,6 +16,14 @@ export class InMemoryFilesystem implements FilesystemApi {
     nodeIdSchema.parse(rootId);
     for (const node of nodes) this.nodes.set(node.id, nodeSummarySchema.parse(node));
   }
+
+  private readonly pages = new InMemoryPages();
+
+  listSharedWithMePage = async (request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<NodeSummary>> =>
+    this.pages.read(await this.listSharedWithMe(signal), request, 'shared-with-me', signal);
+
+  listChildrenPage = async (parentId: string, request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<NodeSummary>> =>
+    this.pages.read(await this.listChildren(parentId, signal), request, parentId, signal);
 
   listNamespaces = async (signal?: AbortSignal): Promise<import('../domain/schemas').FilesystemNamespace[]> => {
     const home = await this.getHome(signal);

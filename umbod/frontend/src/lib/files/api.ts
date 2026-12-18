@@ -1,13 +1,16 @@
+import type { CollectionPage, PageRequest } from '#lib/collection-page.js';
 import type { BrowseResult, UpdateNode, UpdateDescription, Breadcrumbs, CreateFolder, FileUpload, NodeSummary, BeginUpload, UploadSession, UploadTransfer } from './domain/schemas';
 
 export interface FilesystemApi {
   listNamespaces(signal?: AbortSignal): Promise<import('./domain/schemas').FilesystemNamespace[]>;
   listSharedWithMe(signal?: AbortSignal): Promise<NodeSummary[]>;
+  listSharedWithMePage(request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<NodeSummary>>;
   getHome(signal?: AbortSignal): Promise<NodeSummary>;
   browse(target: string | null, signal?: AbortSignal): Promise<BrowseResult>;
   getNode(id: string, signal?: AbortSignal): Promise<NodeSummary>;
   getBreadcrumbs(id: string, signal?: AbortSignal): Promise<Breadcrumbs>;
   listChildren(parentId: string, signal?: AbortSignal): Promise<NodeSummary[]>;
+  listChildrenPage(parentId: string, request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<NodeSummary>>;
   createFolder(parentId: string, input: CreateFolder): Promise<NodeSummary>;
   checkUpdateEligibility(id: string, signal?: AbortSignal): Promise<void>;
   updateNode(id: string, revision: number, input: UpdateNode): Promise<NodeSummary>;

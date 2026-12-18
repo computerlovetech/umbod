@@ -1,5 +1,6 @@
 import type { GitHubAppConnection } from './domain/github-app-connection-schemas.js';
-import { repositoryIdentity, type SkillSource, type SkillSourceType } from './domain/schemas.js';
+import { repositoryIdentity, type SkillSource, type SkillSourceListItem, type SkillSourceType } from './domain/schemas.js';
+import type { SkillSourceDescriptor } from './domain/source-types.js';
 import type { SkillSources } from './port.js';
 import type { InterpretSkillSourceSyncError, SyncAccessLoss } from './skill-source-sync-errors.js';
 import { SkillSourceSyncState } from './skill-source-sync-state.svelte.js';
@@ -17,9 +18,11 @@ export type SkillSourceRow = Readonly<{
   type: SkillSourceType;
 }>;
 
+export type InventoryRow = SkillSourceRow | Readonly<Extract<SkillSourceListItem, { type: 'unsupported' }>>;
+
 type Inventory =
   | { readonly kind: 'loading' | 'failed' }
-  | { readonly kind: 'ready'; readonly items: readonly SkillSourceRow[]; readonly providers: readonly SkillSourceType[] };
+  | { readonly kind: 'ready'; readonly items: readonly InventoryRow[]; readonly providers: readonly SkillSourceDescriptor[] };
 
 type ConfigurationCheck = { readonly kind: 'unchecked' | 'checked' | 'unavailable' } | SkillSourceIssues;
 type Target = { readonly kind: 'create'; readonly type: SkillSourceType; readonly check: ConfigurationCheck }
@@ -66,7 +69,8 @@ function editorFrom(row: SkillSourceRow, feedback: Feedback, setup: boolean): Fo
 }
 
 export class SkillSourcesState {
-  readonly sync: SkillSourceSyncState;
+  readonly #sync: SkillSourceSyncState;
+  readonly sync: Pick<SkillSourceSyncState, 'view' | 'checkStatus' | 'preparePreview' | 'preview'>;
   #inventory = $state.raw<Inventory>({ kind: 'loading' });
   #screen = $state.raw<Screen>({ kind: 'list' });
   #pending = $state<Pending | null>(null);
@@ -82,7 +86,12 @@ export class SkillSourcesState {
     syncApi: SkillSourceSync,
     interpretSync: InterpretSkillSourceSyncError
   ) {
-    this.sync = new SkillSourceSyncState(syncApi, interpretSync, this.#loseAccess);
+    const sync = new SkillSourceSyncState(syncApi, interpretSync, this.#loseAccess);
+    this.#sync = sync;
+    this.sync = {
+      get view(): SkillSourceSyncState['view'] { return sync.view; },
+      checkStatus: sync.checkStatus, preparePreview: sync.preparePreview, preview: sync.preview
+    };
   }
 
   get inventory(): Inventory { return this.#inventory; }
@@ -90,8 +99,17 @@ export class SkillSourcesState {
   get access(): 'signin' | 'forbidden' | null { return this.#access; }
   get notice(): string { return this.#notice; }
   get pending(): Pending | 'publish' | null { return this.sync.view.pending === 'publish' ? 'publish' : this.#pending; }
-  get providers(): readonly SkillSourceType[] { return this.#inventory.kind === 'ready' ? this.#inventory.providers : []; }
-  get canCreate(): boolean { return this.providers.includes('github'); }
+  get #github(): SkillSourceDescriptor | undefined {
+    return this.#inventory.kind === 'ready' ? this.#inventory.providers.find((provider) => provider.type === 'github') : undefined;
+  }
+  get canCreate(): boolean {
+    const provider = this.#github;
+    return !!provider?.compatibleConfiguration && provider.supported_operations.includes('validate')
+      && provider.supported_operations.includes('create') && this.canSync;
+  }
+  get canEdit(): boolean { return !!this.#github?.compatibleConfiguration && this.#github.supported_operations.includes('replace'); }
+  get canSync(): boolean { return this.#github?.supported_operations.includes('sync') ?? false; }
+  get canDelete(): boolean { return this.#github?.supported_operations.includes('delete') ?? false; }
   get canDismiss(): boolean { return this.pending === null || this.pending === 'validate'; }
   get canGoBackInSetup(): boolean {
     const screen = this.#screen;
@@ -106,13 +124,13 @@ export class SkillSourcesState {
   }
   get canCheck(): boolean {
     const form = this.#screen;
-    return form.kind === 'form' && form.target.kind === 'create'
+    return this.canCreate && form.kind === 'form' && form.target.kind === 'create'
       && form.feedback.kind !== 'uncertain' && this.pending === null;
   }
   get canSave(): boolean {
     const form = this.#screen;
     if (form.kind !== 'form' || this.pending || ['conflict', 'missing'].includes(form.feedback.kind)) return false;
-    if (form.target.kind === 'create' && form.target.check.kind !== 'checked') return false;
+    if (form.target.kind === 'create' ? !this.canCreate || form.target.check.kind !== 'checked' : !this.canEdit) return false;
     if (form.feedback.kind !== 'uncertain') return true;
     return form.target.kind === 'edit' && form.feedback.checked?.revision === form.target.revision;
   }
@@ -127,9 +145,9 @@ export class SkillSourcesState {
     const confirmed = this.#inventory.kind === 'ready' ? this.#inventory.providers : undefined;
     this.#inventory = { kind: 'loading' };
     await this.#run('list', async (): Promise<Inventory> => {
-      const providers = confirmed ?? (await this.api.listTypes()).filter((type, index, types) => types.indexOf(type) === index);
+      const providers = confirmed ?? await this.api.listTypes();
       if (this.#disposed) return { kind: 'loading' };
-      return { kind: 'ready', providers, items: (await this.api.list()).map(rowFrom) };
+      return { kind: 'ready', providers, items: (await this.api.list()).map((item) => item.type === 'github' ? rowFrom(item) : item) };
     }, (inventory) => { this.#inventory = inventory; }, () => { this.#inventory = { kind: 'failed' }; });
   };
 
@@ -174,7 +192,7 @@ export class SkillSourcesState {
 
   configureSetup = async (): Promise<void> => {
     const setup = this.#screen;
-    if (this.#blocked() || setup.kind !== 'setup' || setup.step !== 'review') return;
+    if (this.#blocked() || !this.canEdit || setup.kind !== 'setup' || setup.step !== 'review') return;
     const reload = this.sync.view.configurationChanged;
     const form = editorFrom(setup.source, { kind: reload ? 'conflict' : 'none' }, true);
     this.#setScreen(form);
@@ -198,19 +216,19 @@ export class SkillSourcesState {
   publishSetup = async (): Promise<void> => {
     const setup = this.#screen;
     if (this.#blocked() || setup.kind !== 'setup' || setup.step !== 'publish' || !this.sync.view.canPublish) return;
-    const confirmed = await (this.sync.view.removesAll ? this.sync.publishRemoval() : this.sync.publish());
+    const confirmed = await (this.#sync.view.removesAll ? this.#sync.publishRemoval() : this.#sync.publish());
     if (this.#screen === setup) this.#screen = { ...setup, step: confirmed ? 'published' : 'review' };
   };
 
   open = async (id: string): Promise<void> => {
     if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
-    if (this.#inventory.items.some((item) => item.id === id)) await this.#readSource(id);
+    if (this.canEdit && this.#inventory.items.some((item) => item.id === id && item.type === 'github')) await this.#readSource(id);
   };
 
   openSync = (id: string): void => {
     if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
     const source = this.#inventory.items.find((item) => item.id === id);
-    if (!source) return;
+    if (!this.canSync || source?.type !== 'github') return;
     this.#notice = '';
     this.#setScreen({ kind: 'sync', source });
   };
@@ -218,7 +236,7 @@ export class SkillSourcesState {
   publishSync = async (mode: 'standard' | 'remove-all'): Promise<boolean> => {
     const screen = this.#screen;
     if (screen.kind !== 'sync' || this.#blocked() || this.sync.view.unchanged) return false;
-    const confirmed = await (mode === 'remove-all' ? this.sync.publishRemoval() : this.sync.publish());
+    const confirmed = await (mode === 'remove-all' ? this.#sync.publishRemoval() : this.#sync.publish());
     if (!confirmed || this.#screen !== screen) return false;
     this.#notice = `Published snapshot for ${screen.source.draft.name}.`;
     this.#setScreen({ kind: 'list' });
@@ -228,7 +246,7 @@ export class SkillSourcesState {
   requestDelete = (id: string): void => {
     if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
     const target = this.#inventory.items.find((item) => item.id === id);
-    if (!target) return;
+    if (!this.canDelete || target?.type !== 'github') return;
     this.#notice = '';
     this.#setScreen({ kind: 'delete', target, uncertain: false });
   };
@@ -245,7 +263,7 @@ export class SkillSourcesState {
 
   confirmDelete = async (): Promise<void> => {
     const screen = this.#screen;
-    if (this.#blocked() || screen.kind !== 'delete' || screen.uncertain) return;
+    if (this.#blocked() || !this.canDelete || screen.kind !== 'delete' || screen.uncertain) return;
     const { id, revision, draft: { name } } = screen.target;
     let changed = false;
     await this.#run('delete', () => this.api.delete(id, { expected_configuration_version: revision }),
@@ -285,10 +303,10 @@ export class SkillSourcesState {
     this.#cancelValidation();
     if (this.#blocked() || this.#screen.kind === 'list') return;
     const missing = this.#screen.kind === 'missing' || (this.#screen.kind === 'form' && this.#screen.feedback.kind === 'missing');
-    const syncMissing = (this.#screen.kind === 'setup' || this.#screen.kind === 'sync') && this.sync.view.issue === 'source_not_found';
-    const syncOutdated = this.#screen.kind === 'sync' && this.sync.view.configurationChanged;
+    const syncOutdated = (this.#screen.kind === 'setup' || this.#screen.kind === 'sync')
+      && (this.sync.view.issue === 'source_not_found' || this.sync.view.configurationChanged);
     this.#setScreen({ kind: 'list' });
-    if (missing || syncMissing || syncOutdated) await this.refreshList();
+    if (missing || syncOutdated) await this.refreshList();
   };
 
   change(field: EditableSkillSourceField, value: string): void {
@@ -370,7 +388,7 @@ export class SkillSourcesState {
     const definition = definitionFrom(target.type, form.draft);
     const saving: Form = { ...form, feedback: { kind: 'none' }, reloadFailed: false, verifyList: false };
     this.#screen = saving;
-    this.sync.select(null);
+    this.#sync.select(null);
     await this.#run('save', () => target.kind === 'create'
       ? this.api.create(definition)
       : this.api.replace(target.id, { ...definition, expected_configuration_version: target.revision }),
@@ -392,13 +410,13 @@ export class SkillSourcesState {
     this.#disposed = true;
     this.#cancelValidation();
     this.#pending = null;
-    this.sync.dispose();
+    this.#sync.dispose();
     this.#clearData();
   };
 
   #loseAccess = (access: SyncAccessLoss): void => {
     this.#access = access;
-    this.sync.dispose();
+    this.#sync.dispose();
     this.#clearData();
   };
 
@@ -422,7 +440,7 @@ export class SkillSourcesState {
   #setScreen(screen: Screen): void {
     this.#screen = screen;
     const source = screen.kind === 'setup' || screen.kind === 'sync' ? screen.source : null;
-    this.sync.select(source ? { id: source.id, revision: source.revision } : null, source !== null);
+    this.#sync.select(source ? { id: source.id, revision: source.revision } : null, source !== null);
   }
 
   #startVerification(): boolean {
@@ -434,7 +452,7 @@ export class SkillSourcesState {
 
   async #readSource(id: string, form?: Form): Promise<void> {
     this.#screen = form ? { ...form, reloadFailed: false } : { kind: 'opening', id };
-    if (!form) this.sync.select(null);
+    if (!form) this.#sync.select(null);
     await this.#run('detail', () => this.api.get(id),
       (source) => {
         this.#reconcile(source);

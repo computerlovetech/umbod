@@ -42,7 +42,7 @@ def test_unsaved_discovery_reads_metadata_without_registration_or_inventory_chan
     provider = personal_provider
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client:
-        before_inventory = {connector["connector_id"] for connector in client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"]}
+        before_inventory = {connector["id"] for connector in client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"]}
         changed = provider.post("/control", json={"owner": "metadata", "mode": metadata_mode})
         assert changed.status_code == 200
         before = changed.json()
@@ -68,7 +68,7 @@ def test_unsaved_discovery_reads_metadata_without_registration_or_inventory_chan
                 "token_endpoint_auth_methods": methods,
             }
             assert provider.get("/control").json() == before
-            after_inventory = {connector["connector_id"] for connector in client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"]}
+            after_inventory = {connector["id"] for connector in client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"]}
             assert after_inventory == before_inventory
         finally:
             assert provider.post("/control", json={"owner": "metadata", "mode": "normal"}).status_code == 200

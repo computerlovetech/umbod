@@ -9,6 +9,7 @@ import { HttpError, isOperationalError } from '../infrastructure/transport';
 
 type ConnectorConfigurationActionInput = {
   connectorId: string;
+  configurationRevision: string;
   configuration: Record<string, string>;
   values: Record<string, string>;
 };
@@ -30,43 +31,42 @@ function publication(action: PublicationAction): BrowserOperation {
   };
 }
 
+function saveConfiguration(destination: 'stay' | 'return'): BrowserOperation {
+  return async (api, data) => {
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    const { connectorId, configuration, configurationRevision, values } = connectorConfigurationActionInput(data);
+    const result = await saveConnectorConfiguration(api.configuration.native, connectorId, configuration, configurationRevision);
+    if (result.status === 'failed') {
+      return { status: 'failed', connectorId, errorMessage: result.errorMessage, values, configurationRevision };
+    }
+    if (destination === 'return') {
+      return operationRedirect(resolve(`admin/connectors?configured=${encodeURIComponent(connectorId)}`));
+    }
+    return { status: 'saved', connectorId, successMessage: `${connectorId} was configured successfully` };
+  };
+}
+
 export const connectorsOperations: BrowserOperations = {
   publish: publication('publish'),
   unpublish: publication('unpublish'),
   ...capabilityOperations('native'),
   checkConfiguration: async (api, data) => {
     if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
-    const { connectorId, configuration, values } = connectorConfigurationActionInput(data);
-    const result = await checkConnectorConfiguration(api.configuration.native, connectorId, configuration);
+    const { connectorId, configuration, configurationRevision, values } = connectorConfigurationActionInput(data);
+    const result = await checkConnectorConfiguration(api.configuration.native, connectorId, configuration, configurationRevision);
 
     if (result.status === 'valid') {
-      return { status: 'check-valid', connectorId, successMessage: 'Configuration check passed', values };
+      return { status: 'check-valid', connectorId, successMessage: 'Configuration check passed', values, configurationRevision };
     }
 
     if (result.status === 'invalid') {
-      return { status: 'check-invalid', connectorId, errorMessage: result.message, fieldMessages: result.fieldMessages, values };
+      return { status: 'check-invalid', connectorId, errorMessage: result.message, fieldMessages: result.fieldMessages, values, configurationRevision };
     }
 
-    return { status: 'failed', connectorId, errorMessage: result.errorMessage, values };
+    return { status: 'failed', connectorId, errorMessage: result.errorMessage, values, configurationRevision };
   },
-  saveConfigurationAndReturn: async (api, data) => {
-    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
-    const { connectorId, configuration, values } = connectorConfigurationActionInput(data);
-    const result = await saveConnectorConfiguration(api.configuration.native, connectorId, configuration);
-    if (result.status === 'failed') return { status: 'failed', connectorId, errorMessage: result.errorMessage, values };
-    return operationRedirect(resolve(`admin/connectors?configured=${encodeURIComponent(connectorId)}`));
-  },
-  saveConfiguration: async (api, data) => {
-    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
-    const { connectorId, configuration, values } = connectorConfigurationActionInput(data);
-    const result = await saveConnectorConfiguration(api.configuration.native, connectorId, configuration);
-
-    if (result.status === 'failed') {
-      return { status: 'failed', connectorId, errorMessage: result.errorMessage, values };
-    }
-
-    return { status: 'saved', connectorId, successMessage: `${connectorId} was configured successfully` };
-  }
+  saveConfigurationAndReturn: saveConfiguration('return'),
+  saveConfiguration: saveConfiguration('stay')
 };
 
 function invalidConnector(): ReturnType<typeof operationFailure> {
@@ -78,6 +78,7 @@ function connectorConfigurationActionInput(formData: FormData): ConnectorConfigu
   const secretFields = getSecretFields(formData);
   return {
     connectorId,
+    configurationRevision: formText(formData, '__revision'),
     configuration: createConfigurationBody(formData, secretFields),
     values: createFailureValues(formData, secretFields)
   };

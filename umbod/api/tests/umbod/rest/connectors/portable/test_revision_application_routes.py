@@ -17,8 +17,8 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
-from tests.support.portable_admin_applications import portable_admin_application
-from tests.support.portable_revision_application import CANDIDATE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
+from tests.support.portable_admin_applications import portable_admin_application, set_portable_authoring
+from tests.support.portable_revision_application import BASELINE_SOURCE, CANDIDATE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from tests.umbod.rest.connectors.portable.test_portable_connector_routes import _headers
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
@@ -47,7 +47,6 @@ from umbod.rest.settings import APISettings
 from umbod.rest.system_settings.dependencies import AuthorizedSettings
 from umbod.rest.system_settings.routes import router as settings_router
 
-_SETTINGS = "/api/admin/system-settings/portable-connectors"
 _REVISION_ROUTES = [
     pytest.param("GET", "", id="active-revision"),
     pytest.param("GET", "/status", id="status"),
@@ -252,7 +251,7 @@ def test_revision_routes_accept_stable_local_admin_from_authentication_middlewar
     local_admin_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str,
 ) -> None:
     client, command = local_admin_client
-    assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, {})
 
     response = client.request(method, f"{_revision_endpoint(command)}{suffix}", json=_body(command))
 
@@ -260,6 +259,25 @@ def test_revision_routes_accept_stable_local_admin_from_authentication_middlewar
     assert response.headers["Cache-Control"] == "no-store"
     active = command.candidate_revision_id if suffix == "/apply" else command.expected_active_revision_id
     assert response.json()["active_revision_id"] == str(active)
+
+
+def test_same_schema_implementation_switch_invalidates_configuration_revision(
+    local_admin_client: tuple[TestClient, ApplyPortableRevision], revision_runtime: RevisionTestRuntime,
+) -> None:
+    client, command = local_admin_client
+    revision_runtime.manifests[CANDIDATE_SOURCE] = revision_runtime.manifests[BASELINE_SOURCE]
+    set_portable_authoring(client, True, {})
+    url = f"/api/admin/connectors/portable/{command.connector_id}/configuration"
+    before = client.get(url).raise_for_status().json()
+    client.post(_endpoint(command), json=_body(command)).raise_for_status()
+    after = client.get(url).raise_for_status().json()
+    assert after["schema"] == before["schema"]
+    assert after["values"] == before["values"]
+    assert after["revision"] != before["revision"]
+    stale = {"configuration": {"workspace": "stale"}, "expected_revision": before["revision"]}
+    assert client.put(url, json=stale).status_code == 409
+    assert client.post(f"{url}/validations", json=stale).status_code == 409
+    assert client.get(url).json() == after
 
 
 def test_active_revision_returns_not_found_for_unknown_connector(
@@ -295,7 +313,7 @@ def test_apply_rejects_malformed_body(
     client, command = validation_admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = _headers("umbod-admins")
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, headers)
 
     denied = client.post(_endpoint(command), json=body, headers=headers)
 
@@ -319,7 +337,7 @@ def test_inspect_then_apply_configures_new_http_target_without_returning_credent
     revision_runtime.manifests[CANDIDATE_SOURCE] = candidate.model_copy(update={
         "http_targets": {"issues": "Find issues" if requirement == "unspecified" else declaration},
     })
-    assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, {})
 
     inspection = client.post(f"{_revision_endpoint(command)}/inspect", json=_body(command))
 
@@ -374,7 +392,7 @@ def test_revision_rejects_invalid_review_fields_without_exposing_credentials(
     fields: dict[str, object], caplog: pytest.LogCaptureFixture,
 ) -> None:
     client, command = validation_local_admin_client
-    assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, {})
 
     response = client.post(f"{_revision_endpoint(command)}/{operation}", json={**_body(command), **fields})
 
@@ -414,7 +432,7 @@ def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tupl
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = _headers("umbod-admins")
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, headers)
     missing = client.post(_endpoint(command), json={**_body(command), "candidate_revision_id": str(uuid4())}, headers=headers)
     assert missing.status_code == 404
     assert missing.json() == {"detail": {"code": "portable_candidate_not_found"}}
@@ -427,11 +445,11 @@ def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tupl
         "previous_active_revision_id": str(command.expected_active_revision_id),
         "active_revision_id": str(command.candidate_revision_id),
     }
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": False}).status_code == 200
+    set_portable_authoring(client, False, headers)
     current = client.get(_revision_endpoint(command), headers=headers)
     assert current.status_code == 200
     assert current.json() == {"active_revision_id": str(command.candidate_revision_id)}
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, headers)
     retry = client.post(_endpoint(command), json=_body(command), headers=headers)
     assert retry.status_code == 409
     assert retry.json() == {"detail": {"code": "portable_active_revision_changed"}}
@@ -463,7 +481,7 @@ def test_status_uses_metadata_even_when_validator_cannot_open(
     assert disabled.status_code == 200
     assert disabled.json() == expected
 
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, headers)
     enabled = client.get(endpoint, headers=headers)
     assert enabled.status_code == 200
     assert enabled.headers["Cache-Control"] == "no-store"
@@ -510,7 +528,7 @@ def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
     captured: list[ApplicationFailure] = []
     overrides[get_portable_application_failures]().connect("test.portable.startup", captured.append)
     headers = _headers("umbod-admins")
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, headers)
     private_detail = "private validator startup diagnostics"
 
     @asynccontextmanager
@@ -553,7 +571,7 @@ def test_revision_dependency_does_not_translate_unexpected_validator_defect(
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = _headers("umbod-admins")
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, headers)
     failure = failure_type("unexpected validator construction defect")
 
     async def fail(_runtime: AdminPortableRuntime) -> BoundedDraftValidator:
@@ -627,7 +645,7 @@ def test_inspect_returns_only_reviewed_pair_and_allowlisted_changes(
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = _headers("umbod-admins")
     endpoint = f"{_revision_endpoint(command)}/inspect"
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, headers)
 
     response = client.post(endpoint, json=_body(command), headers=headers)
 
@@ -668,7 +686,7 @@ def test_inspect_rejection_uses_sanitized_error_envelope(
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = _headers("umbod-admins")
     if case != "disabled":
-        assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+        set_portable_authoring(client, True, headers)
     body = _body(command)
     match case:
         case "unpublished":
@@ -698,7 +716,7 @@ def test_revision_rejects_oversized_pair_without_credentials(
     validation_local_admin_client: tuple[TestClient, ApplyPortableRevision], operation: str,
 ) -> None:
     client, command = validation_local_admin_client
-    assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, {})
     content = json.dumps(_body(command)).ljust(1025)
 
     response = client.post(f"{_revision_endpoint(command)}/{operation}", content=content)
@@ -717,7 +735,7 @@ def test_inspect_rejects_malformed_body(
     client, command = validation_admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = _headers("umbod-admins")
-    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    set_portable_authoring(client, True, headers)
 
     response = client.post(f"{_revision_endpoint(command)}/inspect", content=content, headers=headers)
 

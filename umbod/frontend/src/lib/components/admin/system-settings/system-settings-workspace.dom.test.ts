@@ -1,14 +1,15 @@
 import { createRawSnippet, mount, tick, unmount } from 'svelte';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { FilesystemSettings } from '#lib/admin/system-settings/domain/filesystem-settings.js';
-import type { FilesystemSettingsAdministration } from '#lib/admin/system-settings/filesystem-settings-port.js';
-import { AuthenticationRequiredError } from '#lib/admin/infrastructure/transport.js';
+import type { BooleanSetting } from '#lib/admin/system-settings/domain/boolean-setting.js';
+import type { BooleanSettingAdministration } from '#lib/admin/system-settings/boolean-setting-port.js';
+import { toggleSnapshot } from './settings.test-support';
+import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import SystemSettingsWorkspace from './SystemSettingsWorkspace.svelte';
 import { InternalProvidersState } from './internal-providers-state.svelte';
 import { FilesystemSettingsState } from './filesystem-settings-state.svelte';
 import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
 
-type ApprovalSource = FilesystemSettings['require_mcp_file_deletion_approval']['source'];
+type ApprovalSource = BooleanSetting['source'];
 
 let component: ReturnType<typeof mount> | undefined;
 let state: FilesystemSettingsState | undefined;
@@ -21,19 +22,24 @@ afterEach(async (): Promise<void> => {
   document.body.replaceChildren();
 });
 
-function settings(value: boolean, source: ApprovalSource): FilesystemSettings {
-  return { require_mcp_file_deletion_approval: { value, source } };
+function settings(value: boolean, source: ApprovalSource): BooleanSetting {
+  return { revision: 'approval-1', value, source, canSet: true, canReset: true };
 }
 
-function mountWith(api: Pick<FilesystemSettingsAdministration, 'get' | 'update'> & Partial<Pick<FilesystemSettingsAdministration, 'getMcp' | 'updateMcp'>>): Promise<void> {
+function mountWith(api: BooleanSettingAdministration & {
+  getMcp?: BooleanSettingAdministration['get'];
+  updateMcp?: BooleanSettingAdministration['update'];
+}): Promise<void> {
   state = new FilesystemSettingsState({
-    getMcp: () => Promise.resolve({ enabled: true }),
-    updateMcp: (body) => Promise.resolve(body),
-    ...api
+    approval: api,
+    mcp: {
+      get: api.getMcp ?? (() => Promise.resolve(toggleSnapshot(true, 'mcp-1'))),
+      update: api.updateMcp ?? vi.fn<BooleanSettingAdministration['update']>()
+    }
   });
   const diagnostics = createRawSnippet(() => ({ render: (): string => '<h2>Agent diagnostics</h2>' }));
   const providerMappings = createRawSnippet(() => ({ render: (): string => '<p>Provider mappings editor</p>' }));
-  const portableConnectors = new PortableConnectorSettingsState({ get: () => Promise.resolve({ enabled: false }), update: (body) => Promise.resolve(body) });
+  const portableConnectors = new PortableConnectorSettingsState({ get: vi.fn(), update: vi.fn() });
   const exposure = new InternalProvidersState({ list: vi.fn(), exposure: vi.fn() });
   component = mount(SystemSettingsWorkspace, { target: document.body, props: { state, exposure, portableConnectors, section: 'filesystem', diagnosticsAllowed: true, diagnostics, providerMappings } });
   return state.load();
@@ -58,8 +64,8 @@ function mcpToggle(): HTMLInputElement {
 }
 
 test('saves the filesystem access switch independently from deletion approval', async (): Promise<void> => {
-  const update = vi.fn<FilesystemSettingsAdministration['update']>();
-  const updateMcp = vi.fn<FilesystemSettingsAdministration['updateMcp']>().mockResolvedValue({ enabled: false });
+  const update = vi.fn<BooleanSettingAdministration['update']>();
+  const updateMcp = vi.fn<BooleanSettingAdministration['update']>().mockResolvedValue(toggleSnapshot(false, 'mcp-2'));
   await mountWith({ get: () => Promise.resolve(settings(true, 'built_in_default')), update, updateMcp });
   expect(mcpToggle().checked).toBe(true);
   mcpToggle().click();
@@ -67,19 +73,19 @@ test('saves the filesystem access switch independently from deletion approval', 
   expect(updateMcp).not.toHaveBeenCalled();
   button('Save changes').click();
   await vi.waitFor(() => expect(button('Save changes').disabled).toBe(true));
-  expect(updateMcp).toHaveBeenCalledExactlyOnceWith({ enabled: false }, expect.any(AbortSignal));
+  expect(updateMcp).toHaveBeenCalledExactlyOnceWith({ revision: 'mcp-1', operation: 'set', value: false }, expect.any(AbortSignal));
   expect(update).not.toHaveBeenCalled();
   expect(mcpToggle().checked).toBe(false);
   expect(toggle().checked).toBe(true);
 });
 
 test('reloads the persisted switch when discarding a save with no confirmation', async (): Promise<void> => {
-  const getMcp = vi.fn<FilesystemSettingsAdministration['getMcp']>()
-    .mockResolvedValueOnce({ enabled: false }).mockResolvedValueOnce({ enabled: true });
-  const updateMcp = vi.fn<FilesystemSettingsAdministration['updateMcp']>().mockRejectedValue(new Error('Connection lost'));
+  const getMcp = vi.fn<BooleanSettingAdministration['get']>()
+    .mockResolvedValueOnce(toggleSnapshot(false, 'mcp-2')).mockResolvedValueOnce(toggleSnapshot(true, 'mcp-3'));
+  const updateMcp = vi.fn<BooleanSettingAdministration['update']>().mockRejectedValue(new Error('Connection lost'));
   await mountWith({
     get: () => Promise.resolve(settings(true, 'built_in_default')),
-    update: vi.fn<FilesystemSettingsAdministration['update']>(),
+    update: vi.fn<BooleanSettingAdministration['update']>(),
     getMcp,
     updateMcp
   });
@@ -92,6 +98,46 @@ test('reloads the persisted switch when discarding a save with no confirmation',
   await vi.waitFor(() => expect(mcpToggle().checked).toBe(true));
   expect(getMcp).toHaveBeenCalledTimes(2);
   expect(button('Save changes').disabled).toBe(true);
+});
+
+test('keeps approval editable when MCP storage is unavailable and respects advertised actions', async (): Promise<void> => {
+  await mountWith({
+    get: () => Promise.resolve({ ...settings(true, 'admin_override'), canReset: false }),
+    getMcp: () => Promise.reject(new HttpError(409, 'Conflict', { detail: 'Shared storage required' })),
+    update: vi.fn()
+  });
+  await tick();
+  expect(document.body.textContent).toContain('requires shared persistent storage');
+  expect(document.body.textContent).not.toContain('Reset to default');
+  expect(toggle().disabled).toBe(false);
+});
+
+test('reloads only the conflicted switch and requires a deliberate edit against its new revision', async (): Promise<void> => {
+  const getMcp = vi.fn<BooleanSettingAdministration['get']>()
+    .mockResolvedValueOnce(toggleSnapshot(true, 'old')).mockResolvedValueOnce(toggleSnapshot(true, 'new'));
+  const updateMcp = vi.fn<BooleanSettingAdministration['update']>()
+    .mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail: { code: 'revision_conflict' } }))
+    .mockResolvedValueOnce(toggleSnapshot(false, 'final'));
+  const get = vi.fn<BooleanSettingAdministration['get']>().mockResolvedValue({ ...settings(true, 'admin_override'), canSet: false });
+  await mountWith({ get, getMcp, updateMcp, update: vi.fn() });
+  await tick();
+  expect(toggle().disabled).toBe(true);
+  expect(button('Reset to default').disabled).toBe(false);
+  mcpToggle().click();
+  await tick();
+  button('Save changes').click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Reload and make your change again'));
+  expect(getMcp).toHaveBeenCalledTimes(1);
+  expect(updateMcp).toHaveBeenCalledWith({ revision: 'old', operation: 'set', value: false }, expect.any(AbortSignal));
+  button('Reload').click();
+  await vi.waitFor(() => expect(mcpToggle().checked).toBe(true));
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(updateMcp).toHaveBeenCalledTimes(1);
+  expect(button('Save changes').disabled).toBe(true);
+  mcpToggle().click();
+  await tick();
+  button('Save changes').click();
+  await vi.waitFor(() => expect(updateMcp).toHaveBeenLastCalledWith({ revision: 'new', operation: 'set', value: false }, expect.any(AbortSignal)));
 });
 
 test('lists all settings sections and displays only Filesystem by default', async (): Promise<void> => {
@@ -127,7 +173,7 @@ test('does not offer provider mappings when the shared settings guard denies acc
 });
 
 test('discards a toggle draft and sends an explicit false value only when saved', async (): Promise<void> => {
-  const update = vi.fn<FilesystemSettingsAdministration['update']>().mockResolvedValue(settings(false, 'admin_override'));
+  const update = vi.fn<BooleanSettingAdministration['update']>().mockResolvedValue(settings(false, 'admin_override'));
   await mountWith({ get: () => Promise.resolve(settings(true, 'built_in_default')), update });
   await tick();
 
@@ -145,7 +191,7 @@ test('discards a toggle draft and sends an explicit false value only when saved'
   button('Save changes').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('Admin override'));
   expect(update).toHaveBeenCalledExactlyOnceWith(
-    { require_mcp_file_deletion_approval: { operation: 'set', value: false } },
+    { revision: 'approval-1', operation: 'set', value: false },
     expect.any(AbortSignal)
   );
   expect(toggle().checked).toBe(false);
@@ -153,7 +199,7 @@ test('discards a toggle draft and sends an explicit false value only when saved'
 });
 
 test('stages reset for a saved override and adopts the server default even when it is off', async (): Promise<void> => {
-  const update = vi.fn<FilesystemSettingsAdministration['update']>().mockResolvedValue(settings(false, 'deployment_default'));
+  const update = vi.fn<BooleanSettingAdministration['update']>().mockResolvedValue(settings(false, 'deployment_default'));
   await mountWith({ get: () => Promise.resolve(settings(true, 'admin_override')), update });
   await tick();
 
@@ -166,7 +212,7 @@ test('stages reset for a saved override and adopts the server default even when 
   await vi.waitFor(() => expect(document.body.textContent).toContain('Deployment default'));
 
   expect(update).toHaveBeenCalledExactlyOnceWith(
-    { require_mcp_file_deletion_approval: { operation: 'reset' } },
+    { revision: 'approval-1', operation: 'reset' },
     expect.any(AbortSignal)
   );
   expect(toggle().checked).toBe(false);
@@ -174,8 +220,8 @@ test('stages reset for a saved override and adopts the server default even when 
 });
 
 test('shows loading and offers a retry after a failed read', async (): Promise<void> => {
-  const pending = Promise.withResolvers<FilesystemSettings>();
-  const get = vi.fn<FilesystemSettingsAdministration['get']>()
+  const pending = Promise.withResolvers<BooleanSetting>();
+  const get = vi.fn<BooleanSettingAdministration['get']>()
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce(settings(true, 'built_in_default'));
   const load = mountWith({ get, update: () => Promise.resolve(settings(false, 'admin_override')) });
@@ -194,8 +240,8 @@ test('shows loading and offers a retry after a failed read', async (): Promise<v
 });
 
 test('prevents duplicate saves in flight and preserves an unconfirmed draft for retry', async (): Promise<void> => {
-  const pending = Promise.withResolvers<FilesystemSettings>();
-  const update = vi.fn<FilesystemSettingsAdministration['update']>().mockReturnValue(pending.promise);
+  const pending = Promise.withResolvers<BooleanSetting>();
+  const update = vi.fn<BooleanSettingAdministration['update']>().mockReturnValue(pending.promise);
   await mountWith({ get: () => Promise.resolve(settings(true, 'built_in_default')), update });
   await tick();
   toggle().click();

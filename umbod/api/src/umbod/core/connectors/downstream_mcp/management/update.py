@@ -3,7 +3,7 @@ from uuid import UUID
 
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
-from umbod.core.connectors.downstream_mcp.errors import DownstreamCredentialMissingError
+from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamCredentialMissingError
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
     CredentialState,
@@ -33,6 +33,7 @@ from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     ReplaceCatalog,
     ReplaceCredential,
     ReplaceDownstreamConnectorAggregate,
+
     ReplaceHealth,
     UnpublishConnector,
     ConnectorMetadataChanges,
@@ -70,6 +71,7 @@ class DownstreamConnectorUpdater:
         authentication: Literal["none"] | StaticTokenHeader,
         replacement_token: str,
     ) -> ConnectorDefinition:
+        generation = await self._unit_of_work.configuration_generation(connector_id)
         current = await self._queries.get(connector_id)
         metadata = dict(
             connector_id=current.connector_id,
@@ -86,7 +88,7 @@ class DownstreamConnectorUpdater:
                 **metadata, header_type=authentication.header_type, custom_header_name=authentication.custom_header_name,
             )
         )
-        return await self.update(current, definition, replacement_token, setup_id="standalone")
+        return await self._update(current, definition, replacement_token, setup_id="standalone", generation=generation)
 
     async def update(
         self,
@@ -95,6 +97,12 @@ class DownstreamConnectorUpdater:
         replacement_token: str,
         *,
         setup_id: RegistrationSource,
+    ) -> ConnectorDefinition:
+        return await self._update(current, definition, replacement_token, setup_id=setup_id, generation="unchecked")
+
+    async def _update(
+        self, current: ConnectorDefinition, definition: ConnectorDefinition, replacement_token: str, *,
+        setup_id: RegistrationSource, generation: int | Literal["unchecked"],
     ) -> ConnectorDefinition:
         if uses_personal_oauth(current) or uses_personal_oauth(definition):
             raise ValueError("Personal OAuth configuration is not supported yet")
@@ -115,6 +123,8 @@ class DownstreamConnectorUpdater:
             )
         query = ConnectorIdQuery(connector_id=definition.connector_id)
         existing = await self._credentials.get(query)
+        if generation != "unchecked" and generation != await self._unit_of_work.configuration_generation(definition.connector_id):
+            raise DownstreamConnectorConflictError(definition.connector_id)
         prepared, credential_mutation = await self._prepare_configuration(
             current,
             definition,
@@ -123,7 +133,7 @@ class DownstreamConnectorUpdater:
         )
         definition = prepared.definition
         configuration_changed = bool(replacement_token) or not self._same_connection(current, definition)
-        await self._replace(prepared, credential_mutation, configuration_changed)
+        await self._replace(prepared, credential_mutation, configuration_changed, generation)
         return definition
 
     async def _approve_setup(
@@ -233,6 +243,7 @@ class DownstreamConnectorUpdater:
         prepared: PreparedCatalogConnector,
         credential_mutation: ReplaceCredential,
         configuration_changed: bool,
+        generation: int | Literal["unchecked"],
     ) -> None:
         catalog_mutation = ReplaceCatalog(snapshot=prepared.snapshot)
         health_mutation = ReplaceHealth(health=prepared.health)
@@ -242,6 +253,7 @@ class DownstreamConnectorUpdater:
             )
         )
         aggregate = ReplaceDownstreamConnectorAggregate(
+            expected_generation=generation,
             native_identities=await self._identity_source.identities(),
             definition=prepared.definition,
             credential=credential_mutation,
@@ -250,6 +262,7 @@ class DownstreamConnectorUpdater:
             activation=activation_mutation if configuration_changed else PreserveActivation(),
             publication=UnpublishConnector() if configuration_changed else PreservePublication(),
         )
+
         await self._unit_of_work.replace(aggregate)
 
     def _resolve_credential(

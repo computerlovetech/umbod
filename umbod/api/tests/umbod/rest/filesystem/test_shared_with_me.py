@@ -33,6 +33,27 @@ def _replace_grant(
     assert response.status_code == 200, response.text
 
 
+def test_pages_count_only_distinct_visible_shares(sharing_http: SeededFilesystemHttp, observed_user: str) -> None:
+    parent = _private_folder(sharing_http)
+    client = sharing_http.client
+    for name in ("one", "two"):
+        node = create_folder(sharing_http, parent, name)
+        _replace_grant(sharing_http, str(node["id"]), TEAM)
+        _replace_grant(sharing_http, str(node["id"]), {"type": "user", "user_id": observed_user})
+    complete = client.get(INCOMING, headers=BOB).json()["nodes"]
+    assert len(complete) == 2
+    assert all(item["parent_id"] == {} for item in complete)
+    first = client.get(INCOMING, headers=BOB, params={"page_size": 1}).json()
+    assert first["items"] == complete[:1]
+    create_folder(sharing_http, parent, "hidden")
+    params = {"page_size": 1, "cursor": first["page"]["next_cursor"]}
+    last = client.get(INCOMING, headers=BOB, params=params)
+    assert last.json() == {"items": complete[1:], "page": {"next_cursor": None, "has_more": False}}
+    foreign = client.get(INCOMING, headers=OUTSIDER, params=params)
+    assert foreign.status_code == 422
+    assert foreign.json()["detail"]["issues"] == [{"path": "query.cursor", "code": "invalid_cursor"}]
+
+
 def test_direct_share_hides_private_parent_and_namespace_location(sharing_http: SeededFilesystemHttp, observed_user: str) -> None:
     client = sharing_http.client
     parent_id = _private_folder(sharing_http)

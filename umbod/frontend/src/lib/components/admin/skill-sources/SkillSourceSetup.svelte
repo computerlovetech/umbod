@@ -67,7 +67,7 @@
       <LoadingButton variant="secondary" loading={view.pending === 'status'} label="Check status" loadingLabel="Checking status" onclick={checkStatus} />
     {/if}
     <div class="actions">
-      {#if !view.uncertain && view.issue !== 'source_not_found'}
+      {#if state.canEdit && !view.uncertain && view.issue !== 'source_not_found'}
         <Button variant="secondary" onclick={configure}>Back</Button>
       {/if}
       <div class="end">

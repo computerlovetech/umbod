@@ -164,6 +164,7 @@ export class SkillGrantsState {
       if (request.signal.aborted) return;
       this.configurations.clear();
       for (const source of sources) {
+        if (source.type !== 'github') continue;
         this.configurations.set(source.id, { reference: source.config.repository_url, revision: source.configuration_version });
       }
     } catch {

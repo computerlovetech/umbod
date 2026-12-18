@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Final
 
 from pydantic import ValidationError
@@ -19,8 +20,15 @@ from umbod.core.persistence import (
 )
 
 from .errors import SettingsStorageUnavailable
-from .models import SystemSettings, UpdateMcpFilesystemSettings, UpdatePortableConnectorSettings, UpdateSystemSettings
+from .models import (
+    NamespaceSnapshot,
+    SystemSettings,
+    UpdateMcpFilesystemSettings,
+    UpdatePortableConnectorSettings,
+    UpdateSystemSettings,
+)
 from .ports import SettingsNotConfigured
+from .registry import NamespacePatch
 from .schema import (
     SYSTEM_SETTINGS_KEY,
     SYSTEM_SETTINGS_TABLE,
@@ -80,45 +88,43 @@ class DatabaseSystemSettingsStore:
             return settings if settings.model_fields_set else SettingsNotConfigured.UNSET
         raise failure from None
 
-    async def update(
-        self, command: UpdateSystemSettings | UpdatePortableConnectorSettings | UpdateMcpFilesystemSettings
+    async def _mutate(
+        self, apply: Callable[[SystemSettings], dict[str, object]]
     ) -> SystemSettings:
         try:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
             ) as session:
-                settings = await read_settings_in_session(session)
-                overrides = settings.model_dump(exclude_unset=True)
-                overrides.update(command.model_dump(exclude_unset=True))
-                updated = _validate_settings_overrides(overrides)
-                await save_settings_in_session(session, updated)
+                current = await read_settings_in_session(session)
+                updated = _validate_settings_overrides(apply(current))
+                if updated.model_fields_set:
+                    await save_settings_in_session(session, updated)
+                else:
+                    await session.delete(
+                        SYSTEM_SETTINGS_TABLE,
+                        DeleteQuery(Equals(SYSTEM_SETTINGS_KEY, _SINGLETON)),
+                    )
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
             failure = SettingsStorageUnavailable()
         else:
             return updated
         raise failure from None
 
+    async def patch(self, patch: NamespacePatch) -> NamespaceSnapshot:
+        return patch.snapshot(await self._mutate(patch.apply))
+
+    async def update(
+        self, command: UpdateSystemSettings | UpdatePortableConnectorSettings | UpdateMcpFilesystemSettings
+    ) -> SystemSettings:
+        def merge(current: SystemSettings) -> dict[str, object]:
+            return current.model_dump(exclude_unset=True) | command.model_dump(exclude_unset=True)
+
+        return await self._mutate(merge)
+
     async def reset_mcp_file_deletion_approval(self) -> None:
-        try:
-            async with self._database.session(
-                mode=TransactionMode.SERIALIZED_WRITE
-            ) as session:
-                row = await _read_settings_row(session)
-                if row is None:
-                    return
-                remaining = row.settings.model_dump(
-                    exclude_unset=True,
-                    exclude={"require_mcp_file_deletion_approval"},
-                )
-                if remaining:
-                    await save_settings_in_session(session, _validate_settings_overrides(remaining))
-                    return
-                await session.delete(
-                    SYSTEM_SETTINGS_TABLE,
-                    DeleteQuery(Equals(SYSTEM_SETTINGS_KEY, _SINGLETON)),
-                )
-        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
-            failure = SettingsStorageUnavailable()
-        else:
-            return
-        raise failure from None
+        def reset(current: SystemSettings) -> dict[str, object]:
+            return current.model_dump(
+                exclude_unset=True, exclude={"require_mcp_file_deletion_approval"}
+            )
+
+        await self._mutate(reset)

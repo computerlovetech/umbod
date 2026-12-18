@@ -8,6 +8,32 @@ The REST API is served under `/api`. The administrator contract is at `/api/admi
 
 In a team deployment, clients that are not browsers send `Authorization: Bearer <access token>` from your identity provider. With [`umbod local serve`](../self-host/local.md), loopback REST requests use the Local mode identity (`local@umbod.invalid`) without an access token. Browser requests that change data must send `X-Umbod-Web-Request: 1`.
 
+## Collection pages
+
+These `GET` routes return the complete collection unless you request a page:
+
+| Path | Complete list field |
+| --- | --- |
+| `/api/me/filesystem/nodes/{parent_id}/children` | `nodes` |
+| `/api/me/filesystem/shared-with-me` | `nodes` |
+| `/api/admin/groups` | `groups` |
+| `/api/admin/skill-sources` | `items` |
+
+Send `?page_size=N` for the first page, where `N` is an integer from 1 to 200 without leading zeros. Continue with `?page_size=N&cursor=C` using the previous `page.next_cursor` as `C`. Treat cursors as opaque. Keep the route, identity and page size unchanged. Do not send duplicate or unrelated query parameters.
+
+| Response | `items` | `page.has_more` | `page.next_cursor` |
+| --- | --- | --- | --- |
+| Nonfinal page | Exactly `N` items in collection order | `true` | Opaque string |
+| Final page | Remaining items in collection order | `false` | `null` |
+| Empty collection | `[]` | `false` | `null` |
+
+Each request checks access again. A visible change anywhere in the list can invalidate a cursor. Pagination errors return HTTP `422` with `detail.code` set to `validation_error`. Check `detail.issues[0].code` to decide how to recover:
+
+- `invalid_cursor` (path `query.cursor`): discard earlier pages and start again without a cursor.
+- `invalid_pagination` (path `query`): correct the query parameters.
+
+Paging limits response size; the server still reads the complete visible collection for each page. Use a single unpaged request when you need the full list.
+
 ## Personal activity
 
 These `GET` routes under `/api/me/activity` return only the authenticated account's data. They do not accept personal access tokens or return raw telemetry.
@@ -61,6 +87,20 @@ The response is `201` with `metadata` and the `token`. The token is shown once, 
 | `404` | The token does not exist or belongs to someone else |
 | `503` | Storage failed. The change was not made |
 
+## System settings
+
+Administrators can discover available namespaces with `GET /api/admin/system-settings`. Each entry in `items` names a `namespace`. Use `GET /api/admin/system-settings/{namespace}` to read its `revision` and `settings`. Each setting reports its `key`, `schema`, effective `value`, `source` and `available_actions`.
+
+| Namespace | Key | Actions | Default |
+| --- | --- | --- | --- |
+| `filesystem` | `require_mcp_file_deletion_approval` | `set`, `reset` | Deployment policy, otherwise `true` |
+| `filesystem-mcp` | `enabled` | `set` | `true`; requires shared persistent storage |
+| `portable-connectors` | `enabled` | `set` | `true` in packaged local mode, otherwise `false` |
+
+Send `PATCH` to the namespace URL with the revision you edited as `expected_revision` and a nonempty `operations` array. Each operation names a distinct `key`. For `operation: set`, include a boolean `value`. For `operation: reset`, omit `value` to remove the override and inherit the deployment or built-in default. Setting a value equal to the default still creates an `admin_override`.
+
+A successful write returns the updated namespace. On `409 revision_conflict`, reload and review the current settings before resubmitting. Changes to other namespaces do not invalidate your revision. The beta `/filesystem/mcp` suffix is now `/filesystem-mcp`; the old single-field request bodies are no longer accepted.
+
 ## Connector tool exposure
 
 Use the existing administrator capability endpoint with `include=exposure`:
@@ -92,12 +132,17 @@ The operation replaces the whole policy. To reset it, send `{"mode":"direct","gr
 
 Changes apply to running workers without a restart and never grant permissions. See [discovery and execution](built-in-tools.md#connector-discovery-and-execution) for how overlapping grants combine.
 
-For built-in providers, request `?include=exposure` on the existing settings URL. Use `GET` to read and the method below to replace exposure. Send the single `set_tool_exposure` operation object directly, without the `operations` array. The response is `{"exposure":{"revision":…,"policy":…}}`. Other settings remain unchanged.
+Built-in provider exposure has its own revision and is separate from system settings edits. List providers with `GET /api/admin/system-settings/internal-providers`. Use `GET` and `PATCH` on `/api/admin/system-settings/internal-providers/{name}/exposure`, where `name` is `filesystem` or `agent-behaviour`. Send the single `set_tool_exposure` operation directly, without the `operations` array. The response is `{"exposure":{"revision":…,"policy":…}}`.
 
-| Provider | Settings URL | Write method |
-| --- | --- | --- |
-| Filesystem | `/api/admin/system-settings/filesystem` | `PATCH` |
-| Agent diagnostics | `/api/admin/agent-behaviour/configuration` | `PUT` |
+## Skill sources
+
+`GET /api/admin/skill-source-types` returns `items` with a `type`, a `configuration_schema` for the source's `config`, and `supported_operations`. Discovery describes what each provider supports. It does not check repository access or grant permission. GitHub supports `validate`, `create`, `replace`, `delete` and `sync` (status, preview and publication).
+
+`GET /api/admin/skill-sources` lists sources in `items`. Each source has `id`, `name`, `type`, `config` and `configuration_version`. For `github`, `config` contains `repository_url`, `ref`, `directory` and `access`. Use `public` access or reference a configured `github_app` connection by `connection_id`. Credentials belong to the connection, not the source.
+
+Send `name`, `type` and `config` to `POST /api/admin/skill-sources/validate` to check access without saving, or to `POST /api/admin/skill-sources` to create a source. Neither operation publishes skills. Read a source at `/api/admin/skill-sources/{id}`. To replace it, include `expected_configuration_version` in the `PUT` body. To delete it, supply that version as a `DELETE` query parameter. On a version conflict (`409`), reload and review the current source before retrying.
+
+Clients should ignore unfamiliar operations and additional response fields. For an unknown source type, show its identity without interpreting its configuration or offering provider-specific actions.
 
 ## Group grants
 

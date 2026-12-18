@@ -6,8 +6,7 @@
   import ToolExposureEditor from '../tool-exposure/ToolExposureEditor.svelte';
   import type { GroupCatalogue } from '#lib/admin/groups/port.js';
   import type { ProviderGroupMappingsAdministration } from '#lib/admin/system-settings/provider-group-mappings-port.js';
-  import type { FilesystemSettingsAdministration } from '#lib/admin/system-settings/filesystem-settings-port.js';
-  import type { PortableConnectorSettingsAdministration } from '#lib/admin/system-settings/portable-connector-settings-port.js';
+  import type { BooleanSettingAdministration, FilesystemSettingsAdministration } from '#lib/admin/system-settings/boolean-setting-port.js';
   import type { ConfigurationPort } from '#lib/agent-behaviour/api.js';
   import { ConfigurationState } from '#lib/agent-behaviour/state/configuration-state.svelte.js';
   import type { IdentityGroupDirectory } from '#lib/identity-directory/port.js';
@@ -22,7 +21,7 @@
     query: Pick<URLSearchParams, 'get'>;
     internalProviders: InternalProviders;
     filesystemSettings: FilesystemSettingsAdministration;
-    portableConnectorSettings: PortableConnectorSettingsAdministration;
+    portableConnectorSettings: BooleanSettingAdministration;
     providerGroupMappings: ProviderGroupMappingsAdministration;
     groups: Pick<GroupCatalogue, 'list'>;
     groupDirectory: IdentityGroupDirectory;

@@ -1,4 +1,4 @@
-import { inventorySchema } from './connector-inventory';
+import { inventorySchema, type Inventory } from './connector-inventory';
 import { describe, expect, test, vi } from 'vitest';
 import { type ConnectorApiItem } from './connectors.js';
 import { HttpError, SchemaValidationError } from './infrastructure/transport.js';
@@ -16,9 +16,9 @@ function nativeConnector(id: string, name: string, status: ConnectorApiItem['pub
   return { id, display_name: name, description: 'Connector', extension: { source: 'built-in' }, publication_status: status, available_actions: [] };
 }
 
-function inventoryApi(overrides: Record<string, unknown>): InventoryApi {
-  const empty = { status: 'available', connectors: [] };
-  return { inventory: { list: vi.fn(async () => inventorySchema.parse({
+function inventoryApi(overrides: Partial<Inventory>): InventoryApi {
+  const empty = { status: 'available' as const, connectors: [] };
+  return { inventory: { list: vi.fn(async (): Promise<Inventory> => ({
     native: empty, downstream_mcp: empty, portable: empty, ...overrides
   })) } };
 }
@@ -53,11 +53,11 @@ describe('loadUnifiedConnectorInventory', () => {
   });
 
   test('isolates invalid upstream payloads without losing healthy inventory', async (): Promise<void> => {
-    const api = inventoryApi({
-      native: { status: 'available', connectors: [nativeConnector('native', 'Native', 'published')] },
-      portable: { status: 'available', connectors: [{ ...submittedConnector, status: 'active' }] },
-      downstream_mcp: null
-    });
+    const api = inventoryApi(inventorySchema.parse({ items: [
+      { kind: 'native', status: 'available', connectors: [nativeConnector('native', 'Native', 'published')] },
+      { kind: 'portable', status: 'available', connectors: [{ id: submittedConnector.connector_id, display_name: submittedConnector.name, description: '', configured: false, status: 'active' }] },
+      { kind: 'downstream_mcp' }
+    ] }));
     const { inventory } = await loadUnifiedConnectorInventory(api);
     expect(inventory.unavailableKinds).toEqual(['mcp', 'portable']);
     expect(inventory.unifiedRows.map((row) => row.name)).toEqual(['Native']);

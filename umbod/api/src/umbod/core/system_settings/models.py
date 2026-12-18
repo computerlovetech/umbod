@@ -29,6 +29,42 @@ class SettingsSource(StrEnum):
     BUILT_IN_DEFAULT = "built_in_default"
 
 
+class SettingsNamespace(StrEnum):
+    FILESYSTEM = "filesystem"
+    FILESYSTEM_MCP = "filesystem-mcp"
+    PORTABLE_CONNECTORS = "portable-connectors"
+
+
+class ResetSetting(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    key: str
+
+
+class SetSetting(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    key: str
+    value: StrictBool
+
+
+class SettingSnapshot(Model):
+    model_config = ConfigDict(frozen=True)
+
+    key: str
+    value: StrictBool
+    source: SettingsSource
+    available_actions: tuple[str, ...]
+
+
+class NamespaceSnapshot(Model):
+    model_config = ConfigDict(frozen=True)
+
+    namespace: SettingsNamespace
+    revision: str
+    settings: tuple[SettingSnapshot, ...]
+
+
 class EffectiveFilesystemSettings(Model):
     model_config = ConfigDict(frozen=True)
 

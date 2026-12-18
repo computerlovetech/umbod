@@ -6,9 +6,9 @@ import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js'
 import type { InternalProvider, InternalProviders, ToolExposureAdapter } from '#lib/admin/tool-exposure.js';
 import type { GroupCatalogue } from '#lib/admin/groups/port.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
-import type { FilesystemSettings } from '#lib/admin/system-settings/domain/filesystem-settings.js';
-import type { FilesystemSettingsAdministration } from '#lib/admin/system-settings/filesystem-settings-port.js';
-import type { PortableConnectorSettingsAdministration } from '#lib/admin/system-settings/portable-connector-settings-port.js';
+import type { BooleanSetting } from '#lib/admin/system-settings/domain/boolean-setting.js';
+import type { BooleanSettingAdministration } from '#lib/admin/system-settings/boolean-setting-port.js';
+import { toggleSnapshot } from './settings.test-support';
 import type { ProviderGroupMappings } from '#lib/admin/system-settings/domain/provider-group-mappings.js';
 import type { ProviderGroupMappingsAdministration } from '#lib/admin/system-settings/provider-group-mappings-port.js';
 import { deferred, InMemoryAgentBehaviourApi } from '#lib/agent-behaviour/in-memory.test-support.js';
@@ -53,7 +53,7 @@ function configuredDiagnostics(): InMemoryAgentBehaviourApi {
   return api;
 }
 
-const filesystemValue: FilesystemSettings = { require_mcp_file_deletion_approval: { value: true, source: 'built_in_default' } };
+const filesystemValue: BooleanSetting = { revision: 'approval', value: true, source: 'built_in_default', canSet: true, canReset: true };
 
 type MappingsDependencies = {
   providerGroupMappings: ProviderGroupMappingsAdministration;
@@ -64,17 +64,15 @@ type MappingsDependencies = {
 
 const builtInMappings: ProviderGroupMappings = { mappings: [], source: 'built_in_default' };
 
-function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: FilesystemSettingsAdministration['get'] = () => Promise.resolve(filesystemValue), mappings: MappingsDependencies = {
+function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: BooleanSettingAdministration['get'] = () => Promise.resolve(filesystemValue), mappings: MappingsDependencies = {
   providerGroupMappings: { get: () => Promise.resolve(builtInMappings), update: () => Promise.resolve(builtInMappings) },
   groups: { list: () => Promise.resolve([]) }
-}, portableConnectorSettings: PortableConnectorSettingsAdministration = { get: () => Promise.resolve({ enabled: false }), update: (body) => Promise.resolve(body) }): (nextPath: string) => void {
+}, portableConnectorSettings: BooleanSettingAdministration = { get: () => Promise.resolve(toggleSnapshot(false, 'initial')), update: vi.fn() }): (nextPath: string) => void {
   const current = writable(new URL(path, origin).searchParams);
   const query = fromStore(current);
-  const filesystemSettings: FilesystemSettingsAdministration = {
-    get,
-    update: () => Promise.resolve(filesystemValue),
-    getMcp: () => Promise.resolve({ enabled: true }),
-    updateMcp: (body): Promise<{ enabled: boolean }> => Promise.resolve(body)
+  const filesystemSettings = {
+    approval: { get, update: () => Promise.resolve(filesystemValue) },
+    mcp: { get: () => Promise.resolve(toggleSnapshot(true, 'mcp')), update: vi.fn() }
   };
   component = mount(SystemSettingsContent, {
     target: document.body,
@@ -131,7 +129,7 @@ const provider: InternalProvider = {
 
 const editExposure = 'button[aria-label="Edit tool exposure for Synthetic tools"]';
 
-function mountExposure(list: InternalProviders['list'], get?: FilesystemSettingsAdministration['get']): {
+function mountExposure(list: InternalProviders['list'], get?: BooleanSettingAdministration['get']): {
   exposure: ReturnType<typeof vi.fn<InternalProviders['exposure']>>;
   groups: ReturnType<typeof vi.fn<GroupCatalogue['list']>>;
   save: ReturnType<typeof vi.fn<ToolExposureAdapter['save']>>;
@@ -269,8 +267,9 @@ test('loads diagnostics once on first visit and preserves both drafts across sec
 });
 
 test('loads the portable connectors section on demand and saves both on and off explicitly', async (): Promise<void> => {
-  const get = vi.fn<PortableConnectorSettingsAdministration['get']>().mockResolvedValue({ enabled: false });
-  const update = vi.fn<PortableConnectorSettingsAdministration['update']>().mockImplementation((body) => Promise.resolve(body));
+  const get = vi.fn<BooleanSettingAdministration['get']>().mockResolvedValue(toggleSnapshot(false, 'initial'));
+  const update = vi.fn<BooleanSettingAdministration['update']>()
+    .mockResolvedValueOnce(toggleSnapshot(true, 'updated')).mockResolvedValueOnce(toggleSnapshot(false, 'final'));
   const navigate = mountSettings(configuredDiagnostics(), settingsPath, undefined, undefined, { get, update });
   const link = element<HTMLAnchorElement>(`a[href="${portableConnectorsPath}"]`);
   expect(get).not.toHaveBeenCalled();
@@ -294,17 +293,17 @@ test('loads the portable connectors section on demand and saves both on and off 
     button('Save changes').click();
     await afterPendingUpdates(() => expect(button('Save changes').disabled).toBe(true));
     expect(toggle.checked).toBe(enabled);
-    expect(update).toHaveBeenLastCalledWith({ enabled }, expect.any(AbortSignal));
+    expect(update).toHaveBeenLastCalledWith({ revision: enabled ? 'initial' : 'updated', operation: 'set', value: enabled }, expect.any(AbortSignal));
   }
   expect(update).toHaveBeenCalledTimes(2);
 });
 
 test('does not show Off while loading portable connector settings has failed', async (): Promise<void> => {
-  const get = vi.fn<PortableConnectorSettingsAdministration['get']>()
+  const get = vi.fn<BooleanSettingAdministration['get']>()
     .mockRejectedValueOnce(new HttpError(503, 'Service unavailable', null))
-    .mockResolvedValue({ enabled: true });
+    .mockResolvedValue(toggleSnapshot(true, 'initial'));
   mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
-    get, update: (body) => Promise.resolve(body)
+    get, update: vi.fn()
   });
   const selector = 'input[aria-label="Enable portable connector authoring"]';
   await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Could not load portable connector settings.'));
@@ -315,9 +314,9 @@ test('does not show Off while loading portable connector settings has failed', a
 });
 
 test('retains the portable connector draft after a failed save so it can be retried or discarded', async (): Promise<void> => {
-  const update = vi.fn<PortableConnectorSettingsAdministration['update']>().mockRejectedValue(new HttpError(503, 'Service unavailable', null));
+  const update = vi.fn<BooleanSettingAdministration['update']>().mockRejectedValue(new HttpError(503, 'Service unavailable', null));
   mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
-    get: () => Promise.resolve({ enabled: false }), update
+    get: () => Promise.resolve(toggleSnapshot(false, 'initial')), update
   });
   const toggle = await afterPendingUpdates(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
   toggle.click();
@@ -328,8 +327,8 @@ test('retains the portable connector draft after a failed save so it can be retr
   expect(toggle.checked).toBe(true);
   expect(button('Save changes').disabled).toBe(false);
   button('Discard changes').click();
-  await tick();
-  expect(toggle.checked).toBe(false);
+  const selector = 'input[aria-label="Enable portable connector authoring"]';
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>(selector).checked).toBe(false));
 });
 
 test('opens instructions on demand and keeps the draft when the editor is closed', async (): Promise<void> => {
@@ -461,7 +460,7 @@ test('clears the diagnostics draft and hides its navigation after the diagnostic
 });
 
 test('still allows diagnostics configuration when the Filesystem API denies access', async (): Promise<void> => {
-  const navigate = mountSettings(configuredDiagnostics(), settingsPath, async (): Promise<FilesystemSettings> => {
+  const navigate = mountSettings(configuredDiagnostics(), settingsPath, async (): Promise<BooleanSetting> => {
     throw new HttpError(403, 'Forbidden', null);
   });
   await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('You do not have permission'));

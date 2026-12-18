@@ -14,7 +14,7 @@ description: Actor-owned administration views and shared administration controls
 - [Personal MCP administration](./personal-mcp-servers/README.md) — Policy editing and pre-publication OAuth setup.
 - [Group management](./groups/README.md) — Central administrator group catalogue forms.
 - [Agent tokens](./agent-tokens/README.md) — Agent token inventory and lifecycle dialogs.
-- [Skill Sources](./skill-sources/SkillSourcesScreen.svelte) — GitHub source inventory and configuration editor.
+- [Skill Sources](./skill-sources/SkillSourcesScreen.svelte) — Source inventory, unsupported providers and discovery-gated GitHub workflows.
 - [Group permissions](./group-permissions/README.md) — Persistent permissions workspace and tab editors.
 - [Shared namespaces](./filesystem/README.md) — Namespace metadata and revision-safe group access management.
 - [System settings](./system-settings/SystemSettingsContent.svelte) — Instance-wide filesystem, portable connector, group mapping, reporting and built-in tool settings.

@@ -31,6 +31,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [connector-inventory-api.ts](./connector-inventory-api.ts) — Shared collection and detail HTTP requests for all three connector kinds.
 - [connector-inventory-api.test.ts](./connector-inventory-api.test.ts) — Inventory request paths, section isolation and response validation.
 - [connector-configuration.ts](./connector-configuration.ts) — Typed configuration operations by connector kind, with write-only downstream MCP access.
+- [configuration-contract.ts](./configuration-contract.ts) — Validates shared configuration documents, actions, revision preconditions and secret boundaries.
 - [connector-configuration-api.ts](./connector-configuration-api.ts) — Shared configuration requests, candidate validation and shared MCP ownership checks.
 - [connectors-api.ts](./connectors-api.ts) — Native configuration page data and form outcomes.
 - [connectors-api.spec.ts](./connectors-api.spec.ts) — Native connector API tests.
@@ -66,7 +67,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [tool-output-schema.ts](./tool-output-schema.ts) — Declared output schema normalization.
 - [tool-output-schema.test.ts](./tool-output-schema.test.ts) — Output schema tests.
 - [filesystem](./filesystem/README.md) — Root filesystem access administration.
-- [Filesystem system settings](./system-settings/filesystem-settings-route.ts) — Validated read, set, and reset operations for the instance approval policy.
+- [Boolean system settings](./system-settings/boolean-setting-route.ts) — Validated namespace reads and revision-checked edits for deletion approval, filesystem MCP access and portable authoring.
 - [Provider group mappings](./system-settings/provider-group-mappings-route.ts) — Validated read, set, and reset operations for stored OAuth claim-to-group mappings.
 - [groups](./groups/README.md) — Shared group catalogue.
 - [Agent tokens](./agent-tokens/README.md) — Public MCP agent token lifecycle contracts and HTTP adapter.

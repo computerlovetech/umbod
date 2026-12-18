@@ -15,6 +15,28 @@ def create_folder(http: FilesystemHttp, parent_id: str, name: str) -> dict[str, 
     return response.json()
 
 
+def test_children_pages_preserve_enriched_summaries_and_recheck_access(filesystem_http: SeededFilesystemHttp) -> None:
+    client = filesystem_http.client
+    root = filesystem_http.home_id
+    for name in ("b", "a"):
+        create_folder(filesystem_http, root, name)
+    path = f"{BASE}/nodes/{root}/children"
+    complete = client.get(path).json()["nodes"]
+    first = client.get(path, params={"page_size": 1})
+    assert first.headers["cache-control"] == "no-store"
+    assert first.json()["items"] == complete[:1]
+    params = {"page_size": 1, "cursor": first.json()["page"]["next_cursor"]}
+    last = client.get(f"{BASE}/nodes/{root.upper()}/children", params=params)
+    assert last.json() == {"items": complete[1:], "page": {"next_cursor": None, "has_more": False}}
+    denied = client.get(path, params=params, headers={"Authorization": "Bearer outsider"})
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["code"] == "filesystem_permission_denied"
+    create_folder(filesystem_http, root, "c")
+    stale = client.get(path, params=params)
+    assert stale.status_code == 422
+    assert stale.json()["detail"]["issues"] == [{"path": "query.cursor", "code": "invalid_cursor"}]
+
+
 def test_browse_omitted_target_returns_canonical_root_contract(filesystem_http: FilesystemHttp) -> None:
     client = filesystem_http.client
     root = client.get(f"{BASE}/browse").json()["node"]

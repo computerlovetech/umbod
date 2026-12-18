@@ -7,6 +7,7 @@ from fastapi import Depends, HTTPException, Request
 from umbod.config import AppConfig
 from umbod.core.administrator.native_configuration import NativeConfiguration
 from umbod.core.capabilities.descriptions import ConnectorKind
+from umbod.core.configuration.admin import NativeSettings
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUpdater
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
@@ -30,7 +31,7 @@ from .downstream_mcp.dependencies import (
     get_public_tool_name_validator,
 )
 from .icons import get_favicon_discovery, get_icon_application_failures
-from .native.dependencies import get_connector_current_configuration_store, get_connector_registry
+from .native.dependencies import get_configuration_cipher, get_connector_registry
 from .portable.dependencies import PortableTarget, portable_target
 
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]
@@ -48,7 +49,9 @@ async def get_configuration_form(
     definition = registry.get_connector_definition(connector_id, ConnectorDefinitionFilter(availability="available"))
     if definition is None:
         raise HTTPException(404, detail="Connector is not available for configuration")
-    return NativeConfiguration(definition, registry, await get_connector_current_configuration_store(factories))
+    await factories.persistence_runtime.readiness.ensure_ready()
+    settings = NativeSettings(connector_id, definition.configuration_schema, get_configuration_cipher(factories))
+    return NativeConfiguration(definition, registry, factories.persistence_runtime.database, settings)
 
 
 type ProbeFactory = Callable[[DownstreamMcpStores], AbstractAsyncContextManager[DownstreamMcpProbe]]

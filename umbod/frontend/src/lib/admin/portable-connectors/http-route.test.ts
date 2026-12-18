@@ -13,26 +13,39 @@ function portableApi(transport: Transport): AdminApi['portableConnectors'] {
 test('uses the portable configuration operations with validated wire bodies', async (): Promise<void> => {
   const requests: TransportRequest<unknown>[] = [];
   const configuration = { workspace: 'Team', mode: 'preview' };
-  const saved = { ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration };
+  const revision = 'a'.repeat(64);
+  const saved = { ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration, revision };
+  const form = {
+    resource: { kind: 'portable', id: submittedConnector.connector_id },
+    display_name: submittedConnector.name, description: submittedConnector.description,
+    configured: false, values: {}, configured_secrets: [], available_actions: ['validate', 'save'], revision,
+    schema: {
+      type: 'object', additionalProperties: false, required: ['workspace', 'mode'],
+      properties: {
+        workspace: { type: 'string', title: 'Workspace', writeOnly: false, minLength: 1, maxLength: 80 },
+        mode: { type: 'string', title: 'Mode', writeOnly: false, minLength: 1, maxLength: 10, enum: ['preview', 'review'] }
+      }
+    }
+  };
   const transport: Transport = {
     request: async <T>(request: TransportRequest<T>): Promise<T> => {
       requests.push(request);
       if (!request.outputSchema) throw new Error('A response schema is required.');
       if (!request.path.endsWith('/configuration')) throw new Error('Unexpected request');
-      if (request.method === 'GET') return request.outputSchema.parse(unconfiguredConnector);
+      if (request.method === 'GET') return request.outputSchema.parse(form);
       if (request.requestBody?.kind !== 'json') throw new Error('A validated JSON body is required.');
       const { schema, value } = request.requestBody;
-      expect(schema.parse(value)).toEqual({ configuration });
+      expect(schema.parse(value)).toEqual({ configuration, expected_revision: revision });
       expect(schema.safeParse({ configuration, status: 'active' }).success).toBe(false);
       expect(schema.safeParse({ configuration: { workspace: 42 } }).success).toBe(false);
-      return request.outputSchema.parse(saved);
+      return request.outputSchema.parse({ ...form, configured: true, values: configuration });
     }
   };
   const api = portableApi(transport);
   const { signal } = new AbortController();
   const path = `/admin/connectors/portable/${submittedConnector.connector_id}/configuration`;
-  await expect(api.configuration.get(submittedConnector.connector_id, signal)).resolves.toEqual(unconfiguredConnector);
-  await expect(api.configuration.replace(submittedConnector.connector_id, { configuration }, signal)).resolves.toEqual(saved);
+  await expect(api.configuration.get(submittedConnector.connector_id, signal)).resolves.toEqual({ ...unconfiguredConnector, revision });
+  await expect(api.configuration.replace(submittedConnector.connector_id, { configuration, expected_revision: revision }, signal)).resolves.toEqual(saved);
   expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
     { method: 'GET', path, signal },
     { method: 'PUT', path, signal }

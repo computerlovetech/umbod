@@ -1,15 +1,22 @@
+import type { CollectionPage, PageRequest } from '#lib/collection-page.js';
+import { InMemoryPages } from '#lib/collection-page.test-support.js';
 import { HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
-import { skillSourceDefinitionSchema, type DeleteSkillSource, type ReplaceSkillSource, type SkillSource, type SkillSourceDefinition } from './domain/schemas.js';
+import { skillSourceDefinitionSchema, type DeleteSkillSource, type ReplaceSkillSource, type SkillSource, type SkillSourceDefinition, type SkillSourceListItem } from './domain/schemas.js';
+import type { SkillSourceDescriptor } from './domain/source-types.js';
 import type { SkillSources } from './port.js';
 
-export class InMemorySkillSources implements SkillSources {
-  readonly #sources = new Map<string, SkillSource>();
+export function githubDescriptor(): SkillSourceDescriptor {
+  return { type: 'github', supported_operations: ['validate', 'create', 'replace', 'delete', 'sync'], compatibleConfiguration: true };
+}
 
-  constructor(initial: readonly SkillSource[] = []) {
+export class InMemorySkillSources implements SkillSources {
+  readonly #sources = new Map<string, SkillSourceListItem>();
+
+  constructor(initial: readonly SkillSourceListItem[] = []) {
     for (const source of initial) this.#sources.set(source.id, structuredClone(source));
   }
 
-  listTypes(): Promise<readonly SkillSourceDefinition['type'][]> { return Promise.resolve(['github']); }
+  listTypes(): Promise<readonly SkillSourceDescriptor[]> { return Promise.resolve([githubDescriptor()]); }
 
   validate(definition: SkillSourceDefinition, signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.reject(new Error('Validation cancelled'));
@@ -17,11 +24,18 @@ export class InMemorySkillSources implements SkillSources {
     return result.success ? Promise.resolve() : Promise.reject(new SchemaValidationError('outbound', result.error.issues));
   }
 
-  list(): Promise<readonly SkillSource[]> { return Promise.resolve(structuredClone([...this.#sources.values()])); }
+  list(): Promise<readonly SkillSourceListItem[]> { return Promise.resolve(structuredClone([...this.#sources.values()])); }
+
+  private readonly pages = new InMemoryPages();
+
+  async listPage(request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<SkillSourceListItem>> {
+    return this.pages.read(await this.list(), request, 'admin/skill-sources', signal);
+  }
 
   get(id: string): Promise<SkillSource> {
     const source = this.#sources.get(id);
     if (!source) return Promise.reject(missingSource());
+    if (source.type !== 'github') return Promise.reject(new Error('Unsupported source'));
     return Promise.resolve(structuredClone(source));
   }
 

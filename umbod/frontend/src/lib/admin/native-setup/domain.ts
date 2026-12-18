@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { connectorConfigurationApiFieldSchema } from '../connectors.js';
 
 export const nativeSetupId = z.uuid();
-const fieldSchema = connectorConfigurationApiFieldSchema.extend({
+const fieldSchema = z.object({
+  secret: z.boolean(),
+  required: z.boolean(),
   name: z.string().min(1),
   type: z.enum(['string', 'integer', 'number', 'boolean'])
 }).strict();

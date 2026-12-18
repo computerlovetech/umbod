@@ -94,7 +94,7 @@ def _parse_args() -> argparse.Namespace:
 def _load_connector_states(api_base_url: str) -> list[ConnectorState]:
     connectors_payload = _get_json(f"{api_base_url.rstrip('/')}/api/admin/connectors/inventory?kind=native")
     connectors: list[ConnectorState] = []
-    for connector in connectors_payload["native"]["connectors"]:
+    for connector in connectors_payload["items"][0]["connectors"]:
         connector_id = connector["id"]
         tools_payload = _get_json(
             f"{api_base_url.rstrip('/')}/api/admin/connectors/native/{connector_id}/capabilities?include=tools"

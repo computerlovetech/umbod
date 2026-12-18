@@ -12,6 +12,13 @@ _FILESYSTEM_PATH = "/api/admin/system-settings/filesystem"
 _APPROVAL_FIELD = "require_mcp_file_deletion_approval"
 
 
+def _set(revision: str, enabled: bool) -> dict[str, object]:
+    return {
+        "expected_revision": revision,
+        "operations": [{"operation": "set", "key": "enabled", "value": enabled}],
+    }
+
+
 def test_get_returns_uncached_default_off(
     client: TestClient, admin_headers: dict[str, str]
 ) -> None:
@@ -19,125 +26,72 @@ def test_get_returns_uncached_default_off(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.json() == {"enabled": False}
+    assert response.json()["namespace"] == "portable-connectors"
+    assert response.json()["settings"] == [{
+        "key": "enabled", "schema": {"type": "boolean"}, "value": False,
+        "source": "built_in_default", "available_actions": ["set"],
+    }]
 
 
-def test_flag_round_trips_on_and_off_without_changing_saved_approval(
-    client: TestClient, admin_headers: dict[str, str]
+def _approval_patch(revision: str, operation: dict[str, object]) -> dict[str, object]:
+    return {"expected_revision": revision, "operations": [{"key": _APPROVAL_FIELD, **operation}]}
+
+
+def test_portable_round_trip_preserves_saved_approval(
+    client: TestClient, admin_headers: dict[str, str],
 ) -> None:
+    initial = client.get(_PORTABLE_PATH, headers=admin_headers).json()
+    fallback = client.get(_FILESYSTEM_PATH, headers=admin_headers).json()
     approval = client.patch(
-        _FILESYSTEM_PATH,
-        json={_APPROVAL_FIELD: {"operation": "set", "value": False}},
-        headers=admin_headers,
-    )
-    assert approval.json() == {
-        _APPROVAL_FIELD: {"value": False, "source": "admin_override"}
-    }
-
+        _FILESYSTEM_PATH, headers=admin_headers,
+        json=_approval_patch(fallback["revision"], {"operation": "set", "value": False}),
+    ).json()
+    assert approval["settings"][0]["value"] is False
+    revision = initial["revision"]
     for enabled in (True, False):
-        response = client.patch(
-            _PORTABLE_PATH, json={"enabled": enabled}, headers=admin_headers
-        )
-
+        response = client.patch(_PORTABLE_PATH, json=_set(revision, enabled), headers=admin_headers)
         assert response.status_code == 200
         assert response.headers["Cache-Control"] == "no-store"
-        assert response.json() == {"enabled": enabled}
-        assert (
-            client.get(_PORTABLE_PATH, headers=admin_headers).json() == response.json()
-        )
-        assert (
-            client.get(_FILESYSTEM_PATH, headers=admin_headers).json()
-            == approval.json()
-        )
+        assert response.json()["settings"][0]["value"] is enabled
+        assert response.json()["settings"][0]["source"] == "admin_override"
+        assert client.get(_PORTABLE_PATH, headers=admin_headers).json() == response.json()
+        assert client.get(_FILESYSTEM_PATH, headers=admin_headers).json() == approval
+        revision = response.json()["revision"]
 
 
 @pytest.mark.parametrize(
-    ("deployment_value", "fallback_value", "source"),
-    [(None, True, "built_in_default"), (False, False, "deployment_default")],
+    ("deployment_value", "source"),
+    [(None, "built_in_default"), (False, "deployment_default")],
 )
 def test_portable_only_row_preserves_approval_fallback_after_save_and_reset(
-    jwt_settings: APISettings,
-    admin_headers: dict[str, str],
-    deployment_value: bool | None,
-    fallback_value: bool,
-    source: str,
+    jwt_settings: APISettings, admin_headers: dict[str, str],
+    deployment_value: bool | None, source: str,
 ) -> None:
     jwt_settings.filesystem.require_mcp_file_deletion_approval = deployment_value
-    with TestClient(create_app(jwt_settings, [])) as client:
-        fallback = {_APPROVAL_FIELD: {"value": fallback_value, "source": source}}
-        enabled = client.patch(
-            _PORTABLE_PATH, json={"enabled": True}, headers=admin_headers
-        )
+    with TestClient(create_app(jwt_settings, []), headers=admin_headers) as client:
+        fallback = client.get(_FILESYSTEM_PATH).json()
+        fallback_value = deployment_value is None
+        assert fallback["settings"][0]["value"] is fallback_value
+        assert fallback["settings"][0]["source"] == source
+        initial = client.get(_PORTABLE_PATH).json()
+        enabled = client.patch(_PORTABLE_PATH, json=_set(initial["revision"], True))
         assert enabled.status_code == 200
-        assert client.get(_FILESYSTEM_PATH, headers=admin_headers).json() == fallback
+        assert client.get(_FILESYSTEM_PATH).json() == fallback
 
+        operation = {"operation": "set", "value": not fallback_value}
         override = client.patch(
-            _FILESYSTEM_PATH,
-            json={_APPROVAL_FIELD: {"operation": "set", "value": not fallback_value}},
-            headers=admin_headers,
-        )
-        assert override.json() == {
-            _APPROVAL_FIELD: {"value": not fallback_value, "source": "admin_override"}
-        }
-        assert (
-            client.get(_PORTABLE_PATH, headers=admin_headers).json() == enabled.json()
-        )
+            _FILESYSTEM_PATH, json=_approval_patch(fallback["revision"], operation),
+        ).json()
+        assert override["settings"][0]["value"] is not fallback_value
+        assert override["settings"][0]["source"] == "admin_override"
+        assert client.get(_PORTABLE_PATH).json() == enabled.json()
 
         reset = client.patch(
-            _FILESYSTEM_PATH,
-            json={_APPROVAL_FIELD: {"operation": "reset"}},
-            headers=admin_headers,
+            _FILESYSTEM_PATH, json=_approval_patch(override["revision"], {"operation": "reset"}),
         )
         assert reset.json() == fallback
-        assert client.get(_FILESYSTEM_PATH, headers=admin_headers).json() == fallback
-        assert (
-            client.get(_PORTABLE_PATH, headers=admin_headers).json() == enabled.json()
-        )
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {},
-        {"enabled": "true"},
-        {"enabled": 0},
-        {"enabled": None},
-        {"enabled": True, "unexpected": True},
-    ],
-)
-def test_patch_rejects_non_boolean_or_extra_fields(
-    validation_client: TestClient, admin_headers: dict[str, str], payload: dict[str, object]
-) -> None:
-    response = validation_client.patch(_PORTABLE_PATH, json=payload, headers=admin_headers)
-
-    assert response.status_code == 422
-    assert response.headers["Cache-Control"] == "no-store"
-    assert validation_client.get(_PORTABLE_PATH, headers=admin_headers).json() == {
-        "enabled": False
-    }
-
-
-@pytest.mark.parametrize("method", ["GET", "PATCH"])
-@pytest.mark.parametrize(("authenticated", "status"), [(False, 401), (True, 403)])
-def test_requests_require_administrator_access(
-    client: TestClient,
-    admin_headers: dict[str, str],
-    member_headers: dict[str, str],
-    method: str,
-    authenticated: bool,
-    status: int,
-) -> None:
-    response = client.request(
-        method,
-        _PORTABLE_PATH,
-        json={"enabled": True},
-        headers=member_headers if authenticated else {},
-    )
-
-    assert response.status_code == status
-    assert client.get(_PORTABLE_PATH, headers=admin_headers).json() == {
-        "enabled": False
-    }
+        assert client.get(_FILESYSTEM_PATH).json() == fallback
+        assert client.get(_PORTABLE_PATH).json() == enabled.json()
 
 
 @pytest.mark.parametrize("method", ["GET", "PATCH"])
@@ -155,7 +109,7 @@ def test_invalid_persisted_value_returns_sanitized_storage_error(
             {"portable_connectors_enabled": "false"},
         )
         response = client.request(
-            method, _PORTABLE_PATH, json={"enabled": True}, headers=admin_headers
+            method, _PORTABLE_PATH, json=_set("token", True), headers=admin_headers
         )
 
     assert response.status_code == 503

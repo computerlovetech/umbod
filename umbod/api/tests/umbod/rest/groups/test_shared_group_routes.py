@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import create_autospec
 from uuid import uuid4
 
 import pytest
@@ -14,7 +15,9 @@ from umbod.core.filesystem.stores.access_control import DatabaseAccessControl
 from tests.support.admin_applications import admin_application
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
+from umbod.core.groups import Group, GroupManagementService
 from umbod.rest.groups import router as groups_router
+from umbod.rest.groups.deps import get_group_management
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -54,6 +57,86 @@ def group_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
 def validation_client(group_routes: FastApiTestApplicationFactory, group_settings: APISettings) -> Iterator[TestClient]:
     with TestClient(admin_application(group_routes.create(), group_settings)) as client:
         yield client
+
+
+def test_disabled_admin_auth_preserves_complete_reads_but_denies_paging(group_settings: APISettings) -> None:
+    settings = group_settings.model_copy(update={
+        "admin_authentication": group_settings.admin_authentication.model_copy(update={"mode": "disabled"}),
+    })
+    with TestClient(create_app(settings, [])) as client:
+        assert client.get("/api/admin/groups").json() == {"groups": []}
+        denied = client.get("/api/admin/groups?page_size=1")
+        assert denied.status_code == 403
+        assert denied.headers["cache-control"] == "no-store"
+
+
+def test_complete_group_list_has_no_page_limit_or_redundant_reads(client: TestClient) -> None:
+    groups = [group_record(str(index)) for index in range(201)]
+    management = create_autospec(GroupManagementService, instance=True)
+    management.list_groups.return_value = tuple(Group.model_validate(group) for group in groups)
+
+    def provide_management() -> GroupManagementService:
+        return management
+
+    assert isinstance(client.app, FastAPI)
+    admin = next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/admin")
+    admin.dependency_overrides[get_group_management] = provide_management
+    assert client.get("/api/admin/groups").json() == {"groups": groups}
+    management.list_groups.assert_awaited_once_with()
+    management.list_groups.reset_mock()
+    page = client.get("/api/admin/groups?page_size=200").json()
+    assert page["items"] == groups[:200]
+    assert page["page"]["has_more"] is True
+    management.list_groups.assert_awaited_once_with()
+
+
+def test_admin_collection_openapi(client: TestClient) -> None:
+    paths = client.get("/api/admin/openapi.json").json()["paths"]
+    for path, legacy, item in (
+        ("/groups", "GroupListResponse", "Group"),
+        ("/skill-sources", "SkillSourceList", "SkillSourceResponse"),
+    ):
+        operation = paths[path]["get"]
+        size, cursor = operation["parameters"]
+        assert size["name"] == "page_size" and cursor["name"] == "cursor"
+        assert not size["required"] and not cursor["required"]
+        assert size["schema"] == {"type": "integer", "minimum": 1, "maximum": 200}
+        assert cursor["schema"]["maxLength"] == 256
+        responses = operation["responses"]
+        assert {"401", "403", "422"} <= responses.keys()
+        variants = responses["200"]["content"]["application/json"]["schema"]["anyOf"]
+        assert {v["$ref"].split("/")[-1] for v in variants} == {legacy, f"CollectionPage_{item}_"}
+    errors = paths["/skill-sources"]["get"]["responses"]["422"]["content"]["application/json"]["schema"]
+    assert {v["$ref"].split("/")[-1] for v in errors["anyOf"]} == {"PaginationError", "ValidationFailureResponse"}
+
+
+def test_invalid_group_query_never_returns_the_complete_list(validation_client: TestClient) -> None:
+    response = validation_client.get("/api/admin/groups?page_size=1&page_size=1")
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {"detail": {
+        "code": "validation_error", "issues": [{"path": "query", "code": "invalid_pagination"}],
+    }}
+
+
+def test_groups_page_in_catalogue_order_and_reject_stale_cursors(client: TestClient) -> None:
+    path = "/api/admin/groups"
+    for name in ("beta", "alpha"):
+        assert client.post(path, json={"group_id": name}).status_code == 204
+    complete = client.get(path, params={"unused": "ignored"}).json()["groups"]
+    first = client.get(path, params={"page_size": 1})
+    assert first.headers["cache-control"] == "no-store"
+    assert first.json()["items"] == complete[:1]
+    params = {"page_size": 1, "cursor": first.json()["page"]["next_cursor"]}
+    last = client.get(path, params=params)
+    assert last.json() == {"items": complete[1:], "page": {"next_cursor": None, "has_more": False}}
+    assert client.post(path, json={"group_id": "gamma"}).status_code == 204
+    invalid = client.get(path, params=params)
+    assert invalid.status_code == 422
+    assert invalid.headers["cache-control"] == "no-store"
+    assert invalid.json() == {"detail": {
+        "code": "validation_error", "issues": [{"path": "query.cursor", "code": "invalid_cursor"}],
+    }}
 
 
 def test_shared_registration_is_exact_and_idempotent(

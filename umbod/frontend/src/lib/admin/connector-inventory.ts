@@ -1,30 +1,53 @@
 import { z } from 'zod';
 import type { ConnectorKind } from './capability-descriptions';
 import { connectorApiItemSchema } from './connectors';
-import { downstreamMcpConnectorSchema, downstreamMcpConnectorSummarySchema } from './downstream-mcp-connectors';
+import { downstreamMcpConnectorSchema, downstreamMcpConnectorSummarySchema, type DownstreamMcpConnectorSummary } from './downstream-mcp-connectors';
 import { portableConnectorSummarySchema } from './portable-connectors/domain/schemas';
 
-const available = <T extends z.ZodType>(item: T): z.ZodObject<{
-  status: z.ZodLiteral<'available'>;
-  connectors: z.ZodArray<T>;
-}, z.core.$strict> => z.strictObject({ status: z.literal('available'), connectors: z.array(item) });
-
-const native = available(connectorApiItemSchema);
-const downstream = available(downstreamMcpConnectorSummarySchema);
-const portable = available(portableConnectorSummarySchema);
-const unavailable = z.strictObject({ status: z.literal('unavailable') });
-
-export const inventorySchema = z.strictObject({
-  native: z.union([native, unavailable]).catch({ status: 'unavailable' }),
-  downstream_mcp: z.union([downstream, unavailable]).catch({ status: 'unavailable' }),
-  portable: z.union([portable, unavailable]).catch({ status: 'unavailable' })
+const actions = connectorApiItemSchema.shape.available_actions;
+const nativeSummary = connectorApiItemSchema.strip().extend({
+  extension: connectorApiItemSchema.shape.extension.strip(),
+  available_actions: z.array(z.string()).transform((values) =>
+    values.filter((value): value is z.infer<typeof actions.element> => actions.element.safeParse(value).success)
+  )
 });
 
+const downstreamSummary = downstreamMcpConnectorSummarySchema.strip().omit({ connector_id: true }).extend({
+  id: downstreamMcpConnectorSummarySchema.shape.connector_id,
+  health: downstreamMcpConnectorSummarySchema.shape.health.strip(),
+  endpoint_url: z.never().optional()
+}).transform(({ id, ...summary }): DownstreamMcpConnectorSummary => ({ ...summary, connector_id: id }));
+
+const portableSummary = portableConnectorSummarySchema.omit({ connector_id: true, name: true }).extend({
+  id: portableConnectorSummarySchema.shape.connector_id,
+  display_name: portableConnectorSummarySchema.shape.name
+}).transform(({ id, display_name, ...summary }) => ({ ...summary, connector_id: id, name: display_name }));
+
+function filtered<T extends z.ZodType>(kind: ConnectorKind, summary: T): z.ZodType<{
+  status: 'available';
+  connectors: z.output<T>[];
+}> {
+  const group = z.object({ kind: z.literal(kind), status: z.literal('available'), connectors: z.array(summary) });
+  return z.object({ items: z.tuple([group]) }).transform(({ items: [{ status, connectors }] }) => ({ status, connectors }));
+}
+
 export const filteredSchemas = {
-  native: z.strictObject({ native }).transform((response) => response.native),
-  downstream_mcp: z.strictObject({ downstream_mcp: downstream }).transform((response) => response.downstream_mcp),
-  portable: z.strictObject({ portable }).transform((response) => response.portable)
+  native: filtered('native', nativeSummary),
+  downstream_mcp: filtered('downstream_mcp', downstreamSummary),
+  portable: filtered('portable', portableSummary)
 };
+
+function section<T>(items: unknown[], kind: ConnectorKind, schema: z.ZodType<T>): T | { status: 'unavailable' } {
+  const matches = items.filter((item) => typeof item === 'object' && item !== null && 'kind' in item && item.kind === kind);
+  const result = schema.safeParse({ items: matches });
+  return result.success ? result.data : { status: 'unavailable' };
+}
+
+export const inventorySchema = z.object({ items: z.array(z.unknown()) }).transform(({ items }) => ({
+  native: section(items, 'native', filteredSchemas.native),
+  downstream_mcp: section(items, 'downstream_mcp', filteredSchemas.downstream_mcp),
+  portable: section(items, 'portable', filteredSchemas.portable)
+}));
 
 export const detailSchemas = {
   native: connectorApiItemSchema,

@@ -1,3 +1,5 @@
+import type { CollectionPage, PageRequest } from '#lib/collection-page.js';
+import { InMemoryPages } from '#lib/collection-page.test-support.js';
 import { catalogueGroupSchema, createGroupSchema, updateGroupSchema, groupIdSchema, deleteGroupSchema, type CatalogueGroup, type CreateGroup, type UpdateGroup } from './domain/schemas';
 import type { GroupCatalogue } from './port';
 import { HttpError } from '../infrastructure/transport';
@@ -10,6 +12,12 @@ export class InMemoryGroupCatalogue implements GroupCatalogue {
   async list(): Promise<CatalogueGroup[]> {
     return this.groups.map((group) => ({ ...group }));
   }
+  private readonly pages = new InMemoryPages();
+
+  async listPage(request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<CatalogueGroup>> {
+    return this.pages.read(await this.list(), request, 'admin/groups', signal);
+  }
+
   async create(group: CreateGroup): Promise<void> {
     const parsed = createGroupSchema.parse(group);
     if (this.groups.some((entry) => entry.group_id === parsed.group_id)) return;

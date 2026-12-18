@@ -1,8 +1,3 @@
-from umbod.core.configuration.admin import (
-    configuration_fields_from_schema,
-    masked_configuration_dump,
-    validate_connector_configuration_input,
-)
 from umbod.core.configuration.exceptions import (
     ConnectorConfigurationDecryptionError,
     ConnectorConfigurationError,
@@ -13,7 +8,6 @@ from umbod.core.configuration.exceptions import (
     UnknownConnectorConfigurationError,
 )
 from umbod.core.configuration.models import (
-    ConnectorConfigurationField,
     ConnectorConfigurationResult,
     EncryptedConnectorConfiguration,
 )
@@ -28,7 +22,6 @@ from umbod.core.configuration.ports import ConnectorCurrentConfigurationStore
 __all__ = [
     "ConnectorConfigurationDecryptionError",
     "ConnectorConfigurationError",
-    "ConnectorConfigurationField",
     "ConnectorConfigurationNotFoundError",
     "ConnectorConfigurationPermissionError",
     "ConnectorConfigurationRegistry",
@@ -41,7 +34,4 @@ __all__ = [
     "EncryptedConnectorConfiguration",
     "EncryptedConnectorConfigurationStoreProtocol",
     "UnknownConnectorConfigurationError",
-    "configuration_fields_from_schema",
-    "masked_configuration_dump",
-    "validate_connector_configuration_input",
 ]

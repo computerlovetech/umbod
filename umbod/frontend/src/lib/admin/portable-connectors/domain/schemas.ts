@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { configurationFor, type configurationInputSchema } from '../../configuration-contract';
 import { invocationPolicyModeSchema } from '../../invocation-policy.js';
 
 export const portableConnectorSummarySchema = z.object({
@@ -18,15 +19,27 @@ export const portableConnectorFieldSchema = z.object({
   choices: z.array(z.string())
 });
 
-export const portableConnectorConfigurationSchema = z.object({
+const portableForm = z.object({
   connector: portableConnectorSummarySchema,
   fields: z.array(portableConnectorFieldSchema),
-  configuration: z.record(z.string(), z.string()).nullable()
+  configuration: z.record(z.string(), z.string()).nullable(),
+  revision: z.string().optional()
 });
 
-export const portableConfigurationInputSchema = z.strictObject({
-  configuration: z.record(z.string(), z.string())
-});
+export function portableConfigurationFor(id: string, saved: boolean): z.ZodType<PortableConnectorConfiguration> {
+  return configurationFor('portable', id, saved).transform((form): unknown => ({
+    connector: {
+      connector_id: form.resource.id, name: form.display_name, description: form.description,
+      status: 'inactive', configured: form.configured
+    },
+    fields: Object.entries(form.schema.properties).map(([name, field]) => ({
+      name, label: field.title, required: form.schema.required.includes(name),
+      min_length: field.minLength, max_length: field.maxLength, choices: field.enum ?? []
+    })),
+    configuration: form.configured ? form.values : null,
+    revision: form.revision
+  })).pipe(portableForm);
+}
 
 const portableRuntimeDiagnosticSchema = z.enum([
   'ready', 'not_configured', 'missing_http_authentication', 'unchecked', 'rejected', 'unsupported_deployment', 'unsupported_inventory',
@@ -56,5 +69,5 @@ export type PortableRuntimeDiagnostic = z.infer<typeof portableRuntimeDiagnostic
 export type PortableConnectorRuntime = z.infer<typeof portableConnectorRuntimeSchema>;
 export type PortableConnectorSummary = z.infer<typeof portableConnectorSummarySchema>;
 export type PortableConnectorField = z.infer<typeof portableConnectorFieldSchema>;
-export type PortableConnectorConfiguration = z.infer<typeof portableConnectorConfigurationSchema>;
-export type PortableConfigurationInput = z.infer<typeof portableConfigurationInputSchema>;
+export type PortableConnectorConfiguration = z.infer<typeof portableForm>;
+export type PortableConfigurationInput = z.infer<typeof configurationInputSchema>;

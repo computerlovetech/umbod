@@ -1,19 +1,36 @@
-from .errors import SettingsPermissionDenied, SettingsStorageUnavailable
+from .errors import InvalidSettingsOperation, SettingsPermissionDenied, SettingsStorageUnavailable
 from .models import (
     DEFAULT_REQUIRE_MCP_FILE_DELETION_APPROVAL,
     EffectiveFilesystemSettings,
     FilesystemSettings,
+    NamespaceSnapshot,
+    ResetSetting,
+    SetSetting,
+    SettingsNamespace,
     SettingsSource,
+    SystemSettings,
     UpdateMcpFilesystemSettings,
     UpdatePortableConnectorSettings,
     UpdateSystemSettings,
 )
 from .ports import SettingsNotConfigured, SystemSettingsReader, SystemSettingsWriter
+from .registry import NamespacePatch, namespace_snapshot, validate_operations
+
+
+async def _read_sparse(reader: SystemSettingsReader) -> SystemSettings:
+    settings = await reader.read()
+    return SystemSettings() if settings is SettingsNotConfigured.UNSET else settings
 
 
 def require_administrator(actor_role: str) -> None:
     if actor_role != "administrator":
         raise SettingsPermissionDenied()
+
+
+def _require_namespace_access(actor_role: str, namespace: SettingsNamespace) -> None:
+    require_administrator(actor_role)
+    if not isinstance(namespace, SettingsNamespace):
+        raise InvalidSettingsOperation()
 
 
 def _filesystem_result(
@@ -37,6 +54,36 @@ class SystemSettingsService:
         self._overrides = overrides
         self._writer = writer
         self._defaults = defaults
+
+    async def _namespace_defaults(self, namespace: SettingsNamespace) -> SystemSettings:
+        if namespace is SettingsNamespace.FILESYSTEM_MCP:
+            return SystemSettings()
+        return await _read_sparse(self._defaults)
+
+    async def get_namespace(
+        self, actor_role: str, namespace: SettingsNamespace
+    ) -> NamespaceSnapshot:
+        _require_namespace_access(actor_role, namespace)
+        defaults = await self._namespace_defaults(namespace)
+        return namespace_snapshot(namespace, defaults, await _read_sparse(self._overrides))
+
+    async def patch_namespace(
+        self,
+        actor_role: str,
+        namespace: SettingsNamespace,
+        expected_revision: str,
+        operations: tuple[SetSetting | ResetSetting, ...],
+    ) -> NamespaceSnapshot:
+        _require_namespace_access(actor_role, namespace)
+        validate_operations(namespace, expected_revision, operations)
+        return await self._writer.patch(
+            NamespacePatch(
+                namespace=namespace,
+                defaults=await self._namespace_defaults(namespace),
+                expected_revision=expected_revision,
+                operations=operations,
+            )
+        )
 
     async def _fallback(self) -> EffectiveFilesystemSettings:
         defaults = await self._defaults.read()
@@ -105,10 +152,6 @@ class SystemSettingsService:
     async def read_mcp_filesystem_enabled(self) -> bool:
         overrides = await self._overrides.read()
         return overrides is SettingsNotConfigured.UNSET or overrides.mcp_filesystem_enabled
-
-    async def get_mcp_filesystem_enabled(self, actor_role: str) -> bool:
-        require_administrator(actor_role)
-        return await self.read_mcp_filesystem_enabled()
 
     async def set_mcp_filesystem_enabled(
         self, actor_role: str, command: UpdateMcpFilesystemSettings,

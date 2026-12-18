@@ -11,6 +11,7 @@ from umbod.core.persistence import (
     PersistenceDecodingError,
     PersistenceOperationError,
     Query,
+    ReadSession,
     TransactionMode,
     Unordered,
     UpsertCommand,
@@ -28,6 +29,7 @@ from .catalog_models import (
     ManagedToolInventoryAvailable,
     ManagedToolInventoryUnavailable,
     SavedConfiguration,
+    StaleConfiguration,
     UnsavedConfiguration,
 )
 from .configuration_schema import UnsupportedManagedConfiguration, pinned_configuration_fields
@@ -42,8 +44,11 @@ from .ports import (
     ManagedConfigurationWriteUnconfirmed,
     ManagedConnectorNotFound,
 )
-from .readiness_store import replace_configuration_generation
+from .readiness_store import configuration_generation, replace_configuration_generation
 from .schema import (
+    ACTIVE_REVISION_CONNECTOR_ID,
+    MANAGED_ACTIVE_REVISION_TABLE,
+    ManagedCatalogDetailRow,
     CONFIGURATION_CONNECTOR_ID,
     CONNECTOR_ID,
     MANAGED_CATALOG_DETAIL_PROJECTION,
@@ -67,6 +72,13 @@ class _MissingConnectorRow(Enum):
 
 class _InvalidManagedCatalogRow(ValueError):
     pass
+
+
+async def _configuration_pin(session: ReadSession, connector: ManagedCatalogDetailRow) -> str:
+    active = await session.find_one(MANAGED_ACTIVE_REVISION_TABLE, Query(
+        Equals(ACTIVE_REVISION_CONNECTOR_ID, connector.connector_id), AllFields(), Unordered(),
+    ))
+    return active.revision_id if active else connector.revision_id
 
 
 def _permission_tools(inventory: ManagedToolInventoryAvailable) -> tuple[ManagedPermissionTool, ...]:
@@ -218,6 +230,8 @@ class DatabaseManagedConnectorCatalogStore:
                 )
                 if connector is None:
                     return _MissingConnectorRow.NOT_FOUND
+                pin = await _configuration_pin(session, connector)
+                generation = await configuration_generation(session, connector_id)
                 configuration = await session.find_one(
                     MANAGED_CONFIGURATION_TABLE,
                     Query(
@@ -228,11 +242,11 @@ class DatabaseManagedConnectorCatalogStore:
                 )
             fields = pinned_configuration_fields(connector.configuration_schema_json)
             if configuration is None:
-                return ManagedConnectorConfiguration(_summary(connector, False), fields, UnsavedConfiguration.NOT_SAVED)
+                return ManagedConnectorConfiguration(_summary(connector, False), fields, UnsavedConfiguration.NOT_SAVED, pin, generation)
             saved = check_configuration(fields, configuration.configuration.root)
             if not isinstance(saved, SavedConfiguration):
                 raise _InvalidManagedCatalogRow("Invalid saved managed configuration")
-            return ManagedConnectorConfiguration(_summary(connector, True), fields, saved)
+            return ManagedConnectorConfiguration(_summary(connector, True), fields, saved, pin, generation)
         except (
             PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
             _InvalidManagedCatalogRow, UnsupportedManagedConfiguration,
@@ -264,13 +278,18 @@ class DatabaseManagedConnectorCatalogStore:
     async def replace_configuration(
         self, connector_id: UUID, values: Mapping[str, object],
     ) -> ConfigurationReplacementResult:
-        result = await self._replace_configuration(connector_id, values)
+        return await self.replace_if_current(connector_id, values, expected_revision="")
+
+    async def replace_if_current(
+        self, connector_id: UUID, values: Mapping[str, object], *, expected_revision: str,
+    ) -> ConfigurationReplacementResult:
+        result = await self._replace_configuration(connector_id, values, expected_revision)
         if isinstance(result, _MissingConnectorRow):
             raise ManagedConnectorNotFound()
         return result
 
     async def _replace_configuration(
-        self, connector_id: UUID, values: Mapping[str, object],
+        self, connector_id: UUID, values: Mapping[str, object], expected_revision: str,
     ) -> ConfigurationReplacementResult | _MissingConnectorRow:
         try:
             async with self._database.session(
@@ -291,7 +310,15 @@ class DatabaseManagedConnectorCatalogStore:
                 configuration = check_configuration(fields, values)
                 if not isinstance(configuration, SavedConfiguration):
                     return configuration
-                updated = ManagedConnectorConfiguration(summary, fields, configuration)
+                pin = await _configuration_pin(session, connector)
+                if expected_revision:
+                    generation = await configuration_generation(session, connector_id)
+                    row = await session.find_one(MANAGED_CONFIGURATION_TABLE, Query(
+                        Equals(CONFIGURATION_CONNECTOR_ID, str(connector_id)), AllFields(), Unordered(),
+                    ))
+                    previous = SavedConfiguration(row.configuration.root) if row else UnsavedConfiguration.NOT_SAVED
+                    if ManagedConnectorConfiguration(summary, fields, previous, pin, generation).revision != expected_revision:
+                        raise StaleConfiguration()
                 await session.upsert(
                     MANAGED_CONFIGURATION_TABLE,
                     UpsertCommand(
@@ -302,8 +329,8 @@ class DatabaseManagedConnectorCatalogStore:
                         ),
                     ),
                 )
-                await replace_configuration_generation(session, connector_id)
-            return updated
+                generation = await replace_configuration_generation(session, connector_id)
+            return ManagedConnectorConfiguration(summary, fields, configuration, pin, generation)
         except (
             PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
             _InvalidManagedCatalogRow, UnsupportedManagedConfiguration,

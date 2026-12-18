@@ -33,6 +33,29 @@ describe('typed browser administration operations', () => {
     expect(await downstreamMcpConnectorsOperations.configure(new AdminApi(transport), data)).toMatchObject({ status: 422, data: { status: 'invalid' } });
     expect(transport.requests).toHaveLength(0);
   });
+  test('missing authentication mode cannot implicitly remove an existing credential', async (): Promise<void> => {
+    const transport = new InMemoryOperationTransport([]);
+    const data = form({
+      connectorId: 'billing', displayName: 'Billing', toolNamePrefix: 'billing', capabilityDescription: 'Manage billing',
+      endpointUrl: 'https://api.example.test/mcp', publicPath: '/mcp/proxies/billing'
+    });
+    expect(await downstreamMcpConnectorsOperations.configure(new AdminApi(transport), data)).toMatchObject({ status: 422 });
+    expect(transport.requests).toHaveLength(0);
+  });
+
+  test('checks the loaded revision and omits blank configured credentials', async (): Promise<void> => {
+    const transport = new InMemoryOperationTransport([{ valid: true }]);
+    const revision = 'a'.repeat(64);
+    const data = form({ connectorId: 'billing', host: 'api.example.test', token: '', __secret_fields: 'token', __revision: revision });
+    expect(await connectorsOperations.checkConfiguration(new AdminApi(transport), data)).toMatchObject({ status: 'check-valid' });
+    expect(transport.requests[0].requestBody).toMatchObject({
+      kind: 'json', value: { expected_revision: revision, configuration: { host: 'api.example.test' } }
+    });
+    if (transport.requests[0].requestBody?.kind !== 'json') throw new Error('Expected JSON settings');
+    const { schema, value } = transport.requests[0].requestBody;
+    expect(schema.parse(value)).toEqual({ expected_revision: revision, configuration: { host: 'api.example.test' } });
+  });
+
   test('preserves safe configuration values without echoing secrets after failure', async () => {
     const transport = new InMemoryOperationTransport([new HttpError(422, 'Invalid', { detail: 'Rejected' })]);
     const data = form({ connectorId: 'billing', host: 'api.example.test', token: 'private-token', __secret_fields: 'token' });

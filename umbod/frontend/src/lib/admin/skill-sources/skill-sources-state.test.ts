@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AuthenticationRequiredError, HttpError, NetworkError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import type { SkillSource } from './domain/schemas.js';
 import { storedGitHubAppConnection } from './github-app-connections.test-support.js';
-import { deferred, InMemorySkillSources, storedSkillSource } from './in-memory.test-support.js';
+import { deferred, githubDescriptor, InMemorySkillSources, storedSkillSource } from './in-memory.test-support.js';
 import { interpretSkillSourceError } from './skill-source-state-errors.js';
 import { SkillSourcesState } from './skill-sources-state.svelte.js';
 import { interpretSkillSourceSyncError } from './skill-source-sync-errors.js';
@@ -34,6 +34,108 @@ async function opened(): Promise<{ source: SkillSource; api: InMemorySkillSource
 }
 
 describe('Skill source administration state', (): void => {
+  it.each(['validate', 'create', 'sync'] as const)('blocks the whole wizard without %s', async (missing): Promise<void> => {
+    const { api, state } = workspace();
+    const descriptor = githubDescriptor();
+    vi.spyOn(api, 'listTypes').mockResolvedValue([{ ...descriptor, supported_operations: descriptor.supported_operations.filter((op) => op !== missing) }]);
+    const validate = vi.spyOn(api, 'validate');
+    const create = vi.spyOn(api, 'create');
+    await state.refreshList();
+    state.create();
+    state.chooseSource('public');
+    await state.saveAndPreview();
+    expect(state.screen.kind).toBe('list');
+    expect(validate).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { providers: [], source: storedSkillSource() },
+    { providers: [githubDescriptor()], source: { type: 'unsupported' as const, provider: 'other', id: crypto.randomUUID(), configuration_version: 1, name: 'External' } }
+  ])('blocks all direct actions on undiscovered or unsupported rows %#', async ({ providers, source }): Promise<void> => {
+    const { api, state } = workspace();
+    const { id } = source;
+    vi.spyOn(api, 'listTypes').mockResolvedValue(providers);
+    vi.spyOn(api, 'list').mockResolvedValue([source]);
+    const read = vi.spyOn(api, 'get');
+    const remove = vi.spyOn(api, 'delete');
+    await state.refreshList();
+    await state.open(id);
+    state.openSync(id);
+    state.requestDelete(id);
+    await state.confirmDelete();
+    expect(state.screen.kind).toBe('list');
+    expect(state.sync.view.active).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('allows only deletion when other operations are absent', async (): Promise<void> => {
+    const source = storedSkillSource();
+    const { api, state } = workspace([source]);
+    vi.spyOn(api, 'listTypes').mockResolvedValue([{ ...githubDescriptor(), supported_operations: ['delete'] }]);
+    const read = vi.spyOn(api, 'get');
+    await state.refreshList();
+    await state.open(source.id);
+    state.openSync(source.id);
+    expect(read).not.toHaveBeenCalled();
+    expect(state.screen.kind).toBe('list');
+    state.requestDelete(source.id);
+    expect(state.screen.kind).toBe('delete');
+  });
+
+  it('keeps sync and deletion available when configuration is incompatible', async (): Promise<void> => {
+    const source = storedSkillSource();
+    const { api, state } = workspace([source]);
+    vi.spyOn(api, 'listTypes').mockResolvedValue([{ ...githubDescriptor(), compatibleConfiguration: false }]);
+    await state.refreshList();
+    state.create();
+    await state.open(source.id);
+    expect(state.screen.kind).toBe('list');
+    state.openSync(source.id);
+    expect(state.screen.kind).toBe('sync');
+    await state.back();
+    state.requestDelete(source.id);
+    expect(state.screen.kind).toBe('delete');
+  });
+
+  it('keeps setup without replace but denies reconfiguration and deletion', async (): Promise<void> => {
+    const { api, state } = workspace();
+    vi.spyOn(api, 'listTypes').mockResolvedValue([{ ...githubDescriptor(), supported_operations: ['create', 'validate', 'sync'] }]);
+    await state.refreshList();
+    state.create();
+    state.chooseSource('public');
+    state.change('name', 'Team skills');
+    state.change('repository_url', 'https://github.com/team/skills');
+    await state.saveAndPreview();
+    await state.configureSetup();
+    expect(state.screen.kind).toBe('setup');
+    await state.back();
+    const [saved] = await api.list();
+    state.requestDelete(saved.id);
+    expect(state.screen.kind).toBe('list');
+  });
+
+  it('refreshes changed configuration on closing setup without replace support', async (): Promise<void> => {
+    const api = new InMemorySkillSources([]);
+    const sync = new InMemorySkillSourceSync();
+    sync.status = { ...sync.status, configuration_version: 2 };
+    const state = new SkillSourcesState(api, interpretSkillSourceError, sync, interpretSkillSourceSyncError);
+    vi.spyOn(api, 'listTypes').mockResolvedValue([{ ...githubDescriptor(), supported_operations: ['create', 'validate', 'sync'] }]);
+    await state.refreshList();
+    state.create();
+    state.chooseSource('public');
+    state.change('name', 'Team skills');
+    state.change('repository_url', 'https://github.com/team/skills');
+    await state.saveAndPreview();
+    const [row] = await api.list();
+    const saved = await api.get(row.id);
+    await api.replace(saved.id, { type: saved.type, config: saved.config, name: 'Updated', expected_configuration_version: 1 });
+    await vi.waitFor(() => expect(state.sync.view.configurationChanged).toBe(true));
+    await state.back();
+    expect(state.inventory).toMatchObject({ items: [{ id: saved.id, revision: 2, draft: { name: 'Updated' } }] });
+  });
+
   it('refreshes a stale source and requires a new deletion confirmation', async (): Promise<void> => {
     const source = storedSkillSource();
     const { api, state } = workspace([source]);
@@ -105,7 +207,7 @@ describe('Skill source administration state', (): void => {
     expect(state.canCreate).toBe(false);
     const reopened = createState(api);
     await reopened.refreshList();
-    expect(reopened.inventory).toEqual({ kind: 'ready', providers: ['github'], items: [] });
+    expect(reopened.inventory).toEqual({ kind: 'ready', providers: [githubDescriptor()], items: [] });
     expect(reopened.canCreate).toBe(true);
   });
 

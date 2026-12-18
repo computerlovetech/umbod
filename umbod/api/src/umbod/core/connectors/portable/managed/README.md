@@ -29,11 +29,11 @@ description: Exact-revision submission, review, and application, administrator-o
 - [activation.py](./activation.py) — Checks activation eligibility and applies tool changes with durable events without editing invocation policies.
 - [administration.py](./administration.py) — Keeps publication, activation, invocation policy, and grants independent and reports host-authored runtime diagnostics.
 - [deletion_store.py](./deletion_store.py) — Removes the managed aggregate and its shared state atomically when no grants remain, without removing draft history.
-- [catalog.py](./catalog.py) — Lists submitted handoffs, reads the active revision ID, and delegates complete configuration replacement.
+- [catalog.py](./catalog.py) — Lists submitted handoffs, reads the active revision ID, and delegates conditional configuration replacement.
 - [catalog_models.py](./catalog_models.py) — Administrator summaries, form descriptors, and saved or unconfigured state.
 - [capability_descriptions.py](./capability_descriptions.py) — Reads the authored capability description without loading pinned source.
 - [evidence.py](./evidence.py) — Interprets stored tool inventories per connector and reads authored capability descriptions.
-- [catalog_store.py](./catalog_store.py) — Reads inventory and active revision metadata; validates, saves, and returns configuration against the fields in the write transaction.
+- [catalog_store.py](./catalog_store.py) — Reads inventory and validates settings against the schema, effective pin and configuration generation in the write transaction.
 - [http_authentication.py](./http_authentication.py) — Canonical HTTPS origins, authentication modes, revision-scoped versions, and store contracts.
 - [http_authentication.py](./http_authentication.py) — Matches administrator-selected providers and approved scopes to author requirements.
 - [http_authentication_store.py](./http_authentication_store.py) — Encrypts versioned credentials, checks compatibility and records provider changes without secrets.

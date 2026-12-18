@@ -28,6 +28,25 @@ function stageToggle(state: SkillGrantsState, skill: Readonly<GroupSkill> = visi
   state.stageAccess('a', skill, !skill.granted);
 }
 
+it('keeps grant authority independent from an unsupported source with GitHub-shaped metadata', async (): Promise<void> => {
+  const github = storedSkillSource();
+  const future = { ...github, id: sourceId, type: 'unsupported' as const, provider: 'future' };
+  const listForGroup = vi.fn<GroupSkillGrants['listForGroup']>().mockResolvedValue(catalogue('a', 'instance-a', false));
+  const sources = new InMemorySkillSources([future, github]);
+  const discover = vi.spyOn(sources, 'listTypes');
+  const state = new SkillGrantsState({ listForGroup, change: vi.fn<GroupSkillGrants['change']>() }, sources);
+  try {
+    state.show('a');
+    await afterPendingUpdates(() => expect(state.configurationFor(github.id)?.reference).toBe(github.config.repository_url));
+    expect(state.configurationFor(sourceId)).toBeUndefined();
+    expect(discover).not.toHaveBeenCalled();
+    stageToggle(state);
+    expect(state.canSave).toBe(true);
+  } finally {
+    state.hide();
+  }
+});
+
 it('ignores a source configuration response after switching groups', async (): Promise<void> => {
   const previous = Promise.withResolvers<readonly SkillSource[]>();
   const source = { ...storedSkillSource(), id: sourceId };

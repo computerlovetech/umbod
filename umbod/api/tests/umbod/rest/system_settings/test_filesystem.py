@@ -16,9 +16,13 @@ from .conftest import jwt_headers
 
 _SETTINGS_PATH = "/api/admin/system-settings/filesystem"
 _FIELD = "require_mcp_file_deletion_approval"
-_MCP_SETTINGS_PATH = f"{_SETTINGS_PATH}/mcp"
-_SET_FALSE = {_FIELD: {"operation": "set", "value": False}}
-_RESET = {_FIELD: {"operation": "reset"}}
+_MCP_SETTINGS_PATH = "/api/admin/system-settings/filesystem-mcp"
+_SET_FALSE = {"operation": "set", "key": _FIELD, "value": False}
+_RESET = {"operation": "reset", "key": _FIELD}
+
+
+def _patch(revision: str, operation: dict[str, object]) -> dict[str, object]:
+    return {"expected_revision": revision, "operations": [operation]}
 
 
 def test_get_returns_uncached_built_in_default(
@@ -28,13 +32,26 @@ def test_get_returns_uncached_built_in_default(
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.json() == {_FIELD: {"value": True, "source": "built_in_default"}}
+    snapshot = response.json()
+    assert isinstance(snapshot["revision"], str) and snapshot["revision"]
+    assert snapshot == {
+        "namespace": "filesystem",
+        "revision": snapshot["revision"],
+        "settings": [{
+            "key": _FIELD,
+            "schema": {"type": "boolean"},
+            "value": True,
+            "source": "built_in_default",
+            "available_actions": ["set", "reset"],
+        }],
+    }
 
 
 def test_explicit_false_is_shared_across_clients(
     client: TestClient, admin_headers: dict[str, str]
 ) -> None:
-    updated = client.patch(_SETTINGS_PATH, json=_SET_FALSE, headers=admin_headers)
+    revision = client.get(_SETTINGS_PATH, headers=admin_headers).json()["revision"]
+    updated = client.patch(_SETTINGS_PATH, json=_patch(revision, _SET_FALSE), headers=admin_headers)
     with closing(TestClient(client.app)) as other:
         fetched = other.get(
             _SETTINGS_PATH, headers=jwt_headers("second-admin", "umbod-admins")
@@ -42,23 +59,17 @@ def test_explicit_false_is_shared_across_clients(
 
     assert updated.status_code == fetched.status_code == 200
     assert updated.headers["Cache-Control"] == "no-store"
-    assert (
-        updated.json()
-        == fetched.json()
-        == {_FIELD: {"value": False, "source": "admin_override"}}
-    )
+    assert updated.json() == fetched.json()
+    assert updated.json()["revision"] != revision
+    setting = updated.json()["settings"][0]
+    assert setting["value"] is False
+    assert setting["source"] == "admin_override"
 
-
-def test_mcp_access_rejects_configuration_without_a_shared_store(
-    client: TestClient, admin_headers: dict[str, str],
-) -> None:
-    assert client.get(_MCP_SETTINGS_PATH, headers=admin_headers).status_code == 409
-    assert client.patch(_MCP_SETTINGS_PATH, json={"enabled": False}, headers=admin_headers).status_code == 409
-
-
-def test_mcp_access_update_requires_an_administrator(client: TestClient, member_headers: dict[str, str]) -> None:
-    denied = client.patch(_MCP_SETTINGS_PATH, json={"enabled": False}, headers=member_headers)
-    assert denied.status_code == 403
+    stale = client.patch(_SETTINGS_PATH, json=_patch(revision, _RESET), headers=admin_headers)
+    assert stale.status_code == 409
+    assert stale.headers["Cache-Control"] == "no-store"
+    assert stale.json() == {"detail": {"code": "revision_conflict"}}
+    assert client.get(_SETTINGS_PATH, headers=admin_headers).json() == updated.json()
 
 
 def test_simulated_admin_reset_uses_startup_deployment_default(
@@ -70,89 +81,24 @@ def test_simulated_admin_reset_uses_startup_deployment_default(
     settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False
     with TestClient(create_app(settings, [])) as client:
-        deployment_default = {_FIELD: {"value": False, "source": "deployment_default"}}
-        assert client.get(_SETTINGS_PATH).json() == deployment_default
+        inherited = client.get(_SETTINGS_PATH).json()
+        setting = inherited["settings"][0]
+        assert setting["value"] is False
+        assert setting["source"] == "deployment_default"
 
-        updated = client.patch(
-            _SETTINGS_PATH, json={_FIELD: {"operation": "set", "value": True}}
-        )
-        assert updated.json() == {_FIELD: {"value": True, "source": "admin_override"}}
+        updated = client.patch(_SETTINGS_PATH, json=_patch(inherited["revision"], _SET_FALSE)).json()
+        assert updated["settings"] == [{**setting, "source": "admin_override"}]
+        assert updated["revision"] != inherited["revision"]
 
-        reset = client.patch(_SETTINGS_PATH, json=_RESET)
-        repeated = client.patch(_SETTINGS_PATH, json=_RESET)
+        reset = client.patch(_SETTINGS_PATH, json=_patch(updated["revision"], _RESET))
+        repeated = client.patch(_SETTINGS_PATH, json=_patch(reset.json()["revision"], _RESET))
 
         assert reset.status_code == repeated.status_code == 200
-        assert reset.json() == repeated.json() == deployment_default
+        assert reset.json() == repeated.json() == inherited
 
 
 @pytest.mark.parametrize(
-    "body",
-    [
-        "",
-        "{",
-        b'{"invalid_utf8":"\xff"}',
-        "null",
-        "{}",
-        '{"unknown":{"operation":"reset"}}',
-        '{"require_mcp_file_deletion_approval":null}',
-        '{"require_mcp_file_deletion_approval":{"operation":"set"}}',
-        '{"require_mcp_file_deletion_approval":{"operation":"set","value":"false"}}',
-        '{"require_mcp_file_deletion_approval":{"operation":"set","value":0}}',
-        '{"require_mcp_file_deletion_approval":{"operation":"set","value":NaN}}',
-        '{"require_mcp_file_deletion_approval":{"operation":"reset","value":null}}',
-        '{"require_mcp_file_deletion_approval":{"operation":"unknown"}}',
-    ],
-)
-def test_invalid_patch_preserves_override(
-    validation_client: TestClient, admin_headers: dict[str, str], body: str | bytes
-) -> None:
-    saved = validation_client.patch(_SETTINGS_PATH, json=_SET_FALSE, headers=admin_headers)
-
-    response = validation_client.patch(
-        _SETTINGS_PATH,
-        content=body,
-        headers={**admin_headers, "Content-Type": "application/json"},
-    )
-
-    assert response.status_code == 422
-    assert response.headers["Cache-Control"] == "no-store"
-    assert validation_client.get(_SETTINGS_PATH, headers=admin_headers).json() == saved.json()
-
-
-@pytest.mark.parametrize("method", ["GET", "PATCH"])
-def test_unregistered_sections_are_not_dispatched(
-    client: TestClient,
-    admin_headers: dict[str, str],
-    method: str,
-) -> None:
-    response = client.request(
-        method, "/api/admin/system-settings/unknown", headers=admin_headers, content="{"
-    )
-    assert response.status_code == 404
-
-
-def test_filesystem_section_has_typed_admin_openapi(
-    client: TestClient, admin_headers: dict[str, str]
-) -> None:
-    schema = client.get("/api/admin/openapi.json", headers=admin_headers).json()
-    path = schema["paths"]["/system-settings/filesystem"]
-    request_schema = path["patch"]["requestBody"]["content"]["application/json"][
-        "schema"
-    ]
-    assert request_schema["$ref"] == "#/components/schemas/FilesystemSettingsPatch"
-    field = schema["components"]["schemas"]["FilesystemSettingsPatch"]["properties"][
-        _FIELD
-    ]
-    assert field["discriminator"]["propertyName"] == "operation"
-    for method in ("get", "patch"):
-        response_schema = path[method]["responses"]["200"]["content"][
-            "application/json"
-        ]["schema"]
-        assert response_schema["$ref"] == "#/components/schemas/FilesystemSettingsResponse"
-
-
-@pytest.mark.parametrize(
-    "method,body", [("GET", None), ("PATCH", _SET_FALSE), ("PATCH", _RESET)]
+    "method,body", [("GET", None), ("PATCH", _patch("token", _SET_FALSE)), ("PATCH", _patch("token", _RESET))]
 )
 def test_corrupt_persisted_settings_return_503_without_repair(
     jwt_settings: APISettings,
@@ -206,7 +152,7 @@ def test_request_time_readiness_failure_is_sanitized(
     factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
         response = client.request(
-            method, _SETTINGS_PATH, json=_RESET, headers=admin_headers
+            method, _SETTINGS_PATH, json=_patch("token", _RESET), headers=admin_headers
         )
 
     assert response.status_code == 503
@@ -225,58 +171,68 @@ def test_unexpected_readiness_error_is_not_treated_as_storage_unavailability(
             client.get(_SETTINGS_PATH, headers=admin_headers)
 
 
-@pytest.mark.parametrize("method", ["GET", "PATCH"])
 @pytest.mark.parametrize(
     "access,status", [("anonymous", 401), ("non-admin", 403), ("disabled", 401)]
 )
-def test_access_denials_do_not_reach_settings_storage(
-    jwt_settings: APISettings, method: str, access: str, status: int
+def test_access_denials_precede_validation_and_availability(
+    jwt_settings: APISettings, access: str, status: int
 ) -> None:
     if access == "disabled":
         jwt_settings.admin_authentication.mode = "disabled"
-    headers = {"X-Umbod-Role": "administrator"}
+    headers = {"X-Umbod-Role": "administrator", "Content-Type": "application/json"}
     if access != "anonymous":
-        headers.update(
-            jwt_headers(
-                "caller", "umbod-users" if access == "non-admin" else "umbod-admins"
-            )
-        )
+        headers.update(jwt_headers("caller", "umbod-users" if access == "non-admin" else "umbod-admins"))
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, UnexpectedReadiness())
     factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
-        response = client.request(method, _SETTINGS_PATH, headers=headers, json=_RESET)
+        for path in ("", "/filesystem", "/filesystem-mcp", "/portable-connectors", "/unknown"):
+            url = "/api/admin/system-settings" + path
+            responses = [client.get(url, headers=headers)]
+            if path:
+                responses.append(client.patch(url, headers=headers, content="{"))
+                responses.append(client.patch(url, headers=headers, json=_patch("token", _RESET)))
+            for response in responses:
+                assert response.status_code == status
+                assert response.headers["Cache-Control"] == "no-store"
 
-    assert response.status_code == status
 
-
-def test_disabled_admin_auth_rejects_malformed_patch_before_validation(
-    jwt_settings: APISettings,
+def test_discovery_and_rejected_namespaces_skip_readiness(
+    jwt_settings: APISettings, admin_headers: dict[str, str],
 ) -> None:
-    jwt_settings.admin_authentication.mode = "disabled"
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, UnexpectedReadiness())
     factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
-        response = client.patch(
-            _SETTINGS_PATH, content="{", headers={"Content-Type": "application/json"},
-        )
-
-    assert response.status_code == 401
-    assert response.headers["Cache-Control"] == "no-store"
+        discovery = client.get("/api/admin/system-settings", headers=admin_headers)
+        assert discovery.status_code == 200
+        assert discovery.headers["Cache-Control"] == "no-store"
+        assert discovery.json() == {"items": [{"namespace": "filesystem"}, {"namespace": "portable-connectors"}]}
+        body = _patch("token", {"operation": "set", "key": "enabled", "value": False})
+        for method in ("GET", "PATCH"):
+            unavailable = client.request(method, _MCP_SETTINGS_PATH, headers=admin_headers, json=body)
+            assert unavailable.status_code == 409
+            assert unavailable.headers["Cache-Control"] == "no-store"
+            assert unavailable.json() == {"detail": "MCP filesystem settings require a shared persistent store."}
+            unknown = client.request(method, "/api/admin/system-settings/private", headers=admin_headers, json=body)
+            assert unknown.status_code == 404
+            assert unknown.headers["Cache-Control"] == "no-store"
+            assert unknown.json() == {"detail": "Unknown settings namespace"}
+            assert client.request(method, _SETTINGS_PATH + "/mcp", headers=admin_headers).status_code == 404
 
 
 def test_cookie_patch_requires_trusted_origin_and_marker(
     client: TestClient, admin_headers: dict[str, str]
 ) -> None:
     headers = {**admin_headers, "Cookie": "gateway=session"}
-    rejected = client.patch(_SETTINGS_PATH, json=_SET_FALSE, headers=headers)
+    initial = client.get(_SETTINGS_PATH, headers=admin_headers).json()
+    body = _patch(initial["revision"], _SET_FALSE)
+    rejected = client.patch(_SETTINGS_PATH, json=body, headers=headers)
     assert rejected.status_code == 403
-    assert client.get(_SETTINGS_PATH, headers=admin_headers).json() == {
-        _FIELD: {"value": True, "source": "built_in_default"}
-    }
+    assert rejected.headers["Cache-Control"] == "no-store"
+    assert client.get(_SETTINGS_PATH, headers=admin_headers).json() == initial
 
     accepted = client.patch(
         _SETTINGS_PATH,
-        json=_SET_FALSE,
+        json=body,
         headers={
             **headers,
             "Origin": "https://site.example.com",

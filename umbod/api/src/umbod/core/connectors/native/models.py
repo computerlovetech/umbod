@@ -2,7 +2,6 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, StringConstraints
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
-from umbod.core.configuration.models import ConnectorConfigurationField
 from umbod.core.identity.portable import NonPortableConnectorId
 from umbod.proxies import Model
 
@@ -35,7 +34,6 @@ class ConnectorConfigurationCheckResult(Model):
 
 __all__ = [
     "ConnectorConfigurationCheckResult",
-    "ConnectorConfigurationField",
     "ConnectorExtension",
     "ConnectorMetadata",
     "NonEmptyString",

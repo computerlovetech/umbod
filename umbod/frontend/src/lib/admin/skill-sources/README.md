@@ -6,7 +6,8 @@ description: GitHub skill-source configuration and manual snapshot sync.
 
 # Files
 
-- [Schemas](./domain/schemas.ts) — Validated GitHub source definitions, saved records, and replacement commands.
+- [Schemas](./domain/schemas.ts) — Strict GitHub writes, saved records and identity-only unsupported inventory entries.
+- [Source discovery](./domain/source-types.ts) — Supported operations and compatibility with the GitHub configuration form.
 - [Port](./port.ts) — Source discovery, reads, and writes consumed by the configuration editor.
 - [HTTP adapter](./http-route.ts) — Admin REST routes for source discovery and revision-checked configuration.
 - [Screen state](./skill-sources-state.svelte.ts) — Configuration drafts, repository checks, setup, and selection of the standalone snapshot review.

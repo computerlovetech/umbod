@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { portableConnectorFieldSchema, portableConfigurationInputSchema } from './schemas.js';
+import { portableConnectorFieldSchema } from './schemas.js';
 import { approvedHttpTargetSchema } from './http-authentication.js';
 import { allowedAuthentication, httpAuthenticationTypeSchema, httpsOriginSchema, slotSchema, targetRequirements } from '#lib/portable-http.js';
 
@@ -32,7 +32,8 @@ export const httpSetupReviewSchema = z.discriminatedUnion('status', [
   })
 ]);
 
-export const httpSetupApprovalSchema = portableConfigurationInputSchema.extend({
+export const httpSetupApprovalSchema = z.strictObject({
+  configuration: z.record(z.string(), z.string()),
   http_targets: z.record(proposedTarget.shape.target_id, approvedHttpTargetSchema).refine((targets) => Object.keys(targets).length <= 16)
 });
 

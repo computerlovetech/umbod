@@ -9,12 +9,12 @@ from umbod.core.admin_overview.models import AdminOverview, Available, Connector
 pytestmark = pytest.mark.live_development
 
 
-@pytest.mark.parametrize("kind,connector_kind,identity_field", [
-    ("catalog", "native", "id"),
-    ("mcp", "downstream_mcp", "connector_id"),
+@pytest.mark.parametrize("kind,connector_kind", [
+    ("catalog", "native"),
+    ("mcp", "downstream_mcp"),
 ])
 def test_running_overview_matches_inventory_and_activation_counts(
-    runtime_endpoints: RuntimeEndpoints, kind: str, connector_kind: str, identity_field: str,
+    runtime_endpoints: RuntimeEndpoints, kind: str, connector_kind: str,
 ) -> None:
     with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         response = client.get("/api/admin/overview")
@@ -23,7 +23,7 @@ def test_running_overview_matches_inventory_and_activation_counts(
         summary = AdminOverview.model_validate(response.json())
         inventory = client.get("/api/admin/connectors/inventory", params={"kind": connector_kind})
         assert inventory.status_code == 200, inventory.text
-        connectors = inventory.json()[connector_kind]["connectors"]
+        connectors = inventory.json()["items"][0]["connectors"]
         if kind == "mcp":
             connectors = [entry for entry in connectors if entry["authorization_mode"] == "shared"]
         statuses = [entry["publication_status"] for entry in connectors]
@@ -37,7 +37,7 @@ def test_running_overview_matches_inventory_and_activation_counts(
         )
         tools = []
         for connector in connectors:
-            connector_id = quote(connector[identity_field], safe="")
+            connector_id = quote(connector["id"], safe="")
             activations = client.get(f"/api/admin/connectors/{connector_kind}/{connector_id}/capabilities?include=tools")
             assert activations.status_code == 200, activations.text
             tools.extend(activations.json()["tools"])

@@ -2,13 +2,11 @@ import type { z } from 'zod';
 import type { ConnectorKind } from './capability-descriptions';
 import type { ConnectorConfiguration } from './connector-configuration';
 import { connectorTargetSchema } from './connector-target';
-import {
-  connectorConfigurationApiResponseSchema, connectorConfigurationCheckResultSchema,
-  saveConnectorConfigurationRequestSchema, savedConnectorConfigurationSchema, type ConnectorConfigurationCheckResult
-} from './connectors';
+import { configurationFor, configurationInputSchema, nativeConfigurationInputSchema } from './configuration-contract';
+import { connectorConfigurationCheckResultSchema, type ConnectorConfigurationCheckResult } from './connectors';
 import { downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorConfigurationSchema } from './downstream-mcp-connectors';
 import { SchemaValidationError, type Transport } from './infrastructure/transport';
-import { portableConfigurationInputSchema, portableConnectorConfigurationSchema } from './portable-connectors/domain/schemas';
+import { portableConfigurationFor } from './portable-connectors/domain/schemas';
 
 function configurationPath(kind: ConnectorKind, id: string): string {
   const request = connectorTargetSchema.safeParse({ kind, id });
@@ -51,21 +49,31 @@ export class ConnectorConfigurationRoute implements ConnectorConfiguration {
 
   constructor(transport: Transport, shared: { requireShared(id: string): Promise<void> }) {
     this.native = new CheckedConfigurationRoute(
-      transport, 'native', saveConnectorConfigurationRequestSchema,
-      (id) => connectorConfigurationApiResponseSchema.refine((form) => form.connector.id === id),
-      (id) => savedConnectorConfigurationSchema.refine((receipt) => receipt.connector_id === id).transform(() => undefined)
+      transport, 'native', nativeConfigurationInputSchema,
+      (id) => configurationFor('native', id, false),
+      (id) => configurationFor('native', id, true).transform(() => undefined)
     );
-    const portableForm = (id: string): typeof portableConnectorConfigurationSchema =>
-      portableConnectorConfigurationSchema.refine((form) => form.connector.connector_id === id);
-    this.portable = new CheckedConfigurationRoute(transport, 'portable', portableConfigurationInputSchema, portableForm, portableForm);
+    this.portable = new CheckedConfigurationRoute(
+      transport, 'portable', configurationInputSchema,
+      (id) => portableConfigurationFor(id, false), (id) => portableConfigurationFor(id, true)
+    );
     this.downstream_mcp = {
       async replace(id, value, signal) {
         const path = configurationPath('downstream_mcp', id);
         await shared.requireShared(id);
-        return transport.request({
+        return transport.request<z.infer<typeof downstreamMcpConnectorConfigurationSchema>>({
           method: 'PUT', path, signal,
-          requestBody: { kind: 'json', value, schema: downstreamMcpConnectorConfigurationInputSchema },
-          outputSchema: downstreamMcpConnectorConfigurationSchema
+          requestBody: {
+            kind: 'json', value,
+            schema: downstreamMcpConnectorConfigurationInputSchema.transform((input) => ({
+              configuration: Object.fromEntries(Object.entries(input).filter(([, item]) => item != null))
+            })).pipe(configurationInputSchema)
+          },
+          outputSchema: configurationFor('downstream_mcp', id, true).transform((form): unknown => ({
+            ...form.values, header_type: form.values.header_type ?? 'bearer',
+            custom_header_name: form.values.custom_header_name ?? null,
+            authorization_mode: 'shared', credential_configured: form.configured_secrets.includes('bearer_token')
+          })).pipe(downstreamMcpConnectorConfigurationSchema)
         });
       }
     };
