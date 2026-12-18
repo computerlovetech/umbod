@@ -68,3 +68,4 @@ def test_bound_callback_rejects_wrong_route_or_issuer_without_consuming_attempt(
     assert oauth_api.provider.exchanges[0].route.issuer_key == issuer_key
     assert oauth_api.client.get(status_url, headers={"X-Access": "alice"}).json()["status"] == "completed"
     assert oauth_api.client.get(accepted.request.url).status_code == 400
+    assert len(oauth_api.provider.exchanges) == 1

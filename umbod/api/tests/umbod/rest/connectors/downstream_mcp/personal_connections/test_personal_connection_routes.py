@@ -166,20 +166,23 @@ def test_withdrawn_eligibility_hides_connection_but_preserves_owner_cleanup(
     assert personal_api.client.delete(personal_api.url + "/authorization", headers=personal_api.headers("bob")).status_code == 404
 
 
-@pytest.mark.parametrize("headers,expected", [
-    ({}, 401), ({"X-Access": "invalid"}, 401), ({"X-Access": "unmapped"}, 403),
-    ({"X-Access": "", "Authorization": "Bearer alice"}, 401),
-    ({"X-Access": "invalid", "Authorization": "Bearer alice"}, 401),
-])
 def test_authentication_rejects_before_inventory_access(
-    unseeded_personal_api: PersonalApi, headers: dict[str, str], expected: int,
+    unseeded_personal_api: PersonalApi, subtests: pytest.Subtests,
 ) -> None:
     def forbidden_stores() -> None:
         raise AssertionError("Rejected identity must not access personal state")
 
     unseeded_personal_api.personal_app.dependency_overrides[get_downstream_stores] = forbidden_stores
-    response = unseeded_personal_api.client.get("/api/me/connectors/mcp", headers=headers)
-    assert response.status_code == expected
+    for case, headers, expected in (
+        ("missing", {}, 401),
+        ("invalid", {"X-Access": "invalid"}, 401),
+        ("unmapped", {"X-Access": "unmapped"}, 403),
+        ("empty_with_bearer", {"X-Access": "", "Authorization": "Bearer alice"}, 401),
+        ("invalid_with_bearer", {"X-Access": "invalid", "Authorization": "Bearer alice"}, 401),
+    ):
+        with subtests.test(case=case):
+            response = unseeded_personal_api.client.get("/api/me/connectors/mcp", headers=headers)
+            assert response.status_code == expected
 
 
 def test_enablement_rejects_non_boolean_and_owner_or_credential_fields(

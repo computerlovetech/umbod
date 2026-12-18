@@ -185,7 +185,7 @@ def test_permission_targets_require_configured_published_connector_and_enabled_t
     assert published_connector_status == 204
     assert published_tool_status == 404
     assert published_tool_response == {'detail': {'code': 'connector_capability_not_found'}}
-    (enable_status, _) = _enable_tool(registered_group_api, 'test', 'echo')
+    (enable_status, _) = _enable_tools(registered_group_api, 'test', 'echo')
     (enabled_tool_status, _) = registered_group_api.grant_tool('engineering', 'test', 'echo')
     assert enable_status == 200
     assert enabled_tool_status == 204
@@ -204,7 +204,7 @@ def test_diff_update_rejects_disabled_tool_then_succeeds_after_enabling_tool(reg
     (disabled_status, disabled_response) = registered_group_api.update_group('engineering', {'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'permission_status': 'enabled'}]})
     assert disabled_status == 404
     assert disabled_response == {'detail': {'code': 'connector_capability_not_found'}}
-    (enable_status, _) = _enable_tool(registered_group_api, 'test', 'echo')
+    (enable_status, _) = _enable_tools(registered_group_api, 'test', 'echo')
     (enabled_status, _) = registered_group_api.update_group('engineering', {'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'permission_status': 'enabled'}]})
     assert enable_status == 200
     assert enabled_status == 204
@@ -235,7 +235,7 @@ def test_admin_can_list_assignable_permission_targets(unseeded_api: FastApiAdmin
     assert initial_response.json() == {'connectors': [], 'capabilities': []}
     unseeded_api.configure_test_connector()
     unseeded_api.publish_test_connector()
-    _enable_tool(unseeded_api, 'test', 'echo')
+    _enable_tools(unseeded_api, 'test', 'echo')
     assigned_response = unseeded_api.client.get('/api/admin/permissions/assignable-targets')
     assert assigned_response.status_code == 200
     assert assigned_response.json() == {'connectors': [{'connector_id': 'test', 'display_name': 'Test Connector', 'icon_url': NATIVE_ICON_URL}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
@@ -328,9 +328,12 @@ def _create_api(
 def _provision_assignable_test_connector(api: FastApiAdminMcpPermissionApi) -> None:
     api.configure_test_connector()
     api.publish_test_connector()
-    _enable_tool(api, 'test', 'echo')
-    _enable_tool(api, 'test', 'get_default_response')
+    status, _ = _enable_tools(api, 'test', 'echo', 'get_default_response')
+    assert status == 200
 
-def _enable_tool(api: FastApiAdminMcpPermissionApi, connector_id: str, operation_name: str) -> tuple[int, dict[str, object]]:
-    response = api.client.patch(f'/api/admin/connectors/native/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", operation_name, "enabled")]})
+def _enable_tools(api: FastApiAdminMcpPermissionApi, connector_id: str, *operation_names: str) -> tuple[int, dict[str, object]]:
+    response = api.client.patch(
+        f'/api/admin/connectors/native/{connector_id}/capabilities?include=tools',
+        json={"operations": [activate("tool", name, "enabled") for name in operation_names]},
+    )
     return (response.status_code, response.json())

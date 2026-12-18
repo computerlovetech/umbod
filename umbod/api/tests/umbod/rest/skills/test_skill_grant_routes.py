@@ -415,12 +415,11 @@ def test_unverified_or_non_admin_cannot_write_skill_grants(
 def test_missing_or_invalid_group_instance_returns_safe_validation_failure(
     client: TestClient,
     admin: dict[str, str],
-    registered_group: str,
     instances: tuple[str, ...],
 ) -> None:
     response = client.patch(
         _GROUP_GRANTS,
-        params={"group_id": registered_group},
+        params={"group_id": _GROUP_ID},
         json=_skill_command("revoke", uuid4()),
         headers=[*admin.items(), *((_GROUP_INSTANCE, token) for token in instances)],
     )
@@ -436,12 +435,19 @@ def test_missing_or_invalid_group_instance_returns_safe_validation_failure(
 
 
 @pytest.mark.parametrize(
-    "override",
+    "override, expected_path",
     [
-        pytest.param({"operation": "replace"}, id="unsupported-operation"),
-        pytest.param({"action": "read"}, id="unsupported-action"),
+        pytest.param(
+            {"operation": "replace"},
+            "body.SkillGrantPatch.operation",
+            id="unsupported-operation",
+        ),
+        pytest.param(
+            {"action": "read"}, "body.SkillGrantPatch.action", id="unsupported-action"
+        ),
         pytest.param(
             {"resource": {"kind": "connector", "connector_id": "connect"}},
+            "body.SkillGrantPatch.resource.kind",
             id="unsupported-resource",
         ),
         pytest.param(
@@ -452,10 +458,12 @@ def test_missing_or_invalid_group_instance_returns_safe_validation_failure(
                     "name": "triage",
                 }
             },
+            "body.SkillGrantPatch.resource.source_id",
             id="invalid-source-id",
         ),
         pytest.param(
             {"resource": {"kind": "skill", "source_id": str(uuid4()), "name": 42}},
+            "body.SkillGrantPatch.resource.name",
             id="non-string-name",
         ),
         pytest.param(
@@ -467,33 +475,36 @@ def test_missing_or_invalid_group_instance_returns_safe_validation_failure(
                     "private-field": True,
                 }
             },
+            "body.SkillGrantPatch.resource",
             id="extra-resource-field",
         ),
-        pytest.param({"private-field": "private-value"}, id="extra-command-field"),
+        pytest.param(
+            {"private-field": "private-value"},
+            "body.SkillGrantPatch",
+            id="extra-command-field",
+        ),
     ],
 )
 def test_invalid_skill_grant_command_returns_safe_validation_failure(
     client: TestClient,
     admin: dict[str, str],
-    registered_group: str,
     override: dict[str, JsonValue],
+    expected_path: str,
 ) -> None:
-    group = {"group_id": registered_group}
-    catalogue = client.get(_GRANTS, params=group, headers=admin)
     command = {**_skill_command("revoke", uuid4()), **override}
 
     response = client.patch(
         _GROUP_GRANTS,
-        params=group,
+        params={"group_id": _GROUP_ID},
         json=command,
-        headers={**admin, _GROUP_INSTANCE: catalogue.headers[_GROUP_INSTANCE]},
+        headers={**admin, _GROUP_INSTANCE: "0" * 32},
     )
 
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
     detail = response.json()["detail"]
     assert detail["code"] == "validation_error"
-    assert detail["issues"]
+    assert expected_path in {issue["path"] for issue in detail["issues"]}
     assert all(set(issue) == {"code", "path"} for issue in detail["issues"])
     assert "private-field" not in response.text
     assert "private-value" not in response.text

@@ -205,9 +205,11 @@ def test_failed_access_check_does_not_discard_a_pending_preview(
     )
 
 
-@pytest.mark.parametrize(
-    ("failure", "status"),
-    [
+def test_preview_exposes_safe_typed_failures(
+    client: TestClient, reader: RecordedSkillReader, subtests: pytest.Subtests
+) -> None:
+    previews = f"{_configure(client)}/sync/previews"
+    for failure, status in (
         (SkillSourceReadFailure.ACCESS_DENIED, 422),
         (SkillSourceReadFailure.REF_NOT_FOUND, 422),
         (SkillSourceReadFailure.DIRECTORY_NOT_FOUND, 422),
@@ -215,21 +217,16 @@ def test_failed_access_check_does_not_discard_a_pending_preview(
         (SkillSourceReadFailure.SOURCE_UNAVAILABLE, 502),
         (SkillSourceReadFailure.UPSTREAM_RATE_LIMITED, 503),
         (SkillSourceReadFailure.UPSTREAM_TIMED_OUT, 504),
-    ],
-)
-def test_preview_exposes_safe_typed_failures(
-    client: TestClient,
-    reader: RecordedSkillReader,
-    failure: SkillSourceReadFailure,
-    status: int,
-) -> None:
-    location = _configure(client)
-    reader.outcome = failure
+    ):
+        with subtests.test(failure=failure.value):
+            reader.reads.clear()
+            reader.outcome = failure
 
-    response = client.post(f"{location}/sync/previews", json=_VERSION)
+            response = client.post(previews, json=_VERSION)
 
-    assert response.status_code == status
-    assert response.json() == {"detail": {"code": failure.value}}
+            assert response.status_code == status
+            assert response.json() == {"detail": {"code": failure.value}}
+            assert len(reader.reads) == 1
 
 
 @pytest.mark.parametrize(

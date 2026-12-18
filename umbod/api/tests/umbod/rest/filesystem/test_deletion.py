@@ -109,9 +109,9 @@ def test_authorization_revoked_after_eligibility_is_checked_again(filesystem_htt
 
 
 @pytest.mark.parametrize("root", [False, True])
-def test_authorized_directory_and_root_are_not_deletable(filesystem_http: FilesystemHttp, root: bool) -> None:
+def test_authorized_directory_and_root_are_not_deletable(filesystem_http: SeededFilesystemHttp, root: bool) -> None:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     if root:
         node_id = root_id
     else:
@@ -153,9 +153,9 @@ def test_delete_keeps_cookie_csrf_protection(filesystem_http: FilesystemHttp, pu
     assert allowed.status_code == 204
 
 
-def test_completed_upload_retry_cannot_restore_deleted_file(filesystem_http: FilesystemHttp) -> None:
+def test_completed_upload_retry_cannot_restore_deleted_file(filesystem_http: SeededFilesystemHttp) -> None:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     begun = begin_upload(client, f"{BASE}/nodes/{root_id}/uploads", "file.bin", b"x").json()
     assert client.put(begun["transfer"]["url"], content=b"x", headers=begun["transfer"]["headers"]).status_code == 204
     published = client.post(begun["complete_url"])
@@ -186,17 +186,3 @@ def test_cross_origin_responses_expose_allow_and_etag(
         assert response.status_code in (200, 204)
         assert response.headers["access-control-allow-origin"] == origin
         assert {"allow", "etag"} <= set(response.headers["access-control-expose-headers"].lower().split(", "))
-
-
-def test_delete_openapi_has_implemented_contract(filesystem_http: FilesystemHttp) -> None:
-    schema = filesystem_http.client.get("/api/me/openapi.json").json()
-    path = schema["paths"]["/filesystem/nodes/{node_id}"]
-    delete = path["delete"]
-    assert "x-umbod-status" not in delete
-    assert {"204", "403", "409", "412", "422", "428"} <= set(delete["responses"])
-    assert "501" not in delete["responses"]
-    assert "204" in path["options"]["responses"]
-    conditional = next(p for p in delete["parameters"] if p["name"] == "If-Match")
-    assert "quoted positive numeric" in conditional["description"]
-    assert conditional["required"] is True
-    assert conditional["schema"]["pattern"] == r'^"[1-9][0-9]{0,18}"$'

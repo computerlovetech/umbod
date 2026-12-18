@@ -57,20 +57,22 @@ def test_public_installer_contains_entire_source_bound_only_to_instance_configur
         assert head.headers[header] == response.headers[header]
 
 
-@pytest.mark.parametrize("path", [
-    "/api/install/v1/unknown/install.sh", "/api/install/v1/codex/install.sh/extra",
-    "/api/install/v1/codex/install.exe", "/api/install/v2/codex/install.sh",
-    "/api/install/v1/claude-code/install.ps1/extra", "/api/install/v1/codex/INSTALL.SH",
-])
-@pytest.mark.parametrize("method", ["GET", "HEAD"])
-def test_nonfinite_installer_paths_remain_protected(client: TestClient, path: str, method: str) -> None:
-    assert client.request(method, path).status_code == 401
+def test_nonfinite_installer_paths_remain_protected(client: TestClient, subtests: pytest.Subtests) -> None:
+    for path in (
+        "/api/install/v1/unknown/install.sh", "/api/install/v1/codex/install.sh/extra",
+        "/api/install/v1/codex/install.exe", "/api/install/v2/codex/install.sh",
+        "/api/install/v1/claude-code/install.ps1/extra", "/api/install/v1/codex/INSTALL.SH",
+    ):
+        for method in ("GET", "HEAD"):
+            with subtests.test(method=method, path=path):
+                assert client.request(method, path).status_code == 401
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
-@pytest.mark.parametrize("filename", ["install.sh", "install.ps1"])
-def test_installer_public_access_is_limited_to_get_and_head(client: TestClient, method: str, filename: str) -> None:
-    assert client.request(method, f"/api/install/v1/codex/{filename}").status_code == 401
+def test_installer_public_access_is_limited_to_get_and_head(client: TestClient, subtests: pytest.Subtests) -> None:
+    for filename in ("install.sh", "install.ps1"):
+        for method in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS"):
+            with subtests.test(method=method, filename=filename):
+                assert client.request(method, f"/api/install/v1/codex/{filename}").status_code == 401
 
 
 @pytest.mark.parametrize(("field", "value"), [

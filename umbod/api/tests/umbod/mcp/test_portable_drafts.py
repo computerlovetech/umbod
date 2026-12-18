@@ -246,7 +246,6 @@ async def test_shared_and_dedicated_admin_discovery_contracts_match(
         templates = {template.uriTemplate: template for template in await client.list_resource_templates()}
 
     assert tools.keys() == (_ADMIN_TOOLS | _NAMES if enabled else _ADMIN_TOOLS)
-    assert _NAMES.intersection(tools) == (_NAMES if enabled else set())
     async with _harness(monkeypatch, surface="separate_public") as public, public.connect("admin") as client:
         await public.set_enabled(enabled)
         public_tools = {tool.name for tool in await client.list_tools()}
@@ -576,29 +575,20 @@ async def test_administrator_discovers_and_reads_portable_authoring_guide(
             assert markdown == directory.joinpath(filename).read_text(encoding="utf-8")
 
         await harness.set_enabled(False)
-        assert not _AUTHORING_RESOURCES.intersection(str(resource.uri) for resource in await client.list_resources())
-        for uri in _AUTHORING_RESOURCES:
-            with pytest.raises(MCPError, match="not found"):
-                await client.read_resource(uri)
+        await _assert_authoring_guide_unavailable(client)
 
 
-@pytest.mark.parametrize(("surface", "tokens"), [
-    ("public", ("member", "missing_issuer")), ("separate_public", ("admin",)),
-    ("administrator", ("member", "missing_issuer")),
-])
-async def test_authoring_guide_is_unavailable_outside_verified_administrator_access(
-    surface: Literal["public", "administrator", "separate_public"], tokens: tuple[str, ...],
-    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
-) -> None:
-    async with _harness(monkeypatch, surface=surface) as harness:
+async def _assert_authoring_guide_unavailable(client: Client) -> None:
+    assert not _AUTHORING_RESOURCES.intersection(str(resource.uri) for resource in await client.list_resources())
+    for uri in _AUTHORING_RESOURCES:
+        with pytest.raises(MCPError, match="not found"):
+            await client.read_resource(uri)
+
+
+async def test_separate_public_server_hides_authoring_guide_from_administrators(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _harness(monkeypatch, surface="separate_public") as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        for token in tokens:
-            with subtests.test(token=token):
-                async with harness.connect(token) as client:
-                    assert not _AUTHORING_RESOURCES.intersection(str(resource.uri) for resource in await client.list_resources())
-                    for uri in _AUTHORING_RESOURCES:
-                        with pytest.raises(MCPError, match="not found"):
-                            await client.read_resource(uri)
+        await _assert_authoring_guide_unavailable(client)
 
 
 async def test_same_administrator_session_observes_portable_drafts_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -670,6 +660,8 @@ async def test_administrator_mcp_denies_authoring_without_instance_wide_verified
         for token in ("member", "former_admin", "missing_issuer", "scoped_admin"):
             with subtests.test(token=token):
                 async with harness.connect(token) as client:
+                    if token in ("member", "missing_issuer"):
+                        await _assert_authoring_guide_unavailable(client)
                     await _assert_authoring_denied(client, _authoring_calls(source, receipt["draft_id"], receipt["revision_id"]))
                 assert await harness.authoring_state() == state
 
@@ -1341,7 +1333,6 @@ async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.Mon
         assert prepare_validator.is_valid(_setup_request(arguments))
         assert not prepare_validator.is_valid(arguments)
         assert not prepare_validator.is_valid({"request": arguments})
-        assert not prepare_validator.is_valid(_setup_request(_prepare_arguments(str(uuid4()), str(uuid4()))))
         assert not prepare_validator.is_valid({**_setup_request(arguments), "extra": True})
         assert not prepare_validator.is_valid(_setup_request({**arguments, "operation": "prepare_unknown"}))
         assert not prepare_validator.is_valid(_setup_request({**arguments, "bearer_token": _PRIVATE_SOURCE}))

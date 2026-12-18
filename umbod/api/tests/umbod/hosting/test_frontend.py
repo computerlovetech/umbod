@@ -11,8 +11,7 @@ from umbod.hosting.frontend import mount_frontend
 _APP_SHELL = "<html><title>Umbod workspace</title></html>"
 
 
-@pytest.fixture
-def assets_directory(tmp_path: Path) -> Path:
+def _build_assets(tmp_path: Path) -> Path:
     build = tmp_path / "build"
     immutable = build / "_app" / "immutable"
     immutable.mkdir(parents=True)
@@ -25,8 +24,12 @@ def assets_directory(tmp_path: Path) -> Path:
     return build
 
 
-@pytest.fixture
-def frontend_client(assets_directory: Path) -> Iterator[TestClient]:
+@pytest.fixture(scope="module")
+def assets_directory(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _build_assets(tmp_path_factory.mktemp("frontend"))
+
+
+def _frontend_app(assets_directory: Path) -> FastAPI:
     app = FastAPI()
 
     @app.get("/api/example/")
@@ -41,8 +44,29 @@ def frontend_client(assets_directory: Path) -> Iterator[TestClient]:
         filesystem_preview_max_bytes=1024,
         assets_directory=assets_directory,
     )
-    with TestClient(app) as client:
+    return app
+
+
+@pytest.fixture(scope="module")
+def _shared_app(assets_directory: Path) -> FastAPI:
+    return _frontend_app(assets_directory)
+
+
+@pytest.fixture(scope="module")
+def _shared_client(_shared_app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(_shared_app) as client:
         yield client
+
+
+@pytest.fixture
+def frontend_client(_shared_client: TestClient, _shared_app: FastAPI) -> Iterator[TestClient]:
+    headers = _shared_client.headers.copy()
+    try:
+        yield _shared_client
+    finally:
+        _shared_client.cookies.clear()
+        _shared_client.headers = headers
+        _shared_app.dependency_overrides.clear()
 
 
 def test_local_configuration_is_public_same_origin_and_not_cached(frontend_client: TestClient) -> None:
@@ -131,17 +155,17 @@ def test_paths_cannot_escape_asset_directory(frontend_client: TestClient, path: 
     assert frontend_client.get(path).status_code == 404
 
 
-def test_symlinks_cannot_serve_files_outside_build(
-    assets_directory: Path, frontend_client: TestClient,
-) -> None:
-    outside = assets_directory.parent / "private.txt"
-    outside.write_text("Not a public asset")
-    try:
-        (assets_directory / "symlink.txt").symlink_to(outside)
-    except (NotImplementedError, OSError):
-        pytest.skip("Filesystem cannot create symlinks")
+def test_symlinks_cannot_serve_files_outside_build(tmp_path: Path) -> None:
+    assets_directory = _build_assets(tmp_path)
+    with TestClient(_frontend_app(assets_directory)) as frontend_client:
+        outside = assets_directory.parent / "private.txt"
+        outside.write_text("Not a public asset")
+        try:
+            (assets_directory / "symlink.txt").symlink_to(outside)
+        except (NotImplementedError, OSError):
+            pytest.skip("Filesystem cannot create symlinks")
 
-    assert frontend_client.get("/symlink.txt").status_code == 404
+        assert frontend_client.get("/symlink.txt").status_code == 404
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])

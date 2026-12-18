@@ -93,10 +93,10 @@ def test_description_missing_and_unauthorized_match(filesystem_http: FilesystemH
 
 
 def test_combined_rename_move_metadata_and_stale_request(
-    filesystem_http: FilesystemHttp, described_node: dict[str, object],
+    filesystem_http: SeededFilesystemHttp, described_node: dict[str, object],
 ) -> None:
     client = filesystem_http.client
-    root = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root = filesystem_http.home_id
     destination = client.post(f"{BASE}/nodes/{root}/directories", json={
         "name": "destination", "metadata": {"attributes": {}, "content_type": {}},
     }).json()

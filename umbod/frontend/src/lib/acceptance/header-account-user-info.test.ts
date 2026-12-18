@@ -2,199 +2,50 @@ import { describe, expect, test } from 'vitest';
 
 import { createHeaderAccountUserInfoBoundary } from '../header/accountIdentity';
 
-type CurrentUserIdentity = {
-  id: string;
-  email: string | null;
-  name: string;
-  picture?: string | null;
-};
+describe('header account user info acceptance', (): void => {
+  test('hides the account area when no identity is available', (): void => {
+    const boundary = createHeaderAccountUserInfoBoundary();
+    expect(boundary.viewHeaderAccountIdentity(null)).toStrictEqual({ kind: 'hidden' });
+  });
 
-type HeaderAccountIdentityState =
-  | {
-      kind: 'visible';
-      name: string;
-      email: string | null;
-      picture: string | null;
-      hiddenValues: {
-        id: string;
-      };
-    }
-  | {
-      kind: 'hidden';
+  test('shows only the current account identity when the user changes', (): void => {
+    const boundary = createHeaderAccountUserInfoBoundary();
+    const profile = {
+      id: 'user-123', email: 'alex@example.com', name: 'Alex Morgan', roles: ['admin'], groups: ['staff']
     };
-
-interface HeaderAccountUserInfoBoundary {
-  viewHeaderAccountIdentity(currentUser: CurrentUserIdentity | null): HeaderAccountIdentityState;
-}
-
-function createBoundary(): HeaderAccountUserInfoBoundary {
-  return createHeaderAccountUserInfoBoundary();
-}
-
-describe('header account user info acceptance', () => {
-  test('authenticated user sees their account identity in the header', () => {
-    const boundary = createBoundary();
-
-    const headerIdentity = boundary.viewHeaderAccountIdentity({
-      id: 'user-123',
-      email: 'alex@example.com',
-      name: 'Alex Morgan'
+    const previous = boundary.viewHeaderAccountIdentity(profile);
+    const current = boundary.viewHeaderAccountIdentity({
+      id: 'user-456', email: 'sam@example.com', name: 'Sam Rivera'
     });
 
-    expect(headerIdentity).toEqual({
-      kind: 'visible',
-      name: 'Alex Morgan',
-      email: 'alex@example.com',
-      picture: null,
-      hiddenValues: {
-        id: 'user-123'
-      }
+    expect(previous).toStrictEqual({
+      kind: 'visible', name: 'Alex Morgan', email: 'alex@example.com', picture: null,
+      hiddenValues: { id: 'user-123' }
+    });
+    expect(current).toStrictEqual({
+      kind: 'visible', name: 'Sam Rivera', email: 'sam@example.com', picture: null,
+      hiddenValues: { id: 'user-456' }
     });
   });
 
-  test('user with unknown name sees unknown and email in the header', () => {
-    const boundary = createBoundary();
-
-    const headerIdentity = boundary.viewHeaderAccountIdentity({
-      id: 'user-123',
-      email: 'alex@example.com',
-      name: 'unknown'
-    });
-
-    expect(headerIdentity).toEqual({
-      kind: 'visible',
-      name: 'unknown',
-      email: 'alex@example.com',
-      picture: null,
-      hiddenValues: {
-        id: 'user-123'
-      }
-    });
-  });
-
-  test('nullable email preserves the verified account profile', () => {
-    const boundary = createBoundary();
+  test('preserves the email when the name is unknown', (): void => {
+    const boundary = createHeaderAccountUserInfoBoundary();
     expect(boundary.viewHeaderAccountIdentity({
-      id: 'user-123', email: null, name: 'unknown', picture: 'https://example.com/alex.png'
-    })).toEqual({
-      kind: 'visible', email: null, name: 'unknown', picture: 'https://example.com/alex.png',
+      id: 'user-123', email: 'alex@example.com', name: 'unknown'
+    })).toStrictEqual({
+      kind: 'visible', name: 'unknown', email: 'alex@example.com', picture: null,
       hiddenValues: { id: 'user-123' }
     });
   });
 
-  test('unauthorized user identity hides the account identity area', () => {
-    const boundary = createBoundary();
-
-    const headerIdentity = boundary.viewHeaderAccountIdentity(null);
-
-    expect(headerIdentity).toEqual({ kind: 'hidden' });
-  });
-
-  test('unavailable user identity hides the account identity area', () => {
-    const boundary = createBoundary();
-
-    const headerIdentity = boundary.viewHeaderAccountIdentity(null);
-
-    expect(headerIdentity).toEqual({ kind: 'hidden' });
-  });
-
-  test('non-admin authenticated user sees their own account identity', () => {
-    const boundary = createBoundary();
-
-    const headerIdentity = boundary.viewHeaderAccountIdentity({
-      id: 'user-123',
-      email: 'alex@example.com',
-      name: 'Alex Morgan'
-    });
-
-    expect(headerIdentity).toEqual({
-      kind: 'visible',
-      name: 'Alex Morgan',
-      email: 'alex@example.com',
-      picture: null,
-      hiddenValues: {
-        id: 'user-123'
-      }
-    });
-  });
-
-  test('header displays the standard user picture claim', () => {
-    const boundary = createBoundary();
-
-    const headerIdentity = boundary.viewHeaderAccountIdentity({
-      id: 'user-123',
-      email: 'alex@example.com',
-      name: 'Alex Morgan',
-      picture: 'https://example.com/alex.png'
-    });
-
-    expect(headerIdentity).toEqual({
-      kind: 'visible',
-      name: 'Alex Morgan',
-      email: 'alex@example.com',
-      picture: 'https://example.com/alex.png',
-      hiddenValues: {
-        id: 'user-123'
-      }
-    });
-  });
-
-  test('header displays only the current user minimal identity', () => {
-    const boundary = createBoundary();
-
-    const headerIdentity = boundary.viewHeaderAccountIdentity({
-      id: 'jwt-user-123',
-      email: 'jwt-alex@example.com',
-      name: 'JWT Alex'
-    });
-
-    expect(headerIdentity).toEqual({
-      kind: 'visible',
-      name: 'JWT Alex',
-      email: 'jwt-alex@example.com',
-      picture: null,
-      hiddenValues: {
-        id: 'jwt-user-123'
-      }
-    });
-    expect(JSON.stringify(headerIdentity)).not.toContain('avatar');
-    expect(JSON.stringify(headerIdentity)).not.toContain('roles');
-    expect(JSON.stringify(headerIdentity)).not.toContain('groups');
-    expect(JSON.stringify(headerIdentity)).not.toContain('created_at');
-    expect(JSON.stringify(headerIdentity)).not.toContain('last_login_at');
-  });
-
-  test('header identity updates to match loaded current user', () => {
-    const boundary = createBoundary();
-
-    const previousIdentity = boundary.viewHeaderAccountIdentity({
-      id: 'user-123',
-      email: 'alex@example.com',
-      name: 'Alex Morgan'
-    });
-    const latestIdentity = boundary.viewHeaderAccountIdentity({
-      id: 'user-456',
-      email: 'sam@example.com',
-      name: 'Sam Rivera'
-    });
-
-    expect(previousIdentity).toEqual({
-      kind: 'visible',
-      name: 'Alex Morgan',
-      email: 'alex@example.com',
-      picture: null,
-      hiddenValues: {
-        id: 'user-123'
-      }
-    });
-    expect(latestIdentity).toEqual({
-      kind: 'visible',
-      name: 'Sam Rivera',
-      email: 'sam@example.com',
-      picture: null,
-      hiddenValues: {
-        id: 'user-456'
-      }
+  test.each([
+    { name: 'Alex Morgan', email: 'alex@example.com' },
+    { name: 'unknown', email: null }
+  ])('preserves the profile picture with email $email', ({ name, email }): void => {
+    const boundary = createHeaderAccountUserInfoBoundary();
+    const picture = 'https://example.com/alex.png';
+    expect(boundary.viewHeaderAccountIdentity({ id: 'user-123', email, name, picture })).toStrictEqual({
+      kind: 'visible', email, name, picture, hiddenValues: { id: 'user-123' }
     });
   });
 });

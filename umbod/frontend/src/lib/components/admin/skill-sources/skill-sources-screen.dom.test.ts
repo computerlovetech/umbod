@@ -1,4 +1,5 @@
 import { flushSync, mount, unmount } from 'svelte';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { expect, it, vi } from 'vitest';
 import { deferred, InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
 import { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
@@ -98,7 +99,7 @@ it('shows accessible icon actions and removes only the confirmed source', async 
     expect(document.activeElement).toBe(findButton(dialog, 'Cancel'));
     click(dialog, 'Cancel');
     expect(remove).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(opener));
 
     click(target, 'Delete Team skills');
     dialog = openDialog(target, 'Delete skill source?');
@@ -109,7 +110,7 @@ it('shows accessible icon actions and removes only the confirmed source', async 
     expect(remove).toHaveBeenCalledExactlyOnceWith(source.id, { expected_configuration_version: 1 });
     pending.resolve();
 
-    await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toBe('Deleted Team skills.'));
+    await afterPendingUpdates(() => expect(target.querySelector('[role="status"]')?.textContent).toBe('Deleted Team skills.'));
     expect(target.querySelector('dialog')).toBeNull();
     expect(findButton(target, 'Delete Team skills')).toBeUndefined();
     expect(document.activeElement).toBe(findButton(target, 'Delete Other skills'));
@@ -136,13 +137,13 @@ it('keeps the source and focuses the inventory check when deletion returns an un
     click(target, 'Delete Team skills');
     const dialog = openDialog(target, 'Delete skill source?');
     click(dialog, 'Delete source');
-    await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Could not confirm deletion'));
+    await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Could not confirm deletion'));
     expect(document.activeElement).toBe(findButton(dialog, 'Refresh source list'));
     expect(findButton(target, 'Delete Team skills')).toBeDefined();
     expect(findButton(dialog, 'Delete source')).toBeUndefined();
 
     click(dialog, 'Refresh source list');
-    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(target, 'Delete Team skills')));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(findButton(target, 'Delete Team skills')));
     expect(target.querySelector('dialog')).toBeNull();
   } finally {
     state.dispose();
@@ -182,27 +183,27 @@ it('adds a second source through the modal and reopens its saved configuration f
     click(dialog, 'GitHub Public');
     expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Configure source');
     expect(dialog.querySelector('[aria-label="Setup progress"]')?.textContent).not.toContain('Connect GitHub App');
-    await vi.waitFor(() => expect(document.activeElement).toBe(field(dialog, 'Name')));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(field(dialog, 'Name')));
     click(dialog, 'Save source & preview');
-    await vi.waitFor(() => expect(field(dialog, 'Name').getAttribute('aria-invalid')).toBe('true'));
+    await afterPendingUpdates(() => expect(field(dialog, 'Name').getAttribute('aria-invalid')).toBe('true'));
     fill(dialog, 'Name', '  Team skills  ');
     fill(dialog, 'Repository URL', 'https://github.com/team/skills');
     expect(labelledControl(dialog, 'Access')).toBeUndefined();
     expect(labelledControl(dialog, 'Connection')).toBeUndefined();
     click(dialog, 'Back');
-    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(dialog, 'GitHub Public')));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(findButton(dialog, 'GitHub Public')));
     click(dialog, 'GitHub Public');
     expect(field(dialog, 'Name').value).toBe('  Team skills  ');
     expect(field(dialog, 'Repository URL').value).toBe('https://github.com/team/skills');
     expect(listConnections).not.toHaveBeenCalled();
 
     click(dialog, 'Check configuration');
-    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Repository, ref, and directory access checked.'));
+    await afterPendingUpdates(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Repository, ref, and directory access checked.'));
     expect(create).not.toHaveBeenCalled();
     expect(preview).not.toHaveBeenCalled();
 
     click(dialog, 'Save source & preview');
-    await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Configuration not saved. Directory not found at this ref.'));
+    await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Configuration not saved. Directory not found at this ref.'));
     expect(dialog.textContent).not.toContain('Untrusted upstream detail');
     expect(field(dialog, 'Name').value).toBe('  Team skills  ');
     expect(findButton(dialog, 'Refresh source list')).toBeUndefined();
@@ -210,11 +211,11 @@ it('adds a second source through the modal and reopens its saved configuration f
     expect(preview).not.toHaveBeenCalled();
 
     click(dialog, 'Save source & preview');
-    await vi.waitFor(() => expect(findButton(dialog, 'Retry preview')).toBeDefined());
+    await afterPendingUpdates(() => expect(findButton(dialog, 'Retry preview')).toBeDefined());
     expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Review skills');
     expect(findButton(dialog, 'Continue to publish')).toBeUndefined();
     click(dialog, 'Retry preview');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Added (1)'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('Added (1)'));
     expect(create).toHaveBeenCalledTimes(2);
     expect(publish).not.toHaveBeenCalled();
     click(dialog, 'Finish without publishing');
@@ -222,7 +223,7 @@ it('adds a second source through the modal and reopens its saved configuration f
     expect(target.querySelector('[aria-label="Skill sources"]')?.textContent).toContain('Existing skills');
     click(target, 'Edit Team skills');
     const editor = openDialog(target, 'Edit skill source');
-    await vi.waitFor(() => expect(editor.textContent).toContain('Revision 1'));
+    await afterPendingUpdates(() => expect(editor.textContent).toContain('Revision 1'));
     expect(field(editor, 'Name').value).toBe('Team skills');
     expect(document.activeElement).toBe(field(editor, 'Name'));
     expect(labelledControl(editor, 'Access')?.textContent).toContain('Public');
@@ -235,7 +236,7 @@ it('adds a second source through the modal and reopens its saved configuration f
     } });
     click(editor, 'Cancel');
     expect(target.querySelector('dialog')).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(target, 'Edit Team skills')));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(findButton(target, 'Edit Team skills')));
   } finally {
     state.dispose();
     await unmount(screen);
@@ -266,12 +267,12 @@ it('creates and preselects a GitHub App connection in the same wizard before rev
     const dialog = openDialog(target, 'New skill source');
     expect(listConnections).not.toHaveBeenCalled();
     click(dialog, 'GitHub App');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Could not load GitHub App connections.'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('Could not load GitHub App connections.'));
     expect(document.activeElement?.textContent).toBe('Connect GitHub App');
     expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Connect GitHub App');
     expect(findButton(dialog, 'Continue')?.disabled).toBe(true);
     click(dialog, 'Retry loading connections');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('No GitHub App connections yet.'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('No GitHub App connections yet.'));
     click(dialog, 'New connection');
     expect(target.querySelectorAll('dialog[open]')).toHaveLength(1);
     fill(dialog, 'Name', storedGitHubAppConnection.name);
@@ -281,24 +282,24 @@ it('creates and preselects a GitHub App connection in the same wizard before rev
     fill(dialog, 'Installation ID', '30');
     fill(dialog, 'Private key (PEM)', 'test PEM');
     click(dialog, 'Create connection');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('GitHub denied access.'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('GitHub denied access.'));
     expect(dialog.textContent).not.toContain('test PEM');
     expect(labelledControl(dialog, 'Private key (PEM)')).toHaveProperty('value', '');
     expect(field(dialog, 'Repository URL').value).toBe(storedGitHubAppConnection.repository_url);
 
     fill(dialog, 'Private key (PEM)', 'test PEM');
     click(dialog, 'Create connection');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Could not confirm the change.'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('Could not confirm the change.'));
     expect(findButton(dialog, 'Create connection')?.disabled).toBe(true);
     expect(labelledControl(dialog, 'Private key (PEM)')).toHaveProperty('value', '');
     click(dialog, 'Check connection inventory');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('No saved connections.'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('No saved connections.'));
     expect(findButton(dialog, 'Create connection')?.disabled).toBe(false);
     expect(field(dialog, 'Repository URL').value).toBe(storedGitHubAppConnection.repository_url);
 
     fill(dialog, 'Private key (PEM)', 'test PEM');
     click(dialog, 'Create connection');
-    await vi.waitFor(() => expect(labelledControl(dialog, storedGitHubAppConnection.name)).toHaveProperty('checked', true));
+    await afterPendingUpdates(() => expect(labelledControl(dialog, storedGitHubAppConnection.name)).toHaveProperty('checked', true));
     expect(labelledControl(dialog, 'Private key (PEM)')).toBeUndefined();
     expect(createConnection).toHaveBeenLastCalledWith({
       name: storedGitHubAppConnection.name, repository_url: storedGitHubAppConnection.repository_url,
@@ -314,7 +315,7 @@ it('creates and preselects a GitHub App connection in the same wizard before rev
     click(dialog, 'Back');
     expect(labelledControl(dialog, storedGitHubAppConnection.name)).toHaveProperty('checked', true);
     click(dialog, 'Back');
-    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(dialog, 'GitHub App')));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(findButton(dialog, 'GitHub App')));
     click(dialog, 'GitHub App');
     expect(findButton(dialog, 'Continue')?.disabled).toBe(true);
     const savedConnection = labelledControl(dialog, storedGitHubAppConnection.name);
@@ -325,7 +326,7 @@ it('creates and preselects a GitHub App connection in the same wizard before rev
     expect(create).not.toHaveBeenCalled();
     click(dialog, 'Save source & preview');
 
-    await vi.waitFor(() => expect(findButton(dialog, 'Continue to publish')).toBeDefined());
+    await afterPendingUpdates(() => expect(findButton(dialog, 'Continue to publish')).toBeDefined());
     expect(create).toHaveBeenCalledExactlyOnceWith({
       name: 'Team skills', type: 'github',
       config: { repository_url: storedGitHubAppConnection.repository_url, ref: 'main', directory: '.', access: { type: 'github_app', connection_id: storedGitHubAppConnection.id } }
@@ -336,7 +337,7 @@ it('creates and preselects a GitHub App connection in the same wizard before rev
     expect(findButton(dialog, 'Publish snapshot')).toBeUndefined();
 
     click(dialog, 'Continue to publish');
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Publish snapshot'));
+    await afterPendingUpdates(() => expect(document.activeElement?.textContent).toBe('Publish snapshot'));
     expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Publish');
     expect(dialog.textContent).toContain(previewCandidate.commit_id);
     expect(dialog.textContent).toContain('Added (1)');
@@ -347,12 +348,12 @@ it('creates and preselects a GitHub App connection in the same wizard before rev
     click(dialog, 'Continue to publish');
     expect(preview).toHaveBeenCalledTimes(1);
     click(dialog, 'Publish snapshot');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Snapshot published'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('Snapshot published'));
     const [saved] = await api.list();
     expect(publish).toHaveBeenCalledExactlyOnceWith(saved?.id, previewCandidate.candidate_id);
     click(dialog, 'Done');
     expect(target.querySelector('dialog')).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(target, 'New skill source')));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(findButton(target, 'New skill source')));
   } finally {
     connections.dispose();
     state.dispose();
@@ -375,12 +376,12 @@ it('preserves an unmatched saved alias until an administrator explicitly switche
     flushSync();
     click(target, 'Edit Team skills');
     const dialog = openDialog(target, 'Edit skill source');
-    await vi.waitFor(() => expect(labelledControl(dialog, 'Access')?.textContent).toContain('GitHub App'));
+    await afterPendingUpdates(() => expect(labelledControl(dialog, 'Access')?.textContent).toContain('GitHub App'));
     expect(selector(dialog, 'Connection').value).toBe('team_app');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('The saved connection is not in the inventory.'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('The saved connection is not in the inventory.'));
     fill(dialog, 'Name', 'Renamed skills');
     click(dialog, 'Save configuration');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Configuration saved'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('Configuration saved'));
     expect(replace).toHaveBeenCalledExactlyOnceWith(source.id, {
       name: 'Renamed skills', type: 'github', expected_configuration_version: 1,
       config: { ...source.config, access: { type: 'github_app', connection_id: 'team_app' } }
@@ -389,7 +390,7 @@ it('preserves an unmatched saved alias until an administrator explicitly switche
     chooseAccess(dialog, 'Public');
     expect(labelledControl(dialog, 'Connection')).toBeUndefined();
     click(dialog, 'Save configuration');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Configuration saved'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('Configuration saved'));
     expect(replace).toHaveBeenLastCalledWith(source.id, {
       name: 'Renamed skills', type: 'github', expected_configuration_version: 2, config: source.config
     });
@@ -419,7 +420,7 @@ it('manages connections in the App editor without retaining keys or saving the s
     expect(list).not.toHaveBeenCalled();
     click(target, 'Edit Team skills');
     const dialog = openDialog(target, 'Edit skill source');
-    await vi.waitFor(() => expect(selector(dialog, 'Connection').textContent).toContain(storedGitHubAppConnection.name));
+    await afterPendingUpdates(() => expect(selector(dialog, 'Connection').textContent).toContain(storedGitHubAppConnection.name));
     fill(dialog, 'Name', 'Uncommitted name');
     click(dialog, 'Manage GitHub App connections');
     click(dialog, 'New connection');
@@ -437,13 +438,13 @@ it('manages connections in the App editor without retaining keys or saving the s
 
     fill(dialog, 'Private key (PEM)', 'replacement key');
     click(dialog, 'Replace private key');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('GitHub App private key replaced.'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('GitHub App private key replaced.'));
     expect(rotate).toHaveBeenCalledExactlyOnceWith(storedGitHubAppConnection.id, { private_key: 'replacement key' }, expect.any(AbortSignal));
     expect(labelledControl(dialog, 'Private key (PEM)')).toBeUndefined();
     expect(field(dialog, 'Name').value).toBe('Uncommitted name');
     expect(selector(dialog, 'Connection').value).toBe(storedGitHubAppConnection.id);
     expect(replace).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(dialog, 'Manage GitHub App connections')));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(findButton(dialog, 'Manage GitHub App connections')));
   } finally {
     connections.dispose();
     state.dispose();
@@ -472,7 +473,7 @@ it('previews standalone sync for a GitHub App source without offering publicatio
     flushSync();
     click(target, 'Preview sync for Team skills');
     const dialog = openDialog(target, 'Review snapshot');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('No changes since the published snapshot.'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('No changes since the published snapshot.'));
     expect(preview).toHaveBeenCalledExactlyOnceWith(source.id, { expected_configuration_version: 1 });
     expect(findButton(dialog, 'Publish snapshot')).toBeUndefined();
     expect(publish).not.toHaveBeenCalled();
@@ -507,7 +508,7 @@ it('reviews the saved source in a separate modal and requires explicit removal b
     expect(opener?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     click(target, 'Preview sync for Team skills');
     let dialog = openDialog(target, 'Review snapshot');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('0 skills found'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('0 skills found'));
     expect(dialog.querySelector('form')).toBeNull();
     expect(dialog.textContent).toContain('from a previous configuration revision');
     expect(dialog.textContent).toContain(previewCandidate.commit_id);
@@ -517,17 +518,17 @@ it('reviews the saved source in a separate modal and requires explicit removal b
     expect(dialog.textContent).toContain('will remove all previously published skills');
     expect(findButton(dialog, 'Publish snapshot')).toBeUndefined();
     click(dialog, 'Close');
-    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(opener));
     expect(publish).not.toHaveBeenCalled();
 
     click(target, 'Preview sync for Team skills');
     dialog = openDialog(target, 'Review snapshot');
-    await vi.waitFor(() => expect(findButton(dialog, 'Publish and remove all skills')).toBeDefined());
+    await afterPendingUpdates(() => expect(findButton(dialog, 'Publish and remove all skills')).toBeDefined());
     click(dialog, 'Publish and remove all skills');
-    await vi.waitFor(() => expect(target.textContent).toContain('Published snapshot for Team skills.'));
+    await afterPendingUpdates(() => expect(target.textContent).toContain('Published snapshot for Team skills.'));
     expect(target.querySelector('dialog')).toBeNull();
     expect(publish).toHaveBeenCalledExactlyOnceWith(source.id, previewCandidate.candidate_id);
-    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(opener));
   } finally {
     state.dispose();
     await unmount(screen);

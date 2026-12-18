@@ -44,13 +44,14 @@ def _render_compose(
     )
 
 
-def _configuration(result: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+def _configuration_json(settings: dict[str, str], *files: str) -> str:
+    result = _render_compose(settings, *files)
     assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return result.stdout
 
 
-@pytest.fixture
-def bundled_configuration() -> dict[str, Any]:
+@pytest.fixture(scope="module")
+def bundled_configuration_json() -> str:
     settings = {
         PASSWORD_SETTING: DUMMY_PASSWORD,
         "UMBOD_CONNECTOR_STORE": "inmemory",
@@ -58,11 +59,16 @@ def bundled_configuration() -> dict[str, Any]:
         SCHEMA_SETTING: "other",
         "UMBOD_MCP_MESSAGING_TRANSPORT": "http",
     }
-    return _configuration(_render_compose(settings, BASE_FILE, POSTGRESQL_OVERLAY))
+    return _configuration_json(settings, BASE_FILE, POSTGRESQL_OVERLAY)
+
+
+@pytest.fixture
+def bundled_configuration(bundled_configuration_json: str) -> dict[str, Any]:
+    return json.loads(bundled_configuration_json)
 
 
 def test_base_compose_keeps_shared_sqlite_without_postgresql_settings() -> None:
-    configuration = _configuration(_render_compose({}, BASE_FILE))
+    configuration = json.loads(_configuration_json({}, BASE_FILE))
     services = configuration["services"]
 
     assert "postgresql" not in services
@@ -89,7 +95,7 @@ def test_base_compose_passes_external_postgresql_settings_only_to_api_and_mcp() 
         DSN_SETTING: "postgresql://umbod:render%40only@external.example.test/umbod",
         SCHEMA_SETTING: "external_schema",
     }
-    services = _configuration(_render_compose(settings, BASE_FILE))["services"]
+    services = json.loads(_configuration_json(settings, BASE_FILE))["services"]
 
     assert "postgresql" not in services
     for service in ("api", "mcp"):

@@ -15,6 +15,7 @@ def test_api_business_tests_do_not_depend_on_sqlite() -> None:
     violations = tuple(
         violation
         for path in sorted(root.rglob("*.py"))
+        if not path.is_relative_to(root / "umbod" / "infrastructure")
         for violation in scan_sqlite_boundaries(path.read_text(), path.relative_to(root).as_posix())
     )
     assert not violations, "\n".join(

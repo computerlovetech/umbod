@@ -174,40 +174,43 @@ async def test_eligible_groups_use_current_metadata_and_exclude_protected_collis
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", [LIST, SHARE])
-@pytest.mark.parametrize("patch", [
-    {"node_id": "invalid"}, {"node_id": None},
-    *[{field: "SECRET"} for field in ("caller", "owner", "issuer", "recursive", "revision", "principal")],
-])
 async def test_invalid_arguments_rejected_before_caller_capture(
-    sharing_validation_mcp: FilesystemMcp, tool: str, patch: dict[str, Any],
+    sharing_validation_mcp: FilesystemMcp, tool: str, subtests: pytest.Subtests,
 ) -> None:
-    captures = sharing_validation_mcp.callers.count
+    patches = (
+        {"node_id": "invalid"}, {"node_id": None},
+        *[{field: "SECRET"} for field in ("caller", "owner", "issuer", "recursive", "revision", "principal")],
+    )
     async with Client(sharing_validation_mcp.server) as client:
-        result = await client.call_tool(tool, {**arguments(tool, str(uuid4())), **patch}, raise_on_error=False)
-    assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
-    assert result.structured_content is None
-    assert sharing_validation_mcp.callers.count == captures
+        for patch in patches:
+            with subtests.test(patch=patch):
+                captures = sharing_validation_mcp.callers.count
+                result = await client.call_tool(tool, {**arguments(tool, str(uuid4())), **patch}, raise_on_error=False)
+                assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
+                assert result.structured_content is None
+                assert sharing_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("payload", [
-    {}, {"node_id": str(uuid4())},
-    *[{"node_id": str(uuid4()), "group_id": value, "permissions": ["read"]} for value in ("", " \n", None, 1)],
-    *[{"node_id": str(uuid4()), "group_id": "writers", "permissions": value}
-      for value in ([], ["READ"], ["unknown"], [None], [True], "read", None)],
-])
 async def test_share_requires_explicit_nonempty_valid_permissions_and_group(
-    sharing_validation_mcp: FilesystemMcp, payload: dict[str, Any],
+    sharing_validation_mcp: FilesystemMcp, subtests: pytest.Subtests,
 ) -> None:
-    captures = sharing_validation_mcp.callers.count
+    payloads = (
+        {}, {"node_id": str(uuid4())},
+        *[{"node_id": str(uuid4()), "group_id": value, "permissions": ["read"]} for value in ("", " \n", None, 1)],
+        *[{"node_id": str(uuid4()), "group_id": "writers", "permissions": value}
+          for value in ([], ["READ"], ["unknown"], [None], [True], "read", None)],
+    )
     async with Client(sharing_validation_mcp.server) as client:
-        result = await client.call_tool(SHARE, payload, raise_on_error=False)
-    assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
-    assert sharing_validation_mcp.callers.count == captures
+        for payload in payloads:
+            with subtests.test(payload=payload):
+                captures = sharing_validation_mcp.callers.count
+                result = await client.call_tool(SHARE, payload, raise_on_error=False)
+                assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
+                assert sharing_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool", [LIST, SHARE])
 @pytest.mark.parametrize("provenance,subject,issuer,memberships", [
     (AuthenticationProvenance.LOCAL_TEST, "alice", "https://issuer", ("writers",)),
     (AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED, "alice", "https://issuer", ("writers",)),
@@ -217,17 +220,19 @@ async def test_share_requires_explicit_nonempty_valid_permissions_and_group(
     (AuthenticationProvenance.UPSTREAM_VERIFIED, "admin", "https://issuer", ("umbod-admins", "writers")),
 ])
 async def test_missing_and_private_nodes_are_indistinguishable_without_direct_authority(
-    filesystem_invocation_mcp: FilesystemMcp, tool: str, provenance: AuthenticationProvenance,
+    filesystem_invocation_mcp: FilesystemMcp, subtests: pytest.Subtests, provenance: AuthenticationProvenance,
     subject: str, issuer: str, memberships: tuple[str, ...],
 ) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
         node_id = await create_node(client, await root_id(client), "private", "file")
         filesystem_invocation_mcp.callers.current.set(caller_snapshot(subject, issuer, memberships, provenance))
-        private = await client.call_tool(tool, arguments(tool, node_id), raise_on_error=False)
-        missing = await client.call_tool(tool, arguments(tool, str(uuid4())), raise_on_error=False)
-    assert private.content[:1] == missing.content[:1]
-    assert private.meta["computerlove.tech/umbod"]["guidance"] == missing.meta["computerlove.tech/umbod"]["guidance"]
-    assert private.content[0].text == DENIED
+        for tool in (LIST, SHARE):
+            with subtests.test(tool=tool):
+                private = await client.call_tool(tool, arguments(tool, node_id), raise_on_error=False)
+                missing = await client.call_tool(tool, arguments(tool, str(uuid4())), raise_on_error=False)
+                assert private.content[:1] == missing.content[:1]
+                assert private.meta["computerlove.tech/umbod"]["guidance"] == missing.meta["computerlove.tech/umbod"]["guidance"]
+                assert private.content[0].text == DENIED
 
 
 @pytest.mark.asyncio
@@ -306,9 +311,8 @@ async def test_failures_are_sanitized_and_observed(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool,recipient_type", [(LIST, "legacy"), (SHARE, "legacy"), (SHARE, "group"), (SHARE, "user")])
 async def test_connector_scope_excludes_sharing_before_capture(
-    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, tool: str, recipient_type: str,
+    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
     factory = Mock()
     monkeypatch.setattr(filesystem_invocation_mcp.services, "sharing", factory)
@@ -317,15 +321,17 @@ async def test_connector_scope_excludes_sharing_before_capture(
     try:
         async with Client(filesystem_invocation_mcp.server) as client:
             descriptors = await client.list_tools()
-            payload = arguments(tool, str(uuid4()))
-            if recipient_type != "legacy":
-                payload.pop("group_id")
-                payload["recipient"] = {"type": recipient_type, f"{recipient_type}_id": "observed"}
-            result = await client.call_tool(tool, payload, raise_on_error=False)
-        assert tool not in {descriptor.name for descriptor in descriptors}
-        assert result.is_error
-        assert filesystem_invocation_mcp.callers.count == captures
-        factory.assert_not_called()
+            assert {LIST, SHARE}.isdisjoint(descriptor.name for descriptor in descriptors)
+            for tool, recipient_type in ((LIST, "legacy"), (SHARE, "legacy"), (SHARE, "group"), (SHARE, "user")):
+                with subtests.test(tool=tool, recipient_type=recipient_type):
+                    payload = arguments(tool, str(uuid4()))
+                    if recipient_type != "legacy":
+                        payload.pop("group_id")
+                        payload["recipient"] = {"type": recipient_type, f"{recipient_type}_id": "observed"}
+                    result = await client.call_tool(tool, payload, raise_on_error=False)
+                    assert result.is_error
+                    assert filesystem_invocation_mcp.callers.count == captures
+                    factory.assert_not_called()
     finally:
         reset_request_connector_scope(token)
 
@@ -429,32 +435,34 @@ async def test_canonical_recipients_union_retry_and_direct_node_access(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("recipient", [
-    None, {}, {"type": "unknown", "user_id": "observed"}, {"user_id": "observed"},
-    {"type": "user"}, {"type": "group"}, {"type": "user", "user_id": ""},
-    {"type": "user", "user_id": " \n"}, {"type": "user", "user_id": None},
-    {"type": "user", "user_id": 1},
-    {"type": "group", "group_id": 1},
-    {"type": "user", "user_id": "observed", "group_id": "writers"},
-    *[{"type": "user", "user_id": "observed", field: "SECRET"}
-      for field in ("issuer", "subject", "recursive", "owner", "label")],
-])
 async def test_malformed_recipient_never_captures_or_invokes_core(
-    sharing_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, recipient: Any,
+    sharing_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
     tool_schemas: CheckedToolSchemas,
 ) -> None:
+    recipients = (
+        None, {}, {"type": "unknown", "user_id": "observed"}, {"user_id": "observed"},
+        {"type": "user"}, {"type": "group"}, {"type": "user", "user_id": ""},
+        {"type": "user", "user_id": " \n"}, {"type": "user", "user_id": None},
+        {"type": "user", "user_id": 1},
+        {"type": "group", "group_id": 1},
+        {"type": "user", "user_id": "observed", "group_id": "writers"},
+        *[{"type": "user", "user_id": "observed", field: "SECRET"}
+          for field in ("issuer", "subject", "recursive", "owner", "label")],
+    )
     factory = Mock()
     monkeypatch.setattr(sharing_validation_mcp.services, "sharing", factory)
-    captures = sharing_validation_mcp.callers.count
     async with Client(sharing_validation_mcp.server) as client:
         descriptor = next(tool for tool in await client.list_tools() if tool.name == SHARE)
-        payload = {"node_id": str(uuid4()), "recipient": recipient, "permissions": ["read"]}
-        with pytest.raises(SchemaValidationError):
-            tool_schemas.validate(payload, descriptor.input_schema)
-        result = await client.call_tool(SHARE, payload, raise_on_error=False)
-    assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
-    assert sharing_validation_mcp.callers.count == captures
-    factory.assert_not_called()
+        for recipient in recipients:
+            with subtests.test(recipient=recipient):
+                captures = sharing_validation_mcp.callers.count
+                payload = {"node_id": str(uuid4()), "recipient": recipient, "permissions": ["read"]}
+                with pytest.raises(SchemaValidationError):
+                    tool_schemas.validate(payload, descriptor.input_schema)
+                result = await client.call_tool(SHARE, payload, raise_on_error=False)
+                assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
+                assert sharing_validation_mcp.callers.count == captures
+                factory.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -483,29 +491,30 @@ async def test_omitted_scope_preserves_legacy_grant_until_explicit_upgrade(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("patch", [
-    {"group_id": "writers"}, {"user_id": "observed"}, {"issuer": "SECRET"},
-    {"subject": "SECRET"}, {"recursive": "invalid"}, {"permissions": []}, {"permissions": [True]},
-    {"recipient": {"type": "group", "group_id": ""}},
-    {"recipient": {"type": "group", "group_id": " \n"}},
-])
 async def test_canonical_request_rejects_mixed_legacy_fields_and_authority(
-    sharing_validation_mcp: FilesystemMcp, patch: dict[str, Any],
+    sharing_validation_mcp: FilesystemMcp, subtests: pytest.Subtests,
 ) -> None:
-    captures = sharing_validation_mcp.callers.count
+    patches = (
+        {"group_id": "writers"}, {"user_id": "observed"}, {"issuer": "SECRET"},
+        {"subject": "SECRET"}, {"recursive": "invalid"}, {"permissions": []}, {"permissions": [True]},
+        {"recipient": {"type": "group", "group_id": ""}},
+        {"recipient": {"type": "group", "group_id": " \n"}},
+    )
     async with Client(sharing_validation_mcp.server) as client:
-        response = await client.call_tool(SHARE, {
-            "node_id": str(uuid4()), "recipient": {"type": "user", "user_id": "observed"},
-            "permissions": ["read"], **patch,
-        }, raise_on_error=False)
-    assert response.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
-    assert sharing_validation_mcp.callers.count == captures
+        for patch in patches:
+            with subtests.test(patch=patch):
+                captures = sharing_validation_mcp.callers.count
+                response = await client.call_tool(SHARE, {
+                    "node_id": str(uuid4()), "recipient": {"type": "user", "user_id": "observed"},
+                    "permissions": ["read"], **patch,
+                }, raise_on_error=False)
+                assert response.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
+                assert sharing_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool", [LIST, SHARE])
 async def test_personal_namespace_root_never_exposes_sharing_even_with_old_share_grants(
-    filesystem_invocation_mcp: FilesystemMcp, tool: str,
+    filesystem_invocation_mcp: FilesystemMcp, subtests: pytest.Subtests,
 ) -> None:
     filesystem = filesystem_invocation_mcp
     async with Client(filesystem.server) as client:
@@ -515,10 +524,12 @@ async def test_personal_namespace_root_never_exposes_sharing_even_with_old_share
             permissions=set(Permission), recursive=True,
         ))
         inspected = await client.call_tool("get_filesystem_node", {"node_id": root})
-        denied = await client.call_tool(tool, arguments(tool, root), raise_on_error=False)
-        missing = await client.call_tool(tool, arguments(tool, str(uuid4())), raise_on_error=False)
-    assert inspected.structured_content["permissions"]["can_share"] is False
-    assert inspected.structured_content["sharing"] == {"can_share": False}
-    assert denied.is_error and missing.is_error
-    assert denied.content[:1] == missing.content[:1]
-    assert denied.meta["computerlove.tech/umbod"]["guidance"] == missing.meta["computerlove.tech/umbod"]["guidance"]
+        assert inspected.structured_content["permissions"]["can_share"] is False
+        assert inspected.structured_content["sharing"] == {"can_share": False}
+        for tool in (LIST, SHARE):
+            with subtests.test(tool=tool):
+                denied = await client.call_tool(tool, arguments(tool, root), raise_on_error=False)
+                missing = await client.call_tool(tool, arguments(tool, str(uuid4())), raise_on_error=False)
+                assert denied.is_error and missing.is_error
+                assert denied.content[:1] == missing.content[:1]
+                assert denied.meta["computerlove.tech/umbod"]["guidance"] == missing.meta["computerlove.tech/umbod"]["guidance"]

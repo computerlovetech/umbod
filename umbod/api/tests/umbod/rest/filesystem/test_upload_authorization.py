@@ -6,15 +6,15 @@ from umbod.core.persistence import Database
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.filesystem.deps import get_filesystem_database
 
-from .conftest import FilesystemHttp
+from .conftest import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_file
 from .test_http_contract import BASE, BODY
 
 
 @pytest.fixture
-def upload_parent(filesystem_http: FilesystemHttp) -> str:
+def upload_parent(filesystem_http: SeededFilesystemHttp) -> str:
     client = filesystem_http.client
-    root_id = client.get(f"{BASE}/browse").json()["node"]["id"]
+    root_id = filesystem_http.home_id
     response = client.post(f"{BASE}/nodes/{root_id}/directories", json=BODY)
     assert response.status_code == 201
     return response.json()["id"]

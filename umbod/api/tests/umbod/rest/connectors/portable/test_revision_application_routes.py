@@ -87,8 +87,8 @@ def validation_admin_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
     revision_routes: FastApiTestApplicationFactory,
 ) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
-    with _revision_client(tmp_path, monkeypatch, revision_runtime, "jwt", routes=revision_routes) as (client, scenario):
-        yield client, _seed_revision_scenario(client, scenario)
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "jwt", routes=revision_routes) as (client, _):
+        yield client, _unseeded_revision_command()
 
 
 @pytest.fixture
@@ -96,8 +96,8 @@ def validation_local_admin_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
     revision_routes: FastApiTestApplicationFactory,
 ) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
-    with _revision_client(tmp_path, monkeypatch, revision_runtime, "simulation", routes=revision_routes) as (client, scenario):
-        yield client, _seed_revision_scenario(client, scenario)
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "simulation", routes=revision_routes) as (client, _):
+        yield client, _unseeded_revision_command()
 
 
 @pytest.fixture
@@ -105,9 +105,13 @@ def unseeded_jwt_revision_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
 ) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
     with _revision_client(tmp_path, monkeypatch, revision_runtime, "jwt") as (client, _):
-        yield client, ApplyPortableRevision(
-            connector_id=uuid4(), candidate_revision_id=uuid4(), expected_active_revision_id=uuid4(),
-        )
+        yield client, _unseeded_revision_command()
+
+
+def _unseeded_revision_command() -> ApplyPortableRevision:
+    return ApplyPortableRevision(
+        connector_id=uuid4(), candidate_revision_id=uuid4(), expected_active_revision_id=uuid4(),
+    )
 
 
 def _seed_revision_scenario(client: TestClient, scenario: RevisionApplyScenario) -> ApplyPortableRevision:

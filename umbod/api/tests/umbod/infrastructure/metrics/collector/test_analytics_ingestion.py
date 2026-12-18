@@ -406,21 +406,23 @@ async def test_personal_count_requires_a_signed_in_caller(
         assert response.status_code == 401
 
 
-@pytest.mark.parametrize("patch", [
-    {"scope": {"kind": "instance"}},
-    {"scope": {"kind": "owners", "owner_ids": ["other"]}},
-    {"owner_id": "other"},
-    {"pagination": {"limit": "100", "offset": 0}},
-])
 async def test_personal_count_rejects_scope_and_invalid_count_queries(
     configuration: AppConfig, analytics_persistence: PersistenceRuntime, query: LogCountQuery,
-    signing_key: rsa.RSAPrivateKey, patch: dict[str, object],
+    signing_key: rsa.RSAPrivateKey, subtests: pytest.Subtests,
 ) -> None:
+    patches = {
+        "instance scope": {"scope": {"kind": "instance"}},
+        "owners scope": {"scope": {"kind": "owners", "owner_ids": ["other"]}},
+        "explicit owner": {"owner_id": "other"},
+        "string limit": {"pagination": {"limit": "100", "offset": 0}},
+    }
     async with _applications(configuration, analytics_persistence, _user_verifier(signing_key)) as apps:
-        response = await apps.api.post(
-            PERSONAL, json=_query_body(query) | patch, headers=_user_login(signing_key, "alice"),
-        )
-        assert response.status_code == 422
+        headers = _user_login(signing_key, "alice")
+        body = _query_body(query)
+        for label, patch in patches.items():
+            with subtests.test(msg=label):
+                response = await apps.api.post(PERSONAL, json=body | patch, headers=headers)
+                assert response.status_code == 422
 
 
 async def test_personal_count_returns_uncacheable_503_when_reader_is_unavailable(

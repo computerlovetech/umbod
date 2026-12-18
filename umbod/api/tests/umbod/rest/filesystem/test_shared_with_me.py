@@ -3,7 +3,7 @@ from uuid import UUID
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.infrastructure import create_access_control_driver
 
-from .conftest import FilesystemHttp, create_shared_namespace, replace_shared_access
+from .conftest import FilesystemHttp, SeededFilesystemHttp, create_shared_namespace, replace_shared_access
 from .test_browse import create_folder
 from .test_content import upload_file
 from .test_http_contract import BASE
@@ -16,8 +16,8 @@ INCOMING = f"{BASE}/shared-with-me"
 TEAM = {"type": "group", "group_id": "team"}
 
 
-def _private_folder(http: FilesystemHttp) -> str:
-    root_id = http.client.get(f"{BASE}/browse").json()["node"]["id"]
+def _private_folder(http: SeededFilesystemHttp) -> str:
+    root_id = http.home_id
     return str(create_folder(http, root_id, "Private parent")["id"])
 
 
@@ -33,7 +33,7 @@ def _replace_grant(
     assert response.status_code == 200, response.text
 
 
-def test_direct_share_hides_private_parent_and_namespace_location(sharing_http: FilesystemHttp, observed_user: str) -> None:
+def test_direct_share_hides_private_parent_and_namespace_location(sharing_http: SeededFilesystemHttp, observed_user: str) -> None:
     client = sharing_http.client
     parent_id = _private_folder(sharing_http)
     uploaded = upload_file(client, f"{BASE}/nodes/{parent_id}/uploads", "Shared file.txt", b"shared contents")
@@ -57,7 +57,7 @@ def test_direct_share_hides_private_parent_and_namespace_location(sharing_http: 
 
 
 def test_matching_user_and_group_grants_deduplicate_and_exclude_owned_nodes(
-    sharing_http: FilesystemHttp, observed_user: str,
+    sharing_http: SeededFilesystemHttp, observed_user: str,
 ) -> None:
     node_id = _private_folder(sharing_http)
     _replace_grant(sharing_http, node_id, TEAM)
@@ -71,7 +71,7 @@ def test_matching_user_and_group_grants_deduplicate_and_exclude_owned_nodes(
     assert owner.json() == {"nodes": []}
 
 
-def test_recursive_grant_lists_only_explicit_targets(sharing_http: FilesystemHttp) -> None:
+def test_recursive_grant_lists_only_explicit_targets(sharing_http: SeededFilesystemHttp) -> None:
     client = sharing_http.client
     folder_id = _private_folder(sharing_http)
     child = create_folder(sharing_http, folder_id, "Inherited child")
@@ -128,7 +128,7 @@ def test_share_in_inaccessible_shared_namespace_hides_its_location(sharing_http:
     assert namespace.name not in response.text
 
 
-def test_candidates_require_matching_principal_and_effective_discover(sharing_http: FilesystemHttp) -> None:
+def test_candidates_require_matching_principal_and_effective_discover(sharing_http: SeededFilesystemHttp) -> None:
     driver = create_access_control_driver(database=sharing_http.runtime.persistence_runtime.database)
     client = sharing_http.client
     wrong_issuer_id = _private_folder(sharing_http)
