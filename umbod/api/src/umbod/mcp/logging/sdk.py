@@ -1,17 +1,15 @@
 import logging
-import re
-from hashlib import sha256
 
-from umbod.log_adapters import UnrecognizedLog
+from starlette.requests import ClientDisconnect
+
+from umbod.log_adapters import HandledLog, UnrecognizedLog
 from umbod.logging import LogSeverity, StructuredLogRecord
+from umbod.mcp.logging.disconnect import sdk_disconnect_record, session_hash
 
 
 _TRANSPORT_EVENTS = {
     "Terminating session: None": StructuredLogRecord(
         "Stateless MCP transport closed", LogSeverity.DEBUG, "mcp.transport.closed", {"mcp.stateless": True},
-    ),
-    "Error handling POST request": StructuredLogRecord(
-        "MCP POST request failed", LogSeverity.ERROR, "mcp.transport.request_failed", {"http.request.method": "POST"},
     ),
     "Unexpected closure of read stream in message router": StructuredLogRecord(
         "MCP router read stream closed unexpectedly", LogSeverity.ERROR, "mcp.transport.stream_failed", {},
@@ -45,19 +43,23 @@ _MANAGER_EVENTS = {
 }
 _OWNER_MISMATCH = "Rejecting request for session %s: credential does not match the one that created the session"
 _UNKNOWN_SESSION = "Rejected request with unknown or expired session ID: "
-_SESSION_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def _session_attributes(session_id: str) -> dict[str, str]:
-    if not _SESSION_ID.fullmatch(session_id):
-        return {}
-    return {"mcp.session.id_hash": sha256(session_id.encode()).hexdigest()}
+    digest = session_hash(session_id)
+    return {"mcp.session.id_hash": digest} if digest else {}
 
 
-def adapt_transport_log(record: logging.LogRecord) -> StructuredLogRecord | UnrecognizedLog:
+def adapt_transport_log(record: logging.LogRecord) -> StructuredLogRecord | UnrecognizedLog | HandledLog:
     message = record.msg
     if type(message) is not str or record.args:
         return UnrecognizedLog.OMIT
+    if message == "Error handling POST request":
+        if record.exc_info and isinstance(record.exc_info[1], ClientDisconnect):
+            return sdk_disconnect_record()
+        return StructuredLogRecord(
+            "MCP POST request failed", LogSeverity.ERROR, "mcp.transport.request_failed", {"http.request.method": "POST"},
+        )
     if message in _TRANSPORT_EVENTS:
         return _TRANSPORT_EVENTS[message]
     if message in _SSE_OPERATIONS:
