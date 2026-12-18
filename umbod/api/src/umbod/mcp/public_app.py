@@ -77,7 +77,8 @@ from umbod.mcp.connectors.portable.request import PortableRequestCaller
 from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
-from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
+from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_observed_mcp_http_app
+from umbod.mcp.logging.disconnect import create_disconnect_signal
 from umbod.hosting.administrator import ADMINISTRATOR_SENSITIVE_TOOL_NAMES, register_configured_administrator_tools
 from umbod.mcp.auth.transport import AuthenticatedMcpTransport, McpTransportAuthentication, UnauthenticatedMcpTransport, configured_mcp_transport_authentication, fastmcp_authentication_provider
 from umbod.core.agent_tokens import create_agent_credential_verifier
@@ -428,7 +429,11 @@ async def create_runtime_context(config: PublicAppConfig, *, downstream_client_f
     authentication = await _public_transport_authentication(config)
     persistence_runtime = config.persistence_runtime
     mcp = await build_mcp_with_adapters(config.settings, authentication, config.connector_runtime, (connector_tool_runtime_state_store, group_permission_runtime_state), persistence_runtime, telemetry=config.telemetry, downstream_client_factory=downstream_client_factory, ciphers=ciphers)
-    return PublicAppRuntimeContext(mcp=mcp, http_app=create_mcp_http_app(mcp, path=_MCP_HTTP_PATH, max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES), telemetry=config.telemetry, settings=config.settings, connector_runtime=config.connector_runtime, connector_tool_runtime_state_store=connector_tool_runtime_state_store, group_permission_runtime_state=group_permission_runtime_state, target_stores=ConnectorStorePair(connector_configuration_store=config.connector_runtime.connector_configuration_store, connector_publishing_store=config.connector_runtime.connector_publishing_store), source_strategy=source_strategy, api_base_url=config.api_base_url, persistence_runtime=persistence_runtime)
+    http_app = create_observed_mcp_http_app(
+        mcp, path=_MCP_HTTP_PATH, max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
+        disconnects=create_disconnect_signal(config.telemetry.application_failures),
+    )
+    return PublicAppRuntimeContext(mcp=mcp, http_app=http_app, telemetry=config.telemetry, settings=config.settings, connector_runtime=config.connector_runtime, connector_tool_runtime_state_store=connector_tool_runtime_state_store, group_permission_runtime_state=group_permission_runtime_state, target_stores=ConnectorStorePair(connector_configuration_store=config.connector_runtime.connector_configuration_store, connector_publishing_store=config.connector_runtime.connector_publishing_store), source_strategy=source_strategy, api_base_url=config.api_base_url, persistence_runtime=persistence_runtime)
 
 async def _public_transport_authentication(config: PublicAppConfig) -> McpTransportAuthentication:
     if config.auth_provider is not None:

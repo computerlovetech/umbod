@@ -1,7 +1,9 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from umbod.core.signals import SignalPublisher
 from umbod.http_metadata import HttpMetadataMiddleware
+from umbod.mcp.logging.disconnect import BodyDisconnect, ObserveBodyDisconnect
 
 from fastmcp import FastMCP
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
@@ -30,6 +32,16 @@ def configure_request_body_limit(app: Starlette, path: str, max_request_body_byt
         raise RuntimeError("Unsupported MCP HTTP request body limiter")
     limiter.max_body_size = max_request_body_bytes
     manager.max_request_body_size = max_request_body_bytes
+
+
+def create_observed_mcp_http_app(
+    mcp: FastMCP, *, path: str, max_request_body_bytes: int, disconnects: SignalPublisher[BodyDisconnect],
+) -> StarletteWithLifespan:
+    app = create_mcp_http_app(mcp, path=path, max_request_body_bytes=max_request_body_bytes)
+    for route in app.routes:
+        if isinstance(route, Route) and route.path == path:
+            route.app = ObserveBodyDisconnect(route.app, disconnects)
+    return app
 
 
 def create_mcp_http_app(

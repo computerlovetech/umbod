@@ -24,7 +24,7 @@ from umbod.core.signals import Signal
 from umbod.core.telemetry.models import TelemetryExport
 from umbod.http_metadata import current_http_request_id
 from umbod.tracing import configure_tracing, current_trace
-from umbod.log_adapters import StructuredLogAdapter, UnrecognizedLog
+from umbod.log_adapters import HandledLog, StructuredLogAdapter, UnrecognizedLog
 from umbod.log_privacy import is_credential_key, protected_log_body, safe_log_text
 
 _SEVERITY_NUMBERS: Mapping[str, int] = {
@@ -150,6 +150,8 @@ class _StructuredLogOutput(logging.Filter):
             event = self._adapters[record.name](copy(record))
         except Exception:
             event = UnrecognizedLog.OMIT
+        if event is HandledLog.ALREADY_REPORTED:
+            return False
         if isinstance(event, StructuredLogRecord):
             projected = _AdaptedLogRecord(
                 record.name, event.severity.value, "", 0, event.body, (), record.exc_info,
