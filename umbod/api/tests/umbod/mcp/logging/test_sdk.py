@@ -6,6 +6,7 @@ import pytest
 from mcp.server import Server
 from mcp.server.streamable_http import StreamableHTTPServerTransport
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from starlette.requests import ClientDisconnect
 
 from umbod.logging import configure_server_logging
 from umbod.mcp.logging.sdk import adapt_session_manager_log, adapt_transport_log
@@ -94,6 +95,21 @@ def test_sdk_failures_preserve_exception_evidence_without_exception_messages(
     assert payload["attributes"]["event.name"] == event
     assert payload["attributes"]["exception.type"].endswith("ValueError")
     assert payload["attributes"]["exception.stacktrace"]
+
+
+def test_sdk_disconnect_without_an_observation_still_warns(capsys: pytest.CaptureFixture[str]) -> None:
+    _configure("INFO")
+    try:
+        raise ClientDisconnect("private-message")
+    except ClientDisconnect:
+        logging.getLogger(_TRANSPORT).exception("Error handling POST request")
+
+    output = capsys.readouterr().out
+    assert "private-message" not in output
+    payload = json.loads(output)
+    assert payload["severity_text"] == "WARNING"
+    assert payload["attributes"]["event.name"] == "mcp.transport.client_disconnected"
+    assert "http.request.body.received_bytes" not in payload["attributes"]
 
 
 def test_rejections_do_not_echo_untrusted_identifiers(capsys: pytest.CaptureFixture[str]) -> None:

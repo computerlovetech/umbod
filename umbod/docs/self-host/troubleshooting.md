@@ -46,6 +46,12 @@ Rejected requests (validation, permissions) log at `WARNING`. Unexpected failure
 
 Do not repeat a write because its response failed. The write may have gone through.
 
+### Investigate an interrupted MCP POST
+
+Search for `event.name=mcp.transport.client_disconnected` at warning level. This event does not require HTTP access logging. Use `request.id` to find related records. When available, group by `mcp.client.id_hash` (authenticated client ID, keyed per MCP app instance and reset on restart) and match `mcp.session.id_hash` to session logs. A new session may not yet have a session header.
+
+When `http.client.disconnect_observed=true`, compare `http.request.body.received_bytes` with `http.request.content_length` (if declared). The count reflects bytes delivered to the MCP route, not necessarily all bytes received by the proxy. `http.server.duration_ms` measures time from route entry until the disconnect was observed. Repeated durations can point to a deadline. Compare with proxy and client logs before attributing the disconnect to either side.
+
 ### Follow a trace in Grafana
 
 Umbod generates a request ID independently of the caller. A single valid W3C `traceparent` continues a distributed trace; missing, malformed or repeated values start a new one. The caller can choose a trace ID, so never use it as proof of identity. Umbod does not forward inbound baggage or vendor state. Shared outbound HTTP and MCP clients propagate `traceparent` for eligible requests, excluding recognized signed requests.

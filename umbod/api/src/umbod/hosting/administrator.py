@@ -39,7 +39,8 @@ from umbod.mcp.messaging.lifecycle import (
 from umbod.mcp.tools.gateway.composition import install_tool_exposure
 from umbod.mcp.tools.registry import McpToolRegistry
 from umbod.mcp.auth.consent_screen import install_umbod_consent_screen
-from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
+from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_observed_mcp_http_app
+from umbod.mcp.logging.disconnect import create_disconnect_signal
 from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.logging import McpAuditIdentityAdapter
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
@@ -177,9 +178,10 @@ async def build_administrator_app(
     mcp = await build_administrator_mcp(settings, runtime, persistence_runtime, telemetry=telemetry)
     notifier = install_tool_list_changed_notifier(mcp)
     health = RuntimeProjectionHealth()
-    http_app = create_mcp_http_app(
+    http_app = create_observed_mcp_http_app(
         mcp, path='/mcp',
         max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
+        disconnects=create_disconnect_signal(telemetry.application_failures),
     )
 
     async def reconcile() -> None:

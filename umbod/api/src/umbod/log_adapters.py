@@ -12,5 +12,9 @@ class UnrecognizedLog(Enum):
     OMIT = auto()
 
 
+class HandledLog(Enum):
+    ALREADY_REPORTED = auto()
+
+
 class StructuredLogAdapter(Protocol):
-    def __call__(self, record: logging.LogRecord, /) -> StructuredLogRecord | UnrecognizedLog: ...
+    def __call__(self, record: logging.LogRecord, /) -> StructuredLogRecord | UnrecognizedLog | HandledLog: ...
