@@ -96,7 +96,7 @@ class HttpComparison(Model):
     raw_http: bool
 
 
-def compare(report: PortableRevisionReviewReport) -> HttpComparison:
+def compare(report: PortableRevisionReviewReport[RevisionDependencies]) -> HttpComparison:
     dependencies = report.dependencies
     if not isinstance(dependencies, RevisionDependencies):
         return HttpComparison(http_targets=(), changed_http_operations=(), raw_http=False)

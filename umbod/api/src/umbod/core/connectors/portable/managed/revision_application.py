@@ -15,7 +15,6 @@ from .configuration_schema import (
     UnsupportedManagedManifest,
     inactive_connector_snapshot,
 )
-from .http_revision import ApplyPortableRevision, RevisionDependencies
 from .models import InactiveConnectorSnapshot
 from .revision_strategy import (
     InvalidReplacements, RevisionContext, RevisionRequest, TargetRevisionEvidence, TargetRevisionPlan, TargetRevisionWrite,
@@ -64,7 +63,7 @@ class AppliedPortableRevision:
 
 
 @dataclass(frozen=True, slots=True)
-class RevisionApplySnapshot[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
+class RevisionApplySnapshot[Command: RevisionRequest, Review]:
     connector_id: UUID
     active_pin: EffectivePortablePin
     declared_connector_id: str
@@ -77,7 +76,7 @@ class RevisionApplySnapshot[Command: RevisionRequest = ApplyPortableRevision, Re
 
 
 @dataclass(frozen=True, slots=True)
-class PreparedRevisionSwitch[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
+class PreparedRevisionSwitch[Command: RevisionRequest, Review]:
     previous: RevisionApplySnapshot[Command, Review]
     candidate: EffectivePortablePin
     catalog: InactiveConnectorSnapshot = field(repr=False)
@@ -85,19 +84,19 @@ class PreparedRevisionSwitch[Command: RevisionRequest = ApplyPortableRevision, R
 
 
 @dataclass(frozen=True, slots=True)
-class RevisionPlan[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
+class RevisionPlan[Command: RevisionRequest, Review]:
     comparison: RevisionContractComparison
     catalog: InactiveConnectorSnapshot = field(repr=False)
     targets: TargetRevisionPlan[Command, Review]
 
 
-class RevisionApplicationStore[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies](Protocol):
+class RevisionApplicationStore[Command: RevisionRequest, Review](Protocol):
     async def read_snapshot(self, connector_id: UUID) -> RevisionApplySnapshot[Command, Review]: ...
 
     async def switch(self, revision: PreparedRevisionSwitch[Command, Review]) -> None: ...
 
 
-class PortableRevisionApplication[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
+class PortableRevisionApplication[Command: RevisionRequest, Review]:
     def __init__(
         self,
         store: RevisionApplicationStore[Command, Review],

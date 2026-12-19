@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision
 from umbod.core.connectors.portable.managed.administration import (
     PortableConnectorRuntimeState,
     PortableRuntimeConflict,
@@ -19,7 +20,7 @@ from umbod.core.connectors.portable.managed.ports import (
 )
 
 from umbod.core.connectors.portable.managed.revision_application import (
-    AppliedPortableRevision, ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
+    AppliedPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
 )
 
 from umbod.core.connectors.portable.setup.interfaces import TargetInterfaces

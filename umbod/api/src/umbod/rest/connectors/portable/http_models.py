@@ -12,8 +12,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
     PortableHttpAuthenticationMetadata, PortableHttpAuthenticationSnapshot, PortableHttpOrigin,
     PortableOAuth2Scopes, PortableTokenEndpoint, UnauthenticatedPortableHttp,
 )
-from umbod.core.connectors.portable.managed.http_revision import RevisionDependencies
-from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision, RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReviewReport
 from umbod.core.connectors.portable.setup.models import HttpTargetReview
 
@@ -72,7 +71,7 @@ class HttpDependencies(Model):
     dependencies: RevisionDependencies | Literal[None] = Field(default=None, exclude_if=lambda value: value is None)
 
 
-def dependencies(report: PortableRevisionReviewReport) -> HttpDependencies:
+def dependencies(report: PortableRevisionReviewReport[RevisionDependencies]) -> HttpDependencies:
     return HttpDependencies(dependencies=report.dependencies if isinstance(report.dependencies, RevisionDependencies) else None)
 
 

@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import pytest
@@ -5,6 +6,9 @@ from umbod_sdk.connectors.api.targets import TargetKindId, TargetRef
 
 from umbod.core.connectors.portable.contracts import PortableManifest
 from umbod.core.connectors.portable.draft_validation.models import ValidatedManifestSnapshot
+from umbod.core.connectors.portable.managed.catalog_evidence import HTTP_CATALOG, CatalogCodec, CatalogEvidence
+from umbod.core.connectors.portable.managed.schema import ManagedToolDescriptions
+from umbod.proxies import Model
 from umbod.core.connectors.portable.managed.catalog_models import ManagedToolInventoryAvailable
 from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY, HttpCatalogEvidence
 from umbod.core.connectors.portable.managed.inventory_registry import MANAGED_TARGETS
@@ -115,3 +119,46 @@ def test_runtime_rejects_mismatched_operation_evidence(snapshot: ValidatedManife
     group = MANAGED_TARGETS.project(snapshot).for_kind(HTTP_INVENTORY)
     altered = TargetInventory((replace(group, operations_digest="a" * 64),))
     assert not MANAGED_TARGETS.matches(manifest, altered)
+
+
+class _LookupFields(Model):
+    limits: dict[str, int]
+
+
+class _MixedRecord(_LookupFields, ManagedToolDescriptions):
+    pass
+
+
+@dataclass(frozen=True)
+class _LookupEvidence:
+    limits: dict[str, int]
+
+    @property
+    def key(self) -> InventoryKind[_Lookup]:
+        return _LOOKUP
+
+    def restore(self, descriptions: Mapping[str, str]) -> TargetGroup[_Lookup]:
+        return _LOOKUP.group(tuple(_Lookup(name, descriptions[name], limit) for name, limit in self.limits.items()), "lookup-v1")
+
+
+def test_catalog_codecs_round_trip_shared_ids_and_require_unique_field_ownership(snapshot: ValidatedManifestSnapshot) -> None:
+    lookup = CatalogCodec(
+        _LOOKUP, _LookupFields,
+        lambda group: _LookupFields(limits={item.target_id: item.limit for item in group.declarations}),
+        lambda fields: _LookupEvidence(fields.limits),
+    )
+    registry = CatalogEvidence(_REGISTRY, _MixedRecord, (lookup, HTTP_CATALOG))
+    targets = _REGISTRY.project(snapshot)
+    stored = registry.encode((), targets).model_dump(mode="json")
+    assert stored["limits"] == {"shared": 5}
+    restored = ManagedToolInventoryAvailable((), registry.decode(_MixedRecord.model_validate(stored)))
+    for group in targets.groups:
+        assert restored.restore(group.key, {item.target_id: item.description for item in group.declarations}) == group
+    with pytest.raises(ValueError, match="Incomplete"):
+        replace(registry, codecs=(HTTP_CATALOG,))
+    other = replace(HTTP_INVENTORY, kind=TargetKindId("other"))
+    with pytest.raises(ValueError, match="Invalid catalog evidence fields"):
+        CatalogEvidence(
+            InventoryRegistry((other, HTTP_INVENTORY)), ManagedToolDescriptions,
+            (replace(HTTP_CATALOG, key=other), HTTP_CATALOG),
+        )

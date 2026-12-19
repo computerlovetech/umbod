@@ -20,12 +20,13 @@ from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts,
 )
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
 from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
-from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision, PortableRevisionApplication
+from umbod.core.connectors.portable.managed.revision_application import PortableRevisionApplication
 from umbod.core.connectors.portable.managed.http_revision_store import HttpRevisionStrategy
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
 from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection

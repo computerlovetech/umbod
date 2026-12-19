@@ -1,9 +1,11 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
+from operator import not_
 from typing import Annotated, Literal, Self
 
-from pydantic import ConfigDict, Field, StringConstraints, field_validator, model_validator
-from umbod_sdk.connectors.api.http_operations import token_headers_by_target
+from pydantic import BeforeValidator, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from umbod_sdk.connectors.api.http_headers import validate_token_header_name, validate_token_slot
+from umbod_sdk.connectors.api.http_operations import MAX_TOKEN_SLOTS, token_headers_by_target
 from umbod_sdk.connectors.api.http_targets import HTTP_DECLARATIONS
 from umbod_sdk.connectors.declaration import normalize_oauth_scopes
 
@@ -124,3 +126,37 @@ def _matches_candidate(manifest: PortableManifest, expected: ValidatedManifestSn
 
 
 HTTP_INVENTORY = InventoryKind(HTTP_DECLARATIONS.kind, ManagedHttpTargetDeclaration, _project, _matches, _matches_candidate)
+
+
+def _normalize_header_slots(value: object) -> object:
+    headers = {"default": value} if isinstance(value, str) else value
+    if not isinstance(headers, dict) or not 1 <= len(headers) <= MAX_TOKEN_SLOTS:
+        raise ValueError("Invalid stored token mapping")
+    names: set[str] = set()
+    for slot, name in headers.items():
+        validate_token_slot(slot)
+        validate_token_header_name(name)
+        if name.lower() in names:
+            raise ValueError("Duplicate stored token header")
+        names.add(name.lower())
+    return headers
+
+
+class HttpCatalogFields(Model):
+    token_headers: dict[str, Annotated[dict[str, str], BeforeValidator(_normalize_header_slots)]] = Field(
+        default_factory=dict, exclude_if=not_,
+    )
+    http_operations_sha256: str = Field(default="", pattern=r"^(?:[0-9a-f]{64})?$", exclude_if=not_)
+    http_requirements: dict[str, ManagedHttpRequirement] = Field(default_factory=dict, max_length=16, exclude_if=not_)
+
+
+def encode_http_catalog(group: TargetGroup[ManagedHttpTargetDeclaration]) -> HttpCatalogFields:
+    evidence = HttpCatalogEvidence.from_group(group)
+    return HttpCatalogFields(
+        http_operations_sha256=evidence.operations_digest, token_headers=evidence.token_headers,
+        http_requirements=evidence.requirements,
+    )
+
+
+def decode_http_catalog(fields: HttpCatalogFields) -> HttpCatalogEvidence:
+    return HttpCatalogEvidence(fields.http_operations_sha256, fields.token_headers, fields.http_requirements)

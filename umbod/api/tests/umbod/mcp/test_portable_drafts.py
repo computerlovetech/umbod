@@ -53,6 +53,7 @@ from umbod.core.connectors.portable.drafts import (
 )
 from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_TABLE, DraftRow, RevisionRow
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedSubmissionWriteUnconfirmed
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision, RevisionDependencies
 from umbod.core.connectors.portable.managed.models import PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.ports import ManagedSubmissionWriteResult
 from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, PortableHttpAuthenticationKey
@@ -1202,7 +1203,10 @@ async def test_revision_removing_http_target_preserves_existing_binding(monkeypa
 
 
 async def test_revision_switch_unconfirmed_requires_status_readback(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def uncertain(_store: DatabaseRevisionApplicationStore, revision: PreparedRevisionSwitch) -> None:
+    async def uncertain(
+        _store: DatabaseRevisionApplicationStore[ApplyPortableRevision, RevisionDependencies],
+        revision: PreparedRevisionSwitch[ApplyPortableRevision, RevisionDependencies],
+    ) -> None:
         raise RevisionApplyError(RevisionApplyErrorCode.WRITE_UNCONFIRMED)
 
     source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")

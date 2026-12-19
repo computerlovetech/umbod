@@ -1,14 +1,12 @@
-from operator import not_
-
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from umbod.core.capabilities.descriptions import CapabilityDescription
-from umbod.core.persistence import AllFields, Equals, Query, ReadSession, Unordered
+from umbod.core.persistence import AllFields, Query, ReadSession, Unordered
 
 from ..draft_validation.models import PortableToolDescription
+from ..queries import matches_text
 from .catalog_models import ManagedToolInventory, ManagedToolInventoryAvailable, ManagedToolInventoryUnavailable
-from .http_inventory import HTTP_INVENTORY, HttpCatalogEvidence, ManagedHttpRequirement
-from .inventory_registry import MANAGED_TARGETS
+from .catalog_evidence import CATALOG_EVIDENCE
 from .models import InactiveConnectorSnapshot
 from .schema import (
     CAPABILITY_DESCRIPTION_CONNECTOR_ID,
@@ -35,34 +33,25 @@ def runtime_inventory_tools(inventory: ManagedToolInventory) -> tuple[PortableTo
     return inventory.tools
 
 
-class _PinnedToolDescriptions(ManagedToolDescriptions):
-    http_requirements: dict[str, ManagedHttpRequirement] = Field(default_factory=dict, max_length=16, exclude_if=not_)
-
-
 def tool_catalog_row(connector_id: str, snapshot: InactiveConnectorSnapshot) -> ManagedToolCatalogRow:
-    MANAGED_TARGETS.require_complete(snapshot.targets)
-    http = HttpCatalogEvidence.from_group(snapshot.targets.for_kind(HTTP_INVENTORY))
-    return ManagedToolCatalogRow.from_descriptions(
-        connector_id, _PinnedToolDescriptions(
-            tools=list(snapshot.tools), http_operations_sha256=http.operations_digest,
-            token_headers=http.token_headers, http_requirements=http.requirements,
-        ),
-    )
+    descriptions = CATALOG_EVIDENCE.encode(snapshot.tools, snapshot.targets)
+    return ManagedToolCatalogRow.from_descriptions(connector_id, descriptions)
 
 
 def interpret_tool_inventory(value: object) -> ManagedToolInventory:
     try:
-        descriptions = _PinnedToolDescriptions.model_validate(value)
+        descriptions = ManagedToolDescriptions.model_validate(value)
     except ValidationError:
         return ManagedToolInventoryUnavailable.NOT_SAVED
-    http = HttpCatalogEvidence(descriptions.http_operations_sha256, descriptions.token_headers, descriptions.http_requirements)
-    return ManagedToolInventoryAvailable(tuple(descriptions.tools), (http,))
+    return ManagedToolInventoryAvailable(tuple(descriptions.tools), CATALOG_EVIDENCE.decode(descriptions))
 
 
 async def read_tool_inventory(session: ReadSession, identifier: str) -> ManagedToolInventory:
     row = await session.find_one(
         MANAGED_TOOL_CATALOG_TABLE,
-        Query(Equals(MANAGED_TOOL_CATALOG_CONNECTOR_ID, identifier), AllFields(), Unordered()),
+        Query[ManagedToolCatalogRow, ManagedToolCatalogRow](
+            matches_text(MANAGED_TOOL_CATALOG_CONNECTOR_ID, identifier), AllFields(), Unordered(),
+        ),
     )
     if row is None:
         return ManagedToolInventoryUnavailable.NOT_SAVED
@@ -88,6 +77,8 @@ def interpret_authored_description(value: str) -> CapabilityDescription | None:
 async def read_authored_description(session: ReadSession, identifier: str) -> CapabilityDescription | None:
     row = await session.find_one(
         MANAGED_CAPABILITY_DESCRIPTION_TABLE,
-        Query(Equals(CAPABILITY_DESCRIPTION_CONNECTOR_ID, identifier), AllFields(), Unordered()),
+        Query[ManagedCapabilityDescriptionRow, ManagedCapabilityDescriptionRow](
+            matches_text(CAPABILITY_DESCRIPTION_CONNECTOR_ID, identifier), AllFields(), Unordered(),
+        ),
     )
     return None if row is None else interpret_authored_description(row.description)

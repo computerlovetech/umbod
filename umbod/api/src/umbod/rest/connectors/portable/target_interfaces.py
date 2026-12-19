@@ -6,10 +6,10 @@ from fastapi import APIRouter
 from pydantic_core import ErrorDetails
 from umbod_sdk.connectors.api.targets import TargetRef
 
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision, RevisionDependencies
 from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationError
 from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable.managed.inventory_registry import MANAGED_TARGETS
-from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision
 from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReviewReport
 from umbod.core.connectors.portable.managed.target_inventory import InventoryKind
 from umbod.core.connectors.portable.setup import http_approvals
@@ -43,7 +43,7 @@ class RestTarget:
     approvals: Callable[["TargetApproval"], Mapping[TargetRef, BindingInput]]
     replacement_size: Callable[["TargetReplacements"], int]
     apply: Callable[["TargetReplacements", ApplyPortableRevision], ApplyPortableRevision]
-    dependencies: Callable[[PortableRevisionReviewReport], Model]
+    dependencies: Callable[[PortableRevisionReviewReport[RevisionDependencies]], Model]
     locations: Callable[[list[ErrorDetails], set[str]], set[tuple[str, ...]]]
 
 
@@ -69,7 +69,7 @@ class TargetReplacements(http.HttpReplacements):
         return result
 
 
-def dependencies(report: PortableRevisionReviewReport) -> TargetDependencies:
+def dependencies(report: PortableRevisionReviewReport[RevisionDependencies]) -> TargetDependencies:
     return TARGETS.project(TargetDependencies, lambda entry: entry.dependencies(report))
 
 

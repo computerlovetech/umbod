@@ -2,6 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from umbod.core.connectors.portable.managed.http_revision import RevisionDependencies
 from umbod.core.connectors.portable.managed.inventory_registry import MANAGED_TARGETS
 from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReviewReport
@@ -29,7 +30,7 @@ class McpTarget:
     field: str
     proposals: Callable[[TargetConfiguration], tuple[TargetProposal, ...]]
     inspect: Callable[[PortableSetupSnapshot], Model]
-    compare: Callable[[PortableRevisionReviewReport], Model]
+    compare: Callable[[PortableRevisionReviewReport[RevisionDependencies]], Model]
     submission_fields: tuple[str, ...]
     submission: Callable[[TargetInspection, TargetSubmission], str]
     label: str
@@ -61,5 +62,5 @@ def inspect_targets(snapshot: PortableSetupSnapshot) -> TargetInspection:
     return TARGETS.project(TargetInspection, lambda entry: entry.inspect(snapshot))
 
 
-def compare_targets(report: PortableRevisionReviewReport) -> TargetComparison:
+def compare_targets(report: PortableRevisionReviewReport[RevisionDependencies]) -> TargetComparison:
     return TARGETS.project(TargetComparison, lambda entry: entry.compare(report))

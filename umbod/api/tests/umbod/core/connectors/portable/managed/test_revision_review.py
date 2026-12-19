@@ -36,7 +36,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, EffectivePortablePin
 from umbod.core.connectors.portable.managed.readiness import prepare_portable_bundle
 from umbod.core.connectors.portable.managed.revision_application import RevisionApplyError, RevisionApplyErrorCode, RevisionApplySnapshot
-from umbod.core.connectors.portable.managed.http_revision import OperationChange, OperationRequest, RevisionDependencies
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision, RevisionDependencies, OperationChange, OperationRequest
 from umbod.core.connectors.portable.managed.http_revision_store import HttpRevisionStrategy
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionReviewStore
 from umbod.core.connectors.portable.managed.revision_comparison import ToolPolicyBlocker
@@ -83,7 +83,7 @@ async def _enabled() -> bool:
     return True
 
 
-def _review(scenario: RevisionApplyScenario) -> PortableRevisionReview:
+def _review(scenario: RevisionApplyScenario) -> PortableRevisionReview[ApplyPortableRevision, RevisionDependencies]:
     return PortableRevisionReview(
         DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http)), PortableRevisionInspection(scenario.drafts, scenario.validation), _enabled,
     )
@@ -416,7 +416,7 @@ type RevisionRead = Literal["status", "review", "apply"]
 
 async def _read_revision(
     scenario: RevisionApplyScenario, operation: RevisionRead, connector_id: UUID,
-) -> PortableRevisionStatus | RevisionReviewSnapshot | RevisionApplySnapshot:
+) -> PortableRevisionStatus | RevisionReviewSnapshot[ApplyPortableRevision, RevisionDependencies] | RevisionApplySnapshot[ApplyPortableRevision, RevisionDependencies]:
     review = DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http))
     match operation:
         case "status":

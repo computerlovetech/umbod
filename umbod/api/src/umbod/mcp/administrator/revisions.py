@@ -8,8 +8,9 @@ from umbod.core.administrator.connector_configuration import AdministratorPrinci
 from umbod.core.administrator.models import PortableReference
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DraftAuthorRequired, PortableConnectorDrafts
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision, RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_application import (
-    ApplyPortableRevision, PortableRevisionApplication, RevisionApplicationStore, RevisionApplyError, RevisionApplyErrorCode,
+    PortableRevisionApplication, RevisionApplicationStore, RevisionApplyError, RevisionApplyErrorCode,
 )
 from umbod.core.connectors.portable.managed.readiness_ports import ManagedPortablePreparationRuntime
 from umbod.core.connectors.portable.managed.revision_comparison import (
@@ -65,7 +66,7 @@ class RevisionComparison(TargetComparison):
     runtime_checks: Literal["not_run"]
 
 
-def _comparison(connector: PortableReference, report: PortableRevisionReviewReport) -> RevisionComparison:
+def _comparison(connector: PortableReference, report: PortableRevisionReviewReport[RevisionDependencies]) -> RevisionComparison:
     comparison = report.comparison
     return RevisionComparison(
         connector=connector, active_revision_id=report.active_revision_id, candidate_revision_id=report.candidate_revision_id,
@@ -86,8 +87,8 @@ def _comparison(connector: PortableReference, report: PortableRevisionReviewRepo
 class RevisionOperations:
     def __init__(
         self, access: AdministratorAccess, authors: PortableDraftAccess, drafts: PortableConnectorDrafts,
-        validation: PortableDraftValidationRuntime, status: RevisionStatusReader, reviews: RevisionReviewReader,
-        application_store: RevisionApplicationStore, runtime: Callable[[], AbstractAsyncContextManager[ManagedPortablePreparationRuntime]],
+        validation: PortableDraftValidationRuntime, status: RevisionStatusReader, reviews: RevisionReviewReader[ApplyPortableRevision, RevisionDependencies],
+        application_store: RevisionApplicationStore[ApplyPortableRevision, RevisionDependencies], runtime: Callable[[], AbstractAsyncContextManager[ManagedPortablePreparationRuntime]],
     ) -> None:
         self._access = access
         self._authors = authors

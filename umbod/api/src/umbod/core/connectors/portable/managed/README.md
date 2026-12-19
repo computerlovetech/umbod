@@ -42,6 +42,7 @@ description: Exact-revision submission, review, and application, administrator-o
 - [catalog.py](./catalog.py) — Lists submitted handoffs, reads the active revision ID, and delegates conditional configuration replacement.
 - [catalog_models.py](./catalog_models.py) — Administrator summaries, form descriptors, and saved or unconfigured state.
 - [capability_descriptions.py](./capability_descriptions.py) — Reads the authored capability description without loading pinned source.
+- [catalog_evidence.py](./catalog_evidence.py) — Registers target-specific catalog readers and writers and verifies ownership of every persisted target field.
 - [evidence.py](./evidence.py) — Interprets stored tool inventories per connector and reads authored capability descriptions.
 - [catalog_store.py](./catalog_store.py) — Reads inventory and validates settings against the schema, effective pin and configuration generation in the write transaction.
 - [target_readiness.py](./target_readiness.py) — Requires every target kind to agree on the active revision and report ready bindings; intersects batch results for discovery.

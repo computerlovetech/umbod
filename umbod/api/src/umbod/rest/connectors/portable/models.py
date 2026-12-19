@@ -7,11 +7,11 @@ from umbod.core.connectors.portable.draft_validation.models import (
     AbsentOutputSchema, DeclaredOutputSchema,
 )
 from umbod.proxies import Model
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision, RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_comparison import (
     ConfigurationRetention, ContractBlocker, ToolBlockerCode, ToolContractChange, ToolContractField,
     ToolPolicyBlocker, UnchangedConfigurationSchema,
 )
-from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision
 from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReviewReport, PortableRevisionStatus
 
 from .target_interfaces import TargetDependencies, TargetReplacements, dependencies
@@ -117,7 +117,7 @@ class RevisionReviewResponse(TargetDependencies):
     runtime_checks: Literal["not_run"]
 
 
-def revision_review_response(report: PortableRevisionReviewReport) -> RevisionReviewResponse:
+def revision_review_response(report: PortableRevisionReviewReport[RevisionDependencies]) -> RevisionReviewResponse:
     comparison = report.comparison
     return RevisionReviewResponse(
         active_revision_id=report.active_revision_id,

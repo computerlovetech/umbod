@@ -7,10 +7,8 @@ from uuid import UUID
 from umbod.core.invocation.policy import ConnectorInvocationPolicyRecord
 
 from ..drafts import AdministratorDraftAuthor
-from .http_revision import RevisionDependencies
 from .revision_strategy import NoRevisionDependencies, RevisionRequest
 from .revision_application import (
-    ApplyPortableRevision,
     ExactRevisionInspection,
     RevisionApplyError,
     RevisionApplyErrorCode,
@@ -39,17 +37,17 @@ class RevisionStatusReader(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class RevisionReviewSnapshot[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
+class RevisionReviewSnapshot[Command: RevisionRequest, Review]:
     application: RevisionApplySnapshot[Command, Review]
     policies: tuple[ConnectorInvocationPolicyRecord, ...]
 
 
-class RevisionReviewReader[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies](Protocol):
+class RevisionReviewReader[Command: RevisionRequest, Review](Protocol):
     async def read_review_snapshot(self, connector_id: UUID) -> RevisionReviewSnapshot[Command, Review]: ...
 
 
 @dataclass(frozen=True, slots=True)
-class PortableRevisionReviewReport[Review = RevisionDependencies]:
+class PortableRevisionReviewReport[Review]:
     active_revision_id: UUID
     candidate_revision_id: UUID
     comparison: RevisionContractComparison
@@ -57,7 +55,7 @@ class PortableRevisionReviewReport[Review = RevisionDependencies]:
     dependencies: Review | NoRevisionDependencies
 
 
-class PortableRevisionReview[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
+class PortableRevisionReview[Command: RevisionRequest, Review]:
     def __init__(
         self,
         store: RevisionReviewReader[Command, Review],

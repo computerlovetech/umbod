@@ -24,9 +24,10 @@ from umbod.core.callers import AuthenticationProvenance, CallerContext, Declared
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor
+from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision
 from umbod.core.connectors.portable.managed.http_authentication import HeaderTokenPortableHttp
 from umbod.core.connectors.portable.managed.revision_application import (
-    AppliedPortableRevision, ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
+    AppliedPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
 )
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.persistence.runtime import PersistenceStartupError
