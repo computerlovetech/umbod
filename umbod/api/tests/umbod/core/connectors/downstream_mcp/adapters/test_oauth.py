@@ -6,7 +6,6 @@ from urllib.parse import parse_qs
 import httpx2
 import pytest
 import pytest_asyncio
-from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
 from pydantic import SecretStr
 
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
@@ -29,6 +28,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
     SaveCredential,
 )
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.shared_oauth import shared_oauth_document
 from umbod.core.persistence import AllFields, Database, NoFilter, Query, Unordered
 
 
@@ -41,31 +41,6 @@ async def database() -> AsyncIterator[Database]:
         await runtime.shutdown()
 
 
-def document(endpoint: str = "https://tools.example/mcp", expired: bool = False) -> AuthorizationDocument:
-    return AuthorizationDocument(
-        endpoint_url=endpoint,
-        client_info=OAuthClientInformationFull(
-            client_id="client",
-            redirect_uris=["http://127.0.0.1/callback"],
-            token_endpoint_auth_method="none",
-        ),
-        tokens=OAuthToken(
-            access_token="old-access",
-            refresh_token="old-refresh",
-            token_type="Bearer",
-            expires_in=3600,
-        ),
-        expires_at=time.time() + (-10 if expired else 3600),
-        metadata=OAuthMetadata(
-            issuer="https://auth.example",
-            authorization_endpoint="https://auth.example/authorize",
-            token_endpoint="https://auth.example/token",
-            response_types_supported=["code"],
-        ),
-        authorization_server="https://auth.example",
-    )
-
-
 def store_for(database: Database) -> EncryptedCredentialStore:
     return EncryptedCredentialStoreService(
         database,
@@ -75,7 +50,7 @@ def store_for(database: Database) -> EncryptedCredentialStore:
 
 
 async def seed(store: EncryptedCredentialStore, connector_id: str = "one", expired: bool = False) -> SecretStr:
-    value = DetachedConnectorOAuthStorage(document(expired=expired), "").export()
+    value = DetachedConnectorOAuthStorage(shared_oauth_document(expired=expired), "").export()
     await store.save(
         SaveCredential(
             credential=OAuthCredentialState(connector_id=connector_id, authorization=value)
@@ -127,7 +102,7 @@ async def test_expired_token_refreshes_once_across_two_clients_and_persists(data
         return httpx2.Response(200, json={"ok": True})
 
     async def use() -> None:
-        oauth = ConnectorOAuth(PersistedConnectorOAuthStorage(document(), "one", store_for(database)))
+        oauth = ConnectorOAuth(PersistedConnectorOAuthStorage(shared_oauth_document(), "one", store_for(database)))
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle), auth=oauth) as client:
             assert (await client.post("https://tools.example/mcp")).status_code == 200
 
@@ -149,7 +124,7 @@ async def test_expired_token_refreshes_once_across_two_clients_and_persists(data
 async def test_stale_refresh_cannot_overwrite_new_sign_in_or_resurrect_deleted_connection(database: Database) -> None:
     store = store_for(database)
     original = await seed(store)
-    replacement = SecretStr(document().model_dump_json())
+    replacement = SecretStr(shared_oauth_document().model_dump_json())
     assert await store.replace_oauth_authorization("one", original, replacement)
     assert not await store.replace_oauth_authorization("one", original, SecretStr("stale"))
     await store.delete(ConnectorIdQuery(connector_id="one"))
@@ -161,14 +136,14 @@ async def test_authorization_is_scoped_to_connector_and_endpoint(database: Datab
     store = store_for(database)
     await seed(store)
     with pytest.raises(SignInRequired):
-        await PersistedConnectorOAuthStorage(document(), "other", store).load()
+        await PersistedConnectorOAuthStorage(shared_oauth_document(), "other", store).load()
     with pytest.raises(SignInRequired):
-        await PersistedConnectorOAuthStorage(document("https://other.example/mcp"), "one", store).load()
+        await PersistedConnectorOAuthStorage(shared_oauth_document("https://other.example/mcp"), "one", store).load()
 
 
 @pytest.mark.asyncio
 async def test_runtime_never_starts_browser_authorization() -> None:
-    authorization = document()
+    authorization = shared_oauth_document()
     authorization.tokens = None
     oauth = ConnectorOAuth(DetachedConnectorOAuthStorage(authorization, ""))
     requests: list[httpx2.Request] = []

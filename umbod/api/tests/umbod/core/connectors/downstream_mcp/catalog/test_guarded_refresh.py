@@ -1,8 +1,14 @@
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
+import httpx2
 import pytest
 import pytest_asyncio
+from pydantic import SecretStr
+
+from tests.support.shared_oauth import shared_oauth_document
+from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import ConnectorOAuth
+from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage_adapters import PersistedConnectorOAuthStorage
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
@@ -78,6 +84,49 @@ def _lifecycle(harness: AggregateHarness, discovery: Discovery) -> DownstreamCon
         harness.definitions, harness.credentials, harness.catalogs, harness.health, harness.publishing,
     )
     return DownstreamConnectorCatalogLifecycle(discovery, harness.unit_of_work, queries, discovery)
+
+
+@pytest.mark.parametrize("competing_sign_in", ["none", "replace", "restore"])
+async def test_discovery_accepts_only_its_own_persisted_oauth_rotation(
+    harness: AggregateHarness, competing_sign_in: str,
+) -> None:
+    expired = shared_oauth_document(expired=True)
+    credential = OAuthCredentialState(connector_id="alpha", authorization=SecretStr(expired.model_dump_json()))
+    await harness.unit_of_work.create(_command().model_copy(update={
+        "definition": OAuthConnectorDefinition(connector_id="alpha", display_name="Alpha", endpoint_url=expired.endpoint_url),
+        "credential": ReplaceCredential(credential=credential),
+    }))
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        if str(request.url) == "https://auth.example/token":
+            assert b"refresh_token=old-refresh" in request.content
+            return httpx2.Response(200, json={
+                "access_token": "new-access", "refresh_token": "rotated-refresh", "token_type": "Bearer", "expires_in": 3600,
+            })
+        assert request.headers["authorization"] == "Bearer new-access"
+        return httpx2.Response(200, json={})
+
+    class RotatingDiscovery(Discovery):
+        async def discover(self, command: DiscoverDownstreamTools) -> DiscoveryResult:
+            storage = PersistedConnectorOAuthStorage(expired, command.definition.connector_id, harness.credentials)
+            async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle), auth=ConnectorOAuth(storage)) as client:
+                assert (await client.post(expired.endpoint_url)).status_code == 200
+            assert "rotated-refresh" in storage.export().get_secret_value()
+            if competing_sign_in != "none":
+                external = SecretStr(shared_oauth_document().model_dump_json())
+                assert await harness.credentials.replace_oauth_authorization("alpha", storage.export(), external)
+                if competing_sign_in == "restore":
+                    assert await harness.credentials.replace_oauth_authorization("alpha", external, storage.export())
+            return await super().discover(command)
+
+    success = _success("search")
+    lifecycle = _lifecycle(harness, RotatingDiscovery(success))
+    if competing_sign_in != "none":
+        with pytest.raises(ObsoleteDownstreamCatalogError):
+            await lifecycle.refresh_preserving_activation("alpha")
+    else:
+        assert await lifecycle.refresh_preserving_activation("alpha") == success
+        assert (await harness.catalogs.get(QUERY)).snapshot == success.snapshot
 
 
 @pytest.mark.parametrize("auth", ("none", "static_bearer", "oauth"))

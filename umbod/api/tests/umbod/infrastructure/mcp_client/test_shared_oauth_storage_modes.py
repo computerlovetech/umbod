@@ -11,7 +11,7 @@ from mcp.shared.auth import OAuthToken
 from pydantic import SecretStr
 
 from tests.umbod.core.connectors.downstream_mcp.adapters.credential_fakes import MemoryCredentialStore
-from tests.umbod.core.connectors.downstream_mcp.adapters.test_oauth import document
+from tests.support.shared_oauth import shared_oauth_document as document
 from umbod.infrastructure.mcp_client.shared_connection import (
     FastMCPDownstreamConnectionFactory,
     FastMCPOAuthConnection,

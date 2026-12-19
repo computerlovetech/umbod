@@ -18,7 +18,9 @@ from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     DownstreamConnectorUnitOfWork,
     InvalidateDownstreamConnectorAggregate,
 )
-from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools, DownstreamDiscovery
+from umbod.core.connectors.downstream_mcp.probe import DownstreamDiscovery
+
+from .admitted_discovery import discover_admitted
 
 
 class DownstreamConnectorCatalogLifecycle:
@@ -47,9 +49,7 @@ class DownstreamConnectorCatalogLifecycle:
             if preserve_activation:
                 raise PersonalDiscoveryUnavailableError(connector_id)
             raise ValueError("Personal OAuth cannot use shared connector discovery")
-        result = await self._discovery.discover(
-            DiscoverDownstreamTools(definition=admission.definition, credential=admission.credential),
-        )
+        admission, result = await discover_admitted(self._discovery, admission)
         if preserve_activation and isinstance(result, DiscoveryFailed):
             result = DiscoveryFailed(
                 connector_id=result.connector_id,

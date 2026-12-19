@@ -13,7 +13,8 @@ from umbod.core.connectors.downstream_mcp.errors import (
 )
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import KeepCatalog
 from umbod.core.connectors.downstream_mcp.models import DiscoveryFailed, DiscoverySucceeded, uses_personal_oauth
-from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools, DownstreamDiscovery
+from umbod.core.connectors.downstream_mcp.probe import DownstreamDiscovery
+from umbod.core.connectors.downstream_mcp.catalog.admitted_discovery import discover_admitted
 from umbod.core.diagnostics.discovery import safe_downstream_discovery_reason
 
 from .outcomes import (
@@ -56,9 +57,7 @@ class ConnectorRefreshJob:
         if uses_personal_oauth(admission.definition):
             return RefreshSkipped(RefreshSkipReason.PERSONAL_CONNECTOR)
 
-        result = await self._discovery.discover(
-            DiscoverDownstreamTools(definition=admission.definition, credential=admission.credential),
-        )
+        admission, result = await discover_admitted(self._discovery, admission)
         try:
             command = build_discovery_commit(
                 admission, result, await self._identity_source.identities(), KeepCatalog(), preserve_activation=False,

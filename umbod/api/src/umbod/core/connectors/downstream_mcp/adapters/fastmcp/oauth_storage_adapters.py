@@ -6,6 +6,7 @@ from pydantic import SecretStr
 
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import SignInRequired
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage import AuthorizationDocument
+from umbod.core.connectors.downstream_mcp.catalog.admitted_discovery import record_persisted_rotation
 from umbod.core.connectors.downstream_mcp.models import OAuthCredentialState
 from umbod.core.connectors.downstream_mcp.stores.ports import (
     ConnectorIdQuery,
@@ -86,4 +87,5 @@ class PersistedConnectorOAuthStorage(_DocumentOAuthStorage):
             self.connector_id, self._expected, replacement
         ):
             raise SignInRequired()
+        record_persisted_rotation(self.connector_id, self._expected, replacement)
         self._expected = replacement
