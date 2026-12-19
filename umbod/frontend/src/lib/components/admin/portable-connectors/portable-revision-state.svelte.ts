@@ -1,6 +1,4 @@
-import { httpTargetInput } from '#lib/admin/portable-connectors/domain/http-authentication.js';
-import { SvelteMap } from 'svelte/reactivity';
-import { HttpTargetDraft } from '#lib/components/domains/connectors/portable/http-target-draft.svelte.js';
+import { revisionTargets } from './revision-targets.js';
 import type { PortableRevisionApply, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { revisionFailure, revisionFailureCopy, shortRevision, type RevisionFailure, type RevisionRefreshFailure } from './portable-revision-feedback.js';
@@ -9,7 +7,7 @@ type RevisionApi = Pick<PortableConnectors, 'getActiveRevision' | 'getRevisionSt
 type Availability = { phase: 'loading' } | { phase: 'failed'; reason: RevisionFailure } | { phase: 'current'; status: PortableRevisionStatus };
 type Inspection = { phase: 'loading'; pair: PortableRevisionPair } |
   { phase: 'failed'; pair: PortableRevisionPair; reason: RevisionFailure } |
-  { phase: 'reviewed'; pair: PortableRevisionPair; report: PortableRevisionReport; drafts: ReadonlyMap<string, HttpTargetDraft> };
+  { phase: 'reviewed'; pair: PortableRevisionPair; report: PortableRevisionReport; targets: ReturnType<typeof revisionTargets> };
 type Outcome = { kind: 'confirmed' | 'unconfirmed' | 'observed'; candidate: string } |
   { kind: 'refresh'; reason: RevisionRefreshFailure } | { kind: 'rejected' };
 type Notice = Readonly<{ kind: 'success' | 'warning'; message: string }>;
@@ -81,7 +79,7 @@ export class PortableRevisionState {
   get canConfirm(): boolean {
     const inspection = this.#inspection;
     return inspection?.phase === 'reviewed' && !inspection.report.blockers.length &&
-      [...inspection.drafts.values()].every((draft) => draft.valid) &&
+      inspection.targets.every(({ review }) => review.valid) &&
       samePair(inspection.pair, this.pair) && !this.busy && !this.#refreshFailed && !this.localBusy();
   }
 
@@ -108,11 +106,8 @@ export class PortableRevisionState {
         await this.#invalidateAndRefresh('stale');
         return;
       }
-      const targets = report.blockers.length ? [] : report.dependencies?.targets ?? [];
-      const drafts = new SvelteMap(targets.filter(({ action }) => action === 'configure').map((target) =>
-        [target.target_id, new HttpTargetDraft(target, '', 'none', this.cancelConfirmation)] as const
-      ));
-      this.#inspection = { phase: 'reviewed', pair, report, drafts };
+      const targets = revisionTargets(report, this.cancelConfirmation);
+      this.#inspection = { phase: 'reviewed', pair, report, targets };
     } catch (error) {
       if (this.#inspectionRequest !== request) return;
       await this.#handleInspectionFailure(pair, revisionFailure(error));
@@ -146,13 +141,8 @@ export class PortableRevisionState {
     const pair = this.#confirmation;
     const inspection = this.#inspection;
     if (this.#disposed || !pair || !this.canConfirm || inspection?.phase !== 'reviewed' || pair !== inspection.pair) return;
-    const dependencies = inspection.report.dependencies;
-    const input: PortableRevisionApply = dependencies ? {
-      ...pair,
-      review_id: dependencies.review_id,
-      http_authentication: Object.fromEntries([...inspection.drafts].map(([id, draft]) => [id, httpTargetInput(draft)]))
-    } : pair;
-    this.#clearTokens();
+    const input = inspection.targets.reduce<PortableRevisionApply>((command, { review }) => review.apply(command), pair);
+    this.#clearCredentials();
     const request = new AbortController();
     this.#switchRequest = request;
     this.#applying = true;
@@ -182,13 +172,13 @@ export class PortableRevisionState {
     this.#clearReview();
   };
 
-  #clearTokens(): void {
+  #clearCredentials(): void {
     if (this.#inspection?.phase !== 'reviewed') return;
-    for (const draft of this.#inspection.drafts.values()) draft.clearToken();
+    for (const { review } of this.#inspection.targets) review.clear();
   }
 
   #clearReview(): void {
-    this.#clearTokens();
+    this.#clearCredentials();
     this.#inspectionRequest?.abort();
     this.#inspectionRequest = undefined;
     this.#inspection = undefined;

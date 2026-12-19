@@ -1,6 +1,8 @@
 from typing import Literal
 from uuid import UUID
 
+from umbod.mcp.portable_targets import REVISION_GUIDANCE, TARGET_LABELS
+
 from pydantic import Field
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
@@ -47,11 +49,11 @@ async def compare(services: AdministratorServices, principal: AdministratorPrinc
 
 
 STATUS = inspect(status, "Read the active revision. A distinct shared draft head is offered only when published and authoring is enabled.")
-COMPARE = inspect(compare, "Compare exact IDs from read_portable_revision_status for tool, configuration, policy and HTTP changes. "
-                  "Runtime checks are not run. Use the administrator GUI for HTTP targets.")
+COMPARE = inspect(compare, f"Compare exact IDs from read_portable_revision_status for tool, configuration, policy and {TARGET_LABELS} changes. "
+                  f"Runtime checks are not run. Use the administrator GUI for {TARGET_LABELS} targets.")
 APPLY = change(
     apply_revision, "Switch a published portable connector after inspect_portable_revision using the exact same IDs. "
-    "Runs runtime checks. Use the administrator GUI if either revision has HTTP targets.",
+    f"Runs runtime checks. {REVISION_GUIDANCE}",
     interaction=Interaction.REVERSIBLE,
     recovery="Check read_portable_revision_status before retrying. Compare the exact revisions again if the pin has not changed.",
 )

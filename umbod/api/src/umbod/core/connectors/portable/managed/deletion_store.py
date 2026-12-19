@@ -25,7 +25,7 @@ from umbod.core.persistence import (
 )
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_TABLE
 
-from .http_binding_store import HTTP_BINDINGS
+from .binding_registry import BINDING_STORES
 from .pinned_source import read_managed_connector
 from .ports import ManagedCatalogUnavailable, ManagedConnectorDeletionResult, ManagedConnectorDeletionUnconfirmed
 from .readiness_store import emit_discovery_change
@@ -101,7 +101,8 @@ async def _delete_shared_state(session: DatabaseSession, permission_id: str) -> 
 
 
 async def _delete_managed_state(session: DatabaseSession, connector_id: str, draft_id: str) -> None:
-    await HTTP_BINDINGS.clear(session, connector_id)
+    for store in BINDING_STORES:
+        await store.clear(session, connector_id)
     for table, field in (
         (MANAGED_ACTIVE_REVISION_TABLE, ACTIVE_REVISION_CONNECTOR_ID),
         (MANAGED_CONFIGURATION_REJECTION_TABLE, CONFIGURATION_REJECTION_CONNECTOR_ID),

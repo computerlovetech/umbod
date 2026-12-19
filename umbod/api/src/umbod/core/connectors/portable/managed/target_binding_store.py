@@ -5,12 +5,13 @@ from typing import cast
 from uuid import UUID, uuid4
 
 from umbod.core.persistence import (
-    AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals, Field, Fields, Query, ReadSession,
+    AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Field, Fields, Query, ReadSession,
     Table, TransactionMode, Unordered, UpsertCommand,
 )
 
 from umbod.proxies import Model
 
+from ..queries import matches_text
 from .inventory_store import InventoryRows
 from .pinned_source import PinnedRead, PinnedTargets, require_pinned_read
 from .target_inventory import InventoryKind, TargetDeclaration
@@ -40,10 +41,6 @@ async def locked_binding[Declaration: TargetDeclaration](
         yield session, ManagedTargetKey.for_revision(connector_id, expected_revision_id, target_id), declarations[target_id]
 
 
-def _matches[Row: ManagedTargetKey](field: Field[Row, str], value: str) -> Equals[Row, object]:
-    return cast(Equals[Row, object], Equals(field, value))
-
-
 class _BoundTarget(Model):
     target_id: str
 
@@ -57,15 +54,15 @@ class BindingRows[Row: ManagedTargetKey]:
 
     def matching(self, key: ManagedTargetKey) -> AllOf[Row]:
         return AllOf((
-            _matches(self.connector, key.connector_id), _matches(self.revision, key.revision_id),
-            _matches(self.target, key.target_id),
+            matches_text(self.connector, key.connector_id), matches_text(self.revision, key.revision_id),
+            matches_text(self.target, key.target_id),
         ))
 
     async def find(self, session: ReadSession, key: ManagedTargetKey) -> Row | None:
         return await session.find_one(self.table, Query[Row, Row](self.matching(key), AllFields(), Unordered()))
 
     def _revision(self, connector_id: UUID, revision_id: UUID) -> AllOf[Row]:
-        return AllOf((_matches(self.connector, str(connector_id)), _matches(self.revision, str(revision_id))))
+        return AllOf((matches_text(self.connector, str(connector_id)), matches_text(self.revision, str(revision_id))))
 
     async def target_ids(self, session: ReadSession, connector_id: UUID, revision_id: UUID) -> frozenset[str]:
         projection = Fields(_BoundTarget, (cast(Field[Row, object], self.target),))
@@ -74,11 +71,11 @@ class BindingRows[Row: ManagedTargetKey]:
 
     async def for_revision(self, session: ReadSession, connector_id: UUID, revision_id: UUID) -> Sequence[Row]:
         return await session.find_many(self.table, Query(AllOf((
-            _matches(self.connector, str(connector_id)), _matches(self.revision, str(revision_id)),
+            matches_text(self.connector, str(connector_id)), matches_text(self.revision, str(revision_id)),
         )), AllFields(), Unordered()))
 
     async def clear(self, session: DatabaseSession, connector_id: str) -> None:
-        await session.delete(self.table, DeleteQuery(_matches(self.connector, connector_id)))
+        await session.delete(self.table, DeleteQuery(matches_text(self.connector, connector_id)))
 
 
 @dataclass(frozen=True)

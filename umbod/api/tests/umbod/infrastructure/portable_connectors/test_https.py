@@ -26,7 +26,7 @@ from umbod.core.connectors.http_authorization import (
     TrustedBearerAuthorization,
     TrustedHeaderAuthorization,
 )
-from umbod.core.connectors.portable import PortableHttpAccess
+from umbod.core.connectors.portable.targets import HttpBinding
 from umbod.infrastructure.portable_connectors.https import BoundPortableHttpsTransport, PortableHttpsDestination
 from umbod.infrastructure.portable_connectors.offline import open_portable_tool_runtime
 
@@ -127,7 +127,7 @@ async def test_monty_receives_neither_host_authentication_nor_upstream_headers(
     ).replace('{"type": "array", "items": {"type": "integer"}}', '{"type": "object"}')
     configuration = {"project": "support"}
     transport = BoundPortableHttpsTransport({"tracker": PortableHttpsDestination(_HOST, authorize_configured_mode)})
-    access = PortableHttpAccess(frozenset({"tracker"}))
+    binding = HttpBinding(frozenset({"tracker"}), transport)
     network.response = (
         b"HTTP/1.1 200 OK\r\nAuthorization: Bearer unexpected-token\r\nContent-Length: 2\r\n\r\n{}"
     )
@@ -136,7 +136,7 @@ async def test_monty_receives_neither_host_authentication_nor_upstream_headers(
         assert not (await runtime.check_configuration(prepared, configuration)).valid
         assert not network.attempts
 
-        result = await runtime.invoke_tool_with_transport(prepared, "read", configuration, {}, access, transport)
+        result = await runtime.invoke_tool(prepared, "read", configuration, {}, binding)
 
         assert result == {"status": 200, "body": {"kind": "json", "value": {}}}
         [writer] = network.writers
@@ -145,7 +145,7 @@ async def test_monty_receives_neither_host_authentication_nor_upstream_headers(
             assert f"Authorization: Bearer {_CREDENTIAL}\r\n".encode() in wire
             echoed = b'{"value":"\\u0068ost-only-token"}'
             network.response = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(echoed) + echoed
-            rejected = await runtime.invoke_tool_with_transport(prepared, "read", configuration, {}, access, transport)
+            rejected = await runtime.invoke_tool(prepared, "read", configuration, {}, binding)
             assert rejected == {"error": "transport_error"}
         else:
             assert b"authorization:" not in wire.lower()

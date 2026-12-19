@@ -16,7 +16,28 @@ from umbod.core.connectors.portable.managed.http_authentication import (
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.oauth import OAuthTokenProvider, OAuthTokenUnavailable
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
+from umbod.core.connectors.portable.targets import OFFLINE_HTTP, HttpBinding
 from umbod.infrastructure import create_bound_portable_https_transport
+
+from .target_execution import ExecutionTarget, Revalidate
+
+
+def http_execution_target(
+    store: DatabasePortableHttpAuthenticationStore, oauth: OAuthTokenProvider,
+) -> ExecutionTarget[PortableHttpAuthenticationSnapshot]:
+    def bind(connector_id: UUID, snapshot: PortableHttpAuthenticationSnapshot, current: Revalidate) -> HttpBinding:
+        if not snapshot.targets:
+            return OFFLINE_HTTP
+
+        async def revalidate() -> None:
+            if not await current():
+                raise HttpPolicyDenied("Portable HTTP access denied")
+
+        transport = AdmittedPortableHttpsTransport(connector_id, snapshot, store, revalidate, oauth)
+        return HttpBinding(frozenset(snapshot.configured), transport)
+
+    return ExecutionTarget(HTTP_INVENTORY, "http_authentication_versions", store.read_in_session, bind)
 
 
 class AdmittedPortableHttpsTransport:

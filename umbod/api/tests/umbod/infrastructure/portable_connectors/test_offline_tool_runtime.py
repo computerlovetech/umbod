@@ -3,18 +3,17 @@ from pathlib import Path
 import pytest
 from umbod_sdk.connectors.api.http import HttpRequest, RawHttpResponse
 
-from umbod.core.connectors.portable import PortableHttpAccess
+from umbod.core.connectors.portable.targets import OFFLINE_HTTP, HttpBinding
 from umbod.infrastructure.portable_connectors.offline import open_portable_tool_runtime
 
 
 @pytest.mark.asyncio
 async def test_offline_runtime_checks_configuration_and_calls_managed_handlers() -> None:
     source = Path(__file__).with_name("fixtures").joinpath("hallo_world.py").read_text(encoding="utf-8")
-    access = PortableHttpAccess(frozenset())
     async with open_portable_tool_runtime() as runtime:
         prepared = await runtime.prepare(source)
         assert (await runtime.check_configuration(prepared, {})).valid
-        assert await runtime.invoke_tool(prepared, "hallo_world", {}, {}, access) == "Hallo, world!"
+        assert await runtime.invoke_tool(prepared, "hallo_world", {}, {}, OFFLINE_HTTP) == "Hallo, world!"
 
 
 class RecordingHttpsTransport:
@@ -30,22 +29,21 @@ class RecordingHttpsTransport:
 async def test_monty_use_of_https_transport_is_scoped_to_the_admitted_invocation() -> None:
     source = Path(__file__).with_name("fixtures").joinpath("issue_tracker.py").read_text(encoding="utf-8")
     configuration = {"project": "support"}
-    no_access = PortableHttpAccess(frozenset())
-    access = PortableHttpAccess(frozenset({"tracker"}))
     transport = RecordingHttpsTransport()
+    binding = HttpBinding(frozenset({"tracker"}), transport)
     async with open_portable_tool_runtime() as runtime:
         prepared = await runtime.prepare(source)
         assert not (await runtime.check_configuration(prepared, configuration)).valid
         assert not transport.requests
-        result = await runtime.invoke_tool_with_transport(prepared, "read", configuration, {}, access, transport)
+        result = await runtime.invoke_tool(prepared, "read", configuration, {}, binding)
         assert result == {"status": 200, "body": {"kind": "json", "value": [42]}}
         assert transport.requests == [HttpRequest(
             "tracker", "GET", ("projects", "support", "issues"), (("label", "open"), ("label", "support")), "json",
         )]
-        denied = await runtime.invoke_tool_with_transport(
-            prepared, "create", configuration, {"title": "Denied"}, no_access, transport,
+        denied = await runtime.invoke_tool(
+            prepared, "create", configuration, {"title": "Denied"}, HttpBinding(frozenset(), transport),
         )
         assert denied == {"error": "policy_denied"}
-        offline = await runtime.invoke_tool(prepared, "read", configuration, {}, no_access)
+        offline = await runtime.invoke_tool(prepared, "read", configuration, {}, OFFLINE_HTTP)
         assert offline == {"error": "policy_denied"}
         assert len(transport.requests) == 1

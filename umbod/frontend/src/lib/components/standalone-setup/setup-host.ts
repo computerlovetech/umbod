@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { httpSetupReviewSchema } from '#lib/admin/portable-connectors/domain/http-setup.js';
+import { portableSetupReviewSchema } from '#lib/admin/portable-connectors/domain/portable-setup.js';
 
 const pending = z.object({
   result: z.object({
@@ -28,7 +28,7 @@ export function setupRequest(content: unknown): Request | undefined {
 
 const identity = { connector_id: z.uuid(), active_revision_id: z.uuid() };
 const receipt = z.strictObject({ ...identity, status: z.enum(['ready', 'published']) });
-const responseSchema = z.union([receipt, httpSetupReviewSchema]);
+const responseSchema = z.union([receipt, portableSetupReviewSchema]);
 export type Response = z.infer<typeof responseSchema>;
 export type Proposal = Extract<Response, { status: 'waiting_for_user' }>;
 export type Pin = Pick<Proposal, 'connector_id' | 'active_revision_id'>;

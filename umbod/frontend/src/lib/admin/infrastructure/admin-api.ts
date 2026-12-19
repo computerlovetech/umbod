@@ -19,8 +19,8 @@ import { McpSetupRoute } from '../mcp-setup-api.js';
 import type { McpSetup } from '../mcp-setup.js';
 import { NativeSetupRoute } from '../native-setup/route.js';
 import type { NativeSetup } from '../native-setup/port.js';
-import { HttpSetupRoute } from '../portable-connectors/http-setup-route.js';
-import type { HttpSetup } from '../portable-connectors/http-setup-port.js';
+import { PortableSetupRoute } from '../portable-connectors/portable-setup-route.js';
+import type { PortableSetup } from '../portable-connectors/portable-setup-port.js';
 import { PortableConnectorsRoute } from '../portable-connectors/http-route';
 import type { PortableConnectors } from '../portable-connectors/port';
 import { GroupPermissionsApi } from '../group-permissions-api';
@@ -64,7 +64,7 @@ export class AdminApi {
   readonly portableConnectors: PortableConnectors;
   readonly mcpSetup: McpSetup;
   readonly nativeSetup: NativeSetup;
-  readonly httpSetup: HttpSetup;
+  readonly portableSetup: PortableSetup;
   readonly mcpEndpointSetup: McpEndpointSetup;
   readonly gitHubAppConnections: GitHubAppConnections;
   readonly skillSources: SkillSources & SkillSourceSync;
@@ -96,7 +96,7 @@ export class AdminApi {
     this.portableConnectors = new PortableConnectorsRoute(transport, this.configuration.portable, this.capabilities, this.publication, this.inventory);
     this.mcpSetup = new McpSetupRoute(transport);
     this.nativeSetup = new NativeSetupRoute(transport);
-    this.httpSetup = new HttpSetupRoute(transport);
+    this.portableSetup = new PortableSetupRoute(transport);
     this.mcpEndpointSetup = new McpEndpointSetupRoute(transport);
     this.gitHubAppConnections = new GitHubAppConnectionsRoute(transport);
     this.skillSources = new SkillSourcesRoute(transport);

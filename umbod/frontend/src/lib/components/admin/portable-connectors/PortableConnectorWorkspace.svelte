@@ -51,7 +51,7 @@
         return;
       }
       state.revision?.closeReview();
-      state.httpAuthentication?.close();
+      for (const { editor } of state.editors) editor.close();
       configurationSelection.close();
     }
   });

@@ -26,7 +26,7 @@ function show(api: Pick<ConfigurationApi, 'get' | 'replace'> & Partial<Pick<Conf
       wizard: new PortableConfigurationWizardState(new PortableConfigurationState(portableRow(submittedConnector), {
         ...api,
         validate: api.validate ?? (async () => { throw new Error('Unexpected configuration check'); })
-      }, undefined, () => api.validate !== undefined), undefined, async () => true, () => false)
+      }, undefined, () => api.validate !== undefined), [], async () => true, () => false)
     }
   });
 }

@@ -1,5 +1,5 @@
-from collections.abc import Awaitable, Callable
-from uuid import UUID
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -10,12 +10,6 @@ from umbod.core.connectors.portable.managed.administration import (
     PortableRuntimeConflict,
     PortableRuntimeUnavailable,
 )
-from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
-from umbod.core.connectors.portable.managed.http_authentication import (
-    PortableHttpAuthenticationError,
-    PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
-)
-from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
@@ -28,31 +22,27 @@ from umbod.core.connectors.portable.managed.revision_application import (
     AppliedPortableRevision, ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
 )
 
+from umbod.core.connectors.portable.setup.interfaces import TargetInterfaces
+
 from .dependencies import (
     PortableAdministrationAccess, PortableApplyAuthor, PortableCatalogAccess, PortableDeletionAccess, PortableRevisionApplicationAccess,
-    PortableHttpAuthenticationAccess,
+    managed_id_from_path,
     PortableRevisionAuthoringAccess, PortableRevisionReviewAccess, PortableRevisionStatusAccess,
 )
 from .models import (
     ActiveRevisionResponse,
     ApplyRevisionInput,
     InspectRevisionInput,
-    PORTABLE_HTTP_AUTHENTICATION_INPUT,
-    PortableHttpAuthenticationResponse,
-    PutBearerPortableHttpInput,
-    PutHeaderTokenPortableHttpInput,
-    PutOAuth2PortableHttpInput,
-    PutUnauthenticatedPortableHttpInput,
     RevisionReviewResponse,
     RevisionStatusResponse,
-    http_authentication_response,
     revision_review_response,
     revision_status_response,
 )
-from .request_body import MAX_AUTHENTICATION_BYTES, RequestTooLarge, decode_json_object, json_object, read_bounded_body
+from .request_body import RequestTooLarge, decode_json_object, read_bounded_body
+from .target_interfaces import MAX_TARGET_BYTES, TARGETS, RestTarget, target_error
 
 _REVISION_PAIR_BYTES = 1024
-_REVISION_APPLY_BYTES = _REVISION_PAIR_BYTES + MAX_HTTP_TARGETS * MAX_AUTHENTICATION_BYTES
+_REVISION_APPLY_BYTES = _REVISION_PAIR_BYTES + MAX_TARGET_BYTES
 _REVISION_INSPECT_BODY = {
     "requestBody": {
         "required": True,
@@ -82,35 +72,14 @@ _APPLY_ERROR_STATUS = {
 }
 
 
-_HTTP_AUTHENTICATION_BODY = {
-    "requestBody": {
-        "required": True,
-        "content": {
-            "application/json": {
-                "schema": {"oneOf": [
-                    PutUnauthenticatedPortableHttpInput.model_json_schema(),
-                    PutBearerPortableHttpInput.model_json_schema(),
-                    PutHeaderTokenPortableHttpInput.model_json_schema(),
-                    PutOAuth2PortableHttpInput.model_json_schema(),
-                ]},
-            },
-        },
-    },
-}
-_HTTP_AUTHENTICATION_ERROR_STATUS = {
-    PortableHttpAuthenticationErrorCode.STALE: 409,
-    PortableHttpAuthenticationErrorCode.TYPE_MISMATCH: 422,
-    PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED: 404,
-    PortableHttpAuthenticationErrorCode.SECRET_UNAVAILABLE: 503,
-    PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED: 503,
-}
-
-
 class PortableCatalogRoute(APIRoute):
+    interfaces = TARGETS
     validation_error_code = "invalid_portable_request"
 
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
+        targets = self.interfaces
+        errors = tuple(entry.error.exception for entry in targets.entries)
 
         async def handle(request: Request) -> Response:
             try:
@@ -122,8 +91,9 @@ class PortableCatalogRoute(APIRoute):
                 if error.code == RevisionApplyErrorCode.WRITE_UNCONFIRMED:
                     detail["message"] = "The switch may have committed. Read the connector's revision endpoint before retrying."
                 raise HTTPException(_APPLY_ERROR_STATUS[error.code], detail=detail) from None
-            except PortableHttpAuthenticationError as error:
-                raise HTTPException(_HTTP_AUTHENTICATION_ERROR_STATUS[error.code], detail={"code": error.code.value}) from None
+            except errors as error:
+                status_code, code = target_error(targets, error)
+                raise HTTPException(status_code, detail={"code": code}) from None
             except ManagedConnectorNotFound:
                 raise HTTPException(
                     404, detail={"code": "portable_connector_not_found"}
@@ -160,7 +130,7 @@ router = APIRouter(
 @router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_portable_connector(connector_id: str, deletion: PortableDeletionAccess) -> Response:
     try:
-        result = await deletion.delete(_managed_id(connector_id))
+        result = await deletion.delete(managed_id_from_path(connector_id))
     except ManagedConnectorDeletionUnconfirmed:
         raise HTTPException(503, detail={"code": "portable_connector_deletion_unconfirmed"}) from None
     if result is ManagedConnectorDeletionResult.DELETED:
@@ -174,14 +144,14 @@ async def delete_portable_connector(connector_id: str, deletion: PortableDeletio
 async def read_active_portable_revision(
     connector_id: str, _author: PortableApplyAuthor, catalog: PortableCatalogAccess,
 ) -> ActiveRevisionResponse:
-    return ActiveRevisionResponse(active_revision_id=await catalog.read_active_revision_id(_managed_id(connector_id)))
+    return ActiveRevisionResponse(active_revision_id=await catalog.read_active_revision_id(managed_id_from_path(connector_id)))
 
 
 @router.get("/{connector_id}/revision/status")
 async def read_portable_revision_status(
     connector_id: str, _author: PortableApplyAuthor, authoring: PortableRevisionAuthoringAccess, status: PortableRevisionStatusAccess,
 ) -> RevisionStatusResponse:
-    managed_id = _managed_id(connector_id)
+    managed_id = managed_id_from_path(connector_id)
     return revision_status_response(await status.read_status(managed_id, authoring_enabled=await authoring.enabled()))
 
 
@@ -206,7 +176,7 @@ async def apply_portable_revision(
 async def _revision_command(
     connector_id: str, request: Request, model: type[InspectRevisionInput],
 ) -> ApplyPortableRevision:
-    managed_id = _managed_id(connector_id)
+    managed_id = managed_id_from_path(connector_id)
     maximum = _REVISION_APPLY_BYTES if model is ApplyRevisionInput else _REVISION_PAIR_BYTES
     raw = await read_bounded_body(request, maximum)
     if isinstance(raw, RequestTooLarge):
@@ -215,72 +185,26 @@ async def _revision_command(
         body = model.model_validate(decode_json_object(raw))
     except ValueError, RecursionError:
         raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
-    if not isinstance(body, ApplyRevisionInput):
-        return ApplyPortableRevision(managed_id, body.candidate_revision_id, body.expected_active_revision_id)
-    if len(raw) > _REVISION_PAIR_BYTES + len(body.http_authentication) * MAX_AUTHENTICATION_BYTES:
+    if isinstance(body, ApplyRevisionInput) and len(raw) > _REVISION_PAIR_BYTES + body.replacement_bytes():
         raise HTTPException(422, detail={"code": "invalid_portable_request"})
-    return ApplyPortableRevision(
-        managed_id, body.candidate_revision_id, body.expected_active_revision_id,
-        review_id=body.review_id, http_authentication=body.http_authentication,
-    )
+    return body.command(managed_id)
 
 
-@router.get("/{connector_id}/http-authentication")
-async def read_portable_http_authentication(
-    connector_id: str, authentication: PortableHttpAuthenticationAccess,
-) -> PortableHttpAuthenticationResponse:
-    try:
-        snapshot = await authentication.read(_managed_id(connector_id))
-    except PinnedPortableSourceUnavailable:
-        raise ManagedCatalogUnavailable() from None
-    return http_authentication_response(snapshot)
+def target_router(targets: TargetInterfaces[RestTarget]) -> APIRouter:
+    class RegisteredTargetRoute(PortableCatalogRoute):
+        interfaces = targets
+
+    registered = APIRouter(route_class=RegisteredTargetRoute)
+    for entry in targets.entries:
+        entry.register(registered)
+    return registered
 
 
-@router.put(
-    "/{connector_id}/http-authentication/{target_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    openapi_extra=_HTTP_AUTHENTICATION_BODY,
-)
-async def put_portable_http_authentication(
-    connector_id: str, target_id: str, request: Request,
-    authentication: PortableHttpAuthenticationAccess,
-) -> Response:
-    managed_id = _managed_id(connector_id)
-    try:
-        body = PORTABLE_HTTP_AUTHENTICATION_INPUT.validate_python(
-            await json_object(
-                request, MAX_AUTHENTICATION_BYTES,
-                too_large_code="invalid_portable_request",
-            ),
-        )
-    except (ValueError, RecursionError):
-        raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
-    await authentication.put(
-        PortableHttpAuthenticationKey(managed_id, body.expected_active_revision_id, target_id), body,
-    )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.delete("/{connector_id}/http-authentication/{target_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_portable_http_authentication(
-    connector_id: str, target_id: str, expected_active_revision_id: UUID,
-    authentication: PortableHttpAuthenticationAccess,
-) -> Response:
-    await authentication.delete(
-        PortableHttpAuthenticationKey(_managed_id(connector_id), expected_active_revision_id, target_id),
-    )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+router.include_router(target_router(TARGETS))
 
 
 @router.get("/{connector_id}/runtime")
 async def read_portable_runtime(
     connector_id: str, administration: PortableAdministrationAccess,
 ) -> PortableConnectorRuntimeState:
-    return await administration.runtime_state(_managed_id(connector_id))
-
-
-def _managed_id(connector_id: str) -> UUID:
-    try:
-        return UUID(connector_id)
-    except ValueError:
-        raise ManagedConnectorNotFound() from None
+    return await administration.runtime_state(managed_id_from_path(connector_id))

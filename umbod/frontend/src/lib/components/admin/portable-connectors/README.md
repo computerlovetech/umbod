@@ -12,6 +12,7 @@ description: Configuration, HTTP authentication, publication, tool invocation po
 - [Configuration wizard](./PortableConnectorConfiguration.svelte) — Shows applicable connector setup steps with one final Save action.
 - [Wizard state](./portable-configuration-wizard-state.svelte.ts) — Plans steps, runs the connector's offline check before saving when supported, and coordinates staged writes.
 - [Configuration state](./portable-configuration-state.svelte.ts) — Owns draft values, read-only checks, and configuration writes for the selected connector.
+- [Target editors](./target-editors.ts) — Pairs each registered configuration step with a connector-scoped editor and view.
 - [HTTP authentication](./PortableConnectorHttpAuthentication.svelte) — Edits HTTPS origins and manages no-auth, bearer, and declared token headers with write-only rotation and removal.
 - [Write-only token field](../../primitives/fields/WriteOnlyTokenField.svelte) — Portable selects fresh-token guidance when a target already has a stored token.
 - [HTTP authentication state](./portable-http-authentication-state.svelte.ts) — Stages target edits, whole-set token rotation and removal with secret clearing, revision guards and recovery.
@@ -26,8 +27,10 @@ description: Configuration, HTTP authentication, publication, tool invocation po
 
 - [Revision controls](./PortableConnectorRevisions.svelte) — Shows the live revision and opens the review drawer over the retained workspace. Restores focus on dismissal.
 - [Revision comparison](./PortableConnectorRevisionReview.svelte) — Shows exact-pair tool changes, configuration retention, and blockers inside the review drawer.
+- [Revision targets](./revision-targets.ts) — Composes target-specific reviews and fresh replacements for the inspected pair.
+- [HTTP revision draft](./http-revision-draft.ts) — Collects fresh inputs for configure actions only and clears secrets at the end of review.
 - [HTTP dependency review](./PortableRevisionDependencies.svelte) — Shows operation changes, raw access, retained and removed destinations, and fresh connection forms.
 - [Revision ID display](./PortableRevisionId.svelte) — Displays short identifiers with full values accessible.
-- [Revision state](./portable-revision-state.svelte.ts) — Owns the inspected pair, review-scoped HTTP drafts, apply acknowledgment and recovery after stale or unconfirmed outcomes.
+- [Revision state](./portable-revision-state.svelte.ts) — Owns the inspected pair, review-scoped target drafts, apply acknowledgment and recovery after stale or unconfirmed outcomes.
 - [Revision feedback](./portable-revision-feedback.ts) — Maps revision failures, configuration verdicts, and blocker codes to safe text.
 - [Revision state tests](./portable-revision-state.test.ts) — Covers obsolete responses, interlocks, receipt validation, stale state, and recovery.

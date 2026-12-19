@@ -32,8 +32,16 @@ class SetupSelection[D: TargetDeclaration]:
         return tuple(target.target_id for target in self.declarations)
 
     @property
+    def replaceable_target_ids(self) -> tuple[str, ...]:
+        return () if self.published else tuple(sorted(self.bound_target_ids))
+
+    @property
+    def missing_target_ids(self) -> tuple[str, ...]:
+        return tuple(name for name in self.target_ids if name not in self.bound_target_ids)
+
+    @property
     def eligible_target_ids(self) -> tuple[str, ...]:
-        return () if self.published else tuple(sorted(set(self.target_ids) - self.bound_target_ids))
+        return () if self.published else self.missing_target_ids
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { InMemoryPublicConfigurationProvider } from '../infrastructure/public-configuration.js';
 import { browserTransport } from '../infrastructure/transport.js';
-import { HttpSetupRoute } from './http-setup-route.js';
+import { PortableSetupRoute } from './portable-setup-route.js';
 
 const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
 const url = `/api/admin/connector-proposals/${id}`;
@@ -9,9 +9,9 @@ const ready = { status: 'ready', connector_id: 'cf32c49b-75ad-4109-a3d5-f13eff60
 const revisionId = 'c0d0a659-977a-4b54-86a6-0399e2c32d98';
 const signal = new AbortController().signal;
 
-function adapter(fetch: typeof globalThis.fetch): HttpSetupRoute {
+function adapter(fetch: typeof globalThis.fetch): PortableSetupRoute {
   const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: 'https://api.example.test/api', mcpBaseUrl: '/mcp' });
-  return new HttpSetupRoute(browserTransport({ configuration, fetch }));
+  return new PortableSetupRoute(browserTransport({ configuration, fetch }));
 }
 
 test('reads and writes only the protected same-origin setup resource without caching or disclosing the setup path in referrers', async (): Promise<void> => {

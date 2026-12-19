@@ -1,8 +1,8 @@
 <script lang="ts">
   import { flushSync, onMount, type Snippet } from 'svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
-  import HttpSetupStatus from '#lib/components/domains/connectors/portable/HttpSetupStatus.svelte';
-  import type { HttpSetupStatus as SetupStatus } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
+  import PortableSetupStatus from '#lib/components/domains/connectors/portable/PortableSetupStatus.svelte';
+  import type { PortableSetupStatus as SetupStatus } from '#lib/components/domains/connectors/portable/portable-setup-presentation.js';
 
   type Lifecycle = {
     readonly status: SetupStatus | undefined;
@@ -36,13 +36,13 @@
     <h1 class="admin-title" id={`${id}-heading`}>Finish connector setup</h1>
   </header>
   {#if state.status}
-    <HttpSetupStatus status={state.status}>
+    <PortableSetupStatus status={state.status}>
       {#snippet actions()}
         {#if state.status?.kind === 'retry'}
           <Button variant="secondary" onclick={state.checkStatus}>Check status</Button>
         {/if}
       {/snippet}
-    </HttpSetupStatus>
+    </PortableSetupStatus>
   {:else}
     {@render children()}
   {/if}

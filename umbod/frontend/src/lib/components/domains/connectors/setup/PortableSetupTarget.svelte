@@ -16,7 +16,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import PortableHttpDestinationFields from '#lib/components/domains/connectors/portable/PortableHttpDestinationFields.svelte';
-  import { httpAuthenticationLabels } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
+  import { httpAuthenticationLabels } from '#lib/components/domains/connectors/portable/portable-setup-presentation.js';
 
   let { proposal, target, requirement, children }: {
     proposal: Readonly<{

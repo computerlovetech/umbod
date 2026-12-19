@@ -1,14 +1,12 @@
 <script lang="ts">
   import PublicationStep from '#lib/components/domains/connectors/setup/PublicationStep.svelte';
   import SetupFrame from './SetupFrame.svelte';
-  import PortableHttpTokenFields from '#lib/components/domains/connectors/portable/PortableHttpTokenFields.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
-  import HttpSetupProposal from '#lib/components/domains/connectors/portable/HttpSetupProposal.svelte';
+  import PortableSetupProposal from '#lib/components/domains/connectors/portable/PortableSetupProposal.svelte';
   import PortableConfigurationFields from '#lib/components/domains/connectors/portable/PortableConfigurationFields.svelte';
-  import PortableSetupTarget from '#lib/components/domains/connectors/setup/PortableSetupTarget.svelte';
-  import type { HttpSetupState } from './http-setup-state.svelte.js';
+  import type { PortableSetupState } from './portable-setup-state.svelte.js';
 
-  let { state }: { state: HttpSetupState } = $props();
+  let { state }: { state: PortableSetupState } = $props();
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -22,21 +20,17 @@
       revisionId={state.publication.revisionId} status={state.publication.status}
       onPublish={state.publish} onFinish={state.finish} />
   {:else if state.proposal}
-    <HttpSetupProposal proposal={state.proposal} />
+    <PortableSetupProposal proposal={state.proposal} />
     <form method="post" autocomplete="off" novalidate onsubmit={submit}>
-      {#each state.targets as target (target.proposal.target_id)}
-        <PortableSetupTarget target={target.destinationFields} proposal={target.proposal} requirement={target.requirements.authentication}>
-          {#snippet children(targetId)}
-            <PortableHttpTokenFields id={targetId} draft={target} required readonly={!target.destination} />
-          {/snippet}
-        </PortableSetupTarget>
+      {#each state.targets as target (target.kind)}
+        <target.View draft={target.draft} />
       {/each}
       {#if state.fields.length}
         <PortableConfigurationFields {state} disabled={false} />
       {/if}
       {#if state.notice}<p role="alert">{state.notice}</p>{/if}
       <div class="actions">
-        <Button type="submit">{state.targets.length ? 'Save connection' : 'Save settings'}</Button>
+        <Button type="submit">{state.proposal.hasTargets ? 'Save connection' : 'Save settings'}</Button>
         <Button variant="secondary" onclick={state.cancel}>Cancel setup</Button>
       </div>
     </form>

@@ -1,3 +1,4 @@
+import { hasSetupTargets } from '#lib/admin/portable-connectors/domain/portable-setup.js';
 import { ConfigurationDraft, type RuntimeField } from '#lib/components/domains/connectors/portable/configuration-draft.js';
 import type { Action, Pin, Proposal, Request, Response, SetupHost } from './setup-host.js';
 
@@ -58,7 +59,7 @@ export class SetupSession {
     this.#proposal = result;
     this.#draft = new ConfigurationDraft(result.configuration);
     this.#submitted = false;
-    this.#phase = result.http_targets.length ? 'handoff' : 'edit';
+    this.#phase = hasSetupTargets(result) ? 'handoff' : 'edit';
   };
 
   save = async (): Promise<void> => {

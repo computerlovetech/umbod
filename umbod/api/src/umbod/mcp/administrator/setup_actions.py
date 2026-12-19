@@ -16,6 +16,7 @@ from umbod.core.connectors.portable.managed.administration import (
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.setup import PortableSetupService, NeedsAttention, Ready, SetupFailure, WaitingForUser
 from umbod.core.connectors.portable.setup.models import ConfigurationInput
+from umbod.mcp.portable_targets import TARGETS, TargetReviewFields
 from umbod.mcp.portable_drafts import PortableDraftAccess
 from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_is_error
 
@@ -26,7 +27,7 @@ type Administration = Callable[[], AbstractAsyncContextManager[ManagedPortableAd
 _RUNTIME_ERRORS = (ManagedCatalogUnavailable, ManagedConnectorNotFound, PortableRuntimeConflict, PortableRuntimeUnavailable)
 _REVIEW = TypeAdapter(WaitingForUser)
 _REVIEW_FIELDS = {
-    "connector_id", "connector_name", "active_revision_id", "targets", "expires_at", "configuration_fields",
+    "connector_id", "connector_name", "active_revision_id", "expires_at", "configuration_fields",
 }
 
 
@@ -87,7 +88,8 @@ class _SetupActionTool(Tool):
     async def _pending(self, request: _Action, current: WaitingForUser) -> ToolResult:
         if request["action"] == "review":
             fields = _REVIEW.dump_python(current, mode="json", include=_REVIEW_FIELDS)
-            fields["http_targets"] = fields.pop("targets")
+            targets = TargetReviewFields.model_validate(TARGETS.reviews(current.targets))
+            fields.update(targets.model_dump(mode="json"))
             settings = {
                 field.name: current.configuration[field.name]
                 for field in current.configuration_fields if field.name in current.configuration

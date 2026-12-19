@@ -2,7 +2,7 @@
   import { httpsOriginMessage, type HttpAuthenticationType, type HttpRequirements } from '#lib/portable-http.js';
   import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
   import Select from '#lib/components/primitives/selection/Select.svelte';
-  import { httpAuthenticationLabels, httpRequirementLabels } from './http-setup-presentation.js';
+  import { httpAuthenticationLabels, httpRequirementLabels } from './portable-setup-presentation.js';
 
   let { id, allowed, requirement, origin, originInvalid, authenticationType, authenticationInvalid = false, disabled, changeOrigin, changeAuthentication }: {
     id: string;

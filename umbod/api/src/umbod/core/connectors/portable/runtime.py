@@ -5,19 +5,17 @@ from hashlib import sha256
 from math import isfinite
 
 from pydantic import JsonValue
-from umbod_sdk.connectors.api.http import HttpTransport
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from .check_result import checked_configuration_result
 from .contracts import (
     PortableExecutionLimits,
-    PortableHttpAccess,
     PortableToolFailure,
     PortableToolResult,
     PreparedPortableConnector,
 )
 from .ports import PortableExecutionError, PortableExecutionTimeout, PortableOutputError, PortableSandbox, PortableSession
-from .targets import HTTP, HttpTargetInvocation, InvocationBindings, SandboxBindings, TargetCall, TargetRegistry
+from .targets import InvocationBindings, SandboxBindings, TargetBinding, TargetRegistry
 from .validation import (
     check_manifest_handlers,
     checked_result,
@@ -31,12 +29,11 @@ from .validation import (
 
 class PortableConnectorRuntime:
     def __init__(
-        self, sandbox: PortableSandbox, transport: HttpTransport, limits: PortableExecutionLimits, targets: TargetRegistry,
+        self, sandbox: PortableSandbox, limits: PortableExecutionLimits, targets: TargetRegistry,
     ) -> None:
-        if not isfinite(limits.deadline_seconds) or limits.deadline_seconds <= 0 or limits.max_http_calls < 0:
+        if not isfinite(limits.deadline_seconds) or limits.deadline_seconds <= 0:
             raise ValueError("Invalid portable execution limits")
         self._sandbox = sandbox
-        self._transport = transport
         self._limits = limits
         self._targets = targets
 
@@ -65,20 +62,7 @@ class PortableConnectorRuntime:
         operation: str,
         configuration: dict[str, JsonValue],
         arguments: dict[str, JsonValue],
-        access: PortableHttpAccess,
-    ) -> PortableToolResult:
-        return await self.invoke_tool_with_transport(
-            connector, operation, configuration, arguments, access, self._transport,
-        )
-
-    async def invoke_tool_with_transport(
-        self,
-        connector: PreparedPortableConnector,
-        operation: str,
-        configuration: dict[str, JsonValue],
-        arguments: dict[str, JsonValue],
-        access: PortableHttpAccess,
-        transport: HttpTransport,
+        *bindings: TargetBinding,
     ) -> PortableToolResult:
         async with self._deadline() as check_deadline:
             manifest = connector.manifest
@@ -90,7 +74,7 @@ class PortableConnectorRuntime:
             enforce_schema(tool["input_schema"], arguments, "Invalid portable tool arguments")
             result = await self._invoke(
                 connector, tool["handler_id"], {**arguments, "configuration": configuration}, check_deadline,
-                InvocationBindings(TargetCall(HTTP, HttpTargetInvocation(manifest, access, transport, self._limits.max_http_calls))),
+                InvocationBindings(*(bind(manifest) for bind in bindings)),
             )
             if isinstance(result, PortableToolFailure):
                 return result

@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { setupAttentionMessages, type HttpSetupStatus } from './http-setup-presentation.js';
+  import { setupAttentionMessages, type PortableSetupStatus } from './portable-setup-presentation.js';
 
-  let { status, actions }: { status: HttpSetupStatus; actions?: Snippet } = $props();
+  let { status, actions }: { status: PortableSetupStatus; actions?: Snippet } = $props();
 
   const progress = {
     loading: 'Loading connector setup…',

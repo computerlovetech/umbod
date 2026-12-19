@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { type HttpSetupProposal } from './http-setup-presentation.js';
+  import { type PortableSetupProposal } from './portable-setup-presentation.js';
 
-  let { proposal }: { proposal: HttpSetupProposal } = $props();
+  let { proposal }: { proposal: PortableSetupProposal } = $props();
 </script>
 
 <section aria-label="Agent proposal" class="proposal">

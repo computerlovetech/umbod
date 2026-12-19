@@ -1,60 +1,62 @@
 import type { PortableConfigurationState } from './portable-configuration-state.svelte.js';
-import type { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
+import type { EditorStep } from './target-editors.js';
 
-const configurationStep = { id: 'configuration', label: 'Configuration' } as const;
-const authenticationStep = { id: 'authentication', label: 'HTTP authentication' } as const;
-const summaryStep = { id: 'configuration', label: 'Setup summary' } as const;
-type Step = typeof configurationStep | typeof authenticationStep | typeof summaryStep;
+const configurationStep = { kind: 'configuration', label: 'Configuration' } as const;
+const summaryStep = { kind: 'configuration', label: 'Setup summary' } as const;
+type Step = typeof configurationStep | EditorStep | typeof summaryStep;
 
 export class PortableConfigurationWizardState {
-  #requested = $state<Step['id']>('configuration');
+  #requested = $state<Step['kind']>('configuration');
   #saving = $state(false);
   #refreshing = $state(false);
   #refreshFailed = $state(false);
 
   constructor(
     readonly configuration: PortableConfigurationState,
-    readonly authentication: PortableHttpAuthenticationState | undefined,
+    readonly editors: readonly EditorStep[],
     private readonly refreshWorkspace: () => Promise<boolean>,
     private readonly runtimeLoading: () => boolean
   ) {}
 
   get steps(): readonly Step[] {
-    const hasAuthentication = Boolean(this.authentication?.targets.length || this.authentication?.notice);
-    if (!hasAuthentication) return [this.configuration.fields.length ? configurationStep : summaryStep];
-    return this.configuration.fields.length ? [configurationStep, authenticationStep] : [authenticationStep];
+    const visible = this.editors.filter(({ editor }) => editor.visible);
+    if (this.configuration.fields.length) return [configurationStep, ...visible];
+    return visible.length ? visible : [summaryStep];
   }
 
-  get step(): Step { return this.steps.find(({ id }) => id === this.#requested) ?? this.steps[0]; }
+  get loading(): EditorStep | undefined { return this.editors.find(({ editor }) => editor.loading); }
+  get failed(): EditorStep | undefined { return this.editors.find(({ editor }) => editor.discoveryFailed); }
+  get current(): EditorStep | undefined { return this.editors.find(({ kind }) => kind === this.step.kind); }
+
+  get step(): Step { return this.steps.find(({ kind }) => kind === this.#requested) ?? this.steps[0]; }
   get canGoBack(): boolean { return this.step !== this.steps[0]; }
   get hasNext(): boolean { return this.step !== this.steps.at(-1); }
   get saving(): boolean { return this.#saving; }
-  get busy(): boolean { return this.#saving || this.#refreshing || this.configuration.savingDisabled || (this.authentication?.busy ?? false); }
+  get busy(): boolean { return this.#saving || this.#refreshing || this.configuration.savingDisabled || this.editors.some(({ editor }) => editor.busy); }
   get refreshFailed(): boolean { return this.#refreshFailed; }
   get canSave(): boolean {
-    const notice = this.authentication?.notice;
-    return !this.busy && !this.runtimeLoading() && !this.authentication?.loading && (!notice || notice.kind === 'success') &&
-      this.authentication?.valid !== false && (this.configuration.changed || this.authentication?.changed === true);
+    return !this.busy && !this.runtimeLoading() && !this.loading && this.editors.every(({ editor }) => editor.valid) &&
+      (this.configuration.changed || this.editors.some(({ editor }) => editor.changed));
   }
 
   open = (): (() => void) => {
     this.#requested = 'configuration';
     this.#refreshFailed = false;
     this.configuration.initialize();
-    const closeAuthentication = this.authentication?.open();
+    const cleanup = this.editors.map(({ editor }) => editor.open());
     return () => {
       this.configuration.resetCheck();
-      closeAuthentication?.();
+      for (const close of cleanup) close();
     };
   };
 
   back = (): void => {
-    if (!this.busy) this.#requested = 'configuration';
+    if (!this.busy && this.canGoBack) this.#requested = this.steps[this.steps.indexOf(this.step) - 1].kind;
   };
 
-  reloadAuthentication = async (): Promise<void> => {
-    if (!this.authentication || this.busy) return;
-    await Promise.all([this.authentication.load(), this.refreshStatus()]);
+  reload = async (step: EditorStep): Promise<void> => {
+    if (this.busy || !this.editors.includes(step)) return;
+    await Promise.all([step.editor.load(), this.refreshStatus()]);
   };
 
   revisionChanged = (): void => {
@@ -76,9 +78,11 @@ export class PortableConfigurationWizardState {
   };
 
   advance = async (): Promise<void> => {
-    if (this.busy || this.configuration.status !== 'ready' || this.authentication?.loading) return;
+    if (this.busy || this.configuration.status !== 'ready' || this.loading) return;
     if (this.hasNext) {
-      if (this.configuration.validate()) this.#requested = 'authentication';
+      if (this.configuration.validate() && (!this.current || this.current.editor.valid)) {
+        this.#requested = this.steps[this.steps.indexOf(this.step) + 1].kind;
+      }
       return;
     }
     if (!this.canSave) return;
@@ -101,7 +105,13 @@ export class PortableConfigurationWizardState {
   async #persist(): Promise<void> {
     try {
       if (await this.#saveConfiguration()) {
-        if (this.authentication?.changed) await this.authentication.save();
+        for (const { kind, editor } of this.editors) {
+          if (editor.changed && !await editor.save()) {
+            this.#requested = kind;
+            for (const other of this.editors) if (other.editor !== editor) other.editor.clearDrafts();
+            break;
+          }
+        }
       } else {
         this.#requested = 'configuration';
       }
@@ -112,7 +122,9 @@ export class PortableConfigurationWizardState {
 
   async #saveConfiguration(): Promise<boolean> {
     if (!this.configuration.changed || await this.configuration.save()) return true;
-    if (this.configuration.status === 'load-error') this.authentication?.clearDrafts();
+    if (this.configuration.status === 'load-error') {
+      for (const { editor } of this.editors) editor.clearDrafts();
+    }
     return false;
   }
 }

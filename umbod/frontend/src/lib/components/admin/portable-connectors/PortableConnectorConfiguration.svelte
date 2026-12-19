@@ -3,12 +3,11 @@
   import PortableConfigurationFields from '#lib/components/domains/connectors/portable/PortableConfigurationFields.svelte';
   import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
-  import PortableConnectorHttpAuthentication from './PortableConnectorHttpAuthentication.svelte';
+  import type { EditorStep } from './target-editors.js';
   import type { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
 
   let { wizard }: { wizard: PortableConfigurationWizardState } = $props();
   const state = $derived(wizard.configuration);
-  const authentication = $derived(wizard.authentication);
   const id = $props.id();
 
   onMount(() => wizard.open());
@@ -28,13 +27,17 @@
 
   async function focusStep(focusHeading: boolean): Promise<void> {
     await tick();
-    const invalidField = wizard.step.id === 'configuration'
+    const invalidField = wizard.step.kind === 'configuration'
       ? document.getElementById(`${id}-form`)?.querySelector<HTMLElement>('[aria-invalid="true"]')
       : undefined;
     if (invalidField) invalidField.focus();
     else if (focusHeading) document.getElementById(`${id}-step`)?.focus();
   }
 </script>
+
+{#snippet panel(step: EditorStep)}
+  <step.View editor={step.editor} reload={() => wizard.reload(step)} disabled={wizard.busy} />
+{/snippet}
 
 <section aria-labelledby={`${id}-connector`}>
   <h3 id={`${id}-connector`}>{state.connector.name}</h3>
@@ -43,14 +46,14 @@
   {:else if state.status === 'load-error'}
     <p role="alert">Could not load the portable connector configuration.</p>
     <Button variant="secondary" onclick={state.load}>Reload configuration</Button>
-  {:else if authentication?.loading}
-    <p role="status">Loading HTTP authentication…</p>
-  {:else if authentication?.discoveryFailed}
-    <PortableConnectorHttpAuthentication state={authentication} reload={wizard.reloadAuthentication} disabled={wizard.busy} />
+  {:else if wizard.loading}
+    <p role="status">Loading {wizard.loading.label}…</p>
+  {:else if wizard.failed}
+    {@render panel(wizard.failed)}
   {:else}
     {#if wizard.steps.length > 1}
       <ol aria-label="Configuration steps" role="list">
-        {#each wizard.steps as step, index (step.id)}
+        {#each wizard.steps as step, index (step.kind)}
           <li aria-current={wizard.step === step ? 'step' : undefined}>
             <span class="step-number">{index + 1}</span> {step.label}
           </li>
@@ -59,14 +62,14 @@
     {/if}
     <h4 id={`${id}-step`} tabindex="-1">{wizard.step.label}</h4>
     <form id={`${id}-form`} aria-labelledby={`${id}-step`} aria-busy={wizard.saving || state.checkStatus === 'checking'} onsubmit={submit} novalidate>
-      {#if wizard.step.id === 'configuration'}
+      {#if wizard.step.kind === 'configuration'}
         {#if state.fields.length}
           <PortableConfigurationFields {state} disabled={state.editingDisabled || wizard.saving} />
         {:else}
           <p>No configuration fields.</p>
         {/if}
-      {:else if authentication}
-        <PortableConnectorHttpAuthentication state={authentication} reload={wizard.reloadAuthentication} disabled={wizard.busy} />
+      {:else if wizard.current}
+        {@render panel(wizard.current)}
       {/if}
       {#if state.checkStatus === 'rejected' || state.checkStatus === 'failed'}
         {@const message = state.checkFeedback}

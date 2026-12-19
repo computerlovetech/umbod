@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import TypeAdapter
 
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorQueries, DownstreamConnectorUpdater
+from umbod.core.connectors.native.setup import NativePending
 from umbod.core.connectors.proposals import ProposalKind, resolve_proposal_kind
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.core.persistence.runtime import PersistenceStartupError
@@ -18,13 +19,10 @@ from .downstream_mcp.dependencies import get_downstream_connector_queries, get_d
 from .downstream_mcp.setup_approval import UpdateApproval, approve_downstream_update
 from .native import setup_routes as native
 from .portable import setup_routes as portable
-from .portable.dependencies import (
-    PortableCatalogAccess, PortableHttpAuthenticationAccess, PortableTargetInventoryAccess,
-    get_portable_connector_administration,
-)
+from .portable.dependencies import PortableAdministrationFactory
 from .portable.routes import PortableCatalogRoute
 from .portable.setup_dependencies import (
-    HttpSetupAccess, parse_setup_id, require_empty_body, require_http_setup_access, require_setup_access,
+    PortableSetupAccess, parse_setup_id, require_empty_body, require_portable_setup_access, require_setup_access,
 )
 from .portable.setup_errors import setup_not_found, setup_unavailable
 from .portable.setup_models import SetupApproval, SetupResponse
@@ -56,7 +54,7 @@ async def require_proposal_access(
     kind: Annotated[ProposalKind, Depends(get_proposal_kind)], settings: SystemSettingsAccess,
 ) -> ProposalKind:
     if kind == "portable":
-        await require_http_setup_access(settings)
+        await require_portable_setup_access(settings)
     return kind
 
 
@@ -66,7 +64,7 @@ AuthorizedKind = Annotated[ProposalKind, Depends(require_proposal_access)]
 @router.get("/{setup_id}")
 async def review_proposal(
     identifier: ProposalId, kind: AuthorizedKind, native_setup: native.SetupAccess,
-    downstream_setup: downstream.SetupAccess, portable_setup: HttpSetupAccess, cipher: native.ConfigurationCipher,
+    downstream_setup: downstream.SetupAccess, portable_setup: PortableSetupAccess, cipher: native.ConfigurationCipher,
 ) -> Review:
     if kind == "native":
         return native.review(await native_setup.browser_review(identifier, cipher))
@@ -79,12 +77,10 @@ PortableApproval = Callable[[], Awaitable[SetupResponse]]
 
 
 def get_portable_approval(
-    identifier: ProposalId, request: Request, setup: HttpSetupAccess, factories: Factories,
-    catalog: PortableCatalogAccess, pins: PortableTargetInventoryAccess, authentication: PortableHttpAuthenticationAccess,
+    identifier: ProposalId, request: Request, setup: PortableSetupAccess, administration: PortableAdministrationFactory,
 ) -> PortableApproval:
     async def approve() -> SetupResponse:
-        administration = await get_portable_connector_administration(catalog, pins, authentication, factories, request)
-        return await portable.approve_http_setup(identifier, request, setup, administration)
+        return await portable.approve_portable_setup(identifier, request, setup, await administration())
 
     return approve
 
@@ -111,11 +107,14 @@ async def approve_proposal(
 @router.post("/{setup_id}/cancel")
 async def cancel_proposal(
     identifier: ProposalId, kind: AuthorizedKind, request: Request, native_setup: native.SetupAccess,
-    downstream_setup: downstream.SetupAccess, portable_setup: HttpSetupAccess,
+    downstream_setup: downstream.SetupAccess, portable_setup: PortableSetupAccess,
 ) -> Review:
     await require_empty_body(request)
     if kind == "native":
-        return native.review(await native_setup.cancel(identifier))
+        cancelled = await native_setup.cancel(identifier)
+        if isinstance(cancelled, NativePending):
+            raise setup_unavailable()
+        return native.review(cancelled)
     if kind == "downstream_mcp":
         return downstream.review(await downstream_setup.cancel(identifier))
     return portable.review(await portable_setup.cancel(identifier))

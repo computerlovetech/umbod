@@ -11,7 +11,7 @@ export const httpRequirementLabels = {
   oauth2: 'OAuth2'
 } as const;
 
-export type HttpSetupProposal = Readonly<{
+export type PortableSetupProposal = Readonly<{
   connectorName: string;
   connectorId: string;
   revisionId: string;
@@ -27,6 +27,6 @@ export const setupAttentionMessages = {
   connector_unavailable: 'The connector is no longer available for setup. Ask the agent to check its current state.'
 };
 
-export type HttpSetupStatus =
+export type PortableSetupStatus =
   | { kind: 'loading' | 'saving' | 'cancelling' | 'checking' | 'opening' | 'unavailable' | 'retry' }
   | { kind: 'needs_attention'; reason: keyof typeof setupAttentionMessages };

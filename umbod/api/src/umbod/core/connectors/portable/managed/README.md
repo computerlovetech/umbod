@@ -25,8 +25,12 @@ description: Exact-revision submission, review, and application, administrator-o
 - [target_revision.py](./target_revision.py) — Plans retention, replacement and removal by target kind and validates the exact replacement set during review and switching.
 - [http_revision.py](./http_revision.py) — Checks HTTP declarations, operations and credential compatibility and binds administrator decisions to the reviewed state.
 - [target_binding_store.py](./target_binding_store.py) — Persists credential generations and replaces or clears bindings within the caller's transaction.
+- [binding_registry.py](./binding_registry.py) — Registers each inventory store for credential-free setup inspection and transactional deletion.
 - [http_binding_store.py](./http_binding_store.py) — Maps binding storage to the existing HTTP tables and publishes provider changes.
 - [revision_application.py](./revision_application.py) — Validates an exact compatible revision and the unchanged saved values before asking the store to switch.
+- [revision_registry.py](./revision_registry.py) — Combines per-kind evidence in canonical order and validates all replacements before switching bindings.
+- [revision_strategy.py](./revision_strategy.py) — Typed evidence, planning and transaction-scoped writes for managed target changes.
+- [http_revision_store.py](./http_revision_store.py) — Captures HTTP generations and coordinates retention, replacement and provider notifications.
 - [revision_application_store.py](./revision_application_store.py) — Reads coherent revision metadata and switches the pin, catalog, dependencies, and ready generation with one durable discovery change.
 
 # Administration

@@ -1,8 +1,7 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from json import dumps
-from uuid import UUID
 
 from pydantic import JsonValue
 from umbod_sdk.connectors.api.http_targets import HTTP_DECLARATIONS
@@ -14,6 +13,7 @@ from .http_authentication import (
 )
 from .http_inventory import ManagedHttpTargetDeclaration
 from .revision_inspection import CheckedRevisionPair
+from .revision_strategy import NoRevisionDependencies, RevisionContext, RevisionRequest
 from .target_revision import BindingAction, BindingPlan, TargetRevisionPolicy
 
 
@@ -40,8 +40,8 @@ class OperationChange:
 
 
 @dataclass(frozen=True, slots=True)
-class NoRevisionDependencies:
-    pass
+class ApplyPortableRevision(RevisionRequest):
+    http_authentication: dict[str, PortableHttpAuthentication] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,37 +99,26 @@ def _target_changes(previous: PortableHttpAuthenticationSnapshot, plan: HttpBind
     return tuple(changes)
 
 
-@dataclass(frozen=True, slots=True)
-class HttpRevisionPlan:
-    bindings: HttpBindingPlan
-    review: RevisionDependencies | NoRevisionDependencies
-
-    @property
-    def review_id(self) -> str:
-        return self.review.review_id if isinstance(self.review, RevisionDependencies) else ""
-
-
-def plan_http_revision(
-    pair: CheckedRevisionPair, previous: PortableHttpAuthenticationSnapshot, targets: tuple[ManagedHttpTargetDeclaration, ...],
-    connector_id: UUID, configuration_generation: UUID, publication_revision: int, binding_generations: Mapping[str, str],
-) -> HttpRevisionPlan:
-    plan = HTTP_REVISION.plan(previous.targets, targets, previous.configured)
+def review_http_revision(
+    context: RevisionContext, previous: PortableHttpAuthenticationSnapshot, targets: tuple[ManagedHttpTargetDeclaration, ...],
+    binding_generations: Mapping[str, str], plan: HttpBindingPlan,
+) -> RevisionDependencies | NoRevisionDependencies:
     if not plan.changes:
-        return HttpRevisionPlan(plan, NoRevisionDependencies())
+        return NoRevisionDependencies()
+    pair = context.pair
     candidate = pair.candidate.revision.receipt
     bindings = {
         key: (str(entry.version), entry.available, entry.authentication.model_dump(mode="json"))
         for key, entry in previous.configured.items()
     }
     evidence = (
-        str(connector_id), str(previous.active_revision_id), previous.pin.revision.source_sha256,
-        str(candidate.revision_id), candidate.source_sha256, pair.profile_id, str(configuration_generation),
-        publication_revision, bindings, binding_generations, [target.model_dump() for target in targets],
+        str(context.connector_id), str(previous.active_revision_id), previous.pin.revision.source_sha256,
+        str(candidate.revision_id), candidate.source_sha256, pair.profile_id, str(context.configuration_generation),
+        context.publication_revision, bindings, binding_generations, [target.model_dump() for target in targets],
         http_operations_digest(pair.candidate.manifest.http_operations),
     )
     review_id = sha256(dumps(evidence, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    review = RevisionDependencies(
+    return RevisionDependencies(
         review_id, bool(targets and not pair.candidate.manifest.http_operations),
         _operation_changes(pair), _target_changes(previous, plan),
     )
-    return HttpRevisionPlan(plan, review)

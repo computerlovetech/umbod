@@ -1,11 +1,11 @@
-import { httpTargetInput } from '#lib/admin/portable-connectors/domain/http-authentication.js';
-import { httpSetupApprovalSchema, type HttpSetupReview } from '#lib/admin/portable-connectors/domain/http-setup.js';
-import { TargetDraft, type Destination } from './target-draft.svelte.js';
-import type { HttpSetup, HttpSetupResult } from '#lib/admin/portable-connectors/http-setup-port.js';
+import { SvelteMap } from 'svelte/reactivity';
+import { portableSetupApprovalSchema, type PortableSetupReview } from '#lib/admin/portable-connectors/domain/portable-setup.js';
+import { setupTargets, type Retry } from './setup-targets.js';
+import type { PortableSetup, PortableSetupResult } from '#lib/admin/portable-connectors/portable-setup-port.js';
 import { ConfigurationDraft, type RuntimeField } from '#lib/components/domains/connectors/portable/configuration-draft.js';
-import type { HttpSetupProposal, HttpSetupStatus } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
+import type { PortableSetupProposal, PortableSetupStatus } from '#lib/components/domains/connectors/portable/portable-setup-presentation.js';
 
-type PendingReview = Extract<HttpSetupReview, { status: 'waiting_for_user' }>;
+type PendingReview = Extract<PortableSetupReview, { status: 'waiting_for_user' }>;
 
 type ReviewedSetup = Readonly<{
   setupId: string;
@@ -16,16 +16,16 @@ type ReviewedSetup = Readonly<{
 }>;
 
 type Publication = ReviewedSetup & Readonly<{
-  status: 'ready' | 'publishing' | Awaited<ReturnType<HttpSetup['publish']>>;
+  status: 'ready' | 'publishing' | Awaited<ReturnType<PortableSetup['publish']>>;
 }>;
 
 const requestTimeout = 15_000;
 
-export class HttpSetupState {
+export class PortableSetupState {
   #publication = $state.raw<Publication>();
   #review = $state.raw<PendingReview>();
-  #status = $state.raw<HttpSetupStatus | undefined>({ kind: 'loading' });
-  targets = $state.raw<readonly TargetDraft[]>([]);
+  #status = $state.raw<PortableSetupStatus | undefined>({ kind: 'loading' });
+  targets = $state.raw<ReturnType<typeof setupTargets>>([]);
   #configuration = $state.raw(new ConfigurationDraft({}));
   #submitted = $state(false);
   #notice = $state('');
@@ -33,25 +33,25 @@ export class HttpSetupState {
   #operation: AbortController | undefined;
   #retryDraft: Readonly<{
     identity: ReviewedSetup;
-    destinations: Readonly<Record<string, Destination>>;
+    retry: Retry;
     configuration: ConfigurationDraft;
   }> | undefined;
 
   constructor(
     private readonly id: string | undefined,
-    private readonly api: HttpSetup,
+    private readonly api: PortableSetup,
     private readonly openConnector: (connectorId: string) => void
   ) {}
 
   get publication(): Publication | undefined { return this.#publication; }
-  get status(): HttpSetupStatus | undefined { return this.#status; }
+  get status(): PortableSetupStatus | undefined { return this.#status; }
   get notice(): string { return this.#notice; }
-  get proposal(): HttpSetupProposal | undefined {
+  get proposal(): PortableSetupProposal | undefined {
     const review = this.#review;
     if (!review || this.#status) return undefined;
     return {
       connectorName: review.connector_name, connectorId: review.connector_id, revisionId: review.active_revision_id,
-      hasTargets: review.http_targets.length > 0
+      hasTargets: this.targets.some(({ draft }) => draft.populated)
     };
   }
 
@@ -98,19 +98,16 @@ export class HttpSetupState {
     if (!id || !review) return;
     this.#submitted = true;
     const configuration = this.#configuration.validate(this.fields);
-    for (const target of this.targets) target.validate();
-    if (this.targets.some((target) => !target.valid)) {
-      if (this.targets.some((target) => target.authenticationType === 'oauth2' && !target.valid)) {
-        this.#notice = 'Check the OAuth2 endpoint, scopes, client ID and client secret.';
-      }
+    const errors = this.targets.map(({ draft }) => draft.validate());
+    if (errors.some((error) => error !== undefined)) {
+      this.#notice = errors.filter(Boolean).join(' ');
       return;
     }
-    const approval = httpSetupApprovalSchema.safeParse({
-      configuration,
-      http_targets: Object.fromEntries(this.targets.map((target) => [target.proposal.target_id, httpTargetInput(target)]))
-    });
+    const approval = portableSetupApprovalSchema.safeParse(
+      this.targets.reduce((input, { draft }) => ({ ...input, ...draft.approval() }), { configuration })
+    );
     if (!approval.success) return;
-    for (const target of this.targets) target.clearToken();
+    for (const { draft } of this.targets) draft.clear();
     this.#notice = '';
     const identity: ReviewedSetup = {
       setupId: id, connectorId: review.connector_id, revisionId: review.active_revision_id,
@@ -120,10 +117,10 @@ export class HttpSetupState {
       (result) => this.#completeApproval(result, identity));
   };
 
-  #completeApproval(result: HttpSetupResult, identity: ReviewedSetup): void {
+  #completeApproval(result: PortableSetupResult, identity: ReviewedSetup): void {
     if (result.kind === 'invalid' && this.#review && this.#unexpired(this.#review)) {
-      for (const target of this.targets) target.reject(result.fields);
-      this.#notice = result.fields.some((location) => location[1] === 'configuration') || !this.targets.length
+      for (const { draft } of this.targets) draft.reject(result.fields);
+      this.#notice = result.fields.some((location) => location[1] === 'configuration') || !this.targets.some(({ draft }) => draft.populated)
         ? 'Nothing was saved. Umbod could not validate the connector configuration. Review the settings and try again.'
         : 'The connection was not saved. Check the connection settings.';
       this.#status = undefined;
@@ -132,7 +129,7 @@ export class HttpSetupState {
     if (result.kind === 'unknown' || (result.kind === 'review' && result.review.status === 'waiting_for_user')) {
       this.#retryDraft = {
         identity,
-        destinations: Object.fromEntries(this.targets.map((target) => [target.proposal.target_id, target.settings])),
+        retry: new SvelteMap(this.targets.map(({ kind, draft }) => [kind, draft.retry()])),
         configuration: this.#configuration
       };
     }
@@ -180,7 +177,7 @@ export class HttpSetupState {
     return undefined;
   }
 
-  #finishWrite(result: HttpSetupResult): void {
+  #finishWrite(result: PortableSetupResult): void {
     if (result.kind === 'unavailable' || (result.kind === 'review' && result.review.status !== 'waiting_for_user')) {
       this.#accept(result);
       return;
@@ -201,8 +198,8 @@ export class HttpSetupState {
 
   async #run(
     progress: 'loading' | 'checking' | 'saving' | 'cancelling',
-    operation: (signal: AbortSignal) => Promise<HttpSetupResult>,
-    complete: (result: HttpSetupResult) => void
+    operation: (signal: AbortSignal) => Promise<PortableSetupResult>,
+    complete: (result: PortableSetupResult) => void
   ): Promise<void> {
     this.#status = { kind: progress };
     await this.#request(operation, { kind: 'unknown' }, complete);
@@ -223,7 +220,7 @@ export class HttpSetupState {
     this.openConnector(connectorId);
   }
 
-  #accept(result: HttpSetupResult, identity?: ReviewedSetup): void {
+  #accept(result: PortableSetupResult, identity?: ReviewedSetup): void {
     this.#resetReview();
     const previous = this.#retryDraft;
     if (result.kind !== 'unknown') this.#retryDraft = undefined;
@@ -251,7 +248,7 @@ export class HttpSetupState {
           this.#status = { kind: 'needs_attention', reason: 'revision_changed' };
           return;
         }
-        this.#openReview(review, previous?.destinations);
+        this.#openReview(review, previous?.retry);
         if (previous && this.#review) {
           if (this.fields.length) this.#configuration = previous.configuration;
           this.#notice = 'The save was not confirmed. Review the settings before saving again.';
@@ -260,15 +257,14 @@ export class HttpSetupState {
     }
   }
 
-  #openReview(review: PendingReview, destinations: Readonly<Record<string, Destination>> | undefined): void {
+  #openReview(review: PendingReview, retry: Retry | undefined): void {
     if (!this.#unexpired(review)) {
       this.#status = { kind: 'needs_attention', reason: 'expired' };
       return;
     }
     this.#review = review;
     this.#configuration = new ConfigurationDraft(review.configuration);
-    this.targets = review.http_targets.map((target) => new TargetDraft(target,
-      destinations && Object.hasOwn(destinations, target.target_id) ? destinations[target.target_id] : target, this.#clearNotice));
+    this.targets = setupTargets(review, this.#clearNotice, retry);
     this.#status = undefined;
     this.#deadline = setTimeout(this.checkStatus, Date.parse(review.expires_at) - Date.now());
   }
@@ -283,7 +279,7 @@ export class HttpSetupState {
     this.#review = undefined;
     this.#configuration = new ConfigurationDraft({});
     this.#submitted = false;
-    for (const target of this.targets) target.clearToken();
+    for (const { draft } of this.targets) draft.clear();
     this.targets = [];
     this.#notice = '';
   }

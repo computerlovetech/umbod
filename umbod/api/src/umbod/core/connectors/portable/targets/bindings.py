@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
+from ..contracts import PortableManifest
 from ..ports import PortableExecutionError
 from .registry import TargetKind, TargetRegistry
 
@@ -12,6 +13,9 @@ from .registry import TargetKind, TargetRegistry
 class TargetCall[Invocation, Dispatch]:
     kind: TargetKind[Invocation, Dispatch]
     invocation: Invocation = field(repr=False)
+
+
+type TargetBinding = Callable[[PortableManifest], TargetCall[Any, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,13 +40,15 @@ class InvocationBindings:
         if len({kind.kind_id for kind in kinds}) != len(calls):
             raise PortableExecutionError("Duplicate sandbox target")
         self._pending = calls
+        self._consumed = False
         self._active: dict[TargetKind[Any, Any], Any] = {}
         self.sandbox = SandboxBindings(kinds, MappingProxyType(self._active))
 
     @asynccontextmanager
     async def activate(self, registry: TargetRegistry) -> AsyncIterator[None]:
-        if not self._pending:
+        if self._consumed:
             raise PortableExecutionError("Sandbox bindings cannot be activated")
+        self._consumed = True
         calls, self._pending = self._pending, ()
         async with AsyncExitStack() as stack:
             opened = {

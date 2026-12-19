@@ -17,6 +17,7 @@ from umbod.core.connectors.portable.managed.http_authentication_store import Dat
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.readiness import prepare_portable_bundle
 from umbod.core.connectors.portable.managed.revision_application import RevisionApplyError, RevisionApplyErrorCode
+from umbod.core.connectors.portable.managed.http_revision_store import HttpRevisionStrategy
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionReviewStore
 from umbod.core.connectors.portable.managed.revision_review import PortableRevisionStatus
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection, PortableToolAdmission, read_portable_admission
@@ -76,7 +77,7 @@ async def test_status_uses_same_sqlite_snapshot_for_active_pin_and_shared_head(
     try:
         scenario = RevisionApplyScenario(persistence.database, RevisionTestRuntime())
         _, original, command = await prepare_apply_scenario(scenario)
-        store = DatabaseRevisionReviewStore(scenario.database, scenario.http)
+        store = DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http))
         find_shared_draft = revision_application_store.find_shared_draft
 
         async def advance_before_head_read(session: ReadSession, draft_id: UUID) -> DraftRow | DraftReadFailure:

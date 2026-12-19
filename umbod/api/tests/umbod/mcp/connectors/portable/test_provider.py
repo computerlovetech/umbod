@@ -57,9 +57,9 @@ from umbod.core.connectors.http_authorization import (
     TrustedBearerAuthorization,
 )
 from umbod.core.connectors.native.runtime import ConnectorRuntime
+from umbod.core.connectors.portable.targets import HttpBinding, TargetBinding
 from umbod.core.connectors.portable.contracts import (
     PortableFailureCode,
-    PortableHttpAccess,
     PortableToolFailure,
     PortableToolResult,
     PreparedPortableConnector,
@@ -86,6 +86,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.http_revision_store import HttpRevisionEvidence, HttpRevisionStrategy, HttpRevisionWrite
 from umbod.core.connectors.portable.managed.models import (
     InactiveConnectorSnapshot,
     ManagedConnectorReceipt,
@@ -229,33 +230,23 @@ class _Runtime:
         operation: str,
         configuration: dict[str, JsonValue],
         arguments: dict[str, JsonValue],
-        access: PortableHttpAccess,
+        *bindings: TargetBinding,
     ) -> PortableToolResult:
-        assert not access.approved_targets
+        bind, = bindings
+        binding = bind(connector.manifest).invocation.binding
+        assert isinstance(binding, HttpBinding)
+        assert binding.approved_targets == {target.target_id for target in self.targets}
         self.invocations.append(operation)
         if self.after_invoke is not None:
             await self.after_invoke()
+        if self.targets:
+            assert configuration == {}
+            return (await binding.transport.send(_HTTP_REQUEST)).status
         if operation in self.results:
             return self.results[operation]
         if operation in _PARAMETERIZED_OPERATIONS:
             return {"operation": operation, "arguments": arguments}
         return "Hallo, world!"
-
-    async def invoke_tool_with_transport(
-        self,
-        connector: PreparedPortableConnector,
-        operation: str,
-        configuration: dict[str, JsonValue],
-        arguments: dict[str, JsonValue],
-        access: PortableHttpAccess,
-        transport: HttpTransport,
-    ) -> JsonValue:
-        assert access.approved_targets == {target.target_id for target in self.targets}
-        assert configuration == {}
-        self.invocations.append(operation)
-        if self.after_invoke is not None:
-            await self.after_invoke()
-        return (await transport.send(_HTTP_REQUEST)).status
 
 
 class _BearerVerifier(TokenVerifier):
@@ -1089,9 +1080,9 @@ async def test_policy_change_during_preparation_prevents_portable_dispatch(monke
 
 async def _switch_ready_pin(session: _Session) -> None:
     store = DatabaseRevisionApplicationStore(
-        session.database, DatabasePortableHttpAuthenticationStore(
+        session.database, HttpRevisionStrategy(DatabasePortableHttpAuthenticationStore(
             session.database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True,
-        ),
+        )),
     )
     current = await store.read_snapshot(session.connector_id)
     active = current.active_pin
@@ -1100,13 +1091,15 @@ async def _switch_ready_pin(session: _Session) -> None:
         active.revision.revision_id, "new pinned source",
     )
     assert isinstance(candidate, DraftReceipt)
+    assert isinstance(current.evidence, HttpRevisionEvidence)
     await store.switch(PreparedRevisionSwitch(
         current, EffectivePortablePin(candidate, active.profile_id),
         InactiveConnectorSnapshot(
             current.declared_connector_id, "New greeting", "Greets the caller", json_snapshot(_SCHEMA),
             current.tools, "New greeting capability",
             targets=http_inventory(),
-        ), {},
+        ),
+        HttpRevisionWrite(current.evidence.store, session.connector_id, current.evidence.previous, candidate.revision_id, (), {}),
     ))
 
 

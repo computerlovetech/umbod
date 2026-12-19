@@ -1,3 +1,4 @@
+import { HttpRevisionDraft } from './http-revision-draft.js';
 import { expect, test, vi } from 'vitest';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import {
@@ -82,7 +83,9 @@ test('requires fresh OAuth2 credentials and all required scopes for revision app
   await state.reload();
   await state.inspect();
   if (state.inspection?.phase !== 'reviewed') throw new Error('Missing inspection');
-  const draft = state.inspection.drafts.get('tracker');
+  const review = state.inspection.targets[0].review;
+  if (!(review instanceof HttpRevisionDraft)) throw new Error('Missing HTTP review');
+  const draft = review.drafts.get('tracker');
   if (!draft) throw new Error('Missing configuration');
   draft.changeAuthentication('none');
   expect(draft.authenticationType).toBe('oauth2');
@@ -123,7 +126,9 @@ test.each(['close', 'stale', 'denied', 'dispose'])('clears entered credentials o
   await state.reload();
   await state.inspect();
   if (state.inspection?.phase !== 'reviewed') throw new Error('Missing inspection');
-  const draft = state.inspection.drafts.get('tracker');
+  const review = state.inspection.targets[0].review;
+  if (!(review instanceof HttpRevisionDraft)) throw new Error('Missing HTTP review');
+  const draft = review.drafts.get('tracker');
   if (!draft) throw new Error('Missing configuration');
   draft.changeOrigin('https://tracker.example');
   draft.changeAuthentication('bearer');

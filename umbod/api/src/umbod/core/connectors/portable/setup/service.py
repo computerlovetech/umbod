@@ -12,7 +12,7 @@ from umbod.core.connectors.native_setup_schema import native_key_in_use
 from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS, SetupReceipt, utc_now
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import (
-    AllFields, Database, DatabaseSession, DeleteQuery, Equals, Field, LessThan, Query,
+    AllFields, Database, DatabaseSession, DeleteQuery, Field, LessThan, Query,
     PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, ReadSession, TransactionMode,
     Unordered, UpsertCommand,
 )
@@ -20,8 +20,8 @@ from umbod.core.publishing.stores.schema import (
     PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_PROJECTION, PUBLICATION_STATE_TABLE,
 )
 from umbod.core.system_settings.store import portable_authoring_disabled_in_session
-from umbod.proxies import Model
 
+from ..queries import matches_text
 from ..managed.catalog import check_configuration
 from ..managed.catalog_models import SavedConfiguration, UnsavedConfiguration
 from ..managed.configuration_schema import UnsupportedManagedConfiguration, pinned_configuration_fields
@@ -54,13 +54,9 @@ class _Approval:
 type _Operation = _Action | PrepareSetup | _Approval
 
 
-def _equals[Row: Model](key: Field[Row, str], value: str) -> Equals[Row, object]:
-    return cast(Equals[Row, object], Equals(key, value))
-
-
 async def is_published(session: ReadSession, connector_id: UUID) -> bool:
     row = await session.find_one(PUBLICATION_STATE_TABLE, Query(
-        _equals(PUBLICATION_STATE_CONNECTOR_ID, portable_permission_id(connector_id)),
+        matches_text(PUBLICATION_STATE_CONNECTOR_ID, portable_permission_id(connector_id)),
         PUBLICATION_STATE_PROJECTION, Unordered(),
     ))
     return row is not None and row.published
@@ -138,7 +134,7 @@ class PortableSetupService:
                 now = int(self._clock().timestamp())
                 expired = cast(LessThan[SetupRow, object], LessThan(PURGE_AT, now + 1))
                 await session.delete(SETUPS, DeleteQuery(expired))
-                row = await session.find_one(SETUPS, Query[SetupRow, SetupRow](_equals(field, str(key)), AllFields(), Unordered()))
+                row = await session.find_one(SETUPS, Query[SetupRow, SetupRow](matches_text(field, str(key)), AllFields(), Unordered()))
                 if row is None:
                     if not isinstance(operation, PrepareSetup):
                         return SetupFailure("not_found")
@@ -153,7 +149,7 @@ class PortableSetupService:
 
     async def _prepare(self, session: DatabaseSession, command: PrepareSetup, now: int) -> SetupResult:
         existing = await session.find_one(downstream.SETUPS, Query[downstream.ReviewRow, downstream.ReviewRow](
-            _equals(downstream.IDEMPOTENCY_KEY, str(command.idempotency_key)), AllFields(), Unordered(),
+            matches_text(downstream.IDEMPOTENCY_KEY, str(command.idempotency_key)), AllFields(), Unordered(),
         ))
         if (existing and existing.purge_at > now) or await native_key_in_use(session, command.idempotency_key, now):
             return SetupFailure("idempotency_conflict")
@@ -268,7 +264,7 @@ async def saved_setup_matches(
     snapshot = SetupSnapshot(expected_revision_id, report.snapshots)
     if await portable_authoring_disabled_in_session(session):
         return False
-    row = await session.find_one(SETUPS, Query[SetupRow, SetupRow](_equals(SETUP_ID, str(setup_id)), AllFields(), Unordered()))
+    row = await session.find_one(SETUPS, Query[SetupRow, SetupRow](matches_text(SETUP_ID, str(setup_id)), AllFields(), Unordered()))
     if row is None or row.record.expires_at <= int(utc_now().timestamp()):
         return False
     record = row.record

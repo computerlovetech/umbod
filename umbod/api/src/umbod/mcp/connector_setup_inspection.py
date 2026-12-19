@@ -11,13 +11,12 @@ from umbod.core.connectors.downstream_mcp.setup.authentication import Credential
 from umbod.core.connectors.downstream_mcp.setup.inspection import inspect_downstream_setup
 from umbod.core.connectors.native.setup import NativeField, NativeSetupService
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
-from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.setup import SetupFailure
-from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable.setup.inspection import inspect_portable_setup
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.core.persistence import Database
 
+from .portable_targets import TARGET_LABELS, TARGETS, TargetInspection, inspect_targets
 from .administrator.envelopes import OperationResult
 from .connector_setup_contracts import DownstreamConfiguration, DownstreamReference, NativeReference, SetupContract, SetupRevision
 
@@ -67,19 +66,13 @@ class NativeSetup(SetupContract):
     fields: tuple[NativeField, ...]
 
 
-class PortableSetup(SetupContract):
+class PortableSetup(TargetInspection, SetupContract):
     connector: PortableReference
     active_revision_id: UUID
     published: bool
     configuration_saved: bool
     fields: tuple[ManagedConfigurationField, ...]
     missing_required_settings: tuple[str, ...]
-    bound_target_ids: tuple[str, ...]
-    missing_target_ids: tuple[str, ...]
-    http_targets: tuple[ManagedHttpTargetDeclaration, ...]
-    token_headers: dict[str, dict[str, str]]
-    eligible_target_ids: tuple[str, ...]
-    replaceable_target_ids: tuple[str, ...]
 
 
 NonPortableInspection = NewDownstreamSetup | ExistingDownstreamSetup | NativeSetup
@@ -117,17 +110,11 @@ class ConnectorSetupInspector:
         snapshot = await inspect_portable_setup(self.database, managed_id_from_permission_id(request.connector.connector_id))
         if isinstance(snapshot, SetupFailure):
             return snapshot
-        http = snapshot.for_kind(HTTP_INVENTORY)
         return PortableSetup(
             connector=request.connector, active_revision_id=snapshot.active_revision_id, published=snapshot.published,
             configuration_saved=snapshot.configuration_saved, fields=snapshot.fields,
             missing_required_settings=tuple(field.name for field in snapshot.fields if field.required and not snapshot.configuration_saved),
-            bound_target_ids=tuple(sorted(http.bound_target_ids)),
-            missing_target_ids=tuple(target for target in http.target_ids if target not in http.bound_target_ids),
-            http_targets=http.declarations,
-            token_headers={target.target_id: target.token_headers for target in http.declarations if target.token_headers},
-            eligible_target_ids=http.eligible_target_ids,
-            replaceable_target_ids=() if snapshot.published else tuple(sorted(http.bound_target_ids)),
+            **dict(inspect_targets(snapshot)),
         )
 
     async def _downstream(self, connector: DownstreamReference) -> ExistingDownstreamSetup | SetupFailure:
@@ -174,10 +161,10 @@ def inspection_guidance(result: Inspection) -> str:
         )
     if result.published:
         return guidance + "Published connectors cannot be changed through setup. Use Administration."
-    if not (result.fields or result.eligible_target_ids or result.replaceable_target_ids):
-        return guidance + "There are no settings or HTTP targets to configure."
+    if not (result.fields or any(entry.configurable(result) for entry in TARGETS.entries)):
+        return guidance + f"There are no settings or {TARGET_LABELS} targets to configure."
     return guidance + (
         "Use admin_apply with request.operation prepare_connector_setup and proposal.operation configure. Set proposal.expected_revision to active_revision_id and proposal.idempotency_key to a fresh UUID. Propose only desired settings and targets. "
-        "Use http_targets for authentication requirements and scopes. Use header_token for mapped headers. Leave OAuth endpoints and credentials for browser review. "
-        "Use action replace only for an explicitly requested change to a replaceable target. Saved values stay in the browser."
+        + "".join(entry.guidance for entry in TARGETS.entries)
+        + "Use action replace only for an explicitly requested change to a replaceable target. Saved values stay in the browser."
     )

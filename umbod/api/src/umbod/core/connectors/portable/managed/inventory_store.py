@@ -1,13 +1,14 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 from umbod.core.persistence import (
-    AllFields, AllOf, DatabaseSession, DeleteQuery, Equals, Field, InsertCommand, PersistenceDecodingError,
+    AllFields, AllOf, DatabaseSession, DeleteQuery, Field, InsertCommand, PersistenceDecodingError,
     Query, ReadSession, Table, Unordered,
 )
 
+from ..queries import matches_text
 from .catalog_models import ManagedToolInventory, ManagedToolInventoryAvailable
 from .http_inventory import HTTP_INVENTORY, HttpCatalogEvidence
 from .inventory_registry import MANAGED_TARGETS
@@ -38,7 +39,7 @@ class InventoryRows:
                 raise conflict()
 
     async def clear(self, session: DatabaseSession, connector_id: str) -> None:
-        condition = cast(Equals[ManagedTargetRow, object], Equals(self.connector, connector_id))
+        condition = matches_text(self.connector, connector_id)
         await session.delete(self.table, DeleteQuery(condition))
 
     async def read(
@@ -47,8 +48,8 @@ class InventoryRows:
         rows = await session.find_many(
             self.table,
             Query[ManagedTargetRow, ManagedTargetRow](AllOf((
-                cast(Equals[ManagedTargetRow, object], Equals(self.connector, str(connector_id))),
-                cast(Equals[ManagedTargetRow, object], Equals(self.revision, str(revision_id))),
+                matches_text(self.connector, str(connector_id)),
+                matches_text(self.revision, str(revision_id)),
             )), AllFields(), Unordered()),
         )
         descriptions = {row.target_id: row.description for row in rows}

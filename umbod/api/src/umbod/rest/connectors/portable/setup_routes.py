@@ -7,14 +7,16 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.connectors.portable.managed.administration import PortableRuntimeConflict, PortableRuntimeUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
-from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
 from umbod.core.connectors.portable.managed.configuration_schema import MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
-from umbod.core.connectors.portable.setup import http_approvals, NeedsAttention, Ready, SetupFailure, WaitingForUser
+from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, WaitingForUser
+
+from umbod.core.connectors.portable.setup.models import TargetReview
 
 from .dependencies import PortableAdministrationAccess
-from .request_body import MAX_AUTHENTICATION_BYTES, json_object
+from .request_body import json_object
+from .target_interfaces import MAX_TARGET_BYTES, TARGETS
 from .routes import PortableCatalogRoute
-from .setup_dependencies import HttpSetupAccess, parse_setup_id, require_http_setup_access, require_setup_access
+from .setup_dependencies import PortableSetupAccess, parse_setup_id, require_portable_setup_access, require_setup_access
 from .setup_errors import invalid_setup_request, setup_not_found, setup_unavailable, setup_write_unconfirmed
 from .setup_models import SetupApproval, SetupPublication, SetupResponse, approval_error_details, setup_response
 
@@ -24,7 +26,7 @@ router = APIRouter(
     prefix=HTTP_SETUP_PREFIX,
     route_class=PortableCatalogRoute,
     tags=["portable connector setup"],
-    dependencies=[Depends(require_setup_access), Depends(require_http_setup_access)],
+    dependencies=[Depends(require_setup_access), Depends(require_portable_setup_access)],
     responses={
         404: {"description": "Setup request not available"},
         422: {"description": "Invalid setup request"},
@@ -43,7 +45,7 @@ def _json_request(model: type[SetupPublication]) -> dict[str, object]:
 
 
 _APPROVAL_LIMIT = (
-    MAX_HTTP_TARGETS * MAX_AUTHENTICATION_BYTES
+    MAX_TARGET_BYTES
     + MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 512)
 )
 
@@ -58,17 +60,18 @@ async def _setup_body(request: Request, limit: int) -> object:
         raise invalid_setup_request() from None
 
 
-async def _approval_input(request: Request, setup: HttpSetupAccess, identifier: UUID) -> SetupApproval:
+async def _approval_input(request: Request, setup: PortableSetupAccess, identifier: UUID) -> SetupApproval:
     try:
         return SetupApproval.model_validate(await _setup_body(request, _APPROVAL_LIMIT))
     except ValidationError as error:
-        known_targets: set[str] = set()
+        targets: tuple[TargetReview, ...] = ()
+        names = {entry.field for entry in TARGETS.entries}
         issues = error.errors(include_input=False, include_context=False, include_url=False)
-        if any(len(issue["loc"]) > 1 and issue["loc"][0] == "http_targets" for issue in issues):
+        if any(len(issue["loc"]) > 1 and issue["loc"][0] in names for issue in issues):
             review = await setup.status_by_id(identifier)
             if isinstance(review, WaitingForUser):
-                known_targets = {target.target_id for target in review.targets}
-        raise HTTPException(422, detail=approval_error_details(issues, known_targets)) from None
+                targets = review.targets
+        raise HTTPException(422, detail=approval_error_details(issues, targets)) from None
 
 
 def review(result: WaitingForUser | Ready | NeedsAttention | SetupFailure) -> SetupResponse:
@@ -87,8 +90,8 @@ def review(result: WaitingForUser | Ready | NeedsAttention | SetupFailure) -> Se
             raise setup_unavailable()
 
 
-async def approve_http_setup(
-    identifier: UUID, request: Request, setup: HttpSetupAccess, administration: PortableAdministrationAccess,
+async def approve_portable_setup(
+    identifier: UUID, request: Request, setup: PortableSetupAccess, administration: PortableAdministrationAccess,
 ) -> SetupResponse:
     async def check_runtime(connector_id: UUID, configuration: dict[str, str]) -> bool:
         try:
@@ -98,7 +101,7 @@ async def approve_http_setup(
         return isinstance(checked, ConnectorConfigurationCheckResult) and checked.valid
 
     approval = await _approval_input(request, setup, identifier)
-    return review(await setup.approve(identifier, http_approvals(approval.http_targets), approval.configuration, check_runtime))
+    return review(await setup.approve(identifier, approval.bindings(), approval.configuration, check_runtime))
 
 
 @router.post(

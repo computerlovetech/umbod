@@ -1,12 +1,12 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { connectorWorkspaceHref } from '#lib/admin/unified-connectors.js';
-  import { httpSetupIdSchema } from '#lib/admin/portable-connectors/domain/http-setup.js';
+  import { portableSetupIdSchema } from '#lib/admin/portable-connectors/domain/portable-setup.js';
   import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
   import ConnectorSetupPage from '#lib/components/connector-setup/ConnectorSetupPage.svelte';
-  import { HttpSetupState } from '#lib/components/connector-setup/http-setup-state.svelte.js';
+  import { PortableSetupState } from '#lib/components/connector-setup/portable-setup-state.svelte.js';
 
-  const api = adminApi().httpSetup;
+  const api = adminApi().portableSetup;
 
   function openConnector(id: string): void {
     window.location.replace(connectorWorkspaceHref({ kind: 'portable', id }, null));
@@ -20,5 +20,5 @@
 </svelte:head>
 
 {#key page.params.setupId}
-  <ConnectorSetupPage state={new HttpSetupState(httpSetupIdSchema.safeParse(page.params.setupId).data, api, openConnector)} />
+  <ConnectorSetupPage state={new PortableSetupState(portableSetupIdSchema.safeParse(page.params.setupId).data, api, openConnector)} />
 {/key}

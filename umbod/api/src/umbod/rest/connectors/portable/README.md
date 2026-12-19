@@ -6,13 +6,16 @@ description: Administrator configuration checks, revision review and application
 
 # REST interface
 
-- [Canonical routes](./routes.py) — Manages HTTP authentication, runtime state and revision dependency review and application.
+- [Canonical routes](./routes.py) — Registers target routes and manages runtime state, revision review and application.
+- [target_interfaces.py](./target_interfaces.py) — Composes typed target adapters, request limits, approval mappings and revision inputs.
+- [http_routes.py](./http_routes.py) — Registers the HTTP authentication read, replacement and removal endpoints.
+- [http_models.py](./http_models.py) — HTTP authentication metadata, write-only credentials, safe error locations and revision dependencies.
 - [Setup handoff routes](./setup_routes.py) — Maps portable reviews, validates approvals and handles explicit publication against the reviewed revision.
 
 # Files
 - [dependencies.py](./dependencies.py) — Resolves administrator identity and injects request-scoped stores into shared portable administration.
 - [diagnostics.py](./diagnostics.py) — Reports unavailable post-save readiness checks without configuration data.
-- [models.py](./models.py) — Tool declarations, revision dependencies, authentication metadata and write-only credentials for administration and setup.
+- [models.py](./models.py) — Tool declarations and revision requests and responses.
 - [request_body.py](./request_body.py) — Bounds portable request bodies and rejects ambiguous JSON.
 - [setup_dependencies.py](./setup_dependencies.py) — Checks workspace identity, workspace origin, and the authoring switch before composing the encrypted setup service.
 - [setup_errors.py](./setup_errors.py) — Defines safe setup failure responses without request data.

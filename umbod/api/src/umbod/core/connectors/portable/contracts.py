@@ -62,11 +62,5 @@ class PreparedPortableConnector:
 
 
 @dataclass(frozen=True, slots=True)
-class PortableHttpAccess:
-    approved_targets: frozenset[str]
-
-
-@dataclass(frozen=True, slots=True)
 class PortableExecutionLimits:
     deadline_seconds: float
-    max_http_calls: int

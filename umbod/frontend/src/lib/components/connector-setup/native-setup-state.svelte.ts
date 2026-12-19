@@ -1,6 +1,6 @@
 import type { NativeField, NativePending } from '#lib/admin/native-setup/domain.js';
 import type { NativeResult, NativeSetup } from '#lib/admin/native-setup/port.js';
-import type { HttpSetupStatus } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
+import type { PortableSetupStatus } from '#lib/components/domains/connectors/portable/portable-setup-presentation.js';
 
 function validationError(field: NativeField, value: string, saved: boolean): string {
   if (!value || (field.secret && !value.trim())) return field.required && !(field.secret && saved) ? 'Enter a value.' : '';
@@ -14,7 +14,7 @@ function validationError(field: NativeField, value: string, saved: boolean): str
 
 export class NativeSetupState {
   #review = $state.raw<NativePending>();
-  #status = $state.raw<HttpSetupStatus | undefined>({ kind: 'loading' });
+  #status = $state.raw<PortableSetupStatus | undefined>({ kind: 'loading' });
   #draft = $state.raw<Record<string, string>>({});
   #ordered = $derived(this.#review?.fields.toSorted((a, b) => Number(a.secret) - Number(b.secret)) ?? []);
   #submitted = $state(false);
@@ -29,7 +29,7 @@ export class NativeSetupState {
     private readonly openConnector: (id: string) => void
   ) {}
 
-  get status(): HttpSetupStatus | undefined { return this.#status; }
+  get status(): PortableSetupStatus | undefined { return this.#status; }
   get connector(): string | undefined { return this.#review?.connector_name; }
   get connectorId(): string | undefined { return this.#review?.connector_id; }
   get fields(): readonly NativeField[] { return this.#ordered; }

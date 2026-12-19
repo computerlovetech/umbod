@@ -10,6 +10,7 @@ description: Shared administrator drafts, exact-revision managed submissions, an
 - [draft_validation/](./draft_validation/README.md) — Inspect a saved revision separately and return author-facing compatibility diagnostics.
 - [managed/](./managed/README.md) — Administrator-owned submission, pinned source, and readiness for portable tools.
 - [setup/](./setup/README.md) — Review settings and HTTP target changes together in the browser without passing credentials through MCP.
+- [queries.py](./queries.py) — Builds typed equality filters for portable setup, inventory and revision storage.
 - [targets/](./targets/README.md) — Host-selected execution strategies and invocation-scoped HTTP policy.
 - [runtime.py](./runtime.py) — Offline preparation, sandbox verification, deadlines and dispatch lifetime.
 - [contracts.py](./contracts.py) — Version 2 manifest, prepared connector snapshot, host grants, execution limits, and typed tool results with allowlisted failure codes.

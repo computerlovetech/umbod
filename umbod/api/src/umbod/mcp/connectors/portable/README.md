@@ -13,6 +13,7 @@ description: Authenticated direct, deferred and codemode MCP discovery and admis
 - [Permissions](./permissions.py) — Cached group grants for portable tool discovery.
 - [Execution](./execution.py) — Pinned preparation, version-scoped Ask approval, and final admission before guest execution.
 - [Responses](./responses.py) — Host-owned messages for explicit SDK failures. Ordinary JSON remains a successful payload.
+- [Target admission](./target_execution.py) — Requires every registered target snapshot to be ready on the admitted pin before building invocation bindings.
 - [HTTP access](./http_execution.py) — Rechecks admission before token exchange and API requests, and injects only compatible credentials.
 - [Shared approval](../native/approval.py) — Applies the MCP approval protocol, including denial for modern code-mode Ask calls.
 - [Request scope](./request.py) — Authenticated foreground requests on the shared endpoint only.

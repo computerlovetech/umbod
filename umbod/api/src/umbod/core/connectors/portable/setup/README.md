@@ -9,6 +9,7 @@ description: Browser review of portable connector settings and target changes.
 - [factory.py](./factory.py) — Registers setup strategies and credential-free inspection readers for each managed kind.
 - [targets.py](./targets.py) — Coordinates qualified references, idempotency evidence, binding generations and exact approval sets.
 - [http.py](./http.py) — Normalizes public origins, checks HTTP authentication requirements and installs approved bindings in the caller's session.
+- [interfaces.py](./interfaces.py) — Checks registered adapter ownership and combines typed target projections and review groups.
 - [inspection.py](./inspection.py) — Inspects pinned fields, authentication requirements, OAuth scopes and token slots without reading saved values or credentials.
 - [models.py](./models.py) — Secret-free preparation commands, review states and safe failures.
 - [ports.py](./ports.py) — Typed proposal, generation and session-bound binding contracts.

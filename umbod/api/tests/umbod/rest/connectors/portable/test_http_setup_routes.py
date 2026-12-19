@@ -32,7 +32,7 @@ from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFai
 from umbod.core.connectors.portable.setup.models import HttpTargetReview
 from umbod.core.system_settings import UpdatePortableConnectorSettings, create_system_settings_service_with_defaults
 from umbod.rest.authentication.deps import get_caller_context
-from umbod.rest.connectors.portable.setup_dependencies import get_http_setup_service
+from umbod.rest.connectors.portable.setup_dependencies import get_portable_setup_service
 from umbod.rest.connectors.portable.setup_routes import router as setup_router
 from umbod.rest.connectors.proposals import get_proposal_kind, router as proposals_router
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -124,7 +124,7 @@ def _application(
         return caller
 
     admin.dependency_overrides[get_proposal_kind] = proposal_kind
-    admin.dependency_overrides[get_http_setup_service] = get_test_service
+    admin.dependency_overrides[get_portable_setup_service] = get_test_service
     if caller is not None:
         admin.dependency_overrides[get_caller_context] = get_test_caller
     return app
@@ -179,7 +179,7 @@ def _setup_application(routes: FastApiTestApplicationFactory, service: SetupServ
         return service
 
     admin = routes.create()
-    admin.dependency_overrides[get_http_setup_service] = setup_service
+    admin.dependency_overrides[get_portable_setup_service] = setup_service
     admin.dependency_overrides[get_proposal_kind] = proposal_kind
     return portable_admin_application(admin, _settings(packaged=packaged, administrator=True))
 
@@ -228,10 +228,10 @@ def test_route_reuse_never_shares_application_state_or_overrides(reuse: bool) ->
     first = factory.create()
     second = factory.create()
     first.state.service = SetupService()
-    first.dependency_overrides[get_http_setup_service] = lambda: first.state.service
+    first.dependency_overrides[get_portable_setup_service] = lambda: first.state.service
     assert (first.routes[0] is second.routes[0]) is reuse
     assert first.routes is not second.routes
-    assert get_http_setup_service not in second.dependency_overrides
+    assert get_portable_setup_service not in second.dependency_overrides
     assert not hasattr(second.state, "service")
 
 

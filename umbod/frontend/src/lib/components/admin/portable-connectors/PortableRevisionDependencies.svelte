@@ -1,15 +1,15 @@
 <script lang="ts">
-  import type { PortableRevisionDependencies } from '#lib/admin/portable-connectors/domain/revision.js';
-  import { httpAuthenticationLabels, httpRequirementLabels } from '#lib/components/domains/connectors/portable/http-setup-presentation.js';
-  import type { HttpTargetDraft } from '#lib/components/domains/connectors/portable/http-target-draft.svelte.js';
+  import type { RevisionDraft } from './revision-targets.js';
+  import { HttpRevisionDraft } from './http-revision-draft.js';
+  import { httpAuthenticationLabels, httpRequirementLabels } from '#lib/components/domains/connectors/portable/portable-setup-presentation.js';
   import PortableHttpDestinationFields from '#lib/components/domains/connectors/portable/PortableHttpDestinationFields.svelte';
   import PortableHttpTokenFields from '#lib/components/domains/connectors/portable/PortableHttpTokenFields.svelte';
 
-  let { dependencies, drafts, applying }: {
-    dependencies: PortableRevisionDependencies;
-    drafts: ReadonlyMap<string, HttpTargetDraft>;
-    applying: boolean;
-  } = $props();
+  let { review, applying }: { review: RevisionDraft; applying: boolean } = $props();
+  const { dependencies, drafts } = $derived.by(() => {
+    if (!(review instanceof HttpRevisionDraft)) throw new Error('Invalid HTTP revision');
+    return review;
+  });
 
   const id = $props.id();
   const actions = { retain: 'Retain', configure: 'Configure', remove: 'Remove' };

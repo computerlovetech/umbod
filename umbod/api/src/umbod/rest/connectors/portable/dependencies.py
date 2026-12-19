@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
@@ -32,6 +33,7 @@ from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailab
 from umbod.core.connectors.portable.managed.revision_application import (
     PortableRevisionApplication, RevisionApplyError, RevisionApplyErrorCode,
 )
+from umbod.core.connectors.portable.managed.http_revision_store import revision_targets
 from umbod.core.connectors.portable.managed.revision_application_store import (
     DatabaseRevisionApplicationStore, DatabaseRevisionReviewStore,
 )
@@ -120,6 +122,19 @@ def get_portable_connector_deletion(database: PortableCatalogDatabase) -> Manage
 
 
 PortableDeletionAccess = Annotated[ManagedConnectorDeletion, Depends(get_portable_connector_deletion)]
+
+
+type AdministrationFactory = Callable[[], Awaitable[ManagedPortableAdministration]]
+
+
+def get_administration_factory(
+    catalog: PortableCatalogAccess, pins: PortableTargetInventoryAccess, authentication: PortableHttpAuthenticationAccess,
+    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)], request: Request,
+) -> AdministrationFactory:
+    return lambda: get_portable_connector_administration(catalog, pins, authentication, factories, request)
+
+
+PortableAdministrationFactory = Annotated[AdministrationFactory, Depends(get_administration_factory)]
 
 
 async def get_portable_connector_administration(
@@ -218,7 +233,7 @@ def get_portable_revision_review_store(
     database: PortableCatalogDatabase,
     http_authentication: PortableHttpAuthenticationAccess,
 ) -> DatabaseRevisionReviewStore:
-    return DatabaseRevisionReviewStore(database, http_authentication)
+    return DatabaseRevisionReviewStore(database, revision_targets(http_authentication))
 
 
 PortableRevisionStatusAccess = Annotated[RevisionStatusReader, Depends(get_portable_revision_review_store)]
@@ -285,7 +300,7 @@ async def get_portable_revision_application(
         raise RevisionApplyError(RevisionApplyErrorCode.DRAFTS_DISABLED)
     runtime = _portable_revision_runtime(request)
     return PortableRevisionApplication(
-        DatabaseRevisionApplicationStore(database, http_authentication),
+        DatabaseRevisionApplicationStore(database, revision_targets(http_authentication)),
         await _open_revision_inspection(database, runtime, failures), runtime,
     )
 
@@ -293,3 +308,10 @@ async def get_portable_revision_application(
 PortableRevisionApplicationAccess = Annotated[
     PortableRevisionApplication, Depends(get_portable_revision_application)
 ]
+
+
+def managed_id_from_path(connector_id: str) -> UUID:
+    try:
+        return UUID(connector_id)
+    except ValueError:
+        raise ManagedConnectorNotFound() from None

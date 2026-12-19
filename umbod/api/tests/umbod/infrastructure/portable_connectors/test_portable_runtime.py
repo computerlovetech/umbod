@@ -22,7 +22,6 @@ from umbod.core.connectors.portable import (
     PortableExecutionError,
     PortableExecutionLimits,
     PortableFailureCode,
-    PortableHttpAccess,
     PortableOutputError,
     PortableToolFailure,
 )
@@ -32,7 +31,7 @@ from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle
 from umbod.core.connectors.portable.managed.readiness import PortablePinnedInventoryUnsupported, prepare_portable_bundle
 from umbod.core.connectors.portable.ports import PortableExecutionTimeout, PortableSession
-from umbod.core.connectors.portable.targets import HTTP_TARGET, SandboxBindings, TargetRegistry
+from umbod.core.connectors.portable.targets import HttpBinding, SandboxBindings, TargetRegistry, http_target
 from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, MontyPortableSandbox, portable_sdk_mount
 from umbod.infrastructure.portable_connectors.bindings import HTTP_BINDING, PORTABLE_BINDINGS
 
@@ -41,9 +40,9 @@ pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 _FIXTURES = Path(__file__).with_name("fixtures")
 _ISSUE_PATH = ("projects", "42", "issues")
-_DENIED = PortableHttpAccess(frozenset())
-_READ = PortableHttpAccess(frozenset({"tracker"}))
-_LIMITS = PortableExecutionLimits(deadline_seconds=4, max_http_calls=8)
+_DENIED: frozenset[str] = frozenset()
+_READ = frozenset({"tracker"})
+_LIMITS = PortableExecutionLimits(deadline_seconds=4)
 
 
 class RecordingTransport:
@@ -101,13 +100,13 @@ def transport() -> RecordingTransport:
 
 
 @pytest.fixture
-def runtime(sandbox: MontyPortableSandbox, transport: RecordingTransport) -> PortableConnectorRuntime:
-    return PortableConnectorRuntime(sandbox, transport, _LIMITS, TargetRegistry(HTTP_TARGET))
+def runtime(sandbox: MontyPortableSandbox) -> PortableConnectorRuntime:
+    return PortableConnectorRuntime(sandbox, _LIMITS, TargetRegistry(http_target(8)))
 
 
 @pytest.fixture
-def isolated_runtime(isolated_sandbox: MontyPortableSandbox, transport: RecordingTransport) -> PortableConnectorRuntime:
-    return PortableConnectorRuntime(isolated_sandbox, transport, _LIMITS, TargetRegistry(HTTP_TARGET))
+def isolated_runtime(isolated_sandbox: MontyPortableSandbox) -> PortableConnectorRuntime:
+    return PortableConnectorRuntime(isolated_sandbox, _LIMITS, TargetRegistry(http_target(8)))
 
 
 def _source(name: str) -> str:
@@ -140,12 +139,12 @@ async def test_published_sdk_examples_submit_and_run_offline(
     settings = {"prefix": "SKU"}
     assert (await runtime.check_configuration(offline, settings)).valid
     assert not (await runtime.check_configuration(offline, {"prefix": " "})).valid
-    assert await runtime.invoke_tool(offline, "format_label", settings, {"number": 42}, _DENIED) == "SKU-42"
+    assert await runtime.invoke_tool(offline, "format_label", settings, {"number": 42}, HttpBinding(_DENIED, transport)) == "SKU-42"
 
     lookup = await prepare_portable_bundle(runtime, await _submit_items(inventory))
     assert (await runtime.check_configuration(lookup, {})).valid
     assert not transport.requests
-    access = PortableHttpAccess(frozenset({"catalog"}))
+    access = HttpBinding(frozenset({"catalog"}), transport)
     transport.replies.append(RawHttpResponse(200, b'{"name":"Lamp","private":"hidden"}'))
     assert await runtime.invoke_tool(lookup, "item_name", {}, {"sku": "42"}, access) == "Lamp"
     transport.replies.append(RawHttpResponse(404, b'{"code":"missing_item","trace":"hidden"}'))
@@ -187,7 +186,7 @@ async def test_pinned_http_operation_is_closed_during_checks_and_projects_tool_r
     transport.replies.append(RawHttpResponse(
         200, b'{"name":"x","private":"hidden"}', headers=(("etag", '"revision-2"'), ("Set-Cookie", "private")),
     ))
-    result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+    result = await runtime.invoke_tool(prepared, "rename", {}, {}, HttpBinding(frozenset({"api"}), transport))
 
     assert result == {"status": 200, "headers": {"ETag": '"revision-2"'}, "body": {"kind": "json", "value": {"name": "x"}}}
     assert bundle.targets.for_kind(HTTP_INVENTORY).declarations[0].token_headers == {"key": "X-API-Key", "secret": "X-API-Secret"}
@@ -208,7 +207,7 @@ async def test_pinned_form_operation_preserves_header_slots_and_response_contrac
     transport.replies.append(RawHttpResponse(
         409, b'{"code":"stale_revision","trace":"hidden"}', headers=(("ETag", "v2"),),
     ))
-    result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+    result = await runtime.invoke_tool(prepared, "rename", {}, {}, HttpBinding(frozenset({"api"}), transport))
     assert result == {
         "status": 409, "headers": {"ETag": "v2"}, "body": {"kind": "json", "value": {"code": "stale_revision"}},
     }
@@ -230,7 +229,7 @@ async def test_one_pinned_business_tool_transfers_bytes_between_external_service
     transport.replies.extend([
         RawHttpResponse(200, content, content_type="application/pdf"), RawHttpResponse(201, b""),
     ])
-    access = PortableHttpAccess(frozenset({"billing", "records"}))
+    access = HttpBinding(frozenset({"billing", "records"}), transport)
     result = await runtime.invoke_tool(prepared, "archive_report", {}, {"attachment": attachment}, access)
     assert result == {"status": 201, "body": {"kind": "no_content"}}
     fetch, upload = transport.requests
@@ -254,7 +253,7 @@ async def test_transfer_stops_before_upload_for_unapproved_destination_or_unexpe
     transport.replies.append(RawHttpResponse(200, b"private report", content_type=media_type))
     targets = {"billing"} if media_type == "application/pdf" else {"billing", "records"}
     result = await runtime.invoke_tool(
-        prepared, "archive_report", {}, {"attachment": True}, PortableHttpAccess(frozenset(targets)),
+        prepared, "archive_report", {}, {"attachment": True}, HttpBinding(frozenset(targets), transport),
     )
     assert result == {"error": expected}
     assert [request.target for request in transport.requests] == ["billing"]
@@ -286,7 +285,7 @@ async def test_pinned_error_contract_exposes_only_declared_data_to_the_handler(
     transport.replies.append(RawHttpResponse(
         409, b'{"code":"stale_revision","message":"untrusted","trace":"private"}', headers=(("etag", '"revision-3"'),),
     ))
-    result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+    result = await runtime.invoke_tool(prepared, "rename", {}, {}, HttpBinding(frozenset({"api"}), transport))
     assert result == {
         "status": 409, "headers": {"ETag": '"revision-3"'}, "body": {"kind": "json", "value": {"code": "stale_revision"}},
     }
@@ -302,7 +301,7 @@ async def test_one_tool_composes_two_operations_without_publishing_them(
     sandbox: MontyPortableSandbox, transport: RecordingTransport, status: int, budget: int,
     methods: list[str], expected: dict[str, object],
 ) -> None:
-    runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(4, budget), TargetRegistry(HTTP_TARGET))
+    runtime = PortableConnectorRuntime(sandbox, PortableExecutionLimits(4), TargetRegistry(http_target(budget)))
     source = _source("items.py").replace(
         '"change": {',
         '"exists": {"method": "HEAD", "path": ["items", "{id}"], "target": "api"}, "change": {',
@@ -314,7 +313,7 @@ async def test_one_tool_composes_two_operations_without_publishing_them(
     )
     prepared = await runtime.prepare(source)
     transport.replies.extend([RawHttpResponse(status, b""), RawHttpResponse(204, b"")])
-    result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+    result = await runtime.invoke_tool(prepared, "rename", {}, {}, HttpBinding(frozenset({"api"}), transport))
 
     assert [tool["operation_name"] for tool in prepared.manifest["tools"]] == ["rename"]
     assert [request.method for request in transport.requests] == methods
@@ -354,7 +353,7 @@ async def test_http_operations_deny_raw_requests_unknown_operations_and_unapprov
 ) -> None:
     source = _source("items.py").split("    return await context.call")[0] + "    return await " + call
     prepared = await runtime.prepare(source)
-    access = PortableHttpAccess(frozenset({"api"})) if approved else _DENIED
+    access = HttpBinding(frozenset({"api"}) if approved else _DENIED, transport)
 
     assert await runtime.invoke_tool(prepared, "rename", {}, {}, access) == {"error": "policy_denied"}
     assert not transport.requests
@@ -369,7 +368,7 @@ async def test_invocation_refuses_changed_http_operations_after_preparation(
     inconsistent = replace(prepared, _manifest_json=changed._manifest_json)
 
     with pytest.raises(PortableExecutionError, match="manifest changed after preparation"):
-        await runtime.invoke_tool(inconsistent, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+        await runtime.invoke_tool(inconsistent, "rename", {}, {}, HttpBinding(frozenset({"api"}), transport))
     assert not transport.requests
 
 
@@ -413,7 +412,7 @@ async def test_offline_configuration_check_stays_closed_but_tool_uses_validated_
     transport.replies.append(RawHttpResponse(200, b"[7]"))
 
     assert not (await runtime.check_configuration(prepared, {"project": "42"})).valid
-    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ) == {
+    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, HttpBinding(_READ, transport)) == {
         "status": 200, "body": {"kind": "json", "value": [7]},
     }
     assert transport.requests == [
@@ -430,7 +429,7 @@ async def test_offline_tool_cannot_send_to_an_undeclared_target_even_with_host_a
     prepared = await runtime.prepare(source)
 
     assert prepared.manifest["http_targets"] == {}
-    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ) == {"error": "unknown_target"}
+    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, HttpBinding(_READ, transport)) == {"error": "unknown_target"}
     assert not transport.requests
 
 
@@ -439,7 +438,7 @@ async def test_declared_target_without_host_approval_cannot_send(
 ) -> None:
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _DENIED) == {"error": "policy_denied"}
+    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, HttpBinding(_DENIED, transport)) == {"error": "policy_denied"}
     assert not transport.requests
 
 
@@ -448,7 +447,7 @@ async def test_post_without_target_approval_cannot_send(
 ) -> None:
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, _DENIED) == {
+    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, HttpBinding(_DENIED, transport)) == {
         "error": "policy_denied",
     }
     assert not transport.requests
@@ -460,7 +459,7 @@ async def test_target_approval_allows_post_with_validated_json(
     prepared = await runtime.prepare(_source("issue_tracker.py"))
     transport.replies.append(RawHttpResponse(201, b"hidden"))
 
-    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, _READ) == {
+    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, HttpBinding(_READ, transport)) == {
         "status": 201, "body": {"kind": "no_content"},
     }
     assert transport.requests == [HttpPostRequest("tracker", "POST", _ISSUE_PATH, (), "status", b'{"title":"Fix"}')]
@@ -472,7 +471,7 @@ async def test_post_transport_timeout_reports_unknown_without_retry(
     prepared = await runtime.prepare(_source("issue_tracker.py"))
     transport.replies.append(TimeoutError("upstream diagnostic"))
 
-    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, _READ) == {
+    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, HttpBinding(_READ, transport)) == {
         "error": "outcome_unknown",
     }
     assert len(transport.requests) == 1
@@ -484,7 +483,7 @@ async def test_invalid_upstream_json_is_not_exposed(
     prepared = await runtime.prepare(_source("issue_tracker.py"))
     transport.replies.append(RawHttpResponse(200, b'["private value"]'))
 
-    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ) == {
+    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, HttpBinding(_READ, transport)) == {
         "error": "response_contract_mismatch",
     }
 
@@ -497,9 +496,9 @@ async def test_invalid_invocation_is_rejected_before_transport(
     with pytest.raises(PortableExecutionError, match="Invalid portable configuration"):
         await runtime.check_configuration(prepared, {})
     with pytest.raises(PortableExecutionError, match="Invalid portable tool arguments"):
-        await runtime.invoke_tool(prepared, "read", {"project": "42"}, {"context": "override"}, _READ)
+        await runtime.invoke_tool(prepared, "read", {"project": "42"}, {"context": "override"}, HttpBinding(_READ, transport))
     with pytest.raises(PortableExecutionError, match="Unknown portable connector operation"):
-        await runtime.invoke_tool(prepared, "missing", {"project": "42"}, {}, _READ)
+        await runtime.invoke_tool(prepared, "missing", {"project": "42"}, {}, HttpBinding(_READ, transport))
     assert not transport.requests
 
 
@@ -516,7 +515,7 @@ async def test_runtime_rejects_different_source_even_with_the_same_manifest(
     different = replace(prepared, source=prepared.source.replace(' + ", " + ', ' + "! " + '))
 
     with pytest.raises(PortableExecutionError, match="source changed"):
-        await runtime.invoke_tool(different, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
+        await runtime.invoke_tool(different, "greet", {"prefix": "Hello"}, {"name": "Ada"}, HttpBinding(_DENIED, transport))
     assert not transport.requests
 
 
@@ -583,7 +582,7 @@ def _tool_source(body: str, schema: str = '{"type": "string"}') -> str:
 async def test_typed_failure_bypasses_success_schema(runtime: PortableConnectorRuntime, code: PortableFailureCode) -> None:
     prepared = await runtime.prepare(_tool_source("return ToolFailure(code=name)"))
 
-    result = await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": code.value}, _DENIED)
+    result = await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": code.value})
 
     assert isinstance(result, PortableToolFailure)
     assert result.code is code
@@ -596,8 +595,8 @@ async def test_explicit_transport_preserves_only_the_failure_code(
         'failure = ToolFailure(code="not_found")\n    failure.message = "private"\n    return failure',
     ))
 
-    result = await runtime.invoke_tool_with_transport(
-        prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED, transport,
+    result = await runtime.invoke_tool(
+        prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, HttpBinding(_DENIED, transport),
     )
 
     assert result == PortableToolFailure(PortableFailureCode.NOT_FOUND)
@@ -612,7 +611,7 @@ async def test_explicit_transport_preserves_only_the_failure_code(
 async def test_success_json_is_not_reinterpreted(runtime: PortableConnectorRuntime, payload: object) -> None:
     prepared = await runtime.prepare(_tool_source(f"return {payload!r}", "{}"))
 
-    assert await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED) == payload
+    assert await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}) == payload
 
 
 @pytest.mark.parametrize("body", [
@@ -625,7 +624,7 @@ async def test_invalid_tool_failure_is_sanitized(isolated_runtime: PortableConne
     prepared = await isolated_runtime.prepare(_tool_source(body))
 
     with pytest.raises(PortableExecutionError, match=r"^Portable connector execution failed\.$"):
-        await isolated_runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
+        await isolated_runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"})
 
 
 @pytest.mark.parametrize("forged", [
@@ -645,7 +644,7 @@ async def test_host_rejects_malformed_guest_exports(runtime: PortableConnectorRu
     prepared = await runtime.prepare(source)
 
     with pytest.raises(PortableExecutionError, match=r"^Invalid portable tool result$"):
-        await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
+        await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"})
 
 
 async def test_tool_output_schema_is_enforced(runtime: PortableConnectorRuntime) -> None:
@@ -653,7 +652,7 @@ async def test_tool_output_schema_is_enforced(runtime: PortableConnectorRuntime)
     prepared = await runtime.prepare(source)
 
     with pytest.raises(PortableOutputError, match=r"^Invalid portable tool output$"):
-        await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
+        await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"})
 
 
 @pytest.mark.parametrize(
@@ -666,14 +665,14 @@ async def test_invalid_post_bodies_are_not_sent(
 ) -> None:
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": title}, _READ) == {"error": error}
+    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": title}, HttpBinding(_READ, transport)) == {"error": error}
     assert not transport.requests
 
 
 async def test_path_rejected_before_transport(runtime: PortableConnectorRuntime, transport: RecordingTransport) -> None:
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    assert await runtime.invoke_tool(prepared, "read", {"project": ".."}, {}, _READ) == {"error": "invalid_request"}
+    assert await runtime.invoke_tool(prepared, "read", {"project": ".."}, {}, HttpBinding(_READ, transport)) == {"error": "invalid_request"}
     assert not transport.requests
 
 
@@ -687,9 +686,9 @@ async def test_captured_dispatch_is_closed_after_tool_exit(
             captured.append(bindings.callback(HTTP_BINDING.kind, HTTP_BINDING.handle))
             return sandbox.open(source, bindings)
 
-    runtime = PortableConnectorRuntime(CapturingSandbox(), transport, _LIMITS, TargetRegistry(HTTP_TARGET))
+    runtime = PortableConnectorRuntime(CapturingSandbox(), _LIMITS, TargetRegistry(http_target(8)))
     prepared = await runtime.prepare(_source("issue_tracker.py"))
-    await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _DENIED)
+    await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, HttpBinding(_DENIED, transport))
     request = {"target": "tracker", "method": "GET", "path": ["projects"], "query": [], "response_mode": "status"}
     assert await captured[-1](request) == {"error": "invocation_closed"}
     assert not transport.requests
@@ -697,27 +696,27 @@ async def test_captured_dispatch_is_closed_after_tool_exit(
 
 @pytest.mark.parametrize(("access", "expected_requests"), [(_READ, 1), (_DENIED, 0)])
 async def test_host_call_budget_rejects_extra_requests(
-    sandbox: MontyPortableSandbox, transport: RecordingTransport, access: PortableHttpAccess, expected_requests: int,
+    sandbox: MontyPortableSandbox, transport: RecordingTransport, access: frozenset[str], expected_requests: int,
 ) -> None:
     source = _source("issue_tracker.py").replace(
         "    return await context.request(",
         '    await context.request_status("tracker", path=["projects"], query=[])\n    return await context.request(',
     )
-    runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(4, 1), TargetRegistry(HTTP_TARGET))
+    runtime = PortableConnectorRuntime(sandbox, PortableExecutionLimits(4), TargetRegistry(http_target(1)))
     prepared = await runtime.prepare(source)
     transport.replies.append(RawHttpResponse(200, b"unused"))
 
-    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, access) == {"error": "limit_exceeded"}
+    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, HttpBinding(access, transport)) == {"error": "limit_exceeded"}
     assert len(transport.requests) == expected_requests
 
 
 async def test_execution_deadline_cancels_pending_transport(isolated_sandbox: MontyPortableSandbox) -> None:
     transport = GatedTransport()
-    runtime = PortableConnectorRuntime(isolated_sandbox, transport, PortableExecutionLimits(1, 8), TargetRegistry(HTTP_TARGET))
+    runtime = PortableConnectorRuntime(isolated_sandbox, PortableExecutionLimits(1), TargetRegistry(http_target(8)))
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
     with pytest.raises(PortableExecutionTimeout, match=r"^Portable connector execution timed out$"):
-        await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ)
+        await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, HttpBinding(_READ, transport))
     assert transport.cancelled["42"].is_set()
 
 
@@ -726,7 +725,7 @@ async def test_sandbox_timeout_before_execution_deadline_remains_an_execution_er
         def open(self, source: str, bindings: SandboxBindings) -> AbstractAsyncContextManager[PortableSession]:
             raise TimeoutError("private sandbox timeout")
 
-    runtime = PortableConnectorRuntime(UnavailableSandbox(), transport, _LIMITS, TargetRegistry(HTTP_TARGET))
+    runtime = PortableConnectorRuntime(UnavailableSandbox(), _LIMITS, TargetRegistry(http_target(8)))
 
     with pytest.raises(PortableExecutionError, match=r"^Portable connector execution timed out$") as failure:
         await runtime.prepare("unused source")
@@ -739,16 +738,16 @@ async def test_offline_tool_runs_without_http(runtime: PortableConnectorRuntime,
     assert prepared.manifest["manifest_version"] == 2
     assert prepared.manifest["http_targets"] == {}
     assert "http_operations" not in prepared.manifest
-    assert await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED) == "Hello, Ada"
+    assert await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, HttpBinding(_DENIED, transport)) == "Hello, Ada"
     assert not transport.requests
 
 
 async def test_cancelling_one_invocation_only_drains_its_request(isolated_sandbox: MontyPortableSandbox) -> None:
     transport = GatedTransport()
-    runtime = PortableConnectorRuntime(isolated_sandbox, transport, _LIMITS, TargetRegistry(HTTP_TARGET))
+    runtime = PortableConnectorRuntime(isolated_sandbox, _LIMITS, TargetRegistry(http_target(8)))
     prepared = await runtime.prepare(_source("issue_tracker.py"))
-    first = create_task(runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ))
-    second = create_task(runtime.invoke_tool(prepared, "read", {"project": "43"}, {}, _READ))
+    first = create_task(runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, HttpBinding(_READ, transport)))
+    second = create_task(runtime.invoke_tool(prepared, "read", {"project": "43"}, {}, HttpBinding(_READ, transport)))
     try:
         for started in transport.started.values():
             await wait_for(started.wait(), timeout=2)

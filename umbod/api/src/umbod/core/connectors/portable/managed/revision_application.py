@@ -15,10 +15,11 @@ from .configuration_schema import (
     UnsupportedManagedManifest,
     inactive_connector_snapshot,
 )
-from .http_authentication import PortableHttpAuthentication, PortableHttpAuthenticationSnapshot
+from .http_revision import ApplyPortableRevision, RevisionDependencies
 from .models import InactiveConnectorSnapshot
-from .http_inventory import HTTP_INVENTORY
-from .http_revision import HttpRevisionPlan, plan_http_revision
+from .revision_strategy import (
+    InvalidReplacements, RevisionContext, RevisionRequest, TargetRevisionEvidence, TargetRevisionPlan, TargetRevisionWrite,
+)
 from .inventory_registry import MANAGED_TARGETS
 from .target_inventory import TargetInventory
 from .pinned_source import EffectivePortablePin
@@ -56,15 +57,6 @@ class RevisionApplyError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
-class ApplyPortableRevision:
-    connector_id: UUID
-    candidate_revision_id: UUID
-    expected_active_revision_id: UUID
-    review_id: str = ""
-    http_authentication: dict[str, PortableHttpAuthentication] = field(default_factory=dict, repr=False)
-
-
-@dataclass(frozen=True, slots=True)
 class AppliedPortableRevision:
     connector_id: UUID
     previous_active_revision_id: UUID
@@ -72,7 +64,7 @@ class AppliedPortableRevision:
 
 
 @dataclass(frozen=True, slots=True)
-class RevisionApplySnapshot:
+class RevisionApplySnapshot[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
     connector_id: UUID
     active_pin: EffectivePortablePin
     declared_connector_id: str
@@ -80,36 +72,35 @@ class RevisionApplySnapshot:
     publication_revision: int
     configuration: SavedConfigurationGeneration
     configuration_schema_json: str
-    authentication: PortableHttpAuthenticationSnapshot
     targets: TargetInventory
-    binding_generations: dict[str, str]
+    evidence: TargetRevisionEvidence[Command, Review]
 
 
 @dataclass(frozen=True, slots=True)
-class PreparedRevisionSwitch:
-    previous: RevisionApplySnapshot
+class PreparedRevisionSwitch[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
+    previous: RevisionApplySnapshot[Command, Review]
     candidate: EffectivePortablePin
     catalog: InactiveConnectorSnapshot = field(repr=False)
-    http_authentication: dict[str, PortableHttpAuthentication] = field(repr=False)
+    changes: TargetRevisionWrite = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
-class RevisionPlan:
+class RevisionPlan[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
     comparison: RevisionContractComparison
     catalog: InactiveConnectorSnapshot = field(repr=False)
-    http: HttpRevisionPlan
+    targets: TargetRevisionPlan[Command, Review]
 
 
-class RevisionApplicationStore(Protocol):
-    async def read_snapshot(self, connector_id: UUID) -> RevisionApplySnapshot: ...
+class RevisionApplicationStore[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies](Protocol):
+    async def read_snapshot(self, connector_id: UUID) -> RevisionApplySnapshot[Command, Review]: ...
 
-    async def switch(self, revision: PreparedRevisionSwitch) -> None: ...
+    async def switch(self, revision: PreparedRevisionSwitch[Command, Review]) -> None: ...
 
 
-class PortableRevisionApplication:
+class PortableRevisionApplication[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
     def __init__(
         self,
-        store: RevisionApplicationStore,
+        store: RevisionApplicationStore[Command, Review],
         inspection: ExactRevisionInspection,
         runtime: ManagedPortablePreparationRuntime,
     ) -> None:
@@ -117,7 +108,7 @@ class PortableRevisionApplication:
         self._inspection = inspection
         self._runtime = runtime
 
-    async def apply(self, author: AdministratorDraftAuthor, command: ApplyPortableRevision) -> AppliedPortableRevision:
+    async def apply(self, author: AdministratorDraftAuthor, command: Command) -> AppliedPortableRevision:
         snapshot = await self._store.read_snapshot(command.connector_id)
         evidence = await check_revision_evidence(self._inspection, author, command, snapshot)
         plan = plan_revision(snapshot, evidence)
@@ -125,14 +116,15 @@ class PortableRevisionApplication:
             if "saved_configuration_rejected" in plan.blockers:
                 raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
             raise RevisionApplyError(RevisionApplyErrorCode.INCOMPATIBLE)
-        if plan.http.review_id != command.review_id:
+        if plan.targets.review_id != command.review_id:
             raise RevisionApplyError(RevisionApplyErrorCode.STATE_CHANGED)
-        if not plan.http.bindings.accepts(command.http_authentication):
+        changes = plan.targets.prepare(command)
+        if isinstance(changes, InvalidReplacements):
             raise RevisionApplyError(RevisionApplyErrorCode.INCOMPATIBLE)
         await self._check_runtime(evidence.candidate, SavedConfiguration(snapshot.configuration.values))
         await self._store.switch(PreparedRevisionSwitch(
             snapshot, EffectivePortablePin(evidence.candidate.revision.receipt, evidence.profile_id), plan.catalog,
-            dict(command.http_authentication),
+            changes,
         ))
         return AppliedPortableRevision(command.connector_id, command.expected_active_revision_id, command.candidate_revision_id)
 
@@ -158,11 +150,11 @@ class PortableRevisionApplication:
         raise RevisionApplyError(failure) from None
 
 
-async def check_revision_evidence(
+async def check_revision_evidence[Command: RevisionRequest, Review](
     inspection: ExactRevisionInspection,
     author: AdministratorDraftAuthor,
-    command: ApplyPortableRevision,
-    snapshot: RevisionApplySnapshot,
+    command: RevisionRequest,
+    snapshot: RevisionApplySnapshot[Command, Review],
 ) -> CheckedRevisionPair:
     active = snapshot.active_pin.revision
     if active.revision_id != command.expected_active_revision_id:
@@ -185,7 +177,9 @@ def _inspection_error(failure: RevisionInspectionFailure) -> RevisionApplyErrorC
     return RevisionApplyErrorCode.UNAVAILABLE
 
 
-def _check_baseline_catalog(snapshot: RevisionApplySnapshot, baseline: ValidatedManifestSnapshot) -> None:
+def _check_baseline_catalog[Command: RevisionRequest, Review](
+    snapshot: RevisionApplySnapshot[Command, Review], baseline: ValidatedManifestSnapshot,
+) -> None:
     try:
         baseline_catalog = inactive_connector_snapshot(baseline)
     except (UnsupportedManagedManifest, UnsupportedManagedConfiguration):
@@ -193,7 +187,7 @@ def _check_baseline_catalog(snapshot: RevisionApplySnapshot, baseline: Validated
     if (
         baseline_catalog.configuration_schema_json != snapshot.configuration_schema_json
         or baseline_catalog.targets != snapshot.targets
-        or snapshot.targets.for_kind(HTTP_INVENTORY).declarations != snapshot.authentication.targets
+        or not snapshot.evidence.matches(snapshot.targets)
     ):
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
     if baseline.connector_id != snapshot.declared_connector_id or sorted(
@@ -202,7 +196,9 @@ def _check_baseline_catalog(snapshot: RevisionApplySnapshot, baseline: Validated
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
 
 
-def plan_revision(snapshot: RevisionApplySnapshot, pair: CheckedRevisionPair) -> RevisionPlan | RevisionContractComparison:
+def plan_revision[Command: RevisionRequest, Review](
+    snapshot: RevisionApplySnapshot[Command, Review], pair: CheckedRevisionPair,
+) -> RevisionPlan[Command, Review] | RevisionContractComparison:
     baseline, candidate = pair.baseline.manifest, pair.candidate.manifest
     _check_baseline_catalog(snapshot, baseline)
     configuration = SavedConfiguration(snapshot.configuration.values)
@@ -217,11 +213,10 @@ def plan_revision(snapshot: RevisionApplySnapshot, pair: CheckedRevisionPair) ->
             comparison, configuration=replace(comparison.configuration, saved_configuration="rejected"),
             blockers=("saved_configuration_rejected",),
         )
-    http = plan_http_revision(
-        pair, snapshot.authentication, catalog.targets.for_kind(HTTP_INVENTORY).declarations, snapshot.connector_id,
-        snapshot.configuration.generation, snapshot.publication_revision, snapshot.binding_generations,
+    context = RevisionContext(
+        pair, catalog.targets, snapshot.connector_id, snapshot.configuration.generation, snapshot.publication_revision,
     )
-    return RevisionPlan(comparison, catalog, http)
+    return RevisionPlan(comparison, catalog, snapshot.evidence.plan(context))
 
 
 def _matches_candidate(prepared: PreparedPortableConnector, candidate: CheckedRevision) -> bool:

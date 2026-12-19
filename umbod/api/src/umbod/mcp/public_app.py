@@ -66,6 +66,9 @@ from umbod.mcp.agent_behaviour.reservations import ensure_connector_tool_name_av
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES
 from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, reset_request_connector_scope, set_request_connector_scope
+from umbod.core.connectors.portable.managed.inventory_registry import MANAGED_TARGETS
+from umbod.mcp.connectors.portable.http_execution import http_execution_target
+from umbod.mcp.connectors.portable.target_execution import ExecutionTargets
 from umbod.mcp.connectors.portable.execution import PortableToolExecution, PortableToolRuntimePool
 from umbod.mcp.connectors.portable.permissions import CachedPortableToolAuthority
 from umbod.mcp.auth.capability_permissions import PersistedCapabilityPermissions, PersistedCapabilityAuthority
@@ -287,7 +290,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
         target_readiness = create_target_readiness(persistence_runtime.database, portable_http_authentication)
         portable_execution = PortableToolExecution(
             persistence_runtime.database, capability_authority, portable_pool, portable_caller,
-            mcp.execution_pipelines, portable_http_authentication, oauth_token_provider(),
+            mcp.execution_pipelines, ExecutionTargets(MANAGED_TARGETS, (http_execution_target(portable_http_authentication, oauth_token_provider()),)),
         )
         portable_provider = ManagedPortableToolProvider(
             DatabasePortableToolProjection(persistence_runtime.database, target_readiness),

@@ -26,6 +26,7 @@ from umbod.core.connectors.portable.managed.models import ManagedConnectorReceip
 from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision, PortableRevisionApplication
+from umbod.core.connectors.portable.managed.http_revision_store import HttpRevisionStrategy
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
 from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
 from umbod.core.connectors.portable.managed.service import PortableConnectorSubmit
@@ -144,7 +145,7 @@ class RevisionApplyScenario:
         self.http = DatabasePortableHttpAuthenticationStore(
             database, AuthenticatedTextCipher("revision-tests"), bearer_encryption_available=True,
         )
-        self.store = DatabaseRevisionApplicationStore(database, self.http)
+        self.store = DatabaseRevisionApplicationStore(database, HttpRevisionStrategy(self.http))
         self.application = PortableRevisionApplication(
             self.store, PortableRevisionInspection(self.drafts, self.validation), runtime,
         )

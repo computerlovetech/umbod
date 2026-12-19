@@ -31,14 +31,19 @@ from umbod.core.connectors.portable.drafts.schema import (
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthenticationKey,
+    PortableHttpAuthenticationMetadata, PortableHttpAuthenticationSnapshot, VersionedPortableHttpAuthentication,
 )
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, EffectivePortablePin
 from umbod.core.connectors.portable.managed.readiness import prepare_portable_bundle
 from umbod.core.connectors.portable.managed.revision_application import RevisionApplyError, RevisionApplyErrorCode, RevisionApplySnapshot
 from umbod.core.connectors.portable.managed.http_revision import OperationChange, OperationRequest, RevisionDependencies
+from umbod.core.connectors.portable.managed.http_revision_store import HttpRevisionStrategy
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionReviewStore
 from umbod.core.connectors.portable.managed.revision_comparison import ToolPolicyBlocker
-from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
+from umbod.core.connectors.portable.managed.revision_inspection import CheckedRevisionPair, PortableRevisionInspection
+from umbod.core.connectors.portable.managed.http_revision_store import HttpRevisionEvidence
+from umbod.core.connectors.portable.managed.configuration_schema import inactive_connector_snapshot
+from umbod.core.connectors.portable.managed.revision_strategy import RevisionContext
 from umbod.core.connectors.portable.managed.revision_review import (
     CandidateAvailability, PortableRevisionReview, PortableRevisionStatus, RevisionReviewSnapshot,
 )
@@ -80,7 +85,7 @@ async def _enabled() -> bool:
 
 def _review(scenario: RevisionApplyScenario) -> PortableRevisionReview:
     return PortableRevisionReview(
-        DatabaseRevisionReviewStore(scenario.database, scenario.http), PortableRevisionInspection(scenario.drafts, scenario.validation), _enabled,
+        DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http)), PortableRevisionInspection(scenario.drafts, scenario.validation), _enabled,
     )
 
 
@@ -92,6 +97,34 @@ def _declare_http(scenario: RevisionApplyScenario, source: str, *, raw: bool) ->
             "headers": {"X-API-Key": {"source": "token"}},
         }},
     })
+
+
+async def test_http_review_id_preserves_serialized_evidence_vector(scenario: RevisionApplyScenario) -> None:
+    _declare_http(scenario, BASELINE_SOURCE, raw=True)
+    _declare_http(scenario, CANDIDATE_SOURCE, raw=False)
+    _, original, command = await prepare_apply_scenario(scenario)
+    checked = await PortableRevisionInspection(scenario.drafts, scenario.validation).check_exact_pair(
+        AUTHOR, original.draft_id, original.revision_id, command.candidate_revision_id,
+    )
+    assert isinstance(checked, CheckedRevisionPair)
+    baseline = DraftReceipt(UUID(int=1), UUID(int=2), "a" * 64)
+    candidate = DraftReceipt(UUID(int=1), UUID(int=3), "b" * 64)
+    pair = CheckedRevisionPair(
+        replace(checked.baseline, revision=replace(checked.baseline.revision, receipt=baseline)),
+        replace(checked.candidate, revision=replace(checked.candidate.revision, receipt=candidate)),
+        "profile-1",
+    )
+    targets = inactive_connector_snapshot(pair.candidate.manifest).targets
+    previous = PortableHttpAuthenticationSnapshot(
+        EffectivePortablePin(baseline, pair.profile_id),
+        inactive_connector_snapshot(pair.baseline.manifest).targets.for_kind(HTTP_INVENTORY).declarations,
+        {"tracker": VersionedPortableHttpAuthentication(
+            PortableHttpAuthenticationMetadata(origin="https://example.com", authentication_type="bearer"), UUID(int=4), True,
+        )},
+    )
+    evidence = HttpRevisionEvidence(scenario.http, previous, {"tracker": "generation-1"})
+    plan = evidence.plan(RevisionContext(pair, targets, UUID(int=5), UUID(int=6), 7))
+    assert plan.review_id == "e9d78d8f89a3b6f7f93fd70cfcfee811c46dd2eda6c079fa12344f0ae335b6eb"
 
 
 @pytest.mark.parametrize("new_scope", [True, False])
@@ -308,7 +341,7 @@ async def test_status_uses_one_read_session(
     scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, command = await prepare_apply_scenario(scenario)
-    store = DatabaseRevisionReviewStore(scenario.database, scenario.http)
+    store = DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http))
     open_session = scenario.database.read_session
     session_count = 0
 
@@ -329,7 +362,7 @@ async def test_status_uses_one_read_session(
 @pytest.mark.parametrize("condition", ["private", "already_active"])
 async def test_status_requires_a_shared_pin(scenario: RevisionApplyScenario, condition: str) -> None:
     _, original, command = await prepare_apply_scenario(scenario)
-    store = DatabaseRevisionReviewStore(scenario.database, scenario.http)
+    store = DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http))
     if condition == "private":
         async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.delete(SHARED_DRAFT_TABLE, DeleteQuery(Equals(SHARED_DRAFT_ID, str(original.draft_id))))
@@ -350,7 +383,7 @@ async def test_status_distinguishes_a_malformed_head_from_no_candidate(scenario:
     async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.upsert(DRAFT_TABLE, UpsertCommand(key=key, row=broken))
 
-    store = DatabaseRevisionReviewStore(scenario.database, scenario.http)
+    store = DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http))
     with pytest.raises(RevisionApplyError) as failure:
         await store.read_status(command.connector_id, authoring_enabled=True)
 
@@ -372,7 +405,7 @@ async def test_status_distinguishes_storage_failure_from_no_candidate(
 
     monkeypatch.setattr(scenario.database, "read_session", unavailable)
     with pytest.raises(RevisionApplyError) as failure:
-        await DatabaseRevisionReviewStore(scenario.database, scenario.http).read_status(command.connector_id, authoring_enabled=True)
+        await DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http)).read_status(command.connector_id, authoring_enabled=True)
 
     assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
     assert failure.value.__context__ is None
@@ -384,7 +417,7 @@ type RevisionRead = Literal["status", "review", "apply"]
 async def _read_revision(
     scenario: RevisionApplyScenario, operation: RevisionRead, connector_id: UUID,
 ) -> PortableRevisionStatus | RevisionReviewSnapshot | RevisionApplySnapshot:
-    review = DatabaseRevisionReviewStore(scenario.database, scenario.http)
+    review = DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http))
     match operation:
         case "status":
             return await review.read_status(connector_id, authoring_enabled=True)
@@ -508,7 +541,7 @@ async def test_review_and_apply_do_not_treat_a_corrupt_policy_as_direct(scenario
         await session.upsert(CONNECTOR_INVOCATION_POLICY_TABLE, UpsertCommand(key=key, row=row))
 
     with pytest.raises(RevisionApplyError) as review_failure:
-        await DatabaseRevisionReviewStore(scenario.database, scenario.http).read_review_snapshot(command.connector_id)
+        await DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http)).read_review_snapshot(command.connector_id)
     with pytest.raises(RevisionApplyError) as apply_failure:
         await scenario.application.apply(EDITOR, command)
 
@@ -525,7 +558,7 @@ async def test_only_apply_snapshot_verifies_the_pinned_source_bytes(scenario: Re
     async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.upsert(REVISION_TABLE, UpsertCommand(key=key, row=damaged))
 
-    review = DatabaseRevisionReviewStore(scenario.database, scenario.http)
+    review = DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http))
     status = await review.read_status(command.connector_id, authoring_enabled=True)
     assert status.active_revision_id == original.revision_id
     assert (await review.read_review_snapshot(command.connector_id)).application.active_pin.revision == original
@@ -614,7 +647,7 @@ async def test_review_snapshot_reads_all_tool_policies_in_the_snapshot_session(
             yield session
 
     monkeypatch.setattr(scenario.database, "read_session", count_sessions)
-    snapshot = await DatabaseRevisionReviewStore(scenario.database, scenario.http).read_review_snapshot(command.connector_id)
+    snapshot = await DatabaseRevisionReviewStore(scenario.database, HttpRevisionStrategy(scenario.http)).read_review_snapshot(command.connector_id)
 
     assert session_count == 1
     assert [policy.key.operation_name for policy in snapshot.policies] == ["disabled", "greet"]

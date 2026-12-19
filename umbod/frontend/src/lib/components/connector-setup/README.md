@@ -17,6 +17,9 @@ description: Browser review for native, Portable and MCP connector setup, change
 - [MCP review tests](./mcp-setup-review-state.test.ts) — Automatic navigation, explicit retry, existing registration, access checks and stale proposals.
 
 - [ConnectorSetupPage.svelte](./ConnectorSetupPage.svelte) — Composes the proposal, approval controls and optional publication after a confirmed save.
-- [Setup state](./http-setup-state.svelte.ts) — Reviews settings and HTTP targets, recovers uncertain saves and binds publication to the reviewed connector and revision.
+- [Setup state](./portable-setup-state.svelte.ts) — Reviews settings and HTTP targets, recovers uncertain saves and binds publication to the reviewed connector and revision.
+- [Setup targets](./setup-targets.ts) — Registers typed review components and creates isolated drafts on each browser review.
+- [HTTP setup drafts](./http-setup-draft.ts) — Builds approvals, maps validation failures and retains only non-secret destinations for retries.
+- [HTTP setup targets](./HttpSetupTargets.svelte) — Composes destination and credential fields for the reviewed HTTP targets.
 - [Target draft](./target-draft.svelte.ts) — Validates each named token and clears all write-only credentials when the destination or authentication changes.
 - [DOM tests](./connector-setup-page.dom.test.ts) — Review, configuration validation, exact approval payloads, credential clearing, cancellation, expiry, recovery and explicit publication.

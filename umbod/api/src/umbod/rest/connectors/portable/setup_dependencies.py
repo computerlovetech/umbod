@@ -85,12 +85,12 @@ def require_setup_access(
     _require_workspace_request(request, config)
 
 
-async def require_http_setup_access(settings: SystemSettingsAccess) -> None:
+async def require_portable_setup_access(settings: SystemSettingsAccess) -> None:
     if not await _authoring_enabled(settings):
         raise setup_not_found()
 
 
-def get_http_setup_service(
+def get_portable_setup_service(
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
 ) -> PortableSetupService:
     database = factories.persistence_runtime.database
@@ -98,4 +98,4 @@ def get_http_setup_service(
     return create_portable_setup(database, http_store, clock=utc_now)
 
 
-HttpSetupAccess = Annotated[PortableSetupService, Depends(get_http_setup_service)]
+PortableSetupAccess = Annotated[PortableSetupService, Depends(get_portable_setup_service)]

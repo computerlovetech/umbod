@@ -2,9 +2,14 @@
   import PortableHttpTokenFields from '#lib/components/domains/connectors/portable/PortableHttpTokenFields.svelte';
   import PortableHttpDestinationFields from '#lib/components/domains/connectors/portable/PortableHttpDestinationFields.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
-  import type { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
+  import type { TargetEditor } from './target-editors.js';
+  import { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
 
-  let { state, reload, disabled }: { state: PortableHttpAuthenticationState; reload: () => Promise<void>; disabled: boolean } = $props();
+  let { editor, reload, disabled }: { editor: TargetEditor; reload: () => Promise<void>; disabled: boolean } = $props();
+  const state = $derived.by(() => {
+    if (!(editor instanceof PortableHttpAuthenticationState)) throw new Error('Invalid HTTP editor');
+    return editor;
+  });
   const id = $props.id();
   const storedLabels = { none: 'No authentication', bearer: 'Bearer token stored', oauth2: 'OAuth2 credentials stored', header_token: 'Header token stored' };
 </script>

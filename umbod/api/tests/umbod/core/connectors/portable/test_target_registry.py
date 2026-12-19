@@ -9,7 +9,7 @@ from umbod_sdk.connectors.api.http_targets import HTTP_DECLARATIONS
 from umbod_sdk.connectors.api.targets import TargetDeclarationRegistry, TargetKindId
 
 from umbod.core.connectors.portable import PortableExecutionError
-from umbod.core.connectors.portable.targets import HTTP_TARGET, TargetKind, TargetRegistration, TargetRegistry
+from umbod.core.connectors.portable.targets import TargetKind, TargetRegistration, TargetRegistry, http_target
 from umbod.core.connectors.portable.validation import read_manifest
 
 
@@ -32,11 +32,16 @@ _REGISTRATION = TargetRegistration(_LOOKUP, _LookupStrategy())
 
 @pytest.mark.asyncio
 async def test_registered_target_uses_its_own_dispatch_contract_and_invocation_state() -> None:
-    registry = TargetRegistry(HTTP_TARGET, _REGISTRATION)
+    registry = TargetRegistry(http_target(5), _REGISTRATION)
     async with registry.open(_LOOKUP, _Lookup(("first",))) as first:
         async with registry.open(_LOOKUP, _Lookup(("second",))) as second:
             assert first(0) == "first"
             assert second(0) == "second"
+
+
+def test_negative_http_budget_is_rejected_at_registration() -> None:
+    with pytest.raises(ValueError, match="Invalid portable HTTP call limit"):
+        http_target(max_calls=-1)
 
 
 def test_duplicate_target_names_are_rejected_even_for_distinct_keys() -> None:
@@ -47,7 +52,7 @@ def test_duplicate_target_names_are_rejected_even_for_distinct_keys() -> None:
 
 def test_unknown_target_does_not_fall_back_to_http() -> None:
     with pytest.raises(PortableExecutionError):
-        TargetRegistry(HTTP_TARGET).open(_LOOKUP, _Lookup(()))
+        TargetRegistry(http_target(5)).open(_LOOKUP, _Lookup(()))
 
 
 def test_matching_name_does_not_authorize_an_unregistered_key() -> None:
@@ -56,13 +61,13 @@ def test_matching_name_does_not_authorize_an_unregistered_key() -> None:
         TargetRegistry(_REGISTRATION).open(other, _Lookup(()))
 
 
-@pytest.mark.parametrize("field", ["extra_targets", "extra_operations"])
+@pytest.mark.parametrize("field", ["labels", "lookup"])
 def test_backend_rejects_registered_fields_that_the_pinned_manifest_cannot_represent(
     monkeypatch: pytest.MonkeyPatch, field: str,
 ) -> None:
     extension = replace(
-        HTTP_DECLARATIONS, kind=TargetKindId("extra"), targets_field="extra_targets",
-        operations_field="extra_operations", required=False,
+        HTTP_DECLARATIONS, kind=TargetKindId("extra"), targets_field="labels",
+        operations_field="lookup", required=False,
     )
     registry = TargetDeclarationRegistry((HTTP_DECLARATIONS, extension))
     monkeypatch.setattr(sdk_manifest, "MANIFEST_TARGETS", registry)
@@ -73,6 +78,9 @@ def test_backend_rejects_registered_fields_that_the_pinned_manifest_cannot_repre
         "tools": [], "http_targets": {},
     }
     assert read_manifest(manifest) == manifest
+    for unsupported in ("lookup_targets", "lookup_operations"):
+        with pytest.raises(PortableExecutionError, match="Invalid portable connector manifest"):
+            read_manifest({**manifest, unsupported: {}})
     with pytest.raises(PortableExecutionError, match="Invalid portable connector manifest"):
         read_manifest({**manifest, field: {"api": "Read records"}})
 

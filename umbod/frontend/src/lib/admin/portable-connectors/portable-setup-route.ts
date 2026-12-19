@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { connectorProposalPath, type ProposalAction } from '../infrastructure/connector-proposal-path.js';
 import { AuthenticationRequiredError, HttpError, SchemaValidationError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
-import { approvalLocationSchema, httpSetupApprovalSchema, httpSetupIdSchema, httpSetupReviewSchema, type HttpSetupApproval, type HttpSetupReview } from './domain/http-setup.js';
-import type { HttpSetup, HttpSetupResult } from './http-setup-port.js';
+import { approvalLocationSchema, portableSetupApprovalSchema, portableSetupIdSchema, portableSetupReviewSchema, type PortableSetupApproval, type PortableSetupReview } from './domain/portable-setup.js';
+import type { PortableSetup, PortableSetupResult } from './portable-setup-port.js';
 
 const publicationSchema = z.strictObject({ connector_id: z.uuid(), active_revision_id: z.uuid() });
 
@@ -10,7 +10,7 @@ const validationDetails = z.object({
   detail: z.array(z.object({ loc: z.tuple([z.literal('body')]).rest(z.unknown()) }))
 });
 
-function failure(error: unknown): HttpSetupResult {
+function failure(error: unknown): PortableSetupResult {
   if (error instanceof AuthenticationRequiredError) return { kind: 'unavailable' };
   if (!(error instanceof HttpError)) return { kind: 'unknown' };
   if ([401, 403, 404].includes(error.status)) return { kind: 'unavailable' };
@@ -23,22 +23,22 @@ function failure(error: unknown): HttpSetupResult {
   return { kind: 'invalid', fields };
 }
 
-export class HttpSetupRoute implements HttpSetup {
+export class PortableSetupRoute implements PortableSetup {
   constructor(private readonly transport: Transport) {}
 
-  get(id: string, signal: AbortSignal): Promise<HttpSetupResult> {
+  get(id: string, signal: AbortSignal): Promise<PortableSetupResult> {
     return this.#request(id, '', { method: 'GET', signal });
   }
 
-  approve(id: string, value: HttpSetupApproval, signal: AbortSignal): Promise<HttpSetupResult> {
+  approve(id: string, value: PortableSetupApproval, signal: AbortSignal): Promise<PortableSetupResult> {
     return this.#request(id, '/approve', {
       method: 'POST', signal,
-      requestBody: { kind: 'json', value, schema: httpSetupApprovalSchema }
+      requestBody: { kind: 'json', value, schema: portableSetupApprovalSchema }
     });
   }
 
   async publish(setupId: string, connectorId: string, activeRevisionId: string, signal: AbortSignal): Promise<'published' | 'rejected' | 'unknown'> {
-    if (!httpSetupIdSchema.safeParse(setupId).success) return 'rejected';
+    if (!portableSetupIdSchema.safeParse(setupId).success) return 'rejected';
     try {
       await this.transport.request({
         method: 'POST', path: `/admin/connectors/portable/http-setup/${encodeURIComponent(setupId)}/publish`, signal, privateSameOrigin: true, expectedStatus: 204,
@@ -56,14 +56,14 @@ export class HttpSetupRoute implements HttpSetup {
     }
   }
 
-  cancel(id: string, signal: AbortSignal): Promise<HttpSetupResult> {
+  cancel(id: string, signal: AbortSignal): Promise<PortableSetupResult> {
     return this.#request(id, '/cancel', { method: 'POST', signal });
   }
 
-  async #request(id: string, action: ProposalAction, request: Omit<TransportRequest<HttpSetupReview>, 'path'>): Promise<HttpSetupResult> {
-    if (!httpSetupIdSchema.safeParse(id).success) return { kind: 'unavailable' };
+  async #request(id: string, action: ProposalAction, request: Omit<TransportRequest<PortableSetupReview>, 'path'>): Promise<PortableSetupResult> {
+    if (!portableSetupIdSchema.safeParse(id).success) return { kind: 'unavailable' };
     try {
-      const review = await this.transport.request({ ...request, path: connectorProposalPath(id, action), outputSchema: httpSetupReviewSchema, privateSameOrigin: true });
+      const review = await this.transport.request({ ...request, path: connectorProposalPath(id, action), outputSchema: portableSetupReviewSchema, privateSameOrigin: true });
       return { kind: 'review', review };
     } catch (error) {
       return failure(error);

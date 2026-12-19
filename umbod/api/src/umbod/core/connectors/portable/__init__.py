@@ -1,7 +1,6 @@
 from .contracts import (
     PortableExecutionLimits,
     PortableFailureCode,
-    PortableHttpAccess,
     PortableManifest,
     PortableToolFailure,
     PortableToolResult,
@@ -15,7 +14,6 @@ __all__ = [
     "PortableExecutionError",
     "PortableExecutionLimits",
     "PortableFailureCode",
-    "PortableHttpAccess",
     "PortableManifest",
     "PortableOutputError",
     "PortableToolFailure",

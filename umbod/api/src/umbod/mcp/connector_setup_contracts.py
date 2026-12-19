@@ -12,15 +12,14 @@ from umbod.core.connectors.downstream_mcp.setup.authentication import (
     NoAuthentication, OAuthAuthentication, StaticAuthentication, UnspecifiedAuthentication,
 )
 from umbod.core.identity.portable import NonPortableConnectorId
-from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
-from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationType, PortableHttpOrigin
 from umbod.core.connectors.portable.setup import AttentionReason
 from umbod.core.connectors.portable.setup.models import ConfigurationInput
 from umbod.mcp.administrator.envelopes import OperationResult
 from umbod.proxies import Model
 
+from .portable_targets import TARGET_LABELS, TargetConfiguration
 
-TARGET_ID_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+
 PRESENT_REVIEW_LINK = "Offer the user Umbod's returned review URL unchanged as Finish connector setup. Never ask for a token in chat."
 RECOVER_PREPARE = (
     "If the prepare response is lost, call admin_inspect with request.operation recover_setup using the original idempotency_key first. "
@@ -52,23 +51,7 @@ class SetupProposal(SetupContract):
     idempotency_key: UUID = Field(description="Fresh UUID for this proposal. Reuse only with identical inputs to reconcile a lost response.")
 
 
-class HttpTargetProposal(SetupContract):
-    action: Literal["configure", "replace"] = Field(
-        default="configure", description="Omit or use configure for an unbound target. Use replace only when explicitly changing a bound target. Bearer replacement requires a fresh token in the browser.",
-    )
-    target_id: Annotated[str, Field(pattern=TARGET_ID_PATTERN, description="Exact ID from eligible_target_ids for configure or replaceable_target_ids for replace.")]
-    origin: Annotated[PortableHttpOrigin, Field(
-        max_length=262,
-        json_schema_extra={"pattern": r"^[Hh][Tt][Tt][Pp][Ss]://[A-Za-z0-9.-]{1,253}/?$"},
-        description="Public HTTPS origin with a DNS hostname. No credentials, port, path, query, or fragment. A trailing slash and ASCII host case are normalized. DNS labels are checked by the server.",
-    )]
-    authentication_type: Annotated[PortableHttpAuthenticationType, Field(description="Use header_token for mapped headers. Otherwise use none for none, oauth2 for oauth2, bearer or oauth2 for bearer, and none, bearer or oauth2 for unspecified. Only administrators enter credentials and OAuth endpoints in the browser.")]
-
-
-class PortableConfiguration(SetupContract):
-    http_targets: tuple[HttpTargetProposal, ...] = Field(
-        default_factory=tuple, max_length=MAX_HTTP_TARGETS, description="Up to 16 distinct declared targets. Omit for settings-only review. Unlisted bindings are preserved.",
-    )
+class PortableConfiguration(TargetConfiguration, SetupContract):
     settings: ConfigurationInput = Field(
         default_factory=dict, repr=False,
         description="Declared non-secret single-line strings matching field lengths and choices. Prefill known values on first setup; unknown values are collected in the browser. For updates supply only changed settings. Omitted values are preserved.",
@@ -76,7 +59,7 @@ class PortableConfiguration(SetupContract):
 
 
 class PreparePortableHttp(SetupProposal):
-    operation: Literal["configure"] = Field(description="Review settings, HTTP targets or both on an unpublished portable connector. Supply an empty configuration for first-time browser entry of declared settings.")
+    operation: Literal["configure"] = Field(description=f"Review settings, {TARGET_LABELS} targets or both on an unpublished portable connector. Supply an empty configuration for first-time browser entry of declared settings.")
     connector: PortableReference = Field(description="Exact portable connector reference from inventory or setup inspection.")
     expected_revision: UUID = Field(description="Current active_revision_id from inspection or submission, not the historical revision_id or draft head.")
     configuration: PortableConfiguration

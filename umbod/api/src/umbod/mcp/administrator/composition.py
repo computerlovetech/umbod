@@ -112,6 +112,7 @@ from .operation_facade import AdministratorOperationFacade
 from .services import AdministratorServices
 from .portable import PortableOperations
 from .revisions import RevisionOperations
+from umbod.core.connectors.portable.managed.http_revision_store import revision_targets
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore, DatabaseRevisionReviewStore
 from .personal_tools import PersonalToolOperations
 from .publication import ConnectorPublishers, PublicationOperations
@@ -339,7 +340,7 @@ async def _register_administrator_operations(
             publishing, queries, downstream.unit_of_work, identities, personal_oauth_redirect_uri,
         ),
     )
-    revisions = DatabaseRevisionReviewStore(database, http_store)
+    revisions = DatabaseRevisionReviewStore(database, revision_targets(http_store))
     administrator_confirmation = AdministratorConfirmation(access, confirmation, identity.membership_claim)
     grant_reader = DatabaseAdministratorGrantReader(database)
     grants = AdministratorGrantOperations(
@@ -373,7 +374,7 @@ async def _register_administrator_operations(
             access, database, portable_administration, CapabilityMutation(database, descriptions), exposure,
             RevisionOperations(
                 access, authors, PortableConnectorDrafts(DatabaseDraftStore(database)), validation, revisions, revisions,
-                DatabaseRevisionApplicationStore(database, http_store), open_admin_portable_runtime,
+                DatabaseRevisionApplicationStore(database, revision_targets(http_store)), open_admin_portable_runtime,
             ),
         ),
         PersonalToolOperations(

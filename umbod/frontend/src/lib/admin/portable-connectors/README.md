@@ -8,9 +8,11 @@ description: Validated catalog, configuration, HTTP authentication, publication,
 
 - [Schemas](./domain/schemas.ts) — Submission summaries, configuration, pinned tool declarations, and live runtime state.
 - [HTTP authentication schemas](./domain/http-authentication.ts) — Validates target metadata, named header mappings and complete write-only credential sets for setup and rotation.
-- [Setup handoff schemas](./domain/http-setup.ts) — Protected reviews with nonsecret configuration suggestions, terminal outcomes and browser approvals.
-- [Setup handoff port](./http-setup-port.ts) — Review, approve and cancel a single HTTP setup.
-- [Setup handoff adapter](./http-setup-route.ts) — Protected same-origin requests and redacted results.
+- [HTTP setup fields](./domain/http-setup-fields.ts) — Declared HTTP proposals, browser approval fields and safe validation paths.
+- [HTTP revision fields](./domain/http-revision.ts) — HTTP operations, binding actions and replacement credentials for revision review.
+- [Setup handoff schemas](./domain/portable-setup.ts) — Protected reviews with nonsecret configuration suggestions, terminal outcomes and browser approvals.
+- [Setup handoff port](./portable-setup-port.ts) — Review, approve and cancel one portable setup.
+- [Setup handoff adapter](./portable-setup-route.ts) — Protected same-origin requests and redacted results.
 - [Revision schemas](./domain/revision.ts) — Validates revision pairs, HTTP dependency reviews, credential-bearing apply requests, and acknowledgments.
 - [Port](./port.ts) — Operations available to the portable connector administration workspace.
 - [HTTP adapter](./http-route.ts) — Portable runtime, HTTP authentication, revision and deletion requests.

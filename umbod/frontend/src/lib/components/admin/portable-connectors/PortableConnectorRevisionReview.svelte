@@ -7,7 +7,6 @@
   import {
     configurationRetentionCopy, revisionBlockerCopy, revisionFailureCopy, revisionSchemaWarning
   } from './portable-revision-feedback.js';
-  import PortableRevisionDependencies from './PortableRevisionDependencies.svelte';
   import PortableRevisionId from './PortableRevisionId.svelte';
 
   let { inspection, applyId, canConfirm, applying, onconfirm, confirmation }: {
@@ -100,9 +99,9 @@
         {/if}
       {/snippet}
     </ConnectorCapabilities>
-    {#if report.dependencies}
-      <PortableRevisionDependencies dependencies={report.dependencies} drafts={inspection.drafts} {applying} />
-    {/if}
+    {#each inspection.targets as target (target.kind)}
+      <target.View review={target.review} {applying} />
+    {/each}
     <div class="footer row">
       <div>
         <p>{configurationRetentionCopy(report.configuration)}</p>

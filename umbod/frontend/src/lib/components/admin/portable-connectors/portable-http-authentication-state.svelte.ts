@@ -73,11 +73,12 @@ export class PortableHttpAuthenticationState {
     private readonly onRevisionChanged: () => void
   ) {}
 
+  get visible(): boolean { return Boolean(this.#authentication?.targets.length || this.#notice); }
   get loading(): boolean { return !this.#authentication && !this.#notice; }
   get discoveryFailed(): boolean { return !this.#discovered && this.#notice?.kind === 'error'; }
   get pending(): boolean { return this.#pending; }
   get changed(): boolean { return this.#changes().some(({ change }) => change.kind !== 'unchanged'); }
-  get valid(): boolean { return this.#changes().every(({ change }) => change.kind !== 'invalid'); }
+  get valid(): boolean { return (!this.#notice || this.#notice.kind === 'success') && this.#changes().every(({ change }) => change.kind !== 'invalid'); }
   get notice(): Notice | undefined { return this.#notice; }
   get reloadAllowed(): boolean { return this.#reloadAllowed; }
   get busy(): boolean { return this.#request !== undefined || this.blocked(); }

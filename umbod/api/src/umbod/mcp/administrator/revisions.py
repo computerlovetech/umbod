@@ -15,7 +15,7 @@ from umbod.core.connectors.portable.managed.readiness_ports import ManagedPortab
 from umbod.core.connectors.portable.managed.revision_comparison import (
     ConfigurationRetention, ContractBlocker, ToolBlockerCode, ToolContractField, ToolPolicyBlocker, UnchangedConfigurationSchema,
 )
-from umbod.core.connectors.portable.managed.http_revision import RevisionDependencies
+from umbod.mcp.portable_targets import REVISION_GUIDANCE, TargetComparison, compare_targets
 from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
 from umbod.core.connectors.portable.managed.revision_review import (
     PortableRevisionReview, PortableRevisionReviewReport, RevisionReviewReader, RevisionStatusReader,
@@ -52,12 +52,7 @@ class OperationBlocker(Model):
     operation_name: str
 
 
-class TargetChange(Model):
-    target_id: str
-    action: Literal["retain", "configure", "remove"]
-
-
-class RevisionComparison(Model):
+class RevisionComparison(TargetComparison):
     connector: PortableReference
     active_revision_id: UUID
     candidate_revision_id: UUID
@@ -67,16 +62,11 @@ class RevisionComparison(Model):
     configuration_schema_changed: bool
     saved_configuration: ConfigurationRetention
     blockers: tuple[ContractBlocker | OperationBlocker, ...]
-    http_targets: tuple[TargetChange, ...]
-    changed_http_operations: tuple[str, ...]
-    raw_http: bool
     runtime_checks: Literal["not_run"]
 
 
 def _comparison(connector: PortableReference, report: PortableRevisionReviewReport) -> RevisionComparison:
     comparison = report.comparison
-    dependencies = report.dependencies
-    http = isinstance(dependencies, RevisionDependencies)
     return RevisionComparison(
         connector=connector, active_revision_id=report.active_revision_id, candidate_revision_id=report.candidate_revision_id,
         added_tools=tuple(tool.operation_name for tool in comparison.tools.added),
@@ -89,9 +79,7 @@ def _comparison(connector: PortableReference, report: PortableRevisionReviewRepo
               else item for item in comparison.blockers),
             *(OperationBlocker(code="ask_policy", operation_name=name) for name in report.ask_operation_names),
         ),
-        http_targets=tuple(TargetChange(target_id=item.target_id, action=item.action) for item in dependencies.targets) if http else (),
-        changed_http_operations=tuple(item.name for item in dependencies.operations) if http else (),
-        raw_http=http and dependencies.raw_http, runtime_checks=comparison.runtime_checks,
+        **dict(compare_targets(report)), runtime_checks=comparison.runtime_checks,
     )
 
 
@@ -128,7 +116,7 @@ class RevisionOperations:
                 ) from None
             if error.code == RevisionApplyErrorCode.STATE_CHANGED:
                 raise operation_rejected(
-                    error.code.value, "Inspect the revisions again. Use the administrator GUI if either revision has HTTP targets.",
+                    error.code.value, f"Inspect the revisions again. {REVISION_GUIDANCE}",
                     RetryAdvice.AFTER_CORRECTION,
                 ) from None
             if error.code == RevisionApplyErrorCode.UNAVAILABLE:

@@ -7,7 +7,8 @@ from uuid import UUID
 from umbod.core.invocation.policy import ConnectorInvocationPolicyRecord
 
 from ..drafts import AdministratorDraftAuthor
-from .http_revision import NoRevisionDependencies, RevisionDependencies
+from .http_revision import RevisionDependencies
+from .revision_strategy import NoRevisionDependencies, RevisionRequest
 from .revision_application import (
     ApplyPortableRevision,
     ExactRevisionInspection,
@@ -38,28 +39,28 @@ class RevisionStatusReader(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class RevisionReviewSnapshot:
-    application: RevisionApplySnapshot
+class RevisionReviewSnapshot[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
+    application: RevisionApplySnapshot[Command, Review]
     policies: tuple[ConnectorInvocationPolicyRecord, ...]
 
 
-class RevisionReviewReader(Protocol):
-    async def read_review_snapshot(self, connector_id: UUID) -> RevisionReviewSnapshot: ...
+class RevisionReviewReader[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies](Protocol):
+    async def read_review_snapshot(self, connector_id: UUID) -> RevisionReviewSnapshot[Command, Review]: ...
 
 
 @dataclass(frozen=True, slots=True)
-class PortableRevisionReviewReport:
+class PortableRevisionReviewReport[Review = RevisionDependencies]:
     active_revision_id: UUID
     candidate_revision_id: UUID
     comparison: RevisionContractComparison
     ask_operation_names: tuple[str, ...]
-    dependencies: RevisionDependencies | NoRevisionDependencies
+    dependencies: Review | NoRevisionDependencies
 
 
-class PortableRevisionReview:
+class PortableRevisionReview[Command: RevisionRequest = ApplyPortableRevision, Review = RevisionDependencies]:
     def __init__(
         self,
-        store: RevisionReviewReader,
+        store: RevisionReviewReader[Command, Review],
         inspection: ExactRevisionInspection,
         authoring_enabled: Callable[[], Awaitable[bool]],
     ) -> None:
@@ -68,8 +69,8 @@ class PortableRevisionReview:
         self._authoring_enabled = authoring_enabled
 
     async def inspect(
-        self, author: AdministratorDraftAuthor, command: ApplyPortableRevision,
-    ) -> PortableRevisionReviewReport:
+        self, author: AdministratorDraftAuthor, command: Command,
+    ) -> PortableRevisionReviewReport[Review]:
         await self._require_authoring()
         snapshot = await self._store.read_review_snapshot(command.connector_id)
         checked = await check_revision_evidence(self._inspection, author, command, snapshot.application)
@@ -84,7 +85,7 @@ class PortableRevisionReview:
             command.expected_active_revision_id, command.candidate_revision_id,
             plan.comparison if isinstance(plan, RevisionPlan) else plan,
             tuple(policy.key.operation_name for policy in snapshot.policies if policy.mode == "ask"),
-            plan.http.review if isinstance(plan, RevisionPlan) else NoRevisionDependencies(),
+            plan.targets.review if isinstance(plan, RevisionPlan) else NoRevisionDependencies(),
         )
 
     async def _require_authoring(self) -> None:

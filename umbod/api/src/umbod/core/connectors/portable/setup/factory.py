@@ -4,9 +4,7 @@ from types import MappingProxyType
 
 from umbod.core.persistence import Database
 
-from ..managed.http_binding_store import HTTP_BINDINGS
-from ..managed.http_inventory import HTTP_INVENTORY
-from ..managed.inventory_registry import MANAGED_TARGETS
+from ..managed.binding_registry import BINDING_STORES
 from .http import HttpBindings, http_setup
 from .models import BindingInput, TargetProposal, TargetReview
 from .schema import PendingTarget
@@ -14,10 +12,7 @@ from .service import PortableSetupService
 from .targets import SetupTargets
 
 
-SETUP_INSPECTIONS = MappingProxyType({HTTP_INVENTORY.kind: HTTP_BINDINGS.credentials.target_ids})
-
-if SETUP_INSPECTIONS.keys() != {key.kind for key in MANAGED_TARGETS.kinds}:
-    raise ValueError("Missing portable target inspection")
+SETUP_INSPECTIONS = MappingProxyType({store.declarations.key.kind: store.credentials.target_ids for store in BINDING_STORES})
 
 
 def create_portable_setup(database: Database, store: HttpBindings, *, clock: Callable[[], datetime]) -> PortableSetupService:

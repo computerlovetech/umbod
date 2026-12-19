@@ -26,14 +26,20 @@ def read_manifest(raw: object) -> PortableManifest:
             raise ValueError
         manifest = _project_manifest(raw)
         json_snapshot(manifest)
-        return _project_manifest(sdk_manifest.validate_manifest_schemas(manifest))
+        return _project_manifest(sdk_manifest.validate_manifest_schemas(dict(manifest)))
     except (TypeError, ValueError, SchemaError, RecursionError):
         raise PortableExecutionError("Invalid portable connector manifest") from None
 
 
 def _project_manifest(raw: dict[str, Any]) -> PortableManifest:
     manifest = _MANIFEST.validate_python(raw, strict=True)
-    if sdk_manifest.MANIFEST_TARGETS.fields.intersection(raw) - manifest.keys():
+    registered = sdk_manifest.MANIFEST_TARGETS.fields
+    for field in raw:
+        if not isinstance(field, str):
+            raise ValueError
+        if field.endswith(("_targets", "_operations")) and field not in registered:
+            raise ValueError
+    if registered.intersection(raw) - manifest.keys():
         raise ValueError
     return manifest
 

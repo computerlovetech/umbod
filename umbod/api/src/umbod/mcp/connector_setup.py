@@ -17,6 +17,7 @@ from umbod.core.system_settings import SettingsStorageUnavailable
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
 from umbod.mcp.tools.errors import BuiltinToolRejected
 
+from .portable_targets import TARGETS
 from .administrator.envelopes import AdminResponse, OperationResult
 from .connector_setup_contracts import (
     PREPARE_OUTPUT, PRESENT_REVIEW_LINK, RECOVER_PREPARE, STATUS_OUTPUT, AttentionOutput,
@@ -134,17 +135,17 @@ class ConnectorSetup:
                 result = await self.operations.prepare(request.proposal)
                 if isinstance(result, SetupFailure):
                     raise _rejection(result, request.proposal)
-                output = PREPARE_OUTPUT
             else:
                 result = await self.operations.status(request)
                 if isinstance(result, SetupFailure):
                     raise _rejection(result, request)
-                output = STATUS_OUTPUT
         except SettingsStorageUnavailable:
             operation_rejected_before_work()
             raise _failure("unavailable") from None
         payload, guidance = _status_payload(result, self.workspace_origin)
-        return _present(output(operation=request.operation, result=payload), guidance)
+        if isinstance(request, PrepareConnectorSetup):
+            return _present(PREPARE_OUTPUT(operation=request.operation, result=payload), guidance)
+        return _present(STATUS_OUTPUT(operation=request.operation, result=payload), guidance)
 
 
 def _rejection(result: SetupFailure, command: InspectInput | PrepareSetupInput | SetupStatusInput) -> BuiltinToolRejected:
@@ -202,8 +203,6 @@ PORTABLE_PREPARE_DESCRIPTION = (
     "Alternatively, use proposal.operation configure for an unpublished portable connector. "
     "Copy proposal.connector from admin_inspect with inspect_existing (connector_kind portable and exact portable:<UUID> connector_id). "
     "Set proposal.expected_revision to active_revision_id. Prefill configuration.settings with known non-secret strings or just changed fields. "
-    "Use configuration.http_targets for up to 16 distinct targets with target_id, public HTTPS origin and authentication_type header_token for mapped targets, otherwise a compatible none, bearer or oauth2 provider. Leave OAuth endpoints and credentials for browser review. "
-    "Use action configure for eligible_target_ids (default), or replace only for explicitly requested changes to replaceable_target_ids. "
-    "Omitted settings and bindings are preserved. Omit http_targets for settings-only setup. "
-    "This does not configure or publish the connector, grant access, or contact the service."
+    + "".join(entry.prepare for entry in TARGETS.entries)
+    + "This does not configure or publish the connector, grant access, or contact the service."
 )

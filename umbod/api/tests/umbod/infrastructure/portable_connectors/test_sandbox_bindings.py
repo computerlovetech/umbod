@@ -5,11 +5,12 @@ from pathlib import Path
 
 import pytest
 from pydantic_monty import AsyncMonty
+from umbod_sdk.connectors.api.http import HttpRequest, RawHttpResponse
 from umbod_sdk.connectors.api.targets import TargetKindId
 
-from umbod.core.connectors.portable import PortableExecutionError
+from umbod.core.connectors.portable import PortableConnectorRuntime, PortableExecutionError, PortableExecutionLimits, PortableManifest
 from umbod.core.connectors.portable.targets import (
-    InvocationBindings, TargetCall, TargetKind, TargetRegistration, TargetRegistry,
+    HttpBinding, InvocationBindings, TargetCall, TargetKind, TargetRegistration, TargetRegistry, http_target,
 )
 from umbod.infrastructure.portable_connectors import MontyPortableSandbox, portable_sdk_mount
 from umbod.infrastructure.portable_connectors.bindings import HTTP_BINDING, PORTABLE_BINDINGS, MontyBinding, MontyBindings
@@ -43,6 +44,37 @@ _SECOND: TargetKind[_Lookup, _Resolve] = TargetKind(TargetKindId("second"), _Loo
 _BINDING = MontyBinding(_FIRST, "first_binding", _lookup)
 _OTHER = MontyBinding(_SECOND, "second_binding", _lookup)
 _REGISTRY = TargetRegistry(TargetRegistration(_FIRST, _Strategy()), TargetRegistration(_SECOND, _Strategy()))
+
+
+@pytest.mark.asyncio
+async def test_runtime_composes_http_and_lookup_in_one_verified_tool_invocation() -> None:
+    source = Path(__file__).with_name("fixtures").joinpath("issue_tracker.py").read_text()
+    source = (
+        "from first_binding import dispatch as lookup\n"
+        "assert (await lookup(0)) == {'error': 'invocation_closed'}\n"
+    ) + source.replace(
+        'path=["projects", configuration["project"], "issues"]',
+        'path=["projects", (await lookup(7)).replace(":", "-"), "issues"]',
+    )
+
+    class Transport:
+        async def send(self, request: HttpRequest) -> RawHttpResponse:
+            assert request.path == ("projects", "issue_tracker-7", "issues")
+            return RawHttpResponse(200, b"[42]")
+
+    def lookup(manifest: PortableManifest) -> TargetCall[_Lookup, _Resolve]:
+        return TargetCall(_FIRST, _Lookup(manifest["connector_id"]))
+
+    registry = TargetRegistry(http_target(max_calls=1), TargetRegistration(_FIRST, _Strategy()))
+    with portable_sdk_mount() as mount:
+        async with AsyncMonty(max_processes=1) as pool:
+            sandbox = MontyPortableSandbox(pool, mount, MontyBindings(HTTP_BINDING, _BINDING))
+            runtime = PortableConnectorRuntime(sandbox, PortableExecutionLimits(5), registry)
+            prepared = await runtime.prepare(source)
+            result = await runtime.invoke_tool(
+                prepared, "read", {"project": "unused"}, {}, lookup, HttpBinding(frozenset({"tracker"}), Transport()),
+            )
+    assert result == {"status": 200, "body": {"kind": "json", "value": [42]}}
 
 
 @pytest.mark.asyncio

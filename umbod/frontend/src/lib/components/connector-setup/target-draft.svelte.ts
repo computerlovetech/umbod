@@ -1,9 +1,10 @@
+import type { ProposedTarget } from '#lib/admin/portable-connectors/domain/http-setup-fields.js';
 import type { SetupDestination } from '#lib/components/domains/connectors/setup/PortableSetupTarget.svelte';
 import type { TokenField } from '#lib/portable-http.js';
-import type { HttpSetupApprovalField, ProposedTarget } from '#lib/admin/portable-connectors/domain/http-setup.js';
+import type { PortableSetupApprovalField } from '#lib/admin/portable-connectors/domain/portable-setup.js';
 import { HttpTargetDraft } from '#lib/components/domains/connectors/portable/http-target-draft.svelte.js';
 
-type TargetField = Extract<HttpSetupApprovalField, ['body', 'http_targets', string, string]>[3];
+type TargetField = Extract<PortableSetupApprovalField, ['body', 'http_targets', string, string]>[3];
 export type Destination = Pick<ProposedTarget, 'origin' | 'authentication_type'>;
 
 export class TargetDraft extends HttpTargetDraft {
@@ -48,8 +49,8 @@ export class TargetDraft extends HttpTargetDraft {
     this.#invalidSlots = [];
   }
 
-  reject(fields: readonly HttpSetupApprovalField[]): void {
-    const errors = fields.filter((location) => location[2] === this.proposal.target_id);
+  reject(fields: readonly PortableSetupApprovalField[]): void {
+    const errors = fields.filter((location) => location[1] === 'http_targets' && location[2] === this.proposal.target_id);
     this.#invalidFields = errors.flatMap((location) => location[3] ? [location[3]] : []);
     this.#invalidSlots = this.fields.filter(({ slot, header }) => errors.some((location) =>
       header ? location[3] === 'header_tokens' && (!location[4] || location[4] === slot) : location[3] === 'bearer_token'

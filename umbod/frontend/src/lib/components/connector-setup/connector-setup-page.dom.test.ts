@@ -1,14 +1,15 @@
+import { HttpSetupDraft } from './http-setup-draft.js';
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { HttpSetupReview } from '#lib/admin/portable-connectors/domain/http-setup.js';
-import type { HttpSetup, HttpSetupResult } from '#lib/admin/portable-connectors/http-setup-port.js';
+import type { PortableSetupReview } from '#lib/admin/portable-connectors/domain/portable-setup.js';
+import type { PortableSetup, PortableSetupResult } from '#lib/admin/portable-connectors/portable-setup-port.js';
 import ConnectorSetupPage from './ConnectorSetupPage.svelte';
-import { HttpSetupState } from './http-setup-state.svelte.js';
+import { PortableSetupState } from './portable-setup-state.svelte.js';
 
 const id = 'c512de22-f875-4883-95b3-d68b6f93e7cb';
 const connectorId = 'cf32c49b-75ad-4109-a3d5-f13eff60b20e';
 const revisionId = 'd1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf';
-const publish = vi.fn<HttpSetup['publish']>();
+const publish = vi.fn<PortableSetup['publish']>();
 const openConnector = vi.fn<(connectorId: string) => void>();
 const ready = { status: 'ready', connector_id: connectorId } as const;
 const origin = 'https://listings.example';
@@ -16,10 +17,10 @@ const corrected = 'https://new-listings.example';
 const secret = 'unique-test-bearer';
 let rendered: ReturnType<typeof mount> | undefined;
 
-type Suggestions = Partial<Pick<Extract<HttpSetupReview, { status: 'waiting_for_user' }>, 'configuration_fields' | 'configuration' | 'http_targets'>>;
+type Suggestions = Partial<Pick<Extract<PortableSetupReview, { status: 'waiting_for_user' }>, 'configuration_fields' | 'configuration' | 'http_targets'>>;
 
 function waiting(authenticationType: 'none' | 'bearer' = 'bearer', milliseconds = 60_000,
-  suggestions: Suggestions = {}): HttpSetupResult {
+  suggestions: Suggestions = {}): PortableSetupResult {
   return { kind: 'review', review: {
     status: 'waiting_for_user', connector_id: connectorId, connector_name: 'Listings <b>catalogue</b>',
     active_revision_id: revisionId,
@@ -28,14 +29,14 @@ function waiting(authenticationType: 'none' | 'bearer' = 'bearer', milliseconds 
   } };
 }
 
-function outcome(review: HttpSetupReview): HttpSetupResult { return { kind: 'review', review }; }
+function outcome(review: PortableSetupReview): PortableSetupResult { return { kind: 'review', review }; }
 
-function show(overrides: Partial<HttpSetup>, setupId: string | null = id): void {
+function show(overrides: Partial<PortableSetup>, setupId: string | null = id): void {
   const unexpected = (): never => { throw new Error('Unexpected request'); };
-  const api: HttpSetup = { get: unexpected, approve: unexpected, cancel: unexpected, publish, ...overrides };
+  const api: PortableSetup = { get: unexpected, approve: unexpected, cancel: unexpected, publish, ...overrides };
   rendered = mount(ConnectorSetupPage, {
     target: document.body,
-    props: { state: new HttpSetupState(setupId ?? undefined, api, openConnector) }
+    props: { state: new PortableSetupState(setupId ?? undefined, api, openConnector) }
   });
 }
 
@@ -85,8 +86,8 @@ afterEach(async (): Promise<void> => {
 });
 
 test('authorizes before displaying review, treats authored content as text and saves no-auth only after approval', async (): Promise<void> => {
-  const access = Promise.withResolvers<HttpSetupResult>();
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue(outcome(ready));
+  const access = Promise.withResolvers<PortableSetupResult>();
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue(outcome(ready));
   show({ get: () => access.promise, approve });
   expect(document.body.textContent).toContain('Loading connector setup');
   expect(document.querySelector('form')).toBeNull();
@@ -121,7 +122,7 @@ test('reviews settings alone and preserves corrections across configuration erro
     configuration_fields: [{ name: 'site', label: 'Site', required: true, min_length: 1, max_length: 10, choices: [] }],
     configuration: { site: 'saved' }
   });
-  const approve = vi.fn<HttpSetup['approve']>()
+  const approve = vi.fn<PortableSetup['approve']>()
     .mockResolvedValueOnce({ kind: 'invalid', fields: [['body', 'configuration']] })
     .mockResolvedValueOnce(outcome({ status: 'needs_attention', reason: 'configuration_changed' }));
   show({ get: () => Promise.resolve(review), approve });
@@ -144,7 +145,7 @@ test('allows an OAuth2 provider for a bearer requirement and clears credentials 
     target_id: 'listings', description: 'Get listings', origin, token_headers: {}, authentication: 'bearer',
     scopes: [], authentication_type: 'bearer', action: 'configure'
   }] });
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'client_secret']] });
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'client_secret']] });
   show({ get: () => Promise.resolve(review), approve });
   await shows('Get listings');
   await choose('OAuth2 client credentials (Basic)');
@@ -171,10 +172,12 @@ test('closing review clears every named credential from the draft', async (): Pr
     { target_id: 'listings', description: 'Get listings', origin, token_headers: { key: 'X-Key', client: 'X-Client' }, authentication_type: 'header_token', action: 'configure' }
   ] });
   const unexpected = (): never => { throw new Error('Unexpected request'); };
-  const state = new HttpSetupState(id, { get: () => Promise.resolve(review), approve: unexpected, cancel: unexpected, publish }, openConnector);
+  const state = new PortableSetupState(id, { get: () => Promise.resolve(review), approve: unexpected, cancel: unexpected, publish }, openConnector);
   rendered = mount(ConnectorSetupPage, { target: document.body, props: { state } });
   await shows('Get listings');
-  const draft = state.targets[0];
+  const group = state.targets[0].draft;
+  if (!(group instanceof HttpSetupDraft)) throw new Error('Missing HTTP setup');
+  const draft = group.targets[0];
   await change('input[name="header_tokens.key"]', 'first');
   await change('input[name="header_tokens.client"]', 'second');
   expect(draft.fields.map(({ value }) => value)).toEqual(['first', 'second']);
@@ -187,7 +190,7 @@ test('requires every masked token for fixed headers and clears them on destinati
   const review = waiting('none', 60_000, { http_targets: [
     { target_id: 'listings', description: 'Get listings', origin, token_headers: { default: 'X-Api-Key', client_id: 'X-Client' }, authentication_type: 'header_token', action: 'replace' }
   ] });
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'header_tokens', 'default']] });
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'header_tokens', 'default']] });
   show({ get: () => Promise.resolve(review), approve });
   await shows('Saving will replace this connection');
   const header = control<HTMLInputElement>('input[name="token_headers.default"]');
@@ -231,7 +234,7 @@ test('warns before replacement and isolates credentials, edits and validation by
     { target_id: 'listings', description: 'Get listings', origin, token_headers: {}, authentication_type: 'bearer', action: 'configure' },
     { target_id: 'archive', description: 'Save archive', origin, token_headers: {}, authentication_type: 'bearer', action: 'replace' }
   ] });
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'archive', 'bearer_token']] });
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'archive', 'bearer_token']] });
   show({ get: () => Promise.resolve(review), approve });
   await shows('Saving will replace this connection');
   const first = 'fieldset:first-of-type input[type="password"]';
@@ -258,8 +261,8 @@ test('warns before replacement and isolates credentials, edits and validation by
 });
 
 test('clears credentials on destination and authentication edits and sends only the newly entered token once', async (): Promise<void> => {
-  const write = Promise.withResolvers<HttpSetupResult>();
-  const approve = vi.fn<HttpSetup['approve']>(() => write.promise);
+  const write = Promise.withResolvers<PortableSetupResult>();
+  const approve = vi.fn<PortableSetup['approve']>(() => write.promise);
   show({ get: () => Promise.resolve(waiting()), approve });
   await shows('Save connection');
   const password = 'input[type="password"]';
@@ -312,9 +315,9 @@ test('clears credentials on destination and authentication edits and sends only 
 });
 
 test('clears the draft on cancel without saving and displays the authoritative outcome', async (): Promise<void> => {
-  const pending = Promise.withResolvers<HttpSetupResult>();
-  const cancel = vi.fn<HttpSetup['cancel']>(() => pending.promise);
-  const approve = vi.fn<HttpSetup['approve']>();
+  const pending = Promise.withResolvers<PortableSetupResult>();
+  const cancel = vi.fn<PortableSetup['cancel']>(() => pending.promise);
+  const approve = vi.fn<PortableSetup['approve']>();
   show({ get: () => Promise.resolve(waiting()), approve, cancel });
   await shows('Cancel setup');
   await change('input[type="password"]', secret);
@@ -357,7 +360,7 @@ test('rejects a save confirmed for a different connector', async (): Promise<voi
 test('does not reuse approval after an uncertain save returns a different revision', async (): Promise<void> => {
   const changed = waiting('none');
   if (changed.kind !== 'review' || changed.review.status !== 'waiting_for_user') throw new Error('Expected review');
-  const get = vi.fn<HttpSetup['get']>().mockResolvedValueOnce(waiting('none'))
+  const get = vi.fn<PortableSetup['get']>().mockResolvedValueOnce(waiting('none'))
     .mockResolvedValueOnce(outcome({ ...changed.review, active_revision_id: id }));
   show({ get, approve: () => Promise.resolve({ kind: 'unknown' }) });
   await shows('Save connection');
@@ -392,7 +395,7 @@ test('does not publish an expired review after saving', async (): Promise<void> 
 test('page hide aborts publication and restoration discards its late result and reviewed identity', async (): Promise<void> => {
   const request = Promise.withResolvers<'published'>();
   publish.mockReturnValue(request.promise);
-  const get = vi.fn<HttpSetup['get']>().mockResolvedValueOnce(waiting('none')).mockResolvedValueOnce(outcome(ready));
+  const get = vi.fn<PortableSetup['get']>().mockResolvedValueOnce(waiting('none')).mockResolvedValueOnce(outcome(ready));
   show({ get, approve: () => Promise.resolve(outcome(ready)) });
   await shows('Save connection');
   submit();
@@ -417,8 +420,8 @@ test('reopening a saved setup opens its connector without another write', async 
 });
 
 test('re-reads after an uncertain save and blocks all writes while the read outcome is unknown', async (): Promise<void> => {
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'unknown' });
-  const get = vi.fn<HttpSetup['get']>()
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue({ kind: 'unknown' });
+  const get = vi.fn<PortableSetup['get']>()
     .mockResolvedValueOnce(waiting())
     .mockResolvedValueOnce({ kind: 'unknown' })
     .mockResolvedValueOnce(outcome(ready));
@@ -444,9 +447,9 @@ test('re-reads after an uncertain save and blocks all writes while the read outc
 });
 
 test('requires a new token when an uncertain save is verified to still be pending', async (): Promise<void> => {
-  const read = Promise.withResolvers<HttpSetupResult>();
-  const get = vi.fn<HttpSetup['get']>().mockResolvedValueOnce(waiting('none')).mockReturnValueOnce(read.promise);
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'unknown' });
+  const read = Promise.withResolvers<PortableSetupResult>();
+  const get = vi.fn<PortableSetup['get']>().mockResolvedValueOnce(waiting('none')).mockReturnValueOnce(read.promise);
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue({ kind: 'unknown' });
   show({ get, approve });
   await shows('Save connection');
   await change('input[type="url"]', corrected);
@@ -470,7 +473,7 @@ test('validates partial suggestions and retains exact corrections but not creden
     ],
     configuration: { site: 'old', region: 'west' }
   });
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValueOnce({ kind: 'invalid', fields: [['body', 'configuration']] }).mockResolvedValue(outcome(ready));
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValueOnce({ kind: 'invalid', fields: [['body', 'configuration']] }).mockResolvedValue(outcome(ready));
   show({ get: () => Promise.resolve(review), approve });
   await shows('Save connection');
   const site = 'input[name="site"]';
@@ -503,7 +506,7 @@ test('sends an empty configuration when all declared fields are omitted', async 
     configuration_fields: [{ name: 'site', label: 'Site', required: false, min_length: 1, max_length: 10, choices: [] }],
     configuration: {}
   });
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue(outcome(ready));
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue(outcome(ready));
   show({ get: () => Promise.resolve(review), approve });
   await shows('Save connection');
   submit();
@@ -522,7 +525,7 @@ test('a failed runtime check keeps the review open without retaining the token o
 });
 
 test('shows safe field errors and clears the submitted token when approval is rejected', async (): Promise<void> => {
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'bearer_token']] });
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'bearer_token']] });
   show({ get: () => Promise.resolve(waiting()), approve });
   await shows('Save connection');
   await change('input[type="password"]', secret);
@@ -536,10 +539,10 @@ test('shows safe field errors and clears the submitted token when approval is re
 
 test('clears the draft at the approval deadline and reads the expired status without writing', async (): Promise<void> => {
   vi.useFakeTimers();
-  const get = vi.fn<HttpSetup['get']>()
+  const get = vi.fn<PortableSetup['get']>()
     .mockResolvedValueOnce(waiting('bearer', 1000))
     .mockResolvedValueOnce(outcome({ status: 'needs_attention', reason: 'expired' }));
-  const approve = vi.fn<HttpSetup['approve']>();
+  const approve = vi.fn<PortableSetup['approve']>();
   show({ get, approve });
   await shows('Save connection');
   await change('input[type="password"]', secret);
@@ -561,7 +564,7 @@ test('removes previously visible review details when a write discovers access lo
 });
 
 test('does not request protected details for a malformed link', async (): Promise<void> => {
-  const get = vi.fn<HttpSetup['get']>();
+  const get = vi.fn<PortableSetup['get']>();
   show({ get }, null);
   await shows('This setup link is unavailable');
   expect(document.querySelector('form')).toBeNull();
@@ -569,7 +572,7 @@ test('does not request protected details for a malformed link', async (): Promis
 });
 
 test('clears unsaved input when the document is put aside and re-reads on restoration', async (): Promise<void> => {
-  const get = vi.fn<HttpSetup['get']>(() => Promise.resolve(waiting()));
+  const get = vi.fn<PortableSetup['get']>(() => Promise.resolve(waiting()));
   show({ get });
   await shows('Save connection');
   await change('input[type="password"]', secret);
@@ -582,8 +585,8 @@ test('clears unsaved input when the document is put aside and re-reads on restor
 });
 
 test('on disposal aborts outstanding work and ignores its eventual result', async (): Promise<void> => {
-  const reply = Promise.withResolvers<HttpSetupResult>();
-  const get = vi.fn<HttpSetup['get']>(() => reply.promise);
+  const reply = Promise.withResolvers<PortableSetupResult>();
+  const get = vi.fn<PortableSetup['get']>(() => reply.promise);
   show({ get });
   await shows('Loading connector setup');
   const signal = get.mock.calls[0]?.[1];
