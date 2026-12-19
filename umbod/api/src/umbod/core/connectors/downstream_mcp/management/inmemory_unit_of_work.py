@@ -159,22 +159,36 @@ class InMemoryDownstreamConnectorUnitOfWork:
 
         await self._atomic(mutate, connector_id)
 
+    async def _publication_needed(self, command: PublishDownstreamConnectorAggregate) -> bool:
+        definition = await self._definition(command.connector_id)
+        if uses_personal_oauth(definition):
+            configuration = await self._personal_oauth_configurations.get(
+                PersonalOAuthConfigurationQuery(connector_id=command.connector_id)
+            )
+            await self._personal_oauth_setup.require_current(PersonalOAuthSetupBinding(
+                connector_id=command.connector_id,
+                definition_fingerprint=definition_fingerprint(definition),
+                policy_revision=configuration.policy.revision,
+                redirect_uri=command.personal_oauth_redirect_uri,
+            ))
+        if await self._publishing.is_published(command.connector_id):
+            return False
+        if not uses_personal_oauth(definition):
+            catalog = await self._catalogs.get(ConnectorIdQuery(connector_id=command.connector_id))
+            if not isinstance(catalog, ToolCatalogFound):
+                raise DownstreamConnectorUnavailableError(command.connector_id)
+            command.require_capabilities(catalog.snapshot)
+        await self._validate_namespace(definition, command.native_identities, True)
+        return True
+
+    async def check_publication(self, command: PublishDownstreamConnectorAggregate) -> None:
+        async with self._lock:
+            await self._publication_needed(command)
+
     async def publish(self, command: PublishDownstreamConnectorAggregate) -> bool:
         async def mutate() -> bool:
-            definition = await self._definition(command.connector_id)
-            if uses_personal_oauth(definition):
-                configuration = await self._personal_oauth_configurations.get(PersonalOAuthConfigurationQuery(connector_id=command.connector_id))
-                await self._personal_oauth_setup.require_current(PersonalOAuthSetupBinding(connector_id=command.connector_id, definition_fingerprint=definition_fingerprint(definition), policy_revision=configuration.policy.revision, redirect_uri=command.personal_oauth_redirect_uri))
-            if await self._publishing.is_published(command.connector_id):
+            if not await self._publication_needed(command):
                 return False
-            catalog = await self._catalogs.get(ConnectorIdQuery(connector_id=command.connector_id))
-            if not uses_personal_oauth(definition):
-                if not isinstance(catalog, ToolCatalogFound) or not any((
-                    catalog.snapshot.tools, catalog.snapshot.prompts,
-                    catalog.snapshot.resources, catalog.snapshot.resource_templates,
-                )):
-                    raise DownstreamConnectorUnavailableError(command.connector_id)
-            await self._validate_namespace(definition, command.native_identities, True)
             self._phase("publication")
             await self._publishing.publish_connector(command.connector_id)
             self._phase("event")

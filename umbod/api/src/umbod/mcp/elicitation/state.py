@@ -21,6 +21,7 @@ class ConfirmationOperation:
     purpose: str
     request_key: str
     nonce_prefix: str
+    consume_on_denial: bool
 
 
 class ConfirmationState[Command: PydanticModel](Model):

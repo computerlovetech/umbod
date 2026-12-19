@@ -1,14 +1,11 @@
 import json
 from typing import assert_never
 
-from fastmcp.server.dependencies import get_server
-from fastmcp.tools import InputRequiredToolResult
 from mcp.types import InputRequiredResult
 from pydantic import ConfigDict
 
 from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.callers import CallerSnapshot, GroupMembership, SubjectIdentity
 from umbod.core.groups.models import (
     Group,
     GroupAlreadyExists,
@@ -27,20 +24,11 @@ from umbod.core.groups.models import (
 )
 from umbod.core.groups.service import GroupManagementService
 from umbod.core.responses import RetryAdvice
-from umbod.mcp.auth.caller import get_caller_context
-from umbod.mcp.elicitation import (
-    ConfirmationDecision,
-    ConfirmationOperation,
-    ConfirmationUnavailable,
-    McpConfirmation,
-)
-from umbod.mcp.responses.progress import (
-    operation_rejected_before_work,
-    operation_started,
-)
+from umbod.mcp.elicitation import ConfirmationOperation, McpConfirmation
+from umbod.mcp.responses.progress import operation_rejected_before_work
 from umbod.mcp.tools.errors import BuiltinToolRejected, operation_rejected
 
-from .principal import current_administrator_principal
+from .confirmation import AdministratorConfirmation
 
 
 _DELETE_CONFIRMATION = ConfirmationOperation(
@@ -48,6 +36,7 @@ _DELETE_CONFIRMATION = ConfirmationOperation(
     purpose="admin_delete_group:v1",
     request_key="admin_delete_group_approval",
     nonce_prefix="admin-delete-group",
+    consume_on_denial=False,
 )
 
 
@@ -93,22 +82,6 @@ def _group_rejection(result: GroupDeletionRejection) -> BuiltinToolRejected:
     assert_never(result)
 
 
-def _approval_denied() -> BuiltinToolRejected:
-    return _rejected(
-        "group_deletion_approval_denied",
-        "Group deletion requires fresh, explicit human confirmation. The group was not deleted.",
-        RetryAdvice.NEVER,
-    )
-
-
-def _approval_unavailable() -> BuiltinToolRejected:
-    return _rejected(
-        "group_deletion_approval_unavailable",
-        "Human confirmation is unavailable for this call. Use a client with MCP elicitation or the admin UI.",
-        RetryAdvice.NEVER,
-    )
-
-
 def _prompt(target: PreparedGroupDeletion) -> str:
     group = target.group
     return (
@@ -128,8 +101,7 @@ class AdministratorGroupOperations:
     ) -> None:
         self._access = access
         self._groups = groups
-        self._confirmation = confirmation
-        self._membership_claim = membership_claim
+        self._confirmation = AdministratorConfirmation(access, confirmation, membership_claim)
 
     async def create(
         self, principal: AdministratorPrincipal, command: RegisterGroupMetadata
@@ -164,7 +136,6 @@ class AdministratorGroupOperations:
     ) -> GroupDeleted | InputRequiredResult:
         self._access.require(principal)
         operation_rejected_before_work()
-        caller = self._caller(principal)
         target = await self._groups.prepare_delete_group(group_id, expected_revision)
         if not isinstance(target, PreparedGroupDeletion):
             raise _group_rejection(target)
@@ -173,34 +144,14 @@ class AdministratorGroupOperations:
             instance_id=target.instance_id,
             expected_revision=expected_revision,
         )
-        try:
-            decision = await self._confirmation.confirm(
-                caller, binding, operation=_DELETE_CONFIRMATION, prompt=_prompt(target)
-            )
-        except ConfirmationUnavailable:
-            raise _approval_unavailable() from None
-        if isinstance(decision, InputRequiredToolResult):
-            return decision.input_required
-        if decision is not ConfirmationDecision.APPROVED:
-            raise _approval_denied()
-        current_principal = current_administrator_principal(self._membership_claim)
-        self._access.require(current_principal)
-        if self._caller(current_principal).caller != caller.caller:
-            raise _approval_denied()
-        operation_started()
+        decision = await self._confirmation.require(
+            principal, binding, operation=_DELETE_CONFIRMATION, prompt=_prompt(target),
+            error_prefix="group_deletion",
+            denial="Group deletion requires fresh, explicit human confirmation. The group was not deleted.",
+        )
+        if isinstance(decision, InputRequiredResult):
+            return decision
         result = await self._groups.delete_prepared_group(target)
         if not isinstance(result, GroupDeleted):
             raise _group_rejection(result)
         return result
-
-    @staticmethod
-    def _caller(principal: AdministratorPrincipal) -> CallerSnapshot:
-        caller = get_caller_context(get_server())
-        if (
-            not isinstance(caller.subject, SubjectIdentity)
-            or not caller.subject.subject.strip()
-        ):
-            raise _approval_unavailable()
-        return CallerSnapshot(
-            caller=caller, groups=GroupMembership(group_ids=principal.memberships)
-        )

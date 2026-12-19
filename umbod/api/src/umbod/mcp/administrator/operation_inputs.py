@@ -43,7 +43,7 @@ __all__ = [
     "UpdatePersonalTools",
     "SearchMcpRegistry",
     "SearchUsers",
-    "SetPortablePublication",
+    "SetConnectorPublication",
     "UpdateConnector",
     "UpdateGroup",
     "UpdateGroupPermissions",
@@ -107,7 +107,7 @@ class ListNamespaces(_OperationInput):
 
 class ReadConnector(_OperationInput):
     operation: Literal["read_connector_configuration"] = Field(
-        description="Read one connector's current configurable state. Portable connectors report readiness, publication and tool activation, never runtime inputs."
+        description="Read one connector's current configurable state. Includes publication_state, can_publish and diagnostic for every kind, never runtime inputs."
     )
     connector: InventoryReference = Field(
         description="Exact connector kind and ID returned by list_connectors."
@@ -179,11 +179,11 @@ class ReadGroupPermissions(_OperationInput):
         return value
 
 
-class SetPortablePublication(_OperationInput):
-    operation: Literal["set_portable_publication"] = Field(
-        description="Publish or unpublish one managed portable connector only on explicit request. Does not change activation or permissions."
+class SetConnectorPublication(_OperationInput):
+    operation: Literal["set_connector_publication"] = Field(
+        description="Publish or unpublish one connector with explicit human confirmation. Does not change activation or permissions."
     )
-    connector: PortableReference
+    connector: InventoryReference = Field(description="Exact connector kind and ID returned by list_connectors.")
     publication_state: Literal["published", "unpublished"]
 
 
@@ -326,7 +326,7 @@ InspectOperation = Annotated[
     Field(discriminator="operation"),
 ]
 ApplyOperation = Annotated[
-    UpdateConnector | UpdatePersonalTools | SetPortablePublication | UpdateGroupPermissions | CreateGroup | UpdateGroup | DeleteGroup
+    UpdateConnector | UpdatePersonalTools | SetConnectorPublication | UpdateGroupPermissions | CreateGroup | UpdateGroup | DeleteGroup
     | CreateNamespace | UpdateNamespace | UpdateInternalExposure,
     Field(discriminator="operation"),
 ]

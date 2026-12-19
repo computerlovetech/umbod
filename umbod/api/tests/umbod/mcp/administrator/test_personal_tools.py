@@ -63,7 +63,10 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
         configuration = await client.call_tool("admin_inspect", {"request": {
             "operation": "read_connector_configuration", "connector": connector,
         }})
-        assert configuration.structured_content["result"]["result"] == exposed.structured_content["result"]["result"]
+        assert configuration.structured_content["result"]["result"] == {
+            **exposed.structured_content["result"]["result"],
+            "publication_state": "published", "can_publish": False, "diagnostic": "oauth_setup_required",
+        }
         assert configuration.structured_content["result"]["result"]["exposure"] == {
             "revision": 1, "policy": {"mode": "deferred", "groups": {}},
         }

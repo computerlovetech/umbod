@@ -59,7 +59,16 @@ class PortableState(Model):
     capabilities: tuple[CapabilityState, ...]
 
 
-PortablePublication = OperationResult[Literal["set_portable_publication"], PortableState]
+class InspectedConnector(ConnectorConfigurableState):
+    publication_state: PublishState
+    can_publish: bool
+    diagnostic: Literal[
+        "ready", "unavailable", "not_configured", "invalid_configuration",
+        "discovery_required", "oauth_setup_required", "tool_name_conflict",
+    ]
+
+
+PublicationChanged = OperationResult[Literal["set_connector_publication"], InspectedConnector | PortableState]
 ConnectorList = OperationResult[
     Literal["list_connectors"], tuple[ConnectorInventoryEntry, ...]
 ]
@@ -71,7 +80,7 @@ RegistryMatches = OperationResult[Literal["search_mcp_registry"], RegistryPage]
 UserMatches = OperationResult[Literal["search_users"], ObservedUserMatches]
 NamespaceList = OperationResult[Literal["list_namespaces"], list[SharedNamespaceView]]
 ConnectorConfiguration = OperationResult[
-    Literal["read_connector_configuration"], ConnectorConfigurableState | PortableState
+    Literal["read_connector_configuration"], InspectedConnector | PortableState
 ]
 GroupPermissions = OperationResult[
     Literal["read_group_permissions"], GroupPermissionSet | GroupGrantAssignments
@@ -97,6 +106,6 @@ InternalExposureRead = OperationResult[Literal["read_internal_tool_exposure"], E
 InternalExposureUpdated = OperationResult[Literal["update_internal_tool_exposure"], ExposureState]
 InspectResult = ConnectorConfiguration | GroupPermissions | PersonalToolsReviewed | InternalExposureRead
 ApplyResult = (
-    ConnectorUpdated | PersonalToolsUpdated | PortablePublication | PermissionsUpdated | GroupCreated | GroupUpdated | GroupDeleted
+    ConnectorUpdated | PersonalToolsUpdated | PublicationChanged | PermissionsUpdated | GroupCreated | GroupUpdated | GroupDeleted
     | NamespaceCreated | NamespaceUpdated | InternalExposureUpdated
 )

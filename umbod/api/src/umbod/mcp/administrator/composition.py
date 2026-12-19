@@ -22,6 +22,7 @@ from umbod.core.administrator.connector_configuration.mutation import CatalogAdm
 from umbod.core.administrator.connector_configuration.reader import CatalogAdministratorConnectorConfigurationReader
 from umbod.core.administrator.connector_inventory import CatalogConnectorInventory
 from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.administrator.publication import NativeConnectorPublisher
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.configuration import (
     ConnectorConfigurationService,
@@ -30,6 +31,8 @@ from umbod.core.configuration import (
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
+from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorQueries
+from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.personal.config import PersonalConnectionsConfig
@@ -93,6 +96,7 @@ from .internal_exposure import InternalExposureOperations
 from .operation_facade import AdministratorOperationFacade
 from .portable import PortableOperations
 from .personal_tools import PersonalToolOperations
+from .publication import ConnectorPublishers, PublicationOperations
 from .operation_registration import register_administrator_operation_tools
 from .setup_actions import register_setup_actions
 from .setup_app import register_setup_app
@@ -166,6 +170,7 @@ async def register_administrator_tools(
     *,
     identity: AdministratorIdentityPolicy,
     workspace_origin: str,
+    personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
     draft_settings: Callable[[], PortableDraftSettings],
     portable_execution_available: Callable[[], bool],
@@ -220,6 +225,7 @@ async def register_administrator_tools(
     visibility = await _register_administrator_operations(
         registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
         personal_connections=personal_connections,
+        personal_oauth_redirect_uri=personal_oauth_redirect_uri,
         setup=ConnectorSetup(access, inspector, setup, workspace_origin),
         portable_administration=portable_administration,
     )
@@ -243,6 +249,7 @@ async def _register_administrator_operations(
     native: ConnectorRegistry,
     downstream: DownstreamMcpStores,
     setup: ConnectorSetup,
+    personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
     portable_administration: Callable[[], AbstractAsyncContextManager[ManagedPortableAdministration]],
 ) -> ConnectorAuthoringVisibility:
@@ -251,10 +258,9 @@ async def _register_administrator_operations(
     publishing = runtime.connector_publishing_store
     if publishing is None:
         publishing = await create_connector_publishing_store(database)
+    configurations = await _native_configuration_store(runtime, native, ciphers.configuration, database)
     native_permissions = compose_native_permission_catalog(
-        NativeCapabilityCatalog.from_registry(native), native,
-        await _native_configuration_store(runtime, native, ciphers.configuration, database),
-        publishing, activations,
+        NativeCapabilityCatalog.from_registry(native), native, configurations, publishing, activations,
     )
     portable_catalog = DatabaseManagedConnectorCatalogStore(database)
 
@@ -288,6 +294,17 @@ async def _register_administrator_operations(
     ))
     access = AdministratorAccess(identity.required_membership)
     groups = create_group_management(database)
+    confirmation = McpConfirmation(DatabaseApprovalNonceStore(database), time, partial(token_urlsafe, 24))
+    identities = RegistryPublicToolIdentitySource(native)
+    queries = DownstreamConnectorQueries(
+        downstream.definitions, downstream.credentials, downstream.catalogs, downstream.health, publishing,
+    )
+    publishers = ConnectorPublishers(
+        native=NativeConnectorPublisher(native, configurations, publishing),
+        downstream=DownstreamConnectorPublisher(
+            publishing, queries, downstream.unit_of_work, identities, personal_oauth_redirect_uri,
+        ),
+    )
     facade = AdministratorOperationFacade(
         AdministratorDiscovery(
             access, CatalogConnectorInventory(native, downstream.definitions, publishing, portable_catalog),
@@ -298,17 +315,16 @@ async def _register_administrator_operations(
         ),
         AdministratorInspection(access, configuration, DatabaseAdministratorGrantReader(database)),
         AdministratorChanges(access, configuration, permissions, namespaces),
-        AdministratorGroupOperations(
-            access, groups,
-            McpConfirmation(DatabaseApprovalNonceStore(database), time, partial(token_urlsafe, 24)),
-            identity.membership_claim,
-        ),
+        AdministratorGroupOperations(access, groups, confirmation, identity.membership_claim),
         identity.membership_claim,
         PortableOperations(access, database, portable_administration, CapabilityMutation(database, descriptions), exposure),
         PersonalToolOperations(
-            access, personal_connections, downstream.personal_tool_administration,
-            RegistryPublicToolIdentitySource(native),
+            access, personal_connections, downstream.personal_tool_administration, identities,
         ),
         InternalExposureOperations(access, InternalExposureSettings(database)),
+        publication=PublicationOperations(
+            access=access, publishers=publishers, publishing=publishing,
+            confirmation=confirmation, membership_claim=identity.membership_claim,
+        ),
     )
     return register_administrator_operation_tools(registrar, facade, setup, identity.membership_claim, identity.required_membership)

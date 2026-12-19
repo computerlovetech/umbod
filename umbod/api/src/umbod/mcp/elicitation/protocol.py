@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import get_access_token, get_context
 from fastmcp.tools import InputRequiredToolResult
-from mcp.shared.exceptions import NoBackChannelError
+from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.types import ElicitRequest, ElicitRequestFormParams, ElicitResult, InputRequiredResult, InputResponses
 from pydantic import ConfigDict
 
@@ -77,10 +77,13 @@ class McpConfirmation:
         access_token = get_access_token()
         if access_token is None or not access_token.client_id:
             raise ConfirmationUnavailable()
-        return await self.confirm_call(
-            caller, command, operation=operation, prompt=prompt, call=call,
-            client_id=access_token.client_id, response_type=BooleanConfirmation,
-        )
+        try:
+            return await self.confirm_call(
+                caller, command, operation=operation, prompt=prompt, call=call,
+                client_id=access_token.client_id, response_type=BooleanConfirmation,
+            )
+        except (MCPError, ValueError):
+            raise ConfirmationUnavailable() from None
 
     async def confirm_call(
         self,
@@ -134,15 +137,8 @@ class McpConfirmation:
         request_state: str,
         responses: InputResponses,
     ) -> ConfirmationDecision:
-        if not isinstance(responses, dict) or set(responses) != {operation.request_key}:
-            return ConfirmationDecision.DENIED
-        response = responses[operation.request_key]
-        if (
-            not isinstance(response, ElicitResult)
-            or response.action != "accept"
-            or response.content is None
-            or response.content.get("value") is not True
-        ):
+        accepted = self._accepted(responses, operation)
+        if not accepted and not operation.consume_on_denial:
             return ConfirmationDecision.DENIED
         state = self._state_codec.verify(
             request_state, caller, command, client_id, operation, state_type=ConfirmationState[type(command)],
@@ -153,7 +149,19 @@ class McpConfirmation:
             ApprovalNonceConsumption(nonce=state.nonce, expires_at=state.expires_at)
         ):
             return ConfirmationDecision.DENIED
-        return ConfirmationDecision.APPROVED
+        return ConfirmationDecision.APPROVED if accepted else ConfirmationDecision.DENIED
+
+    @staticmethod
+    def _accepted(responses: InputResponses, operation: ConfirmationOperation) -> bool:
+        if not isinstance(responses, dict) or set(responses) != {operation.request_key}:
+            return False
+        response = responses[operation.request_key]
+        return (
+            isinstance(response, ElicitResult)
+            and response.action == "accept"
+            and response.content is not None
+            and response.content.get("value") is True
+        )
 
     @staticmethod
     async def _confirm_legacy(

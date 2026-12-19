@@ -1,7 +1,7 @@
 from typing import Callable, Literal, Protocol, TypedDict
 
 from umbod.core.capabilities.tools.names import PublicToolIdentity
-from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError
+from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamConnectorUnavailableError
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
@@ -126,6 +126,10 @@ class PublishDownstreamConnectorAggregate(DomainModel):
     native_identities: tuple[PublicToolIdentity, ...]
     personal_oauth_redirect_uri: str = ""
 
+    def require_capabilities(self, snapshot: ToolCatalogSnapshot) -> None:
+        if not any((snapshot.tools, snapshot.prompts, snapshot.resources, snapshot.resource_templates)):
+            raise DownstreamConnectorUnavailableError(self.connector_id)
+
 
 class ConnectorMetadataChanges(TypedDict, total=False):
     display_name: str
@@ -173,6 +177,8 @@ class DownstreamConnectorUnitOfWork(Protocol):
     async def create_personal_oauth(self, command: CreatePersonalOAuthConnectorAggregate) -> None: ...
 
     async def replace(self, command: ReplaceDownstreamConnectorAggregate) -> None: ...
+
+    async def check_publication(self, command: PublishDownstreamConnectorAggregate) -> None: ...
 
     async def publish(self, command: PublishDownstreamConnectorAggregate) -> bool: ...
 

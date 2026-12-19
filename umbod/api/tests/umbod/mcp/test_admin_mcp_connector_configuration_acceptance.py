@@ -55,6 +55,7 @@ UPSERT_TOOL = "admin_apply"
 ADMIN_TOOLS = {"admin_discover", READ_TOOL, UPSERT_TOOL}
 READ_OPERATION = "read_connector_configuration"
 UPDATE_OPERATION = "update_connector_configuration"
+READY_TO_PUBLISH = {"publication_state": "unpublished", "can_publish": True, "diagnostic": "ready"}
 
 
 def _connector_state(result: ToolResult) -> dict[str, Any]:
@@ -546,8 +547,8 @@ async def test_empty_desired_state_is_idempotent_no_op_with_complete_read_back(
     assert first_upsert.is_error is False
     assert second_upsert.is_error is False
     assert after.is_error is False
-    assert _connector_state(first_upsert) == _connector_state(before)
-    assert _connector_state(second_upsert) == _connector_state(before)
+    assert {**_connector_state(first_upsert), **READY_TO_PUBLISH} == _connector_state(before)
+    assert {**_connector_state(second_upsert), **READY_TO_PUBLISH} == _connector_state(before)
     assert _connector_state(after) == _connector_state(before)
 
 
@@ -812,7 +813,7 @@ async def test_partial_group_permission_upsert_supports_connector_and_capability
             }
         ],
     }
-    assert _connector_state(connector_granted) == _connector_state(before)
+    assert {**_connector_state(connector_granted), **READY_TO_PUBLISH} == _connector_state(before)
     assert _connector_state(after) == _connector_state(before)
 
 
@@ -999,7 +1000,7 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
     assert unchanged.is_error is False
     assert _connector_state(unchanged) == expected
     assert read_back.is_error is False
-    assert _connector_state(read_back) == expected
+    assert _connector_state(read_back) == {**expected, **READY_TO_PUBLISH}
 
 
 @pytest.mark.asyncio

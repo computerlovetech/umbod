@@ -24,7 +24,7 @@ from umbod.mcp.elicitation import protocol
 from umbod.proxies import Model
 
 
-_OPERATION = ConfirmationOperation("admin_apply", "admin_apply:v1", "admin_apply_approval", "admin-apply")
+_OPERATION = ConfirmationOperation("admin_apply", "admin_apply:v1", "admin_apply_approval", "admin-apply", consume_on_denial=True)
 _GROUP_ID = UUID(int=1)
 _PROMPT = "Apply approved group revision 3?"
 
@@ -155,6 +155,25 @@ async def test_legacy_requires_explicit_true(harness: ConfirmationFixture, value
     async with Client(harness.server, mode="legacy", elicitation_handler=answer) as client:
         result = await client.call_tool(_OPERATION.tool_name, {})
     assert result.structured_content == {"result": approved}
+
+
+@pytest.mark.asyncio
+async def test_invalid_legacy_response_is_treated_as_unavailable(harness: ConfirmationFixture) -> None:
+    async def invalid_answer(message: str, *args: object) -> dict[str, str]:
+        return {"value": "not a boolean"}
+
+    async def confirm() -> str:
+        try:
+            await harness.confirmation.confirm(harness.caller, harness.binding, operation=_OPERATION, prompt=_PROMPT)
+        except ConfirmationUnavailable:
+            return "unavailable"
+        return "unexpected decision"
+
+    server = FastMCP("legacy-response")
+    server.tool(confirm, name=_OPERATION.tool_name)
+    async with Client(server, mode="legacy", elicitation_handler=invalid_answer) as client:
+        result = await client.call_tool(_OPERATION.tool_name, {})
+    assert result.data == "unavailable"
 
 
 @pytest.mark.asyncio

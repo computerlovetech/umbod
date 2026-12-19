@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import assert_never
 
+from fastmcp.server.dependencies import get_context
 from mcp.types import InputRequiredResult
 from pydantic.json_schema import SkipJsonSchema
 
@@ -17,7 +18,7 @@ from umbod.core.administrator.connector_configuration import (
     ConfigurationResult,
     ConnectorConfigurableState,
 )
-from umbod.core.administrator.models import PortableReference
+from umbod.core.administrator.models import InventoryReference, PortableReference
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.filesystem.errors import (
     PolicyConflict,
@@ -47,6 +48,7 @@ from .internal_exposure import InternalExposureOperations
 from .personal_tools import PersonalToolOperations
 from .portable import PortableOperations
 from .principal import current_administrator_principal
+from .publication import PublicationOperations, publication_blocked
 
 
 def _configuration(result: ConfigurationResult) -> ConnectorConfigurableState:
@@ -91,6 +93,7 @@ class AdministratorOperationFacade:
         portable: PortableOperations,
         personal: PersonalToolOperations,
         internal: InternalExposureOperations,
+        publication: PublicationOperations,
     ) -> None:
         self._discovery = discovery
         self._inspection = inspection
@@ -100,6 +103,7 @@ class AdministratorOperationFacade:
         self._portable = portable
         self._personal = personal
         self._internal = internal
+        self._publication = publication
 
     @contextmanager
     def _operation(self) -> Iterator[AdministratorPrincipal]:
@@ -201,20 +205,10 @@ class AdministratorOperationFacade:
                     review = await self._personal.review(principal, request)
                     operation_completed()
                     return results.PersonalToolsReviewed(operation=request.operation, result=review)
-                case inputs.ReadConnector(connector=PortableReference() as connector):
-                    portable = await self._portable.inspect(principal, connector)
-                    operation_completed()
-                    return results.ConnectorConfiguration(operation=request.operation, result=portable)
                 case inputs.ReadConnector():
-                    state = _configuration(
-                        await self._inspection.read_connector_configuration(
-                            principal, request.connector
-                        )
-                    )
+                    state = await self._inspect_connector(principal, request.connector)
                     operation_completed()
-                    return results.ConnectorConfiguration(
-                        operation=request.operation, result=state
-                    )
+                    return results.ConnectorConfiguration(operation=request.operation, result=state)
                 case inputs.ReadGroupPermissions():
                     if request.resource_kind == "legacy":
                         grants = await self._inspection.read_group_permissions(
@@ -229,6 +223,47 @@ class AdministratorOperationFacade:
                         operation=request.operation, result=grants
                     )
             assert_never(request)
+
+    async def _inspect_connector(
+        self, principal: AdministratorPrincipal, connector: InventoryReference,
+    ) -> results.InspectedConnector | results.PortableState:
+        if isinstance(connector, PortableReference):
+            return await self._portable.inspect(principal, connector)
+        state = _configuration(await self._inspection.read_connector_configuration(principal, connector))
+        return await self._publication.inspect(state)
+
+    async def _check_publication(
+        self, principal: AdministratorPrincipal, request: inputs.SetConnectorPublication,
+    ) -> None:
+        connector = request.connector
+        if request.publication_state == "published":
+            current = await self._inspect_connector(principal, connector)
+            if not current.can_publish:
+                raise publication_blocked(current.diagnostic)
+        elif isinstance(connector, PortableReference):
+            await self._portable.inspect(principal, connector)
+        else:
+            _configuration(await self._inspection.read_connector_configuration(principal, connector))
+
+    async def _publish(
+        self, principal: AdministratorPrincipal, request: inputs.SetConnectorPublication,
+    ) -> results.PublicationChanged | InputRequiredResult:
+        connector = request.connector
+        operation_rejected_before_work()
+        if get_context().request_state is None:
+            await self._check_publication(principal, request)
+        approved = await self._publication.confirm(principal, request)
+        if isinstance(approved, InputRequiredResult):
+            return approved
+        if isinstance(connector, PortableReference):
+            state = await self._portable.publish(approved, connector, request.publication_state)
+        else:
+            await self._publication.apply(connector, request.publication_state)
+            state = await self._inspect_connector(approved, connector)
+        if state.publication_state != request.publication_state:
+            raise publication_blocked("publication state changed")
+        operation_completed()
+        return results.PublicationChanged(operation=request.operation, result=state)
 
     async def _update_connector(
         self, principal: AdministratorPrincipal, request: inputs.UpdateConnector,
@@ -255,10 +290,8 @@ class AdministratorOperationFacade:
                     updated = await self._personal.activate(principal, request)
                     operation_completed()
                     return results.PersonalToolsUpdated(operation=request.operation, result=updated)
-                case inputs.SetPortablePublication():
-                    portable = await self._portable.publish(principal, request.connector, request.publication_state)
-                    operation_completed()
-                    return results.PortablePublication(operation=request.operation, result=portable)
+                case inputs.SetConnectorPublication():
+                    return await self._publish(principal, request)
                 case inputs.UpdateConnector():
                     return await self._update_connector(principal, request)
                 case inputs.UpdateGroupPermissions():

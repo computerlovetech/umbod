@@ -28,7 +28,7 @@ from umbod.core.connectors.downstream_mcp.management import (
     ReplaceDownstreamConnectorAggregate,
     UpdateDownstreamConnectorMetadata,
 )
-from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, OAuthConnectorDefinition
+from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, DiscoveredPrompt, OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolPolicyInvalid, ReplacePersonalToolPolicy
 from umbod.core.connectors.downstream_mcp.publishing.service import DownstreamConnectorPublisher
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
@@ -158,6 +158,9 @@ async def test_shared_publication_requires_nonempty_catalogue_and_missing_defini
     command = _published_prefix_command("alpha", "Alpha")
     empty = command.model_copy(update={"catalog": ReplaceCatalog(snapshot=command.catalog.snapshot.model_copy(update={"tools": ()}))})
     await aggregate.unit_of_work.create(empty)
+    publisher = _publisher(aggregate)
+    assert await publisher.assess("alpha") == "discovery_required"
+    assert await publisher.assess("missing") == "unavailable"
     with pytest.raises(DownstreamConnectorUnavailableError):
         await aggregate.unit_of_work.publish(_publish("alpha", ()))
     with pytest.raises(DownstreamConnectorNotFoundError):
@@ -170,7 +173,11 @@ async def test_personal_publication_does_not_require_catalogue(aggregate: Aggreg
     await aggregate.definitions.save(SaveConnectorDefinition(definition=OAuthConnectorDefinition(
         connector_id="personal", display_name="Personal", endpoint_url="https://personal.test/mcp", authorization_mode="personal",
     )))
+    publisher = _publisher(aggregate)
+    assert await publisher.assess("personal") == "oauth_setup_required"
     await install_store_setup_validation(aggregate.personal_oauth_setup, "personal")
+    assert await _publisher(aggregate, "https://other.test/callback").assess("personal") == "oauth_setup_required"
+    assert await publisher.assess("personal") == "ready"
     assert await aggregate.unit_of_work.publish(_publish("personal", ()))
     assert not await aggregate.unit_of_work.publish(_publish("personal", ()))
     assert await aggregate.publishing.is_published("personal")
@@ -190,6 +197,7 @@ async def test_revalidation_blocks_repeat_publication_without_revoking_existing_
     started = await aggregate.personal_oauth_setup.start(StartPersonalOAuthSetup(**query.model_dump(), expected_revision=status.revision, operation="validation"))
     if failed:
         await aggregate.personal_oauth_setup.complete(CompletePersonalOAuthSetup(started=started, state=SetupFailed(stage="registration", reason="provider_rejected", checked_at=datetime.now(UTC))))
+    assert await _publisher(aggregate).assess("personal") == "oauth_setup_required"
     with pytest.raises(PersonalOAuthSetupRequired):
         await aggregate.unit_of_work.publish(_publish("personal", ()))
     assert await aggregate.publishing.is_published("personal")
@@ -200,11 +208,46 @@ class NativeIdentities:
         return ()
 
 
+def _publisher(aggregate: AggregateHarness, callback: str = SETUP_CALLBACK) -> DownstreamConnectorPublisher:
+    queries = DownstreamConnectorQueries(aggregate.definitions, aggregate.credentials, aggregate.catalogs, aggregate.health, aggregate.publishing)
+    return DownstreamConnectorPublisher(aggregate.publishing, queries, aggregate.unit_of_work, NativeIdentities(), callback)
+
+
+@pytest.mark.asyncio
+async def test_publication_rechecks_namespace_after_read_only_assessment(aggregate: AggregateHarness) -> None:
+    publisher = _publisher(aggregate)
+    for connector_id in ("alpha", "beta"):
+        await aggregate.unit_of_work.create(_published_prefix_command(connector_id, "Shared"))
+    before = await aggregate.events.list_after(0, 100)
+    assert await publisher.assess("alpha") == "ready"
+    assert await aggregate.events.list_after(0, 100) == before
+    await publisher.publish("beta")
+    assert await publisher.assess("alpha") == "tool_name_conflict"
+    with pytest.raises(PublicToolNameConflictError):
+        await publisher.publish("alpha")
+    assert not await aggregate.publishing.is_published("alpha")
+
+
+@pytest.mark.asyncio
+async def test_prompt_only_catalog_is_publishable_without_enabled_tools(aggregate: AggregateHarness) -> None:
+    command = _published_prefix_command("alpha", "Alpha")
+    prompt = DiscoveredPrompt(name="summarize", title="Summarize", description="Summarize text")
+    snapshot = command.catalog.snapshot.model_copy(update={"tools": (), "prompts": (prompt,)})
+    await aggregate.unit_of_work.create(command.model_copy(update={"catalog": ReplaceCatalog(snapshot=snapshot)}))
+    publisher = _publisher(aggregate)
+    assert await publisher.assess("alpha") == "ready"
+    assert not await aggregate.publishing.is_published("alpha")
+    await publisher.publish("alpha")
+    await aggregate.catalogs.delete(ConnectorIdQuery(connector_id="alpha"))
+    assert await publisher.assess("alpha") == "ready"
+    await publisher.unpublish("alpha")
+    assert await publisher.assess("alpha") == "discovery_required"
+
+
 @pytest.mark.asyncio
 async def test_repeated_and_concurrent_publication_emits_only_one_event(aggregate: AggregateHarness) -> None:
     await aggregate.unit_of_work.create(_published_prefix_command("alpha", "Alpha"))
-    queries = DownstreamConnectorQueries(aggregate.definitions, aggregate.credentials, aggregate.catalogs, aggregate.health, aggregate.publishing)
-    publisher = DownstreamConnectorPublisher(aggregate.publishing, queries, aggregate.unit_of_work, NativeIdentities(), SETUP_CALLBACK)
+    publisher = _publisher(aggregate)
     await asyncio.gather(publisher.publish("alpha"), publisher.publish("alpha"))
     await publisher.publish("alpha")
     persisted = await aggregate.events.list_after(0, 100)

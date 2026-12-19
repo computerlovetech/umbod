@@ -17,7 +17,7 @@ from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 from umbod.mcp.tools.internal import InternalToolProvider
 from umbod.mcp.tools.registry import McpToolRegistry
 
-from .operation_registration import DIRECT_GROUP_DELETION
+from .operation_registration import DIRECT_GROUP_DELETION, DIRECT_PUBLICATION
 from .setup_tools import ConnectorAuthoringVisibility
 
 
@@ -38,18 +38,18 @@ def _gateway_candidate(candidate: ConnectorToolSearchCandidate) -> ConnectorTool
     request = properties["request"]
     discriminator = request["discriminator"]
     operations = dict(discriminator["mapping"])
-    direct_ref = operations.pop("delete_group")
+    direct_refs = {operations.pop("delete_group"), operations.pop("set_connector_publication")}
     gateway_request = {
         **request,
         "discriminator": {**discriminator, "mapping": operations},
-        "oneOf": [branch for branch in request["oneOf"] if branch.get("$ref") != direct_ref],
+        "oneOf": [branch for branch in request["oneOf"] if branch.get("$ref") not in direct_refs],
     }
     return candidate.model_copy(update={
-        "description": candidate.description.replace(DIRECT_GROUP_DELETION, ""),
+        "description": candidate.description.replace(DIRECT_GROUP_DELETION, "").replace(DIRECT_PUBLICATION, ""),
         "input_schema": {
             **schema,
             "properties": {**properties, "request": gateway_request},
-            "$defs": {name: value for name, value in schema["$defs"].items() if f"#/$defs/{name}" != direct_ref},
+            "$defs": {name: value for name, value in schema["$defs"].items() if f"#/$defs/{name}" not in direct_refs},
         },
     })
 

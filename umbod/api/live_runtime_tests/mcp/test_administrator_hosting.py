@@ -69,6 +69,10 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
             }})
             assert status.structured_content is not None
             assert status.structured_content["result"]["result"]["status"] == "ready"
+            inspected = await author.call_tool("admin_inspect", {"request": ADMINISTRATOR_REQUESTS["admin_inspect"]})
+            assert inspected.structured_content is not None
+            state = inspected.structured_content["result"]["result"]
+            assert state["can_publish"] is True and state["diagnostic"] == "ready"
 
 
 @pytest.mark.asyncio
@@ -120,6 +124,14 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
                     assert status.structured_content is not None
                     assert status.structured_content["result"]["result"]["status"] == "registered"
                     assert status.structured_content["result"]["result"]["connector_id"] == connector_id
+                    inspected = await author.call_tool("admin_inspect", {"request": {
+                        "operation": "read_connector_configuration",
+                        "connector": {"connector_kind": "downstream_mcp", "connector_id": connector_id},
+                    }})
+                    assert inspected.structured_content is not None
+                    state = inspected.structured_content["result"]["result"]
+                    assert state["publication_state"] == "unpublished"
+                    assert state["can_publish"] is False and state["diagnostic"] == "oauth_setup_required"
                 finally:
                     browser.delete(f"{path}/{connector_id}").raise_for_status()
 

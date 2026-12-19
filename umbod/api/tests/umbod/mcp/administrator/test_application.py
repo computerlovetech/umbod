@@ -164,7 +164,10 @@ async def test_native_exposure_respects_uploaded_file_constraints(
             assert updated.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "direct_tools_required"
             assert after == before
         else:
-            assert after == updated.structured_content["result"]["result"] == {
+            assert after == {
+                **updated.structured_content["result"]["result"],
+                "publication_state": "unpublished", "can_publish": False, "diagnostic": "not_configured",
+            } == {
                 **before, "exposure": {"revision": 1, "policy": {"mode": "code_mode", "groups": {}}},
             }
 
@@ -200,7 +203,7 @@ async def test_dedicated_portable_actions_reject_missing_connectors_and_unsuppor
         for tool, request in (
             ("admin_inspect", {"operation": "read_connector_configuration", "connector": connector}),
             ("admin_apply", {**update_connector([activation]), "connector": connector}),
-            ("admin_apply", {"operation": "set_portable_publication", "connector": connector, "publication_state": "unpublished"}),
+            ("admin_apply", {"operation": "set_connector_publication", "connector": connector, "publication_state": "unpublished"}),
         ):
             rejected = await client.call_tool(tool, {"request": request}, raise_on_error=False)
             assert rejected.is_error
@@ -211,7 +214,9 @@ async def test_dedicated_portable_actions_reject_missing_connectors_and_unsuppor
             {**update_connector([policy_operation("tool")]), "connector": connector},
             {**update_connector([{**activation, "capability_kind": "prompt"}]), "connector": connector},
             {**update_connector([]), "connector": {**connector, "connector_id": NAMESPACE_ID}},
-            {"operation": "set_portable_publication", "connector": CONNECTOR, "publication_state": "published"},
+            {"operation": "set_portable_publication", "connector": connector, "publication_state": "published"},
+            {"operation": "set_connector_publication", "connector": CONNECTOR, "publication_state": "toggle"},
+            {"operation": "set_connector_publication", "connector": CONNECTOR, "publication_state": "published", "approved": True},
         ):
             assert not validator.is_valid({"request": invalid})
             assert (await client.call_tool("admin_apply", {"request": invalid}, raise_on_error=False)).is_error
@@ -365,7 +370,11 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
                 "operation": "create", "connector": {"connector_kind": "downstream_mcp"},
                 "configuration": {}, "idempotency_key": NAMESPACE_ID,
             }},
-            {"operation": "set_portable_publication", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}, "publication_state": "published"},
+            {"operation": "set_connector_publication", "connector": CONNECTOR, "publication_state": "unpublished"},
+            {"operation": "set_connector_publication", "connector": {
+                "connector_kind": "downstream_mcp", "connector_id": "operations",
+            }, "publication_state": "published"},
+            {"operation": "set_connector_publication", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}, "publication_state": "published"},
             {"operation": "update_connector_configuration", "connector": CONNECTOR, "desired_state": {}},
             {"operation": "update_connector_configuration", "connector": {
                 "connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}",

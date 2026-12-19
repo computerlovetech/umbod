@@ -12,6 +12,7 @@ from ..stores.personal_discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONA
 from ..stores.personal_refresh_schema import PERSONAL_REFRESH_TABLE, PERSONAL_REFRESH_CONNECTOR_ID
 from ..stores.personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE, PERSONAL_AUTHORIZATION_REJECTION_CONNECTOR_ID
 from dataclasses import dataclass
+from typing import Literal
 
 from ..stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
 
@@ -419,11 +420,11 @@ async def _validate_published_namespace(
     PublicToolNameValidator().validate_unique(tuple(identities))
 
 
-async def _publish(
+async def _publication_revision(
     session: DatabaseSession,
     command: PublishDownstreamConnectorAggregate,
-    context: MutationContext,
-) -> bool:
+    cipher: TextCipher,
+) -> int | Literal["already_published"]:
     row = await session.find_one(
         CONNECTOR_DEFINITION_TABLE,
         Query(filter=Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, command.connector_id), projection=AllFields(), ordering=Unordered()),
@@ -432,21 +433,30 @@ async def _publish(
         raise DownstreamConnectorNotFoundError(command.connector_id)
     definition = CONNECTOR_DEFINITION_ADAPTER.validate_python(row.document)
     if uses_personal_oauth(definition):
-        configuration = await load_personal_oauth_configuration(session, context.cipher, command.connector_id)
+        configuration = await load_personal_oauth_configuration(session, cipher, command.connector_id)
         await require_current_setup(session, definition, configuration.policy.revision, command.personal_oauth_redirect_uri)
     current = await _publication(session, command.connector_id)
     if current is not None and current.published:
-        return False
-    catalog = await find_catalog_record(session, TOOL_CATALOG_TABLE, command.connector_id)
+        return "already_published"
     if not uses_personal_oauth(definition):
+        catalog = await find_catalog_record(session, TOOL_CATALOG_TABLE, command.connector_id)
         if catalog is None:
             raise DownstreamConnectorUnavailableError(command.connector_id)
-        snapshot = ToolCatalogSnapshot.model_validate(catalog.snapshot)
-        if not any((snapshot.tools, snapshot.prompts, snapshot.resources, snapshot.resource_templates)):
-            raise DownstreamConnectorUnavailableError(command.connector_id)
+        command.require_capabilities(ToolCatalogSnapshot.model_validate(catalog.snapshot))
     PublicToolNameValidator().validate_unique(tuple(await _published_identities(
         session, definition, command.native_identities, True
     )))
+    return 1 if current is None else current.revision + 1
+
+
+async def _publish(
+    session: DatabaseSession,
+    command: PublishDownstreamConnectorAggregate,
+    context: MutationContext,
+) -> bool:
+    revision = await _publication_revision(session, command, context.cipher)
+    if revision == "already_published":
+        return False
     context.fault("publication")
     await session.upsert(
         PUBLICATION_STATE_TABLE,
@@ -456,7 +466,7 @@ async def _publish(
                 connector_id=command.connector_id,
                 published=True,
                 previously_published=True,
-                revision=1 if current is None else current.revision + 1,
+                revision=revision,
                 updated_at=context.clock().isoformat(),
             ),
         ),
@@ -582,6 +592,10 @@ class DownstreamConnectorUnitOfWorkService:
             await _replace(session, command, self._context)
 
         await self._run(mutate, connector_id)
+
+    async def check_publication(self, command: PublishDownstreamConnectorAggregate) -> None:
+        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
+            await _publication_revision(session, command, self._context.cipher)
 
     async def publish(self, command: PublishDownstreamConnectorAggregate) -> bool:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

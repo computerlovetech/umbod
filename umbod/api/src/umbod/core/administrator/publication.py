@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
+from umbod.core.configuration.exceptions import ConnectorConfigurationError
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
 from umbod.core.publishing import ConnectorPublishingStore, PublishState
@@ -38,14 +39,27 @@ class NativeConnectorPublisher:
             connector_id, ConnectorDefinitionFilter(availability="available")
         ) is not None
 
-    async def publish(self, connector_id: str) -> PublicationRejection | None:
+    async def _check(self, connector_id: str) -> PublicationRejection | Literal["ready"]:
         if not self._available(connector_id):
             return "unavailable"
         configuration = await self.configurations.get_current_configuration(connector_id)
         if configuration is None:
             return "not_configured"
         result = self.registry.check_configuration(connector_id, configuration)
-        if not result.valid:
+        return "ready" if result.valid else result
+
+    async def assess(self, connector_id: str) -> Literal["ready", "unavailable", "not_configured", "invalid_configuration"]:
+        try:
+            result = await self._check(connector_id)
+        except ConnectorConfigurationError:
+            return "invalid_configuration"
+        if isinstance(result, ConnectorConfigurationCheckResult):
+            return "invalid_configuration"
+        return result
+
+    async def publish(self, connector_id: str) -> PublicationRejection | None:
+        result = await self._check(connector_id)
+        if result != "ready":
             return result
         await self.publishing.publish_connector(connector_id)
         return None

@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import contextmanager
 from typing import Any, Iterator, Literal
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -49,6 +49,7 @@ from umbod.core.permissions.stores.schema import (
 from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.mcp.administrator.operation_facade import AdministratorOperationFacade
 from umbod.mcp.administrator.operation_registration import register_administrator_operation_tools
+from umbod.mcp.administrator.publication import ConnectorPublishers, PublicationOperations
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import McpInvocationPublisher
 
@@ -142,6 +143,10 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         )
     )
     access = AdministratorAccess("umbod-administrators")
+    publisher = AsyncMock()
+    publisher.assess.return_value = "ready"
+    publishing = AsyncMock()
+    publishing.is_published.return_value = False
     facade = AdministratorOperationFacade(
         Mock(spec=AdministratorDiscovery),
         AdministratorInspection(access, configuration, DatabaseAdministratorGrantReader(database)),
@@ -151,6 +156,9 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         Mock(),
         Mock(),
         Mock(),
+        publication=PublicationOperations(
+            access, ConnectorPublishers(publisher, publisher), publishing, Mock(), "groups",
+        ),
     )
     server = FastMCP("configuration-test")
     register_administrator_operation_tools(
@@ -202,7 +210,8 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
                 "admin_apply",
                 apply_arguments(target, {"operations": operations}),
             )
-            state = result.structured_content["result"]["result"]
+            updated = result.structured_content["result"]["result"]
+            state = {**updated, "can_publish": True, "diagnostic": "ready", "publication_state": "unpublished"}
             events = await event_stream.list_after(0, 100)
             assert [event.event.event_type for event in events] == [
                 "connector.invocation_policy.changed",
@@ -282,7 +291,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
                 "admin_apply",
                 apply_arguments(target, {"operations": operations}),
             )
-            assert repeated.structured_content["result"]["result"] == state
+            assert repeated.structured_content["result"]["result"] == updated
             assert await event_stream.list_after(0, 100) == events
             reverse_operations = [
                 {
