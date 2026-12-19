@@ -19,7 +19,7 @@ from umbod.core.persistence import (
 from ..drafts import DraftReadUnavailable, DraftReceipt, DraftRevisionNotFound
 from ..drafts.queries import shared_draft
 from .evidence import authored_description_row, tool_catalog_row
-from .revision_http_store import insert_http_targets
+from .inventory_store import insert_target_inventory
 from .models import ManagedConnectorReceipt, PortableConnectorSubmission
 from .ports import (
     ManagedSubmissionConflict,
@@ -67,7 +67,9 @@ class DatabaseManagedConnectorStore:
                 write_started = True
                 receipt = await _insert_submission(session, submission)
                 await _insert_submission_evidence(session, str(receipt.connector_id), submission)
-                await insert_http_targets(session, receipt.connector_id, receipt.revision_id, submission.snapshot.http_targets)
+                await insert_target_inventory(
+                    session, receipt.connector_id, receipt.revision_id, submission.snapshot.targets, ManagedSubmissionWriteUnconfirmed,
+                )
                 return receipt
         except ManagedSubmissionWriteUnconfirmed:
             raise

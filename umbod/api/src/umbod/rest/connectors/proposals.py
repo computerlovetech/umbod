@@ -19,7 +19,7 @@ from .downstream_mcp.setup_approval import UpdateApproval, approve_downstream_up
 from .native import setup_routes as native
 from .portable import setup_routes as portable
 from .portable.dependencies import (
-    PortableCatalogAccess, PortableHttpAuthenticationAccess, PortableHttpTargetAccess,
+    PortableCatalogAccess, PortableHttpAuthenticationAccess, PortableTargetInventoryAccess,
     get_portable_connector_administration,
 )
 from .portable.routes import PortableCatalogRoute
@@ -80,7 +80,7 @@ PortableApproval = Callable[[], Awaitable[SetupResponse]]
 
 def get_portable_approval(
     identifier: ProposalId, request: Request, setup: HttpSetupAccess, factories: Factories,
-    catalog: PortableCatalogAccess, pins: PortableHttpTargetAccess, authentication: PortableHttpAuthenticationAccess,
+    catalog: PortableCatalogAccess, pins: PortableTargetInventoryAccess, authentication: PortableHttpAuthenticationAccess,
 ) -> PortableApproval:
     async def approve() -> SetupResponse:
         administration = await get_portable_connector_administration(catalog, pins, authentication, factories, request)

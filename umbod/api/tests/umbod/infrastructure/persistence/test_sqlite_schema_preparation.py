@@ -9,13 +9,14 @@ import aiosqlite
 import pytest
 from messaging.models import MessagingEvent
 
+from tests.support.portable_inventory import http_inventory
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
 from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAFT_TABLES
 from umbod.core.connectors.portable.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
 from umbod.core.connectors.portable.managed.pinned_source import (
-    DatabasePinnedPortableSourceReader, EffectivePortablePin, PinnedPortableHttpTargets,
+    DatabasePinnedPortableSourceReader, EffectivePortablePin, PinnedTargets,
 )
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
@@ -182,8 +183,8 @@ async def test_schema_preparation_preserves_legacy_portable_pins_without_http_ta
     upgraded = await _prepared_database(path)
 
     reader = DatabasePinnedPortableSourceReader(upgraded)
-    assert await reader.read_pinned_http_targets(connector_id) == PinnedPortableHttpTargets(
-        EffectivePortablePin(receipt, "offline"), (),
+    assert await reader.read_pinned_targets(connector_id) == PinnedTargets(
+        EffectivePortablePin(receipt, "offline"), http_inventory(),
     )
 
 

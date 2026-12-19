@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 
+from tests.support.portable_inventory import http_inventory
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor,
     DatabaseDraftStore,
@@ -18,11 +19,12 @@ from umbod.core.connectors.portable.drafts import (
     DraftRevision,
 )
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedConnectorReceipt
-from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, ManagedHttpTargetDeclaration, PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY, ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader,
     EffectivePortablePin,
-    PinnedPortableHttpTargets,
+    PinnedTargets,
     PinnedPortableSourceUnavailable,
 )
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
@@ -35,7 +37,7 @@ from umbod.core.connectors.portable.managed.schema import (
     MANAGED_TOOL_CATALOG_TABLE,
     ManagedActiveRevision,
     ManagedConnectorRow,
-    ManagedHttpTargetRow,
+    ManagedTargetRow,
     ManagedToolCatalogRow,
 )
 from umbod.core.persistence import (
@@ -56,7 +58,7 @@ type PinnedRead = Callable[[DatabasePinnedPortableSourceReader, UUID], Awaitable
 
 _SOURCE_READ = pytest.param(DatabasePinnedPortableSourceReader.read_pinned_source, id="source")
 _BUNDLE_READ = pytest.param(DatabasePinnedPortableSourceReader.read_pinned_bundle, id="bundle")
-_HTTP_TARGETS_READ = pytest.param(DatabasePinnedPortableSourceReader.read_pinned_http_targets, id="http-targets")
+_HTTP_TARGETS_READ = pytest.param(DatabasePinnedPortableSourceReader.read_pinned_targets, id="http-targets")
 _READS = (_HTTP_TARGETS_READ, _SOURCE_READ, _BUNDLE_READ)
 
 _TARGET = ManagedHttpTargetDeclaration(target_id="tracker", description="Read issues")
@@ -74,7 +76,7 @@ async def _submit_pin(database: Database, source: str) -> tuple[UUID, DraftRecei
         configuration_schema_json="{}",
         tools=(),
         capability_description="Read issue summaries",
-        http_targets=(_TARGET,),
+        targets=http_inventory(_TARGET),
     ), author)
     submitted = await DatabaseManagedConnectorStore(database).submit(submission)
     assert isinstance(submitted, ManagedConnectorReceipt)
@@ -104,8 +106,8 @@ async def test_http_targets_read_only_requires_the_pinned_revision_digest_metada
     catalog_database: Database, invalid_source_pin: tuple[UUID, DraftReceipt],
 ) -> None:
     connector_id, receipt = invalid_source_pin
-    result = await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_http_targets(connector_id)
-    assert result == PinnedPortableHttpTargets(EffectivePortablePin(receipt, _PROFILE), (_TARGET,))
+    result = await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_targets(connector_id)
+    assert result == PinnedTargets(EffectivePortablePin(receipt, _PROFILE), http_inventory(_TARGET))
 
 
 @pytest.mark.parametrize("operation", (_SOURCE_READ, _BUNDLE_READ))
@@ -149,7 +151,7 @@ async def test_pinned_read_reports_corrupt_http_target_declaration(
 ) -> None:
     connector_id, receipt = await _submit_pin(catalog_database, "pinned source")
     async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedHttpTargetRow(
+        await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedTargetRow(
             connector_id=str(connector_id), revision_id=str(receipt.revision_id),
             target_id="invalid target id", description="Private persisted description",
         )))
@@ -171,11 +173,11 @@ async def test_pinned_target_accepts_legacy_header_but_rejects_invalid_mappings(
         )))
     reader = DatabasePinnedPortableSourceReader(catalog_database)
     if isinstance(mapping, str):
-        pinned = await reader.read_pinned_http_targets(connector_id)
-        assert pinned.targets[0].token_headers == {"default": "X-API-Key"}
+        pinned = await reader.read_pinned_targets(connector_id)
+        assert pinned.targets.for_kind(HTTP_INVENTORY).declarations[0].token_headers == {"default": "X-API-Key"}
     else:
         with pytest.raises(PinnedPortableSourceUnavailable):
-            await reader.read_pinned_http_targets(connector_id)
+            await reader.read_pinned_targets(connector_id)
 
 
 @pytest.mark.parametrize("missing_evidence", ("inventory", "description"))
@@ -193,7 +195,7 @@ async def test_pinned_bundle_requires_saved_snapshot_evidence(
         await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_bundle(connector_id)
     if missing_evidence == "inventory":
         with pytest.raises(PinnedPortableSourceUnavailable):
-            await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_http_targets(connector_id)
+            await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_targets(connector_id)
 
 
 def _assert_sanitized(failure: ManagedCatalogUnavailable) -> None:

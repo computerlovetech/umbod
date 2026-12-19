@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from umbod_sdk.connectors.api.targets import TargetRef
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
@@ -62,7 +63,7 @@ class SetupService:
             needs_configuration=True, configuration_fields=(), configuration={},
             connector_name="Listings",
             active_revision_id=uuid4(),
-            http_targets=(
+            targets=(
                 HttpTargetReview(
                     target_id="listings", description="List homes", origin="https://old.example",
                     authentication_type="bearer", action="replace",
@@ -81,11 +82,11 @@ class SetupService:
         return self.result
 
     async def approve(
-        self, setup_id: UUID, authentications: dict[str, PortableHttpAuthentication], configuration: dict[str, str],
+        self, setup_id: UUID, authentications: dict[TargetRef, PortableHttpAuthentication], configuration: dict[str, str],
         check_runtime: Callable[[UUID, dict[str, str]], Awaitable[bool]],
     ) -> SetupResult:
         self.calls.append(("approve", setup_id))
-        self.approvals.append((authentications, configuration))
+        self.approvals.append(({ref.target_id: value for ref, value in authentications.items()}, configuration))
         return Ready(setup_id, utc_now(), _CONNECTOR_ID, _REVISION_ID)
 
     async def cancel(self, setup_id: UUID) -> SetupResult:
@@ -376,10 +377,10 @@ def test_setup_exposes_declared_header_but_never_the_approved_token(
     logged_workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
 ) -> None:
     assert isinstance(service.result, WaitingForUser)
-    target = service.result.http_targets[0].model_copy(update={
+    target = service.result.targets[0].model_copy(update={
         "token_headers": {"key": "X-API-Key", "account": "X-Account"}, "authentication_type": "header_token",
     })
-    service.result = replace(service.result, http_targets=(target,))
+    service.result = replace(service.result, targets=(target,))
     assert logged_workspace.get(_PATH).json()["http_targets"][0]["token_headers"] == target.token_headers
     body = {"origin": target.origin, "authentication_type": "header_token", "header_tokens": {"key": _SECRET, "account": "account-secret"}}
     response = logged_workspace.post(
@@ -413,7 +414,7 @@ def test_setup_accepts_oauth2_client_credentials_only_in_browser_approval(
 
 def test_settings_only_approval_uses_empty_targets(workspace: TestClient, service: SetupService) -> None:
     assert isinstance(service.result, WaitingForUser)
-    service.result = replace(service.result, http_targets=())
+    service.result = replace(service.result, targets=())
     body = {"configuration": {"region": "west"}, "http_targets": {}}
 
     response = workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)

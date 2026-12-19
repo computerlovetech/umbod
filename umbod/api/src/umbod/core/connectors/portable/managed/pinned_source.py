@@ -10,7 +10,6 @@ from pydantic import ValidationError
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.core.persistence import (
     AllFields,
-    AllOf,
     Database,
     Equals,
     PersistenceBusyError,
@@ -26,16 +25,14 @@ from ..drafts.queries import revision_filter, shared_draft_ids
 from ..drafts.schema import REVISION_DIGEST, REVISION_TABLE
 from .catalog_models import ManagedToolInventoryAvailable
 from .evidence import read_authored_description, read_tool_inventory
-from .models import ManagedHttpTargetDeclaration
+from .inventory_store import read_target_inventory
+from .target_inventory import TargetInventory
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from .schema import (
     ACTIVE_REVISION_CONNECTOR_ID,
     CONNECTOR_ID,
-    HTTP_TARGET_CONNECTOR_ID,
-    HTTP_TARGET_REVISION_ID,
     MANAGED_ACTIVE_REVISION_TABLE,
     MANAGED_CONNECTOR_TABLE,
-    MANAGED_HTTP_TARGET_TABLE,
     ManagedActiveRevision,
     ManagedConnectorRow,
     ManagedPinRow,
@@ -59,24 +56,24 @@ class PinnedPortableBundle:
     pin: EffectivePortablePin
     source: PinnedPortableSource
     inventory: ManagedToolInventoryAvailable
-    http_targets: tuple[ManagedHttpTargetDeclaration, ...]
+    targets: TargetInventory
 
 
 @dataclass(frozen=True, slots=True)
-class PinnedPortableHttpTargets:
+class PinnedTargets:
     pin: EffectivePortablePin
-    targets: tuple[ManagedHttpTargetDeclaration, ...]
+    targets: TargetInventory
 
 
-class PinnedPortableHttpTargetReader(Protocol):
-    async def read_pinned_http_targets(self, connector_id: UUID) -> PinnedPortableHttpTargets: ...
+class PinnedTargetReader(Protocol):
+    async def read_pinned_targets(self, connector_id: UUID) -> PinnedTargets: ...
 
 
 class PinnedPortableSourceUnavailable(Exception):
     pass
 
 
-class PinnedPortableBundleReader(PinnedPortableHttpTargetReader, Protocol):
+class PinnedPortableBundleReader(PinnedTargetReader, Protocol):
     async def read_pinned_bundle(self, connector_id: UUID) -> PinnedPortableBundle: ...
 
 
@@ -180,28 +177,6 @@ async def read_pinned_revision(session: ReadSession, receipt: DraftReceipt) -> P
     return require_pinned_read(await find_pinned_revision(session, receipt))
 
 
-async def read_http_targets(
-    session: ReadSession, connector_id: UUID, pin: EffectivePortablePin, inventory: ManagedToolInventoryAvailable,
-) -> tuple[ManagedHttpTargetDeclaration, ...]:
-    rows = await session.find_many(
-        MANAGED_HTTP_TARGET_TABLE,
-        Query(AllOf((
-            Equals(HTTP_TARGET_CONNECTOR_ID, str(connector_id)),
-            Equals(HTTP_TARGET_REVISION_ID, str(pin.revision.revision_id)),
-        )), AllFields(), Unordered()),
-    )
-    if (inventory.http_requirements.keys() | inventory.token_headers.keys()) - {row.target_id for row in rows}:
-        raise PersistenceDecodingError(MANAGED_HTTP_TARGET_TABLE.name, "target", ValueError("Missing stored HTTP target"))
-    try:
-        return tuple(
-            inventory.http_target(row.target_id, row.description)
-            for row in sorted(rows, key=lambda row: row.target_id)
-        )
-    except ValidationError:
-        failure = PersistenceDecodingError(MANAGED_HTTP_TARGET_TABLE.name, "target", ValueError("Invalid stored HTTP target"))
-    raise failure from None
-
-
 async def _find_connector_pin(
     session: ReadSession, connector_id: UUID,
 ) -> PinnedRead[tuple[ManagedConnectorRow, EffectivePortablePin]]:
@@ -214,7 +189,7 @@ async def _find_connector_pin(
     return managed, pin
 
 
-async def find_pinned_http_targets(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedPortableHttpTargets]:
+async def find_pinned_targets(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedTargets]:
     managed = await find_managed_connector(session, connector_id)
     if isinstance(managed, _MissingConnectorRow):
         return managed
@@ -222,11 +197,10 @@ async def find_pinned_http_targets(session: ReadSession, connector_id: UUID) -> 
     if isinstance(pin, _UnavailablePinnedEvidence):
         return pin
     inventory = await read_tool_inventory(session, managed.connector_id)
-    available = isinstance(inventory, ManagedToolInventoryAvailable)
-    targets = await read_http_targets(session, connector_id, pin, inventory if available else ManagedToolInventoryAvailable(()))
-    if targets and not available:
+    targets = await read_target_inventory(session, connector_id, pin.revision.revision_id, inventory)
+    if targets.references and not isinstance(inventory, ManagedToolInventoryAvailable):
         return _UnavailablePinnedEvidence.UNAVAILABLE
-    return PinnedPortableHttpTargets(pin, targets)
+    return PinnedTargets(pin, targets)
 
 
 async def _find_pinned_source(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedPortableSource]:
@@ -250,7 +224,7 @@ async def _find_pinned_bundle(session: ReadSession, connector_id: UUID) -> Pinne
     source = await find_pinned_revision(session, pin.revision)
     if isinstance(source, _UnavailablePinnedEvidence):
         return source
-    targets = await read_http_targets(session, connector_id, pin, inventory)
+    targets = await read_target_inventory(session, connector_id, pin.revision.revision_id, inventory)
     return PinnedPortableBundle(pin, source, inventory, targets)
 
 
@@ -258,8 +232,8 @@ class DatabasePinnedPortableSourceReader:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    async def read_pinned_http_targets(self, connector_id: UUID) -> PinnedPortableHttpTargets:
-        return await self._read_pinned(connector_id, find_pinned_http_targets)
+    async def read_pinned_targets(self, connector_id: UUID) -> PinnedTargets:
+        return await self._read_pinned(connector_id, find_pinned_targets)
 
     async def read_pinned_source(self, connector_id: UUID) -> PinnedPortableSource:
         return await self._read_pinned(connector_id, _find_pinned_source)

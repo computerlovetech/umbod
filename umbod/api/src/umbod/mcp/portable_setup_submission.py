@@ -6,8 +6,10 @@ from mcp.types import TextContent
 from pydantic import Field, TypeAdapter
 
 from umbod.core.administrator.models import PortableConnectorId
-from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
 from umbod.core.connectors.portable.setup import SetupFailure
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable.setup.inspection import inspect_portable_setup
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import Database
@@ -36,12 +38,12 @@ def submission_presentation(database: Database) -> SubmissionPresentation:
         snapshot = await inspect_portable_setup(database, receipt.connector_id)
         if isinstance(snapshot, SetupFailure):
             guidance = "The submission receipt is confirmed, but current setup candidates could not be read. Use admin_inspect with inspect_existing before preparing setup."
-        elif not snapshot.target_ids:
+        elif not (http := snapshot.for_kind(HTTP_INVENTORY)).target_ids:
             guidance = "Use admin_inspect with inspect_existing for the current active_revision_id and settings before preparing a settings-only review."
         else:
             projection["active_revision_id"] = snapshot.active_revision_id
-            projection["http_targets"] = snapshot.http_targets
-            projection["eligible_target_ids"] = list(snapshot.eligible_target_ids)
+            projection["http_targets"] = http.declarations
+            projection["eligible_target_ids"] = list(http.eligible_target_ids)
             targets = ", ".join(projection["eligible_target_ids"]) or "none"
             guidance = (
                 f"Managed connector_id: {projection['connector_id']}. Current active_revision_id: {snapshot.active_revision_id}. "

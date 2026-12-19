@@ -17,20 +17,8 @@ class Connector:
         configuration: object,
         **options: object,
     ) -> None:
-        if set(options) - {"http_targets", "http_operations"}:
-            raise TypeError("portable connectors do not support icon or extension options")
         self._explicit_configuration = isinstance(configuration, dict)
-        self._http_targets = normalize_http_targets(options.get("http_targets", {}))
-        if self._http_targets and not self._explicit_configuration:
-            raise ValueError("http_targets require a portable connector with an explicit configuration schema")
-        self._http_operations: dict[str, dict[str, Any]] = {}
-        if "http_operations" in options:
-            if not self._explicit_configuration:
-                raise ValueError("http_operations require a portable connector with an explicit configuration schema")
-            operations = options["http_operations"]
-            if not isinstance(operations, dict) or not operations:
-                raise ValueError("http_operations must be a nonempty object")
-            self._http_operations = dict(operations)
+        self._target_options = target_authoring().collect(options, self._explicit_configuration)
         self._set_declaration_metadata({
             "id": id,
             "name": name,
@@ -94,7 +82,7 @@ class Connector:
             raise ValueError("portable connector requires at least one tool")
         manifest: dict[str, Any] = {
             "manifest_version": 2,
-            "http_targets": normalize_http_targets(self._http_targets),
+            **target_authoring().collect(self._target_options, True),
             "connector_id": self.id,
             "display_name": self.name,
             "description": self.description,
@@ -103,8 +91,6 @@ class Connector:
             "configuration_check_handler_id": "configuration_check",
             "tools": list(self._tool_manifests.values()),
         }
-        if self._http_operations:
-            manifest["http_operations"] = dict(self._http_operations)
         return manifest
 
     def _handler(self, handler_id: str) -> Callable[..., object]:
@@ -161,6 +147,69 @@ def is_http_target_id(value: object) -> bool:
     letters = "abcdefghijklmnopqrstuvwxyz"
     allowed = letters + "0123456789_"
     return value[0] in letters and all(character in allowed for character in value)
+
+
+def _http_operations(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict) or not value:
+        raise ValueError("http_operations must be a nonempty object")
+    return dict(value)
+
+
+class _TargetAuthoring:
+    def __init__(
+        self, kind: str, targets_field: str, operations_field: str, required: bool,
+        normalize: Callable[[object], dict[str, Any]], operations: Callable[[object], object],
+    ) -> None:
+        self.kind = kind
+        self.targets_field = targets_field
+        self.operations_field = operations_field
+        self.required = required
+        self.normalize = normalize
+        self.operations = operations
+
+    def collect(self, options: dict[str, object], explicit: bool) -> dict[str, object]:
+        fields: dict[str, object] = {}
+        if self.required or self.targets_field in options:
+            targets = self.normalize(options.get(self.targets_field, {}))
+            if targets and not explicit:
+                raise ValueError(f"{self.targets_field} require a portable connector with an explicit configuration schema")
+            fields[self.targets_field] = targets
+        if self.operations_field in options:
+            if not explicit:
+                raise ValueError(f"{self.operations_field} require a portable connector with an explicit configuration schema")
+            fields[self.operations_field] = self.operations(options[self.operations_field])
+        return fields
+
+
+def target_fields(entries: tuple[tuple[str, str, str], ...]) -> tuple[str, ...]:
+    fields = tuple(field for _, targets, operations in entries for field in (targets, operations))
+    if len({kind for kind, _, _ in entries}) != len(entries):
+        raise ValueError("Duplicate target declaration kind")
+    if len(set(fields)) != len(fields):
+        raise ValueError("Duplicate target declaration field")
+    return fields
+
+
+class _AuthoringRegistry:
+    def __init__(self, *entries: _TargetAuthoring) -> None:
+        self.entries = entries
+        self.fields = target_fields(tuple((item.kind, item.targets_field, item.operations_field) for item in entries))
+
+    def collect(self, options: dict[str, object], explicit: bool) -> dict[str, object]:
+        if set(options) - set(self.fields):
+            raise TypeError("portable connectors do not support icon or extension options")
+        fields: dict[str, object] = {}
+        for item in self.entries:
+            fields.update(item.collect(options, explicit))
+        return fields
+
+
+def http_authoring() -> _TargetAuthoring:
+    return _TargetAuthoring("http", "http_targets", "http_operations", True, normalize_http_targets, _http_operations)
+
+
+def target_authoring() -> _AuthoringRegistry:
+    return _AuthoringRegistry(http_authoring())
 
 
 def tool_decorator(

@@ -16,7 +16,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
     PortableHttpAuthorizationUnavailable, VersionedPortableHttpAuthentication,
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
-from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.pinned_source import EffectivePortablePin
 from umbod.core.connectors.portable.oauth import OAuthTokenProvider, OAuthTokenUnavailable
 from umbod.infrastructure import oauth_token_provider

@@ -7,7 +7,9 @@ from umbod.core.persistence import AllFields, Equals, Query, ReadSession, Unorde
 
 from ..draft_validation.models import PortableToolDescription
 from .catalog_models import ManagedToolInventory, ManagedToolInventoryAvailable, ManagedToolInventoryUnavailable
-from .models import InactiveConnectorSnapshot, ManagedHttpRequirement
+from .http_inventory import HTTP_INVENTORY, HttpCatalogEvidence, ManagedHttpRequirement
+from .inventory_registry import MANAGED_TARGETS
+from .models import InactiveConnectorSnapshot
 from .schema import (
     CAPABILITY_DESCRIPTION_CONNECTOR_ID,
     MANAGED_CAPABILITY_DESCRIPTION_TABLE,
@@ -38,14 +40,12 @@ class _PinnedToolDescriptions(ManagedToolDescriptions):
 
 
 def tool_catalog_row(connector_id: str, snapshot: InactiveConnectorSnapshot) -> ManagedToolCatalogRow:
+    MANAGED_TARGETS.require_complete(snapshot.targets)
+    http = HttpCatalogEvidence.from_group(snapshot.targets.for_kind(HTTP_INVENTORY))
     return ManagedToolCatalogRow.from_descriptions(
         connector_id, _PinnedToolDescriptions(
-            tools=list(snapshot.tools), http_operations_sha256=snapshot.http_operations_sha256,
-            token_headers={target.target_id: target.token_headers for target in snapshot.http_targets if target.token_headers},
-            http_requirements={
-                target.target_id: ManagedHttpRequirement(authentication=target.authentication, scopes=target.scopes)
-                for target in snapshot.http_targets if target.authentication != "unspecified"
-            },
+            tools=list(snapshot.tools), http_operations_sha256=http.operations_digest,
+            token_headers=http.token_headers, http_requirements=http.requirements,
         ),
     )
 
@@ -55,10 +55,8 @@ def interpret_tool_inventory(value: object) -> ManagedToolInventory:
         descriptions = _PinnedToolDescriptions.model_validate(value)
     except ValidationError:
         return ManagedToolInventoryUnavailable.NOT_SAVED
-    return ManagedToolInventoryAvailable(
-        tuple(descriptions.tools), descriptions.http_operations_sha256, descriptions.token_headers,
-        descriptions.http_requirements,
-    )
+    http = HttpCatalogEvidence(descriptions.http_operations_sha256, descriptions.token_headers, descriptions.http_requirements)
+    return ManagedToolInventoryAvailable(tuple(descriptions.tools), (http,))
 
 
 async def read_tool_inventory(session: ReadSession, identifier: str) -> ManagedToolInventory:

@@ -15,7 +15,7 @@ from umbod.core.connectors.portable.managed.readiness_ports import ManagedPortab
 from umbod.core.connectors.portable.managed.revision_comparison import (
     ConfigurationRetention, ContractBlocker, ToolBlockerCode, ToolContractField, ToolPolicyBlocker, UnchangedConfigurationSchema,
 )
-from umbod.core.connectors.portable.managed.revision_dependencies import RevisionDependencies
+from umbod.core.connectors.portable.managed.http_revision import RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
 from umbod.core.connectors.portable.managed.revision_review import (
     PortableRevisionReview, PortableRevisionReviewReport, RevisionReviewReader, RevisionStatusReader,

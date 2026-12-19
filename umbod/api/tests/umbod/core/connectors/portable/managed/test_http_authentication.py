@@ -9,6 +9,7 @@ from pydantic import SecretStr, ValidationError
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher, UnavailableConfigurationCipher
+from tests.support.portable_inventory import http_inventory
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import (
@@ -17,20 +18,22 @@ from umbod.core.connectors.portable.drafts import (
 from umbod.core.connectors.portable.drafts.queries import revision_filter
 from umbod.core.connectors.portable.drafts.schema import REVISION_TABLE
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
+from umbod.core.connectors.portable.managed.factory import create_target_readiness
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode,
     PortableHttpAuthenticationKey, PortableHttpAuthorizationUnavailable, UnauthenticatedPortableHttp,
     accepts_authentication, accepts_credentials, accepts_metadata, authentication_metadata,
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.models import (
-    InactiveConnectorSnapshot, ManagedConnectorReceipt, ManagedHttpTargetDeclaration, PortableConnectorSubmission,
+    InactiveConnectorSnapshot, ManagedConnectorReceipt, PortableConnectorSubmission,
 )
 from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE, MANAGED_HTTP_TARGET_TABLE,
-    ManagedActiveRevision, ManagedHttpAuthenticationRow, ManagedHttpTargetKey, ManagedHttpTargetRow,
+    ManagedActiveRevision, ManagedHttpAuthenticationRow, ManagedTargetKey, ManagedTargetRow,
 )
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
 from umbod.core.persistence import (
@@ -77,7 +80,7 @@ async def _prepare(database: Database, *, required_scopes: tuple[str, ...] = (),
             configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
             tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
             capability_description="Read issue data",
-            http_targets=(ManagedHttpTargetDeclaration(
+            targets=http_inventory(ManagedHttpTargetDeclaration(
                 target_id=_TARGET, description="Read issues", token_headers=token_headers,
                 authentication="oauth2" if required_scopes else "unspecified", scopes=list(required_scopes),
             ),),
@@ -144,7 +147,7 @@ class TestOAuth2Authentication:
         assert await store.oauth2_for(fixture.key, entry.version) == _OAUTH
         revisions = {str(fixture.connector_id): str(saved.active_revision_id)}
         async with runtime.database.read_session() as session:
-            assert await store.configured_connectors(session, revisions) == revisions.keys()
+            assert await store.ready_connectors(session, revisions) == revisions.keys()
             row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
         for value in (_OAUTH.client_id, _TOKEN, _OAUTH.token_endpoint, *_OAUTH.scopes):
             assert value not in row.model_dump_json()
@@ -185,14 +188,14 @@ class TestOAuth2Authentication:
             fixture.author, fixture.receipt.draft_id, fixture.receipt.revision_id, "new source",
         )
         assert isinstance(next_revision, DraftReceipt)
-        key = ManagedHttpTargetKey(connector_id=str(fixture.connector_id), revision_id=str(next_revision.revision_id), target_id=_TARGET)
+        key = ManagedTargetKey(connector_id=str(fixture.connector_id), revision_id=str(next_revision.revision_id), target_id=_TARGET)
         async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
             await session.insert(MANAGED_ACTIVE_REVISION_TABLE, InsertCommand(row=ManagedActiveRevision(
                 connector_id=key.connector_id, revision_id=key.revision_id,
                 source_sha256=next_revision.source_sha256, profile_id="offline-profile",
             )))
-            await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedHttpTargetRow(
+            await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedTargetRow(
                 **key.model_dump(), description="Read issues",
             )))
             await store.retain_in_session(session, key, row, previous.configured[_TARGET], previous.targets[0])
@@ -213,7 +216,7 @@ class TestOAuth2Authentication:
         await store.put(fixture.key, _OAUTH)
         async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
-            key = ManagedHttpTargetKey(connector_id=row.connector_id, revision_id=row.revision_id, target_id=row.target_id)
+            key = ManagedTargetKey(connector_id=row.connector_id, revision_id=row.revision_id, target_id=row.target_id)
             await session.upsert(MANAGED_HTTP_AUTHENTICATION_TABLE, UpsertCommand(key=key, row=row.model_copy(update=change)))
         assert not (await store.read(fixture.connector_id)).ready
         with pytest.raises(PortableHttpAuthorizationUnavailable):
@@ -311,8 +314,8 @@ async def test_header_tokens_are_bound_to_the_complete_declared_mapping_and_vers
     assert not (await unavailable.read(fixture.connector_id)).ready
     revisions = {str(fixture.connector_id): str(saved.active_revision_id)}
     async with runtime.database.read_session() as session:
-        assert await store.configured_connectors(session, revisions) == revisions.keys()
-        assert not await unavailable.configured_connectors(session, revisions)
+        assert await store.ready_connectors(session, revisions) == revisions.keys()
+        assert not await unavailable.ready_connectors(session, revisions)
         row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
     assert all(token.get_secret_value() not in row.encrypted_bearer_token for token in tokens.values())
 
@@ -328,13 +331,57 @@ async def test_header_token_is_unavailable_after_stored_origin_changes() -> None
     ))
     async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
-        key = ManagedHttpTargetKey(connector_id=row.connector_id, revision_id=row.revision_id, target_id=row.target_id)
+        key = ManagedTargetKey(connector_id=row.connector_id, revision_id=row.revision_id, target_id=row.target_id)
         await session.upsert(MANAGED_HTTP_AUTHENTICATION_TABLE, UpsertCommand(
             key=key, row=row.model_copy(update={"origin": "https://other.example"}),
         ))
     assert not (await store.read(fixture.connector_id)).ready
     with pytest.raises(PortableHttpAuthorizationUnavailable):
         await store.header_tokens_for(fixture.key, UUID(row.version), {"default": "X-API-Key"})
+
+
+@pytest.mark.asyncio
+async def test_target_readiness_tracks_replacement_and_removal_without_reusing_stale_credentials() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+    targets = create_target_readiness(runtime.database, store)
+    revisions = {str(fixture.connector_id): str(fixture.receipt.revision_id)}
+
+    async def check(expected: bool) -> None:
+        assert (await targets.support(fixture.connector_id)) == ("supported" if expected else "missing_http_authentication")
+        async with runtime.database.read_session() as session:
+            assert await targets.ready_connectors(session, revisions) == (frozenset(revisions) if expected else frozenset())
+
+    await check(False)
+    await store.put(fixture.key, _AUTHENTICATION)
+    await check(True)
+    previous = (await store.read(fixture.connector_id)).configured[_TARGET]
+    await store.put(fixture.key, UnauthenticatedPortableHttp(origin=_AUTHENTICATION.origin, authentication_type="none"))
+    await check(True)
+    with pytest.raises(PortableHttpAuthorizationUnavailable):
+        await store.bearer_token_for(fixture.key, previous.version)
+    await store.delete(fixture.key)
+    await check(False)
+
+
+@pytest.mark.asyncio
+async def test_missing_required_target_blocks_discovery_without_hiding_other_connectors() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    broken = await _prepare(runtime.database, required_scopes=("issues:read",))
+    async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.delete(MANAGED_HTTP_TARGET_TABLE, DeleteQuery(NoFilter()))
+    healthy = await _prepare(runtime.database)
+    store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+    await store.put(healthy.key, _AUTHENTICATION)
+    targets = create_target_readiness(runtime.database, store)
+    with pytest.raises(ManagedCatalogUnavailable):
+        await targets.support(broken.connector_id)
+    revisions = {str(item.connector_id): str(item.receipt.revision_id) for item in (broken, healthy)}
+    async with runtime.database.read_session() as session:
+        assert await targets.ready_connectors(session, revisions) == {str(healthy.connector_id)}
 
 
 @pytest.mark.asyncio
@@ -386,7 +433,7 @@ async def test_authentication_settings_do_not_follow_revision_switch_and_waiting
             connector_id=str(fixture.connector_id), revision_id=str(next_revision.revision_id),
             source_sha256=next_revision.source_sha256, profile_id="offline-profile",
         )))
-        await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedHttpTargetRow(
+        await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedTargetRow(
             connector_id=str(fixture.connector_id), revision_id=str(next_revision.revision_id),
             target_id=_TARGET, description="Read issues",
         )))

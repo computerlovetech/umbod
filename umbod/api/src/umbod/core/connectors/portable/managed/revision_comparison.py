@@ -205,7 +205,11 @@ def _configuration_retention(
         return "unsaved", ("unsaved_configuration",)
     if isinstance(schema, _UnsupportedSchema):
         return "not_checkable", ()
-    checked = check_configuration(pinned_configuration_fields(schema), saved.values)
-    if isinstance(checked, SavedConfiguration) and checked.values == saved.values:
+    if retains_configuration(schema, saved):
         return "retained", ()
     return "rejected", ("saved_configuration_rejected",)
+
+
+def retains_configuration(schema: str, saved: SavedConfiguration) -> bool:
+    checked = check_configuration(pinned_configuration_fields(schema), saved.values)
+    return isinstance(checked, SavedConfiguration) and checked.values == saved.values

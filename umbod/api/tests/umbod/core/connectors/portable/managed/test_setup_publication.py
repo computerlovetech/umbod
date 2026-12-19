@@ -12,7 +12,8 @@ from umbod.core.connectors.portable.managed.factory import create_managed_portab
 from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationKey, UnauthenticatedPortableHttp
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
 from umbod.core.connectors.portable.setup import (
-    HttpSetupService, HttpTargetProposal, PrepareHttpSetup, Ready, WaitingForUser, utc_now,
+    create_portable_setup, http_approvals,
+    HttpTargetProposal, PrepareSetup, Ready, WaitingForUser, utc_now,
 )
 from umbod.core.persistence import Database
 
@@ -42,8 +43,8 @@ async def review(scenario: RevisionApplyScenario) -> WaitingForUser:
     draft = await scenario.drafts.create(AUTHOR, CANDIDATE_SOURCE)
     receipt = await scenario.submission.submit(AUTHOR, draft.draft_id, draft.revision_id)
     assert isinstance(receipt, ManagedConnectorReceipt)
-    setup = HttpSetupService(scenario.database, scenario.http, clock=utc_now)
-    result = await setup.prepare(PrepareHttpSetup(
+    setup = create_portable_setup(scenario.database, scenario.http, clock=utc_now)
+    result = await setup.prepare(PrepareSetup(
         receipt.connector_id, receipt.revision_id,
         (HttpTargetProposal("tracker", _PUBLIC.origin, "none", "configure"),), uuid4(), SAVED_VALUES,
     ))
@@ -56,8 +57,8 @@ async def approved(scenario: RevisionApplyScenario, review: WaitingForUser) -> W
     async def valid(connector_id: UUID, values: dict[str, str]) -> bool:
         return connector_id == review.connector_id and values == SAVED_VALUES
 
-    setup = HttpSetupService(scenario.database, scenario.http, clock=utc_now)
-    result = await setup.approve(review.setup_id, {"tracker": _PUBLIC}, SAVED_VALUES, valid)
+    setup = create_portable_setup(scenario.database, scenario.http, clock=utc_now)
+    result = await setup.approve(review.setup_id, http_approvals({"tracker": _PUBLIC}), SAVED_VALUES, valid)
     assert isinstance(result, Ready)
     return review
 
@@ -119,8 +120,8 @@ async def test_settings_only_receipt_rejects_replaced_existing_binding(
     async def valid(connector_id: UUID, values: dict[str, str]) -> bool:
         return connector_id == approved.connector_id and values == SAVED_VALUES
 
-    setup = HttpSetupService(scenario.database, scenario.http, clock=utc_now)
-    settings = await setup.prepare(PrepareHttpSetup(
+    setup = create_portable_setup(scenario.database, scenario.http, clock=utc_now)
+    settings = await setup.prepare(PrepareSetup(
         approved.connector_id, approved.active_revision_id, (), uuid4(), SAVED_VALUES,
     ))
     assert isinstance(settings, WaitingForUser)

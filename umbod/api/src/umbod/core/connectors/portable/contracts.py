@@ -3,7 +3,8 @@ from enum import StrEnum
 from json import loads
 from typing import Any, Literal, NotRequired, TypedDict
 
-from pydantic import ConfigDict, JsonValue, with_config
+from pydantic import JsonValue
+from umbod_sdk.connectors.api.http_targets import PortableHttpTarget as PortableHttpTarget
 
 
 class PortableFailureCode(StrEnum):
@@ -30,13 +31,6 @@ class PortableTool(TypedDict):
     description: str
     input_schema: dict[str, Any]
     output_schema: NotRequired[dict[str, Any]]
-
-
-@with_config(ConfigDict(extra="forbid", strict=True))
-class PortableHttpTarget(TypedDict):
-    description: str
-    authentication: NotRequired[Literal["none", "bearer", "oauth2"]]
-    scopes: NotRequired[list[str]]
 
 
 class PortableManifest(TypedDict):

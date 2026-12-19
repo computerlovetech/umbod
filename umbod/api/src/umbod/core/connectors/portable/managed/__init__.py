@@ -1,6 +1,7 @@
 from .configuration_schema import UnsupportedManagedConfiguration, UnsupportedManagedManifest
-from .models import ManagedConnectorReceipt, ManagedHttpTargetDeclaration
-from .pinned_source import PinnedPortableHttpTargetReader, PinnedPortableHttpTargets
+from .http_inventory import ManagedHttpTargetDeclaration
+from .models import ManagedConnectorReceipt
+from .pinned_source import PinnedTargetReader, PinnedTargets
 from .ports import ManagedSubmissionConflict, ManagedSubmissionLookupUnavailable, ManagedSubmissionWriteUnconfirmed
 from .readiness import ManagedPortableReadiness
 from .readiness_ports import PortableReadinessMissing, SavedConfigurationGeneration
@@ -20,8 +21,8 @@ __all__ = [
     "ManagedSubmissionLookupUnavailable",
     "ManagedSubmissionResult",
     "ManagedSubmissionWriteUnconfirmed",
-    "PinnedPortableHttpTargetReader",
-    "PinnedPortableHttpTargets",
+    "PinnedTargetReader",
+    "PinnedTargets",
     "PortableConnectorSubmit",
     "PortableReadinessMissing",
     "PortableRevisionInspection",

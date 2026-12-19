@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.connector_permissions import permission_grants
+from tests.support.portable_inventory import http_inventory
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.connectors.native.models import ConnectorMetadata
@@ -68,6 +69,7 @@ async def portable_permissions() -> AsyncIterator[PortablePermissions]:
                 capability_description="Greet the caller",
                 configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
                 tools=(PortableToolDescription(operation_name="hallo_world", description="Greet", input_schema={}),),
+                targets=http_inventory(),
             ),
             submitted_by=author,
         ))

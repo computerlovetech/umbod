@@ -6,11 +6,20 @@ from enum import Enum, auto
 from pydantic import JsonValue
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.connectors.portable import PortableConnectorRuntime
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationOutcome
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.persistence import Database
 from umbod.infrastructure import open_portable_draft_validator, open_portable_tool_runtime
+
+
+def create_portable_http_store(database: Database, ciphers: ConnectorCiphers) -> DatabasePortableHttpAuthenticationStore:
+    return DatabasePortableHttpAuthenticationStore(
+        database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
+    )
 
 
 class BoundedDraftValidator:

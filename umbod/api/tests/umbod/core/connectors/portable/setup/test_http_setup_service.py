@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher
+from tests.support.portable_inventory import http_inventory
 from umbod.core.connectors.setup import utc_now
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService, PendingDownstreamSetup, PrepareDownstreamSetup
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
@@ -24,13 +25,19 @@ from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication, PortableHttpAuthenticationKey, UnauthenticatedPortableHttp,
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.models import (
-    InactiveConnectorSnapshot, ManagedConnectorReceipt, ManagedHttpTargetDeclaration, PortableConnectorSubmission,
+    InactiveConnectorSnapshot, ManagedConnectorReceipt, PortableConnectorSubmission,
 )
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.setup import (
-    HttpSetupService, HttpTargetProposal, NeedsAttention, PrepareHttpSetup, Ready, SetupFailure, WaitingForUser,
+    create_portable_setup, http_approvals,
+    PortableSetupService, HttpTargetProposal, NeedsAttention, PrepareSetup, Ready, SetupFailure, WaitingForUser,
 )
+from umbod.core.connectors.portable.setup.http import http_setup
+from umbod.core.connectors.portable.setup.schema import PendingHttpTarget
+from umbod.core.connectors.portable.setup.models import HttpTargetReview
+from umbod.core.connectors.portable.setup.targets import SetupTargets
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import Database, DatabaseSession, PersistenceOperationError, TransactionMode
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -50,7 +57,7 @@ _PRIVATE = BearerPortableHttp(
 class Setup:
     database: Database
     store: DatabasePortableHttpAuthenticationStore
-    command: PrepareHttpSetup
+    command: PrepareSetup
     now: datetime
 
     @property
@@ -76,14 +83,14 @@ async def _setup(schema: str, target_ids: tuple[str, ...] = ("listings", "photos
             configuration_schema_json=schema,
             tools=(PortableToolDescription(operation_name="find", description="Find listings", input_schema={}),),
             capability_description="Read listings",
-            http_targets=tuple(
+            targets=http_inventory(*(
                 ManagedHttpTargetDeclaration(target_id=name, description=f"Read {name}", token_headers=token_headers) for name in target_ids
-            ),
+            )),
         ), author,
     ))
     assert isinstance(managed, ManagedConnectorReceipt)
     store = DatabasePortableHttpAuthenticationStore(database, PrefixedTestCipher(), bearer_encryption_available=True)
-    command = PrepareHttpSetup(
+    command = PrepareSetup(
         managed.connector_id, receipt.revision_id,
         (HttpTargetProposal("listings", "https://LISTINGS.example/", "bearer", "configure"),), uuid4(), {},
     )
@@ -91,18 +98,31 @@ async def _setup(schema: str, target_ids: tuple[str, ...] = ("listings", "photos
 
 
 @pytest.fixture
-def service(setup: Setup) -> HttpSetupService:
-    return HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+def service(setup: Setup) -> PortableSetupService:
+    return create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
 
 
 @pytest_asyncio.fixture
-async def review(service: HttpSetupService, setup: Setup) -> WaitingForUser:
+async def review(service: PortableSetupService, setup: Setup) -> WaitingForUser:
     result = await service.prepare(setup.command)
     assert isinstance(result, WaitingForUser)
     return result
 
 
-async def test_setup_idempotency_keys_are_exclusive_across_connector_types(setup: Setup, service: HttpSetupService) -> None:
+async def test_legacy_setup_fingerprints_are_stable(setup: Setup) -> None:
+    registry = SetupTargets[HttpTargetProposal, PendingHttpTarget, HttpTargetReview, PortableHttpAuthentication](http_setup(setup.store))
+    proposal = HttpTargetProposal("shared", "https://TEST.example/", "none", "configure")
+    connector, revision = UUID(int=1), UUID(int=2)
+    settings = {"team": "blue"}
+    configure = registry.normalize((proposal,))
+    replacement = registry.normalize((replace(proposal, action="replace"),))
+
+    assert registry.fingerprint(connector, revision, configure, settings) == "5726ae66bb8df340e922840ad5da8201c30eaa01a02c72c8a9e1e657a6775b91"
+    assert registry.fingerprint(connector, revision, replacement, {}) == "e01088e340dcd68e9ea0dde1044045c22864b6a4448e9a135cd91a29bd2a26e2"
+    assert registry.fingerprint(connector, revision, (), settings) == "06bfb60e46197421b28cd52bc8c4d4f68e6f20720796123e107ef82759c78e86"
+
+
+async def test_setup_idempotency_keys_are_exclusive_across_connector_types(setup: Setup, service: PortableSetupService) -> None:
     downstream = DownstreamSetupService(setup.database, clock=utc_now)
     request = PrepareDownstreamSetup(
         "https://mcp.example/server", "Listings", setup.command.idempotency_key,
@@ -129,34 +149,34 @@ _SETTINGS = (
 async def test_header_target_requires_header_authentication_at_proposal_and_approval() -> None:
     headers = {"key": "X-API-Key", "account": "X-Account"}
     setup = await _setup('{"type":"object","properties":{},"additionalProperties":false}', ("listings",), **headers)
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     assert await service.prepare(setup.command) == SetupFailure("ineligible")
-    proposal = replace(setup.command.http_targets[0], authentication_type="header_token")
-    review = await service.prepare(replace(setup.command, http_targets=(proposal,)))
+    proposal = replace(setup.command.targets[0], authentication_type="header_token")
+    review = await service.prepare(replace(setup.command, targets=(proposal,)))
     assert isinstance(review, WaitingForUser)
-    assert review.http_targets[0].token_headers == headers
+    assert review.targets[0].token_headers == headers
     partial = HeaderTokenPortableHttp(origin=_PRIVATE.origin, authentication_type="header_token", header_tokens={"key": SecretStr("!")})
     for invalid in (_PUBLIC, _PRIVATE, partial):
-        assert await service.approve(review.setup_id, {"listings": invalid}, {}, valid_defaults) == SetupFailure("ineligible")
+        assert await service.approve(review.setup_id, http_approvals({"listings": invalid}), {}, valid_defaults) == SetupFailure("ineligible")
     assert not (await setup.store.read(review.connector_id)).configured
 
     approved = HeaderTokenPortableHttp(
         origin=_PRIVATE.origin, authentication_type="header_token", header_tokens={"key": SecretStr("!"), "account": SecretStr("a")},
     )
-    ready = await service.approve(review.setup_id, {"listings": approved}, {}, valid_defaults)
+    ready = await service.approve(review.setup_id, http_approvals({"listings": approved}), {}, valid_defaults)
     assert isinstance(ready, Ready)
     binding = (await setup.store.read(review.connector_id)).configured["listings"]
     assert await setup.store.header_tokens_for(setup.key, binding.version, headers) == approved.header_tokens
 
 
 async def test_administrator_can_choose_oauth2_instead_of_proposed_bearer(
-    setup: Setup, service: HttpSetupService, review: WaitingForUser,
+    setup: Setup, service: PortableSetupService, review: WaitingForUser,
 ) -> None:
     approved = OAuth2PortableHttp(
         origin="https://api.example", authentication_type="oauth2", token_endpoint="https://auth.example/token",
         client_id="private-client", client_secret=SecretStr("private-secret"), scopes=["issues:read"],
     )
-    result = await service.approve(review.setup_id, {"listings": approved}, {}, valid_defaults)
+    result = await service.approve(review.setup_id, http_approvals({"listings": approved}), {}, valid_defaults)
 
     assert isinstance(result, Ready)
     binding = (await setup.store.read(review.connector_id)).configured["listings"]
@@ -165,20 +185,20 @@ async def test_administrator_can_choose_oauth2_instead_of_proposed_bearer(
     assert binding.authentication.token_endpoint == approved.token_endpoint
 
 
-async def test_ordinary_target_refuses_header_token_proposals_and_approvals(setup: Setup, service: HttpSetupService) -> None:
-    proposal = replace(setup.command.http_targets[0], authentication_type="header_token")
-    assert await service.prepare(replace(setup.command, http_targets=(proposal,))) == SetupFailure("ineligible")
+async def test_ordinary_target_refuses_header_token_proposals_and_approvals(setup: Setup, service: PortableSetupService) -> None:
+    proposal = replace(setup.command.targets[0], authentication_type="header_token")
+    assert await service.prepare(replace(setup.command, targets=(proposal,))) == SetupFailure("ineligible")
     review = await service.prepare(setup.command)
     assert isinstance(review, WaitingForUser)
     invalid = HeaderTokenPortableHttp(origin=_PRIVATE.origin, authentication_type="header_token", header_tokens={"default": SecretStr("!")})
-    assert await service.approve(review.setup_id, {"listings": invalid}, {}, valid_defaults) == SetupFailure("ineligible")
+    assert await service.approve(review.setup_id, http_approvals({"listings": invalid}), {}, valid_defaults) == SetupFailure("ineligible")
 
 
 async def test_settings_only_with_empty_suggestions_validates_and_tracks_saved_generation() -> None:
     setup = await _setup(_SETTINGS, ())
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
-    review = await service.prepare(replace(setup.command, http_targets=()))
-    assert isinstance(review, WaitingForUser) and review.needs_configuration and not review.http_targets
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
+    review = await service.prepare(replace(setup.command, targets=()))
+    assert isinstance(review, WaitingForUser) and review.needs_configuration and not review.targets
     values = {"team": "blue", "region": "west"}
     assert await service.approve(review.setup_id, {}, {}, valid_defaults) == SetupFailure("configuration_failed")
     ready = await service.approve(review.setup_id, {}, values, valid_defaults)
@@ -195,11 +215,11 @@ async def test_settings_only_with_empty_suggestions_validates_and_tracks_saved_g
 
 async def test_review_cannot_silently_remove_a_saved_optional_setting() -> None:
     setup = await _setup(_SETTINGS.replace('["team","region"]', '["team"]'), ())
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     values = {"team": "red", "region": "west"}
     await catalog.replace_configuration(setup.command.connector_id, values)
-    proposal = await service.prepare(replace(setup.command, http_targets=(), configuration={"team": "blue"}))
+    proposal = await service.prepare(replace(setup.command, targets=(), configuration={"team": "blue"}))
     assert isinstance(proposal, WaitingForUser)
     review = await service.status_by_id(proposal.setup_id)
     assert isinstance(review, WaitingForUser)
@@ -211,7 +231,7 @@ async def test_review_cannot_silently_remove_a_saved_optional_setting() -> None:
 
 async def test_only_browser_review_merges_saved_settings_with_suggestions() -> None:
     setup = await _setup(_SETTINGS)
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     await catalog.replace_configuration(setup.command.connector_id, {"team": "red", "region": "west"})
     command = replace(setup.command, configuration={"team": "blue"})
@@ -222,18 +242,18 @@ async def test_only_browser_review_merges_saved_settings_with_suggestions() -> N
     review = await service.status_by_id(proposal.setup_id)
     assert isinstance(review, WaitingForUser) and review.configuration == {"team": "blue", "region": "west"}
     approved = {"team": "green", "region": "west"}
-    ready = await service.approve(review.setup_id, {"listings": _PRIVATE}, approved, valid_defaults)
+    ready = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), approved, valid_defaults)
     assert isinstance(ready, Ready)
     assert (await catalog.read_configuration(review.connector_id)).configuration == SavedConfiguration(approved)
 
 
 async def test_empty_settings_only_request_reviews_saved_values_and_detects_concurrent_replacement() -> None:
     setup = await _setup(_SETTINGS, ())
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     values = {"team": "red", "region": "west"}
     await catalog.replace_configuration(setup.command.connector_id, values)
-    proposal = await service.prepare(replace(setup.command, http_targets=()))
+    proposal = await service.prepare(replace(setup.command, targets=()))
     assert isinstance(proposal, WaitingForUser) and proposal.needs_configuration and not proposal.configuration
     assert await service.receipt_by_id(proposal.setup_id) == proposal
     assert await service.status_by_id(proposal.setup_id) == replace(proposal, configuration=values)
@@ -249,18 +269,18 @@ async def test_empty_settings_only_request_reviews_saved_values_and_detects_conc
 
 async def test_target_only_replacement_preserves_saved_configuration_and_requires_new_approval() -> None:
     setup = await _setup(_SETTINGS)
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     values = {"team": "red", "region": "west"}
     await catalog.replace_configuration(setup.command.connector_id, values)
     await setup.store.put(setup.key, _PRIVATE)
-    command = replace(setup.command, http_targets=(replace(setup.command.http_targets[0], action="replace"), _PHOTOS))
+    command = replace(setup.command, targets=(replace(setup.command.targets[0], action="replace"), _PHOTOS))
     review = await service.prepare(command)
     assert isinstance(review, WaitingForUser) and not review.needs_configuration and not review.configuration
     assert await service.status_by_id(review.setup_id) == review
-    assert await service.prepare(replace(command, http_targets=command.http_targets[::-1])) == review
-    assert await service.approve(review.setup_id, {"photos": _PUBLIC}, {}, valid_defaults) == SetupFailure("ineligible")
-    ready = await service.approve(review.setup_id, {"listings": _PUBLIC, "photos": _PRIVATE}, {}, valid_defaults)
+    assert await service.prepare(replace(command, targets=command.targets[::-1])) == review
+    assert await service.approve(review.setup_id, http_approvals({"photos": _PUBLIC}), {}, valid_defaults) == SetupFailure("ineligible")
+    ready = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC, "photos": _PRIVATE}), {}, valid_defaults)
     assert isinstance(ready, Ready)
     assert (await catalog.read_configuration(review.connector_id)).configuration == SavedConfiguration(values)
     assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "unchecked"
@@ -274,35 +294,35 @@ async def test_target_only_replacement_preserves_saved_configuration_and_require
 
 @pytest.mark.parametrize("targets", [(), (_PHOTOS, _PHOTOS), (replace(_PHOTOS, action="replace"),)])
 async def test_empty_noop_duplicate_or_unbound_replacement_is_ineligible(
-    setup: Setup, service: HttpSetupService, targets: tuple[HttpTargetProposal, ...],
+    setup: Setup, service: PortableSetupService, targets: tuple[HttpTargetProposal, ...],
 ) -> None:
-    assert await service.prepare(replace(setup.command, http_targets=targets)) == SetupFailure("ineligible")
+    assert await service.prepare(replace(setup.command, targets=targets)) == SetupFailure("ineligible")
 
 
 async def test_sixteen_targets_allowed_but_not_seventeen() -> None:
     names = tuple(f"target{i}" for i in range(17))
     setup = await _setup('{"type":"object","properties":{},"additionalProperties":false}', names)
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     targets = tuple(replace(_PHOTOS, target_id=name) for name in names)
-    assert await service.prepare(replace(setup.command, http_targets=targets)) == SetupFailure("ineligible")
-    result = await service.prepare(replace(setup.command, http_targets=targets[:16]))
-    assert isinstance(result, WaitingForUser) and len(result.http_targets) == 16
+    assert await service.prepare(replace(setup.command, targets=targets)) == SetupFailure("ineligible")
+    result = await service.prepare(replace(setup.command, targets=targets[:16]))
+    assert isinstance(result, WaitingForUser) and len(result.targets) == 16
 
 
 @pytest.mark.parametrize("approvals", [{}, {"listings": _PRIVATE, "photos": _PUBLIC}])
 async def test_approval_requires_exact_reviewed_set(
-    service: HttpSetupService, review: WaitingForUser, approvals: dict[str, PortableHttpAuthentication],
+    service: PortableSetupService, review: WaitingForUser, approvals: dict[str, PortableHttpAuthentication],
 ) -> None:
-    assert await service.approve(review.setup_id, approvals, {}, valid_defaults) == SetupFailure("ineligible")
+    assert await service.approve(review.setup_id, http_approvals(approvals), {}, valid_defaults) == SetupFailure("ineligible")
     assert await service.status_by_id(review.setup_id) == review
 
 
 async def test_second_target_failure_rolls_back_first_binding_and_settings(setup: Setup) -> None:
     offline = DatabasePortableHttpAuthenticationStore(setup.database, PrefixedTestCipher(), bearer_encryption_available=False)
-    service = HttpSetupService(setup.database, offline, clock=lambda: setup.now)
-    review = await service.prepare(replace(setup.command, http_targets=(*setup.command.http_targets, _PHOTOS)))
+    service = create_portable_setup(setup.database, offline, clock=lambda: setup.now)
+    review = await service.prepare(replace(setup.command, targets=(*setup.command.targets, _PHOTOS)))
     assert isinstance(review, WaitingForUser)
-    result = await service.approve(review.setup_id, {"listings": _PUBLIC, "photos": _PRIVATE}, {}, valid_defaults)
+    result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC, "photos": _PRIVATE}), {}, valid_defaults)
     assert result == SetupFailure("write_unconfirmed")
     assert not (await setup.store.read(review.connector_id)).configured
     assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "not_configured"
@@ -310,9 +330,9 @@ async def test_second_target_failure_rolls_back_first_binding_and_settings(setup
 
 
 async def test_second_target_change_during_runtime_check_invalidates_entire_review(
-    setup: Setup, service: HttpSetupService,
+    setup: Setup, service: PortableSetupService,
 ) -> None:
-    review = await service.prepare(replace(setup.command, http_targets=(*setup.command.http_targets, _PHOTOS)))
+    review = await service.prepare(replace(setup.command, targets=(*setup.command.targets, _PHOTOS)))
     assert isinstance(review, WaitingForUser)
 
     async def concurrent(_connector_id: UUID, _values: dict[str, str]) -> bool:
@@ -321,7 +341,7 @@ async def test_second_target_change_during_runtime_check_invalidates_entire_revi
         await setup.store.delete(key)
         return True
 
-    result = await service.approve(review.setup_id, {"listings": _PUBLIC, "photos": _PRIVATE}, {}, concurrent)
+    result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC, "photos": _PRIVATE}), {}, concurrent)
     assert isinstance(result, NeedsAttention) and result.reason == "binding_changed"
     assert not (await setup.store.read(review.connector_id)).configured
 
@@ -331,7 +351,7 @@ async def test_suggestions_are_partial_validated_and_order_independent() -> None
         '{"type":"object","properties":{"team":{"type":"string","minLength":2},"region":{"type":"string","enum":["EU","US"]},'
         '"tag":{"type":"string"}},"required":["team","region"],"additionalProperties":false}'
     )
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     for invalid in ({"token": "private"}, {"team": "x"}, {"region": "invalid"}, {"tag": "line\nbreak"}):
         assert await service.prepare(replace(setup.command, configuration=invalid)) == SetupFailure("ineligible")
     assert await service.status_by_key(setup.command.idempotency_key) == SetupFailure("not_found")
@@ -340,13 +360,13 @@ async def test_suggestions_are_partial_validated_and_order_independent() -> None
     assert isinstance(review, WaitingForUser) and review.configuration == request.configuration
     assert await service.prepare(replace(request, configuration={"tag": "", "team": "suggested"})) == review
     assert await service.prepare(replace(request, configuration={"team": "other"})) == SetupFailure("idempotency_conflict")
-    assert await service.approve(review.setup_id, {"listings": _PRIVATE}, request.configuration, valid_defaults) == SetupFailure("configuration_failed")
+    assert await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), request.configuration, valid_defaults) == SetupFailure("configuration_failed")
     assert not (await setup.store.read(review.connector_id)).configured
 
 
 async def test_concurrent_settings_win_without_leaking_or_binding_unreviewed_configuration() -> None:
     setup = await _setup('{"type":"object","properties":{"team":{"type":"string"}},"additionalProperties":false}')
-    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     request = replace(setup.command, configuration={"team": "suggested"})
     review = await service.prepare(request)
@@ -357,7 +377,7 @@ async def test_concurrent_settings_win_without_leaking_or_binding_unreviewed_con
         await catalog.replace_configuration(connector_id, {"team": "existing"})
         return True
 
-    result = await service.approve(review.setup_id, {"listings": _PRIVATE}, {"team": "corrected"}, concurrent)
+    result = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {"team": "corrected"}, concurrent)
     assert isinstance(result, NeedsAttention) and result.reason == "configuration_changed"
     assert not (await setup.store.read(review.connector_id)).configured
     assert await service.status_by_id(review.setup_id) == result
@@ -365,13 +385,13 @@ async def test_concurrent_settings_win_without_leaking_or_binding_unreviewed_con
 
 
 async def test_rejected_default_check_leaves_both_configuration_and_target_unsaved(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     async def rejected(connector_id: UUID, _values: dict[str, str]) -> bool:
         assert connector_id == review.connector_id
         return False
 
-    result = await service.approve(review.setup_id, {"listings": _PRIVATE}, {}, rejected)
+    result = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, rejected)
     assert result == SetupFailure("configuration_failed")
     assert await service.status_by_id(review.setup_id) == review
     assert not (await setup.store.read(review.connector_id)).configured
@@ -379,65 +399,65 @@ async def test_rejected_default_check_leaves_both_configuration_and_target_unsav
 
 
 async def test_concurrent_admin_save_is_not_replaced_or_marked_ready_by_the_default_check(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     async def concurrent_save(connector_id: UUID, _values: dict[str, str]) -> bool:
         await DatabaseManagedConnectorCatalogStore(setup.database).replace_configuration(connector_id, {})
         return True
 
-    result = await service.approve(review.setup_id, {"listings": _PUBLIC}, {}, concurrent_save)
+    result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, concurrent_save)
     assert isinstance(result, NeedsAttention) and result.reason == "configuration_changed"
     assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "unchecked"
 
 
 async def test_expiry_during_default_check_prevents_both_writes(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     async def slow_check(_connector_id: UUID, _values: dict[str, str]) -> bool:
         setup.now = review.expires_at
         return True
 
-    result = await service.approve(review.setup_id, {"listings": _PUBLIC}, {}, slow_check)
+    result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, slow_check)
     assert isinstance(result, NeedsAttention) and result.reason == "expired"
     assert not (await setup.store.read(review.connector_id)).configured
     assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "not_configured"
 
 
 async def test_normalized_replay_recovers_original_pending_review_without_granting_access(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     setup.now += timedelta(minutes=5)
-    target, = setup.command.http_targets
-    assert review.http_targets[0].origin == "https://listings.example"
-    assert await service.prepare(replace(setup.command, http_targets=(replace(target, origin=review.http_targets[0].origin),))) == review
+    target, = setup.command.targets
+    assert review.targets[0].origin == "https://listings.example"
+    assert await service.prepare(replace(setup.command, targets=(replace(target, origin=review.targets[0].origin),))) == review
     assert await service.status_by_key(setup.command.idempotency_key) == review
-    assert await service.prepare(replace(setup.command, http_targets=(replace(target, authentication_type="none"),))) == SetupFailure("idempotency_conflict")
+    assert await service.prepare(replace(setup.command, targets=(replace(target, authentication_type="none"),))) == SetupFailure("idempotency_conflict")
     assert not (await setup.store.read(setup.command.connector_id)).configured
 
 
-@pytest.mark.parametrize("change", [{"http_targets": (HttpTargetProposal("other", _PUBLIC.origin, "none", "configure"),)}, {"expected_active_revision_id": uuid4()}, {"connector_id": uuid4()}])
+@pytest.mark.parametrize("change", [{"targets": (HttpTargetProposal("other", _PUBLIC.origin, "none", "configure"),)}, {"expected_active_revision_id": uuid4()}, {"connector_id": uuid4()}])
 async def test_invalid_target_cannot_be_prepared(
-    service: HttpSetupService, setup: Setup, change: dict[str, object],
+    service: PortableSetupService, setup: Setup, change: dict[str, object],
 ) -> None:
     assert await service.prepare(replace(setup.command, **change)) == SetupFailure("ineligible")
     assert await service.status_by_key(setup.command.idempotency_key) == SetupFailure("not_found")
 
 
 async def test_cancel_does_not_consume_a_new_request_or_allow_late_approval(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     cancelled = await service.cancel(review.setup_id)
     assert isinstance(cancelled, NeedsAttention) and cancelled.reason == "cancelled"
-    assert await service.approve(review.setup_id, {"listings": _PRIVATE}, {}, valid_defaults) == cancelled
+    assert await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, valid_defaults) == cancelled
     assert await service.prepare(setup.command) == cancelled
     assert isinstance(await service.prepare(replace(setup.command, idempotency_key=uuid4())), WaitingForUser)
 
 
 async def test_deadline_is_enforced_and_receipt_and_key_are_purged_together(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     setup.now = review.expires_at
-    expired = await service.approve(review.setup_id, {"listings": _PUBLIC}, {}, valid_defaults)
+    expired = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, valid_defaults)
     assert isinstance(expired, NeedsAttention) and expired.reason == "expired"
     assert not (await setup.store.read(setup.command.connector_id)).configured
     setup.now += timedelta(hours=24)
@@ -446,23 +466,23 @@ async def test_deadline_is_enforced_and_receipt_and_key_are_purged_together(
 
 
 async def test_administration_add_then_remove_invalidates_pending_link(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     await setup.store.put(setup.key, _PRIVATE)
     assert await service.prepare(replace(setup.command, idempotency_key=uuid4())) == SetupFailure("ineligible")
     await setup.store.delete(setup.key)
-    result = await service.approve(review.setup_id, {"listings": _PUBLIC}, {}, valid_defaults)
+    result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, valid_defaults)
     assert isinstance(result, NeedsAttention) and result.reason == "binding_changed"
     assert not (await setup.store.read(setup.command.connector_id)).configured
 
 
 async def test_user_correction_is_final_and_readiness_tracks_exact_binding_not_visible_values(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
-    ready = await service.approve(review.setup_id, {"listings": _PRIVATE}, {}, valid_defaults)
+    ready = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, valid_defaults)
     assert isinstance(ready, Ready) and ready.connector_id == review.connector_id
     setup.now = review.expires_at
-    assert await service.approve(review.setup_id, {"listings": _PUBLIC}, {}, valid_defaults) == ready
+    assert await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, valid_defaults) == ready
     assert await service.cancel(review.setup_id) == ready
     binding = (await setup.store.read(setup.command.connector_id)).configured["listings"]
     assert binding.authentication.origin == _PRIVATE.origin
@@ -473,37 +493,37 @@ async def test_user_correction_is_final_and_readiness_tracks_exact_binding_not_v
 
 
 async def test_temporary_loss_of_decryption_does_not_invalidate_the_saved_receipt(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
-    ready = await service.approve(review.setup_id, {"listings": _PRIVATE}, {}, valid_defaults)
+    ready = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, valid_defaults)
     assert isinstance(ready, Ready)
     offline = DatabasePortableHttpAuthenticationStore(setup.database, PrefixedTestCipher(), bearer_encryption_available=False)
-    unavailable = HttpSetupService(setup.database, offline, clock=lambda: setup.now)
+    unavailable = create_portable_setup(setup.database, offline, clock=lambda: setup.now)
     assert await unavailable.status_by_id(review.setup_id) == SetupFailure("unavailable")
     assert await service.status_by_id(review.setup_id) == ready
 
 
 async def test_disabling_authoring_blocks_review_and_approval_inside_the_transaction(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     settings = create_system_settings_service(setup.database)
     await settings.set_portable_connectors_enabled(
         "administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=False),
     )
     assert await service.status_by_id(review.setup_id) == SetupFailure("not_found")
-    assert await service.approve(review.setup_id, {"listings": _PRIVATE}, {}, valid_defaults) == SetupFailure("not_found")
+    assert await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, valid_defaults) == SetupFailure("not_found")
     assert not (await setup.store.read(setup.command.connector_id)).configured
 
 
 @pytest.mark.parametrize("saved", [True, False])
 async def test_publication_invalidates_pending_but_not_completed_reviews(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser, saved: bool,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser, saved: bool,
 ) -> None:
     if saved:
-        await service.approve(review.setup_id, {"listings": _PUBLIC}, {}, valid_defaults)
+        await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, valid_defaults)
     publisher = ConnectorPublishingStoreService(setup.database, PUBLICATION_STATE_TABLE)
     await publisher.publish_connector(portable_permission_id(setup.command.connector_id))
-    result = await service.approve(review.setup_id, {"listings": _PRIVATE}, {}, valid_defaults)
+    result = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, valid_defaults)
     if saved:
         assert isinstance(result, Ready) and result.connector_id == review.connector_id
         assert (await setup.store.read(review.connector_id)).configured["listings"].authentication.origin == _PUBLIC.origin
@@ -514,7 +534,7 @@ async def test_publication_invalidates_pending_but_not_completed_reviews(
 
 @pytest.mark.parametrize("committed", [True, False])
 async def test_uncertain_commit_recovers_both_receipt_and_binding_or_neither(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser, monkeypatch: pytest.MonkeyPatch, committed: bool,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser, monkeypatch: pytest.MonkeyPatch, committed: bool,
 ) -> None:
     session = setup.database.session
 
@@ -531,7 +551,7 @@ async def test_uncertain_commit_recovers_both_receipt_and_binding_or_neither(
             patch.setattr(setup.database, "session", interrupted)
             return True
 
-        assert await service.approve(review.setup_id, {"listings": _PRIVATE}, {}, checked) == SetupFailure("write_unconfirmed")
+        assert await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, checked) == SetupFailure("write_unconfirmed")
     result = await service.status_by_id(review.setup_id)
     assert result == (Ready(review.setup_id, review.expires_at, review.connector_id, review.active_revision_id) if committed else review)
     bindings = await setup.store.read(setup.command.connector_id)
@@ -541,11 +561,11 @@ async def test_uncertain_commit_recovers_both_receipt_and_binding_or_neither(
 
 
 async def test_independent_links_racing_for_one_target_cannot_overwrite_each_other(
-    service: HttpSetupService, setup: Setup, review: WaitingForUser,
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     other = await service.prepare(replace(setup.command, idempotency_key=uuid4()))
     assert isinstance(other, WaitingForUser)
-    outcomes = await asyncio.gather(service.approve(review.setup_id, {"listings": _PUBLIC}, {}, valid_defaults), service.approve(other.setup_id, {"listings": _PRIVATE}, {}, valid_defaults))
+    outcomes = await asyncio.gather(service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, valid_defaults), service.approve(other.setup_id, http_approvals({"listings": _PRIVATE}), {}, valid_defaults))
     winner, = [result for result in outcomes if isinstance(result, Ready)]
     loser, = [result for result in outcomes if isinstance(result, NeedsAttention)]
     assert loser.reason == "binding_changed"

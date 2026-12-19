@@ -4,6 +4,7 @@ import pytest
 import pytest_asyncio
 
 from messaging.models import MessagingEvent, StreamEvent
+from tests.support.portable_inventory import http_inventory
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
 from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAFT_TABLES
@@ -60,6 +61,7 @@ async def _create_connector(database: Database) -> UUID:
             configuration_schema_json=(
                 '{"type":"object","additionalProperties":false,"properties":{"workspace":{"type":"string"}}}'
             ),
+            targets=http_inventory(),
         ),
         submitted_by=author,
     ))

@@ -1,17 +1,18 @@
 import json
+from collections import defaultdict
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from itertools import batched
 from types import MappingProxyType
 from uuid import UUID, uuid4
 
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 
 from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import (
-    AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals, OneOf, PersistenceBusyError,
-    PersistenceDecodingError, PersistenceOperationError, Query, ReadSession, TransactionMode, Unordered, UpsertCommand,
+    AllFields, Database, DatabaseSession, OneOf, PersistenceBusyError,
+    PersistenceDecodingError, PersistenceOperationError, Query, ReadSession, Unordered,
 )
 
 from .catalog_models import ManagedToolInventoryAvailable
@@ -23,18 +24,21 @@ from .http_authentication import (
     VersionedPortableHttpAuthentication,
     accepts_credentials, accepts_metadata, authentication_metadata,
 )
-from .models import ManagedHttpTargetDeclaration
+from .http_binding_store import HTTP_BINDINGS, emit_provider_change
+from .http_revision import HTTP_REVISION
+from .http_inventory import HTTP_INVENTORY, ManagedHttpTargetDeclaration
 from .pinned_source import (
-    PinnedPortableHttpTargets, PinnedPortableSourceUnavailable, PinnedRead,
-    find_pinned_http_targets, require_pinned_read,
+    PinnedTargets, PinnedPortableSourceUnavailable, PinnedRead,
+    find_pinned_targets, require_pinned_read,
 )
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
-from .readiness_store import emit_provider_change
+from .target_binding_store import StaleBindingRevision, UndeclaredBindingTarget, locked_binding
+from .target_readiness import bindings_ready
 from .schema import (
-    HTTP_AUTHENTICATION_CONNECTOR_ID, HTTP_AUTHENTICATION_REVISION_ID, HTTP_AUTHENTICATION_TARGET_ID,
+    HTTP_AUTHENTICATION_CONNECTOR_ID,
     MANAGED_TOOL_CATALOG_CONNECTOR_ID, MANAGED_TOOL_CATALOG_TABLE,
     HTTP_TARGET_CONNECTOR_ID, MANAGED_HTTP_AUTHENTICATION_TABLE, MANAGED_HTTP_TARGET_TABLE,
-    HTTP_BINDING_GENERATIONS, HttpBindingGeneration, ManagedHttpAuthenticationRow, ManagedHttpTargetKey,
+    ManagedHttpAuthenticationRow, ManagedTargetKey,
 )
 
 
@@ -60,51 +64,47 @@ class DatabasePortableHttpAuthenticationStore:
     async def _find_snapshot(
         self, session: ReadSession, connector_id: UUID,
     ) -> PinnedRead[PortableHttpAuthenticationSnapshot]:
-        scope = await find_pinned_http_targets(session, connector_id)
-        if not isinstance(scope, PinnedPortableHttpTargets):
+        scope = await find_pinned_targets(session, connector_id)
+        if not isinstance(scope, PinnedTargets):
             return scope
         return await self.read_for_scope(session, connector_id, scope)
 
     async def read_for_scope(
-        self, session: ReadSession, connector_id: UUID, scope: PinnedPortableHttpTargets,
+        self, session: ReadSession, connector_id: UUID, scope: PinnedTargets,
     ) -> PortableHttpAuthenticationSnapshot:
-        rows = await authentication_rows(session, connector_id, scope.pin.revision.revision_id)
-        declarations = {target.target_id: target for target in scope.targets}
-        configured = {row.target_id: self._describe(row, declarations[row.target_id]) for row in rows if row.target_id in declarations}
-        return PortableHttpAuthenticationSnapshot(scope.pin, scope.targets, MappingProxyType(configured))
+        rows = await HTTP_BINDINGS.credentials.for_revision(session, connector_id, scope.pin.revision.revision_id)
+        targets = scope.targets.for_kind(HTTP_INVENTORY).declarations
+        return PortableHttpAuthenticationSnapshot(scope.pin, targets, self._configured(targets, rows))
 
-    async def configured_connectors(
+    def _configured(
+        self, targets: tuple[ManagedHttpTargetDeclaration, ...], rows: Sequence[ManagedHttpAuthenticationRow],
+    ) -> Mapping[str, VersionedPortableHttpAuthentication]:
+        declarations = {target.target_id: target for target in targets}
+        return MappingProxyType({
+            row.target_id: self._describe(row, declarations[row.target_id]) for row in rows if row.target_id in declarations
+        })
+
+    async def ready_connectors(
         self, session: ReadSession, revisions: Mapping[str, str],
     ) -> frozenset[str]:
         ready: set[str] = set()
         for connectors in batched(sorted(revisions), 100):
+            descriptions: dict[str, dict[str, str]] = defaultdict(dict)
             targets = await session.find_many(
                 MANAGED_HTTP_TARGET_TABLE, Query(OneOf(HTTP_TARGET_CONNECTOR_ID, connectors), AllFields(), Unordered()),
             )
-            required = {
-                (row.connector_id, row.target_id): row.description for row in targets if row.revision_id == revisions[row.connector_id]
-            }
+            for target in targets:
+                if target.revision_id == revisions[target.connector_id]:
+                    descriptions[target.connector_id][target.target_id] = target.description
             inventories = await _inventories(session, connectors)
-            incomplete = {
-                connector_id for connector_id, inventory in inventories.items()
-                if any((connector_id, target_id) not in required for target_id in inventory.http_requirements.keys() | inventory.token_headers.keys())
-            }
-            requiring_authentication = {connector_id for connector_id, _ in required}
-            configured = await session.find_many(
-                MANAGED_HTTP_AUTHENTICATION_TABLE,
-                Query(OneOf(HTTP_AUTHENTICATION_CONNECTOR_ID, tuple(sorted(requiring_authentication))), AllFields(), Unordered()),
-            ) if requiring_authentication else ()
-            for row in configured:
-                target = (row.connector_id, row.target_id)
-                if target not in required or row.revision_id != revisions[row.connector_id] or row.connector_id not in inventories:
-                    continue
+            credentials = await _credential_batches(session, revisions, tuple(sorted(descriptions)))
+            for connector_id, inventory in inventories.items():
                 try:
-                    declaration = inventories[row.connector_id].http_target(row.target_id, required[target])
-                except ValidationError:
+                    declared = inventory.restore(HTTP_INVENTORY, descriptions.get(connector_id, {})).declarations
+                except ValueError:
                     continue
-                if self._describe(row, declaration).available:
-                    del required[target]
-            ready.update(inventories.keys() - incomplete - {connector_id for connector_id, _ in required})
+                if bindings_ready(declared, self._configured(declared, credentials.get(connector_id, ()))):
+                    ready.add(connector_id)
         return frozenset(ready)
 
     async def put(self, key: PortableHttpAuthenticationKey, authentication: PortableHttpAuthentication) -> None:
@@ -112,14 +112,14 @@ class DatabasePortableHttpAuthenticationStore:
             await self.save_in_session(session, target, authentication, declaration)
 
     async def save_in_session(
-        self, session: DatabaseSession, target: ManagedHttpTargetKey, authentication: PortableHttpAuthentication, declaration: ManagedHttpTargetDeclaration,
+        self, session: DatabaseSession, target: ManagedTargetKey, authentication: PortableHttpAuthentication, declaration: ManagedHttpTargetDeclaration,
     ) -> UUID:
-        version = await self.install_binding(session, target, authentication, declaration)
+        version = await self._install_binding(session, target, authentication, declaration)
         await emit_provider_change(session, UUID(target.connector_id), providers=((target.target_id, authentication.authentication_type),), revoked=())
         return version
 
-    async def install_binding(
-        self, session: DatabaseSession, target: ManagedHttpTargetKey, authentication: PortableHttpAuthentication, declaration: ManagedHttpTargetDeclaration,
+    async def _install_binding(
+        self, session: DatabaseSession, target: ManagedTargetKey, authentication: PortableHttpAuthentication, declaration: ManagedHttpTargetDeclaration,
     ) -> UUID:
         if target.target_id != declaration.target_id or not accepts_credentials(declaration, authentication):
             raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TYPE_MISMATCH)
@@ -130,12 +130,38 @@ class DatabasePortableHttpAuthenticationStore:
             origin=authentication.origin, authentication_type=authentication.authentication_type,
             encrypted_bearer_token=encrypted_token, version=str(version),
         )
-        await session.upsert(MANAGED_HTTP_AUTHENTICATION_TABLE, UpsertCommand(key=target, row=row))
-        await _record_generation(session, target, version)
+        await HTTP_BINDINGS.save(session, target, row, version)
         return version
 
+    async def replace_in_session(
+        self, session: DatabaseSession, connector_id: UUID, previous: PortableHttpAuthenticationSnapshot,
+        candidate_revision_id: UUID, targets: tuple[ManagedHttpTargetDeclaration, ...],
+        replacements: Mapping[str, PortableHttpAuthentication],
+    ) -> None:
+        plan = HTTP_REVISION.plan(previous.targets, targets, previous.configured)
+        if not plan.accepts(replacements):
+            raise PortableHttpAuthorizationUnavailable()
+
+        retained: dict[str, ManagedHttpAuthenticationRow] = {}
+        retained_ids = plan.retained
+        if retained_ids:
+            rows = await HTTP_BINDINGS.credentials.for_revision(session, connector_id, previous.active_revision_id)
+            retained = {row.target_id: row for row in rows if row.target_id in retained_ids}
+
+        async def install(key: ManagedTargetKey, declaration: ManagedHttpTargetDeclaration) -> None:
+            if key.target_id in replacements:
+                await self._install_binding(session, key, replacements[key.target_id], declaration)
+            elif key.target_id in retained and key.target_id in previous.configured:
+                await self.retain_in_session(
+                    session, key, retained[key.target_id], previous.configured[key.target_id], declaration,
+                )
+            else:
+                raise PortableHttpAuthorizationUnavailable()
+
+        await HTTP_BINDINGS.replace(session, connector_id, candidate_revision_id, targets, install)
+
     async def retain_in_session(
-        self, session: DatabaseSession, target: ManagedHttpTargetKey, row: ManagedHttpAuthenticationRow,
+        self, session: DatabaseSession, target: ManagedTargetKey, row: ManagedHttpAuthenticationRow,
         expected: VersionedPortableHttpAuthentication, declaration: ManagedHttpTargetDeclaration,
     ) -> None:
         metadata = expected.authentication
@@ -155,12 +181,11 @@ class DatabasePortableHttpAuthenticationStore:
             authentication = self._unprotect_token(row, declaration.token_headers)
             if authentication_metadata(authentication) != metadata:
                 raise PortableHttpAuthorizationUnavailable()
-        await self.install_binding(session, target, authentication, declaration)
+        await self._install_binding(session, target, authentication, declaration)
 
     async def delete(self, key: PortableHttpAuthenticationKey) -> None:
         async with self._locked_target(key) as (session, target, _):
-            await session.delete(MANAGED_HTTP_AUTHENTICATION_TABLE, DeleteQuery(_target_filter(target)))
-            await _record_generation(session, target, uuid4())
+            await HTTP_BINDINGS.remove(session, target)
             await emit_provider_change(session, key.connector_id, providers=(), revoked=(key.target_id,))
 
     async def bearer_token_for(self, key: PortableHttpAuthenticationKey, version: UUID) -> SecretStr:
@@ -173,13 +198,14 @@ class DatabasePortableHttpAuthenticationStore:
     async def oauth2_for(self, key: PortableHttpAuthenticationKey, version: UUID) -> OAuth2PortableHttp:
         try:
             async with self._database.read_session() as session:
-                scope = await find_pinned_http_targets(session, key.connector_id)
-                if not isinstance(scope, PinnedPortableHttpTargets) or scope.pin.revision.revision_id != key.expected_active_revision_id:
+                scope = await find_pinned_targets(session, key.connector_id)
+                if not isinstance(scope, PinnedTargets) or scope.pin.revision.revision_id != key.expected_active_revision_id:
                     raise PortableHttpAuthorizationUnavailable()
                 row = await _read_credential(session, key, version, "oauth2")
                 credential = self._unprotect_token(row, {})
                 if not isinstance(credential, OAuth2PortableHttp) or not any(
-                    target.target_id == key.target_id and accepts_credentials(target, credential) for target in scope.targets
+                    target.target_id == key.target_id and accepts_credentials(target, credential)
+                    for target in scope.targets.for_kind(HTTP_INVENTORY).declarations
                 ):
                     raise PortableHttpAuthorizationUnavailable()
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
@@ -224,7 +250,7 @@ class DatabasePortableHttpAuthenticationStore:
         return VersionedPortableHttpAuthentication(metadata, version, available)
 
     def _protect_token(
-        self, target: ManagedHttpTargetKey, version: str, authentication: PortableHttpAuthentication, token_headers: dict[str, str],
+        self, target: ManagedTargetKey, version: str, authentication: PortableHttpAuthentication, token_headers: dict[str, str],
     ) -> str:
         if isinstance(authentication, HeaderTokenPortableHttp):
             payload = json.dumps({slot: token.get_secret_value() for slot, token in authentication.header_tokens.items()})
@@ -273,20 +299,16 @@ class DatabasePortableHttpAuthenticationStore:
     @asynccontextmanager
     async def _locked_target(
         self, key: PortableHttpAuthenticationKey,
-    ) -> AsyncIterator[tuple[DatabaseSession, ManagedHttpTargetKey, ManagedHttpTargetDeclaration]]:
+    ) -> AsyncIterator[tuple[DatabaseSession, ManagedTargetKey, ManagedHttpTargetDeclaration]]:
         try:
-            async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                scope = require_pinned_read(await find_pinned_http_targets(session, key.connector_id))
-                revision_id = scope.pin.revision.revision_id
-                if revision_id != key.expected_active_revision_id:
-                    raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.STALE)
-                declarations = {target.target_id: target for target in scope.targets}
-                if key.target_id not in declarations:
-                    raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED)
-                target = ManagedHttpTargetKey(
-                    connector_id=str(key.connector_id), revision_id=str(revision_id), target_id=key.target_id,
-                )
-                yield session, target, declarations[key.target_id]
+            async with locked_binding(
+                self._database, key.connector_id, key.expected_active_revision_id, key.target_id, HTTP_INVENTORY, find_pinned_targets,
+            ) as binding:
+                yield binding
+        except StaleBindingRevision:
+            raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.STALE) from None
+        except UndeclaredBindingTarget:
+            raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED) from None
         except (ManagedConnectorNotFound, PortableHttpAuthenticationError):
             raise
         except PinnedPortableSourceUnavailable:
@@ -298,25 +320,27 @@ class DatabasePortableHttpAuthenticationStore:
 async def _read_credential(
     session: ReadSession, key: PortableHttpAuthenticationKey, version: UUID, expected_type: str,
 ) -> ManagedHttpAuthenticationRow:
-    target = ManagedHttpTargetKey(
-        connector_id=str(key.connector_id), revision_id=str(key.expected_active_revision_id), target_id=key.target_id,
-    )
-    row = await session.find_one(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(_target_filter(target), AllFields(), Unordered()))
+    target = ManagedTargetKey.for_revision(key.connector_id, key.expected_active_revision_id, key.target_id)
+    row = await HTTP_BINDINGS.credentials.find(session, target)
     if row is None or row.version != str(version) or row.authentication_type != expected_type:
         raise PortableHttpAuthorizationUnavailable()
     return row
 
 
-async def authentication_rows(
-    session: ReadSession, connector_id: UUID, revision_id: UUID,
-) -> Sequence[ManagedHttpAuthenticationRow]:
-    return await session.find_many(
+async def _credential_batches(
+    session: ReadSession, revisions: Mapping[str, str], connectors: tuple[str, ...],
+) -> dict[str, list[ManagedHttpAuthenticationRow]]:
+    if not connectors:
+        return {}
+    rows = await session.find_many(
         MANAGED_HTTP_AUTHENTICATION_TABLE,
-        Query(AllOf((
-            Equals(HTTP_AUTHENTICATION_CONNECTOR_ID, str(connector_id)),
-            Equals(HTTP_AUTHENTICATION_REVISION_ID, str(revision_id)),
-        )), AllFields(), Unordered()),
+        Query(OneOf(HTTP_AUTHENTICATION_CONNECTOR_ID, connectors), AllFields(), Unordered()),
     )
+    credentials: dict[str, list[ManagedHttpAuthenticationRow]] = defaultdict(list)
+    for row in rows:
+        if row.revision_id == revisions[row.connector_id]:
+            credentials[row.connector_id].append(row)
+    return credentials
 
 
 async def _inventories(session: ReadSession, identifiers: tuple[str, ...]) -> dict[str, ManagedToolInventoryAvailable]:
@@ -330,25 +354,12 @@ async def _inventories(session: ReadSession, identifiers: tuple[str, ...]) -> di
     }
 
 
-async def _record_generation(session: DatabaseSession, target: ManagedHttpTargetKey, version: UUID) -> None:
-    row = HttpBindingGeneration(**target.model_dump(), generation=str(version))
-    await session.upsert(HTTP_BINDING_GENERATIONS, UpsertCommand(key=target, row=row))
-
-
 def _decode_metadata(row: ManagedHttpAuthenticationRow) -> tuple[PortableHttpAuthenticationMetadata, UUID]:
     try:
         return PortableHttpAuthenticationMetadata(origin=row.origin, authentication_type=row.authentication_type), UUID(row.version)
     except ValueError:
         failure = PersistenceDecodingError(MANAGED_HTTP_AUTHENTICATION_TABLE.name, "metadata", ValueError("Invalid stored authentication metadata"))
     raise failure from None
-
-
-def _target_filter(target: ManagedHttpTargetKey) -> AllOf[ManagedHttpAuthenticationRow]:
-    return AllOf((
-        Equals(HTTP_AUTHENTICATION_CONNECTOR_ID, target.connector_id),
-        Equals(HTTP_AUTHENTICATION_REVISION_ID, target.revision_id),
-        Equals(HTTP_AUTHENTICATION_TARGET_ID, target.target_id),
-    ))
 
 
 def _legacy_header_tokens(
@@ -373,5 +384,5 @@ def _purpose(authentication_type: str, token_headers: dict[str, str]) -> str:
     return f"portable-http-header-set:v1:{mapping}"
 
 
-def _secret_scope(target: ManagedHttpTargetKey, origin: str, version: str, purpose: str) -> str:
+def _secret_scope(target: ManagedTargetKey, origin: str, version: str, purpose: str) -> str:
     return "\n".join((purpose, target.connector_id, target.revision_id, target.target_id, origin, version, ""))

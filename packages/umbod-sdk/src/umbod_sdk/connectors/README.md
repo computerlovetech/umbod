@@ -8,7 +8,7 @@ description: Public connector authoring contracts, capability metadata and plugi
 
 - [__init__.py](./__init__.py) — Public connector exports.
 - [capability_description.py](./capability_description.py) — Capability descriptions.
-- [declaration.py](./declaration.py) — Shared connector declarations for CPython and Monty.
+- [declaration.py](./declaration.py) — Shared CPython and Monty authoring registry, connector declarations and version 2 target field export.
 - [discovery.py](./discovery.py) — Connector package discovery.
 - [http.py](./http.py) — Portable async request context for connector handlers.
 - [models.py](./models.py) — Native Pydantic configuration check result fields.
@@ -21,6 +21,8 @@ description: Public connector authoring contracts, capability metadata and plugi
 - [uploaded_file.py](./uploaded_file.py) — File input contract.
 - [api](./api/) — Connector definitions, parameters and registration.
 - [manifest.py](./api/manifest.py) — Host-side validation of explicit schemas and portable manifests.
+- [Target declarations](./api/targets.py) — Kind-qualified target identities and host-side validation of registered manifest fields.
+- [HTTP targets](./api/http_targets.py) — Shared HTTP declaration type and version 2 validation rules.
 - [HTTP request boundary](./api/http.py) — Validates relative requests, builds JSON, form, binary and multipart bodies and checks upstream responses.
 - [Binary transfers](./api/http_binary.py) — Media type checks and bounded Base64 decoding.
 - [Multipart uploads](./api/http_multipart.py) — File field validation and multipart body assembly.

@@ -11,6 +11,8 @@ import pytest_asyncio
 from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.portable_inventory import http_inventory
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable.draft_validation import (
     DraftValidationUnavailable, PortableDraftValidation, ValidationChecks, ValidationOutcome,
 )
@@ -148,7 +150,7 @@ async def test_exact_non_head_submission_is_inactive_and_idempotent(
     assert store.submissions[0].submitted_by == _SUBMITTER.author
     assert receipt.revision_id == revision.revision_id
     assert receipt.status == "inactive"
-    assert store.submissions[0].snapshot.http_targets == tuple(
+    assert store.submissions[0].snapshot.targets.for_kind(HTTP_INVENTORY).declarations == tuple(
         ManagedHttpTargetDeclaration(target_id=target_id, description=description)
         for target_id, description in targets.items()
     )
@@ -358,7 +360,7 @@ def _proposal(revision: DraftReceipt) -> PortableConnectorSubmission:
             configuration_schema_json=manifest.configuration_schema_json,
             tools=(),
             capability_description=manifest.capability_description,
-            http_targets=(),
+            targets=http_inventory(),
         ),
         submitted_by=_SUBMITTER.author,
     )

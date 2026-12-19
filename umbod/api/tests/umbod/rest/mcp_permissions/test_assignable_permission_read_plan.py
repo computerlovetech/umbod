@@ -5,6 +5,7 @@ from tests.umbod.rest.mcp_permissions.assignable_support import (
     AdminPermissionHttp,
     read_assignable_targets,
 )
+from tests.support.portable_inventory import http_inventory
 from umbod.core.activation import ActivationStatus, CapabilityActivationState, CapabilityRef
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.capabilities import CapabilityKind
@@ -247,6 +248,7 @@ def test_portable_tools_are_assignable_without_reading_publication_or_activation
                 PortableToolDescription(operation_name=key, description=key, input_schema={})
                 for key in ("hallo_world", "hello_world")
             ),
+            targets=http_inventory(),
         ),
         submitted_by=author,
     ))

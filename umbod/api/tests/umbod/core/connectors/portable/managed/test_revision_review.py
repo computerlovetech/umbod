@@ -22,6 +22,7 @@ from tests.support.portable_revision_application import (
     mark_configuration_ready,
     prepare_apply_scenario,
 )
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import ValidationOutcome
 from umbod.core.connectors.portable.drafts import DraftReceipt, NoDraftValidation
@@ -34,7 +35,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.readiness import prepare_portable_bundle
 from umbod.core.connectors.portable.managed.revision_application import RevisionApplyError, RevisionApplyErrorCode, RevisionApplySnapshot
-from umbod.core.connectors.portable.managed.revision_dependencies import OperationChange, OperationRequest, RevisionDependencies
+from umbod.core.connectors.portable.managed.http_revision import OperationChange, OperationRequest, RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionReviewStore
 from umbod.core.connectors.portable.managed.revision_comparison import ToolPolicyBlocker
 from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
@@ -196,10 +197,12 @@ async def test_reconcile_named_dependencies_atomically(scenario: RevisionApplySc
     assert (await prepare_portable_bundle(scenario.runtime, bundle)).source == CANDIDATE_SOURCE
     if remove:
         assert not active.targets and not active.configured
-        assert not bundle.inventory.token_headers and not bundle.inventory.http_operations_sha256
+        http = bundle.targets.for_kind(HTTP_INVENTORY)
+        assert not http.declarations and not http.operations_digest
     else:
         assert active.configured["tracker"].version != before.configured["tracker"].version
-        assert bundle.inventory.token_headers == {"tracker": {"default": "X-API-Key"}}
+        tracker, = bundle.targets.for_kind(HTTP_INVENTORY).declarations
+        assert tracker.target_id == "tracker" and tracker.token_headers == {"default": "X-API-Key"}
         assert await scenario.http.header_tokens_for(
             PortableHttpAuthenticationKey(command.connector_id, active.active_revision_id, "tracker"),
             active.configured["tracker"].version, active.targets[0].token_headers,

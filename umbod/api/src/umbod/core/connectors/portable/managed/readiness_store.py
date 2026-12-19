@@ -1,6 +1,8 @@
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
+
+from messaging.models import MessagingEvent
 
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
@@ -21,7 +23,6 @@ from umbod.core.persistence import (
 )
 
 from .evidence import read_authored_description, read_tool_inventory, runtime_inventory_tools
-from .http_authentication import PortableHttpAuthenticationType
 from .pinned_source import EffectivePortablePin, find_effective_pin_metadata, find_managed_connector
 from .ports import ManagedCatalogUnavailable
 from .readiness_ports import PortableReadinessMissing, SavedConfigurationGeneration, SavedPortableReadiness
@@ -251,15 +252,9 @@ def _snapshot(state: ManagedReadinessRow, configuration: ManagedConfigurationRow
     return SavedConfigurationGeneration(_decode_generation(state), dict(configuration.configuration.root))
 
 
+def discovery_change(connector_id: UUID) -> MessagingEvent:
+    return connector_discovery_changed_event("portable", portable_permission_id(connector_id))
+
+
 async def emit_discovery_change(session: DatabaseSession, connector_id: UUID) -> None:
-    await emit_provider_change(session, connector_id, providers=(), revoked=())
-
-
-async def emit_provider_change(
-    session: DatabaseSession, connector_id: UUID, *,
-    providers: Iterable[tuple[str, PortableHttpAuthenticationType]], revoked: tuple[str, ...],
-) -> None:
-    event = connector_discovery_changed_event("portable", portable_permission_id(connector_id))
-    event.metadata.update({f"http_provider.{target}": provider for target, provider in providers})
-    event.metadata.update({f"http_provider.{target}": "removed" for target in revoked})
-    await append_event_in_session(session, event)
+    await append_event_in_session(session, discovery_change(connector_id))

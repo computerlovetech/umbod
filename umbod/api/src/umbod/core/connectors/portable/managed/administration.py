@@ -21,11 +21,11 @@ from .pinned_source import PinnedPortableSourceUnavailable
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from .readiness import PortablePinnedInventoryUnsupported
 from .readiness_ports import ConfigurationReadinessRecheck, SavedPortableReadiness
+from .target_readiness import TargetBlocker, TargetSupport
 
 
-type PortableRuntimeBlocker = Literal[
+type PortableRuntimeBlocker = TargetBlocker | Literal[
     "unsupported_deployment", "unsupported_inventory", "pinned_source_unavailable", "temporarily_unavailable",
-    "missing_http_authentication",
 ]
 type PublishedConfigurationRecheck = ConfigurationReadinessRecheck | Literal["not_published"]
 type PortableRuntimeSupport = PortableRuntimeBlocker | Literal["supported"]
@@ -35,7 +35,7 @@ type PortableRuntimeDiagnostic = PortableRuntimeBlocker | SavedPortableReadiness
 class PortableRuntimeReadiness(Protocol):
     async def require_pin(self, connector_id: UUID) -> None: ...
 
-    async def http_authentication_available(self, connector_id: UUID) -> bool: ...
+    async def target_support(self, connector_id: UUID) -> TargetSupport: ...
 
     async def has_authored_description(self, connector_id: UUID) -> bool: ...
 
@@ -123,7 +123,7 @@ class ManagedPortableAdministration:
         inventory = await self._catalog.read_tool_inventory(connector_id)
         support = await self._runtime_support(connector_id, inventory)
         if support == "supported":
-            support = await self._http_authentication_support(connector_id)
+            support = await self._target_support(connector_id)
         supported = support == "supported"
         diagnostic = await self._configuration_state(connector_id) if support == "supported" else support
         published = await _confirmed(self._publication.is_published(connector_id))
@@ -180,7 +180,7 @@ class ManagedPortableAdministration:
         if enables_tools or changes_policy:
             await self._require_runtime_support(connector_id, inventory)
         if enables_tools:
-            await self._require_http_authentication(connector_id)
+            await self._require_targets(connector_id)
             if not await _confirmed(self._readiness.verify_tool_inventory(connector_id)):
                 raise PortableRuntimeConflict("preparation_failed")
         return inventory
@@ -216,7 +216,7 @@ class ManagedPortableAdministration:
     async def _publish(self, connector_id: UUID, source: PublicationSource) -> None:
         inventory = await self._catalog.read_tool_inventory(connector_id)
         await self._require_runtime_support(connector_id, inventory)
-        await self._require_http_authentication(connector_id)
+        await self._require_targets(connector_id)
         if await _confirmed(self._publication.is_published(connector_id)):
             if await _confirmed(self._publication.publish_if_ready(connector_id, source)):
                 return
@@ -245,18 +245,16 @@ class ManagedPortableAdministration:
         except ManagedCatalogUnavailable:
             return "temporarily_unavailable"
 
-    async def _http_authentication_support(self, connector_id: UUID) -> PortableRuntimeSupport:
+    async def _target_support(self, connector_id: UUID) -> PortableRuntimeSupport:
         try:
-            if await self._readiness.http_authentication_available(connector_id):
-                return "supported"
-            return "missing_http_authentication"
+            return await self._readiness.target_support(connector_id)
         except PinnedPortableSourceUnavailable:
             return "pinned_source_unavailable"
         except ManagedCatalogUnavailable:
             return "temporarily_unavailable"
 
-    async def _require_http_authentication(self, connector_id: UUID) -> None:
-        _check_support(await self._http_authentication_support(connector_id))
+    async def _require_targets(self, connector_id: UUID) -> None:
+        _check_support(await self._target_support(connector_id))
 
     async def _require_runtime_support(self, connector_id: UUID, inventory: ManagedToolInventory) -> None:
         _check_support(await self._runtime_support(connector_id, inventory))

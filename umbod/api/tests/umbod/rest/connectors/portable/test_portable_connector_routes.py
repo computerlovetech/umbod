@@ -50,7 +50,7 @@ from umbod.core.connectors.portable.managed.http_authentication import PortableH
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle, PinnedPortableHttpTargets, PinnedPortableSourceUnavailable
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle, PinnedTargets, PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_ports import ConfigurationReadinessRecheck, SavedPortableReadiness
@@ -1486,10 +1486,10 @@ def test_missing_pinned_source_reports_safe_guidance_without_hiding_tools(
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     assert client.post(f"{portable_admin.connector_url}/publish", headers=headers).status_code == 200
 
-    async def absent(_reader: DatabasePinnedPortableSourceReader, _connector_id: UUID) -> PinnedPortableHttpTargets:
+    async def absent(_reader: DatabasePinnedPortableSourceReader, _connector_id: UUID) -> PinnedTargets:
         raise PinnedPortableSourceUnavailable("private revision provenance")
 
-    monkeypatch.setattr(DatabasePinnedPortableSourceReader, "read_pinned_http_targets", absent)
+    monkeypatch.setattr(DatabasePinnedPortableSourceReader, "read_pinned_targets", absent)
     state = client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
     assert state.json()["diagnostic"] == "pinned_source_unavailable"
     assert state.json()["published"] is True and state.json()["ready"] is False

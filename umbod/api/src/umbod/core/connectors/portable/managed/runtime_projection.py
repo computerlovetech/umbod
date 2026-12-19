@@ -33,9 +33,8 @@ from ..drafts import DraftReceipt
 from ..drafts.queries import revision_filter, shared_draft_ids
 from ..drafts.schema import REVISION_KEYED_DIGEST, REVISION_TABLE
 from .evidence import interpret_authored_description, interpret_tool_inventory, runtime_inventory_tools
-from .http_authentication_store import DatabasePortableHttpAuthenticationStore
 from .pinned_source import EffectivePortablePin, PinnedPortableSourceUnavailable, effective_pin, read_pinned_revision
-from .readiness_ports import SavedConfigurationGeneration
+from .readiness_ports import BatchTargetReadiness, SavedConfigurationGeneration
 from .schema import (
     ACTIVE_REVISION_CONNECTOR_ID,
     CAPABILITY_DESCRIPTION_CONNECTOR_ID,
@@ -78,9 +77,9 @@ class PortableToolIneligible(Enum):
 
 
 class DatabasePortableToolProjection:
-    def __init__(self, database: Database, http_authentication: DatabasePortableHttpAuthenticationStore) -> None:
+    def __init__(self, database: Database, targets: BatchTargetReadiness) -> None:
         self._database = database
-        self._http_authentication = http_authentication
+        self._targets = targets
         self._overrides = ConnectorCapabilityDescriptionOverrideStoreService(
             database, CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
         )
@@ -98,11 +97,11 @@ class DatabasePortableToolProjection:
             identifiers = tuple(sorted(row.connector_id for row in ready))
             candidates = await _read_candidate_tools(session, identifiers)
             digests = await _read_revision_digests(session, {pin.revision for _, pin in candidates})
-            authenticated = await self._http_authentication.configured_connectors(
+            targets_ready = await self._targets.ready_connectors(
                 session, {str(tool.connector_id): str(pin.revision.revision_id) for tool, pin in candidates},
             )
             tools = tuple(
-                tool for tool, pin in candidates if pin.revision in digests and str(tool.connector_id) in authenticated
+                tool for tool, pin in candidates if pin.revision in digests and str(tool.connector_id) in targets_ready
             )
             overrides = await self._read_overrides(session, tools)
             return tuple(

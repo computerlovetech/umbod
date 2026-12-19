@@ -2,22 +2,23 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from json import dumps
-from typing import Literal
 from uuid import UUID
 
 from pydantic import JsonValue
+from umbod_sdk.connectors.api.http_targets import HTTP_DECLARATIONS
 
 from ..validation import http_operations_digest, json_snapshot
 from .http_authentication import (
     PortableHttpAuthentication, PortableHttpAuthenticationSnapshot, PortableHttpAuthenticationType,
-    accepts_credentials, accepts_metadata,
+    VersionedPortableHttpAuthentication, accepts_credentials, accepts_metadata,
 )
-from .models import ManagedHttpTargetDeclaration
+from .http_inventory import ManagedHttpTargetDeclaration
 from .revision_inspection import CheckedRevisionPair
+from .target_revision import BindingAction, BindingPlan, TargetRevisionPolicy
 
 
 class RevisionTarget(ManagedHttpTargetDeclaration):
-    action: Literal["retain", "configure", "remove"]
+    action: BindingAction
     origin: str | None
     authentication_type: PortableHttpAuthenticationType | None
     token_endpoint: str | None
@@ -51,27 +52,18 @@ class RevisionDependencies:
     targets: tuple[RevisionTarget, ...]
 
 
-def required_replacements(
-    previous: PortableHttpAuthenticationSnapshot, targets: tuple[ManagedHttpTargetDeclaration, ...],
-) -> frozenset[str]:
-    mappings = {target.target_id: target.token_headers for target in previous.targets}
-    return frozenset(
-        target.target_id for target in targets
-        if mappings.get(target.target_id) != target.token_headers
-        or target.target_id not in previous.configured or not previous.configured[target.target_id].available
-        or not accepts_metadata(target, previous.configured[target.target_id].authentication)
-    )
+type HttpBindingPlan = BindingPlan[ManagedHttpTargetDeclaration, PortableHttpAuthentication]
 
 
-def accepts_replacements(
-    review: RevisionDependencies | NoRevisionDependencies, replacements: Mapping[str, PortableHttpAuthentication],
+def _can_retain(
+    before: ManagedHttpTargetDeclaration, after: ManagedHttpTargetDeclaration, binding: VersionedPortableHttpAuthentication,
 ) -> bool:
-    if isinstance(review, NoRevisionDependencies):
-        return not replacements
-    required = {target.target_id: target for target in review.targets if target.action == "configure"}
-    return required.keys() == replacements.keys() and all(
-        accepts_credentials(target, replacements[key]) for key, target in required.items()
-    )
+    return before.token_headers == after.token_headers and binding.available and accepts_metadata(after, binding.authentication)
+
+
+HTTP_REVISION = TargetRevisionPolicy[
+    ManagedHttpTargetDeclaration, VersionedPortableHttpAuthentication, PortableHttpAuthentication
+](HTTP_DECLARATIONS.kind, _can_retain, accepts_credentials)
 
 
 def _request(operation: dict[str, JsonValue]) -> OperationRequest:
@@ -91,19 +83,14 @@ def _operation_changes(pair: CheckedRevisionPair) -> tuple[OperationChange, ...]
     )
 
 
-def _target_changes(
-    previous: PortableHttpAuthenticationSnapshot, targets: tuple[ManagedHttpTargetDeclaration, ...],
-) -> tuple[RevisionTarget, ...]:
-    before = {target.target_id: target for target in previous.targets}
-    after = {target.target_id: target for target in targets}
-    configure = required_replacements(previous, targets)
+def _target_changes(previous: PortableHttpAuthenticationSnapshot, plan: HttpBindingPlan) -> tuple[RevisionTarget, ...]:
     changes: list[RevisionTarget] = []
-    for key, target in sorted((before | after).items()):
-        entry = previous.configured.get(key)
+    for change in plan.changes:
+        entry = previous.configured.get(change.ref.target_id)
         approved = entry.authentication if entry and entry.available else None
         changes.append(RevisionTarget(
-            **target.model_dump(),
-            action="remove" if key not in after else "configure" if key in configure else "retain",
+            **change.declaration.model_dump(),
+            action=change.action,
             origin=approved.origin if approved else None,
             authentication_type=approved.authentication_type if approved else None,
             token_endpoint=approved.token_endpoint if approved else None,
@@ -112,12 +99,23 @@ def _target_changes(
     return tuple(changes)
 
 
-def reconcile_dependencies(
+@dataclass(frozen=True, slots=True)
+class HttpRevisionPlan:
+    bindings: HttpBindingPlan
+    review: RevisionDependencies | NoRevisionDependencies
+
+    @property
+    def review_id(self) -> str:
+        return self.review.review_id if isinstance(self.review, RevisionDependencies) else ""
+
+
+def plan_http_revision(
     pair: CheckedRevisionPair, previous: PortableHttpAuthenticationSnapshot, targets: tuple[ManagedHttpTargetDeclaration, ...],
     connector_id: UUID, configuration_generation: UUID, publication_revision: int, binding_generations: Mapping[str, str],
-) -> RevisionDependencies | NoRevisionDependencies:
-    if not previous.targets and not targets:
-        return NoRevisionDependencies()
+) -> HttpRevisionPlan:
+    plan = HTTP_REVISION.plan(previous.targets, targets, previous.configured)
+    if not plan.changes:
+        return HttpRevisionPlan(plan, NoRevisionDependencies())
     candidate = pair.candidate.revision.receipt
     bindings = {
         key: (str(entry.version), entry.available, entry.authentication.model_dump(mode="json"))
@@ -130,7 +128,8 @@ def reconcile_dependencies(
         http_operations_digest(pair.candidate.manifest.http_operations),
     )
     review_id = sha256(dumps(evidence, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return RevisionDependencies(
+    review = RevisionDependencies(
         review_id, bool(targets and not pair.candidate.manifest.http_operations),
-        _operation_changes(pair), _target_changes(previous, targets),
+        _operation_changes(pair), _target_changes(previous, plan),
     )
+    return HttpRevisionPlan(plan, review)

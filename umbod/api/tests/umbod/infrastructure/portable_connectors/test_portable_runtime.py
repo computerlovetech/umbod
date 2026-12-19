@@ -1,6 +1,6 @@
 from asyncio import CancelledError, Event, create_task, wait_for
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
 from importlib.resources import files
@@ -15,6 +15,8 @@ from umbod_sdk.connectors.api.http import (
 )
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.portable_inventory import http_inventory
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable import (
     PortableConnectorRuntime,
     PortableExecutionError,
@@ -29,8 +31,10 @@ from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, Data
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedConnectorReceipt, PortableConnectorSubmit
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle
 from umbod.core.connectors.portable.managed.readiness import PortablePinnedInventoryUnsupported, prepare_portable_bundle
-from umbod.core.connectors.portable.ports import HttpDispatch, PortableExecutionTimeout, PortableSession
+from umbod.core.connectors.portable.ports import PortableExecutionTimeout, PortableSession
+from umbod.core.connectors.portable.targets import HTTP_TARGET, SandboxBindings, TargetRegistry
 from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, MontyPortableSandbox, portable_sdk_mount
+from umbod.infrastructure.portable_connectors.bindings import HTTP_BINDING, PORTABLE_BINDINGS
 
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -76,7 +80,7 @@ class GatedTransport:
 async def _open_sandbox() -> AsyncIterator[MontyPortableSandbox]:
     with portable_sdk_mount() as mount:
         async with AsyncMonty(max_processes=2) as pool:
-            yield MontyPortableSandbox(pool, mount)
+            yield MontyPortableSandbox(pool, mount, PORTABLE_BINDINGS)
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
@@ -98,12 +102,12 @@ def transport() -> RecordingTransport:
 
 @pytest.fixture
 def runtime(sandbox: MontyPortableSandbox, transport: RecordingTransport) -> PortableConnectorRuntime:
-    return PortableConnectorRuntime(sandbox, transport, _LIMITS)
+    return PortableConnectorRuntime(sandbox, transport, _LIMITS, TargetRegistry(HTTP_TARGET))
 
 
 @pytest.fixture
 def isolated_runtime(isolated_sandbox: MontyPortableSandbox, transport: RecordingTransport) -> PortableConnectorRuntime:
-    return PortableConnectorRuntime(isolated_sandbox, transport, _LIMITS)
+    return PortableConnectorRuntime(isolated_sandbox, transport, _LIMITS, TargetRegistry(HTTP_TARGET))
 
 
 def _source(name: str) -> str:
@@ -157,7 +161,7 @@ async def test_pinned_authentication_and_scopes_must_match_runtime_manifest(runt
         '"public": {"description": "Read items", "authentication": "none"}}',
     )
     bundle = await _submit_items(source)
-    target, public = bundle.http_targets
+    target, public = bundle.targets.for_kind(HTTP_INVENTORY).declarations
     assert public.authentication == "none"
     assert target.authentication == "oauth2"
     assert target.scopes == ["read", "write"]
@@ -167,7 +171,7 @@ async def test_pinned_authentication_and_scopes_must_match_runtime_manifest(runt
         (target.model_copy(update={"scopes": ["read"]}), public),
         (target, public.model_copy(update={"authentication": "bearer"})),
     ):
-        altered = replace(bundle, http_targets=targets)
+        altered = replace(bundle, targets=http_inventory(*targets))
         with pytest.raises(PortablePinnedInventoryUnsupported):
             await prepare_portable_bundle(runtime, altered)
 
@@ -186,7 +190,7 @@ async def test_pinned_http_operation_is_closed_during_checks_and_projects_tool_r
     result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
 
     assert result == {"status": 200, "headers": {"ETag": '"revision-2"'}, "body": {"kind": "json", "value": {"name": "x"}}}
-    assert bundle.http_targets[0].token_headers == {"key": "X-API-Key", "secret": "X-API-Secret"}
+    assert bundle.targets.for_kind(HTTP_INVENTORY).declarations[0].token_headers == {"key": "X-API-Key", "secret": "X-API-Secret"}
     assert transport.requests == [HttpJsonRequest(
         "api", "PATCH", ("items", "123"), (), "json", b'{"name":"x"}',
         response_headers=("ETag",), error_statuses=(409,),
@@ -298,7 +302,7 @@ async def test_one_tool_composes_two_operations_without_publishing_them(
     sandbox: MontyPortableSandbox, transport: RecordingTransport, status: int, budget: int,
     methods: list[str], expected: dict[str, object],
 ) -> None:
-    runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(4, budget))
+    runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(4, budget), TargetRegistry(HTTP_TARGET))
     source = _source("items.py").replace(
         '"change": {',
         '"exists": {"method": "HEAD", "path": ["items", "{id}"], "target": "api"}, "change": {',
@@ -673,24 +677,43 @@ async def test_path_rejected_before_transport(runtime: PortableConnectorRuntime,
     assert not transport.requests
 
 
+async def test_captured_dispatch_is_closed_after_tool_exit(
+    sandbox: MontyPortableSandbox, transport: RecordingTransport,
+) -> None:
+    captured: list[Callable[[object], Awaitable[object]]] = []
+
+    class CapturingSandbox:
+        def open(self, source: str, bindings: SandboxBindings) -> AbstractAsyncContextManager[PortableSession]:
+            captured.append(bindings.callback(HTTP_BINDING.kind, HTTP_BINDING.handle))
+            return sandbox.open(source, bindings)
+
+    runtime = PortableConnectorRuntime(CapturingSandbox(), transport, _LIMITS, TargetRegistry(HTTP_TARGET))
+    prepared = await runtime.prepare(_source("issue_tracker.py"))
+    await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _DENIED)
+    request = {"target": "tracker", "method": "GET", "path": ["projects"], "query": [], "response_mode": "status"}
+    assert await captured[-1](request) == {"error": "invocation_closed"}
+    assert not transport.requests
+
+
+@pytest.mark.parametrize(("access", "expected_requests"), [(_READ, 1), (_DENIED, 0)])
 async def test_host_call_budget_rejects_extra_requests(
-    sandbox: MontyPortableSandbox, transport: RecordingTransport
+    sandbox: MontyPortableSandbox, transport: RecordingTransport, access: PortableHttpAccess, expected_requests: int,
 ) -> None:
     source = _source("issue_tracker.py").replace(
         "    return await context.request(",
         '    await context.request_status("tracker", path=["projects"], query=[])\n    return await context.request(',
     )
-    runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(4, 1))
+    runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(4, 1), TargetRegistry(HTTP_TARGET))
     prepared = await runtime.prepare(source)
     transport.replies.append(RawHttpResponse(200, b"unused"))
 
-    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ) == {"error": "limit_exceeded"}
-    assert len(transport.requests) == 1
+    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, access) == {"error": "limit_exceeded"}
+    assert len(transport.requests) == expected_requests
 
 
 async def test_execution_deadline_cancels_pending_transport(isolated_sandbox: MontyPortableSandbox) -> None:
     transport = GatedTransport()
-    runtime = PortableConnectorRuntime(isolated_sandbox, transport, PortableExecutionLimits(1, 8))
+    runtime = PortableConnectorRuntime(isolated_sandbox, transport, PortableExecutionLimits(1, 8), TargetRegistry(HTTP_TARGET))
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
     with pytest.raises(PortableExecutionTimeout, match=r"^Portable connector execution timed out$"):
@@ -700,10 +723,10 @@ async def test_execution_deadline_cancels_pending_transport(isolated_sandbox: Mo
 
 async def test_sandbox_timeout_before_execution_deadline_remains_an_execution_error(transport: RecordingTransport) -> None:
     class UnavailableSandbox:
-        def open(self, source: str, dispatch: HttpDispatch) -> AbstractAsyncContextManager[PortableSession]:
+        def open(self, source: str, bindings: SandboxBindings) -> AbstractAsyncContextManager[PortableSession]:
             raise TimeoutError("private sandbox timeout")
 
-    runtime = PortableConnectorRuntime(UnavailableSandbox(), transport, _LIMITS)
+    runtime = PortableConnectorRuntime(UnavailableSandbox(), transport, _LIMITS, TargetRegistry(HTTP_TARGET))
 
     with pytest.raises(PortableExecutionError, match=r"^Portable connector execution timed out$") as failure:
         await runtime.prepare("unused source")
@@ -722,7 +745,7 @@ async def test_offline_tool_runs_without_http(runtime: PortableConnectorRuntime,
 
 async def test_cancelling_one_invocation_only_drains_its_request(isolated_sandbox: MontyPortableSandbox) -> None:
     transport = GatedTransport()
-    runtime = PortableConnectorRuntime(isolated_sandbox, transport, _LIMITS)
+    runtime = PortableConnectorRuntime(isolated_sandbox, transport, _LIMITS, TargetRegistry(HTTP_TARGET))
     prepared = await runtime.prepare(_source("issue_tracker.py"))
     first = create_task(runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ))
     second = create_task(runtime.invoke_tool(prepared, "read", {"project": "43"}, {}, _READ))

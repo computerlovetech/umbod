@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.setup.authentication import (
     NoAuthentication, OAuthAuthentication, StaticAuthentication, UnspecifiedAuthentication,
 )
 from umbod.core.identity.portable import NonPortableConnectorId
-from umbod.core.connectors.portable.managed.configuration_schema import MAX_HTTP_TARGETS
+from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
 from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationType, PortableHttpOrigin
 from umbod.core.connectors.portable.setup import AttentionReason
 from umbod.core.connectors.portable.setup.models import ConfigurationInput

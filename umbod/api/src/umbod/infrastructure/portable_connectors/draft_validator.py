@@ -50,9 +50,8 @@ _umbod_draft_snapshot = _UmbodConnector(
     description=connector.description,
     capability_description=connector.capability_description,
     configuration=connector.configuration,
-    http_targets=connector._http_targets,
+    **connector._target_options,
 )
-_umbod_draft_snapshot._http_operations = connector._http_operations
 _umbod_draft_snapshot._handlers = connector._handlers
 _umbod_draft_snapshot._tool_manifests = connector._tool_manifests
 _umbod_draft_manifest = _UmbodConnector.manifest(_umbod_draft_snapshot)

@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from inspect import iscoroutinefunction, signature
 from pathlib import Path
-from typing import Any, Literal, NotRequired, TypedDict, Unpack, cast, overload
+from typing import Any, TypedDict, Unpack, cast, overload
 
 from pydantic_core import PydanticUndefined
 
@@ -14,7 +14,8 @@ from umbod_sdk.connectors.api.definition import (
     resource_decorator,
     tool_decorator,
 )
-from umbod_sdk.connectors.api.manifest import validate_handler_signature, validate_manifest_schemas
+from umbod_sdk.connectors.api.http_targets import PortableHttpTarget
+from umbod_sdk.connectors.api.manifest import MANIFEST_TARGETS, validate_handler_signature, validate_manifest_schemas
 from umbod_sdk.connectors.api.registration import connector_registration
 from umbod_sdk.connectors.declaration import Connector as ConnectorDeclaration
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
@@ -159,14 +160,8 @@ class _ConnectorExtensionOptions(_ConnectorIconOptions):
     extension: Mapping[str, object]
 
 
-class _HttpTarget(TypedDict):
-    description: str
-    authentication: NotRequired[Literal["none", "bearer", "oauth2"]]
-    scopes: NotRequired[list[str]]
-
-
 class _PortableConnectorOptions(TypedDict, total=False):
-    http_targets: Mapping[str, str | _HttpTarget]
+    http_targets: Mapping[str, str | PortableHttpTarget]
     http_operations: dict[str, dict[str, Any]]
 
 
@@ -219,7 +214,7 @@ class ConnectorFacade(_ConnectorMetadataMixin):
     ) -> None:
         allowed_options = {"extension", "icon"}
         if isinstance(configuration, dict):
-            allowed_options.update({"http_targets", "http_operations"})
+            allowed_options.update(MANIFEST_TARGETS.fields)
         unknown_options = set(definition_options) - allowed_options
         if unknown_options:
             option = min(unknown_options)

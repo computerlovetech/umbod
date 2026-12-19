@@ -6,7 +6,7 @@ from pydantic import ConfigDict, Field, field_validator
 from pydantic_core import ErrorDetails
 
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
-from umbod.core.connectors.portable.managed.configuration_schema import MAX_HTTP_TARGETS
+from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
 from umbod.core.connectors.portable.setup import AttentionReason, NeedsAttention, Ready, WaitingForUser
 from umbod.core.connectors.portable.setup.models import ConfigurationInput, HttpTargetReview
 from umbod.proxies import Model
@@ -88,7 +88,7 @@ def setup_response(result: WaitingForUser | Ready | NeedsAttention) -> SetupResp
             connector_id=result.connector_id,
             connector_name=result.connector_name,
             active_revision_id=result.active_revision_id,
-            http_targets=result.http_targets,
+            http_targets=result.targets,
             expires_at=result.expires_at,
             configuration_fields=result.configuration_fields,
             configuration=result.configuration,

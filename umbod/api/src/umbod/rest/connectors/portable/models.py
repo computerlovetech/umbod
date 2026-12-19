@@ -7,9 +7,7 @@ from umbod.core.connectors.portable.draft_validation.models import (
     AbsentOutputSchema, DeclaredOutputSchema,
 )
 from umbod.proxies import Model
-from umbod.core.connectors.portable.managed.configuration_schema import (
-    MAX_HTTP_TARGETS,
-)
+from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication,
     PortableHttpAuthenticationMetadata, PortableHttpAuthenticationSnapshot, PortableHttpOrigin,
@@ -19,7 +17,7 @@ from umbod.core.connectors.portable.managed.revision_comparison import (
     ConfigurationRetention, ContractBlocker, ToolBlockerCode, ToolContractChange, ToolContractField,
     ToolPolicyBlocker, UnchangedConfigurationSchema,
 )
-from umbod.core.connectors.portable.managed.revision_dependencies import RevisionDependencies
+from umbod.core.connectors.portable.managed.http_revision import RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReviewReport, PortableRevisionStatus
 
 

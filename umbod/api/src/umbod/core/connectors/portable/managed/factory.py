@@ -1,5 +1,7 @@
 from uuid import UUID
 
+from umbod_sdk.connectors.api.http_targets import HTTP_DECLARATIONS
+from umbod_sdk.connectors.api.manifest import MANIFEST_TARGETS
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.activation.domain import ActivationStore
@@ -16,12 +18,19 @@ from .administration import ManagedPortableAdministration, PublicationSource, Se
 from .catalog import PortableConnectorCatalog
 from .catalog_models import SavedConfiguration
 from .catalog_store import DatabaseManagedConnectorCatalogStore
-from .http_authentication import PortableHttpAuthenticationStore
 from .http_authentication_store import DatabasePortableHttpAuthenticationStore
-from .pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableHttpTargetReader
+from .pinned_source import DatabasePinnedPortableSourceReader, PinnedTargetReader
 from .readiness import ManagedPortableReadiness
 from .readiness_ports import ConfigurationReadinessRecheck, ManagedPortablePreparationRuntime, SavedPortableReadiness
 from .readiness_store import DatabaseManagedPortableReadinessStore
+from .target_readiness import TargetCheck, TargetReadiness, TargetSupport
+
+
+def create_target_readiness(database: Database, http: DatabasePortableHttpAuthenticationStore) -> TargetReadiness:
+    checks = (TargetCheck(HTTP_DECLARATIONS.kind, "missing_http_authentication", http),)
+    if {check.kind for check in checks} != {item.kind for item in MANIFEST_TARGETS.declarations}:
+        raise ValueError("Missing portable target readiness strategy")
+    return TargetReadiness(database, *checks)
 
 
 class ConfiguredPortableReadiness:
@@ -29,22 +38,22 @@ class ConfiguredPortableReadiness:
         self,
         readiness: ManagedPortableReadiness,
         store: DatabaseManagedPortableReadinessStore,
-        pins: PinnedPortableHttpTargetReader,
-        http_authentication: PortableHttpAuthenticationStore,
+        pins: PinnedTargetReader,
+        targets: TargetReadiness,
     ) -> None:
         self._readiness = readiness
         self._store = store
         self._pins = pins
-        self._http_authentication = http_authentication
+        self._targets = targets
 
     async def configuration_state(self, connector_id: UUID) -> SavedPortableReadiness:
         return await self._store.read_status(connector_id)
 
     async def require_pin(self, connector_id: UUID) -> None:
-        await self._pins.read_pinned_http_targets(connector_id)
+        await self._pins.read_pinned_targets(connector_id)
 
-    async def http_authentication_available(self, connector_id: UUID) -> bool:
-        return (await self._http_authentication.read(connector_id)).ready
+    async def target_support(self, connector_id: UUID) -> TargetSupport:
+        return await self._targets.support(connector_id)
 
     async def has_authored_description(self, connector_id: UUID) -> bool:
         return await self._store.has_authored_description(connector_id)
@@ -68,18 +77,18 @@ class ReadyPortablePublication:
         database: Database,
         publication: ConnectorPublishingStoreService,
         readiness: DatabaseManagedPortableReadinessStore,
-        http_authentication: DatabasePortableHttpAuthenticationStore,
+        targets: TargetReadiness,
     ) -> None:
         self._database = database
         self._publication = publication
         self._readiness = readiness
-        self._http_authentication = http_authentication
+        self._targets = targets
 
     async def setup_matches(self, connector_id: UUID, source: SetupPublication) -> bool:
         async with self._database.read_session() as session:
-            snapshot = await self._http_authentication.read_in_session(session, connector_id)
+            report = await self._targets.assess(session, connector_id)
             return await saved_setup_matches(
-                session, connector_id, source.setup_id, source.expected_revision_id, snapshot,
+                session, connector_id, source.setup_id, source.expected_revision_id, report,
             )
 
     async def is_published(self, connector_id: UUID) -> bool:
@@ -89,11 +98,11 @@ class ReadyPortablePublication:
         async def current_revision_is_ready(session: ReadSession) -> bool:
             if not await self._readiness.is_ready_in_session(session, connector_id):
                 return False
-            snapshot = await self._http_authentication.read_in_session(session, connector_id)
-            if not snapshot.ready or source == "direct":
-                return snapshot.ready
+            report = await self._targets.assess(session, connector_id)
+            if report.support != "supported" or source == "direct":
+                return report.support == "supported"
             return await saved_setup_matches(
-                session, connector_id, source.setup_id, source.expected_revision_id, snapshot,
+                session, connector_id, source.setup_id, source.expected_revision_id, report,
             )
 
         return await self._publication.publish_connector_when(
@@ -126,19 +135,20 @@ async def compose_managed_portable_administration(
     http_authentication: DatabasePortableHttpAuthenticationStore,
     *,
     catalog: PortableConnectorCatalog,
-    pins: PinnedPortableHttpTargetReader,
+    pins: PinnedTargetReader,
     activation: ActivationStore,
     supported_deployment: bool,
 ) -> ManagedPortableAdministration:
+    targets = create_target_readiness(database, http_authentication)
     readiness_store = DatabaseManagedPortableReadinessStore(database)
     readiness = ManagedPortableReadiness(
         DatabasePinnedPortableSourceReader(database), runtime, readiness_store,
     )
     return ManagedPortableAdministration(
         catalog,
-        ReadyPortablePublication(database, await create_connector_publishing_store(database), readiness_store, http_authentication),
+        ReadyPortablePublication(database, await create_connector_publishing_store(database), readiness_store, targets),
         activation,
         DatabaseConnectorInvocationPolicyStore(database),
-        ConfiguredPortableReadiness(readiness, readiness_store, pins, http_authentication),
+        ConfiguredPortableReadiness(readiness, readiness_store, pins, targets),
         supported_deployment,
     )

@@ -11,8 +11,9 @@ from umbod.core.connectors.downstream_mcp.setup.authentication import Credential
 from umbod.core.connectors.downstream_mcp.setup.inspection import inspect_downstream_setup
 from umbod.core.connectors.native.setup import NativeField, NativeSetupService
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
-from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.setup import SetupFailure
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable.setup.inspection import inspect_portable_setup
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.core.persistence import Database
@@ -116,16 +117,17 @@ class ConnectorSetupInspector:
         snapshot = await inspect_portable_setup(self.database, managed_id_from_permission_id(request.connector.connector_id))
         if isinstance(snapshot, SetupFailure):
             return snapshot
+        http = snapshot.for_kind(HTTP_INVENTORY)
         return PortableSetup(
             connector=request.connector, active_revision_id=snapshot.active_revision_id, published=snapshot.published,
             configuration_saved=snapshot.configuration_saved, fields=snapshot.fields,
             missing_required_settings=tuple(field.name for field in snapshot.fields if field.required and not snapshot.configuration_saved),
-            bound_target_ids=tuple(sorted(snapshot.bound_target_ids)),
-            missing_target_ids=tuple(target for target in snapshot.target_ids if target not in snapshot.bound_target_ids),
-            http_targets=snapshot.http_targets,
-            token_headers={target.target_id: target.token_headers for target in snapshot.http_targets if target.token_headers},
-            eligible_target_ids=snapshot.eligible_target_ids,
-            replaceable_target_ids=() if snapshot.published else tuple(sorted(snapshot.bound_target_ids)),
+            bound_target_ids=tuple(sorted(http.bound_target_ids)),
+            missing_target_ids=tuple(target for target in http.target_ids if target not in http.bound_target_ids),
+            http_targets=http.declarations,
+            token_headers={target.target_id: target.token_headers for target in http.declarations if target.token_headers},
+            eligible_target_ids=http.eligible_target_ids,
+            replaceable_target_ids=() if snapshot.published else tuple(sorted(http.bound_target_ids)),
         )
 
     async def _downstream(self, connector: DownstreamReference) -> ExistingDownstreamSetup | SetupFailure:

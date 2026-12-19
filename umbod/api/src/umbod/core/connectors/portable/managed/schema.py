@@ -1,5 +1,6 @@
 from operator import not_
 from typing import Annotated, Self, cast
+from uuid import UUID
 
 from pydantic import BeforeValidator, ConfigDict, Field as ModelField, RootModel
 from umbod_sdk.connectors.api.http_headers import validate_token_header_name, validate_token_slot
@@ -273,32 +274,36 @@ MANAGED_ACTIVE_REVISION_TABLE = Table(
 )
 
 
-class ManagedHttpTargetKey(Model):
+class ManagedTargetKey(Model):
     connector_id: str
     revision_id: str
     target_id: str
 
+    @classmethod
+    def for_revision(cls, connector_id: UUID, revision_id: UUID, target_id: str) -> Self:
+        return cls(connector_id=str(connector_id), revision_id=str(revision_id), target_id=target_id)
 
-class ManagedHttpTargetRow(ManagedHttpTargetKey):
+
+class ManagedTargetRow(ManagedTargetKey):
     description: str
 
 
 _HTTP_TARGETS = TableIdentity("portable_managed_http_targets")
-HTTP_TARGET_CONNECTOR_ID = Field[ManagedHttpTargetRow, str](_HTTP_TARGETS, "connector_id", TextCodec())
-HTTP_TARGET_REVISION_ID = Field[ManagedHttpTargetRow, str](_HTTP_TARGETS, "revision_id", TextCodec())
-_HTTP_TARGET_ID = Field[ManagedHttpTargetRow, str](_HTTP_TARGETS, "target_id", TextCodec())
-_HTTP_TARGET_DESCRIPTION = Field[ManagedHttpTargetRow, str](_HTTP_TARGETS, "description", TextCodec())
+HTTP_TARGET_CONNECTOR_ID = Field[ManagedTargetRow, str](_HTTP_TARGETS, "connector_id", TextCodec())
+HTTP_TARGET_REVISION_ID = Field[ManagedTargetRow, str](_HTTP_TARGETS, "revision_id", TextCodec())
+_HTTP_TARGET_ID = Field[ManagedTargetRow, str](_HTTP_TARGETS, "target_id", TextCodec())
+_HTTP_TARGET_DESCRIPTION = Field[ManagedTargetRow, str](_HTTP_TARGETS, "description", TextCodec())
 _HTTP_TARGET_KEY_FIELDS = cast(
-    tuple[Field[ManagedHttpTargetRow, object], ...], (HTTP_TARGET_CONNECTOR_ID, HTTP_TARGET_REVISION_ID, _HTTP_TARGET_ID),
+    tuple[Field[ManagedTargetRow, object], ...], (HTTP_TARGET_CONNECTOR_ID, HTTP_TARGET_REVISION_ID, _HTTP_TARGET_ID),
 )
 MANAGED_HTTP_TARGET_TABLE = Table(
     _HTTP_TARGETS,
-    RowCodec(ManagedHttpTargetRow, (*_HTTP_TARGET_KEY_FIELDS, _HTTP_TARGET_DESCRIPTION)),
-    KeyCodec(ManagedHttpTargetKey, _HTTP_TARGET_KEY_FIELDS),
+    RowCodec(ManagedTargetRow, (*_HTTP_TARGET_KEY_FIELDS, _HTTP_TARGET_DESCRIPTION)),
+    KeyCodec(ManagedTargetKey, _HTTP_TARGET_KEY_FIELDS),
 )
 
 
-class ManagedHttpAuthenticationRow(ManagedHttpTargetKey):
+class ManagedHttpAuthenticationRow(ManagedTargetKey):
     origin: str
     authentication_type: str
     encrypted_bearer_token: str
@@ -323,26 +328,26 @@ MANAGED_HTTP_AUTHENTICATION_TABLE = Table(
         *_HTTP_AUTHENTICATION_KEY_FIELDS, _HTTP_AUTHENTICATION_ORIGIN, _HTTP_AUTHENTICATION_TYPE,
         _HTTP_AUTHENTICATION_ENCRYPTED_TOKEN, _HTTP_AUTHENTICATION_VERSION,
     )),
-    KeyCodec(ManagedHttpTargetKey, _HTTP_AUTHENTICATION_KEY_FIELDS),
+    KeyCodec(ManagedTargetKey, _HTTP_AUTHENTICATION_KEY_FIELDS),
 )
 
 
-class HttpBindingGeneration(ManagedHttpTargetKey):
+class TargetBindingGeneration(ManagedTargetKey):
     generation: str
 
 
 _GENERATIONS = TableIdentity("portable_http_binding_generations")
-GENERATION_CONNECTOR = Field[HttpBindingGeneration, str](_GENERATIONS, "connector_id", TextCodec())
-GENERATION_REVISION = Field[HttpBindingGeneration, str](_GENERATIONS, "revision_id", TextCodec())
-GENERATION_TARGET = Field[HttpBindingGeneration, str](_GENERATIONS, "target_id", TextCodec())
-_GENERATION = Field[HttpBindingGeneration, str](_GENERATIONS, "generation", TextCodec())
+GENERATION_CONNECTOR = Field[TargetBindingGeneration, str](_GENERATIONS, "connector_id", TextCodec())
+GENERATION_REVISION = Field[TargetBindingGeneration, str](_GENERATIONS, "revision_id", TextCodec())
+GENERATION_TARGET = Field[TargetBindingGeneration, str](_GENERATIONS, "target_id", TextCodec())
+_GENERATION = Field[TargetBindingGeneration, str](_GENERATIONS, "generation", TextCodec())
 _GENERATION_KEY = cast(
-    tuple[Field[HttpBindingGeneration, object], ...], (GENERATION_CONNECTOR, GENERATION_REVISION, GENERATION_TARGET),
+    tuple[Field[TargetBindingGeneration, object], ...], (GENERATION_CONNECTOR, GENERATION_REVISION, GENERATION_TARGET),
 )
 HTTP_BINDING_GENERATIONS = Table(
     _GENERATIONS,
-    RowCodec(HttpBindingGeneration, (*_GENERATION_KEY, _GENERATION)),
-    KeyCodec(ManagedHttpTargetKey, _GENERATION_KEY),
+    RowCodec(TargetBindingGeneration, (*_GENERATION_KEY, _GENERATION)),
+    KeyCodec(ManagedTargetKey, _GENERATION_KEY),
 )
 
 

@@ -14,7 +14,7 @@ description: API, MCP, CLI, and shared application services.
 - [Build identity](umbod/build_identity.py) — Immutable release and revision stamped during image builds, with explicit source-development defaults.
 - [HTTP metadata](umbod/http_metadata.py) — Streaming-safe release headers and request-local correlation across REST and MCP.
 - [Tracing](umbod/tracing.py) — W3C trace context, lifetime-bounded operation spans and optional batched OTLP export.
-- [Portable administrator runtime](umbod/portable_runtime.py) — Lazy offline preparation and validation pools scoped to a REST lifespan or administrator MCP operation.
+- [Portable administrator runtime](umbod/portable_runtime.py) — Shared HTTP credential store construction and lazy preparation and validation pools scoped to a REST lifespan or administrator MCP operation.
 - [Async lifecycle](umbod/async_lifecycle.py) — Cleanup completion under repeated task and AnyIO cancellation.
 - [Shared logging](umbod/logging.py) — Failure signal composition, logging receivers, and bounded JSON output.
 - [Log adapters](umbod/log_adapters.py) — Per-logger translation of dependency messages into structured events or protected omissions.

@@ -52,7 +52,7 @@ from umbod.core.connectors.portable.managed.administration import ManagedPortabl
 from umbod.core.connectors.portable.managed.factory import create_managed_portable_administration
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
-from umbod.core.connectors.portable.setup import HttpSetupService, utc_now
+from umbod.core.connectors.portable.setup import create_portable_setup, utc_now
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
@@ -82,7 +82,7 @@ from umbod.infrastructure import (
     open_anonymous_mcp_initialization,
     open_official_mcp_registry, open_portable_draft_validator,
 )
-from umbod.portable_runtime import open_admin_portable_runtime
+from umbod.portable_runtime import create_portable_http_store, open_admin_portable_runtime
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.elicitation import McpConfirmation
 from umbod.mcp.portable_drafts import PortableDraftAccess, PortableDraftSettings, PortableDraftValidationRuntime, register_portable_drafts
@@ -222,9 +222,7 @@ async def register_administrator_tools(
         partial(current_administrator_is_authorized, identity.membership_claim, identity.required_membership),
         resolve_author=identity.resolve_author, application_failures=application_failures,
     )
-    http_store = DatabasePortableHttpAuthenticationStore(
-        database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
-    )
+    http_store = create_portable_http_store(database, ciphers)
     native_setup = NativeSetupService(database, native, credential_encryption_available=ciphers.bearer_encryption_available, clock=utc_now)
 
     @asynccontextmanager
@@ -236,7 +234,7 @@ async def register_administrator_tools(
                 supported_deployment=portable_execution_available(),
             )
 
-    portable_setup = HttpSetupService(database, http_store, clock=utc_now)
+    portable_setup = create_portable_setup(database, http_store, clock=utc_now)
     setup = ConnectorSetupOperations(
         native=native_setup,
         portable=portable_setup,

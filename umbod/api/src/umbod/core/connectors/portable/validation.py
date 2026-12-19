@@ -9,7 +9,7 @@ from jsonschema.validators import validator_for
 from pydantic import JsonValue, TypeAdapter
 from referencing import Registry
 from referencing.exceptions import Unresolvable
-from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
+from umbod_sdk.connectors.api import manifest as sdk_manifest
 
 from .contracts import PortableManifest, PortableTool
 from .ports import PortableExecutionError
@@ -24,11 +24,18 @@ def read_manifest(raw: object) -> PortableManifest:
     try:
         if not isinstance(raw, dict) or type(raw.get("manifest_version")) is not int:
             raise ValueError
-        manifest = _MANIFEST.validate_python(raw, strict=True)
+        manifest = _project_manifest(raw)
         json_snapshot(manifest)
-        return _MANIFEST.validate_python(validate_manifest_schemas(manifest), strict=True)
+        return _project_manifest(sdk_manifest.validate_manifest_schemas(manifest))
     except (TypeError, ValueError, SchemaError, RecursionError):
         raise PortableExecutionError("Invalid portable connector manifest") from None
+
+
+def _project_manifest(raw: dict[str, Any]) -> PortableManifest:
+    manifest = _MANIFEST.validate_python(raw, strict=True)
+    if sdk_manifest.MANIFEST_TARGETS.fields.intersection(raw) - manifest.keys():
+        raise ValueError
+    return manifest
 
 
 def check_manifest_handlers(manifest: PortableManifest) -> None:

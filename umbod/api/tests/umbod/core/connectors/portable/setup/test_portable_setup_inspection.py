@@ -3,19 +3,21 @@ from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
+from umbod_sdk.connectors.api.targets import TargetRef
 import pytest_asyncio
 
+from tests.support.portable_inventory import http_inventory
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts,
 )
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
-from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY, ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_CONNECTOR_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE,
     MANAGED_HTTP_TARGET_TABLE, ManagedActiveRevision, ManagedConnectorRow, ManagedHttpAuthenticationRow,
-    MANAGED_TOOL_CATALOG_TABLE, ManagedHttpTargetRow, ManagedToolCatalogRow, ManagedToolDescriptions,
+    MANAGED_TOOL_CATALOG_TABLE, ManagedTargetRow, ManagedToolCatalogRow, ManagedToolDescriptions,
 )
 from umbod.core.connectors.portable.setup.inspection import PortableSetupSnapshot, inspect_portable_setup
 from umbod.core.connectors.setup import SetupFailure
@@ -58,7 +60,7 @@ async def connector(database: Database) -> tuple[UUID, DraftReceipt]:
             row=ManagedToolCatalogRow.from_descriptions(row.connector_id, descriptions),
         ))
         for target in ("reports", "accounts", "listings"):
-            await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedHttpTargetRow(
+            await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedTargetRow(
                 connector_id=row.connector_id, revision_id=row.revision_id, target_id=target, description=target,
             )))
     return connector_id, receipt
@@ -86,14 +88,14 @@ async def test_only_current_connector_and_revision_bindings_exclude_targets(
     assert result == PortableSetupSnapshot(
         active_revision_id=receipt.revision_id, published=False, configuration_saved=True,
         fields=(ManagedConfigurationField("team", "Team", True, 0, 20, ()),),
-        http_targets=(
+        targets=http_inventory(
             ManagedHttpTargetDeclaration(target_id="accounts", description="accounts"),
             ManagedHttpTargetDeclaration(target_id="listings", description="listings"),
             ManagedHttpTargetDeclaration(target_id="reports", description="reports", token_headers={"key": "X-API-Key", "account": "X-Account"}),
         ),
-        bound_target_ids=frozenset({"listings"}),
+        bound=frozenset({TargetRef(HTTP_INVENTORY.kind, "listings")}),
     )
-    assert result.eligible_target_ids == ("accounts", "reports")
+    assert result.for_kind(HTTP_INVENTORY).eligible_target_ids == ("accounts", "reports")
 
 
 async def test_publication_excludes_all_targets(database: Database, connector: tuple[UUID, DraftReceipt]) -> None:
@@ -105,8 +107,8 @@ async def test_publication_excludes_all_targets(database: Database, connector: t
 
     assert isinstance(result, PortableSetupSnapshot)
     assert result.published and not result.configuration_saved
-    assert result.target_ids and not result.bound_target_ids
-    assert result.eligible_target_ids == ()
+    assert result.targets.references and not result.bound
+    assert result.for_kind(HTTP_INVENTORY).eligible_target_ids == ()
 
 
 async def test_missing_connector_is_not_found(database: Database) -> None:

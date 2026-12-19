@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.connector_permissions import permission_grants
+from tests.support.portable_inventory import http_inventory
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY, HttpCatalogEvidence
 from umbod.core.capabilities.descriptions import CapabilityDescriptionTargetNotFoundError, ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
@@ -17,7 +19,7 @@ from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, Data
 from umbod.core.connectors.portable.managed import (
     DatabaseManagedConnectorStore, ManagedConnectorReceipt, ManagedHttpTargetDeclaration,
     ManagedSubmissionConflict, ManagedSubmissionWriteUnconfirmed,
-    PinnedPortableHttpTargetReader, PinnedPortableHttpTargets,
+    PinnedTargetReader, PinnedTargets,
 )
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventoryAvailable,
@@ -69,7 +71,7 @@ async def _new_submission(
         snapshot=InactiveConnectorSnapshot(
             declared_connector_id="probe", display_name="Probe", description="Inactive probe",
             capability_description="Run an offline probe",
-            http_targets=targets,
+            targets=http_inventory(*targets),
             tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
             configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
         ),
@@ -87,7 +89,7 @@ async def test_managed_submission_is_atomic_and_survives_runtime_reopen(tmp_path
         submission = await _new_submission(first_runtime.database, submitter, "probe", targets=(_ISSUE_TRACKER,))
         retry = replace(
             submission, submitted_by=DraftAuthor("https://other.example", "other-admin"),
-            snapshot=replace(submission.snapshot, http_targets=(_PROJECT_DIRECTORY,)),
+            snapshot=replace(submission.snapshot, targets=http_inventory(_PROJECT_DIRECTORY)),
         )
         competing_revision = replace(retry, revision=replace(retry.revision, revision_id=uuid4()))
         independent_draft = await _new_submission(first_runtime.database, submitter, "another probe")
@@ -112,18 +114,20 @@ async def test_managed_submission_is_atomic_and_survives_runtime_reopen(tmp_path
         assert await store.find_submission(submission.revision) == first
         assert await store.find_submission(independent_draft.revision) == distinct
         assert await store.submit(retry) == first
-        reader: PinnedPortableHttpTargetReader = DatabasePinnedPortableSourceReader(reopened.database)
-        assert await reader.read_pinned_http_targets(first.connector_id) == PinnedPortableHttpTargets(
-            EffectivePortablePin(submission.revision, submission.profile_id), (_ISSUE_TRACKER,),
+        reader: PinnedTargetReader = DatabasePinnedPortableSourceReader(reopened.database)
+        assert await reader.read_pinned_targets(first.connector_id) == PinnedTargets(
+            EffectivePortablePin(submission.revision, submission.profile_id), http_inventory(_ISSUE_TRACKER),
         )
-        assert await reader.read_pinned_http_targets(distinct.connector_id) == PinnedPortableHttpTargets(
-            EffectivePortablePin(independent_draft.revision, independent_draft.profile_id), (),
+        assert await reader.read_pinned_targets(distinct.connector_id) == PinnedTargets(
+            EffectivePortablePin(independent_draft.revision, independent_draft.profile_id), http_inventory(),
         )
         assert await _read_submission_actor(reopened.database, submission.revision) == ManagedSubmissionActorRow(
             draft_id=str(submission.revision.draft_id), issuer=submitter.issuer, subject=submitter.subject,
         )
         catalog = DatabaseManagedConnectorCatalogStore(reopened.database)
-        assert await catalog.read_tool_inventory(first.connector_id) == ManagedToolInventoryAvailable(submission.snapshot.tools)
+        assert await catalog.read_tool_inventory(first.connector_id) == ManagedToolInventoryAvailable(
+            submission.snapshot.tools, (HttpCatalogEvidence("", {}, {}),),
+        )
         assert (await catalog.read_permission_target(first.connector_id)).tool_keys == ("probe",)
         assert await DatabaseManagedCapabilityDescriptionReader(reopened.database).read(first.connector_id) == submission.snapshot.capability_description
         assert await store.find_submission(competing_revision.revision) is ManagedSubmissionConflict.DIFFERENT_REVISION
@@ -181,8 +185,8 @@ async def test_http_target_reader_only_returns_declarations_of_effective_pin(tmp
         next_pin = await drafts.save_revision(AdministratorDraftAuthor(author), original.draft_id, original.revision_id, "offline probe")
         assert isinstance(next_pin, DraftReceipt)
         reader = DatabasePinnedPortableSourceReader(database)
-        assert await reader.read_pinned_http_targets(managed.connector_id) == PinnedPortableHttpTargets(
-            EffectivePortablePin(original, submission.profile_id), (_ISSUE_TRACKER,),
+        assert await reader.read_pinned_targets(managed.connector_id) == PinnedTargets(
+            EffectivePortablePin(original, submission.profile_id), http_inventory(_ISSUE_TRACKER),
         )
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             assert await session.insert(MANAGED_ACTIVE_REVISION_TABLE, InsertCommand(row=ManagedActiveRevision(
@@ -190,8 +194,8 @@ async def test_http_target_reader_only_returns_declarations_of_effective_pin(tmp
                 source_sha256=next_pin.source_sha256, profile_id="next-profile",
             )))
 
-        assert await reader.read_pinned_http_targets(managed.connector_id) == PinnedPortableHttpTargets(
-            EffectivePortablePin(next_pin, "next-profile"), (),
+        assert await reader.read_pinned_targets(managed.connector_id) == PinnedTargets(
+            EffectivePortablePin(next_pin, "next-profile"), http_inventory(),
         )
     finally:
         await runtime.shutdown()
@@ -268,8 +272,8 @@ async def test_managed_deletion_rolls_back_if_the_final_row_was_not_deleted(tmp_
 
         assert await store.find_submission(submission.revision) == managed
         assert await _read_submission_actor(database, submission.revision) == actor
-        targets = await DatabasePinnedPortableSourceReader(database).read_pinned_http_targets(managed.connector_id)
-        assert targets.targets == (_ISSUE_TRACKER,)
+        targets = await DatabasePinnedPortableSourceReader(database).read_pinned_targets(managed.connector_id)
+        assert targets.targets.for_kind(HTTP_INVENTORY).declarations == (_ISSUE_TRACKER,)
         assert not await DatabaseEventStream(database).list_after(0, 10)
     finally:
         await runtime.shutdown()

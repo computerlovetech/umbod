@@ -33,6 +33,7 @@ from umbod_sdk.connectors.api.http import HttpPostRequest, HttpRequest, HttpTran
 from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.connector_permissions import permission_grants
+from tests.support.portable_inventory import http_inventory
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.activation.domain import ActivationStatus, CapabilityRef
 from umbod.core.activation.factories import create_capability_activation_store
@@ -84,10 +85,10 @@ from umbod.core.connectors.portable.managed.http_authentication import (
 )
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.models import (
     InactiveConnectorSnapshot,
     ManagedConnectorReceipt,
-    ManagedHttpTargetDeclaration,
     PortableConnectorSubmission,
 )
 from umbod.core.connectors.portable.managed.pinned_source import (
@@ -285,7 +286,7 @@ async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
                 json_snapshot(_SCHEMA),
                 _DESCRIPTORS,
                 capability_description="Authored greeting handbook",
-                http_targets=guest.targets,
+                targets=http_inventory(*guest.targets),
             ),
             submitted_by=author,
         )
@@ -1104,6 +1105,7 @@ async def _switch_ready_pin(session: _Session) -> None:
         InactiveConnectorSnapshot(
             current.declared_connector_id, "New greeting", "Greets the caller", json_snapshot(_SCHEMA),
             current.tools, "New greeting capability",
+            targets=http_inventory(),
         ), {},
     ))
 

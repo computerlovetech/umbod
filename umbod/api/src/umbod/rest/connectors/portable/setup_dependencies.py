@@ -7,8 +7,8 @@ from starlette.requests import ClientDisconnect
 from umbod.config import AppConfig
 from umbod.config.identity_policy import local_development_identity_enabled
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_DEVELOPMENT_ISSUER, SubjectIdentity
-from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
-from umbod.core.connectors.portable.setup import HttpSetupService, utc_now
+from umbod.portable_runtime import create_portable_http_store
+from umbod.core.connectors.portable.setup import create_portable_setup, PortableSetupService, utc_now
 from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
 from umbod.rest.authentication.deps import get_caller_context, is_verified_caller
 from umbod.rest.dependencies import get_connector_api_dependency_factories
@@ -92,13 +92,10 @@ async def require_http_setup_access(settings: SystemSettingsAccess) -> None:
 
 def get_http_setup_service(
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> HttpSetupService:
+) -> PortableSetupService:
     database = factories.persistence_runtime.database
-    ciphers = factories.connector_ciphers
-    http_store = DatabasePortableHttpAuthenticationStore(
-        database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
-    )
-    return HttpSetupService(database, http_store, clock=utc_now)
+    http_store = create_portable_http_store(database, factories.connector_ciphers)
+    return create_portable_setup(database, http_store, clock=utc_now)
 
 
-HttpSetupAccess = Annotated[HttpSetupService, Depends(get_http_setup_service)]
+HttpSetupAccess = Annotated[PortableSetupService, Depends(get_http_setup_service)]

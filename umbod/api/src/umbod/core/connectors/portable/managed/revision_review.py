@@ -7,7 +7,7 @@ from uuid import UUID
 from umbod.core.invocation.policy import ConnectorInvocationPolicyRecord
 
 from ..drafts import AdministratorDraftAuthor
-from .revision_dependencies import NoRevisionDependencies, RevisionDependencies
+from .http_revision import NoRevisionDependencies, RevisionDependencies
 from .revision_application import (
     ApplyPortableRevision,
     ExactRevisionInspection,
@@ -84,7 +84,7 @@ class PortableRevisionReview:
             command.expected_active_revision_id, command.candidate_revision_id,
             plan.comparison if isinstance(plan, RevisionPlan) else plan,
             tuple(policy.key.operation_name for policy in snapshot.policies if policy.mode == "ask"),
-            plan.dependencies if isinstance(plan, RevisionPlan) else NoRevisionDependencies(),
+            plan.http.review if isinstance(plan, RevisionPlan) else NoRevisionDependencies(),
         )
 
     async def _require_authoring(self) -> None:

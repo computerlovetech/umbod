@@ -21,19 +21,20 @@ from .catalog_models import ManagedToolInventoryAvailable
 from .evidence import authored_description_row, read_authored_description, read_tool_inventory, tool_catalog_row
 from .http_authentication import PortableHttpAuthenticationError, PortableHttpAuthorizationUnavailable
 from .http_authentication_store import DatabasePortableHttpAuthenticationStore
-from .revision_http_store import binding_generations, install_revision_http
+from .http_binding_store import HTTP_BINDINGS, emit_provider_change
+from .http_inventory import HTTP_INVENTORY
+from .inventory_store import read_target_inventory
 from .pinned_source import (
     EffectivePortablePin,
-    PinnedPortableHttpTargets,
+    PinnedTargets,
     PinnedPortableSource,
-    read_http_targets,
     _InvalidPinIdentity,
     find_effective_pin_metadata,
     find_managed_connector,
     find_pinned_revision,
 )
 from .readiness_ports import SavedConfigurationGeneration
-from .readiness_store import emit_provider_change, install_ready_generation
+from .readiness_store import install_ready_generation
 from .revision_application import PreparedRevisionSwitch, RevisionApplyError, RevisionApplyErrorCode, RevisionApplySnapshot
 from .revision_review import CandidateAvailability, PortableRevisionStatus, RevisionReviewSnapshot
 from .schema import (
@@ -102,12 +103,13 @@ class DatabaseRevisionApplicationStore:
                 await _verify_switch(session, current, revision)
                 write_started = True
                 await _write_switch(session, managed, revision)
-                await install_revision_http(
-                    session, self._http_store, connector_id, current.authentication, revision.candidate.revision.revision_id,
-                    revision.catalog.http_targets, revision.http_authentication,
+                declarations = revision.catalog.targets.for_kind(HTTP_INVENTORY).declarations
+                await self._http_store.replace_in_session(
+                    session, connector_id, current.authentication, revision.candidate.revision.revision_id,
+                    declarations, revision.http_authentication,
                 )
                 await install_ready_generation(session, connector_id)
-                retained_targets = {target.target_id for target in revision.catalog.http_targets}
+                retained_targets = {target.target_id for target in declarations}
                 await emit_provider_change(
                     session, connector_id,
                     providers=((key, value.authentication_type) for key, value in revision.http_authentication.items()),
@@ -235,13 +237,13 @@ async def _find_snapshot_metadata(
         generation = UUID(readiness.generation)
     except ValueError:
         return _RevisionReadFailure.UNAVAILABLE_EVIDENCE
-    targets = await read_http_targets(session, connector_id, pin, inventory)
-    authentication = await http_store.read_for_scope(session, connector_id, PinnedPortableHttpTargets(pin, targets))
+    targets = await read_target_inventory(session, connector_id, pin.revision.revision_id, inventory)
+    authentication = await http_store.read_for_scope(session, connector_id, PinnedTargets(pin, targets))
     return managed, RevisionApplySnapshot(
         connector_id, pin, managed.declared_connector_id, inventory.tools, published.revision,
         SavedConfigurationGeneration(generation, dict(configuration.configuration.root)),
-        managed.configuration_schema_json, authentication, inventory.http_operations_sha256,
-        await binding_generations(session, connector_id, pin.revision.revision_id),
+        managed.configuration_schema_json, authentication, targets,
+        await HTTP_BINDINGS.revision_generations(session, connector_id, pin.revision.revision_id),
     )
 
 

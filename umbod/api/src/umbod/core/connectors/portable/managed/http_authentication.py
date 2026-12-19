@@ -2,7 +2,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AfterValidator, ConfigDict, Field, SecretStr
@@ -13,8 +13,9 @@ from umbod_sdk.connectors.declaration import normalize_oauth_scopes
 from umbod.core.connectors.http_authorization import is_bearer_token68
 from umbod.proxies import Model
 
-from .models import ManagedHttpTargetDeclaration
+from .http_inventory import ManagedHttpTargetDeclaration
 from .pinned_source import EffectivePortablePin
+from .target_readiness import bindings_ready
 
 _ORIGIN = re.compile(r"https://([a-z0-9.-]{1,253})/?", re.ASCII | re.IGNORECASE)
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -194,9 +195,7 @@ class PortableHttpAuthenticationSnapshot:
 
     @property
     def ready(self) -> bool:
-        return self.configured.keys() == {target.target_id for target in self.targets} and all(
-            entry.available for entry in self.configured.values()
-        )
+        return bindings_ready(self.targets, self.configured)
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,9 +203,3 @@ class PortableHttpAuthenticationKey:
     connector_id: UUID
     expected_active_revision_id: UUID
     target_id: str
-
-
-class PortableHttpAuthenticationStore(Protocol):
-    async def read(self, connector_id: UUID) -> PortableHttpAuthenticationSnapshot: ...
-    async def put(self, key: PortableHttpAuthenticationKey, authentication: PortableHttpAuthentication) -> None: ...
-    async def delete(self, key: PortableHttpAuthenticationKey) -> None: ...

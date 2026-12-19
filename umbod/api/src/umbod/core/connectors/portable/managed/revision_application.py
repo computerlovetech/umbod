@@ -9,20 +9,21 @@ from ..draft_validation.models import AbsentOutputSchema, DeclaredOutputSchema, 
 from ..drafts import AdministratorDraftAuthor
 from ..ports import PortableExecutionError
 from ..validation import json_snapshot
-from .catalog import check_configuration
 from .catalog_models import SavedConfiguration
 from .configuration_schema import (
     UnsupportedManagedConfiguration,
     UnsupportedManagedManifest,
     inactive_connector_snapshot,
-    pinned_configuration_fields,
 )
 from .http_authentication import PortableHttpAuthentication, PortableHttpAuthenticationSnapshot
 from .models import InactiveConnectorSnapshot
-from .revision_dependencies import NoRevisionDependencies, RevisionDependencies, accepts_replacements, reconcile_dependencies
+from .http_inventory import HTTP_INVENTORY
+from .http_revision import HttpRevisionPlan, plan_http_revision
+from .inventory_registry import MANAGED_TARGETS
+from .target_inventory import TargetInventory
 from .pinned_source import EffectivePortablePin
 from .readiness_ports import ManagedPortablePreparationRuntime, SavedConfigurationGeneration
-from .revision_comparison import RevisionContractComparison, compare_revision_contracts
+from .revision_comparison import RevisionContractComparison, compare_revision_contracts, retains_configuration
 from .revision_inspection import CheckedRevision, CheckedRevisionPair, RevisionInspectionFailure
 
 
@@ -80,7 +81,7 @@ class RevisionApplySnapshot:
     configuration: SavedConfigurationGeneration
     configuration_schema_json: str
     authentication: PortableHttpAuthenticationSnapshot
-    http_operations_sha256: str
+    targets: TargetInventory
     binding_generations: dict[str, str]
 
 
@@ -96,7 +97,7 @@ class PreparedRevisionSwitch:
 class RevisionPlan:
     comparison: RevisionContractComparison
     catalog: InactiveConnectorSnapshot = field(repr=False)
-    dependencies: RevisionDependencies | NoRevisionDependencies
+    http: HttpRevisionPlan
 
 
 class RevisionApplicationStore(Protocol):
@@ -124,11 +125,9 @@ class PortableRevisionApplication:
             if "saved_configuration_rejected" in plan.blockers:
                 raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
             raise RevisionApplyError(RevisionApplyErrorCode.INCOMPATIBLE)
-        dependencies = plan.dependencies
-        expected = dependencies.review_id if isinstance(dependencies, RevisionDependencies) else ""
-        if expected != command.review_id:
+        if plan.http.review_id != command.review_id:
             raise RevisionApplyError(RevisionApplyErrorCode.STATE_CHANGED)
-        if not accepts_replacements(dependencies, command.http_authentication):
+        if not plan.http.bindings.accepts(command.http_authentication):
             raise RevisionApplyError(RevisionApplyErrorCode.INCOMPATIBLE)
         await self._check_runtime(evidence.candidate, SavedConfiguration(snapshot.configuration.values))
         await self._store.switch(PreparedRevisionSwitch(
@@ -193,8 +192,8 @@ def _check_baseline_catalog(snapshot: RevisionApplySnapshot, baseline: Validated
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
     if (
         baseline_catalog.configuration_schema_json != snapshot.configuration_schema_json
-        or baseline_catalog.http_targets != snapshot.authentication.targets
-        or baseline_catalog.http_operations_sha256 != snapshot.http_operations_sha256
+        or baseline_catalog.targets != snapshot.targets
+        or snapshot.targets.for_kind(HTTP_INVENTORY).declarations != snapshot.authentication.targets
     ):
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
     if baseline.connector_id != snapshot.declared_connector_id or sorted(
@@ -211,18 +210,18 @@ def plan_revision(snapshot: RevisionApplySnapshot, pair: CheckedRevisionPair) ->
     if not comparison.no_static_blockers:
         return comparison
     catalog = inactive_connector_snapshot(candidate)
-    if comparison.configuration.saved_configuration == "not_required":
-        checked = check_configuration(pinned_configuration_fields(catalog.configuration_schema_json), configuration.values)
-        if not isinstance(checked, SavedConfiguration) or checked.values != configuration.values:
-            return replace(
-                comparison, configuration=replace(comparison.configuration, saved_configuration="rejected"),
-                blockers=("saved_configuration_rejected",),
-            )
-    dependencies = reconcile_dependencies(
-        pair, snapshot.authentication, catalog.http_targets, snapshot.connector_id,
+    if comparison.configuration.saved_configuration == "not_required" and not retains_configuration(
+        catalog.configuration_schema_json, configuration,
+    ):
+        return replace(
+            comparison, configuration=replace(comparison.configuration, saved_configuration="rejected"),
+            blockers=("saved_configuration_rejected",),
+        )
+    http = plan_http_revision(
+        pair, snapshot.authentication, catalog.targets.for_kind(HTTP_INVENTORY).declarations, snapshot.connector_id,
         snapshot.configuration.generation, snapshot.publication_revision, snapshot.binding_generations,
     )
-    return RevisionPlan(comparison, catalog, dependencies)
+    return RevisionPlan(comparison, catalog, http)
 
 
 def _matches_candidate(prepared: PreparedPortableConnector, candidate: CheckedRevision) -> bool:
@@ -237,9 +236,7 @@ def _matches_candidate(prepared: PreparedPortableConnector, candidate: CheckedRe
     if metadata != (
         expected.manifest_version, expected.connector_id, expected.display_name, expected.description,
         expected.capability_description,
-    ) or manifest["http_targets"] != expected.http_targets:
-        return False
-    if json_snapshot(manifest.get("http_operations", {})) != json_snapshot(expected.http_operations):
+    ) or not MANAGED_TARGETS.matches_candidate(manifest, expected):
         return False
     if json_snapshot(manifest["configuration_schema"]) != json_snapshot(loads(expected.configuration_schema_json)):
         return False

@@ -1,12 +1,12 @@
 from uuid import UUID
 
-from umbod_sdk.connectors.api.http_operations import token_headers_by_target
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
-from ..contracts import PortableHttpAccess, PreparedPortableConnector
+from ..contracts import PreparedPortableConnector
 from ..ports import PortableExecutionError, PortableExecutionTimeout
-from ..validation import http_operations_digest, json_snapshot
+from ..validation import json_snapshot
 from .catalog_models import SavedConfiguration
 from .evidence import runtime_inventory_tools
+from .inventory_registry import MANAGED_TARGETS
 from .pinned_source import PinnedPortableBundle, PinnedPortableBundleReader, PinnedPortableSourceUnavailable
 from .readiness_ports import (
     ConfigurationReadinessRecheck,
@@ -16,8 +16,6 @@ from .readiness_ports import (
     SavedConfigurationGeneration,
 )
 from .runtime_schema import portable_runtime_schema_supported
-
-OFFLINE_PORTABLE_HTTP_ACCESS = PortableHttpAccess(frozenset())
 
 
 class PortablePinnedInventoryUnsupported(PortableExecutionError):
@@ -59,7 +57,7 @@ class ManagedPortableReadiness:
         bundle = await self._source_reader.read_pinned_bundle(connector_id)
         prepared = await prepare_portable_bundle(self._runtime, bundle)
         result = await self._runtime.check_configuration(prepared, dict(configuration.values))
-        current = await self._source_reader.read_pinned_http_targets(connector_id)
+        current = await self._source_reader.read_pinned_targets(connector_id)
         if current.pin != bundle.pin:
             raise PortableExecutionError("Portable connector revision changed during configuration check")
         return result
@@ -88,12 +86,9 @@ async def prepare_portable_bundle(
     source = bundle.source
     prepared = await runtime.prepare(source.source)
     manifest = prepared.manifest
-    expected_targets = {target.target_id: target.manifest_entry() for target in bundle.http_targets}
     if (
         manifest["manifest_version"] != 2
-        or manifest["http_targets"] != expected_targets
-        or token_headers_by_target(manifest.get("http_operations", {})) != inventory.token_headers
-        or http_operations_digest(manifest.get("http_operations", {})) != inventory.http_operations_sha256
+        or not MANAGED_TARGETS.matches(manifest, bundle.targets)
         or prepared.source != source.source
         or prepared.source_sha256 != source.source_sha256
     ):

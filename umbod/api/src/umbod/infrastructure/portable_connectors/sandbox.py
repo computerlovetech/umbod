@@ -9,7 +9,6 @@ from pydantic import JsonValue
 from pydantic_monty import (
     AsyncMonty,
     AsyncMontySession,
-    ExternalModule,
     MontyError,
     MountDir,
     ResourceLimits,
@@ -17,10 +16,12 @@ from pydantic_monty import (
 
 from umbod.core.connectors.portable import PortableFailureCode, PortableToolFailure
 from umbod.core.connectors.portable.ports import (
-    HttpDispatch,
     PortableExecutionError,
     PortableSession,
 )
+from umbod.core.connectors.portable.targets import SandboxBindings
+
+from .bindings import SDK_V2_INVOKE, MontyBindings
 
 
 _SDK_DIRECTORY = "/sdk"
@@ -36,11 +37,6 @@ PORTABLE_LIMITS: ResourceLimits = {
     "max_recursion_depth": 128,
     "max_total_sleep_secs": 5,
 }
-_INVOKE = (
-    "from umbod_http_binding import dispatch as _umbod_dispatch\n"
-    "from umbod_sdk.connectors.http import HttpContext as _UmbodHttpContext\n"
-    "_umbod_result = await connector._handler(_umbod_handler_id)(context=_UmbodHttpContext(dispatch=_umbod_dispatch), **_umbod_arguments)\n"
-)
 _EXPORT_TOOL_RESULT = (
     "from umbod_sdk.connectors._portable_tool_result import _export_tool_result\n"
     "_export_tool_result(_umbod_result)"
@@ -82,15 +78,16 @@ async def bootstrap_portable_sdk(session: AsyncMontySession, sdk_mount: MountDir
 
 
 class MontyPortableSandbox:
-    def __init__(self, pool: AsyncMonty, sdk_mount: MountDir) -> None:
+    def __init__(self, pool: AsyncMonty, sdk_mount: MountDir, bindings: MontyBindings) -> None:
         self._pool = pool
         self._sdk_mount = sdk_mount
+        self._bindings = bindings
 
     @asynccontextmanager
     async def open(
-        self, source: str, dispatch: HttpDispatch
+        self, source: str, bindings: SandboxBindings
     ) -> AsyncIterator[PortableSession]:
-        modules = {"umbod_http_binding": ExternalModule({"dispatch": dispatch})}
+        modules = self._bindings.modules(bindings)
         try:
             async with self._pool.checkout(limits=PORTABLE_LIMITS, external_modules=modules) as session:
                 await bootstrap_portable_sdk(session, self._sdk_mount)
@@ -119,14 +116,14 @@ class _MontyPortableSession:
 
     async def run(self, handler_id: str, arguments: dict[str, JsonValue]) -> object:
         result = await self._feed(
-            _INVOKE + _EXPORT_TOOL_RESULT,
+            SDK_V2_INVOKE + _EXPORT_TOOL_RESULT,
             inputs={"_umbod_handler_id": handler_id, "_umbod_arguments": arguments},
         )
         return _decode_tool_result(result)
 
     async def run_configuration_check(self, handler_id: str, arguments: dict[str, JsonValue]) -> object:
         return await self._feed(
-            _INVOKE + _EXPORT_CONFIGURATION_CHECK,
+            SDK_V2_INVOKE + _EXPORT_CONFIGURATION_CHECK,
             inputs={"_umbod_handler_id": handler_id, "_umbod_arguments": arguments},
         )
 

@@ -362,6 +362,58 @@ async def test_offline_manifest_validation_preserves_declared_http_targets(
     assert result.checks.handler_execution == "not_checked"
 
 
+async def test_draft_reconstructs_named_operations_from_registered_options(validator: MontyDraftSourceValidator) -> None:
+    source = (_FIXTURES / "items.py").read_text(encoding="utf-8")
+    result = await validator.validate(source)
+
+    assert isinstance(result, ValidatedSource)
+    assert result.manifest.http_targets == {"api": "Manage items"}
+    assert result.manifest.http_operations["change"]["target"] == "api"
+    assert result.manifest.http_operations["change"]["method"] == "PATCH"
+    assert result.checks.handler_execution == "not_checked"
+
+
+async def test_guest_cannot_substitute_target_normalization_during_snapshot(
+    validator: MontyDraftSourceValidator, connector_source: str,
+) -> None:
+    result = await validator.validate(connector_source + """
+from umbod_sdk.connectors import target_authoring, http_authoring
+def substitute(value):
+    return {"other": "Substituted"}
+http_authoring().normalize = substitute
+target_authoring().entries[0].normalize = substitute
+""")
+
+    assert isinstance(result, ValidatedSource)
+    assert result.manifest.http_targets == {"tracker": "Read and create project issues"}
+
+
+async def test_guest_cannot_extend_the_snapshot_option_allowlist(
+    validator: MontyDraftSourceValidator, connector_source: str,
+) -> None:
+    result = await validator.validate(connector_source + """
+from umbod_sdk.connectors import target_authoring
+rules = target_authoring()
+rules.fields = rules.fields + ("unregistered_targets",)
+connector._target_options["unregistered_targets"] = {}
+""")
+
+    assert result.status == "invalid"
+    assert result.checks.manifest == "failed"
+
+
+@pytest.mark.parametrize("field", ["unregistered_targets", "configuration", "http_operations"])
+async def test_draft_rejects_invalid_target_options_during_reconstruction(
+    validator: MontyDraftSourceValidator, connector_source: str, field: str,
+) -> None:
+    source = connector_source + f"\nconnector._target_options['{field}'] = {{}}\n"
+    result = await validator.validate(source)
+
+    assert result.status == "invalid"
+    assert result.checks.manifest == "failed"
+    assert result.checks.handler_execution == "not_checked"
+
+
 async def test_draft_rejects_an_operation_with_an_undeclared_target(validator: MontyDraftSourceValidator) -> None:
     source = (_FIXTURES / "items.py").read_text(encoding="utf-8").replace('"target": "api"', '"target": "other"')
 

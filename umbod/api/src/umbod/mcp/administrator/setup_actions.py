@@ -14,7 +14,7 @@ from umbod.core.connectors.portable.managed.administration import (
     ManagedPortableAdministration, PortableRuntimeConflict, PortableRuntimeUnavailable,
 )
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
-from umbod.core.connectors.portable.setup import HttpSetupService, NeedsAttention, Ready, SetupFailure, WaitingForUser
+from umbod.core.connectors.portable.setup import PortableSetupService, NeedsAttention, Ready, SetupFailure, WaitingForUser
 from umbod.core.connectors.portable.setup.models import ConfigurationInput
 from umbod.mcp.portable_drafts import PortableDraftAccess
 from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_is_error
@@ -26,7 +26,7 @@ type Administration = Callable[[], AbstractAsyncContextManager[ManagedPortableAd
 _RUNTIME_ERRORS = (ManagedCatalogUnavailable, ManagedConnectorNotFound, PortableRuntimeConflict, PortableRuntimeUnavailable)
 _REVIEW = TypeAdapter(WaitingForUser)
 _REVIEW_FIELDS = {
-    "connector_id", "connector_name", "active_revision_id", "http_targets", "expires_at", "configuration_fields",
+    "connector_id", "connector_name", "active_revision_id", "targets", "expires_at", "configuration_fields",
 }
 
 
@@ -51,11 +51,11 @@ def _confirmed(status: Literal["ready", "published"], connector_id: UUID, revisi
 
 
 class _SetupActionTool(Tool):
-    _setup: HttpSetupService = PrivateAttr()
+    _setup: PortableSetupService = PrivateAttr()
     _administration: Administration = PrivateAttr()
 
     def __init__(
-        self, access: PortableDraftAccess, setup: HttpSetupService, administration: Administration,
+        self, access: PortableDraftAccess, setup: PortableSetupService, administration: Administration,
     ) -> None:
         async def authorize(context: AuthContext) -> bool:
             return setup_app_available() and await access.authorize_resource(context)
@@ -87,6 +87,7 @@ class _SetupActionTool(Tool):
     async def _pending(self, request: _Action, current: WaitingForUser) -> ToolResult:
         if request["action"] == "review":
             fields = _REVIEW.dump_python(current, mode="json", include=_REVIEW_FIELDS)
+            fields["http_targets"] = fields.pop("targets")
             settings = {
                 field.name: current.configuration[field.name]
                 for field in current.configuration_fields if field.name in current.configuration
@@ -95,7 +96,7 @@ class _SetupActionTool(Tool):
                 content=[], structured_content={"status": "waiting_for_user", **fields},
                 meta={"umbod/configuration": settings},
             )
-        if request["action"] != "save" or current.http_targets or not current.needs_configuration:
+        if request["action"] != "save" or current.targets or not current.needs_configuration:
             raise ToolError("Complete this setup in the browser before publishing.")
         if request.get("connector_id") != current.connector_id or request.get("active_revision_id") != current.active_revision_id:
             raise ToolError("Review the current connector and revision before saving.")
@@ -135,7 +136,7 @@ class _SetupActionTool(Tool):
 
 def register_setup_actions(
     registrar: McpObservedToolRegistrar, access: PortableDraftAccess,
-    setup: HttpSetupService, administration: Administration,
+    setup: PortableSetupService, administration: Administration,
 ) -> None:
     registrar.register_tool(
         _SetupActionTool(access, setup, administration),

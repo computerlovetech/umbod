@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from tests.support.portable_inventory import http_inventory
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
@@ -50,6 +51,7 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
                 '{"additionalProperties":false,"properties":{"workspace":{"type":"string","minLength":1},'
                 '"alias":{"type":"string"}},"required":["workspace"],"type":"object"}'
             ),
+            targets=http_inventory(),
         ),
         submitted_by=DraftAuthor("https://issuer.example", "repair-admin"),
     )
@@ -123,6 +125,7 @@ async def test_empty_configuration_is_configured_when_schema_has_no_required_fie
                     tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
                     description="Inactive probe",
                     configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
+                    targets=http_inventory(),
                 ),
                 submitted_by=author,
             )

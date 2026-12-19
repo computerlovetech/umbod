@@ -5,7 +5,7 @@ from umbod.core.connectors.downstream_mcp.setup import (
     DownstreamSetupResult, DownstreamSetupService, PrepareDownstreamSetup,
 )
 from umbod.core.connectors.native.setup import NativePending, NativeReady, NativeSetupService
-from umbod.core.connectors.portable.setup import HttpSetupService, HttpTargetProposal, PrepareHttpSetup, SetupFailure, SetupResult
+from umbod.core.connectors.portable.setup import PortableSetupService, HttpTargetProposal, PrepareSetup, SetupFailure, SetupResult
 from umbod.core.identity.portable import managed_id_from_permission_id
 
 from .connector_setup_contracts import ConfigureDownstreamMcp, ConfigureNative, PrepareDownstreamMcp, PrepareSetupInput, ReadSetup, SetupStatusInput
@@ -17,7 +17,7 @@ type ConnectorSetupResult = SetupResult | DownstreamSetupResult | NativePending 
 @dataclass(frozen=True)
 class ConnectorSetupOperations:
     native: NativeSetupService
-    portable: HttpSetupService
+    portable: PortableSetupService
     downstream: DownstreamSetupService
     portable_access: Callable[[], Awaitable[bool]]
 
@@ -38,9 +38,9 @@ class ConnectorSetupOperations:
             ))
         if not await self.portable_access():
             return SetupFailure("not_found")
-        return await self.portable.prepare(PrepareHttpSetup(
+        return await self.portable.prepare(PrepareSetup(
             connector_id=managed_id_from_permission_id(request.connector.connector_id), expected_active_revision_id=request.expected_revision,
-            http_targets=tuple(
+            targets=tuple(
                 HttpTargetProposal(
                     target_id=target.target_id, origin=target.origin,
                     authentication_type=target.authentication_type, action=target.action,

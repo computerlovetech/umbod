@@ -1,11 +1,11 @@
-from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from pydantic import JsonValue
 
 
-type HttpDispatch = Callable[[object], Awaitable[dict[str, object]]]
+if TYPE_CHECKING:
+    from .targets.bindings import SandboxBindings
 
 
 class PortableExecutionError(RuntimeError):
@@ -31,4 +31,4 @@ class PortableSession(Protocol):
 
 
 class PortableSandbox(Protocol):
-    def open(self, source: str, dispatch: HttpDispatch) -> AbstractAsyncContextManager[PortableSession]: ...
+    def open(self, source: str, bindings: SandboxBindings) -> AbstractAsyncContextManager[PortableSession]: ...

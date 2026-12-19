@@ -7,6 +7,7 @@ import pytest
 from pydantic import JsonValue
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
+from tests.support.portable_inventory import http_inventory
 from umbod.core.connectors.portable.contracts import PortableManifest, PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.managed import (
@@ -21,9 +22,9 @@ from umbod.core.connectors.portable.managed.catalog_models import (
     SavedConfiguration,
 )
 from umbod.core.connectors.portable.drafts import DraftReceipt
-from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.http_inventory import HttpCatalogEvidence, ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.pinned_source import (
-    EffectivePortablePin, PinnedPortableBundle, PinnedPortableHttpTargets, PinnedPortableSource, PinnedPortableSourceUnavailable,
+    EffectivePortablePin, PinnedPortableBundle, PinnedTargets, PinnedPortableSource, PinnedPortableSourceUnavailable,
 )
 from umbod.core.connectors.portable.ports import PortableExecutionError
 from umbod.core.connectors.portable.validation import json_snapshot
@@ -40,7 +41,7 @@ class ReadinessScenario:
         self.http_targets: tuple[ManagedHttpTargetDeclaration, ...] = ()
         self.inventory: ManagedToolInventory = ManagedToolInventoryAvailable((
             PortableToolDescription(operation_name="probe", description="Probe", input_schema={"type": "object"}),
-        ))
+        ), (HttpCatalogEvidence("", {}, {}),))
         self.manifest: PortableManifest = {
             "manifest_version": 2,
             "http_targets": {},
@@ -69,13 +70,13 @@ class ReadinessScenario:
     async def read_pinned_bundle(self, connector_id: UUID) -> PinnedPortableBundle:
         if not isinstance(self.inventory, ManagedToolInventoryAvailable):
             raise PinnedPortableSourceUnavailable()
-        return PinnedPortableBundle(self.pin, await self.read_pinned_source(connector_id), self.inventory, self.http_targets)
+        return PinnedPortableBundle(self.pin, await self.read_pinned_source(connector_id), self.inventory, http_inventory(*self.http_targets))
 
-    async def read_pinned_http_targets(self, connector_id: UUID) -> PinnedPortableHttpTargets:
+    async def read_pinned_targets(self, connector_id: UUID) -> PinnedTargets:
         assert connector_id == self.connector_id
         if not self.source_available:
             raise PinnedPortableSourceUnavailable()
-        return PinnedPortableHttpTargets(self.pin, self.http_targets)
+        return PinnedTargets(self.pin, http_inventory(*self.http_targets))
 
     async def read_pinned_source(self, connector_id: UUID) -> PinnedPortableSource:
         assert connector_id == self.connector_id
@@ -193,7 +194,7 @@ async def test_unaddressable_catalog_cannot_prepare_guest_source(operation_name:
     scenario = ReadinessScenario()
     scenario.inventory = ManagedToolInventoryAvailable((
         PortableToolDescription(operation_name=operation_name, description="Probe", input_schema={"type": "object"}),
-    ))
+    ), (HttpCatalogEvidence("", {}, {}),))
     service = scenario.service()
 
     assert await service.recheck(scenario.connector_id) == "not_ready"
@@ -257,7 +258,7 @@ async def test_managed_check_rejects_unbounded_regex_schema(direction: str) -> N
     if direction == "input_schema":
         scenario.inventory = ManagedToolInventoryAvailable((
             PortableToolDescription(operation_name="probe", description="Probe", input_schema=regex_schema),
-        ))
+        ), (HttpCatalogEvidence("", {}, {}),))
         scenario.manifest["tools"][0]["input_schema"] = regex_schema
     else:
         scenario.manifest["tools"][0]["output_schema"] = regex_schema

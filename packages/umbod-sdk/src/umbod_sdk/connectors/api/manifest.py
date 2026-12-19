@@ -11,9 +11,12 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012, specification_with
 
-from umbod_sdk.connectors.api.http_operations import validate_http_operations
+from umbod_sdk.connectors.api.http_targets import HTTP_DECLARATIONS
+from umbod_sdk.connectors.api.targets import TargetDeclarationRegistry
 from umbod_sdk.connectors.capability_description import validate_capability_description
-from umbod_sdk.connectors.declaration import normalize_http_targets
+
+
+MANIFEST_TARGETS = TargetDeclarationRegistry((HTTP_DECLARATIONS,))
 
 
 def validate_manifest_schemas(manifest: dict[str, Any]) -> dict[str, Any]:
@@ -21,9 +24,7 @@ def validate_manifest_schemas(manifest: dict[str, Any]) -> dict[str, Any]:
     version = checked.get("manifest_version")
     if type(version) is not int or version != 2:
         raise ValueError("manifest_version must be 2")
-    checked["http_targets"] = normalize_http_targets(checked.get("http_targets"))
-    if "http_operations" in checked:
-        validate_http_operations(checked["http_operations"], checked["http_targets"])
+    MANIFEST_TARGETS.validate(checked)
     validate_capability_description(checked["capability_description"])
     _check_schema(checked["configuration_schema"], "configuration_schema")
     for tool in checked["tools"]:

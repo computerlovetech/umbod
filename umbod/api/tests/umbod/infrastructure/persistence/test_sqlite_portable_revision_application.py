@@ -10,8 +10,9 @@ from tests.support.portable_revision_application import EDITOR, RevisionApplySce
 from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.drafts.queries import DraftReadFailure
 from umbod.core.connectors.portable.drafts.schema import DraftRow
-from umbod.core.connectors.portable.managed import readiness_store, revision_application_store
+from umbod.core.connectors.portable.managed import http_binding_store, revision_application_store
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
+from umbod.core.connectors.portable.managed.factory import create_target_readiness
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.readiness import prepare_portable_bundle
@@ -37,7 +38,8 @@ async def test_failed_discovery_append_rolls_back_the_switch(tmp_path: Path, mon
         _, _, command = await prepare_apply_scenario(scenario)
         connector_id = command.connector_id
         reader = DatabasePinnedPortableSourceReader(scenario.database)
-        projection = DatabasePortableToolProjection(scenario.database, DatabasePortableHttpAuthenticationStore(scenario.database, AuthenticatedTextCipher(""), bearer_encryption_available=False))
+        http = DatabasePortableHttpAuthenticationStore(scenario.database, AuthenticatedTextCipher(""), bearer_encryption_available=False)
+        projection = DatabasePortableToolProjection(scenario.database, create_target_readiness(scenario.database, http))
         old_bundle = await reader.read_pinned_bundle(connector_id)
         old_catalog = await projection.read_tools()
         old_configuration = await scenario.catalog.read_configuration(connector_id)
@@ -47,7 +49,7 @@ async def test_failed_discovery_append_rolls_back_the_switch(tmp_path: Path, mon
         assert isinstance(old_admission, PortableToolAdmission)
         stream = DatabaseEventStream(scenario.database)
         checkpoint = (await stream.list_after(0, 20))[-1].sequence
-        monkeypatch.setattr(readiness_store, "append_event_in_session", _unconfirmed_event)
+        monkeypatch.setattr(http_binding_store, "append_event_in_session", _unconfirmed_event)
 
         with pytest.raises(RevisionApplyError) as failure:
             await scenario.application.apply(EDITOR, command)

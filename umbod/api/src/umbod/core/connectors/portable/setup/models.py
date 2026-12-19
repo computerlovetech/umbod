@@ -9,8 +9,8 @@ from umbod.proxies import Model
 
 from ..managed.catalog_models import ManagedConfigurationField
 from ..managed.configuration_schema import CONFIGURATION_FIELD_PATTERN, MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
-from ..managed.http_authentication import PortableHttpAuthenticationType, PortableHttpOrigin
-from ..managed.models import ManagedHttpTargetDeclaration
+from ..managed.http_authentication import PortableHttpAuthentication, PortableHttpAuthenticationType, PortableHttpOrigin
+from ..managed.http_inventory import ManagedHttpTargetDeclaration
 
 
 ConfigurationInput = Annotated[
@@ -30,11 +30,15 @@ class HttpTargetProposal:
     action: Literal["configure", "replace"]
 
 
+type TargetProposal = HttpTargetProposal
+type BindingInput = PortableHttpAuthentication
+
+
 @dataclass(frozen=True, slots=True)
-class PrepareHttpSetup:
+class PrepareSetup:
     connector_id: UUID
     expected_active_revision_id: UUID
-    http_targets: tuple[HttpTargetProposal, ...]
+    targets: tuple[TargetProposal, ...]
     idempotency_key: UUID
     configuration: dict[str, str] = field(repr=False)
 
@@ -52,12 +56,15 @@ class HttpTargetReview(ManagedHttpTargetDeclaration):
     action: Literal["configure", "replace"]
 
 
+type TargetReview = HttpTargetReview
+
+
 @dataclass(frozen=True, slots=True)
 class WaitingForUser(SetupReceipt):
     connector_id: UUID
     connector_name: str
     active_revision_id: UUID
-    http_targets: tuple[HttpTargetReview, ...]
+    targets: tuple[TargetReview, ...]
     needs_configuration: bool
     configuration_fields: tuple[ManagedConfigurationField, ...]
     configuration: dict[str, str] = field(repr=False)

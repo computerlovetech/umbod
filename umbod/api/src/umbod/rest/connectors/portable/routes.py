@@ -10,9 +10,7 @@ from umbod.core.connectors.portable.managed.administration import (
     PortableRuntimeConflict,
     PortableRuntimeUnavailable,
 )
-from umbod.core.connectors.portable.managed.configuration_schema import (
-    MAX_HTTP_TARGETS,
-)
+from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
 from umbod.core.connectors.portable.managed.http_authentication import (
     PortableHttpAuthenticationError,
     PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,

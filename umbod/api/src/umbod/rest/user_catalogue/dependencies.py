@@ -22,6 +22,7 @@ from umbod.core.connectors.downstream_mcp.user_catalogue import (
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog, NativeCapabilityReadiness
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
 from umbod.core.connectors.portable.managed.exposure import supports_portable_tools
+from umbod.core.connectors.portable.managed.factory import create_target_readiness
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
@@ -52,7 +53,8 @@ def get_portable_projection(
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
 ) -> DatabasePortableToolProjection:
     database = factories.persistence_runtime.database
-    return DatabasePortableToolProjection(database, get_portable_http_authentication(database, factories))
+    targets = create_target_readiness(database, get_portable_http_authentication(database, factories))
+    return DatabasePortableToolProjection(database, targets)
 
 
 def get_personal_catalogue_store_supplier(

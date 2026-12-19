@@ -27,10 +27,7 @@ from umbod.core.connectors.portable.managed.pinned_source import (
     PinnedPortableSourceUnavailable,
 )
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
-from umbod.core.connectors.portable.managed.readiness import (
-    OFFLINE_PORTABLE_HTTP_ACCESS,
-    prepare_portable_bundle,
-)
+from umbod.core.connectors.portable.managed.readiness import prepare_portable_bundle
 from umbod.core.connectors.portable.managed.readiness_ports import (
     ManagedPortablePreparationRuntime,
 )
@@ -278,7 +275,7 @@ class PortableToolExecution:
                 result = await runtime.invoke_tool_with_transport(*parameters, access, transport)
             else:
                 operation_started()
-                result = await runtime.invoke_tool(*parameters, OFFLINE_PORTABLE_HTTP_ACCESS)
+                result = await runtime.invoke_tool(*parameters, PortableHttpAccess(frozenset()))
             if isinstance(result, PortableToolFailure):
                 return result
             operation_completed()

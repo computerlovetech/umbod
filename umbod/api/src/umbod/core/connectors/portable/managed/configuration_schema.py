@@ -1,18 +1,17 @@
 from re import fullmatch, sub
 from typing import Annotated, Literal, NotRequired, TypedDict
 
-from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
-
-from umbod_sdk.connectors.api.http_operations import token_headers_by_target
+from pydantic import ConfigDict, Field, TypeAdapter, with_config
 
 from ..draft_validation.models import PortableToolDescription, ValidatedManifestSnapshot
-from ..validation import http_operations_digest, json_snapshot
+from ..validation import json_snapshot
 from .catalog_models import ManagedConfigurationField
-from .models import InactiveConnectorSnapshot, ManagedHttpTargetDeclaration
+from .inventory_registry import MANAGED_TARGETS
+from .models import InactiveConnectorSnapshot
+from .target_inventory import TargetInventory
 
 CONFIGURATION_FIELD_PATTERN = r"[A-Za-z][A-Za-z0-9_-]{0,47}"
 MAX_CONFIGURATION_FIELDS = 16
-MAX_HTTP_TARGETS = 16
 MAX_CONFIGURATION_VALUE_LENGTH = 1024
 _MAX_CONFIGURATION_SCHEMA_BYTES = 16 * 1024
 _MAX_PINNED_SCHEMA_BYTES = _MAX_CONFIGURATION_SCHEMA_BYTES + MAX_CONFIGURATION_FIELDS * len(
@@ -61,18 +60,21 @@ class UnsupportedManagedManifest(ValueError):
     pass
 
 
-def check_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> tuple[ManagedHttpTargetDeclaration, ...]:
+def check_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> TargetInventory:
     if not (
         _valid_display_text(manifest.connector_id, 100)
         and _valid_display_text(manifest.display_name, _MAX_LABEL_LENGTH)
         and _valid_display_text(manifest.description, 1024)
     ):
         raise UnsupportedManagedManifest()
-    return _managed_http_targets(manifest)
+    try:
+        return MANAGED_TARGETS.project(manifest)
+    except ValueError:
+        raise UnsupportedManagedManifest() from None
 
 
 def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> InactiveConnectorSnapshot:
-    http_targets = check_managed_manifest_metadata(manifest)
+    targets = check_managed_manifest_metadata(manifest)
     return InactiveConnectorSnapshot(
         declared_connector_id=manifest.connector_id,
         display_name=manifest.display_name,
@@ -85,26 +87,8 @@ def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> Inactive
             for tool in manifest.tools
         ),
         capability_description=manifest.capability_description,
-        http_targets=http_targets,
-        http_operations_sha256=http_operations_digest(manifest.http_operations),
+        targets=targets,
     )
-
-
-def _managed_http_targets(manifest: ValidatedManifestSnapshot) -> tuple[ManagedHttpTargetDeclaration, ...]:
-    targets = manifest.http_targets
-    token_headers = token_headers_by_target(manifest.http_operations)
-    if len(targets) > MAX_HTTP_TARGETS:
-        raise UnsupportedManagedManifest()
-    try:
-        return tuple(
-            ManagedHttpTargetDeclaration(
-                target_id=target_id, token_headers=token_headers.get(target_id, {}),
-                **({"description": entry} if isinstance(entry, str) else entry),
-            )
-            for target_id, entry in sorted(targets.items())
-        )
-    except ValidationError:
-        raise UnsupportedManagedManifest() from None
 
 
 def pinned_configuration_fields(raw_json: str) -> tuple[ManagedConfigurationField, ...]:

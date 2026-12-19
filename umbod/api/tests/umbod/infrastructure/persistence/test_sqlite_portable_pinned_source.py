@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from tests.support.portable_inventory import http_inventory
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevision,
 )
@@ -34,6 +35,7 @@ def _submission(revision: DraftReceipt) -> PortableConnectorSubmission:
             declared_connector_id="greeting", display_name="Greeting", description="A greeting",
             capability_description="Greet the caller",
             tools=(), configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
+            targets=http_inventory(),
         ),
         submitted_by=_AUTHOR.author,
     )

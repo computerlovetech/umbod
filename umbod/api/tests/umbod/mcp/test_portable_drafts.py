@@ -59,7 +59,7 @@ from umbod.core.connectors.portable.managed.http_authentication import BearerPor
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
-from umbod.core.connectors.portable.setup import HttpSetupService, PrepareHttpSetup, SetupFailure, SetupResult, utc_now
+from umbod.core.connectors.portable.setup import create_portable_setup, http_approvals, PortableSetupService, PrepareSetup, SetupFailure, SetupResult, utc_now
 from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.core.groups.models import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
@@ -1817,7 +1817,7 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
 
         ciphers = ConnectorCiphers.from_settings(settings.connector_security)
         bindings = DatabasePortableHttpAuthenticationStore(harness.database, ciphers.portable_http, bearer_encryption_available=True)
-        setup = HttpSetupService(harness.database, bindings, clock=utc_now)
+        setup = create_portable_setup(harness.database, bindings, clock=utc_now)
         managed_id = managed_id_from_permission_id(submitted["connector_id"])
         assert not (await bindings.read(managed_id)).configured
         corrected_origin = "https://corrected.example.test"
@@ -1827,9 +1827,9 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         async def check_runtime(connector_id: UUID, values: dict[str, str]) -> bool:
             return connector_id == managed_id and values == {"project": "corrected-project"}
 
-        await setup.approve(UUID(pending["setup_id"]), {"tracker": BearerPortableHttp(
+        await setup.approve(UUID(pending["setup_id"]), http_approvals({"tracker": BearerPortableHttp(
             origin=corrected_origin, authentication_type="bearer", bearer_token=_PRIVATE_SOURCE,
-        )}, {"project": "corrected-project"}, check_runtime)
+        )}), {"project": "corrected-project"}, check_runtime)
         ready = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}})
         assert _payload(ready)["result"]["operation"] == "read_setup"
         assert _payload(ready)["result"]["result"] == {key: value for key, value in pending.items() if key != "review_url"} | {"status": "ready"}
@@ -2160,10 +2160,10 @@ async def test_deleted_downstream_setup_does_not_offer_review(monkeypatch: pytes
 async def test_packaged_setup_uncertain_prepare_requires_status_read_before_retry(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    async def unconfirmed(_setup: HttpSetupService, _command: PrepareHttpSetup) -> SetupResult:
+    async def unconfirmed(_setup: PortableSetupService, _command: PrepareSetup) -> SetupResult:
         return SetupFailure("write_unconfirmed")
 
-    monkeypatch.setattr(HttpSetupService, "prepare", unconfirmed)
+    monkeypatch.setattr(PortableSetupService, "prepare", unconfirmed)
     async with _packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
         arguments = _setup_request(_prepare_arguments(portable_permission_id(uuid4()), str(uuid4())))
         result = await client.call_tool(_APPLY, arguments, raise_on_error=False)

@@ -7,8 +7,9 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.connectors.portable.managed.administration import PortableRuntimeConflict, PortableRuntimeUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
-from umbod.core.connectors.portable.managed.configuration_schema import MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH, MAX_HTTP_TARGETS
-from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, WaitingForUser
+from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
+from umbod.core.connectors.portable.managed.configuration_schema import MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
+from umbod.core.connectors.portable.setup import http_approvals, NeedsAttention, Ready, SetupFailure, WaitingForUser
 
 from .dependencies import PortableAdministrationAccess
 from .request_body import MAX_AUTHENTICATION_BYTES, json_object
@@ -66,7 +67,7 @@ async def _approval_input(request: Request, setup: HttpSetupAccess, identifier: 
         if any(len(issue["loc"]) > 1 and issue["loc"][0] == "http_targets" for issue in issues):
             review = await setup.status_by_id(identifier)
             if isinstance(review, WaitingForUser):
-                known_targets = {target.target_id for target in review.http_targets}
+                known_targets = {target.target_id for target in review.targets}
         raise HTTPException(422, detail=approval_error_details(issues, known_targets)) from None
 
 
@@ -97,7 +98,7 @@ async def approve_http_setup(
         return isinstance(checked, ConnectorConfigurationCheckResult) and checked.valid
 
     approval = await _approval_input(request, setup, identifier)
-    return review(await setup.approve(identifier, approval.http_targets, approval.configuration, check_runtime))
+    return review(await setup.approve(identifier, http_approvals(approval.http_targets), approval.configuration, check_runtime))
 
 
 @router.post(

@@ -26,7 +26,7 @@ from umbod.core.connectors.portable.managed.exposure import supports_portable_to
 from umbod.core.connectors.portable.managed.factory import compose_managed_portable_administration
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import (
-    DatabasePinnedPortableSourceReader, PinnedPortableHttpTargetReader,
+    DatabasePinnedPortableSourceReader, PinnedTargetReader,
 )
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletion, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.revision_application import (
@@ -46,7 +46,7 @@ from umbod.core.persistence import Database
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
-from umbod.portable_runtime import AdminPortableRuntime
+from umbod.portable_runtime import AdminPortableRuntime, create_portable_http_store
 from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -96,21 +96,18 @@ PortableCatalogAccess = Annotated[
 ]
 
 
-def get_portable_http_target_reader(database: PortableCatalogDatabase) -> PinnedPortableHttpTargetReader:
+def get_portable_target_reader(database: PortableCatalogDatabase) -> PinnedTargetReader:
     return DatabasePinnedPortableSourceReader(database)
 
 
-PortableHttpTargetAccess = Annotated[PinnedPortableHttpTargetReader, Depends(get_portable_http_target_reader)]
+PortableTargetInventoryAccess = Annotated[PinnedTargetReader, Depends(get_portable_target_reader)]
 
 
 def get_portable_http_authentication(
     database: PortableCatalogDatabase,
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
 ) -> DatabasePortableHttpAuthenticationStore:
-    ciphers = factories.connector_ciphers
-    return DatabasePortableHttpAuthenticationStore(
-        database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
-    )
+    return create_portable_http_store(database, factories.connector_ciphers)
 
 
 PortableHttpAuthenticationAccess = Annotated[
@@ -127,7 +124,7 @@ PortableDeletionAccess = Annotated[ManagedConnectorDeletion, Depends(get_portabl
 
 async def get_portable_connector_administration(
     catalog: PortableCatalogAccess,
-    pins: PortableHttpTargetAccess,
+    pins: PortableTargetInventoryAccess,
     http_authentication: PortableHttpAuthenticationAccess,
     factories: Annotated[
         ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)
@@ -157,7 +154,7 @@ async def portable_administration(
 ) -> ManagedPortableAdministration:
     database = factories.persistence_runtime.database
     return await get_portable_connector_administration(
-        catalog, get_portable_http_target_reader(database), get_portable_http_authentication(database, factories),
+        catalog, get_portable_target_reader(database), get_portable_http_authentication(database, factories),
         factories, request,
     )
 

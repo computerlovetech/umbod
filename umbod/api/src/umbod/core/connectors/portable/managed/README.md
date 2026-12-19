@@ -7,7 +7,11 @@ description: Exact-revision submission, review, and application, administrator-o
 # Submission
 
 - [service.py](./service.py) — Authorizes and validates an exact revision before creating an inactive handoff.
-- [models.py](./models.py) — Submission provenance and receipt contracts.
+- [models.py](./models.py) — Submission provenance, receipt contracts and the inactive snapshot.
+- [target_inventory.py](./target_inventory.py) — Groups declarations and operation evidence by trusted kind. Target IDs need only be unique within a kind.
+- [inventory_registry.py](./inventory_registry.py) — Checks managed inventory coverage against the SDK manifest registrations.
+- [http_inventory.py](./http_inventory.py) — Projects HTTP declarations, restores requirements and checks runtime headers and operation evidence.
+- [inventory_store.py](./inventory_store.py) — Reads and writes declaration rows for the exact connector revision using the caller's session.
 - [store.py](./store.py) — Atomically records the original pin and authored evidence; retries return the immutable receipt without changing evidence.
 
 # Revision inspection
@@ -18,8 +22,10 @@ description: Exact-revision submission, review, and application, administrator-o
 
 # Revision application
 
-- [revision_dependencies.py](./revision_dependencies.py) — Compares HTTP operations and targets and binds administrator decisions to the reviewed state.
-- [revision_http_store.py](./revision_http_store.py) — Installs targets and rebinds approved credentials inside the revision switch transaction.
+- [target_revision.py](./target_revision.py) — Plans retention, replacement and removal by target kind and validates the exact replacement set during review and switching.
+- [http_revision.py](./http_revision.py) — Checks HTTP declarations, operations and credential compatibility and binds administrator decisions to the reviewed state.
+- [target_binding_store.py](./target_binding_store.py) — Persists credential generations and replaces or clears bindings within the caller's transaction.
+- [http_binding_store.py](./http_binding_store.py) — Maps binding storage to the existing HTTP tables and publishes provider changes.
 - [revision_application.py](./revision_application.py) — Validates an exact compatible revision and the unchanged saved values before asking the store to switch.
 - [revision_application_store.py](./revision_application_store.py) — Reads coherent revision metadata and switches the pin, catalog, dependencies, and ready generation with one durable discovery change.
 
@@ -34,9 +40,10 @@ description: Exact-revision submission, review, and application, administrator-o
 - [capability_descriptions.py](./capability_descriptions.py) — Reads the authored capability description without loading pinned source.
 - [evidence.py](./evidence.py) — Interprets stored tool inventories per connector and reads authored capability descriptions.
 - [catalog_store.py](./catalog_store.py) — Reads inventory and validates settings against the schema, effective pin and configuration generation in the write transaction.
-- [http_authentication.py](./http_authentication.py) — Canonical HTTPS origins, authentication modes, revision-scoped versions, and store contracts.
-- [http_authentication.py](./http_authentication.py) — Matches administrator-selected providers and approved scopes to author requirements.
-- [http_authentication_store.py](./http_authentication_store.py) — Encrypts versioned credentials, checks compatibility and records provider changes without secrets.
+- [target_readiness.py](./target_readiness.py) — Requires every target kind to agree on the active revision and report ready bindings; intersects batch results for discovery.
+- [readiness_ports.py](./readiness_ports.py) — Contracts for binding evidence, single and batch readiness readers, configuration checks and preparation.
+- [http_authentication.py](./http_authentication.py) — Checks canonical origins, credential types and approved scopes against HTTP requirements.
+- [http_authentication_store.py](./http_authentication_store.py) — Encrypts versioned credentials, rebinds compatible credentials during revision switches and records provider changes without secrets.
 - [configuration_schema.py](./configuration_schema.py) — Admits the supported noncredential schema subset and projects pinned field descriptors.
 - [ports.py](./ports.py) — Persistence contracts and safe failure states for submission and administration.
 - [schema.py](./schema.py) — Neutral schemas for immutable submissions, active pins, live catalog, saved configuration, and readiness.

@@ -75,7 +75,8 @@ from umbod.core.capabilities import (
 from umbod.mcp.connectors.portable.provider import ManagedPortableToolProvider, PortableToolVisibility
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
 from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
-from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.connectors.portable.managed.factory import create_target_readiness
+from umbod.portable_runtime import create_portable_http_store
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_observed_mcp_http_app
 from umbod.mcp.logging.disconnect import create_disconnect_signal
@@ -282,16 +283,14 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
     if portable_pool is not None and group_permission_runtime_state is not None:
         portable_caller = PortableRequestCaller(mcp)
         portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
-        portable_http_authentication = DatabasePortableHttpAuthenticationStore(
-            persistence_runtime.database, ciphers.portable_http,
-            bearer_encryption_available=ciphers.bearer_encryption_available,
-        )
+        portable_http_authentication = create_portable_http_store(persistence_runtime.database, ciphers)
+        target_readiness = create_target_readiness(persistence_runtime.database, portable_http_authentication)
         portable_execution = PortableToolExecution(
             persistence_runtime.database, capability_authority, portable_pool, portable_caller,
             mcp.execution_pipelines, portable_http_authentication, oauth_token_provider(),
         )
         portable_provider = ManagedPortableToolProvider(
-            DatabasePortableToolProjection(persistence_runtime.database, portable_http_authentication),
+            DatabasePortableToolProjection(persistence_runtime.database, target_readiness),
             portable_visibility, portable_execution,
             response_factory=ToolResponseMetadataFactory(UMBOD_RELEASE, UMBOD_REVISION),
         )

@@ -3,19 +3,25 @@ from uuid import UUID
 
 from pydantic import Field as ModelField, model_validator
 
+from umbod_sdk.connectors.api.http_targets import HTTP_DECLARATIONS
+from umbod_sdk.connectors.api.targets import TargetRef
+
 from umbod.core.persistence import (
     Field, IntegerCodec, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec,
 )
 from umbod.proxies import Model
 
-from ..managed.configuration_schema import MAX_HTTP_TARGETS
+from ..managed.http_inventory import MAX_HTTP_TARGETS
 from .models import AttentionReason, ProposedAuthentication
 
 
-class PendingTarget(ProposedAuthentication):
+class PendingHttpTarget(ProposedAuthentication):
     target_id: str
     action: Literal["configure", "replace"]
     generation: str
+
+
+type PendingTarget = PendingHttpTarget
 
 
 class Pending(Model):
@@ -23,6 +29,12 @@ class Pending(Model):
     targets: tuple[PendingTarget, ...] = ModelField(max_length=MAX_HTTP_TARGETS)
     configuration_generation: str
     configuration: dict[str, str] = ModelField(repr=False)
+
+
+def version_key(ref: TargetRef) -> str:
+    if ref.kind == HTTP_DECLARATIONS.kind:
+        return ref.target_id
+    return f":{len(ref.kind)}:{ref.kind}:{ref.target_id}"
 
 
 class Saved(Model):
