@@ -1,46 +1,38 @@
-# ADR-012: Show Only MCP Tools With an Authorized Operation
+# ADR-012: Permission-aware MCP tool visibility
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-01
-- **Scope:** All Umbod MCP tool discovery and exposure paths
+- **Scope:** All Umbod MCP tool discovery paths
 
 ## Decision
 
-Expose an MCP tool to a user's agent only when that caller is authorized to perform at least one operation supported by the tool. Hide the tool when no supported operation is authorized. Apply this principle consistently to filesystem tools, administrator tools, and connector tools, including listing, search, code-mode discovery, and connector-scoped discovery.
+Hide a tool from an agent if the tool's permission rules do not allow the agent to call it under the current login. Evaluate those rules for the caller in the requested endpoint scope. If permission to call the tool cannot be established, hide it.
 
-For a tool with multiple operations, permission for any one operation is sufficient for visibility; permission for every operation is not required. Visibility does not authorize the other operations or every resource accepted by the tool. Where authority is resource-specific, eligibility means at least one supported operation on a resource the caller is allowed to use, not access to all resources or their ancestors.
+Apply the same rule to tool listing, search, code-mode discovery, and connector-scoped discovery. Publication, availability, and endpoint restrictions still apply.
 
-Discovery uses the caller's effective authority in the requested endpoint scope, not merely authentication, tool registration, or an unrelated administrator role. If eligibility cannot be established safely, do not expose the affected tool. Endpoint scope, publication, and availability restrictions continue to apply; this rule does not make an otherwise unavailable tool visible.
-
-Every invocation must separately authorize the requested operation and resource against current authority. Calling a known tool name, retaining a previously discovered tool, or obtaining an approval must not bypass this check.
+Discovery answers **“May this caller invoke this tool?”** It does not answer **“May this caller perform this action on this resource?”** Discovery does not require proof that the caller can access at least one resource. Resource authorization is outside the scope of this decision.
 
 ## Context and rationale
 
-The investigation found that administrator tools check the caller's configured membership during discovery, while filesystem tool visibility checks only that the request is not connector-scoped. Filesystem execution separately enforces identity and node permissions. This explains unauthorized tool visibility; it is not evidence of a file-access bypass.
+Advertising a tool that the caller cannot invoke misleads the agent. Hiding a callable tool because a particular target would be denied conflates two separate permission checks.
 
-Showing unusable tools gives an agent misleading capabilities and avoidable authorization failures. A common visibility principle makes the advertised toolset reflect what that caller can actually do. Requiring all operations to be authorized would instead hide useful capabilities from partially authorized callers.
-
-Filesystem grants can authorize a node without access to its ancestors. Administrator membership or root-folder access is therefore not a substitute for filesystem eligibility. Domain permission rules remain authoritative; this decision does not introduce a universal role or new permission grant.
+For example, an administrator tool restricted to administrators must not appear for a login without that membership. By contrast, a caller allowed to invoke `filesystem_delete_file` may discover it even if they cannot currently delete any file. The filesystem checks permission to delete the requested file when the tool runs. Visibility grants no access to the file.
 
 ## Alternatives considered
 
-- **Keep filesystem tools visible and reject unauthorized calls:** preserves simpler discovery and protects execution, but continues advertising capabilities the caller cannot use. Rejected for the requested consistent visibility principle.
-- **Require administrator membership or root-folder access for filesystem tools:** offers a simple gate, but excludes callers with legitimate direct-node grants and conflates unrelated authority. Rejected.
-- **Require permission for every operation in a tool:** avoids advertising any disallowed operation, but hides tools that contain permitted operations. Rejected in favor of at-least-one-operation eligibility.
+- **List tools regardless of call permission.** This advertises capabilities the caller is not allowed to use.
+- **Require at least one accessible resource.** This makes tool discovery depend on resource grants even when those grants are not part of the tool's call permissions.
 
 ## Consequences
 
-Discovery must evaluate caller-specific eligibility consistently without leaking another caller's toolset. A visible multi-operation tool can still reject a particular operation or target; that is expected, not a visibility-policy violation.
+Discovery must keep callers' tool lists isolated. Every invocation must independently enforce current call permissions and applicable operation and resource permissions. Knowing a tool's name, retaining it after revocation, or obtaining approval does not bypass those checks.
 
-Eligibility must follow domain authorization rules rather than duplicate a weaker approximation. Tests must distinguish no permitted operations, partial permission, direct-node access, concurrent callers, and revocation followed by a retained-tool invocation.
+[ADR-008](ADR-008-event-synchronized-tool-runtime.md) continues to govern discovery I/O, synchronization, and execution authority. This decision requires no filesystem grant scan or resource eligibility projection.
 
-This decision supplements ADR-008 and the filesystem records; it does not replace their discovery I/O, synchronization, identity, or direct-node authorization boundaries. In particular, it does not authorize per-tool policy scans or discovery-time application-service construction. Discovery projections remain distinct from fresh execution authority, including ADR-008's documented synchronization window.
-
-## Confidence and reevaluation
-
-The principle is explicitly requested; team acceptance and implementation feasibility have not been established. The filesystem eligibility projection and operation-to-permission mappings remain to be specified. Reevaluate through a new ADR if a tool cannot express eligibility faithfully, or synchronization cannot keep discovery sufficiently aligned with permissions. No new consistency guarantee is asserted here.
+Tests should distinguish a login denied access to a tool from a login allowed to call it but denied access to the requested resource. They should also cover concurrent callers and invocation after permission revocation.
 
 ## Supporting material
 
-- [Administrator discovery authorization](../../api/src/umbod/mcp/administrator/authorization.py) and [filesystem discovery authorization](../../api/src/umbod/mcp/filesystem/discovery/authorization.py): investigated visibility checks.
-- [ADR-008: Event-Synchronized In-Memory Tool Runtime](ADR-008-event-synchronized-tool-runtime.md): discovery lifetime, caller isolation, and execution authority.
+- [Administrator tool authorization](../../api/src/umbod/mcp/administrator/authorization.py)
+- [Filesystem tool visibility](../../api/src/umbod/mcp/filesystem/discovery/authorization.py)
+- [Filesystem resource authorization](../../api/src/umbod/core/filesystem/authorization/ports.py)

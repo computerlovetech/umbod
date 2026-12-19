@@ -1,6 +1,6 @@
 # ADR-016: Explicit Outcomes and Exception Boundaries
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 - **Scope:** Umbod backend application code, dependency adapters, and public response boundaries
 
