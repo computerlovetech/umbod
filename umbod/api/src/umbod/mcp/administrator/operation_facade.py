@@ -2,7 +2,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import assert_never
 
-from fastmcp.server.dependencies import get_context
 from mcp.types import InputRequiredResult
 from pydantic.json_schema import SkipJsonSchema
 
@@ -247,19 +246,16 @@ class AdministratorOperationFacade:
 
     async def _publish(
         self, principal: AdministratorPrincipal, request: inputs.SetConnectorPublication,
-    ) -> results.PublicationChanged | InputRequiredResult:
+    ) -> results.PublicationChanged:
         connector = request.connector
         operation_rejected_before_work()
-        if get_context().request_state is None:
-            await self._check_publication(principal, request)
-        approved = await self._publication.confirm(principal, request)
-        if isinstance(approved, InputRequiredResult):
-            return approved
+        await self._check_publication(principal, request)
+        operation_started()
         if isinstance(connector, PortableReference):
-            state = await self._portable.publish(approved, connector, request.publication_state)
+            state = await self._portable.publish(principal, connector, request.publication_state)
         else:
             await self._publication.apply(connector, request.publication_state)
-            state = await self._inspect_connector(approved, connector)
+            state = await self._inspect_connector(principal, connector)
         if state.publication_state != request.publication_state:
             raise publication_blocked("publication state changed")
         operation_completed()

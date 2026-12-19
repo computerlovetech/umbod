@@ -107,6 +107,28 @@ async def test_discover_dispatches_validated_search_and_marks_completion(
     assert progress.state.value == "completed"
 
 
+@pytest.mark.asyncio
+async def test_publication_readback_failure_leaves_operation_state_unknown(
+    principal: AdministratorPrincipal,
+) -> None:
+    publication = AsyncMock()
+    publication.inspect.side_effect = RuntimeError("readback unavailable")
+    facade = AdministratorOperationFacade(
+        AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock(),
+        publication=publication,
+    )
+    request = TypeAdapter(ApplyOperation).validate_python({
+        "operation": "set_connector_publication",
+        "connector": {"connector_kind": "native", "connector_id": "operations"},
+        "publication_state": "unpublished",
+    })
+    with operation_progress_context() as progress, pytest.raises(RuntimeError, match="readback unavailable"):
+        await facade.admin_apply(request)
+
+    publication.apply.assert_awaited_once_with(request.connector, "unpublished")
+    assert progress.state.value == "unknown"
+
+
 def test_discovery_does_not_accept_caller_claims() -> None:
     with pytest.raises(ValidationError):
         TypeAdapter(DiscoverOperation).validate_python(

@@ -86,7 +86,7 @@ def _operation_recovery(
 _NAMESPACE_RECOVERY = "The namespace change may have committed. Call admin_discover with request.operation list_namespaces and check the namespace and revisions before retrying."
 _ADMIN_WRITE_RECOVERY = {
     "prepare_connector_setup": RECOVER_PREPARE,
-    "set_connector_publication": "Check publication_state with admin_inspect read_connector_configuration before requesting fresh confirmation. Do not retry automatically.",
+    "set_connector_publication": "Check publication_state with admin_inspect read_connector_configuration before retrying. Do not retry automatically.",
     "update_connector_configuration": "The configuration may already have changed. Call admin_inspect with request.operation read_connector_configuration and the same connector reference before retrying.",
     "update_internal_tool_exposure": "Exposure may have changed. Call admin_inspect with request.operation read_internal_tool_exposure and the same provider before retrying.",
     "update_personal_tools": "Activation may have changed. Call admin_inspect with request.operation read_personal_tools and the same connector_id before retrying.",

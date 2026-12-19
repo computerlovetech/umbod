@@ -31,3 +31,6 @@ Records are accepted unless marked **Proposed**. Two records share the number AD
 - [ADR-014: Built-in and portable tool responses and agent guidance](./ADR-014-built-in-mcp-response-guidance.md) — Response DTOs, content and metadata, extensions, confirmation, and elicitation.
 - [ADR-015: Self-describing built-in tool contracts](./ADR-015-self-describing-built-in-mcp-tool-contracts.md) — Input schemas, discovery descriptions, and client rendering compatibility.
 - [ADR-017: Keep Admin MCP independent of deployment](./ADR-017-deployment-independent-admin-mcp.md) — **Proposed.** One tool composition and equivalent administrator contracts across hosts.
+- [ADR-018: Human control and trust boundaries in Admin MCP](./ADR-018-human-control-in-admin-mcp.md) — Approval safeguards and GUI-only secret entry. ADR-019 replaces rule 3 and ADR-020 replaces rule 1.
+- [ADR-019: Allow authentication prefill in Admin MCP](./ADR-019-authentication-prefill-in-admin-mcp.md) — Agents may prefill non-secret authentication settings; humans confirm the final configuration in the GUI.
+- [ADR-020: Reserve destructive-action approval for irreversible changes in Admin MCP](./ADR-020-reversible-admin-mcp-changes.md) — Reversible changes, including publication, unpublication and permission revocation, require no destructive-action approval.

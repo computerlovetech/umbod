@@ -370,14 +370,14 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         assert apply["connector_id"] == "internal:administrator"
         assert apply["executors"] == ["execute_tool"]
         assert "delete_group" not in repr(apply)
-        assert "set_connector_publication" not in repr(apply)
+        assert "set_connector_publication" in _request_operations(apply["input_schema"])
         assert "update_group" in _request_operations(apply["input_schema"])
         assert len(_proposal_operations(apply["input_schema"])["configure"]) == 2
 
         await harness.set_enabled(True)
         assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
         enabled = await _gateway_matches(client, _APPLY)
-        assert "set_connector_publication" not in repr(enabled[_APPLY])
+        assert "set_connector_publication" in _request_operations(enabled[_APPLY]["input_schema"])
         assert len(_proposal_operations(enabled[_APPLY]["input_schema"])["configure"]) == 3
         drafts = await _gateway_matches(client, "portable_connector")
         assert _NAMES <= drafts.keys()

@@ -1,10 +1,6 @@
-import json
 from dataclasses import dataclass
 
-from mcp.types import InputRequiredResult
-
-from umbod.core.administrator import AdministratorAccess
-from umbod.core.administrator.connector_configuration import AdministratorPrincipal, ConnectorConfigurableState
+from umbod.core.administrator.connector_configuration import ConnectorConfigurableState
 from umbod.core.administrator.connector_configuration.models import ConnectorReference
 from umbod.core.administrator.publication import ConnectorPublication, NativeConnectorPublisher
 from umbod.core.capabilities.tools.names import PublicToolNameConflictError
@@ -15,28 +11,9 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.setup import PersonalOA
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
 from umbod.core.publishing import ConnectorPublicationReader, PublishState
 from umbod.core.responses import RetryAdvice
-from umbod.mcp.elicitation import ConfirmationOperation, McpConfirmation
 from umbod.mcp.tools.errors import BuiltinToolRejected, operation_rejected
 
-from .confirmation import AdministratorConfirmation
-from .operation_inputs import SetConnectorPublication
 from .operation_results import InspectedConnector
-
-
-_PUBLICATION_CONFIRMATION = ConfirmationOperation(
-    tool_name="admin_apply",
-    purpose="admin_connector_publication:v1",
-    request_key="admin_connector_publication_approval",
-    nonce_prefix="admin-connector-publication",
-    consume_on_denial=True,
-)
-
-
-def _prompt(request: SetConnectorPublication) -> str:
-    target = f"{request.connector.connector_kind} connector {json.dumps(request.connector.connector_id)}"
-    if request.publication_state == "published":
-        return f"Publish {target}? Users with existing permissions may gain access to enabled capabilities."
-    return f"Unpublish {target}? This may interrupt users and integrations that depend on this connector."
 
 
 def publication_blocked(reason: str) -> BuiltinToolRejected:
@@ -57,13 +34,9 @@ class ConnectorPublishers:
 
 
 class PublicationOperations:
-    def __init__(
-        self, access: AdministratorAccess, publishers: ConnectorPublishers, publishing: ConnectorPublicationReader,
-        confirmation: McpConfirmation, membership_claim: str,
-    ) -> None:
+    def __init__(self, publishers: ConnectorPublishers, publishing: ConnectorPublicationReader) -> None:
         self._publishers = publishers
         self._publishing = publishing
-        self._confirmation = AdministratorConfirmation(access, confirmation, membership_claim)
 
     async def inspect(self, configuration: ConnectorConfigurableState) -> InspectedConnector:
         connector = configuration.connector
@@ -72,15 +45,6 @@ class PublicationOperations:
         return InspectedConnector(
             **configuration.model_dump(), publication_state="published" if published else "unpublished",
             can_publish=diagnostic == "ready", diagnostic=diagnostic,
-        )
-
-    async def confirm(
-        self, principal: AdministratorPrincipal, request: SetConnectorPublication,
-    ) -> AdministratorPrincipal | InputRequiredResult:
-        return await self._confirmation.require(
-            principal, request, operation=_PUBLICATION_CONFIRMATION, prompt=_prompt(request),
-            error_prefix="connector_publication",
-            denial="Publication changes require fresh, explicit human confirmation. No change was made.",
         )
 
     async def apply(self, connector: ConnectorReference, state: PublishState) -> None:

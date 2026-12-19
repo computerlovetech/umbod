@@ -13,7 +13,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [internal_exposure.py](./internal_exposure.py) — Administrator access and revision checks for filesystem and agent behaviour tool exposure.
 - [personal_tools.py](./personal_tools.py) — Administrator review and revision-checked activation of discovered personal MCP contracts.
 - [confirmation.py](./confirmation.py) — Caller-bound human approval and authorization recheck for direct administrator changes.
-- [publication.py](./publication.py) — Publication readiness, confirmation prompts and native and downstream publication through the shared publishers.
+- [publication.py](./publication.py) — Publication readiness and native and downstream publication through the shared publishers.
 - [portable.py](./portable.py) — Authorizes managed portable inspection, explicit publication and independent tool activation through the same readiness and storage checks as Administration.
 - [operation_facade.py](./operation_facade.py) — Discovery, inspection and change dispatch to administrator operations.
 - [group_operations.py](./group_operations.py) — Group lifecycle and mandatory elicitation before revision-checked deletion.

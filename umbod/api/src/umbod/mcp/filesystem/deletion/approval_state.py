@@ -16,7 +16,6 @@ FILE_DELETION_CONFIRMATION = ConfirmationOperation(
     purpose="filesystem_delete_file:v1",
     request_key="filesystem_delete_approval",
     nonce_prefix="filesystem-delete",
-    consume_on_denial=False,
 )
 
 

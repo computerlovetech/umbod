@@ -156,9 +156,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         Mock(),
         Mock(),
         Mock(),
-        publication=PublicationOperations(
-            access, ConnectorPublishers(publisher, publisher), publishing, Mock(), "groups",
-        ),
+        publication=PublicationOperations(ConnectorPublishers(publisher, publisher), publishing),
     )
     server = FastMCP("configuration-test")
     register_administrator_operation_tools(

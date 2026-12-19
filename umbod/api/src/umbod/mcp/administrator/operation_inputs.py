@@ -181,7 +181,7 @@ class ReadGroupPermissions(_OperationInput):
 
 class SetConnectorPublication(_OperationInput):
     operation: Literal["set_connector_publication"] = Field(
-        description="Publish or unpublish one connector with explicit human confirmation. Does not change activation or permissions."
+        description="Publish or unpublish one connector. Does not change activation or permissions."
     )
     connector: InventoryReference = Field(description="Exact connector kind and ID returned by list_connectors.")
     publication_state: Literal["published", "unpublished"]

@@ -9,13 +9,6 @@ from .operation_facade import AdministratorOperationFacade
 from .setup_tools import AdminSetupTool, ConnectorAuthoringVisibility
 
 
-DIRECT_PUBLICATION = (
-    "Use set_connector_publication with an exact native, downstream_mcp or portable connector from list_connectors "
-    "and publication_state published or unpublished. Check can_publish and diagnostic with read_connector_configuration "
-    "before publishing. Both actions require fresh human confirmation through MCP elicitation; otherwise use the admin UI. "
-)
-
-
 DIRECT_GROUP_DELETION = (
     "For delete_group, use the exact ID and current revision from list_groups. "
     "Deletion always requires explicit human confirmation through MCP elicitation; if the client "
@@ -79,7 +72,9 @@ def register_administrator_operation_tools(
             "For overlapping tool grants, direct wins over deferred, then code_mode. "
             "Exposure does not change activation, grants or approval. "
             "For portable desired_state.operations send either one set_tool_exposure or set_capability_activation entries with capability_kind tool and the inspected capability_key. "
-            f"{DIRECT_PUBLICATION}"
+            "Use set_connector_publication with an exact native, downstream_mcp or portable connector from list_connectors "
+            "and publication_state published or unpublished. Check can_publish and diagnostic with read_connector_configuration "
+            "before publishing. Neither action changes activation or permissions. "
             "Obtain explicit user intent for each of publication, activation and group access. Use update_group_permissions for portable grants. "
             f"Use update_internal_tool_exposure with the revision from read_internal_tool_exposure for one of: {providers}. "
             "For update_personal_tools copy connector_id and revision (as expected_revision) from read_personal_tools. "

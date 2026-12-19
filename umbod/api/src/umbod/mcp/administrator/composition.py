@@ -322,9 +322,6 @@ async def _register_administrator_operations(
             access, personal_connections, downstream.personal_tool_administration, identities,
         ),
         InternalExposureOperations(access, InternalExposureSettings(database)),
-        publication=PublicationOperations(
-            access=access, publishers=publishers, publishing=publishing,
-            confirmation=confirmation, membership_claim=identity.membership_claim,
-        ),
+        publication=PublicationOperations(publishers, publishing),
     )
     return register_administrator_operation_tools(registrar, facade, setup, identity.membership_claim, identity.required_membership)

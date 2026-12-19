@@ -24,7 +24,7 @@ from umbod.mcp.elicitation import protocol
 from umbod.proxies import Model
 
 
-_OPERATION = ConfirmationOperation("admin_apply", "admin_apply:v1", "admin_apply_approval", "admin-apply", consume_on_denial=True)
+_OPERATION = ConfirmationOperation("admin_apply", "admin_apply:v1", "admin_apply_approval", "admin-apply")
 _GROUP_ID = UUID(int=1)
 _PROMPT = "Apply approved group revision 3?"
 

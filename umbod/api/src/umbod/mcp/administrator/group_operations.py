@@ -36,7 +36,6 @@ _DELETE_CONFIRMATION = ConfirmationOperation(
     purpose="admin_delete_group:v1",
     request_key="admin_delete_group_approval",
     nonce_prefix="admin-delete-group",
-    consume_on_denial=False,
 )
 
 

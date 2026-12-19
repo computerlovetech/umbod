@@ -14,7 +14,6 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from fastmcp import Client
-from fastmcp.client.elicitation import ElicitResult
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
@@ -422,14 +421,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
             transport = StreamableHttpTransport(
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )
-            prompts: list[str] = []
-            approve = True
-
-            async def confirm(message: str, *args: object) -> dict[str, bool] | ElicitResult[dict[str, bool]]:
-                prompts.append(message)
-                return {"value": True} if approve else ElicitResult(action="cancel")
-
-            async with Client(transport, elicitation_handler=confirm) as agent:
+            async with Client(transport) as agent:
                 proposal = await _prepare_listings_review(agent, "none")
                 path = f"/api/admin/connector-proposals/{proposal['setup_id']}"
                 review = (await rest.get(path)).raise_for_status().json()
@@ -451,7 +443,6 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 for request, code in ((publish, "connector_publication_blocked"), (enable, "portable_runtime_conflict")):
                     rejected = await agent.call_tool("admin_apply", request, raise_on_error=False)
                     assert rejected.is_error and rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == code
-                assert not prompts
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == blocked
                 (await rest.post(f"{path}/approve", json={
                     "http_targets": {"listings": {"origin": review["http_targets"][0]["origin"], "authentication_type": "none"}},
@@ -486,16 +477,9 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 }})
                 state = {**state, "exposure": {"revision": 2, "policy": direct}}
                 assert reset.structured_content["result"]["result"] == state
-                prompts.clear()
-                approve = False
-                cancelled = await agent.call_tool("admin_apply", publish, raise_on_error=False)
-                assert cancelled.is_error and len(prompts) == 1
-                assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == state
-                approve = True
                 published = (await agent.call_tool("admin_apply", publish)).structured_content["result"]["result"]
                 assert published == {**state, "publication_state": "published"}
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == published
-                assert len(prompts) == 2 and connector["connector_id"] in prompts[-1]
                 enabled = (await agent.call_tool("admin_apply", enable)).structured_content["result"]["result"]
                 assert enabled["capabilities"] == [{**state["capabilities"][0], "activation_status": "enabled"}]
                 assert enabled == (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
@@ -510,7 +494,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                     "capabilities": [{"capability": {"connector_id": connector["connector_id"], "capability_kind": "tool",
                                                       "capability_key": "search"}, "permission_status": "enabled"}],
                 }})
-            async with Client(transport, elicitation_handler=confirm) as agent:
+            async with Client(transport) as agent:
                 async with asyncio.timeout(8):
                     while name not in {tool.name for tool in await agent.list_tools()}:
                         await asyncio.sleep(0.1)
@@ -519,7 +503,6 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 assert connector["connector_id"] in repr(before.structured_content)
                 unpublished = await agent.call_tool("admin_apply", {"request": {**publication, "publication_state": "unpublished"}})
                 assert unpublished.structured_content["result"]["result"] == {**enabled, "publication_state": "unpublished"}
-                assert len(prompts) == 3 and "unpublish" in prompts[-1].lower()
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == unpublished.structured_content["result"]["result"]
                 async with asyncio.timeout(8):
                     while name in {tool.name for tool in await agent.list_tools()}:
