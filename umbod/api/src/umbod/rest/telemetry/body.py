@@ -2,9 +2,9 @@ import re
 import zlib
 from collections.abc import AsyncIterator
 
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 
-from .errors import TelemetryHttpError
+from .errors import ExportUploadDisconnected, TelemetryHttpError
 
 
 async def read_export_body(request: Request, max_request_bytes: int) -> bytes:
@@ -38,11 +38,14 @@ async def _read_bounded_chunks(
     request: Request, max_request_bytes: int
 ) -> AsyncIterator[bytes]:
     wire_size = 0
-    async for chunk in request.stream():
-        wire_size += len(chunk)
-        if wire_size > max_request_bytes:
-            raise TelemetryHttpError(413, "Telemetry request too large")
-        yield chunk
+    try:
+        async for chunk in request.stream():
+            wire_size += len(chunk)
+            if wire_size > max_request_bytes:
+                raise TelemetryHttpError(413, "Telemetry request too large")
+            yield chunk
+    except ClientDisconnect as error:
+        raise ExportUploadDisconnected from error
 
 
 async def _read_gzip_body(
