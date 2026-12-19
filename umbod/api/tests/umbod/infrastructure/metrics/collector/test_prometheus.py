@@ -1,3 +1,5 @@
+import gzip
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -6,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.protobuf.json_format import MessageToDict
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
+from starlette.requests import ClientDisconnect
+from starlette.types import Message, Scope
 
 from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
@@ -188,11 +192,50 @@ def test_application_observations_are_isolated(collector: Collector) -> None:
     }) is None
 
 
-@pytest.mark.parametrize("operation", ["sink", "writer"])
-def test_unexpected_ingestion_exception_preserves_failure_and_counts_one_request(
-    collector: Collector, monkeypatch: pytest.MonkeyPatch, operation: str,
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["/v1/logs", "/v1/metrics", "/v1/traces"])
+@pytest.mark.parametrize("encoding", ["identity", "gzip"])
+async def test_interrupted_upload_records_only_disconnect_even_with_parseable_prefix(
+    collector: Collector, route: str, encoding: str,
 ) -> None:
-    original_error = RuntimeError("private ingestion sentinel")
+    body = json.dumps(MessageToDict(_logs(1))).encode() if route == "/v1/logs" else b"{}"
+    scope: Scope = {
+        "type": "http", "method": "POST", "path": route, "query_string": b"",
+        "headers": [
+            (b"authorization", b"Bearer credential-sentinel"),
+            (b"content-type", b"application/json"),
+            (b"content-encoding", encoding.encode()),
+        ],
+    }
+    messages: Iterator[Message] = iter([
+        {"type": "http.request", "body": gzip.compress(body) if encoding == "gzip" else body, "more_body": True},
+        {"type": "http.disconnect"},
+    ])
+
+    async def receive() -> Message:
+        return next(messages)
+
+    async def send(message: Message) -> None:
+        pytest.fail(f"Unexpected response after disconnect: {message['type']}")
+
+    events: list[AcceptedCollectorLogs] = []
+    collector.accepted.connect("test.observer", events.append)
+    await collector.client.app(scope, receive, send)
+
+    assert collector.sink.batches == collector.writer.batches == events == []
+    registry = collector.metrics.registry
+    labels = {"method": "POST", "route": route, "status_class": "disconnected"}
+    assert registry.get_sample_value("umbod_collector_requests_total", labels) == 1
+    assert registry.get_sample_value("umbod_collector_request_duration_seconds_count", labels) == 1
+    assert registry.get_sample_value("umbod_collector_requests_total", {**labels, "status_class": "5xx"}) is None
+
+
+@pytest.mark.parametrize("operation", ["sink", "writer"])
+@pytest.mark.parametrize("error_type", [RuntimeError, ClientDisconnect])
+def test_unexpected_ingestion_exception_preserves_failure_and_counts_one_request(
+    collector: Collector, monkeypatch: pytest.MonkeyPatch, operation: str, error_type: type[Exception],
+) -> None:
+    original_error = error_type("private ingestion sentinel")
 
     def fail_export(batch: TelemetryExport) -> None:
         raise original_error
@@ -204,7 +247,7 @@ def test_unexpected_ingestion_exception_preserves_failure_and_counts_one_request
         monkeypatch.setattr(collector.sink, "export", fail_export)
     else:
         monkeypatch.setattr(collector.writer, "append_logs", fail_append)
-    with pytest.raises(RuntimeError) as caught:
+    with pytest.raises(error_type) as caught:
         collector.client.post("/v1/logs", json=MessageToDict(_logs(2)), headers={
             "Authorization": "Bearer credential-sentinel",
         })

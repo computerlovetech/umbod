@@ -4,6 +4,7 @@ from typing import Literal, cast
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from umbod.core.signals import SignalPublisher
+from umbod.rest.telemetry.errors import ExportUploadDisconnected
 from umbod.rest.telemetry.observations import CompletedCollectorRequest
 
 COLLECTOR_ROUTES = frozenset({"/v1/logs", "/v1/metrics", "/v1/traces"})
@@ -24,19 +25,21 @@ class CollectorObservationsMiddleware:
         route = cast(Literal["/v1/logs", "/v1/metrics", "/v1/traces"], scope["path"])
         method = scope["method"].upper()
         started_at = perf_counter()
-        status_code = 500
+        status_class = "5xx"
 
         async def observe_response(message: Message) -> None:
-            nonlocal status_code
+            nonlocal status_class
             if message["type"] == "http.response.start":
-                status_code = message["status"]
+                status_class = f"{message['status'] // 100}xx"
             await send(message)
 
         try:
             await self.app(scope, receive, observe_response)
+        except ExportUploadDisconnected:
+            status_class = "disconnected"
         finally:
             self.completed_requests.send(CompletedCollectorRequest(
                 method=method if method in KNOWN_METHODS else "OTHER",
-                route=route, status_class=f"{status_code // 100}xx",
+                route=route, status_class=status_class,
                 duration_seconds=max(perf_counter() - started_at, 1e-12),
             ))
