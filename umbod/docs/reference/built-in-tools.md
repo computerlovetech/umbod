@@ -150,7 +150,8 @@ Input: `request` object with `operation` and the fields below (`?` = optional). 
 | `admin_discover` | `search_mcp_registry` | `term` (3–256 trimmed characters), `limit?` (1–100, default 20), `cursor?` (previous `next_cursor`) | `{servers, next_cursor}` with active remote servers, versions, HTTPS endpoints and required header names. Continue until the cursor is empty, even across filtered empty pages. |
 | `admin_discover` | `list_namespaces` | — | Array of shared namespace views |
 | `admin_inspect` | `read_portable_revision_status` | Portable `connector` | Verified administrators can read the active revision, publication and authoring status. The candidate is a distinct shared draft head for a published connector with authoring enabled, otherwise `no_candidate`. |
-| `admin_inspect` | `inspect_portable_revision` | Portable `connector`, `expected_active_revision_id`, `candidate_revision_id` from status | Offline comparison of tool changes, configuration retention, blockers and HTTP target actions. Requires authoring. Runtime checks are not run. Review and apply in the administrator GUI. |
+| `admin_inspect` | `inspect_portable_revision` | Portable `connector`, `expected_active_revision_id`, `candidate_revision_id` from status | Offline comparison of tool changes, configuration retention, blockers and HTTP target actions. Requires authoring. Runtime checks are not run. |
+| `admin_apply` | `apply_portable_revision` | Same portable connector and exact revision IDs as `inspect_portable_revision` | Checks the candidate at runtime against the saved configuration, then switches the published connector and returns the previous and current active revision IDs. Requires authoring. Use the administrator GUI if either revision has HTTP targets. |
 | `admin_inspect` | `check_connector_connectivity` | Downstream MCP `connector` | Anonymous initialization outcome and OAuth detection, not a saved credential test |
 | `admin_inspect` | `read_connector_authentication_status` | Downstream MCP `connector` | Authentication type, authorization mode, setup status and last discovery health |
 | `admin_inspect` | `read_personal_tools` | Personal `connector_id` | Policy revision, approved contracts and discovered candidates with availability, fingerprint and activation status |
@@ -273,6 +274,8 @@ The origin must be a public HTTPS DNS origin without credentials, port, path, qu
 If a prepare response is lost, check status by the original key first. Only retry if the read confirms no record and less than 15 minutes have passed since the original attempt; reuse the same key and identical inputs. Never retry while the read outcome is unknown. After 15 minutes inspect the connector and ask before starting again with a fresh key. Exact repeats do not extend expiry; using a key for different inputs or another setup kind is rejected. Terminal receipts are retained for 24 hours after completion or expiry.
 
 ### Reconcile a portable revision application
+
+For Admin MCP, use `read_portable_revision_status` to check the active revision after an uncertain `apply_portable_revision` result. Do not retry if the candidate is already active. If the baseline is still active, repeat `inspect_portable_revision` before retrying. Stop if the active ID differs from both or status is unavailable.
 
 The portable revision REST endpoints require administrator access and a stable issuer and subject from REST authentication. Read the effective active pin at `GET /api/admin/connectors/portable/{connector_id}/revision`. For a supported pin, it returns only `active_revision_id`, even when draft authoring is disabled or the connector is unpublished. The draft head is not the active pin.
 

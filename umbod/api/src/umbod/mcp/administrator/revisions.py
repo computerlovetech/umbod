@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Literal
 from uuid import UUID
 
@@ -8,7 +8,10 @@ from umbod.core.administrator.connector_configuration import AdministratorPrinci
 from umbod.core.administrator.models import PortableReference
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DraftAuthorRequired, PortableConnectorDrafts
-from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode
+from umbod.core.connectors.portable.managed.revision_application import (
+    ApplyPortableRevision, PortableRevisionApplication, RevisionApplicationStore, RevisionApplyError, RevisionApplyErrorCode,
+)
+from umbod.core.connectors.portable.managed.readiness_ports import ManagedPortablePreparationRuntime
 from umbod.core.connectors.portable.managed.revision_comparison import (
     ConfigurationRetention, ContractBlocker, ToolBlockerCode, ToolContractField, ToolPolicyBlocker, UnchangedConfigurationSchema,
 )
@@ -31,6 +34,12 @@ class RevisionStatus(Model):
     candidate_revision_id: UUID | Literal["no_candidate"]
     published: bool
     authoring_enabled: bool
+
+
+class RevisionApplied(Model):
+    connector: PortableReference
+    previous_active_revision_id: UUID
+    active_revision_id: UUID
 
 
 class ChangedTool(Model):
@@ -90,6 +99,7 @@ class RevisionOperations:
     def __init__(
         self, access: AdministratorAccess, authors: PortableDraftAccess, drafts: PortableConnectorDrafts,
         validation: PortableDraftValidationRuntime, status: RevisionStatusReader, reviews: RevisionReviewReader,
+        application_store: RevisionApplicationStore, runtime: Callable[[], AbstractAsyncContextManager[ManagedPortablePreparationRuntime]],
     ) -> None:
         self._access = access
         self._authors = authors
@@ -97,6 +107,8 @@ class RevisionOperations:
         self._validation = validation
         self._status = status
         self._reviews = reviews
+        self._application_store = application_store
+        self._runtime = runtime
 
     @asynccontextmanager
     async def _authorize(self, principal: AdministratorPrincipal, *, require_enabled: bool) -> AsyncIterator[AdministratorDraftAuthor]:
@@ -109,6 +121,16 @@ class RevisionOperations:
         except DraftAuthorRequired:
             raise AdministratorAccessDenied() from None
         except RevisionApplyError as error:
+            if error.code == RevisionApplyErrorCode.WRITE_UNCONFIRMED:
+                raise operation_rejected(
+                    error.code.value, "The switch is unconfirmed. Use read_portable_revision_status before retrying.",
+                    RetryAdvice.INSPECT_BEFORE_RETRY,
+                ) from None
+            if error.code == RevisionApplyErrorCode.STATE_CHANGED:
+                raise operation_rejected(
+                    error.code.value, "Inspect the revisions again. Use the administrator GUI if either revision has HTTP targets.",
+                    RetryAdvice.AFTER_CORRECTION,
+                ) from None
             if error.code == RevisionApplyErrorCode.UNAVAILABLE:
                 raise operation_rejected(
                     error.code.value, "Revision evidence is unavailable. Check storage and validation availability before retrying.",
@@ -116,15 +138,15 @@ class RevisionOperations:
                 ) from None
             if error.code == RevisionApplyErrorCode.DRAFTS_DISABLED:
                 raise operation_rejected(
-                    error.code.value, "Enable portable authoring before comparing revisions.", RetryAdvice.NEVER,
+                    error.code.value, "Enable portable authoring before comparing or applying revisions.", RetryAdvice.NEVER,
                 ) from None
             raise operation_rejected(
-                error.code.value, "Check list_connectors and read_portable_revision_status before comparing revisions again.",
+                error.code.value, "Check list_connectors and read_portable_revision_status before comparing or applying revisions again.",
                 RetryAdvice.AFTER_CORRECTION,
             ) from None
         except (DraftValidationUnavailable, SettingsStorageUnavailable):
             raise operation_rejected(
-                "portable_revision_unavailable", "Revision inspection is unavailable. Check authoring availability before retrying.",
+                "portable_revision_unavailable", "Revision processing is unavailable. Check authoring availability before retrying.",
                 RetryAdvice.INSPECT_BEFORE_RETRY,
             ) from None
 
@@ -148,3 +170,17 @@ class RevisionOperations:
             )
             command = ApplyPortableRevision(managed_id_from_permission_id(connector.connector_id), candidate, active)
             return _comparison(connector, await review.inspect(author, command))
+
+    async def apply(
+        self, principal: AdministratorPrincipal, connector: PortableReference, active: UUID, candidate: UUID,
+    ) -> RevisionApplied:
+        async with self._authorize(principal, require_enabled=True) as author, self._runtime() as runtime:
+            application = PortableRevisionApplication(
+                self._application_store, PortableRevisionInspection(self._drafts, self._validation.current()), runtime,
+            )
+            command = ApplyPortableRevision(managed_id_from_permission_id(connector.connector_id), candidate, active)
+            result = await application.apply(author, command)
+            return RevisionApplied(
+                connector=connector, previous_active_revision_id=result.previous_active_revision_id,
+                active_revision_id=result.active_revision_id,
+            )

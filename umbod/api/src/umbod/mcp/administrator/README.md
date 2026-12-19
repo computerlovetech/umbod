@@ -6,7 +6,7 @@ description: Shared administrator tool composition, authorization and operation 
 
 # Files
 
-- [revisions.py](./revisions.py) — Author checks and safe projections for portable revision status and comparison.
+- [revisions.py](./revisions.py) — Author checks and safe projections for portable revision status, comparison and application through the shared revision services.
 - [composition.py](./composition.py) — Administrator tools, request-scoped public MCP registry access and portable authoring for both hosting modes.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.

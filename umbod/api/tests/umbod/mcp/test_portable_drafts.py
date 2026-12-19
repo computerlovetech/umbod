@@ -66,6 +66,8 @@ from umbod.core.groups.stores.composition import create_group_management
 from tests.support.portable_revision_application import mark_configuration_ready
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
+from umbod.core.connectors.portable.managed.revision_application import PreparedRevisionSwitch, RevisionApplyError, RevisionApplyErrorCode
+from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
 from umbod.core.identity.portable import managed_id_from_permission_id, portable_permission_id
 from umbod.core.persistence import (
     AllFields, Database, DatabaseSession, InsertCommand, NoFilter, PersistenceBusyError, PersistenceRuntime, Query,
@@ -374,6 +376,7 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         assert apply["executors"] == ["execute_tool"]
         assert "delete_group" not in repr(apply)
         assert "delete_connector" not in repr(apply)
+        assert "apply_portable_revision" not in repr(apply)
         blocked = await client.call_tool("execute_tool", {
             "tool_name": _APPLY, "arguments": {"request": {
                 "operation": "delete_connector", "connector": {"connector_kind": "downstream_mcp", "connector_id": "reports"},
@@ -398,6 +401,7 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         await harness.set_enabled(True)
         assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
         enabled = await _gateway_matches(client, _APPLY)
+        assert "apply_portable_revision" in _request_operations(enabled[_APPLY]["input_schema"])
         assert "set_connector_publication" in _request_operations(enabled[_APPLY]["input_schema"])
         assert len(_proposal_operations(enabled[_APPLY]["input_schema"])["configure"]) == 3
         drafts = await _gateway_matches(client, "portable_connector")
@@ -1111,46 +1115,135 @@ async def test_submitting_a_portable_http_revision_keeps_it_inactive(monkeypatch
         assert not await published.is_published(submitted["connector_id"])
 
 
+async def _published_revision_pair(
+    harness: _Harness, client: Client, source: str, candidate: str,
+) -> dict[str, Any]:
+    await harness.set_enabled(True)
+    saved = _payload(await client.call_tool(_CREATE, {"source": source}))
+    submitted = _payload(await client.call_tool(_SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
+    connector = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
+    query = {"request": {"operation": "read_portable_revision_status", "connector": connector}}
+    updated = _payload(await client.call_tool(_SAVE, {
+        "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
+        "source": candidate,
+    }))
+    assert _payload(await client.call_tool(_INSPECT, query))["result"]["result"]["candidate_revision_id"] == "no_candidate"
+    publishing = await create_connector_publishing_store(harness.database)
+    managed_id = managed_id_from_permission_id(submitted["connector_id"])
+    await DatabaseManagedConnectorCatalogStore(harness.database).replace_configuration(managed_id, {"workspace": "private-value", "mode": "preview"})
+    await mark_configuration_ready(DatabaseManagedPortableReadinessStore(harness.database), managed_id)
+    await publishing.publish_connector(submitted["connector_id"])
+    status = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
+    assert status["active_revision_id"] == saved["revision_id"]
+    assert status["candidate_revision_id"] == updated["revision_id"]
+    compare = {
+        "operation": "inspect_portable_revision", "connector": connector,
+        "expected_active_revision_id": status["active_revision_id"], "candidate_revision_id": status["candidate_revision_id"],
+    }
+    return compare
+
+
+@pytest.mark.parametrize("outcome", ["valid", "invalid", "http"])
+async def test_apply_portable_revision_checks_runtime_and_http_dependencies(monkeypatch: pytest.MonkeyPatch, outcome: str) -> None:
+    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    candidate = source.replace(
+        'raise RuntimeError("Configuration check must not run for the inactive fixture")',
+        f'return ConfigurationCheckResult(valid={outcome != "invalid"})',
+    )
+    if outcome == "http":
+        candidate = candidate.replace("http_targets={}", 'http_targets={"api": "Manage items"}')
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        pair = await _published_revision_pair(harness, client, source, candidate)
+        request = {**pair, "operation": "apply_portable_revision"}
+        query = {"request": {"operation": "read_portable_revision_status", "connector": pair["connector"]}}
+        for field in ("http_authentication", "review_id", "approved"):
+            forged = await client.call_tool(_APPLY, {"request": {**request, field: True}}, raise_on_error=False)
+            assert forged.is_error
+        result = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+        assert "private-value" not in repr(result)
+        assert "Configuration check must not run" not in repr(result)
+        status = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
+        assert status["published"]
+        if outcome == "valid":
+            assert _payload(result)["result"]["result"] == {
+                "connector": pair["connector"], "active_revision_id": pair["candidate_revision_id"],
+                "previous_active_revision_id": pair["expected_active_revision_id"],
+            }
+            assert status["active_revision_id"] == pair["candidate_revision_id"]
+            replay = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+            assert _failure(replay)["error"]["code"] == "portable_active_revision_changed"
+        else:
+            assert status["active_revision_id"] == pair["expected_active_revision_id"]
+            expected = "portable_revision_apply_state_changed" if outcome == "http" else "portable_candidate_configuration_rejected"
+            assert _failure(result)["error"]["code"] == expected
+
+
+async def test_revision_removing_http_target_preserves_existing_binding(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    candidate = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    source = candidate.replace("http_targets={}", 'http_targets={"api": "Manage items"}')
+    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
+        pair = await _published_revision_pair(harness, client, source, candidate)
+        managed = managed_id_from_permission_id(pair["connector"]["connector_id"])
+        ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+        bindings = DatabasePortableHttpAuthenticationStore(harness.database, ciphers.portable_http, bearer_encryption_available=True)
+        key = PortableHttpAuthenticationKey(managed, UUID(pair["expected_active_revision_id"]), "api")
+        await bindings.put(key, BearerPortableHttp(
+            origin="https://example.test", authentication_type="bearer", bearer_token=_PRIVATE_SOURCE,
+        ))
+        await mark_configuration_ready(DatabaseManagedPortableReadinessStore(harness.database), managed)
+        before = await bindings.read(managed)
+        request = {**pair, "operation": "apply_portable_revision"}
+        result = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+        assert _failure(result)["error"]["code"] == "portable_revision_apply_state_changed"
+        assert _PRIVATE_SOURCE not in repr(result)
+        assert (await bindings.read(managed)) == before
+        assert (await bindings.bearer_token_for(key, before.configured["api"].version)).get_secret_value() == _PRIVATE_SOURCE
+
+
+async def test_revision_switch_unconfirmed_requires_status_readback(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def uncertain(_store: DatabaseRevisionApplicationStore, revision: PreparedRevisionSwitch) -> None:
+        raise RevisionApplyError(RevisionApplyErrorCode.WRITE_UNCONFIRMED)
+
+    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    candidate = source.replace(
+        'raise RuntimeError("Configuration check must not run for the inactive fixture")',
+        "return ConfigurationCheckResult(valid=True)",
+    )
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        pair = await _published_revision_pair(harness, client, source, candidate)
+        monkeypatch.setattr(DatabaseRevisionApplicationStore, "switch", uncertain)
+        request = {**pair, "operation": "apply_portable_revision"}
+        result = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+        guidance = _failure(result)
+        assert guidance["error"]["code"] == "portable_revision_apply_write_unconfirmed"
+        assert guidance["recovery"]["retry"] == "inspect_before_retry"
+        assert "read_portable_revision_status" in repr(guidance)
+
+
 async def test_portable_revision_review_is_offline_and_rechecks_authoring(monkeypatch: pytest.MonkeyPatch) -> None:
     source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
     async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
-        await harness.set_enabled(True)
-        saved = _payload(await client.call_tool(_CREATE, {"source": source}))
-        submitted = _payload(await client.call_tool(_SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
-        connector = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
-        query = {"request": {"operation": "read_portable_revision_status", "connector": connector}}
-        updated = _payload(await client.call_tool(_SAVE, {
-            "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
-            "source": source.replace("Workspace", _PRIVATE_SOURCE),
-        }))
-        assert _payload(await client.call_tool(_INSPECT, query))["result"]["result"]["candidate_revision_id"] == "no_candidate"
-        publishing = await create_connector_publishing_store(harness.database)
-        managed_id = managed_id_from_permission_id(submitted["connector_id"])
-        await DatabaseManagedConnectorCatalogStore(harness.database).replace_configuration(managed_id, {"workspace": "private-value", "mode": "preview"})
-        await mark_configuration_ready(DatabaseManagedPortableReadinessStore(harness.database), managed_id)
-        await publishing.publish_connector(submitted["connector_id"])
-        status = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
-        assert status["active_revision_id"] == saved["revision_id"]
-        assert status["candidate_revision_id"] == updated["revision_id"]
-        compare = {
-            "operation": "inspect_portable_revision", "connector": connector,
-            "expected_active_revision_id": status["active_revision_id"], "candidate_revision_id": status["candidate_revision_id"],
-        }
+        compare = await _published_revision_pair(harness, client, source, source.replace("Workspace", _PRIVATE_SOURCE))
+        query = {"request": {"operation": "read_portable_revision_status", "connector": compare["connector"]}}
         result = await client.call_tool(_INSPECT, {"request": compare})
         review = _payload(result)["result"]["result"]
         assert review["runtime_checks"] == "not_run"
         assert review["configuration_schema_changed"]
         assert _PRIVATE_SOURCE not in repr(result)
         assert "private-value" not in repr(result)
-        stale = {**compare, "expected_active_revision_id": updated["revision_id"]}
+        stale = {**compare, "expected_active_revision_id": compare["candidate_revision_id"]}
         error = _failure(await client.call_tool(_INSPECT, {"request": stale}, raise_on_error=False))
         assert error["error"]["code"] == "portable_active_revision_changed"
         await harness.set_enabled(False)
         inspection = next(tool for tool in await client.list_tools() if tool.name == _INSPECT)
         assert "inspect_portable_revision" not in repr(inspection)
+        assert "apply_portable_revision" not in repr(next(tool for tool in await client.list_tools() if tool.name == _APPLY))
+        request = {**compare, "operation": "apply_portable_revision"}
+        rejected = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+        assert _failure(rejected)["error"]["code"] == "portable_drafts_disabled"
         disabled = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
         assert not disabled["authoring_enabled"]
-        assert disabled["active_revision_id"] == saved["revision_id"]
+        assert disabled["active_revision_id"] == compare["expected_active_revision_id"]
         assert disabled["candidate_revision_id"] == "no_candidate"
         denied = await client.call_tool(_INSPECT, {"request": compare}, raise_on_error=False)
         assert _failure(denied)["error"]["code"] == "portable_drafts_disabled"

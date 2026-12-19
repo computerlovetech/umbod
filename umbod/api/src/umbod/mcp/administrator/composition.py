@@ -105,7 +105,7 @@ from .operation_facade import AdministratorOperationFacade
 from .services import AdministratorServices
 from .portable import PortableOperations
 from .revisions import RevisionOperations
-from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionReviewStore
+from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore, DatabaseRevisionReviewStore
 from .personal_tools import PersonalToolOperations
 from .publication import ConnectorPublishers, PublicationOperations
 from .operation_registration import register_administrator_operation_tools
@@ -349,7 +349,10 @@ async def _register_administrator_operations(
         identity.membership_claim,
         PortableOperations(
             access, database, portable_administration, CapabilityMutation(database, descriptions), exposure,
-            RevisionOperations(access, authors, PortableConnectorDrafts(DatabaseDraftStore(database)), validation, revisions, revisions),
+            RevisionOperations(
+                access, authors, PortableConnectorDrafts(DatabaseDraftStore(database)), validation, revisions, revisions,
+                DatabaseRevisionApplicationStore(database, http_store), open_admin_portable_runtime,
+            ),
         ),
         PersonalToolOperations(
             access, personal_connections, downstream.personal_tool_administration, identities,

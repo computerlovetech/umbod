@@ -22,7 +22,7 @@ from umbod.mcp.connector_setup_inspection import (
 )
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 
-from .operations import APPLY, AUTHOR_INSPECT, BASE_INSPECT, INSPECT
+from .operations import APPLY, AUTHOR_INSPECT, BASE_APPLY, BASE_INSPECT, INSPECT
 from .registry import OperationRegistry
 from .setup_app import with_setup_app
 from .envelopes import AdminResponse
@@ -30,6 +30,13 @@ from .envelopes import AdminResponse
 
 def inspection_description(registry: OperationRegistry) -> str:
     return f"Inspect one administration target. Set request.operation to one of: {registry.description()}"
+
+
+def application_description(registry: OperationRegistry) -> str:
+    return (
+        f"Apply one administration change. Set request.operation to one of: {registry.description()} "
+        "If the outcome is uncertain, inspect current state before retrying."
+    )
 
 
 class AdminSetupTool(Tool):
@@ -67,8 +74,9 @@ def _schemas(name: str, *, portable: bool) -> tuple[dict[str, Any], dict[str, An
             suffix += f" {PORTABLE_INSPECT_DESCRIPTION}"
     else:
         proposal = PrepareSetupInput if portable else PrepareNonPortableInput
-        request = APPLY.request_type | PrepareConnectorSetup[proposal]
-        result = APPLY.response_type | (PREPARE_OUTPUT if portable else NON_PORTABLE_OUTPUT)
+        registry = APPLY if portable else BASE_APPLY
+        request = registry.request_type | PrepareConnectorSetup[proposal]
+        result = registry.response_type | (PREPARE_OUTPUT if portable else NON_PORTABLE_OUTPUT)
         suffix = PREPARE_DESCRIPTION
         if portable:
             suffix += f" {PORTABLE_PREPARE_DESCRIPTION}"
@@ -78,15 +86,16 @@ def _schemas(name: str, *, portable: bool) -> tuple[dict[str, Any], dict[str, An
 
 
 @cache
-def _base_inspection() -> tuple[dict[str, Any], dict[str, Any]]:
-    parameters = SetupRequest[BASE_INSPECT.request_type].model_json_schema()
-    return compress_schema(parameters, prune_titles=True), AdminResponse[BASE_INSPECT.response_type].model_json_schema()
+def _base_schemas(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    registry = BASE_INSPECT if name == INSPECT.tool else BASE_APPLY
+    parameters = SetupRequest[registry.request_type].model_json_schema()
+    return compress_schema(parameters, prune_titles=True), AdminResponse[registry.response_type].model_json_schema()
 
 
 class ConnectorAuthoringVisibility(Middleware):
     def __init__(self, access: SetupAccess, admin_tools: Sequence[Tool]) -> None:
         self._access = access
-        self._admin = {tool.name: tool for tool in admin_tools}
+        self._admin = frozenset(tool.name for tool in admin_tools)
 
     async def on_list_tools(
         self, context: MiddlewareContext[ListToolsRequest], call_next: CallNext[ListToolsRequest, Sequence[Tool]],
@@ -98,16 +107,15 @@ class ConnectorAuthoringVisibility(Middleware):
         return [self._restricted(tool, author) for tool in tools if tool.name not in PORTABLE_DRAFT_TOOL_NAMES]
 
     def _restricted(self, tool: Tool, author: bool) -> Tool:
-        admin = self._admin.get(tool.name)
-        if admin is None:
+        if tool.name not in self._admin:
             return tool
+        base = inspection_description(BASE_INSPECT) if tool.name == INSPECT.tool else application_description(BASE_APPLY)
         if author:
             parameters, output, suffix = _schemas(tool.name, portable=False)
-            base = inspection_description(AUTHOR_INSPECT) if tool.name == INSPECT.tool else admin.description
+            if tool.name == INSPECT.tool:
+                base = inspection_description(AUTHOR_INSPECT)
             description = f"{base} {suffix}"
-        elif tool.name == INSPECT.tool:
-            parameters, output = _base_inspection()
-            description = inspection_description(BASE_INSPECT)
         else:
-            parameters, output, description = admin.parameters, admin.output_schema, admin.description
+            parameters, output = _base_schemas(tool.name)
+            description = base
         return tool.model_copy(update={"parameters": parameters, "output_schema": output, "description": description})

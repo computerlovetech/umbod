@@ -6,7 +6,7 @@ description: Domain handlers and registration for discovery, inspection and chan
 
 # Files
 
-- [revisions.py](./revisions.py) — Author-only managed portable revision status and gated offline comparison.
+- [revisions.py](./revisions.py) — Author-only managed portable revision status, offline comparison and exact revision application without HTTP targets.
 - [__init__.py](./__init__.py) — Combines domain registrations into the three tool registries. Add new domains here, not in the dispatcher.
 - [discovery.py](./discovery.py) — Connector and group inventory, permission targets, public registry search, observed users and namespaces.
 - [connectors.py](./connectors.py) — Configuration and publication handlers with readiness checks for native, downstream and portable connectors.

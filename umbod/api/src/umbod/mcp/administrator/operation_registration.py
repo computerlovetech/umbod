@@ -6,7 +6,7 @@ from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_i
 from .authorization import administrator_authorization_check
 from .operation_facade import AdministratorOperationFacade
 from .operations import APPLY, DISCOVER, INSPECT
-from .setup_tools import AdminSetupTool, ConnectorAuthoringVisibility, inspection_description
+from .setup_tools import AdminSetupTool, ConnectorAuthoringVisibility, application_description, inspection_description
 
 
 def register_administrator_operation_tools(
@@ -33,10 +33,7 @@ def register_administrator_operation_tools(
     apply = FunctionTool.from_function(
         facade.admin_apply,
         name=APPLY.tool,
-        description=(
-            f"Apply one administration change. Set request.operation to one of: {APPLY.description()} "
-            "If the outcome is uncertain, inspect current state before retrying."
-        ),
+        description=application_description(APPLY),
         auth=authorization,
     )
     for admin in (inspect, apply):
