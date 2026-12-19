@@ -31,7 +31,7 @@ async def test_deployed_browser_and_mcp_advertise_the_same_configured_preview_li
         subprocess.run,
         [
             "kubectl", "--context", os.environ["UMBOD_TEST_KUBE_CONTEXT"],
-            "exec", "deployment/umbod-frontend", "--", "wget", "-qO-",
+            "exec", "deployment/umbod-frontend", "--", "curl", "-fsS",
             "http://127.0.0.1:3000/app-config.json",
         ],
         check=True, capture_output=True, text=True, timeout=30,
