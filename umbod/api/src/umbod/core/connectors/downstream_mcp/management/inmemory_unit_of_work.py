@@ -66,7 +66,6 @@ from umbod.core.connectors.downstream_mcp.management import (
     PreserveActivation,
     PreservePublication,
     PublishDownstreamConnectorAggregate,
-    ReconcileActivation,
     ReplaceCatalog,
     ReplaceCredential,
     ReplaceDownstreamConnectorAggregate,
@@ -296,17 +295,15 @@ class InMemoryDownstreamConnectorUnitOfWork:
                 credential=KeepCredential(),
                 catalog=ReplaceCatalog(snapshot=catalog) if isinstance(catalog, ToolCatalogSnapshot) else catalog,
                 health=ReplaceHealth(health=command.health),
-                activation=ReconcileActivation(operation_names=command.operation_names)
-                if isinstance(catalog, ToolCatalogSnapshot) else PreserveActivation(),
+                activation=PreserveActivation(),
                 publication=PreservePublication(),
             ))
-            if isinstance(catalog, ToolCatalogSnapshot):
-                for kind, names in (
-                    ("prompt", tuple(prompt.name for prompt in catalog.prompts)),
-                    ("resource", tuple(resource.uri for resource in catalog.resources)),
-                    ("resource_template", tuple(template.uri_template for template in catalog.resource_templates)),
-                ):
-                    await self._activations.reconcile("downstream_mcp", command.connector_id, kind, names)
+            if command.preserve_activation:
+                await command.require_retained_activation(self._activations)
+                return
+            for kind, names in command.activation_keys():
+                self._phase("activation")
+                await self._activations.reconcile("downstream_mcp", command.connector_id, kind, names)
 
         await self._atomic(mutate, command.connector_id)
 

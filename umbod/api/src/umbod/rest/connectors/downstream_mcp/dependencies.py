@@ -39,7 +39,6 @@ from umbod.core.connectors.downstream_mcp.management import (
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
-from umbod.core.permissions import GroupPermissionStore
 from umbod.core.connectors.downstream_mcp.adapters.settings import (
     downstream_mcp_infrastructure_settings_from_app_config,
 )
@@ -49,7 +48,6 @@ from umbod.rest.connectors.dependencies import (
 from umbod.rest.connectors.native.dependencies import get_connector_registry
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.mcp_permissions.dependencies import get_group_permission_store
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]
 
 async def get_registration_source(
@@ -141,8 +139,9 @@ def get_downstream_connector_catalog_lifecycle(stores: Annotated[DownstreamMcpSt
 def get_downstream_connector_publisher(factories: Factories, stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], publishing: Annotated[ConnectorPublishingStore, Depends(get_connector_publishing_store)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)], identity_source: Annotated[PublicToolIdentitySource, Depends(get_public_tool_identity_source)]) -> DownstreamConnectorPublisher:
     return DownstreamConnectorPublisher(publishing, queries, stores.unit_of_work, identity_source, factories.settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback")
 
-def get_downstream_connector_deleter(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], permissions: Annotated[GroupPermissionStore, Depends(get_group_permission_store)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)]) -> DownstreamConnectorDeleter:
-    return DownstreamConnectorDeleter(permissions, stores.unit_of_work, queries)
+async def get_downstream_connector_deleter(factories: Factories) -> DownstreamConnectorDeleter:
+    await factories.persistence_runtime.readiness.ensure_ready()
+    return DownstreamConnectorDeleter(factories.persistence_runtime.database)
 
 class RegistryIdentitySource:
 

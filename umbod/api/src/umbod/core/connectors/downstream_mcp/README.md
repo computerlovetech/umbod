@@ -10,12 +10,12 @@ description: "Shared and personal downstream MCP connector coordination."
 - [personal/config.py](./personal/config.py) — Personal connection settings and runtime authentication requirements.
 - [__init__.py](./__init__.py) — Public module exports.
 - [adapters/](./adapters/README.md) — Protocol and configuration integration.
-- [catalog/](./catalog/) — Shared capability projections.
+- [catalog/](./catalog/) — Shared capability projections and discovery commits that distinguish the probe’s own shared OAuth rotations from concurrent edits.
 - [connection.py](./connection.py) — Shared connection integration.
 - [discovery_evidence.py](./discovery_evidence.py) — Bounded diagnostic facts carried from failed probes and catalog validation.
 - [endpoint_access.py](./endpoint_access.py) — Pre-registration access checks that distinguish anonymous initialization from OAuth evidence.
 - [errors.py](./errors.py) — Connector failures.
-- [management/](./management/) — Aggregate lifecycle, transaction-bound setup approvals and discovery.
+- [management/](./management/) — Aggregate lifecycle, passive authentication readiness, transaction-bound setup approvals, discovery and grant-checked deletion shared by REST and Admin MCP.
 - [Setup](./setup/README.md) — Expiring browser reviews for shared and personal registration and shared connector edits.
 - [models.py](./models.py) — Definitions and creation commands.
 - [oauth/](./oauth/README.md) — Shared authorization and injected session boundaries.

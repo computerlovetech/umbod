@@ -175,7 +175,7 @@ async def create_connector(
                     )
                 )
         except Exception as error:
-            cleanup = await deleter.delete(definition.connector_id)
+            cleanup = await deleter.compensate_creation(definition)
             if isinstance(cleanup, DownstreamConnectorDeleteBlocked):
                 raise present_delete_blocked(cleanup) from error
             raise
@@ -315,22 +315,14 @@ async def patch_connector(
 
 
 @router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_connector(
-    connector_id: str, deleter: Deleter, override_store: OverrideStore
-) -> Response:
+async def delete_connector(connector_id: str, deleter: Deleter) -> Response:
     try:
         result = await deleter.delete(connector_id)
-        if isinstance(result, DownstreamConnectorDeleteBlocked):
-            raise present_delete_blocked(result)
-        await override_store.delete(
-            ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=connector_id)
-        )
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
     except DownstreamConnectorNotFoundError as error:
-        await override_store.delete(
-            ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=connector_id)
-        )
         raise present_downstream_mcp_error(error) from error
+    if isinstance(result, DownstreamConnectorDeleteBlocked):
+        raise present_delete_blocked(result)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{connector_id}/discoveries", response_model=ConnectorResponse)

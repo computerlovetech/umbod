@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-13
-- **Scope:** Admin MCP tool definitions and composition across all supported hosts
+- **Scope:** Admin MCP tool definitions, reuse of core services and composition across all supported hosts
 
 ## Decision
 
@@ -14,6 +14,10 @@
 
 Every host that enables Admin MCP must register the complete tool set through the same composition root. Hosting supplies dependencies, not a selection of tools. Tool definitions and composition must not depend on deployment settings or concrete authentication providers. For equivalent permissions, scope and feature settings, administrators must discover the same tools, operations and schemas on every deployment.
 
+**Admin MCP must reuse the same core application services as REST for equivalent operations.** If shared behaviour exists only in a REST handler, move it into core and have both adapters call it. Do not duplicate business rules, readiness checks, authorization decisions, mutations or transaction handling in MCP.
+
+Admin MCP may add only behaviour specific to the MCP interaction, such as request validation, mapping the authenticated caller to a principal, human elicitation, safe result formatting and recovery guidance. These steps must not replace or bypass core checks.
+
 ## Context and rationale
 
 The original [composition](../../api/src/umbod/mcp/administrator/composition.py) registered connector setup only for packaged Local with a particular OAuth provider and selected a different portable submission response. A single registration path lets each tool be defined once without requiring every host to opt in separately.
@@ -24,6 +28,8 @@ The original [composition](../../api/src/umbod/mcp/administrator/composition.py)
 - **Compare tool names alone.** This is cheap but misses changes to operation variants, submission metadata and schemas.
 
 ## Consequences
+
+- For each parity operation, identify the core service used by REST and verify that Admin MCP calls it. Test shared behaviour in core and MCP-specific behaviour at the tool boundary.
 
 - Semgrep guards the dependency boundary and rejects conditional tool registration and hosts registering individual tool families. It cannot prove availability at runtime. Compare the administrator descriptors returned by each host, not just tool names.
 - Browser review uses the workspace’s administrator authentication and preserves same-origin checks, explicit confirmation and credential protection.

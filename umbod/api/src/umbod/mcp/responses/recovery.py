@@ -83,19 +83,6 @@ def _operation_recovery(
     return _OPERATION_INSTRUCTIONS.get(tool_name, ())
 
 
-_NAMESPACE_RECOVERY = "The namespace change may have committed. Call admin_discover with request.operation list_namespaces and check the namespace and revisions before retrying."
-_ADMIN_WRITE_RECOVERY = {
-    "prepare_connector_setup": RECOVER_PREPARE,
-    "set_connector_publication": "Check publication_state with admin_inspect read_connector_configuration before retrying. Do not retry automatically.",
-    "update_connector_configuration": "The configuration may already have changed. Call admin_inspect with request.operation read_connector_configuration and the same connector reference before retrying.",
-    "update_internal_tool_exposure": "Exposure may have changed. Call admin_inspect with request.operation read_internal_tool_exposure and the same provider before retrying.",
-    "update_personal_tools": "Activation may have changed. Call admin_inspect with request.operation read_personal_tools and the same connector_id before retrying.",
-    "update_group_permissions": "The grants may already have changed. Call admin_inspect with request.operation read_group_permissions and the same group ID before retrying.",
-    "create_namespace": _NAMESPACE_RECOVERY,
-    "update_namespace": _NAMESPACE_RECOVERY,
-}
-
-
 def _admin_apply(arguments: dict[str, Any], _error_code: str, _state: OperationState) -> tuple[str, ...]:
     request = arguments.get("request")
     operation = request.get("operation") if isinstance(request, dict) else ""
@@ -104,7 +91,12 @@ def _admin_apply(arguments: dict[str, Any], _error_code: str, _state: OperationS
         desired_state = request.get("desired_state")
         if isinstance(desired_state, dict) and desired_state.get("operations", []) == []:
             return ("No configuration write was requested. Use admin_inspect with request.operation read_connector_configuration and the same connector reference to read current state.",)
-    return (_ADMIN_WRITE_RECOVERY.get(key, "Inspect the target before repeating any administrator write."),)
+    if key == "prepare_connector_setup":
+        return (RECOVER_PREPARE,)
+    from umbod.mcp.administrator.operations import APPLY
+
+    entry = APPLY.entries.get(key)
+    return (entry.recovery if entry else "Inspect the target before repeating any administrator write.",)
 
 
 def _begin_upload(_arguments: dict[str, Any], _error_code: str, state: OperationState) -> tuple[str, ...]:

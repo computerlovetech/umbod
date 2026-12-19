@@ -20,6 +20,7 @@ from umbod.core.administrator.connector_configuration import AdministratorConnec
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.mutation import CatalogAdministratorConfigurationMutation
 from umbod.core.administrator.connector_configuration.reader import CatalogAdministratorConnectorConfigurationReader
+from umbod.core.administrator.connector_deletion import ConnectorDeletion
 from umbod.core.administrator.connector_inventory import CatalogConnectorInventory
 from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
 from umbod.core.administrator.publication import NativeConnectorPublisher
@@ -30,7 +31,10 @@ from umbod.core.configuration import (
 )
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
-from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
+from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_metadata_provider
+from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcpInfrastructureSettings
+from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle, StoreBackedDownstreamCapabilityCatalog
+from umbod.core.connectors.downstream_mcp.endpoint_access import McpEndpointAccessCheck
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorQueries
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService
@@ -74,7 +78,9 @@ from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.signals import SignalPublisher
 from umbod.infrastructure import (
-    create_filesystem_namespace_management, open_official_mcp_registry, open_portable_draft_validator,
+    create_downstream_mcp_discovery, create_downstream_mcp_probe, create_filesystem_namespace_management,
+    open_anonymous_mcp_initialization,
+    open_official_mcp_registry, open_portable_draft_validator,
 )
 from umbod.portable_runtime import open_admin_portable_runtime
 from umbod.config.connector_encryption import ConnectorCiphers
@@ -88,13 +94,18 @@ from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.tools import McpObservedToolRegistrar, McpToolRegistry
 
 from .authorization import current_administrator_is_authorized
+from .confirmation import AdministratorConfirmation
 from .connector_configuration.catalog import AdministratorConfigurationCatalog
+from .downstream import DownstreamOperations
 from .group_operations import AdministratorGroupOperations
 from umbod.core.tool_exposure import BuiltinProvider
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
 from .internal_exposure import InternalExposureOperations
 from .operation_facade import AdministratorOperationFacade
+from .services import AdministratorServices
 from .portable import PortableOperations
+from .revisions import RevisionOperations
+from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionReviewStore
 from .personal_tools import PersonalToolOperations
 from .publication import ConnectorPublishers, PublicationOperations
 from .operation_registration import register_administrator_operation_tools
@@ -111,6 +122,15 @@ class AdministratorIdentityPolicy:
     permission_group_claim: str
     filesystem_issuer: str
     resolve_author: Callable[[CallerContext], AdministratorDraftAuthor]
+
+
+@asynccontextmanager
+async def _open_endpoint_check(require_public_ip: bool) -> AsyncIterator[McpEndpointAccessCheck]:
+    async with (
+        open_anonymous_mcp_initialization(require_public_ip=require_public_ip) as initialization,
+        configured_personal_oauth_metadata_provider(require_public_ip=require_public_ip) as metadata,
+    ):
+        yield McpEndpointAccessCheck(initialization, metadata)
 
 
 class _PublicMcpRegistry:
@@ -172,6 +192,8 @@ async def register_administrator_tools(
     workspace_origin: str,
     personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
+    downstream_settings: DownstreamMcpInfrastructureSettings,
+    require_public_ip: bool,
     draft_settings: Callable[[], PortableDraftSettings],
     portable_execution_available: Callable[[], bool],
     ciphers: ConnectorCiphers,
@@ -225,9 +247,11 @@ async def register_administrator_tools(
     visibility = await _register_administrator_operations(
         registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
         personal_connections=personal_connections,
+        downstream_settings=downstream_settings, require_public_ip=require_public_ip,
         personal_oauth_redirect_uri=personal_oauth_redirect_uri,
         setup=ConnectorSetup(access, inspector, setup, workspace_origin),
         portable_administration=portable_administration,
+        authors=access, validation=draft_validation, http_store=http_store,
     )
     register_setup_app(server, access)
     register_setup_actions(registrar, access, portable_setup, portable_administration)
@@ -248,7 +272,12 @@ async def _register_administrator_operations(
     ciphers: ConnectorCiphers,
     native: ConnectorRegistry,
     downstream: DownstreamMcpStores,
+    downstream_settings: DownstreamMcpInfrastructureSettings,
+    require_public_ip: bool,
     setup: ConnectorSetup,
+    authors: PortableDraftAccess,
+    validation: PortableDraftValidationRuntime,
+    http_store: DatabasePortableHttpAuthenticationStore,
     personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
     portable_administration: Callable[[], AbstractAsyncContextManager[ManagedPortableAdministration]],
@@ -305,7 +334,8 @@ async def _register_administrator_operations(
             publishing, queries, downstream.unit_of_work, identities, personal_oauth_redirect_uri,
         ),
     )
-    facade = AdministratorOperationFacade(
+    revisions = DatabaseRevisionReviewStore(database, http_store)
+    services = AdministratorServices(
         AdministratorDiscovery(
             access, CatalogConnectorInventory(native, downstream.definitions, publishing, portable_catalog),
             groups, permission_targets,
@@ -317,11 +347,27 @@ async def _register_administrator_operations(
         AdministratorChanges(access, configuration, permissions, namespaces),
         AdministratorGroupOperations(access, groups, confirmation, identity.membership_claim),
         identity.membership_claim,
-        PortableOperations(access, database, portable_administration, CapabilityMutation(database, descriptions), exposure),
+        PortableOperations(
+            access, database, portable_administration, CapabilityMutation(database, descriptions), exposure,
+            RevisionOperations(access, authors, PortableConnectorDrafts(DatabaseDraftStore(database)), validation, revisions, revisions),
+        ),
         PersonalToolOperations(
             access, personal_connections, downstream.personal_tool_administration, identities,
         ),
         InternalExposureOperations(access, InternalExposureSettings(database)),
         publication=PublicationOperations(publishers, publishing),
+        deletion=ConnectorDeletion(database),
+        confirmation=AdministratorConfirmation(access, confirmation, identity.membership_claim),
+        downstream=DownstreamOperations(
+            access, queries, downstream.personal_oauth_setup, personal_oauth_redirect_uri,
+            partial(_open_endpoint_check, require_public_ip),
+            DownstreamConnectorCatalogLifecycle(
+                create_downstream_mcp_discovery(
+                    downstream_settings, create_downstream_mcp_probe(downstream_settings, downstream.credentials),
+                ),
+                downstream.unit_of_work, queries, identities,
+            ),
+        ),
     )
+    facade = AdministratorOperationFacade(services)
     return register_administrator_operation_tools(registrar, facade, setup, identity.membership_claim, identity.required_membership)

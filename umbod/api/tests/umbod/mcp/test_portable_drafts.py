@@ -63,6 +63,9 @@ from umbod.core.connectors.portable.setup import HttpSetupService, PrepareHttpSe
 from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.core.groups.models import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
+from tests.support.portable_revision_application import mark_configuration_ready
+from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.identity.portable import managed_id_from_permission_id, portable_permission_id
 from umbod.core.persistence import (
     AllFields, Database, DatabaseSession, InsertCommand, NoFilter, PersistenceBusyError, PersistenceRuntime, Query,
@@ -370,7 +373,25 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         assert apply["connector_id"] == "internal:administrator"
         assert apply["executors"] == ["execute_tool"]
         assert "delete_group" not in repr(apply)
+        assert "delete_connector" not in repr(apply)
+        blocked = await client.call_tool("execute_tool", {
+            "tool_name": _APPLY, "arguments": {"request": {
+                "operation": "delete_connector", "connector": {"connector_kind": "downstream_mcp", "connector_id": "reports"},
+            }},
+        }, raise_on_error=False)
+        assert blocked.is_error
+        denied = await client.call_tool("execute_tool", {
+            "tool_name": _APPLY, "arguments": {"request": {
+                "operation": "delete_group", "group_id": "ops", "expected_revision": 1,
+            }},
+        }, raise_on_error=False)
+        assert denied.is_error
         assert "set_connector_publication" in _request_operations(apply["input_schema"])
+        assert "refresh_connector_discovery" in _request_operations(apply["input_schema"])
+        inspection = (await _gateway_matches(client, _INSPECT))[_INSPECT]
+        assert {"check_connector_connectivity", "read_connector_authentication_status"} <= set(
+            _request_operations(inspection["input_schema"])
+        )
         assert "update_group" in _request_operations(apply["input_schema"])
         assert len(_proposal_operations(apply["input_schema"])["configure"]) == 2
 
@@ -992,6 +1013,32 @@ async def test_validator_outage_is_a_tool_error_not_a_source_verdict(monkeypatch
         assert _PRIVATE_SOURCE not in repr(result)
 
 
+async def test_delete_portable_connector_preserves_draft_and_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts: list[str] = []
+
+    async def elicit(message: str, *args: object) -> dict[str, bool]:
+        prompts.append(message)
+        return {"value": True}
+
+    async with _harness(monkeypatch) as harness, Client(
+        harness.connect("admin").transport, elicitation_handler=elicit, timeout=10,
+    ) as admin:
+        await harness.set_enabled(True)
+        saved = _payload(await admin.call_tool(_CREATE, {"source": _SUBMISSION_FIXTURE.read_text(encoding="utf-8")}))
+        revision = {"draft_id": saved["draft_id"], "revision_id": saved["revision_id"]}
+        await admin.call_tool(_VALIDATE, revision)
+        submitted = _payload(await admin.call_tool(_SUBMIT, revision))
+        connector = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
+        drafts, revisions, managed = await harness.authoring_state()
+        assert len(managed) == 1
+        response = await admin.call_tool(_APPLY, {"request": {"operation": "delete_connector", "connector": connector}})
+        assert response.structured_content == {"result": {
+            "operation": "delete_connector", "result": {"connector": connector, "deleted": True},
+        }}
+        assert len(prompts) == 1 and submitted["connector_id"] in prompts[0] and "HTTP bindings" in prompts[0]
+        assert await harness.authoring_state() == (drafts, revisions, [])
+
+
 async def test_administrator_submits_exact_revision_without_publishing(monkeypatch: pytest.MonkeyPatch) -> None:
     source = f"{_SUBMISSION_FIXTURE.read_text(encoding='utf-8')}\n# {_PRIVATE_SOURCE}"
     async with _harness(monkeypatch) as harness, harness.connect("admin") as admin:
@@ -1062,6 +1109,51 @@ async def test_submitting_a_portable_http_revision_keeps_it_inactive(monkeypatch
         assert _payload(await admin.call_tool(_SUBMIT, revision)) == submitted
         published = await create_connector_publishing_store(harness.database)
         assert not await published.is_published(submitted["connector_id"])
+
+
+async def test_portable_revision_review_is_offline_and_rechecks_authoring(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
+        saved = _payload(await client.call_tool(_CREATE, {"source": source}))
+        submitted = _payload(await client.call_tool(_SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
+        connector = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
+        query = {"request": {"operation": "read_portable_revision_status", "connector": connector}}
+        updated = _payload(await client.call_tool(_SAVE, {
+            "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
+            "source": source.replace("Workspace", _PRIVATE_SOURCE),
+        }))
+        assert _payload(await client.call_tool(_INSPECT, query))["result"]["result"]["candidate_revision_id"] == "no_candidate"
+        publishing = await create_connector_publishing_store(harness.database)
+        managed_id = managed_id_from_permission_id(submitted["connector_id"])
+        await DatabaseManagedConnectorCatalogStore(harness.database).replace_configuration(managed_id, {"workspace": "private-value", "mode": "preview"})
+        await mark_configuration_ready(DatabaseManagedPortableReadinessStore(harness.database), managed_id)
+        await publishing.publish_connector(submitted["connector_id"])
+        status = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
+        assert status["active_revision_id"] == saved["revision_id"]
+        assert status["candidate_revision_id"] == updated["revision_id"]
+        compare = {
+            "operation": "inspect_portable_revision", "connector": connector,
+            "expected_active_revision_id": status["active_revision_id"], "candidate_revision_id": status["candidate_revision_id"],
+        }
+        result = await client.call_tool(_INSPECT, {"request": compare})
+        review = _payload(result)["result"]["result"]
+        assert review["runtime_checks"] == "not_run"
+        assert review["configuration_schema_changed"]
+        assert _PRIVATE_SOURCE not in repr(result)
+        assert "private-value" not in repr(result)
+        stale = {**compare, "expected_active_revision_id": updated["revision_id"]}
+        error = _failure(await client.call_tool(_INSPECT, {"request": stale}, raise_on_error=False))
+        assert error["error"]["code"] == "portable_active_revision_changed"
+        await harness.set_enabled(False)
+        inspection = next(tool for tool in await client.list_tools() if tool.name == _INSPECT)
+        assert "inspect_portable_revision" not in repr(inspection)
+        disabled = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
+        assert not disabled["authoring_enabled"]
+        assert disabled["active_revision_id"] == saved["revision_id"]
+        assert disabled["candidate_revision_id"] == "no_candidate"
+        denied = await client.call_tool(_INSPECT, {"request": compare}, raise_on_error=False)
+        assert _failure(denied)["error"]["code"] == "portable_drafts_disabled"
 
 
 async def test_saving_and_validating_a_new_revision_does_not_change_the_published_pin(
@@ -1142,6 +1234,14 @@ async def test_unreadable_settings_hide_and_deny_cached_authoring_tools(monkeypa
         assert attributes["exception.type"] == "SettingsStorageUnavailable"
         assert "RuntimeError: [message omitted]" in str(attributes["exception.stacktrace"])
         assert _PRIVATE_SOURCE not in event.model_dump_json()
+        comparison = {"request": {
+            "operation": "inspect_portable_revision",
+            "connector": {"connector_kind": "portable", "connector_id": f"portable:{uuid4()}"},
+            "expected_active_revision_id": str(uuid4()), "candidate_revision_id": str(uuid4()),
+        }}
+        unavailable_result = await client.call_tool(_INSPECT, comparison, raise_on_error=False)
+        assert _failure(unavailable_result)["error"]["code"] == "portable_revision_unavailable"
+        assert _PRIVATE_SOURCE not in repr(unavailable_result)
         for name, arguments in _authoring_calls(source, stored["draft_id"], stored["revision_id"]).items():
             result = await client.call_tool(name, arguments, raise_on_error=False)
             assert _failure(result)["error"]["code"] == "portable_drafts_disabled", name

@@ -48,6 +48,7 @@ from umbod.core.permissions.stores.schema import (
 )
 from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.mcp.administrator.operation_facade import AdministratorOperationFacade
+from umbod.mcp.administrator.services import AdministratorServices
 from umbod.mcp.administrator.operation_registration import register_administrator_operation_tools
 from umbod.mcp.administrator.publication import ConnectorPublishers, PublicationOperations
 from umbod.mcp.tools import McpObservedToolRegistrar
@@ -147,7 +148,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
     publisher.assess.return_value = "ready"
     publishing = AsyncMock()
     publishing.is_published.return_value = False
-    facade = AdministratorOperationFacade(
+    services = AdministratorServices(
         Mock(spec=AdministratorDiscovery),
         AdministratorInspection(access, configuration, DatabaseAdministratorGrantReader(database)),
         AdministratorChanges(access, configuration, Mock(), Mock()),
@@ -156,8 +157,10 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         Mock(),
         Mock(),
         Mock(),
+        downstream=Mock(), deletion=Mock(), confirmation=Mock(),
         publication=PublicationOperations(ConnectorPublishers(publisher, publisher), publishing),
     )
+    facade = AdministratorOperationFacade(services)
     server = FastMCP("configuration-test")
     register_administrator_operation_tools(
         McpObservedToolRegistrar(server, Mock(spec=McpInvocationPublisher)),

@@ -358,10 +358,13 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
         ("admin_inspect", (
             {"operation": "inspect_new", "connector_kind": "downstream_mcp"},
             {"operation": "inspect_existing", "connector": CONNECTOR},
+            {"operation": "check_connector_connectivity", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
+            {"operation": "read_connector_authentication_status", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "read_setup", "setup_id": NAMESPACE_ID},
             {"operation": "recover_setup", "idempotency_key": NAMESPACE_ID},
             {"operation": "read_connector_configuration", "connector": CONNECTOR},
             {"operation": "read_internal_tool_exposure", "provider": "filesystem"},
+            {"operation": "read_portable_revision_status", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
             {"operation": "read_personal_tools", "connector_id": "personal"},
             {"operation": "read_group_permissions", "group_id": " Team "},
         )),
@@ -370,6 +373,7 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
                 "operation": "create", "connector": {"connector_kind": "downstream_mcp"},
                 "configuration": {}, "idempotency_key": NAMESPACE_ID,
             }},
+            {"operation": "refresh_connector_discovery", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "set_connector_publication", "connector": CONNECTOR, "publication_state": "unpublished"},
             {"operation": "set_connector_publication", "connector": {
                 "connector_kind": "downstream_mcp", "connector_id": "operations",
@@ -392,6 +396,8 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "create_group", "group_id": "ops", "label": "Operations", "description": "Read-only operational insight"},
             {"operation": "update_group", "group_id": "ops", "label": "Operations", "description": "", "expected_revision": 1},
             {"operation": "delete_group", "group_id": "ops", "expected_revision": 1},
+            {"operation": "delete_connector", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
+            {"operation": "delete_connector", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
             {"operation": "create_namespace", "namespace": {"name": "Shared", "groups": []}},
             {"operation": "update_namespace", "namespace_id": NAMESPACE_ID,
              "namespace": {"name": "Shared", "groups": [], "expected_revision": 1}},
@@ -420,6 +426,28 @@ def test_tools_list_publishes_independently_usable_operation_branches(
         assert not validator.is_valid({"request": {**request, "operation": "unknown"}})
         for required in branch["required"]:
             assert not validator.is_valid({"request": {key: value for key, value in request.items() if key != required}})
+
+
+@pytest.mark.parametrize("tool, operation", [
+    ("admin_inspect", "check_connector_connectivity"),
+    ("admin_inspect", "read_connector_authentication_status"),
+    ("admin_apply", "refresh_connector_discovery"),
+])
+def test_downstream_operations_accept_only_saved_downstream_references(
+    descriptors: dict[str, Tool], tool: str, operation: str,
+) -> None:
+    validator = Draft202012Validator(descriptors[tool].input_schema)
+    connector = {"connector_kind": "downstream_mcp", "connector_id": "docs"}
+    request = {"operation": operation, "connector": connector}
+    validator.validate({"request": request})
+    for invalid in (
+        {"connector": CONNECTOR},
+        {"connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
+        {"connector": {**connector, "connector_id": ""}},
+        {"connector": {**connector, "endpoint_url": "https://other.example/mcp"}},
+        {"endpoint_url": "https://other.example/mcp"}, {"headers": {}}, {"credential": "not-accepted"},
+    ):
+        assert not validator.is_valid({"request": {**request, **invalid}})
 
 
 def test_permission_patch_schema_keeps_grant_fields_visible_to_clients(descriptors: dict[str, Tool]) -> None:

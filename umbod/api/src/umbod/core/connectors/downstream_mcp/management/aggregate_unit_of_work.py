@@ -38,6 +38,7 @@ from umbod.core.publishing.stores.schema import (
     PublicationStateRecord,
 )
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameValidator
+from umbod.core.activation.stores.service import SessionActivationReader
 from umbod.core.activation.stores.schema import (
     CAPABILITY_ACTIVATION_STATE_CAPABILITY_KEY,
     CAPABILITY_ACTIVATION_STATE_CAPABILITY_KIND,
@@ -499,7 +500,7 @@ async def _update_metadata(
     return definition
 
 
-async def _delete(
+async def delete_downstream_in_session(
     session: DatabaseSession,
     command: DeleteDownstreamConnectorAggregate,
     fault: DownstreamConnectorMutationFault,
@@ -526,6 +527,7 @@ async def _delete(
         fault(phase)
         await session.delete(table, DeleteQuery(Equals(field, command.connector_id)))
     await setup.close_deleted_setups_in_session(session, command.connector_id)
+    await _record_change(session, command.connector_id, fault)
 
 
 async def _admit_discovery(session: DatabaseSession, connector_id: str, cipher: TextCipher) -> DiscoveryAdmission:
@@ -610,7 +612,8 @@ class DownstreamConnectorUnitOfWorkService:
         )
 
     async def delete(self, command: DeleteDownstreamConnectorAggregate) -> None:
-        await self._run(lambda session: _delete(session, command, self._context.fault), command.connector_id)
+        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await delete_downstream_in_session(session, command, self._context.fault)
 
     async def invalidate(self, command: InvalidateDownstreamConnectorAggregate) -> None:
         async def mutate(session: DatabaseSession) -> None:
@@ -643,27 +646,25 @@ class DownstreamConnectorUnitOfWorkService:
                 )
             await _validate_published_namespace(session, command.native_identities)
             await _write_health(session, command.health, self._context.fault)
-            # A failed discovery is not an authoritative empty tool catalog.
-            if isinstance(command.catalog, ToolCatalogSnapshot):
-                await _reconcile_activation(
-                    session, command.connector_id, command.operation_names, self._context.fault, "tool"
-                )
-                for kind, names in (
-                    ("prompt", tuple(prompt.name for prompt in command.catalog.prompts)),
-                    ("resource", tuple(resource.uri for resource in command.catalog.resources)),
-                    ("resource_template", tuple(template.uri_template for template in command.catalog.resource_templates)),
-                ):
-                    await _reconcile_activation(session, command.connector_id, names, self._context.fault, kind)
+            if command.preserve_activation:
+                await command.require_retained_activation(SessionActivationReader(session, CAPABILITY_ACTIVATION_STATE_TABLE))
+                return
+            for kind, names in command.activation_keys():
+                await _reconcile_activation(session, command.connector_id, names, self._context.fault, kind)
 
         await self._run(mutate, command.connector_id)
 
     async def _run[Result](self, mutation: Callable[[DatabaseSession], Awaitable[Result]], connector_id: str) -> Result:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             result = await mutation(session)
-            await advance_discovery_generation(session, connector_id)
-            self._context.fault("event")
-            await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", connector_id))
+            await _record_change(session, connector_id, self._context.fault)
             return result
+
+
+async def _record_change(session: DatabaseSession, connector_id: str, fault: DownstreamConnectorMutationFault) -> None:
+    await advance_discovery_generation(session, connector_id)
+    fault("event")
+    await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", connector_id))
 
 
 def utc_clock() -> datetime:

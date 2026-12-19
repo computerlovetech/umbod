@@ -43,17 +43,19 @@ class GroupPermissionManagementService:
     async def update_group_permissions(
         self, request: UpdateGroupPermissionsRequest
     ) -> PermissionChangeResult:
-        eligibility = await _validate_patch(
-            self._catalog, ConnectorPermissionPatch(request.connectors, request.capabilities)
-        )
+        patch = ConnectorPermissionPatch(request.connectors, request.capabilities)
+        targets = await self._store.grant_targets(patch)
+        eligibility = await _validate_patch(self._catalog, patch)
         if eligibility != "eligible":
             return PermissionChangeResult(
                 status="rejected", group_id=request.group_id,
                 message=_UNKNOWN_TARGET_MESSAGES[eligibility],
             )
         try:
-            await self._store.update_group_permissions(request)
+            written = await self._store.write_validated_group_permissions(request, targets)
         except ManagedConnectorNotFound:
+            written = False
+        if not written:
             return PermissionChangeResult(status="rejected", group_id=request.group_id, message="Unknown connector")
         return self._applied(request.group_id)
 
@@ -129,13 +131,14 @@ class ExistingGroupPermissionPatchService:
         self, group: GroupInstance, patch: ConnectorPermissionPatch
     ) -> ConnectorPermissionPatchResult:
         try:
+            targets = await self._store.grant_targets(patch)
             eligibility = await _validate_patch(self._catalog, patch)
             if eligibility != "eligible":
                 return eligibility
             exposure = await self._validate_exposures(patch)
             if exposure != "eligible":
                 return exposure
-            write = await self._store.write_existing_group_permissions(group, patch)
+            write = await self._store.write_existing_group_permissions(group, patch, targets)
         except ManagedConnectorNotFound:
             return ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
         except (

@@ -26,6 +26,7 @@ from umbod.mcp.tools.errors import operation_rejected
 
 from .connector_configuration.errors import configuration_rejection_error
 from .operation_results import PortableState
+from .revisions import RevisionOperations
 
 
 class PortableOperations:
@@ -36,7 +37,9 @@ class PortableOperations:
         administration: Callable[[], AbstractAsyncContextManager[ManagedPortableAdministration]],
         mutation: CapabilityMutation,
         exposure: ExposureReader,
+        revisions: RevisionOperations,
     ) -> None:
+        self.revisions = revisions
         self._mutation = mutation
         self._exposure = exposure
         self._access = access

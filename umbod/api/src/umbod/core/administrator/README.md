@@ -7,6 +7,7 @@ description: Transport-neutral administrator discovery, inspection and changes.
 # Files
 
 - [__init__.py](./__init__.py) — Public core administrator contracts.
+- [connector_deletion.py](./connector_deletion.py) — Bind approval to the reviewed snapshot and call the same transactional deletion services as REST.
 - [operations.py](./operations.py) — Authorized workspace discovery, public MCP registry search, inspection and exact grant changes.
 - [grant_assignments.py](./grant_assignments.py) — Exact stored group assignments and typed grant write outcomes.
 - [group_grants.py](./group_grants.py) — Inspect stored grants and their group instance in one snapshot, and dispatch exact skill writes.

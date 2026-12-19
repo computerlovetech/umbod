@@ -4,14 +4,14 @@ from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorDeleteBlocked,
-    DownstreamConnectorUnitOfWork,
+    DeleteDownstreamConnectorAggregate,
     InMemoryDownstreamConnectorUnitOfWork,
 )
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, CONNECTOR_HEALTH_TABLE, ConnectorDefinitionStoreService, ConnectorHealthStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
 from tests.persistence_runtime import create_inmemory_runtime
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import AsyncMock
+from tests.support.downstream_mcp_aggregates import _command, _database_harness
 import pytest
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError, PublicToolNameValidator
 from umbod.core.activation import (
@@ -27,8 +27,10 @@ from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, P
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, ReplaceToolCatalog, SaveConnectorDefinition
 
-from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
-from umbod.core.permissions.ports import GroupPermissionReader
+from umbod.core.permissions.domain import (
+    CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionUpdate, UpdateGroupPermissionsRequest,
+)
+from umbod.core.permissions.factories import create_group_permission_store
 
 class PublicToolIdentitySourceFake:
 
@@ -90,14 +92,6 @@ class ActivationFake:
             or ref.capability_key in allowed
         }
 
-class PermissionsFake:
-
-    async def list_all_group_permissions(self) -> tuple[Any, ...]:
-        return ()
-
-    def list_group_permissions(self, group_id: str) -> Any:
-        raise KeyError(group_id)
-
 class EventStreamFake:
 
     def __init__(self) -> None:
@@ -131,7 +125,7 @@ class FailOnceProxy:
 
 class DownstreamConnectorFixture:
 
-    def __init__(self, definitions: Any, credentials: Any, catalogs: Any, health: Any, discovery: Any, activation_store: Any, publishing: Any, activation: Any, permissions: Any, ids: Any, identities: Any, probe: Any, unit_of_work: Any, native_identities: tuple[Any, ...]=()) -> None:
+    def __init__(self, definitions: Any, credentials: Any, catalogs: Any, health: Any, discovery: Any, activation_store: Any, publishing: Any, activation: Any, ids: Any, identities: Any, probe: Any, unit_of_work: Any, native_identities: tuple[Any, ...]=()) -> None:
         self.queries = DownstreamConnectorQueries(definitions, credentials, catalogs, health, publishing)
         preparation = DownstreamConnectorPreparation(probe)
         self.creator = DownstreamConnectorCreator(definitions, ids, identities, preparation, unit_of_work)
@@ -139,7 +133,7 @@ class DownstreamConnectorFixture:
         identity_source = PublicToolIdentitySourceFake(native_identities)
         self.updater = DownstreamConnectorUpdater(credentials, publishing, unit_of_work, preparation, self.queries, validator, identity_source)
         self.publisher = DownstreamConnectorPublisher(publishing, self.queries, unit_of_work, identity_source, "")
-        self.deleter = DownstreamConnectorDeleter(permissions, unit_of_work, self.queries)
+        self.unit_of_work = unit_of_work
 
     async def create(self, request: Any) -> Any:
         return await self.creator.create(request)
@@ -151,8 +145,10 @@ class DownstreamConnectorFixture:
     async def publish(self, connector_id: str) -> None:
         await self.publisher.publish(connector_id)
 
-    async def delete(self, connector_id: str) -> ConnectorDefinition | DownstreamConnectorDeleteBlocked:
-        return await self.deleter.delete(connector_id)
+    async def delete(self, connector_id: str) -> ConnectorDefinition:
+        current = await self.get(connector_id)
+        await self.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id=connector_id))
+        return current
 
     async def get(self, connector_id: str) -> Any:
         return await self.queries.get(connector_id)
@@ -185,7 +181,7 @@ def service(definitions: Any, credentials: Any, catalogs: Any, health: Any, nati
     publishing = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
     events = EventStreamFake()
     activation = ActivationFake()
-    return (DownstreamConnectorFixture(definitions, credentials, catalogs, health, UnusedDiscovery(), activation, publishing, activation, PermissionsFake(), FixedIdGenerator(), AvailableIdentities(), SuccessfulDownstreamMcpProbe(), InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activation, publishing, lambda phase: None, InMemoryPersonalConnectionStore(), configurations, personal_policies, personal_access, events, setup), native_identities), definitions, credentials, catalogs, health, publishing, events)
+    return (DownstreamConnectorFixture(definitions, credentials, catalogs, health, UnusedDiscovery(), activation, publishing, activation, FixedIdGenerator(), AvailableIdentities(), SuccessfulDownstreamMcpProbe(), InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activation, publishing, lambda phase: None, InMemoryPersonalConnectionStore(), configurations, personal_policies, personal_access, events, setup), native_identities), definitions, credentials, catalogs, health, publishing, events)
 
 def standard_service() -> tuple[DownstreamConnectorFixture, Any, Any, Any, Any, ConnectorPublishingStoreService, EventStreamFake]:
     return service(ConnectorDefinitionStoreService(create_inmemory_runtime().database, CONNECTOR_DEFINITION_TABLE), EncryptedCredentialStoreService(create_inmemory_runtime().database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('phase-two-secret')), ToolCatalogStoreService(create_inmemory_runtime().database, TOOL_CATALOG_TABLE), ConnectorHealthStoreService(create_inmemory_runtime().database, CONNECTOR_HEALTH_TABLE))
@@ -342,28 +338,19 @@ async def test_update_partial_failure_restores_definition_and_credential() -> No
 
 @pytest.mark.asyncio
 async def test_delete_reports_connector_and_tool_grants_before_mutating() -> None:
-    connector_service, _, _, _, _, _, _ = standard_service()
-    await create_configured(connector_service)
-    permissions = AsyncMock(spec=GroupPermissionReader)
-    permissions.list_all_group_permissions.return_value = (
-        GroupPermissionSet(group_id='z-connector', connector_ids=('alpha',), capabilities=()),
-        GroupPermissionSet(
-            group_id='a-tool', connector_ids=(),
-            capabilities=(ConnectorCapabilityRef('alpha', 'tool', 'search'),),
-        ),
-        GroupPermissionSet(
-            group_id='unaffected', connector_ids=('other',),
-            capabilities=(ConnectorCapabilityRef('alpha', 'prompt', 'search'),),
-        ),
-    )
-    unit_of_work = AsyncMock(spec=DownstreamConnectorUnitOfWork)
-    deleter = DownstreamConnectorDeleter(permissions, unit_of_work, connector_service.queries)
-
-    result = await deleter.delete('alpha')
-
-    assert result == DownstreamConnectorDeleteBlocked('alpha', ('a-tool', 'z-connector'))
-    unit_of_work.delete.assert_not_awaited()
-    assert await connector_service.get('alpha') == definition('https://example.test/mcp')
+    database = create_inmemory_runtime().database
+    harness = await _database_harness(database, lambda phase: None)
+    await harness.unit_of_work.create(_command())
+    permissions = await create_group_permission_store(database)
+    await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
+        "z-connector", (ConnectorPermissionUpdate("alpha", "enabled"),), (),
+    ))
+    for group, kind in (("a-tool", "tool"), ("unaffected", "prompt")):
+        grant = CapabilityPermissionUpdate(ConnectorCapabilityRef("alpha", kind, "search"), "enabled")
+        await permissions.update_group_permissions(UpdateGroupPermissionsRequest(group, (), (grant,)))
+    result = await DownstreamConnectorDeleter(database).delete("alpha")
+    assert result == DownstreamConnectorDeleteBlocked("alpha", ("a-tool", "z-connector"))
+    assert (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
 
 
 @pytest.mark.asyncio

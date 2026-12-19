@@ -17,7 +17,7 @@ from umbod.core.connectors.portable.setup.inspection import inspect_portable_set
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.core.persistence import Database
 
-from .administrator.operation_results import OperationResult
+from .administrator.envelopes import OperationResult
 from .connector_setup_contracts import DownstreamConfiguration, DownstreamReference, NativeReference, SetupContract, SetupRevision
 
 

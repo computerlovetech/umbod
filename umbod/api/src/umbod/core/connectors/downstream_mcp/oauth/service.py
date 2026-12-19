@@ -206,7 +206,7 @@ class OAuthService:
                     and document.client_info.client_id == CLIENT_METADATA_URL
                 ),
             ),
-            "has_authorization": document.tokens is not None,
+            "has_authorization": document.has_authorization,
             "has_refresh_token": bool(
                 document.tokens and document.tokens.refresh_token
             ),

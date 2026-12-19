@@ -17,7 +17,7 @@ from umbod.core.system_settings import SettingsStorageUnavailable
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
 from umbod.mcp.tools.errors import BuiltinToolRejected
 
-from .administrator.operation_results import AdminResponse, OperationResult
+from .administrator.envelopes import AdminResponse, OperationResult
 from .connector_setup_contracts import (
     PREPARE_OUTPUT, PRESENT_REVIEW_LINK, RECOVER_PREPARE, STATUS_OUTPUT, AttentionOutput,
     ConfigureDownstreamMcp, ConfigureNative, DownstreamAttentionOutput, NativeReference,

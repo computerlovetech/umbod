@@ -4,6 +4,8 @@ from dataclasses import replace
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled, InMemoryPersonalConnectionStore
 from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
 from umbod.core.activation import ActivationStatus, CapabilityRef
+from umbod.core.capabilities.domain import CapabilityKind
+from umbod.core.connectors.downstream_mcp.management.unit_of_work import DiscoveryActivationConflict
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import ApplyDiscoveredCatalog, DeleteCatalog, InvalidateDownstreamConnectorAggregate
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError
 from umbod.core.connectors.downstream_mcp.models import ConnectorUnhealthy
@@ -349,3 +351,37 @@ async def test_catalog_generation_rejects_a_later_commit_even_when_content_is_id
     persisted = await harness.catalogs.get(ConnectorIdQuery(connector_id="alpha"))
     assert isinstance(persisted, ToolCatalogFound)
     assert persisted.snapshot == newer
+
+
+@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("kind", ("tool", "prompt", "resource", "resource_template"))
+@pytest.mark.parametrize("status", (ActivationStatus.ENABLED, ActivationStatus.DISABLED))
+@pytest.mark.asyncio
+async def test_guarded_commit_rejects_loss_of_activation_saved_after_admission(
+    tmp_path: Path,
+    factory: Callable[[Path, Callable[[str], None]], Awaitable[AggregateHarness]],
+    kind: CapabilityKind,
+    status: ActivationStatus,
+) -> None:
+    harness = await factory(tmp_path, lambda phase: None)
+    await harness.unit_of_work.create(_published_prefix_command("alpha", "Alpha"))
+    admission = await harness.unit_of_work.admit_discovery("alpha")
+    attempted_at = datetime(2026, 2, 1, tzinfo=UTC)
+    command = ApplyDiscoveredCatalog(
+        admission=admission, native_identities=(), connector_id="alpha",
+        catalog=ToolCatalogSnapshot(connector_id="alpha", discovered_at=attempted_at, tools=()),
+        health=ConnectorHealthy(connector_id="alpha", checked_at=attempted_at),
+        operation_names=(), preserve_activation=True,
+    )
+    await harness.activations.set_status(CapabilityRef("downstream_mcp", "alpha", kind, "search"), status)
+    query = ConnectorIdQuery(connector_id="alpha")
+    health = await harness.health.get(query)
+    events = await harness.events.list_after(0, 100)
+
+    with pytest.raises(DiscoveryActivationConflict):
+        await harness.unit_of_work.apply_discovery(command)
+
+    assert await harness.unit_of_work.admit_discovery("alpha") == admission
+    assert await harness.health.get(query) == health
+    assert await harness.events.list_after(0, 100) == events
+    assert await harness.activations.get_connector_statuses("downstream_mcp", "alpha", kind) == {"search": status}

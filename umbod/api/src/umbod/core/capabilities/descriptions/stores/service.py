@@ -126,26 +126,33 @@ class ConnectorCapabilityDescriptionOverrideStoreService:
 
     async def delete(self, key: ConnectorCapabilityDescriptionKey) -> None:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            row = await session.find_one(
-                self._table,
-                Query(
-                    filter=Equals(CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID, key.connector_id),
-                    projection=AllFields(),
-                    ordering=Unordered(),
+            await self.delete_in_session(session, self._table, key)
+
+    @classmethod
+    async def delete_in_session(
+        cls, session: DatabaseSession, table: Table[CapabilityDescriptionOverrideRecord, CapabilityDescriptionOverrideKey],
+        key: ConnectorCapabilityDescriptionKey,
+    ) -> None:
+        row = await session.find_one(
+            table,
+            Query(
+                filter=Equals(CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID, key.connector_id),
+                projection=AllFields(),
+                ordering=Unordered(),
+            ),
+        )
+        if row is not None:
+            cls._ensure_kind(key, row)
+            await session.delete(
+                table,
+                DeleteQuery(
+                    Equals(CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID, key.connector_id)
                 ),
             )
-            if row is not None:
-                self._ensure_kind(key, row)
-                await session.delete(
-                    self._table,
-                    DeleteQuery(
-                        Equals(CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID, key.connector_id)
-                    ),
-                )
 
-                await append_event_in_session(session, connector_capability_description_override_changed_event(
-                    key.kind, key.connector_id, "clear", row.revision + 1,
-                ))
+            await append_event_in_session(session, connector_capability_description_override_changed_event(
+                key.kind, key.connector_id, "clear", row.revision + 1,
+            ))
 
     async def _compare_and_swap(
         self,

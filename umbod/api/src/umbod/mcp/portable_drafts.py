@@ -72,12 +72,12 @@ class PortableDraftAccess:
 
     def has_author(self) -> bool:
         try:
-            self._author()
+            self.require_author()
         except DraftAuthorRequired:
             return False
         return True
 
-    def _author(self) -> AdministratorDraftAuthor:
+    def require_author(self) -> AdministratorDraftAuthor:
         try:
             context = get_context()
         except RuntimeError:
@@ -124,7 +124,7 @@ class PortableDraftAccess:
         return await self.discoverable()
 
     async def require(self) -> AdministratorDraftAuthor:
-        caller = self._author()
+        caller = self.require_author()
         if not await self._enabled():
             raise _rejected("portable_drafts_disabled", "Portable connector drafts are unavailable. Rediscover tools once an administrator has enabled them.", RetryAdvice.NEVER)
         return caller

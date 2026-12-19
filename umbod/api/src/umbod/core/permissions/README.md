@@ -19,6 +19,7 @@ description: Group permission contracts, assignable target policies and persiste
 - [runtime.py](./runtime.py) — In-memory group grants and runtime access resolution.
 - [stores](./stores/) — Grant persistence and scoped query builders.
 - [stores/service.py](./stores/service.py) — Atomic grant and revision-checked connector exposure changes for registered groups.
+- [stores/connector_grants.py](./stores/connector_grants.py) — Connector and capability grant checks inside deletion transactions.
 - [stores/grant_reader.py](./stores/grant_reader.py) — Explicit grants from legacy rows for a validated group instance within a read snapshot.
 
 # Related links

@@ -7,6 +7,7 @@ from umbod.core.permissions.domain import (
     ConnectorPermissionPatch,
     ConnectorPermissionPatchFailure,
     ConnectorPermissionPatchResult,
+    GrantTargetSnapshot,
     GroupPermissionSet,
     GroupPermissionSummary,
     UpdateGroupPermissionsRequest,
@@ -30,9 +31,13 @@ class ExistingGroupPermissionPatcher(Protocol):
 type ConnectorPermissionPatchWriteResult = Literal["changed", "unchanged"] | ConnectorPermissionPatchFailure
 
 
-class ExistingGroupPermissionPatchStore(Protocol):
+class GrantTargetReader(Protocol):
+    async def grant_targets(self, patch: ConnectorPermissionPatch) -> GrantTargetSnapshot: ...
+
+
+class ExistingGroupPermissionPatchStore(GrantTargetReader, Protocol):
     async def write_existing_group_permissions(
-        self, group: GroupInstance, patch: ConnectorPermissionPatch
+        self, group: GroupInstance, patch: ConnectorPermissionPatch, targets: GrantTargetSnapshot,
     ) -> ConnectorPermissionPatchWriteResult: ...
 
 
@@ -42,7 +47,11 @@ class GroupPermissionReader(GroupPermissionLookup, Protocol):
     async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]: ...
 
 
-class GroupPermissionStore(GroupPermissionReader, Protocol):
+class GroupPermissionStore(GroupPermissionReader, GrantTargetReader, Protocol):
+    async def write_validated_group_permissions(
+        self, request: UpdateGroupPermissionsRequest, targets: GrantTargetSnapshot,
+    ) -> bool: ...
+
     async def update_group_permissions(self, request: UpdateGroupPermissionsRequest) -> None: ...
 
 

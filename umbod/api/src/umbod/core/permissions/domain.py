@@ -124,6 +124,12 @@ class ConnectorPermissionPatch:
     exposures: tuple[GroupExposureUpdate, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class GrantTargetSnapshot:
+    connector_ids: frozenset[str]
+    downstream_revisions: dict[str, int]
+
+
 class ConnectorPermissionPatchFailure(StrEnum):
     INVALID_PROVIDER_KEY = "invalid_provider_key"
     DIRECT_TOOLS_REQUIRED = "direct_tools_required"

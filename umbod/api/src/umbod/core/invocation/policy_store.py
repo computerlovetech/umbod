@@ -210,6 +210,16 @@ async def compare_and_set_invocation_policies(
     return tuple(records)
 
 
+async def connector_policy_revisions(
+    session: ReadSession, connector_kind: ConnectorKind, connector_id: str,
+) -> tuple[tuple[str, int], ...]:
+    rows = await session.find_many(
+        CONNECTOR_INVOCATION_POLICY_TABLE,
+        Query(AllOf((Equals(_KIND, connector_kind), Equals(_CONNECTOR_ID, connector_id))), _ALL, Unordered()),
+    )
+    return tuple(sorted((row.operation_name, row.revision) for row in rows))
+
+
 async def delete_connector_invocation_policies(
     session: DatabaseSession, connector_kind: ConnectorKind, connector_id: str
 ) -> None:

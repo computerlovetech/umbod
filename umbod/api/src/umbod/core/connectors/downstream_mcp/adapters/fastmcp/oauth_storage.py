@@ -14,6 +14,15 @@ class AuthorizationDocument(Model):
     metadata: OAuthMetadata | None = None
     authorization_server: str | None = None
 
+    @property
+    def has_authorization(self) -> bool:
+        return self.tokens is not None
+
+    @classmethod
+    def for_endpoint(cls, authorization: SecretStr, endpoint_url: str) -> "AuthorizationDocument | None":
+        document = cls.model_validate_json(authorization.get_secret_value())
+        return document if document.endpoint_url == endpoint_url else None
+
 
 class ConnectorOAuthStorage(Protocol):
     document: AuthorizationDocument

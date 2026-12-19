@@ -213,7 +213,11 @@ async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submi
         managed = await store.submit(submission)
         assert isinstance(managed, ManagedConnectorReceipt)
 
+        overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+        key = ConnectorCapabilityDescriptionKey(kind="portable", connector_id=portable_permission_id(managed.connector_id))
+        await overrides.set(SetCapabilityDescriptionOverride(key=key, description="Custom description", expected_revision=0))
         deleted = await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
+        assert (await overrides.get(key)).revision == 0
 
         assert deleted is ManagedConnectorDeletionResult.DELETED
         assert await store.find_submission(original) is ManagedSubmissionMissing.NOT_SUBMITTED
@@ -225,7 +229,9 @@ async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submi
         assert original_source.source == "probe"
         assert revised_source.source == "revised probe"
         events = await DatabaseEventStream(database).list_after(0, 10)
-        (deleted,) = events
+        _, cleared, deleted = events
+        assert cleared.event.event_type == "connector.capability_description_override.changed"
+        assert cleared.event.metadata["action"] == "clear"
         assert deleted.event.event_type == "connector.discovery.changed"
         assert deleted.event.metadata == {
             "connector_kind": "portable", "connector_id": portable_permission_id(managed.connector_id),

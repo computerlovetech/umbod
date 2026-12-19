@@ -6,6 +6,7 @@ description: "Neutral encrypted stores, atomic lifecycle mutations and credentia
 
 # Files
 
+- [personal_deletion.py](./personal_deletion.py) — Bind deletion to saved personal configuration and encrypted connections without decrypting credentials.
 - [factory.py](./factory.py) — Application-scoped store bundle composition.
 - [ports.py](./ports.py) — Shared connector persistence contracts.
 - [schema.py](./schema.py) — Definition, credential, connection and catalogue tables.

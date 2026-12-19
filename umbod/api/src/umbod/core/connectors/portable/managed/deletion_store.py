@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from umbod.core.activation.stores.schema import (
@@ -5,22 +6,12 @@ from umbod.core.activation.stores.schema import (
     CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND,
     CAPABILITY_ACTIVATION_STATE_TABLE,
 )
-from umbod.core.capabilities.descriptions.stores.schema import (
-    CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID,
-    CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_KIND,
-    CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
-)
+from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
+from umbod.core.capabilities.descriptions.stores.schema import CAPABILITY_DESCRIPTION_OVERRIDE_TABLE
+from umbod.core.capabilities.descriptions.stores.service import ConnectorCapabilityDescriptionOverrideStoreService
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy_store import delete_connector_invocation_policies
-from umbod.core.permissions.stores.schema import (
-    CAPABILITY_PERMISSION_CONNECTOR_ID,
-    CAPABILITY_PERMISSION_GROUP_ID_PROJECTION,
-    CAPABILITY_PERMISSION_KIND,
-    CAPABILITY_PERMISSION_TABLE,
-    CONNECTOR_PERMISSION_CONNECTOR_ID,
-    CONNECTOR_PERMISSION_GROUP_ID_PROJECTION,
-    CONNECTOR_PERMISSION_TABLE,
-)
+from umbod.core.permissions.stores.connector_grants import connector_grant_groups
 from umbod.core.persistence import (
     AllOf,
     Database,
@@ -30,10 +21,7 @@ from umbod.core.persistence import (
     PersistenceBusyError,
     PersistenceDecodingError,
     PersistenceOperationError,
-    Query,
-    ReadSession,
     TransactionMode,
-    Unordered,
 )
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_TABLE
 
@@ -76,37 +64,29 @@ class DatabaseManagedConnectorDeletion:
         write_started = False
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                managed = await read_managed_connector(session, connector_id)
-                permission_id = portable_permission_id(connector_id)
-                if await _has_grants(session, permission_id):
-                    return ManagedConnectorDeletionResult.HAS_GRANTS
-                write_started = True
-                await _delete_shared_state(session, permission_id)
-                await _delete_managed_state(session, managed.connector_id, managed.draft_id)
-                await emit_discovery_change(session, connector_id)
+                result = await self.delete_in_session(session, connector_id, capabilities="tools")
+                write_started = result == ManagedConnectorDeletionResult.DELETED
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
             if write_started:
                 raise ManagedConnectorDeletionUnconfirmed() from None
             raise ManagedCatalogUnavailable() from None
+        return result
+
+    @staticmethod
+    async def delete_in_session(
+        session: DatabaseSession, connector_id: UUID, *, capabilities: Literal["tools", "all"],
+    ) -> ManagedConnectorDeletionResult:
+        managed = await read_managed_connector(session, connector_id)
+        permission_id = portable_permission_id(connector_id)
+        if await connector_grant_groups(session, permission_id, capabilities=capabilities):
+            return ManagedConnectorDeletionResult.HAS_GRANTS
+        try:
+            await _delete_shared_state(session, permission_id)
+            await _delete_managed_state(session, managed.connector_id, managed.draft_id)
+            await emit_discovery_change(session, connector_id)
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            raise ManagedConnectorDeletionUnconfirmed() from None
         return ManagedConnectorDeletionResult.DELETED
-
-
-async def _has_grants(session: ReadSession, permission_id: str) -> bool:
-    connector_grant = await session.find_one(
-        CONNECTOR_PERMISSION_TABLE,
-        Query(Equals(CONNECTOR_PERMISSION_CONNECTOR_ID, permission_id), CONNECTOR_PERMISSION_GROUP_ID_PROJECTION, Unordered()),
-    )
-    if connector_grant is not None:
-        return True
-    tool_grant = await session.find_one(
-        CAPABILITY_PERMISSION_TABLE,
-        Query(
-            AllOf((Equals(CAPABILITY_PERMISSION_CONNECTOR_ID, permission_id), Equals(CAPABILITY_PERMISSION_KIND, "tool"))),
-            CAPABILITY_PERMISSION_GROUP_ID_PROJECTION,
-            Unordered(),
-        ),
-    )
-    return tool_grant is not None
 
 
 async def _delete_shared_state(session: DatabaseSession, permission_id: str) -> None:
@@ -119,12 +99,9 @@ async def _delete_shared_state(session: DatabaseSession, permission_id: str) -> 
         ))),
     )
     await delete_connector_invocation_policies(session, "portable", permission_id)
-    await session.delete(
-        CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
-        DeleteQuery(AllOf((
-            Equals(CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_KIND, "portable"),
-            Equals(CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID, permission_id),
-        ))),
+    await ConnectorCapabilityDescriptionOverrideStoreService.delete_in_session(
+        session, CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
+        ConnectorCapabilityDescriptionKey(kind="portable", connector_id=permission_id),
     )
 
 

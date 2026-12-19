@@ -25,6 +25,7 @@ from umbod.core.persistence import (
     NoFilter,
     OrderBy,
     Query,
+    ReadSession,
     Table,
     TransactionMode,
     Unordered,
@@ -76,10 +77,8 @@ class ConnectorDefinitionStoreService:
     async def get(
         self, query: ConnectorIdQuery
     ) -> ConnectorDefinitionFound | ConnectorDefinitionMissing:
-        row = await self._find(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, query.connector_id))
-        if row is None:
-            return ConnectorDefinitionMissing(connector_id=query.connector_id)
-        return ConnectorDefinitionFound(definition=_decode_definition(row))
+        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
+            return await read_definition_in_session(session, self._table, query.connector_id)
 
     async def list(self) -> ConnectorDefinitionList:
         async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
@@ -135,6 +134,17 @@ class ConnectorDefinitionStoreService:
                     ordering=Unordered(),
                 ),
             )
+
+
+async def read_definition_in_session(
+    session: ReadSession, table: Table[ConnectorDefinitionRecord, ConnectorDefinitionKey], connector_id: str,
+) -> ConnectorDefinitionFound | ConnectorDefinitionMissing:
+    row = await session.find_one(
+        table, Query(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, connector_id), AllFields(), Unordered()),
+    )
+    if row is None:
+        return ConnectorDefinitionMissing(connector_id=connector_id)
+    return ConnectorDefinitionFound(definition=_decode_definition(row))
 
 
 def _decode_definition(record: ConnectorDefinitionRecord) -> ConnectorDefinition:

@@ -61,7 +61,7 @@ class ConnectorRefreshJob:
         )
         try:
             command = build_discovery_commit(
-                admission, result, await self._identity_source.identities(), KeepCatalog(),
+                admission, result, await self._identity_source.identities(), KeepCatalog(), preserve_activation=False,
             )
             if isinstance(command, DiscoveryResultConnectorMismatch):
                 return RefreshRejected(RefreshFailureDiagnostic("connector_mismatch", DiscoveryEvidenceUnavailable()))

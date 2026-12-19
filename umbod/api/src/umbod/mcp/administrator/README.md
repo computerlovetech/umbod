@@ -6,6 +6,7 @@ description: Shared administrator tool composition, authorization and operation 
 
 # Files
 
+- [revisions.py](./revisions.py) — Author checks and safe projections for portable revision status and comparison.
 - [composition.py](./composition.py) — Administrator tools, request-scoped public MCP registry access and portable authoring for both hosting modes.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.
@@ -13,12 +14,17 @@ description: Shared administrator tool composition, authorization and operation 
 - [internal_exposure.py](./internal_exposure.py) — Administrator access and revision checks for filesystem and agent behaviour tool exposure.
 - [personal_tools.py](./personal_tools.py) — Administrator review and revision-checked activation of discovered personal MCP contracts.
 - [confirmation.py](./confirmation.py) — Caller-bound human approval and authorization recheck for direct administrator changes.
+- [downstream.py](./downstream.py) — Anonymous endpoint checks, local authentication status and guarded shared capability discovery.
 - [publication.py](./publication.py) — Publication readiness and native and downstream publication through the shared publishers.
 - [portable.py](./portable.py) — Authorizes managed portable inspection, explicit publication and independent tool activation through the same readiness and storage checks as Administration.
-- [operation_facade.py](./operation_facade.py) — Discovery, inspection and change dispatch to administrator operations.
+- [Operations](./operations/README.md) — Register typed handlers by domain, with agent guidance, interaction requirements and recovery instructions.
+- [registry.py](./registry.py) — Derives request and result schemas, dispatch and direct-only visibility from explicit operation registrations.
+- [services.py](./services.py) — Injected application services shared by administrator handlers.
+- [operation_facade.py](./operation_facade.py) — Principal capture, common failures and progress for the three administrator tools.
 - [group_operations.py](./group_operations.py) — Group lifecycle and mandatory elicitation before revision-checked deletion.
-- [operation_inputs.py](./operation_inputs.py) — Typed administrator operation requests.
-- [operation_results.py](./operation_results.py) — Operation-tagged results, including connector-compatible and typed group grant inspection.
+- [operation_inputs.py](./operation_inputs.py) — Shared request base and personal tool and internal exposure inputs.
+- [envelopes.py](./envelopes.py) — Shared result envelopes for administrator operations and connector setup.
+- [operation_results.py](./operation_results.py) — Connector configuration and publication state shared by inspection and write results.
 - [gateway.py](./gateway.py) — Independent administrator and portable authoring providers with caller-specific setup schemas and private invocation handling.
 - [setup_app.py](./setup_app.py) — MCP Apps client negotiation and access to the bundled connector setup resource.
 - [setup_actions.py](./setup_actions.py) — App-only portable settings review, approval and publication of the approved revision.

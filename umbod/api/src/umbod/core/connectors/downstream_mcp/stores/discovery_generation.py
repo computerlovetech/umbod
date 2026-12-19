@@ -1,9 +1,10 @@
+from itertools import batched
 from typing import cast
 
 from pydantic import ConfigDict
 
 from umbod.proxies import Model
-from umbod.core.persistence import AllFields, DatabaseSession, Equals, Field, IntegerCodec, KeyCodec, Query, RowCodec, Table, TableIdentity, TextCodec, Unordered, UpsertCommand
+from umbod.core.persistence import AllFields, DatabaseSession, Equals, Field, IntegerCodec, KeyCodec, OneOf, Query, ReadSession, RowCodec, Table, TableIdentity, TextCodec, Unordered, UpsertCommand
 
 
 class DiscoveryGenerationRecord(Model):
@@ -27,6 +28,16 @@ DISCOVERY_GENERATION_TABLE = Table(
     RowCodec(DiscoveryGenerationRecord, cast(tuple[Field[DiscoveryGenerationRecord, object], ...], (_CONNECTOR_ID, _REVISION))),
     KeyCodec(DiscoveryGenerationKey, cast(tuple[Field[DiscoveryGenerationRecord, object], ...], (_CONNECTOR_ID,))),
 )
+
+
+async def discovery_generations(session: ReadSession, connector_ids: frozenset[str]) -> dict[str, int]:
+    revisions: dict[str, int] = {}
+    for batch in batched(connector_ids, 200):
+        rows = await session.find_many(
+            DISCOVERY_GENERATION_TABLE, Query(OneOf(_CONNECTOR_ID, batch), AllFields(), Unordered()),
+        )
+        revisions.update((row.connector_id, row.revision) for row in rows)
+    return revisions
 
 
 async def discovery_generation(session: DatabaseSession, connector_id: str) -> int:

@@ -1,0 +1,22 @@
+---
+type: Software Module
+title: Administrator operation catalog
+description: Domain handlers and registration for discovery, inspection and changes.
+---
+
+# Files
+
+- [revisions.py](./revisions.py) — Author-only managed portable revision status and gated offline comparison.
+- [__init__.py](./__init__.py) — Combines domain registrations into the three tool registries. Add new domains here, not in the dispatcher.
+- [discovery.py](./discovery.py) — Connector and group inventory, permission targets, public registry search, observed users and namespaces.
+- [connectors.py](./connectors.py) — Configuration and publication handlers with readiness checks for native, downstream and portable connectors.
+- [deletion.py](./deletion.py) — Direct, human-confirmed removal of downstream MCP and managed portable connectors.
+- [downstream.py](./downstream.py) — Downstream connectivity, authentication and shared discovery.
+- [exposure.py](./exposure.py) — Internal provider exposure and personal tool activation.
+- [groups.py](./groups.py) — Membership-independent group metadata, grants and confirmed deletion.
+- [namespaces.py](./namespaces.py) — Shared namespace creation and revision-checked replacement.
+
+# Related modules
+
+- [Registry](../registry.py) — Register a typed async handler with discover, inspect or change. Its request literal and return annotation define both schemas.
+- [Services](../services.py) — Inject dependencies at composition. Handlers receive services, the current principal and a validated request.

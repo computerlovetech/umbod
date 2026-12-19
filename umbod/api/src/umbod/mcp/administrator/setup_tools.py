@@ -22,9 +22,14 @@ from umbod.mcp.connector_setup_inspection import (
 )
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 
-from .operation_inputs import ApplyOperation, InspectOperation
+from .operations import APPLY, AUTHOR_INSPECT, BASE_INSPECT, INSPECT
+from .registry import OperationRegistry
 from .setup_app import with_setup_app
-from .operation_results import AdminResponse, ApplyResult, InspectResult
+from .envelopes import AdminResponse
+
+
+def inspection_description(registry: OperationRegistry) -> str:
+    return f"Inspect one administration target. Set request.operation to one of: {registry.description()}"
 
 
 class AdminSetupTool(Tool):
@@ -38,7 +43,7 @@ class AdminSetupTool(Tool):
         self._setup = setup
         if admin.name == "admin_inspect":
             self._adapter = TypeAdapter(SetupRequest[Annotated[InspectInput | SetupStatusInput, Field(discriminator="operation")]])
-            self.annotations = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+            self.annotations = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
         else:
             self._adapter = TypeAdapter(SetupRequest[PrepareConnectorSetup[PrepareSetupInput]])
         self.parameters, self.output_schema, suffix = _schemas(admin.name, portable=True)
@@ -54,21 +59,28 @@ class AdminSetupTool(Tool):
 def _schemas(name: str, *, portable: bool) -> tuple[dict[str, Any], dict[str, Any], str]:
     if name == "admin_inspect":
         inspection = InspectInput if portable else NonPortableInput
-        request = InspectOperation | inspection | SetupStatusInput
-        result = InspectResult | (INSPECT_OUTPUT | STATUS_OUTPUT if portable else NON_PORTABLE_INSPECT_OUTPUT | NON_PORTABLE_STATUS_OUTPUT)
+        registry = INSPECT if portable else AUTHOR_INSPECT
+        request = registry.request_type | inspection | SetupStatusInput
+        result = registry.response_type | (INSPECT_OUTPUT | STATUS_OUTPUT if portable else NON_PORTABLE_INSPECT_OUTPUT | NON_PORTABLE_STATUS_OUTPUT)
         suffix = f"{INSPECT_DESCRIPTION} {STATUS_DESCRIPTION}"
         if portable:
             suffix += f" {PORTABLE_INSPECT_DESCRIPTION}"
     else:
         proposal = PrepareSetupInput if portable else PrepareNonPortableInput
-        request = ApplyOperation | PrepareConnectorSetup[proposal]
-        result = ApplyResult | (PREPARE_OUTPUT if portable else NON_PORTABLE_OUTPUT)
+        request = APPLY.request_type | PrepareConnectorSetup[proposal]
+        result = APPLY.response_type | (PREPARE_OUTPUT if portable else NON_PORTABLE_OUTPUT)
         suffix = PREPARE_DESCRIPTION
         if portable:
             suffix += f" {PORTABLE_PREPARE_DESCRIPTION}"
     parameters = SetupRequest[Annotated[request, Field(discriminator="operation")]].model_json_schema()
     output = AdminResponse[result].model_json_schema()
     return compress_schema(parameters, prune_titles=True), output, suffix
+
+
+@cache
+def _base_inspection() -> tuple[dict[str, Any], dict[str, Any]]:
+    parameters = SetupRequest[BASE_INSPECT.request_type].model_json_schema()
+    return compress_schema(parameters, prune_titles=True), AdminResponse[BASE_INSPECT.response_type].model_json_schema()
 
 
 class ConnectorAuthoringVisibility(Middleware):
@@ -91,7 +103,11 @@ class ConnectorAuthoringVisibility(Middleware):
             return tool
         if author:
             parameters, output, suffix = _schemas(tool.name, portable=False)
-            description = f"{admin.description} {suffix}"
+            base = inspection_description(AUTHOR_INSPECT) if tool.name == INSPECT.tool else admin.description
+            description = f"{base} {suffix}"
+        elif tool.name == INSPECT.tool:
+            parameters, output = _base_inspection()
+            description = inspection_description(BASE_INSPECT)
         else:
             parameters, output, description = admin.parameters, admin.output_schema, admin.description
         return tool.model_copy(update={"parameters": parameters, "output_schema": output, "description": description})

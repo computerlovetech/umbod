@@ -16,7 +16,7 @@ from umbod.core.connectors.portable.managed.configuration_schema import MAX_HTTP
 from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationType, PortableHttpOrigin
 from umbod.core.connectors.portable.setup import AttentionReason
 from umbod.core.connectors.portable.setup.models import ConfigurationInput
-from umbod.mcp.administrator.operation_results import OperationResult
+from umbod.mcp.administrator.envelopes import OperationResult
 from umbod.proxies import Model
 
 

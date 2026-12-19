@@ -72,10 +72,8 @@ class PersistedConnectorOAuthStorage(_DocumentOAuthStorage):
             raise SignInRequired()
         if not isinstance(result.credential, OAuthCredentialState):
             raise SignInRequired()
-        document = AuthorizationDocument.model_validate_json(
-            result.credential.authorization.get_secret_value()
-        )
-        if document.endpoint_url != self.document.endpoint_url:
+        document = AuthorizationDocument.for_endpoint(result.credential.authorization, self.document.endpoint_url)
+        if document is None:
             raise SignInRequired()
         self.document = document
         self._expected = result.credential.authorization

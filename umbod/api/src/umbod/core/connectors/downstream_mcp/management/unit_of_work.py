@@ -1,6 +1,8 @@
 from typing import Callable, Literal, Protocol, TypedDict
 
+from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.capabilities.tools.names import PublicToolIdentity
+from umbod.core.invocation.tools.configuration_read import ConnectorActivationReader
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamConnectorUnavailableError
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings
 from umbod.core.connectors.downstream_mcp.models import (
@@ -158,6 +160,10 @@ class InvalidateDownstreamConnectorAggregate(DomainModel):
     health: ConnectorHealth
 
 
+class DiscoveryActivationConflict(DownstreamConnectorConflictError):
+    pass
+
+
 class ApplyDiscoveredCatalog(DomainModel):
     admission: DiscoveryAdmission
     native_identities: tuple[PublicToolIdentity, ...]
@@ -165,6 +171,23 @@ class ApplyDiscoveredCatalog(DomainModel):
     catalog: ToolCatalogSnapshot | DeleteCatalog | KeepCatalog
     health: ConnectorHealth
     operation_names: tuple[str, ...]
+    preserve_activation: bool = False
+
+    def activation_keys(self) -> tuple[tuple[CapabilityKind, tuple[str, ...]], ...]:
+        if not isinstance(self.catalog, ToolCatalogSnapshot):
+            return ()
+        return (
+            ("tool", self.operation_names),
+            ("prompt", tuple(prompt.name for prompt in self.catalog.prompts)),
+            ("resource", tuple(resource.uri for resource in self.catalog.resources)),
+            ("resource_template", tuple(template.uri_template for template in self.catalog.resource_templates)),
+        )
+
+    async def require_retained_activation(self, reader: ConnectorActivationReader) -> None:
+        for kind, keys in self.activation_keys():
+            saved = await reader.get_connector_statuses("downstream_mcp", self.connector_id, kind)
+            if saved.keys() - keys:
+                raise DiscoveryActivationConflict(self.connector_id)
 
 
 class DownstreamConnectorUnitOfWork(Protocol):

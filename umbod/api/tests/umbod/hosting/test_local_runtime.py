@@ -2,24 +2,35 @@ import asyncio
 import socket
 from base64 import urlsafe_b64encode
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 from pytest import MonkeyPatch
 
+from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
 from umbod.config import AppConfig, defaults
+from umbod.mcp import runtime_adapters
+from umbod.core.connectors.downstream_mcp.adapters.icon_discovery import FaviconDiscoveringMcpProbe
+from umbod.core.connectors.downstream_mcp.endpoint_access import (
+    AnonymousInitializationSucceeded, McpEndpointAccessCheck, McpEndpointAccessResult, OAuthNotConfirmed,
+)
+from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, ProbeCapabilities
+from umbod.core.mcp_registry import RegistryEndpoint, RegistryPage, RegistryServer
+from umbod.mcp.administrator import composition
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.hosting import create_rest_app, local_runtime, mcp_server
 from umbod.hosting.frontend import mount_frontend
@@ -342,6 +353,105 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 assert runtime["ready"] and runtime["can_publish"] and not runtime["published"]
                 assert not any(tool["enabled"] for tool in runtime["tools"])
                 assert all(secret.encode() not in file.read_bytes() for file in (tmp_path / "state").rglob("*") if file.is_file())
+
+
+async def _admin(agent: Client[Any], tool: str, operation: str, **fields: object) -> Any:
+    response = await agent.call_tool(tool, {"request": {"operation": operation, **fields}})
+    assert response.structured_content is not None
+    assert response.structured_content["result"]["operation"] == operation
+    return response.structured_content["result"]["result"]
+
+
+def _install_downstream_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = FastMCP("Docs")
+
+    @server.tool(name="list-sections")
+    async def list_sections() -> str:
+        return "Getting started"
+
+    client_factory = Mock()
+    client_factory.create.return_value = wrap_proxy_client(Client(server))
+    monkeypatch.setattr(runtime_adapters, "create_downstream_mcp_client_factory", Mock(return_value=client_factory))
+    endpoint = "https://docs.example.test/mcp"
+    listing = RegistryServer(
+        name="test.example/docs", title="Docs", description="Documentation", version="1.0",
+        endpoints=(RegistryEndpoint(url=endpoint, required_headers=()),),
+    )
+    registry = AsyncMock()
+    registry.search.return_value = RegistryPage(servers=(listing,), next_cursor="")
+    monkeypatch.setattr(composition, "open_official_mcp_registry", Mock(return_value=nullcontext(registry)))
+    monkeypatch.setattr(McpEndpointAccessCheck, "check", AsyncMock(return_value=McpEndpointAccessResult(
+        anonymous_initialization=AnonymousInitializationSucceeded(), oauth=OAuthNotConfirmed(),
+    )))
+    probe = AsyncMock(return_value=ProbeCapabilities(endpoint_url=endpoint, capabilities=DiscoveredCapabilities(tools=(
+        DiscoveredCapabilityTool(name="list-sections", title="Sections", description="List sections", input_schema={"type": "object"}),
+    ))))
+    monkeypatch.setattr(FaviconDiscoveringMcpProbe, "probe", probe)
+    monkeypatch.setattr(composition, "create_downstream_mcp_probe", Mock(return_value=Mock(probe=probe)))
+
+
+async def _register_downstream(agent: Client[Any], browser: httpx2.AsyncClient) -> dict[str, str]:
+    page = await _admin(agent, "admin_discover", "search_mcp_registry", term="docs")
+    endpoint = page["servers"][0]["endpoints"][0]["url"]
+    metadata = {"display_name": "Docs", "capability_description": "Documentation", "tool_name_prefix": "docs", "public_path": "/mcp/proxies/docs"}
+    setup = await _admin(agent, "admin_apply", "prepare_connector_setup", proposal={
+        "operation": "create", "connector": {"connector_kind": "downstream_mcp"}, "idempotency_key": str(uuid4()),
+        "configuration": {**metadata, "endpoint_url": endpoint, "authentication": {"auth_type": "none"}},
+    })
+    review = (await browser.get(f"/api/admin/connector-proposals/{setup['setup_id']}")).raise_for_status().json()
+    assert review["authentication"]["auth_type"] == "none" and review["endpoint_url"] == endpoint
+    created = (await browser.post("/api/admin/connectors/mcp", headers={"X-Umbod-Setup-Id": setup["setup_id"]}, json={
+        "metadata": metadata, "configuration": {"endpoint_url": endpoint, "auth_mode": "none"},
+    })).raise_for_status().json()
+    connectors = await _admin(agent, "admin_discover", "list_connectors")
+    return next(row["connector"] for row in connectors if row["connector"]["connector_id"] == created["connector_id"])
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_registered_shared_server_requires_explicit_activation_grant_and_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int,
+) -> None:
+    _install_downstream_server(monkeypatch)
+    async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
+        origin = settings.endpoints.site_base_url
+        async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as browser:
+            token = await _authorize_local_mcp(browser, settings.endpoints.mcp_base_url)
+            transport = StreamableHttpTransport(f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"})
+            async with Client(transport) as agent:
+                connector = await _register_downstream(agent, browser)
+                auth = await _admin(agent, "admin_inspect", "read_connector_authentication_status", connector=connector)
+                assert auth["status"] == "not_required"
+                probe = await _admin(agent, "admin_inspect", "check_connector_connectivity", connector=connector)
+                assert probe["anonymous_initialization"]["kind"] == "anonymous_initialization_succeeded"
+                summary = await _admin(agent, "admin_apply", "refresh_connector_discovery", connector=connector)
+                assert summary["connector"] == connector and "docs.example.test" not in repr(summary)
+                assert summary["tools"] == 1
+                health = await _admin(agent, "admin_inspect", "read_connector_authentication_status", connector=connector)
+                assert health["health"] == {"status": "healthy", "checked_at": summary["discovered_at"]}
+                state = await _admin(agent, "admin_inspect", "read_connector_configuration", connector=connector)
+                assert state["can_publish"] and state["publication_state"] == "unpublished"
+                capability, = state["capabilities"]
+                assert capability["activation_status"] == "disabled"
+                target = {"capability_kind": "tool", "capability_key": capability["capability_key"]}
+                await _admin(agent, "admin_apply", "update_connector_configuration", connector=connector, desired_state={
+                    "operations": [{**target, "operation": "set_capability_activation", "activation_status": "enabled"}],
+                })
+                await _admin(agent, "admin_apply", "refresh_connector_discovery", connector=connector)
+                published = await _admin(agent, "admin_apply", "set_connector_publication", connector=connector, publication_state="published")
+                assert published["capabilities"][0]["activation_status"] == "enabled"
+                assert "docs_list_sections" not in {tool.name for tool in await agent.list_tools()}
+                denied = await agent.call_tool("docs_list_sections", {}, raise_on_error=False)
+                assert denied.is_error
+                await _admin(agent, "admin_apply", "create_group", group_id="umbod-admins", label="Administrators", description="")
+                await _admin(agent, "admin_apply", "update_group_permissions", group_id="umbod-admins",
+                             connectors=[{"connector_id": connector["connector_id"], "permission_status": "enabled"}],
+                             capabilities=[{"capability": {**target, "connector_id": connector["connector_id"]}, "permission_status": "enabled"}])
+            async with Client(transport) as agent:
+                async with asyncio.timeout(8):
+                    while "docs_list_sections" not in {tool.name for tool in await agent.list_tools()}:
+                        await asyncio.sleep(0.1)
+                result = await agent.call_tool("docs_list_sections", {})
+                assert "Getting started" in repr(result.content)
 
 
 @pytest.mark.asyncio(loop_scope="module")
