@@ -11,8 +11,8 @@ RUN bun run build
 
 FROM nginx:1.30.9-alpine-slim
 
-RUN apk upgrade --no-cache busybox busybox-binsh ssl_client zlib \
-    && apk add --no-cache jq \
+RUN apk add --no-cache --upgrade \
+        'busybox>=1.37.0-r34' 'busybox-binsh>=1.37.0-r34' 'ssl_client>=1.37.0-r34' zlib jq \
     && rm -rf /usr/share/nginx/html/* \
     && mkdir -p /tmp/umbod \
     && chown nginx:nginx /tmp/umbod
