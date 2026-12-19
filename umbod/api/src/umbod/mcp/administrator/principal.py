@@ -4,9 +4,13 @@ from fastmcp.server.dependencies import get_access_token, get_http_request, get_
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.callers import AuthenticationProvenance
-from umbod.mcp.auth.caller import authentication_provenance_for_token
+from umbod.mcp.auth.caller import authentication_provenance_for_token, get_caller_context
 from umbod.mcp.auth.groups import capture_mcp_administrator_groups
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
+
+
+def current_administrator_is_verified() -> bool:
+    return get_caller_context(get_server()).is_verified
 
 
 def current_administrator_principal(membership_claim: str) -> AdministratorPrincipal:

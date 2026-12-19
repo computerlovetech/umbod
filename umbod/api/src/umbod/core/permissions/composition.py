@@ -20,6 +20,16 @@ from umbod.core.permissions.ports import AssignablePermissionCatalog
 from umbod.core.publishing import ConnectorPublicationReader
 
 
+def direct_only_connectors(registry: ConnectorRegistry) -> frozenset[str]:
+    return frozenset(
+        definition.metadata.id
+        for definition in registry.list_connector_definitions(
+            ConnectorDefinitionFilter(availability="registered"),
+        )
+        if definition.requires_direct_tools
+    )
+
+
 def compose_native_permission_catalog(
     capabilities: CapabilityCatalog,
     connector_registry: ConnectorRegistry,

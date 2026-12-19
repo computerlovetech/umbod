@@ -3,19 +3,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from umbod.core.administrator import AdministratorAccessDenied
-from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.grant_assignments import (
-    AdministratorGrantWriteFailure,
-    AdministratorGrantWriteResult,
-    GroupGrantAssignment,
-)
-from umbod.core.filesystem.namespaces import (
-    NamespaceGroupAccessChange,
-    NamespaceGroupAccessResult,
-)
+from umbod.core.administrator.grant_assignments import AdministratorGrantWriteFailure
+from umbod.core.administrator.grant_policy_changes import GroupGrantOperations
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
-from umbod.core.permissions.domain import ConnectorPermissionPatchResult
-from umbod.core.skills.grants import SkillAction, SkillResource
 from umbod.proxies import Model
 from umbod.rest.skills.models import SourceFailureResponse, ValidationFailureResponse
 from umbod.rest.skills.route_policy import SkillSourceRoute
@@ -23,22 +13,10 @@ from umbod.rest.skills.route_policy import SkillSourceRoute
 from .grant_headers import require_group_instance
 from .grant_patch_dependencies import (
     AuthorizedGroupGrantPatch,
-    GroupGrantOperations,
     authorize_group_grant_patch,
     get_group_grant_operations,
 )
-from .grant_patch_models import (
-    GroupGrantPatchRequest,
-    NamespaceGrantPatch,
-    SkillGrantPatch,
-)
 
-
-type PatchResult = (
-    AdministratorGrantWriteResult
-    | ConnectorPermissionPatchResult
-    | NamespaceGroupAccessResult
-)
 
 type PatchFailureCode = Literal[
     "group_instance_changed",
@@ -88,36 +66,6 @@ class GroupGrantPatchFailureResponse(Model):
 router = APIRouter(route_class=SkillSourceRoute)
 
 
-async def _apply_patch(
-    operations: GroupGrantOperations,
-    administrator: AdministratorPrincipal,
-    group: GroupInstance,
-    request: GroupGrantPatchRequest,
-) -> PatchResult:
-    if isinstance(request, SkillGrantPatch):
-        assignment = GroupGrantAssignment[SkillResource, SkillAction](
-            resource=request.skill(), action=request.action
-        )
-        change = (
-            operations.skills.grant
-            if request.operation == "grant"
-            else operations.skills.revoke
-        )
-        return await change(administrator, group, assignment)
-    if isinstance(request, NamespaceGrantPatch):
-        command = NamespaceGroupAccessChange(
-            namespace_id=request.resource.namespace_id,
-            expected_revision=request.expected_revision,
-            access=request.access,
-        )
-        return await operations.policies.set_namespace_access(
-            administrator, group, command
-        )
-    return await operations.policies.patch_connector_permissions(
-        administrator, group, request.patch()
-    )
-
-
 @router.patch(
     "/group-grants",
     status_code=204,
@@ -156,9 +104,7 @@ async def patch_group_grant(
 ) -> Response:
     group = GroupInstance(group_id=group_id, instance_id=instance_id)
     try:
-        result = await _apply_patch(
-            operations, patch.administrator, group, patch.request
-        )
+        result = await operations.apply(patch.administrator, group, patch.request)
     except AdministratorAccessDenied:
         raise HTTPException(status_code=403, detail="Forbidden") from None
     if result != "applied":

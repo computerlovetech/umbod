@@ -12,11 +12,13 @@ from umbod.core.administrator import AdministratorAccess, AdministratorGrantChan
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.grant_policy_changes import (
     AdministratorGrantPolicyChanges,
+    GroupGrantOperations,
 )
 from umbod.core.administrator.group_grants import ResourceAdministratorGrantWriter
 from umbod.core.callers import AuthenticationProvenance, CallerContext
 from umbod.core.groups.models import GroupInstance
 from umbod.core.permissions import NoopPermissionChangeNotifier
+from umbod.core.permissions.composition import direct_only_connectors
 from umbod.core.permissions.domain import (
     ConnectorPermissionPatch,
     ConnectorPermissionPatchFailure,
@@ -49,13 +51,12 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.instance_configuration.dependencies import get_app_config
 
-from .assignable_reads import direct_only_connectors
 from .dependencies import (
     get_connector_permission_catalog,
     get_native_permission_catalog,
     get_portable_permission_targets,
 )
-from .grant_patch_models import (
+from umbod.core.administrator.grant_patches import (
     CapabilityGrantPatch,
     ConnectorGrantBatch,
     ConnectorGrantPatch,
@@ -67,12 +68,6 @@ from .grant_patch_models import (
 class AuthorizedGroupGrantPatch:
     administrator: AdministratorPrincipal
     request: GroupGrantPatchRequest
-
-
-@dataclass(frozen=True, slots=True)
-class GroupGrantOperations:
-    skills: AdministratorGrantChanges
-    policies: AdministratorGrantPolicyChanges
 
 
 class _ConnectorPatchAdapter(ExistingGroupPermissionPatcher):

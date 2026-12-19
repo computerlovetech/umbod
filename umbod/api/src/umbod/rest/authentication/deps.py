@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, Request
 
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.callers import AuthenticationProvenance, CallerContext
+from umbod.core.callers import CallerContext
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.instance_configuration.dependencies import get_app_config
 
@@ -21,10 +21,7 @@ def get_caller_context(request: Request) -> CallerContext:
 
 
 def is_verified_caller(caller: CallerContext) -> bool:
-    return caller.authentication in {
-        AuthenticationProvenance.UPSTREAM_VERIFIED,
-        AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED,
-    }
+    return caller.is_verified
 
 
 def get_verified_access_claims(request: Request) -> JwtClaims:

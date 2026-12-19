@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from typing import Literal
 from uuid import UUID
 
 import pytest
@@ -101,14 +102,19 @@ async def _start(client: Client) -> InputRequiredResult:
 
 
 @pytest.mark.asyncio
-async def test_sealed_confirmation_can_be_used_only_once(harness: ConfirmationFixture) -> None:
+@pytest.mark.parametrize("decision", ["accept", "decline", "cancel"])
+async def test_sealed_confirmation_can_be_used_only_once(
+    harness: ConfirmationFixture, decision: Literal["accept", "decline", "cancel"],
+) -> None:
     async with Client(harness.server) as client:
         pending = await _start(client)
-        for expected in [True, False]:
+        approve = ElicitResult(action="accept", content={"value": True})
+        first = approve if decision == "accept" else ElicitResult(action=decision)
+        for response, expected in [(first, decision == "accept"), (approve, False)]:
             result = await client.session.call_tool(
                 _OPERATION.tool_name, {},
                 request_state=pending.request_state,
-                input_responses={_OPERATION.request_key: ElicitResult(action="accept", content={"value": True})},
+                input_responses={_OPERATION.request_key: response},
             )
             assert isinstance(result, CallToolResult)
             assert result.structured_content == {"result": expected}

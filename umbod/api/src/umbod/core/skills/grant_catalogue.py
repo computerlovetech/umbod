@@ -9,11 +9,14 @@ from .configuration import SourceName
 from .models import SkillDescription, SkillName
 
 
-class SkillGrantCatalogueItem(Model):
+class PublishedSkillMetadata(Model):
     source_id: UUID
     source_label: SourceName
     name: SkillName
     description: SkillDescription
+
+
+class SkillGrantCatalogueItem(PublishedSkillMetadata):
     granted: bool
 
 
@@ -29,6 +32,8 @@ class SkillGrantCatalogueFailure(StrEnum):
 
 
 class SkillGrantCatalogueReader(Protocol):
+    async def list_published(self) -> tuple[PublishedSkillMetadata, ...] | SkillGrantCatalogueFailure: ...
+
     async def list_for_group(
         self, group_id: str
     ) -> SkillGrantCatalogue | SkillGrantCatalogueFailure: ...

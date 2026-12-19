@@ -7,6 +7,7 @@ description: Group permission contracts, assignable target policies and persiste
 # Files
 
 - [__init__.py](./__init__.py) — Public permission exports.
+- [composition.py](./composition.py) — Native, downstream and portable permission catalogs and direct-only connector restrictions shared by REST and MCP.
 - [catalog.py](./catalog.py) — Assignable target composition.
 - [portable.py](./portable.py) — Staging grants for pinned portable tools independently of their availability.
 - [domain.py](./domain.py) — Permission targets, grants and change requests.

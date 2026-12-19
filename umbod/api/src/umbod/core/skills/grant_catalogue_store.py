@@ -22,6 +22,7 @@ from umbod.core.persistence import (
 from umbod.proxies import Model
 
 from .grant_catalogue import (
+    PublishedSkillMetadata,
     SkillGrantCatalogue,
     SkillGrantCatalogueFailure,
     SkillGrantCatalogueItem,
@@ -36,7 +37,6 @@ from .schema import (
     StoredSkillSourceDefinition,
 )
 from .snapshot_schema import PUBLISHED_SKILL_SNAPSHOT_TABLE
-from .sources import SkillSourceSnapshot
 
 
 class _SourceDefinition(Model):
@@ -74,18 +74,23 @@ async def _read_sources(
     return sources
 
 
-def _catalogue_items(
-    sources: Sequence[_SourceDefinition],
-    snapshots: dict[str, SkillSourceSnapshot],
-    granted: frozenset[tuple[str, str]],
-) -> tuple[SkillGrantCatalogueItem, ...]:
+async def _published_metadata(
+    session: ReadSession,
+) -> tuple[PublishedSkillMetadata, ...] | SkillGrantCatalogueFailure:
+    publications = await session.find_many(
+        PUBLISHED_SKILL_SNAPSHOT_TABLE,
+        Query(NoFilter(), AllFields(), Unordered()),
+    )
+    snapshots = {row.source_id: row.snapshot for row in publications}
+    sources = await _read_sources(session, tuple(sorted(snapshots)))
+    if len(sources) != len(snapshots):
+        return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
     return tuple(
-        SkillGrantCatalogueItem(
+        PublishedSkillMetadata(
             source_id=UUID(source.id),
             source_label=source.definition.root.name,
             name=skill.name,
             description=skill.description,
-            granted=(source.id, skill.name) in granted,
         )
         for source in sorted(sources, key=lambda source: source.id)
         for skill in sorted(snapshots[source.id].skills, key=lambda skill: skill.name)
@@ -95,6 +100,13 @@ def _catalogue_items(
 class DatabaseSkillGrantCatalogueReader(SkillGrantCatalogueReader):
     def __init__(self, database: Database) -> None:
         self._database = database
+
+    async def list_published(self) -> tuple[PublishedSkillMetadata, ...] | SkillGrantCatalogueFailure:
+        try:
+            async with self._database.read_session() as session:
+                return await _published_metadata(session)
+        except PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError:
+            return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
 
     async def list_for_group(
         self, group_id: str
@@ -106,24 +118,22 @@ class DatabaseSkillGrantCatalogueReader(SkillGrantCatalogueReader):
                     return SkillGrantCatalogueFailure.GROUP_NOT_FOUND
                 group, grant_reader = resolved
                 grants = await grant_reader.list_for_group(group.instance_id)
-                publications = await session.find_many(
-                    PUBLISHED_SKILL_SNAPSHOT_TABLE,
-                    Query(NoFilter(), AllFields(), Unordered()),
-                )
-                snapshots = {row.source_id: row.snapshot for row in publications}
-                sources = await _read_sources(session, tuple(sorted(snapshots)))
+                published = await _published_metadata(session)
         except (
             PersistenceBusyError,
             PersistenceDecodingError,
             PersistenceOperationError,
         ):
             return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
-        if len(sources) != len(snapshots):
-            return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
+        if isinstance(published, SkillGrantCatalogueFailure):
+            return published
         granted = frozenset(
             (str(grant.resource.source_id), grant.resource.name) for grant in grants
         )
-        items = _catalogue_items(sources, snapshots, granted)
+        items = tuple(
+            SkillGrantCatalogueItem(**skill.model_dump(), granted=(str(skill.source_id), skill.name) in granted)
+            for skill in published
+        )
         if sum(item.granted for item in items) != len(granted):
             return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
         return SkillGrantCatalogue(

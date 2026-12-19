@@ -15,6 +15,7 @@ from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionReader
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
+from umbod.core.permissions.composition import direct_only_connectors
 from umbod.core.permissions.read_state import AssignableReadState, plan_assignable_state
 from umbod.core.persistence import ReadPlan, TransactionMode
 from umbod.core.system_settings.store import read_settings_in_session
@@ -23,16 +24,6 @@ from umbod.infrastructure import create_request_cache
 from umbod.rest.connectors.native.dependencies import get_connector_registry
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
-
-
-def direct_only_connectors(registry: ConnectorRegistry) -> frozenset[str]:
-    return frozenset(
-        definition.metadata.id
-        for definition in registry.list_connector_definitions(
-            ConnectorDefinitionFilter(availability="registered"),
-        )
-        if definition.requires_direct_tools
-    )
 
 
 @dataclass(frozen=True)

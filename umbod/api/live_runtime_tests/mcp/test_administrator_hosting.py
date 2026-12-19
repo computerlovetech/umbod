@@ -146,6 +146,60 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
 
 
 @pytest.mark.asyncio
+async def test_mcp_namespace_grant_uses_same_registration_and_policy_as_rest(runtime_endpoints: RuntimeEndpoints) -> None:
+    if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
+        pytest.skip("Requires the verified-user runtime stage")
+    url = runtime_endpoints.admin_mcp_url
+    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
+        token = proxy_token(url, runtime_endpoints.bearer_token, identity)
+    headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
+    group = {"group_id": "namespace-access-" + uuid4().hex}
+    groups = "/api/admin/groups"
+    namespaces = "/api/admin/filesystem/namespaces"
+    with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as rest:
+        rest.post(groups, json=group).raise_for_status()
+        try:
+            created = rest.post(namespaces, json={"name": "access-" + uuid4().hex, "groups": []}).raise_for_status().json()
+            try:
+                stored = rest.get("/api/admin/permissions/group-grants", params=group).raise_for_status()
+                async with mcp_client(url, token) as admin:
+                    read = await admin.call_tool("admin_inspect", {"request": {"operation": "read_group_grants", **group}})
+                    assert read.structured_content is not None
+                    snapshot = read.structured_content["result"]["result"]
+                    assert snapshot == {**stored.json(), "instance_id": stored.headers["Group-Instance"]}
+                    catalogue = rest.get("/api/admin/permissions/skill-grants", params=group).raise_for_status()
+                    skills = await admin.call_tool("admin_discover", {"request": {
+                        "operation": "list_published_skills", **group,
+                    }})
+                    assert skills.structured_content is not None
+                    page = skills.structured_content["result"]["result"]
+                    assert page["group_id"] == group["group_id"]
+                    assert page["instance_id"] == catalogue.headers["Group-Instance"]
+                    assert page["items"] == catalogue.json()["items"][:20]
+                    assert bool(page["next_cursor"]) == (len(catalogue.json()["items"]) > 20)
+                    applied = await admin.call_tool("admin_apply", {"request": {
+                        "operation": "patch_group_grant", **group, "instance_id": snapshot["instance_id"],
+                        "patch": {
+                            "operation": "set_namespace_access", "access": "read", "expected_revision": created["revision"],
+                            "resource": {"kind": "filesystem_namespace", "namespace_id": created["id"]},
+                        },
+                    }})
+                    assert not applied.is_error
+                policies = rest.get(namespaces).raise_for_status().json()["namespaces"]
+                changed = next(item for item in policies if item["id"] == created["id"])
+                assert changed["groups"] == [{**group, "access": "read"}]
+            finally:
+                policies = rest.get(namespaces).raise_for_status().json()["namespaces"]
+                current = next(item for item in policies if item["id"] == created["id"])
+                rest.request("DELETE", f'{namespaces}/{created["id"]}', json={
+                    "expected_revision": current["revision"], "expected_root_revision": current["root_revision"],
+                }).raise_for_status()
+        finally:
+            rest.request("DELETE", groups, json=group).raise_for_status()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", sorted(ADMINISTRATOR_REQUESTS))
 async def test_verified_administrator_tools_remain_authorized_only_on_administrator_endpoint(
     runtime_endpoints: RuntimeEndpoints, tool_name: str,

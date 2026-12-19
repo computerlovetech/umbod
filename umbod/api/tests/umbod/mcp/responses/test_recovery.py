@@ -76,6 +76,8 @@ def test_legacy_receipt_failure_does_not_promise_completion_replay_will_repair_i
     ("update_group_permissions", "read_group_permissions"),
     ("create_namespace", "list_namespaces"),
     ("update_namespace", "list_namespaces"),
+    ("delete_namespace", "list_namespaces"),
+    ("patch_group_grant", "read_group_grants"),
 ])
 @pytest.mark.parametrize("state", [OperationState.UNKNOWN, OperationState.COMPLETED])
 def test_admin_apply_inspects_the_affected_target_before_retry(

@@ -376,6 +376,7 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         assert apply["executors"] == ["execute_tool"]
         assert "delete_group" not in repr(apply)
         assert "delete_connector" not in repr(apply)
+        assert "delete_namespace" not in repr(apply)
         assert "apply_portable_revision" not in repr(apply)
         blocked = await client.call_tool("execute_tool", {
             "tool_name": _APPLY, "arguments": {"request": {

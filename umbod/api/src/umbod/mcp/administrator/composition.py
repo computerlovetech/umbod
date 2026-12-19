@@ -15,6 +15,7 @@ from umbod.core.administrator import (
     AdministratorChanges,
     AdministratorDiscovery,
     AdministratorInspection,
+    AdministratorGrantChanges,
 )
 from umbod.core.administrator.connector_configuration import AdministratorConnectorConfigurationService
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
@@ -22,7 +23,8 @@ from umbod.core.administrator.connector_configuration.mutation import CatalogAdm
 from umbod.core.administrator.connector_configuration.reader import CatalogAdministratorConnectorConfigurationReader
 from umbod.core.administrator.connector_deletion import ConnectorDeletion
 from umbod.core.administrator.connector_inventory import CatalogConnectorInventory
-from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.administrator.grant_policy_changes import AdministratorGrantPolicyChanges, GroupGrantOperations
+from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader, ResourceAdministratorGrantWriter
 from umbod.core.administrator.publication import NativeConnectorPublisher
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.configuration import (
@@ -72,14 +74,17 @@ from umbod.core.permissions import GroupPermissionManagementService, NoopPermiss
 from umbod.core.permissions.composition import (
     compose_connector_permission_catalog,
     compose_native_permission_catalog,
+    direct_only_connectors,
 )
-from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.permissions.factories import create_existing_group_permission_patcher, create_group_permission_store
 from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.signals import SignalPublisher
+from umbod.core.skills.grant_catalogue_store import DatabaseSkillGrantCatalogueReader
+from umbod.core.skills.grant_store import DatabaseSkillGrantService
 from umbod.infrastructure import (
     create_downstream_mcp_discovery, create_downstream_mcp_probe, create_filesystem_namespace_management,
-    open_anonymous_mcp_initialization,
+    create_namespace_group_access_patcher, open_anonymous_mcp_initialization,
     open_official_mcp_registry, open_portable_draft_validator,
 )
 from umbod.portable_runtime import create_portable_http_store, open_admin_portable_runtime
@@ -97,7 +102,9 @@ from .authorization import current_administrator_is_authorized
 from .confirmation import AdministratorConfirmation
 from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .downstream import DownstreamOperations
+from .grants import AdministratorGrantOperations
 from .group_operations import AdministratorGroupOperations
+from .namespace_deletion import AdministratorNamespaceDeletion
 from umbod.core.tool_exposure import BuiltinProvider
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
 from .internal_exposure import InternalExposureOperations
@@ -333,15 +340,32 @@ async def _register_administrator_operations(
         ),
     )
     revisions = DatabaseRevisionReviewStore(database, http_store)
+    administrator_confirmation = AdministratorConfirmation(access, confirmation, identity.membership_claim)
+    grant_reader = DatabaseAdministratorGrantReader(database)
+    grants = AdministratorGrantOperations(
+        access,
+        grant_reader,
+        GroupGrantOperations(
+            AdministratorGrantChanges(access, ResourceAdministratorGrantWriter(DatabaseSkillGrantService(database))),
+            AdministratorGrantPolicyChanges(
+                access,
+                create_existing_group_permission_patcher(
+                    database, permission_targets, NoopPermissionChangeNotifier(), direct_only_connectors(native),
+                ),
+                create_namespace_group_access_patcher(database=database, issuer=identity.filesystem_issuer),
+            ),
+        ),
+    )
     services = AdministratorServices(
         AdministratorDiscovery(
             access, CatalogConnectorInventory(native, downstream.definitions, publishing, portable_catalog),
             groups, permission_targets,
             DatabaseIdentityDirectory(database), namespaces, registry=_PublicMcpRegistry(),
+            skills=DatabaseSkillGrantCatalogueReader(database),
             issuer=identity.directory_issuer,
             permission_group_claim=identity.permission_group_claim,
         ),
-        AdministratorInspection(access, configuration, DatabaseAdministratorGrantReader(database)),
+        AdministratorInspection(access, configuration, grant_reader),
         AdministratorChanges(access, configuration, permissions, namespaces),
         AdministratorGroupOperations(access, groups, confirmation, identity.membership_claim),
         identity.membership_claim,
@@ -358,7 +382,9 @@ async def _register_administrator_operations(
         InternalExposureOperations(access, InternalExposureSettings(database)),
         publication=PublicationOperations(publishers, publishing),
         deletion=ConnectorDeletion(database),
-        confirmation=AdministratorConfirmation(access, confirmation, identity.membership_claim),
+        confirmation=administrator_confirmation,
+        grants=grants,
+        namespace_deletion=AdministratorNamespaceDeletion(access, namespaces, administrator_confirmation),
         downstream=DownstreamOperations(
             access, queries, downstream.personal_oauth_setup, personal_oauth_redirect_uri,
             partial(_open_endpoint_check, require_public_ip),

@@ -10,6 +10,7 @@ from umbod.core.filesystem.namespaces import (
 )
 from umbod.core.groups.models import Group, GroupInstance
 from umbod.core.identity_directory.models import DirectoryScope
+from umbod.core.skills.grant_catalogue import SkillGrantCatalogueReader
 from umbod.core.mcp_registry import McpRegistry, RegistryPage, RegistrySearch, RegistryUnavailable
 from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
@@ -40,6 +41,7 @@ from .models import (
     PatchGroupPermissions,
     SearchObservedUsers,
 )
+from .skill_discovery import PublishedSkillSearch, SkillSearchResult, search_published_skills
 from .ports import (
     AdministratorGrantReader,
     AdministratorGrantWriter,
@@ -77,6 +79,7 @@ class AdministratorDiscovery:
         namespaces: NamespaceManagement,
         *,
         registry: McpRegistry,
+        skills: SkillGrantCatalogueReader,
         issuer: str,
         permission_group_claim: str,
     ) -> None:
@@ -87,6 +90,7 @@ class AdministratorDiscovery:
         self._users = users
         self._namespaces = namespaces
         self._registry = registry
+        self._skills = skills
         self._issuer = issuer
         self._permission_group_claim = permission_group_claim
 
@@ -105,6 +109,12 @@ class AdministratorDiscovery:
     ) -> AssignablePermissionTargets:
         self._access.require(principal)
         return await self._permission_targets.list_assignable_targets()
+
+    async def list_published_skills(
+        self, principal: AdministratorPrincipal, search: PublishedSkillSearch,
+    ) -> SkillSearchResult:
+        self._access.require(principal)
+        return await search_published_skills(self._skills, search)
 
     async def search_mcp_registry(
         self, principal: AdministratorPrincipal, query: RegistrySearch

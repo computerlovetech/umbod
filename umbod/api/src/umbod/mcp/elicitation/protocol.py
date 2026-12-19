@@ -137,8 +137,6 @@ class McpConfirmation:
         request_state: str,
         responses: InputResponses,
     ) -> ConfirmationDecision:
-        if not self._accepted(responses, operation):
-            return ConfirmationDecision.DENIED
         state = self._state_codec.verify(
             request_state, caller, command, client_id, operation, state_type=ConfirmationState[type(command)],
         )
@@ -148,7 +146,7 @@ class McpConfirmation:
             ApprovalNonceConsumption(nonce=state.nonce, expires_at=state.expires_at)
         ):
             return ConfirmationDecision.DENIED
-        return ConfirmationDecision.APPROVED
+        return ConfirmationDecision.APPROVED if self._accepted(responses, operation) else ConfirmationDecision.DENIED
 
     @staticmethod
     def _accepted(responses: InputResponses, operation: ConfirmationOperation) -> bool:

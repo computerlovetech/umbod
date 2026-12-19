@@ -19,6 +19,7 @@ from umbod.core.administrator.operations import (
     AdministratorDiscovery,
     AdministratorInspection,
 )
+from umbod.core.administrator.skill_discovery import PublishedSkillSearch
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     SaveSharedNamespace,
@@ -66,7 +67,7 @@ async def test_search_users_projects_profiles_without_raw_identity_fields() -> N
         AsyncMock(),
         users,
         AsyncMock(),
-        registry=AsyncMock(),
+        registry=AsyncMock(), skills=AsyncMock(),
         issuer="https://issuer.example",
         permission_group_claim="groups",
     )
@@ -106,7 +107,7 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
         backend,
         backend,
         backend,
-        registry=backend,
+        registry=backend, skills=backend,
         issuer="https://issuer.example",
         permission_group_claim="groups",
     )
@@ -122,6 +123,7 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
         discovery.list_connectors(denied),
         discovery.list_groups(denied),
         discovery.list_permission_targets(denied),
+        discovery.list_published_skills(denied, PublishedSkillSearch()),
         discovery.search_users(denied, SearchObservedUsers(query="Taylor")),
         discovery.search_mcp_registry(denied, RegistrySearch(term="svelte")),
         discovery.list_namespaces(denied),

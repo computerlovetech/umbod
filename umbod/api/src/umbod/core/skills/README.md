@@ -26,8 +26,8 @@ description: Transport-independent Agent Skills, snapshot publication, and group
 - [Published skill reader](./publications.py) — Read approved skills allowed by current group-instance grants in one persistence snapshot.
 - [Grant reader](./grant_reader.py) — Adapt existing skill assignments to the shared group grant read port in the caller's session.
 - [Grant store](./grant_store.py) — Grant, revoke, and list published skill access for registered group instances.
-- [Grant catalogue contract](./grant_catalogue.py) — Group-instance identity, metadata, and explicit assignment flags for published skills.
-- [Grant catalogue reader](./grant_catalogue_store.py) — Read group identity, saved grants, and last approved skills together without upstream access.
+- [Grant catalogue contract](./grant_catalogue.py) — Published skill metadata and group-specific assignment flags and registration identity.
+- [Grant catalogue reader](./grant_catalogue_store.py) — Read approved metadata with or without a group and its grants in one snapshot, without upstream access.
 - [Grant schema](./grant_schema.py) — Backend-neutral storage for explicit group-to-skill grants.
 - [Grant cleanup](./grant_cleanup.py) — Remove obsolete grants in the source or publication transaction.
 - [Grant usage](./grant_usage.py) — Prevent deletion of a group instance with active skill grants.

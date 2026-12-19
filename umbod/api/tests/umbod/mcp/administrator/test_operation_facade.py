@@ -1,3 +1,4 @@
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -26,6 +27,15 @@ DiscoverOperation = DISCOVER.request_type
 InspectOperation = INSPECT.request_type
 
 
+def _services() -> AdministratorServices:
+    return AdministratorServices(
+        discovery=AsyncMock(), inspection=AsyncMock(), changes=AsyncMock(), groups=AsyncMock(),
+        membership_claim="admin_membership", portable=AsyncMock(), personal=AsyncMock(),
+        internal=AsyncMock(), deletion=AsyncMock(), confirmation=AsyncMock(),
+        downstream=AsyncMock(), publication=AsyncMock(), grants=AsyncMock(), namespace_deletion=AsyncMock(),
+    )
+
+
 @pytest.fixture
 def principal(monkeypatch: pytest.MonkeyPatch) -> AdministratorPrincipal:
     principal = AdministratorPrincipal(memberships=("admin",))
@@ -46,12 +56,7 @@ async def test_facade_schema_and_result_round_trip(
     inspection.read_group_permissions.return_value = GroupPermissionSet(
         " Team ", ("removed",), ()
     )
-    services = AdministratorServices(
-        AsyncMock(), inspection, AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock(),
-        deletion=AsyncMock(), confirmation=AsyncMock(),
-        downstream=AsyncMock(), publication=AsyncMock(),
-    )
-    facade = AdministratorOperationFacade(services)
+    facade = AdministratorOperationFacade(replace(_services(), inspection=inspection))
     mcp = FastMCP("facade test")
     mcp.add_tool(facade.admin_inspect)
 
@@ -66,6 +71,7 @@ async def test_facade_schema_and_result_round_trip(
             "read_portable_revision_status",
             "inspect_portable_revision",
             "read_group_permissions",
+            "read_group_grants",
             "read_personal_tools",
             "read_internal_tool_exposure",
         }
@@ -96,12 +102,7 @@ async def test_discover_dispatches_validated_search_and_marks_completion(
 ) -> None:
     discovery = AsyncMock()
     discovery.search_users.return_value = ObservedUserMatches(users=(), has_more=False)
-    services = AdministratorServices(
-        discovery, AsyncMock(), AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock(),
-        deletion=AsyncMock(), confirmation=AsyncMock(),
-        downstream=AsyncMock(), publication=AsyncMock(),
-    )
-    facade = AdministratorOperationFacade(services)
+    facade = AdministratorOperationFacade(replace(_services(), discovery=discovery))
     request = TypeAdapter(DiscoverOperation).validate_python(
         {"operation": "search_users", "query": "  Taylor  ", "limit": 3}
     )
@@ -124,12 +125,7 @@ async def test_publication_readback_failure_leaves_operation_state_unknown(
 ) -> None:
     publication = AsyncMock()
     publication.inspect.side_effect = RuntimeError("readback unavailable")
-    services = AdministratorServices(
-        AsyncMock(), AsyncMock(), AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock(),
-        deletion=AsyncMock(), confirmation=AsyncMock(),
-        downstream=AsyncMock(), publication=publication,
-    )
-    facade = AdministratorOperationFacade(services)
+    facade = AdministratorOperationFacade(replace(_services(), publication=publication))
     request = TypeAdapter(ApplyOperation).validate_python({
         "operation": "set_connector_publication",
         "connector": {"connector_kind": "native", "connector_id": "operations"},
@@ -176,12 +172,7 @@ async def test_apply_group_patch_uses_safe_rejection(
     changes.update_group_permissions.return_value = PermissionChangeResult(
         "rejected", "ops", "internal detail"
     )
-    services = AdministratorServices(
-        AsyncMock(), AsyncMock(), changes, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock(),
-        deletion=AsyncMock(), confirmation=AsyncMock(),
-        downstream=AsyncMock(), publication=AsyncMock(),
-    )
-    facade = AdministratorOperationFacade(services)
+    facade = AdministratorOperationFacade(replace(_services(), changes=changes))
     patch = TypeAdapter(ApplyOperation).validate_python(
         {
             "operation": "update_group_permissions",
@@ -208,12 +199,7 @@ async def test_namespace_conflict_provides_safe_recovery(
     changes.update_namespace.side_effect = PolicyRevisionConflict(
         "internal revision detail"
     )
-    services = AdministratorServices(
-        AsyncMock(), AsyncMock(), changes, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock(),
-        deletion=AsyncMock(), confirmation=AsyncMock(),
-        downstream=AsyncMock(), publication=AsyncMock(),
-    )
-    facade = AdministratorOperationFacade(services)
+    facade = AdministratorOperationFacade(replace(_services(), changes=changes))
     command = TypeAdapter(ApplyOperation).validate_python(
         {
             "operation": "update_namespace",
@@ -242,12 +228,7 @@ async def test_core_denial_does_not_escape_as_an_internal_error(
 ) -> None:
     inspection = AsyncMock()
     inspection.read_group_permissions.side_effect = AdministratorAccessDenied()
-    services = AdministratorServices(
-        AsyncMock(), inspection, AsyncMock(), AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock(),
-        deletion=AsyncMock(), confirmation=AsyncMock(),
-        downstream=AsyncMock(), publication=AsyncMock(),
-    )
-    facade = AdministratorOperationFacade(services)
+    facade = AdministratorOperationFacade(replace(_services(), inspection=inspection))
     request = TypeAdapter(InspectOperation).validate_python(
         {
             "operation": "read_group_permissions",
@@ -283,12 +264,7 @@ async def test_connector_rejection_references_nested_input(
     )
     service.read_connector_configuration.return_value = rejection
     service.update_connector_configuration.return_value = rejection
-    services = AdministratorServices(
-        AsyncMock(), service, service, AsyncMock(), "admin_membership", AsyncMock(), AsyncMock(), AsyncMock(),
-        deletion=AsyncMock(), confirmation=AsyncMock(),
-        downstream=AsyncMock(), publication=AsyncMock(),
-    )
-    facade = AdministratorOperationFacade(services)
+    facade = AdministratorOperationFacade(replace(_services(), inspection=service, changes=service))
     connector = {"connector_kind": "native", "connector_id": "missing"}
 
     with operation_progress_context() as progress:

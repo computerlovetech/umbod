@@ -53,6 +53,13 @@ class CallerContext(Model):
     authentication: AuthenticationProvenance
     subject: SubjectIdentity | UnavailableSubject
 
+    @property
+    def is_verified(self) -> bool:
+        return self.authentication in {
+            AuthenticationProvenance.UPSTREAM_VERIFIED,
+            AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED,
+        }
+
     @model_validator(mode="after")
     def validate_authentication(self) -> Self:
         if self.authentication in {

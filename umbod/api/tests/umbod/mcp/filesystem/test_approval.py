@@ -232,7 +232,7 @@ async def test_modern_concurrent_replay_has_one_winner(
     {"filesystem_delete_approval": ElicitResult(action="accept", content={"value": True}),
      "extra": ElicitResult(action="cancel")},
 ])
-async def test_modern_rejects_invalid_responses(
+async def test_modern_rejects_invalid_responses_and_cannot_reuse_the_prompt(
     approval: McpFilesystemDeletionApproval, responses: dict[str, Any]
 ) -> None:
     context = await _resumed(approval)
@@ -240,7 +240,7 @@ async def test_modern_rejects_invalid_responses(
     context.continuation_responses = responses
     assert await _confirm(approval, context) is FileDeletionApproval.DENIED
     context.continuation_responses = original_responses
-    assert await _confirm(approval, context) is FileDeletionApproval.APPROVED
+    assert await _confirm(approval, context) is FileDeletionApproval.DENIED
 
 
 @pytest.mark.asyncio

@@ -8,15 +8,8 @@ from umbod.rest.mcp_permissions.schemas import (
     AssignableCapabilityPermissionTargetResponse,
     AssignableConnectorPermissionTargetResponse,
     AssignablePermissionTargetsResponse,
-    UpdateGroupPermissionsApiRequest,
 )
-from umbod.core.permissions.domain import ConnectorPermissionPatch, GroupExposureUpdate
-from umbod.core.permissions import (
-    AssignablePermissionTargets,
-    CapabilityPermissionUpdate,
-    ConnectorCapabilityRef,
-    ConnectorPermissionUpdate,
-)
+from umbod.core.permissions import AssignablePermissionTargets
 
 
 def assignable_permission_targets_response(
@@ -48,33 +41,4 @@ def assignable_permission_targets_response(
             capability_response.model_validate(capability, from_attributes=True)
             for capability in targets.capabilities
         ],
-    )
-
-
-def connector_permission_patch(
-    request: UpdateGroupPermissionsApiRequest,
-) -> ConnectorPermissionPatch:
-    return ConnectorPermissionPatch(
-        connectors=tuple(
-            ConnectorPermissionUpdate(
-                connector_id=connector.connector_id,
-                permission_status=connector.permission_status,
-            )
-            for connector in request.connectors
-        ),
-        capabilities=tuple(
-            CapabilityPermissionUpdate(
-                capability=ConnectorCapabilityRef(
-                    connector_id=item.connector_id,
-                    capability_kind=item.capability_kind,
-                    capability_key=item.capability_key,
-                ),
-                permission_status=item.permission_status,
-            )
-            for item in request.capabilities
-        ),
-        exposures=tuple(
-            GroupExposureUpdate(item.connector_id, item.expected_revision, item.mode)
-            for item in request.exposures
-        ),
     )

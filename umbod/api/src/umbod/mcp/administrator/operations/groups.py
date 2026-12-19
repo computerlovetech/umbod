@@ -6,9 +6,13 @@ from pydantic.json_schema import SkipJsonSchema
 
 from umbod.core.administrator import PatchGroupPermissions
 from umbod.core.administrator.grant_assignments import GrantSelection, GroupGrantAssignments
-from umbod.core.groups.models import Group, GroupDescription, GroupLabel, GroupRevision, RegisterGroupMetadata, UpdateGroupMetadata
+from umbod.core.groups.models import (
+    Group, GroupDescription, GroupInstance, GroupInstanceId, GroupLabel, GroupRevision, RegisterGroupMetadata, UpdateGroupMetadata,
+)
 from umbod.core.permissions.domain import CapabilityPermissionUpdate, ConnectorPermissionUpdate, GroupPermissionSet
 from umbod.core.responses import RetryAdvice
+from umbod.core.administrator.grant_patches import GroupGrantPatchRequest
+from umbod.mcp.administrator.grants import RegisteredGroupGrants
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.registry import Interaction, change, inspect
 from umbod.mcp.tools.errors import operation_rejected
@@ -19,6 +23,21 @@ from umbod.mcp.administrator.services import AdministratorServices
 
 def _legacy_grant_selection() -> Literal["legacy"]:
     return "legacy"
+
+
+class ReadGroupGrants(OperationInput):
+    operation: Literal["read_group_grants"] = Field(
+        description="Read stored assignments and the registration identity needed for patch_group_grant."
+    )
+    group_id: str = Field(strict=True, description="Exact group ID from list_groups, without trimming.")
+    resource_kind: GrantSelection = Field(default="all", description="Filter stored grants by kind, or read all kinds.")
+
+
+class PatchGroupGrant(OperationInput):
+    operation: Literal["patch_group_grant"] = Field(description="Apply one reversible patch to an existing registration.")
+    group_id: str = Field(strict=True, pattern=r"\S", description="Exact group ID from read_group_grants, without trimming.")
+    instance_id: GroupInstanceId = Field(description="Registration identity from read_group_grants, not the metadata revision.")
+    patch: GroupGrantPatchRequest = Field(description="Grant or revoke one exact assignment, patch connectors, or set namespace access.")
 
 
 class ReadGroupPermissions(OperationInput):
@@ -121,6 +140,20 @@ class DeletedGroup(Model):
     deleted: Literal[True]
 
 
+async def read_grants(
+    services: AdministratorServices, principal: AdministratorPrincipal, request: ReadGroupGrants,
+) -> RegisteredGroupGrants:
+    return await services.grants.read(principal, request.group_id, request.resource_kind)
+
+
+async def patch_grant(
+    services: AdministratorServices, principal: AdministratorPrincipal, request: PatchGroupGrant,
+) -> AppliedGroupPermissions:
+    group = GroupInstance(group_id=request.group_id, instance_id=request.instance_id)
+    await services.grants.patch(principal, group, request.patch)
+    return AppliedGroupPermissions(group_id=group.group_id)
+
+
 async def permissions(
     services: AdministratorServices, principal: AdministratorPrincipal, request: ReadGroupPermissions,
 ) -> GroupPermissionSet | GroupGrantAssignments:
@@ -166,6 +199,13 @@ async def delete(
 
 _GROUP_RECOVERY = "Call admin_discover with request.operation list_groups and inspect the group ID and revision before retrying."
 OPERATIONS = (
+    inspect(read_grants, "Read stored grants, not effective access. Use the returned instance_id for patch_group_grant, "
+            "even when no grants match. A missing group returns group_not_found."),
+    change(patch_grant, "Use group_id and instance_id from read_group_grants. Grant or revoke skill use, connector access "
+           "or capability use. patch_connectors applies grants and exposure overrides together. set_namespace_access "
+           "replaces only this group's access using the policy revision from list_namespaces.",
+           interaction=Interaction.REVERSIBLE,
+           recovery="The patch may have applied. Check read_group_grants and any affected policies before retrying."),
     inspect(permissions, "Use an exact group ID. Omit resource_kind for connector and capability grants, or pass 'all' "
             "or a resource kind for typed assignments. These are stored grants, not effective access."),
     change(update_permissions, "Patch at least one connector or capability. Enabled adds a grant; disabled removes it (not a deny). "
