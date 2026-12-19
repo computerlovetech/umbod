@@ -307,7 +307,7 @@ services:
       - api
       - mcp
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/system/health"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/system/health"]
       interval: 15s
       timeout: 5s
       retries: 5

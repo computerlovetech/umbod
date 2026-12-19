@@ -9,10 +9,11 @@ COPY src ./src
 COPY static ./static
 RUN bun run build
 
-FROM nginx:1.30.9-alpine-slim
+FROM nginx:1.30.9-trixie
 
-RUN apk add --no-cache --upgrade \
-        'busybox>=1.37.0-r34' 'busybox-binsh>=1.37.0-r34' 'ssl_client>=1.37.0-r34' zlib jq \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends jq zlib1g \
+    && rm -rf /var/lib/apt/lists/* \
     && rm -rf /usr/share/nginx/html/* \
     && mkdir -p /tmp/umbod \
     && chown nginx:nginx /tmp/umbod
