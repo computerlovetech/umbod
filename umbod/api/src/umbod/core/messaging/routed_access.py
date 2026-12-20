@@ -33,7 +33,7 @@ class NoFeedAccess:
 FeedAccess = ReadFromPosition | NoFeedAccess
 
 
-def _viewer(caller: CallerContext) -> EventUser | NoFeedAccess:
+def verified_event_user(caller: CallerContext) -> EventUser | NoFeedAccess:
     identity = caller.subject
     if caller.authentication != AuthenticationProvenance.UPSTREAM_VERIFIED:
         return NoFeedAccess()
@@ -72,7 +72,7 @@ async def resolve_feed_access(
     destination: EventDestination,
     is_current_group: Callable[[GroupInstance], Awaitable[bool]],
 ) -> FeedAccess:
-    viewer = _viewer(reader.caller)
+    viewer = verified_event_user(reader.caller)
     if isinstance(viewer, NoFeedAccess):
         return viewer
     match destination:

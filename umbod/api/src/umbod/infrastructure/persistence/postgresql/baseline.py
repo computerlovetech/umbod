@@ -159,11 +159,10 @@ async def _ensure_check(
             )
 
 
-async def _check_explicit_group_grant_key(
-    connection: AsyncConnection[DictRow], schema: str
+async def check_grant_key(
+    connection: AsyncConnection[DictRow], schema: str, table: str, columns: list[str]
 ) -> None:
-    relation = sql.Identifier(schema, "explicit_group_grants").as_string(connection)
-    columns = ["group_instance_id", "resource_kind", "resource_key", "action"]
+    relation = sql.Identifier(schema, table).as_string(connection)
     async with connection.cursor() as cursor:
         await cursor.execute(
             "SELECT ARRAY(SELECT pg_catalog.pg_get_indexdef(i.indexrelid, number, false) "
@@ -174,7 +173,7 @@ async def _check_explicit_group_grant_key(
         )
         if await cursor.fetchone() != {"columns": columns}:
             raise ValueError(
-                "PostgreSQL explicit group grant table has an incompatible primary key"
+                f"PostgreSQL {table} has an incompatible primary key"
             )
 
 
@@ -232,7 +231,10 @@ async def ensure_baseline(
         if not create:
             raise ValueError(f"PostgreSQL application table {name!r} is missing")
         await connection.execute(create_table(schema, name, definition))
-    await _check_explicit_group_grant_key(connection, schema)
+    await check_grant_key(
+        connection, schema, "explicit_group_grants",
+        ["group_instance_id", "resource_kind", "resource_key", "action"],
+    )
     for index in _INDEXES:
         await ensure_index(connection, schema, index, method="btree", create=create)
     for check in _CHECKS:

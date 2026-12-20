@@ -42,6 +42,12 @@ from umbod.core.messaging.routing_policy import (
 )
 from umbod.core.messaging.stores.routed_events import DatabaseRoutedEventStream
 
+from umbod.core.messaging.subscription_grants import (
+    SubscriptionGrant,
+    SubscriptionGrantResult,
+    SubscriptionGrantService,
+)
+
 __all__ = [
     "ChannelFeed",
     "ChannelGroupGrant",
@@ -71,6 +77,9 @@ __all__ = [
     "RoutedEventStream",
     "SharedFeedGrant",
     "SharedUserFeed",
+    "SubscriptionGrant",
+    "SubscriptionGrantResult",
+    "SubscriptionGrantService",
     "SystemEventOrigin",
     "UserEventOrigin",
     "CHECKPOINT_TABLE",

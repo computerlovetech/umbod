@@ -9,6 +9,11 @@ description: Transactional event streams for runtime synchronization and routed 
 - [Runtime stream](stores/event_stream.py) — Runtime-only event appends and replay, independent of routed delivery.
 - [Runtime checkpoints](stores/checkpoints.py) — Durable consumer positions for runtime reconciliation.
 
+# Shared feed subscriptions
+
+- [Subscribe permission](subscription_grants.py) — Publisher-managed assignments and effective access from direct grants or current registered groups, independent of routed reads.
+- [Direct assignments](stores/subscription_grants.py) — Store exact publisher and recipient identities in the caller’s transaction.
+
 # Routed events
 
 - [Event router](router.py) — Resolve destinations before publication and capture a stream position before loading fresh read grants.

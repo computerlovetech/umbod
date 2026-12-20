@@ -12,6 +12,7 @@ from umbod.infrastructure.persistence.sqlite.compiler import SQLiteCompiler
 from umbod.infrastructure.persistence.sqlite.factories import create_unpooled_sqlite_database
 from umbod.infrastructure.persistence.sqlite.schema_preparation import (
     SQLITE_REVISIONS,
+    V3_SUBSCRIPTION_GRANTS,
     SQLiteCurrentSchemaPreparation,
 )
 from umbod.infrastructure.persistence.sqlite.value_mapping import SQLiteValueMapper
@@ -22,7 +23,7 @@ def test_sqlite_v1_schema_remains_frozen() -> None:
     assert sha256(ddl.encode()).hexdigest() == "e3cd41d6dcceca77e7b5651d558f0a4b9f32b920bdee422a0154bdf00267f4d3"
 
 
-def test_v1_matches_compiled_application_tables_except_sqlite_specific_definitions() -> None:
+def test_migrations_match_compiled_application_tables_except_sqlite_specific_definitions() -> None:
     compiler = SQLiteCompiler(SQLiteValueMapper())
     generic = {
         compiler.create_table(table).statement
@@ -30,8 +31,9 @@ def test_v1_matches_compiled_application_tables_except_sqlite_specific_definitio
         if table.name not in {"connector_capability_description_overrides", "messaging_checkpoints"}
     }
 
-    assert generic <= set(V1_TABLES)
-    assert len(V1_TABLES) == len(generic) + 2
+    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS}
+    assert generic <= statements
+    assert len(statements) == len(generic) + 2
 
 
 @pytest.mark.asyncio

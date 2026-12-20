@@ -16,6 +16,7 @@ from umbod.infrastructure.persistence.postgresql.baseline_ddl import (
 from umbod.infrastructure.persistence.postgresql.compiler import PostgreSQLCompiler
 from umbod.infrastructure.persistence.postgresql.schema_preparation import (
     POSTGRESQL_REVISIONS,
+    V3_SUBSCRIPTION_GRANTS,
     migrate_postgresql_schema,
 )
 from umbod.infrastructure.persistence.schema_preparation import (
@@ -23,11 +24,11 @@ from umbod.infrastructure.persistence.schema_preparation import (
 )
 
 
-def test_baseline_matches_application_table_ddl() -> None:
+def test_migrations_match_application_table_ddl() -> None:
     compiler = PostgreSQLCompiler("snapshot")
     assert tuple(
         create_table("snapshot", name, definition).as_string()
-        for name, definition in TABLE_DEFINITIONS
+        for name, definition in (*TABLE_DEFINITIONS, V3_SUBSCRIPTION_GRANTS)
     ) == tuple(
         compiler.create_table(table).statement.as_string()
         for table in APPLICATION_PERSISTENCE_TABLES
@@ -69,7 +70,9 @@ async def test_migration_commits_once_without_compiling_live_tables(
         cursor = await namespace.control.execute(
             sql.SQL("SELECT version, name FROM {} ORDER BY version").format(ledger)
         )
-        assert await cursor.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash")]
+        assert await cursor.fetchall() == [
+            (revision.version, revision.name) for revision in POSTGRESQL_REVISIONS
+        ]
         assert await migrate_postgresql_schema(database, namespace.schema) == ()
 
 

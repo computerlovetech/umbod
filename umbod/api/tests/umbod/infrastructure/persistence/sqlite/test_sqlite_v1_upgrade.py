@@ -23,7 +23,8 @@ async def test_sqlite_v1_upgrade_preserves_data_and_history(v1_database: Path) -
     before = await commands.status()
     assert [revision.version for revision in before.applied] == [1]
     assert [revision.name for revision in before.pending] == [
-        "sqlite_filesystem_parent_name"
+        "sqlite_filesystem_parent_name",
+        "sqlite_subscription_grants",
     ]
     with closing(sqlite3.connect(v1_database)) as connection:
         history = connection.execute("SELECT * FROM __umbod_migrations").fetchone()
@@ -41,6 +42,9 @@ async def test_sqlite_v1_upgrade_preserves_data_and_history(v1_database: Path) -
             ).fetchone()
             == history
         )
+        assert connection.execute(
+            "SELECT * FROM messaging_subscription_grants"
+        ).fetchall() == []
         assert connection.execute(
             "SELECT name FROM pragma_index_info('filesystem_nodes_parent_name_idx') ORDER BY seqno"
         ).fetchall() == [("parent_id",), ("name",)]

@@ -41,6 +41,10 @@ from .schema import (
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 
+class GrantResourceTooLong(ValueError):
+    pass
+
+
 def _canonical_json(value: object) -> str:
     return json.dumps(
         value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -117,7 +121,7 @@ class DatabaseGroupGrantReader(Generic[ResourceT, ActionT]):
         )
         key = _canonical_json({**fields, "kind": resource.kind})
         if len(key) > MAX_RESOURCE_KEY_LENGTH:
-            raise ValueError(
+            raise GrantResourceTooLong(
                 f"Grant resource identity exceeds {MAX_RESOURCE_KEY_LENGTH} bytes"
             )
         return key

@@ -1,5 +1,8 @@
 from functools import partial
 
+from psycopg import AsyncConnection, sql
+from psycopg.rows import DictRow
+
 from umbod.core.filesystem.stores.namespaces import adopt_existing_homes
 from umbod.infrastructure.persistence.group_reconciliation import (
     reconcile_group_catalogue,
@@ -14,9 +17,11 @@ from umbod.infrastructure.persistence.schema_preparation import (
 )
 from umbod.infrastructure.persistence.postgresql.baseline import (
     ApplicationIndex,
+    check_grant_key,
     ensure_baseline,
     ensure_index,
 )
+from umbod.infrastructure.persistence.postgresql.baseline_ddl import create_table
 from umbod.infrastructure.persistence.postgresql.database import PostgreSQLDatabase
 from umbod.infrastructure.persistence.postgresql.migrations import (
     PostgreSQLMigrationHistory,
@@ -25,17 +30,37 @@ from umbod.infrastructure.persistence.postgresql.migrations import (
 POSTGRESQL_REVISIONS: tuple[Revision, ...] = (
     Revision(version=1, name="postgresql_application_baseline"),
     Revision(version=2, name="postgresql_filesystem_parent_hash"),
+    Revision(version=3, name="postgresql_subscription_grants"),
 )
 _FILESYSTEM_PARENT_HASH = ApplicationIndex(
     "__umbod_filesystem_parent_hash", "filesystem_nodes", ("parent_id",), False
 )
 
 
+V3_SUBSCRIPTION_GRANTS = (
+    "messaging_subscription_grants",
+    sql.SQL(
+        '"publisher_issuer" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"publisher_subject" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"recipient_issuer" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"recipient_subject" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_a4752acae98d9e8c14692a02cf17659c" '
+        'PRIMARY KEY ("publisher_issuer", "publisher_subject", "recipient_issuer", "recipient_subject")'
+    ),
+)
+
+
+async def _create_subscription_grants(
+    connection: AsyncConnection[DictRow], schema: str
+) -> None:
+    await connection.execute(create_table(schema, *V3_SUBSCRIPTION_GRANTS))
+
+
 async def migrate_postgresql_schema(
     database: PostgreSQLDatabase, schema: str
 ) -> tuple[Revision, ...]:
     async with database.schema_connection() as connection:
-        baseline, filesystem_lookup = POSTGRESQL_REVISIONS
+        baseline, filesystem_lookup, subscriptions = POSTGRESQL_REVISIONS
         migrations = (
             Migration(
                 baseline, partial(ensure_baseline, connection, schema, create=True)
@@ -51,9 +76,16 @@ async def migrate_postgresql_schema(
                     create=True,
                 ),
             ),
+            Migration(
+                subscriptions, partial(_create_subscription_grants, connection, schema)
+            ),
         )
         applied = await apply_migrations(
             PostgreSQLMigrationHistory(connection, schema), migrations
+        )
+        await check_grant_key(
+            connection, schema, V3_SUBSCRIPTION_GRANTS[0],
+            ["publisher_issuer", "publisher_subject", "recipient_issuer", "recipient_subject"],
         )
         if baseline not in applied:
             await ensure_baseline(connection, schema, create=False)

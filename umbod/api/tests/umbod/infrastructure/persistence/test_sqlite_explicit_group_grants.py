@@ -84,15 +84,16 @@ async def test_sqlite_adds_shared_table_and_preserves_legacy_grants(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("statement", (
+    "CREATE TABLE explicit_group_grants (group_instance_id TEXT, resource_kind TEXT, resource_key TEXT, action TEXT)",
+    "CREATE TABLE messaging_subscription_grants (publisher_issuer TEXT, publisher_subject TEXT, recipient_issuer TEXT, recipient_subject TEXT)",
+))
 async def test_sqlite_readiness_rejects_grant_table_without_primary_key(
-    tmp_path: Path,
+    tmp_path: Path, statement: str,
 ) -> None:
     path = tmp_path / "incompatible.sqlite3"
     with closing(connect(path, autocommit=True)) as connection:
-        connection.execute(
-            "CREATE TABLE explicit_group_grants "
-            "(group_instance_id TEXT, resource_kind TEXT, resource_key TEXT, action TEXT)"
-        ).close()
+        connection.execute(statement).close()
 
     runtime = create_sqlite_runtime(path)
     try:

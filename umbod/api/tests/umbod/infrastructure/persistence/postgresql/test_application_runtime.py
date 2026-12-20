@@ -25,6 +25,11 @@ from umbod.config import PostgreSQLConnectorStoreConfig
 from umbod.core.groups import GroupInUse
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.messaging import DatabaseEventCheckpointStore, DatabaseEventStream
+from umbod.core.messaging.stores.subscription_grants import (
+    DirectSubscriptionGrant,
+    add_direct_grant,
+    has_direct_grant,
+)
 from umbod.core.persistence import PersistenceRuntime, TransactionMode
 from umbod.core.skills import SkillRef
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
@@ -52,7 +57,7 @@ async def test_independent_configured_runtimes_share_events_and_reopen_cleanly(
             )
         ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
         history = await namespace.control.execute(sql.SQL("SELECT version, name FROM {} ORDER BY version").format(ledger))
-        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash")]
+        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants")]
         appended = await DatabaseEventStream(first.database).append(
             MessagingEvent(
                 event_type="connector.publication.changed", subject="connector:shared"
@@ -90,7 +95,7 @@ async def test_future_revision_blocks_postgresql_readiness_without_creating_appl
 ) -> None:
     ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
     await namespace.control.execute(sql.SQL("CREATE TABLE {} (version INTEGER PRIMARY KEY, name TEXT)").format(ledger))
-    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'future')").format(ledger))
+    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'future')").format(ledger))
     runtime = _configured_runtime(namespace.dsn, namespace.schema)
     try:
         with pytest.raises(RuntimeError, match="migration history is newer"):
@@ -201,6 +206,49 @@ async def test_independent_runtimes_share_explicit_grants_and_group_deletion_gua
         assert await groups.delete_group(group.group_id) is None
     finally:
         await asyncio.gather(first.shutdown(), second.shutdown())
+
+
+@pytest.mark.asyncio
+async def test_direct_subscription_grant_at_portable_key_limit(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    runtime = _configured_runtime(namespace.dsn, namespace.schema)
+    grant = DirectSubscriptionGrant(
+        publisher_issuer="issuer", publisher_subject="界" * 676,
+        recipient_issuer="issuer", recipient_subject="follower",
+    )
+    try:
+        await runtime.readiness.ensure_ready()
+        assert grant.fits_key_limit()
+        async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await add_direct_grant(session, grant)
+        async with runtime.database.read_session() as session:
+            assert await has_direct_grant(session, grant)
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_readiness_rejects_missing_subscription_primary_key(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    initial = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        await initial.readiness.ensure_ready()
+    finally:
+        await initial.shutdown()
+    await namespace.control.execute(
+        sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(
+            sql.Identifier(namespace.schema, "messaging_subscription_grants"),
+            sql.Identifier("__umbod_pk_a4752acae98d9e8c14692a02cf17659c"),
+        )
+    )
+    reopened = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        with pytest.raises(RuntimeError, match="schema is incompatible"):
+            await reopened.readiness.ensure_ready()
+    finally:
+        await reopened.shutdown()
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,7 @@
 from aiosqlite import Connection
 
 from umbod.core.group_grants.schema import GROUP_GRANT_TABLE
+from umbod.core.messaging.stores.subscription_grants import SUBSCRIPTION_GRANT_TABLE
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure.persistence.schema_preparation import (
     APPLICATION_PERSISTENCE_TABLES,
@@ -12,15 +13,17 @@ from umbod.infrastructure.persistence.sqlite.schema_validation import (
 )
 
 
-async def _check_explicit_group_grant_key(connection: Connection) -> None:
+async def _check_grant_key(
+    connection: Connection, table_name: str, expected: tuple[str, ...]
+) -> None:
     async with connection.execute(
         "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
-        (GROUP_GRANT_TABLE.name,),
+        (table_name,),
     ) as cursor:
         columns = tuple(row[0] for row in await cursor.fetchall())
-    if columns != tuple(field.name for field in GROUP_GRANT_TABLE.key_codec.fields):
+    if columns != expected:
         raise PersistenceStartupError(
-            "SQLite explicit group grant table has an incompatible primary key"
+            f"SQLite {table_name} has an incompatible primary key"
         )
 
 
@@ -47,4 +50,7 @@ async def validate_current_schema(
             raise PersistenceStartupError(
                 "SQLite application index is missing or incompatible"
             )
-    await _check_explicit_group_grant_key(connection)
+    for grants in (GROUP_GRANT_TABLE, SUBSCRIPTION_GRANT_TABLE):
+        await _check_grant_key(
+            connection, grants.name, tuple(field.name for field in grants.key_codec.fields)
+        )

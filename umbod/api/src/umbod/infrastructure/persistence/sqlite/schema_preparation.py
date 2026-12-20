@@ -31,12 +31,25 @@ _SCHEMA_PREPARATION_LOCK = asyncio.Lock()
 SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=1, name="sqlite_application_baseline"),
     Revision(version=2, name="sqlite_filesystem_parent_name"),
+    Revision(version=3, name="sqlite_subscription_grants"),
 )
 
 
 V2_FILESYSTEM_PARENT_NAME = BaselineIndex(
     "filesystem_nodes_parent_name_idx", "filesystem_nodes", ("parent_id", "name"), False
 )
+
+
+V3_SUBSCRIPTION_GRANTS = (
+    'CREATE TABLE IF NOT EXISTS "messaging_subscription_grants" ('
+    '"publisher_issuer" TEXT NOT NULL, "publisher_subject" TEXT NOT NULL, '
+    '"recipient_issuer" TEXT NOT NULL, "recipient_subject" TEXT NOT NULL, '
+    'PRIMARY KEY ("publisher_issuer", "publisher_subject", "recipient_issuer", "recipient_subject"))'
+)
+
+
+async def _create_subscription_grants(connection: Connection) -> None:
+    await connection.execute(V3_SUBSCRIPTION_GRANTS)
 
 
 async def _index_filesystem_nodes(connection: Connection) -> None:
@@ -67,13 +80,16 @@ class SQLiteCurrentSchemaPreparation:
 
     async def _migrate_locked(self) -> tuple[Revision, ...]:
         async with self._database.schema_connection() as connection:
-            baseline, filesystem_lookup = SQLITE_REVISIONS
+            baseline, filesystem_lookup, subscriptions = SQLITE_REVISIONS
             applied = await apply_migrations(
                 SQLiteMigrationHistory(connection),
                 (
                     Migration(baseline, lambda: _establish_baseline(connection)),
                     Migration(
                         filesystem_lookup, lambda: _index_filesystem_nodes(connection)
+                    ),
+                    Migration(
+                        subscriptions, lambda: _create_subscription_grants(connection)
                     ),
                 ),
             )
