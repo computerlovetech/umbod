@@ -14,5 +14,5 @@ description: Browser review of portable connector settings and target changes.
 - [models.py](./models.py) — Secret-free preparation commands, review states and safe failures.
 - [ports.py](./ports.py) — Typed proposal, generation and session-bound binding contracts.
 - [schema.py](./schema.py) — Expiring proposals, idempotency records and terminal receipts.
-- [service.py](./service.py) — Saves reviewed settings and bindings atomically and verifies saved receipts against the active revision, configuration and binding versions.
+- [service.py](./service.py) — Checks reviewed settings before atomically installing bindings, readiness and a receipt guarded by setup eligibility and pinned versions.
 - [Binding store](../managed/http_authentication_store.py) — Encryption, change markers and discovery updates shared with Administration.

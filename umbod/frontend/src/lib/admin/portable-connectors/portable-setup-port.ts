@@ -2,7 +2,7 @@ import type { PortableSetupApproval, PortableSetupApprovalField, PortableSetupRe
 
 export type PortableSetupResult =
   | { kind: 'review'; review: PortableSetupReview }
-  | { kind: 'unavailable' | 'unknown' }
+  | { kind: 'unavailable' | 'unknown' | 'check_unavailable' }
   | { kind: 'invalid'; fields: readonly PortableSetupApprovalField[] };
 
 export interface PortableSetup {

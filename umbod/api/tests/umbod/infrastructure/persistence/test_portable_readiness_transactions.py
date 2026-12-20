@@ -13,7 +13,6 @@ from umbod.core.connectors.portable.managed import (
     DatabaseManagedConnectorStore,
     DatabaseManagedPortableReadinessStore,
     ManagedConnectorReceipt,
-    PortableReadinessMissing,
     SavedConfigurationGeneration,
 )
 from umbod.core.connectors.portable.managed import readiness_store
@@ -79,7 +78,7 @@ async def _seed_configuration_without_generation(database: Database, connector_i
 
 
 @pytest.mark.asyncio
-async def test_replacing_configuration_preserves_readiness_until_values_change(database: Database) -> None:
+async def test_checked_replacement_is_ready_atomically_and_noop_keeps_its_generation(database: Database) -> None:
     connector_id = await _create_connector(database)
     store = DatabaseManagedPortableReadinessStore(database)
     assert await _saved_state(database, connector_id) is None
@@ -89,7 +88,6 @@ async def test_replacing_configuration_preserves_readiness_until_values_change(d
     persisted = await _saved_state(database, connector_id)
     assert persisted is not None
     initial = SavedConfigurationGeneration(UUID(persisted.generation), {"workspace": "private configuration"})
-    assert await store.record_ready(connector_id, initial.generation)
     assert await store.is_ready(connector_id)
     assert await store.read_ready_configuration(connector_id) == initial
 
@@ -107,15 +105,14 @@ async def test_replacing_configuration_preserves_readiness_until_values_change(d
     assert current.values != initial.values
     assert current.generation != initial.generation
     assert not await store.record_ready(connector_id, initial.generation)
-    assert not await store.is_ready(connector_id)
-    assert await store.read_ready_configuration(connector_id) is PortableReadinessMissing.NOT_READY
-    assert await store.record_ready(connector_id, current.generation)
+    assert await store.is_ready(connector_id)
+    assert await store.read_ready_configuration(connector_id) == current
     assert await store.record_ready(connector_id, current.generation)
     assert await store.read_ready_configuration(connector_id) == current
 
     events = await DatabaseEventStream(database).list_after(0, 10)
     expected = connector_discovery_changed_event("portable", portable_permission_id(connector_id))
-    assert len(events) == 4
+    assert len(events) == 2
     for record in events:
         assert record.event.model_dump(exclude={"occurred_at"}) == expected.model_dump(exclude={"occurred_at"})
 
@@ -194,7 +191,7 @@ async def test_discovery_event_failure_rolls_back_configuration_write(
 
     assert await catalog.read_configuration(connector_id) == existing
     assert await store.read_ready_configuration(connector_id) == snapshot
-    assert len(await DatabaseEventStream(database).list_after(0, 10)) == 2
+    assert len(await DatabaseEventStream(database).list_after(0, 10)) == 3
 
 
 @pytest.mark.asyncio

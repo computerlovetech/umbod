@@ -468,6 +468,3 @@ class PreparedCatalogConnector(DomainModel):
     credential: CredentialState
     snapshot: ToolCatalogSnapshot
     health: ConnectorHealthy
-
-
-PreparedConnector = PreparedCatalogConnector

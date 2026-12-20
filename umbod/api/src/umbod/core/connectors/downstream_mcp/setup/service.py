@@ -21,10 +21,11 @@ from umbod.core.persistence import (
 from ..models import ConnectorDefinition
 from ..stores.schema import CONNECTOR_DEFINITION_PUBLIC_PATH, CONNECTOR_DEFINITION_TABLE
 from .authentication import OAuthAuthentication, UnspecifiedAuthentication, allows_update, authentication_for
-from .inspection import snapshot_in_session
+from .inspection import DownstreamSnapshot, snapshot_in_session
 from .models import (
     ClosedDownstreamSetup, DownstreamSetupConflict, DownstreamSetupEndpoint, DownstreamSetupName,
-    DownstreamSetupResult, PendingDownstreamSetup, PrepareDownstreamSetup, RegisteredDownstreamSetup,
+    DownstreamSetupResult, PendingDownstreamSetup, PendingDownstreamUpdate, PrepareDownstreamSetup, RegisteredDownstreamSetup,
+    ReprepareDownstreamSetup,
 )
 
 _ENDPOINT = TypeAdapter(DownstreamSetupEndpoint)
@@ -35,6 +36,9 @@ class _Action(Enum):
     INSPECT = auto()
     CANCEL = auto()
     REVIEW = auto()
+
+
+type _Operation = _Action | Proposal | ReprepareDownstreamSetup
 
 
 def _query(field: Field[ReviewRow, str], key: UUID) -> Query:
@@ -66,33 +70,44 @@ async def register_setup_in_session(
     await _finish(session, row, registration, now)
 
 
-async def register_update_in_session(
+async def require_update_in_session(
     session: DatabaseSession, setup_id: UUID, definition: ConnectorDefinition, credential_replaced: bool,
-) -> None:
+    review_version: int, clock: Callable[[], datetime],
+) -> ReviewRow:
     row = await session.find_one(SETUPS, _query(SETUP_ID, setup_id))
-    now = int(utc_now().timestamp())
+    now = int(clock().timestamp())
     if not row or not isinstance(row.record.state, Proposal) or now >= row.record.expires_at:
         raise DownstreamSetupConflict
-    proposal = row.record.state
+    proposal = row.record.state.effective()
+    if not proposal.connector_id or proposal.review_version != review_version:
+        raise DownstreamSetupConflict
     snapshot = await snapshot_in_session(session, definition.connector_id)
     if isinstance(snapshot, SetupFailure) or snapshot.revision != proposal.expected_revision:
         raise DownstreamSetupConflict
     if not allows_update(proposal, snapshot.definition):
         raise DownstreamSetupConflict
-    expected = proposal.authentication
-    if isinstance(expected, UnspecifiedAuthentication):
-        expected = authentication_for(snapshot.definition)
-    if authentication_for(definition) != expected:
+    review = _update_review(proposal, setup_id, datetime.fromtimestamp(row.record.expires_at, UTC), snapshot)
+    if definition.endpoint_url != review.endpoint_url or authentication_for(definition) != review.authentication:
         raise DownstreamSetupConflict
-    if proposal.credential_action == "preserve" and snapshot.definition.auth_type != "none":
-        if credential_replaced or definition.endpoint_url != snapshot.definition.endpoint_url:
-            raise DownstreamSetupConflict
-    elif proposal.credential_action != "preserve" and not credential_replaced:
+    if review.credential_action in ("replace", "remove") and not credential_replaced:
+        raise DownstreamSetupConflict
+    if review.credential_action == "preserve" and credential_replaced and definition.auth_type != "none":
         raise DownstreamSetupConflict
     owner = await session.find_one(CONNECTOR_DEFINITION_TABLE, Query(
         Equals(CONNECTOR_DEFINITION_PUBLIC_PATH, definition.public_path), AllFields(), Unordered(),
     ))
     if owner and owner.connector_id != definition.connector_id:
+        raise DownstreamSetupConflict
+    return row
+
+
+async def register_update_in_session(
+    session: DatabaseSession, setup_id: UUID, definition: ConnectorDefinition, credential_replaced: bool,
+    review_version: int, clock: Callable[[], datetime],
+) -> None:
+    row = await require_update_in_session(session, setup_id, definition, credential_replaced, review_version, clock)
+    now = int(clock().timestamp())
+    if now >= row.record.expires_at:
         raise DownstreamSetupConflict
     await _finish(session, row, Registration(
         kind="registered", connector_id=definition.connector_id, authorization_mode="shared",
@@ -147,25 +162,62 @@ async def _pending(
     snapshot = await snapshot_in_session(session, proposal.connector_id)
     if isinstance(snapshot, SetupFailure):
         return Closed(kind="closed", reason="deleted") if snapshot.code == "not_found" else snapshot
-    if snapshot.revision != proposal.expected_revision:
+    if snapshot.revision != proposal.expected_revision or not allows_update(proposal.effective(), snapshot.definition):
         return Closed(kind="closed", reason="configuration_changed")
     if not browser:
         return pending
+    return _update_review(proposal.effective(), setup_id, expires_at, snapshot)
+
+
+def _update_review(
+    proposal: Proposal, setup_id: UUID, expires_at: datetime, snapshot: DownstreamSnapshot,
+) -> PendingDownstreamUpdate:
     current = snapshot.definition
     authentication = proposal.authentication
     if isinstance(authentication, UnspecifiedAuthentication):
         authentication = authentication_for(current)
-    return PendingDownstreamSetup(
+    return PendingDownstreamUpdate(
         setup_id, expires_at, proposal.endpoint_url or current.endpoint_url, proposal.display_name or current.display_name,
         proposal.capability_description or current.capability_description, proposal.tool_name_prefix or current.tool_name_prefix,
         proposal.public_path or current.public_path, authentication, proposal.credential_action,
         proposal.connector_id, snapshot.credential_configured,
+        proposal.review_version, current.endpoint_url, authentication_for(current),
     )
 
 
+async def _reprepare(
+    session: DatabaseSession, row: ReviewRow, correction: ReprepareDownstreamSetup, now: int,
+) -> PendingDownstreamUpdate | SetupFailure:
+    original = row.record.state
+    if not isinstance(original, Proposal) or not original.connector_id or now >= row.record.expires_at:
+        return SetupFailure("ineligible")
+    if original.review_version != correction.review_version:
+        return SetupFailure("ineligible")
+    snapshot = await snapshot_in_session(session, original.connector_id)
+    if isinstance(snapshot, SetupFailure):
+        return SetupFailure("ineligible") if snapshot.code == "not_found" else snapshot
+    endpoint = correction.endpoint_url
+    if endpoint != snapshot.definition.endpoint_url:
+        try:
+            endpoint = _ENDPOINT.validate_python(endpoint)
+        except ValidationError:
+            return SetupFailure("configuration_failed")
+    revised = original.model_copy(update={
+        "correction": correction.model_copy(update={"review_version": original.review_version + 1, "endpoint_url": endpoint}),
+    })
+    effective = revised.effective()
+    if snapshot.revision != original.expected_revision or not allows_update(effective, snapshot.definition):
+        return SetupFailure("ineligible")
+    record = row.record.model_copy(update={"state": revised})
+    await _save(session, row.model_copy(update={"record": record}))
+    return _update_review(effective, UUID(row.setup_id), datetime.fromtimestamp(record.expires_at, UTC), snapshot)
+
+
 async def _resolve(
-    session: DatabaseSession, row: ReviewRow, operation: _Action | Proposal, now: int,
+    session: DatabaseSession, row: ReviewRow, operation: _Operation, now: int,
 ) -> DownstreamSetupResult:
+    if isinstance(operation, ReprepareDownstreamSetup):
+        return await _reprepare(session, row, operation, now)
     setup_id = UUID(row.setup_id)
     expires_at = datetime.fromtimestamp(row.record.expires_at, UTC)
     state = row.record.state
@@ -215,11 +267,14 @@ class DownstreamSetupService:
     async def browser_review(self, setup_id: UUID) -> DownstreamSetupResult:
         return await self._run(SETUP_ID, setup_id, _Action.REVIEW)
 
+    async def reprepare(self, setup_id: UUID, correction: ReprepareDownstreamSetup) -> DownstreamSetupResult:
+        return await self._run(SETUP_ID, setup_id, correction)
+
     async def cancel(self, setup_id: UUID) -> DownstreamSetupResult:
         return await self._run(SETUP_ID, setup_id, _Action.CANCEL)
 
     async def _run(
-        self, field: Field[ReviewRow, str], key: UUID, operation: _Action | Proposal,
+        self, field: Field[ReviewRow, str], key: UUID, operation: _Operation,
     ) -> DownstreamSetupResult:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

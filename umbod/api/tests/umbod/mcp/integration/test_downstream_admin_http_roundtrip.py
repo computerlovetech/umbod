@@ -46,7 +46,9 @@ class DeterministicDownstream:
         self.server = FastMCP('deterministic-downstream')
         self.server.tool(name=TOOL_NAME)(self._lookup_record)
 
-    def connect(self, endpoint_url: str, tls_verification: SSLContext | bool | str, *, headers: dict[str, str]) -> FastMcpClient:
+    def connect(
+        self, endpoint_url: str, tls_verification: SSLContext | bool | str, *, headers: dict[str, str], probe: bool,
+    ) -> FastMcpClient:
         self.request_headers.append(headers)
         return FastMcpClient(Client(self.server))
 

@@ -118,6 +118,11 @@ export class PortableSetupState {
   };
 
   #completeApproval(result: PortableSetupResult, identity: ReviewedSetup): void {
+    if (result.kind === 'check_unavailable' && this.#review && this.#unexpired(this.#review)) {
+      this.#notice = 'Nothing was saved. Try again later and re-enter any replacement credentials.';
+      this.#status = undefined;
+      return;
+    }
     if (result.kind === 'invalid' && this.#review && this.#unexpired(this.#review)) {
       for (const { draft } of this.targets) draft.reject(result.fields);
       this.#notice = result.fields.some((location) => location[1] === 'configuration') || !this.targets.some(({ draft }) => draft.populated)

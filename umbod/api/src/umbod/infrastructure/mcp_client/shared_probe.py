@@ -175,6 +175,8 @@ class FastMCPDownstreamConnection:
 
 
 def _classify_http_status(status_code: int) -> tuple[ProbeFailureCode, DiscoveryFailureReason]:
+    if status_code == 503:
+        return "unreachable", "downstream_http_error"
     if status_code == 404:
         return "endpoint_not_found", "endpoint_not_found"
     if status_code in (401, 403):
@@ -205,9 +207,16 @@ class _DownstreamMcpProbeSession:
                 return self._classified_failure(error)
             try:
                 return await self._collect_capabilities(connection)
-            except TimeoutError as error:
-                return self._failure("timeout", "timeout", error)
             except Exception as error:
+                captured = self._before_cleanup
+                if (
+                    isinstance(captured, DiscoveryFailureEvidence)
+                    and captured.reason == "downstream_http_error"
+                    and DiscoveryHttpResponseEvidence(status_code=503) in captured.details
+                ):
+                    return ProbeFailed(code="unreachable", evidence=captured)
+                if isinstance(error, TimeoutError):
+                    return self._failure("timeout", "timeout", error)
                 redirect = self._follow_redirect(connection.configuration, error, redirect_count)
                 if redirect is None:
                     return self._classified_failure(error)
@@ -253,7 +262,7 @@ class _DownstreamMcpProbeSession:
     async def _collect_capabilities(self, connection: FastMCPConnectionStrategy) -> ProbeCapabilities:
         self._stage = "initialize"
         async with asyncio.timeout(self._probe._timeout_seconds):
-            client = connection.create_client()
+            client = connection.create_client(probe=True)
             async with client:
                 try:
                     capabilities = client.server_capabilities
@@ -312,6 +321,8 @@ class _DownstreamMcpProbeSession:
         response = self._probe._response_from_exception(error)
         if response is None or not response.is_redirect:
             return None
+        if configuration.connection_type != "none":
+            return ProbeFailed(code="unsafe_redirect")
         if redirect_count == self._MAX_REDIRECTS - 1:
             return ProbeFailed(code="redirect_limit_exceeded")
         redirected_url = self._probe._safe_redirect_url(

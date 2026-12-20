@@ -47,7 +47,7 @@ from umbod.core.system_settings.provider_exposure import (
 )
 from umbod.core.tool_exposure import ExposureDefaults, ExposureState, ProviderKey
 
-from .models import CapabilityOperation, PatchOperation, SetToolExposure
+from .models import CapabilityOperation, PatchOperation, SetToolExposure, has_duplicate_targets
 
 
 _PROVIDER_KEY = TypeAdapter(ProviderKey)
@@ -73,10 +73,6 @@ async def _prepare_exposure(
 ) -> ExposureState | ConfigurationRejected | None:
     if not operations:
         return None
-    if len(operations) > 1:
-        return ConfigurationRejected(error=ConfigurationError(
-            code="duplicate_target", message="Only one exposure policy can be set",
-        ))
     if key.kind == "downstream_mcp":
         row = await session.find_one(
             CONNECTOR_DEFINITION_TABLE, query_all(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, key.connector_id)),
@@ -126,14 +122,17 @@ class CapabilityMutation:
     async def read_exposure(self, session: DatabaseSession, key: str) -> ExposureState:
         return await read_exposure_state(session, key, self._defaults.for_key(key))
 
-    async def apply(
-        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[PatchOperation, ...],
-        *, publish_tool_events: bool,
-    ) -> MutationFailure | None:
-        async def completed(_session: DatabaseSession) -> None:
-            return None
-
-        return await self.apply_and_read(key, operations, completed, publish_tool_events=publish_tool_events)
+    @staticmethod
+    def policy_rejection(result: ConnectorInvocationPolicyRevisionConflict) -> ConfigurationRejected:
+        conflicts = tuple(
+            ConfigurationConflict(
+                target=f"tool/{conflict.key.operation_name}/invocation_policy",
+                expected_revision=conflict.expected_revision,
+                current_revision=conflict.current_revision,
+            )
+            for conflict in result.conflicts
+        )
+        return CapabilityMutation.revision_rejection("Invocation policy", conflicts)
 
     async def apply_and_read[T](
         self, key: ConnectorCapabilityDescriptionKey, operations: tuple[PatchOperation, ...],
@@ -158,6 +157,10 @@ class CapabilityMutation:
         self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
         operations: tuple[PatchOperation, ...], *, publish_tool_events: bool,
     ) -> MutationFailure | None:
+        if has_duplicate_targets(operations):
+            return ConfigurationRejected(error=ConfigurationError(
+                code="duplicate_target", message="Desired state contains duplicate configuration targets",
+            ))
         exposure = await _prepare_exposure(
             session, key, tuple(op for op in operations if isinstance(op, SetToolExposure)), self._defaults,
         )
@@ -173,16 +176,6 @@ class CapabilityMutation:
         self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
         operations: tuple[CapabilityOperation, ...], *, publish_tool_events: bool,
     ) -> MutationFailure | None:
-        targets = {
-            (op.operation, op.capability_kind, op.capability_key)
-            if isinstance(op, (SetCapabilityActivation, SetCapabilityInvocationPolicy))
-            else ("description",)
-            for op in operations
-        }
-        if len(targets) != len(operations):
-            return ConfigurationRejected(error=ConfigurationError(
-                code="duplicate_target", message="Desired state contains duplicate configuration targets",
-            ))
         if key.kind == "portable":
             await require_managed_permission_target(session, key.connector_id)
         if key.kind == "downstream_mcp" and any(

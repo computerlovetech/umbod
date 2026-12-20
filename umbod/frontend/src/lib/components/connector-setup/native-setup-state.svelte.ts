@@ -126,6 +126,11 @@ export class NativeSetupState {
     const result = await request(AbortSignal.any([operation.signal, AbortSignal.timeout(15_000)]));
     if (this.#operation !== operation) return;
     this.#operation = undefined;
+    if (kind === 'saving' && this.#review && result.kind === 'check_unavailable') {
+      this.#notice = 'Settings were not saved. Try again later and re-enter any replacement credentials.';
+      this.#present(this.#review);
+      return;
+    }
     if (kind === 'saving' && this.#review && (result.kind === 'invalid' || result.kind === 'fresh_credentials_required')) {
       this.#fresh = result.kind === 'fresh_credentials_required';
       this.#notice = this.#fresh

@@ -20,6 +20,12 @@
     await focusStep(wizard.step !== previousStep || state.checkStatus === 'rejected' || state.checkStatus === 'failed');
   }
 
+  async function check(): Promise<void> {
+    if (wizard.busy) return;
+    await state.check();
+    await focusStep(false);
+  }
+
   async function back(): Promise<void> {
     wizard.back();
     await focusStep(true);
@@ -67,7 +73,9 @@
       {:else if wizard.current}
         {@render panel(wizard.current)}
       {/if}
-      {#if state.checkStatus === 'rejected' || state.checkStatus === 'failed'}
+      {#if state.checkStatus === 'passed'}
+        <span role="status">Settings check passed.</span>
+      {:else if state.checkStatus === 'rejected' || state.checkStatus === 'failed'}
         {@const message = state.checkFeedback}
         <p class="error" role="alert">{message ? `Nothing was saved. ${message}` : 'Nothing was saved.'}</p>
       {/if}
@@ -78,18 +86,21 @@
         <span class="error" role="alert">{state.saveStatus === 'stale' ? 'The configuration or effective revision changed.' : 'Could not confirm the save.'} Reload the saved configuration before trying again.</span>
         <div><Button variant="secondary" disabled={wizard.saving} onclick={wizard.reloadConfiguration}>Reload configuration</Button></div>
       {:else if state.saveStatus === 'save-error'}
-        <span class="error" role="alert">Could not save the configuration. Try again.</span>
+        <span class="error" role="alert">Could not save the configuration. Check settings and re-enter any replacement credentials.</span>
       {/if}
 
       <div class="footer">
         {#if wizard.canGoBack}
           <Button variant="secondary" disabled={wizard.busy} onclick={back}>Back</Button>
         {/if}
+        {#if wizard.step.kind === 'configuration' && state.supportsCheck()}
+          <Button type="button" variant="secondary" disabled={wizard.busy} onclick={check}>{state.checkStatus === 'checking' ? 'Checking settings…' : 'Check settings'}</Button>
+        {/if}
         {#if wizard.hasNext}
           <Button type="submit" disabled={wizard.busy}>Next</Button>
         {:else}
           <LoadingButton type="submit" label="Save configuration"
-            loadingLabel={state.checkStatus === 'checking' ? 'Checking configuration' : 'Saving configuration'}
+            loadingLabel="Saving configuration"
             loading={wizard.saving} disabled={!wizard.canSave} />
         {/if}
       </div>

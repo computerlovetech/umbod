@@ -97,7 +97,8 @@ export const downstreamMcpConnectorCreateInputSchema = z.object({
   configuration: createConfigurationSchema,
   capability_description_override: initialCapabilityDescriptionOverrideSchema.default({ state: 'system' })
 }).strict();
-export const downstreamMcpConnectorMetadataPatchSchema = z.object({ display_name: z.string().min(1).optional(), tool_name_prefix: downstreamMcpToolNamePrefixSchema.optional(), capability_description: downstreamMcpCapabilityDescriptionSchema.optional(), public_path: downstreamMcpPublicPathSchema.optional() }).strict().refine((value) => Object.keys(value).length > 0, 'at least one metadata field is required');
+export const downstreamMcpConnectorMetadataPatchSchema = createMetadataSchema.partial()
+  .refine((value) => Object.values(value).some((field) => field !== undefined), 'at least one metadata field is required');
 export const downstreamMcpConnectorConfigurationInputSchema = configurationSchema;
 export const downstreamMcpConnectorConfigurationSchema = z.strictObject({
   endpoint_url: configurationEndpoint, auth_mode: z.enum(['none', 'static_bearer']), authorization_mode: z.literal('shared'),
@@ -110,6 +111,10 @@ export type DownstreamMcpConnector = z.infer<typeof downstreamMcpConnectorSchema
 export type DownstreamMcpConnectorSummary = z.infer<typeof downstreamMcpConnectorSummarySchema>;
 export type DownstreamMcpConnectorCreateInput = z.infer<typeof downstreamMcpConnectorCreateInputSchema>;
 export type DownstreamMcpConnectorMetadataPatch = z.infer<typeof downstreamMcpConnectorMetadataPatchSchema>;
-export type DownstreamMcpConnectorConfigurationInput = z.infer<typeof downstreamMcpConnectorConfigurationInputSchema>;
+export const downstreamMcpConfigurationChangesSchema = z.strictObject({
+  configuration: downstreamMcpConnectorConfigurationInputSchema,
+  metadata: downstreamMcpConnectorMetadataPatchSchema.optional()
+});
+export type DownstreamMcpConfigurationChanges = z.infer<typeof downstreamMcpConfigurationChangesSchema>;
 export type DownstreamMcpTool = Omit<Capabilities<'tools'>['tools'][number], 'invocation_mode' | 'policy_revision'>;
 export type DownstreamMcpToolList = { discovered_at: string | null; tools: DownstreamMcpTool[] };

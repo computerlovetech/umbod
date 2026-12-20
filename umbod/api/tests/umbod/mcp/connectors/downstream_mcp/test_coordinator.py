@@ -665,6 +665,7 @@ async def test_probe_admission_rejects_obsolete_credentials_catalog_and_failure(
     health = ConnectorHealthy(connector_id="weather", checked_at=NOW)
     if concurrent_change == "reauthorization":
         await fixture.unit_of_work.replace(ReplaceDownstreamConnectorAggregate(
+            expected_generation=await fixture.unit_of_work.configuration_generation("weather"),
             native_identities=(), definition=definition,
             credential=ReplaceCredential(credential=StaticBearerCredentialState(connector_id="weather", bearer_token="new-secret")),
             catalog=ReplaceCatalog(snapshot=current), health=ReplaceHealth(health=health),

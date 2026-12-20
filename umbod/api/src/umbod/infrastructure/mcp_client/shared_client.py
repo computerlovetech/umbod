@@ -20,5 +20,5 @@ class FastMCPDownstreamClientFactory:
             persist_refresh=True,
         )
         return DownstreamMcpProxyClient(
-            self.connection_factory.create(configuration).create_client()
+            self.connection_factory.create(configuration).create_client(probe=False)
         )

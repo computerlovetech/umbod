@@ -82,7 +82,7 @@ export class PortableConnectorWorkspaceState {
       data.selected,
       api.configuration,
       () => runtime.writing || this.revision?.busy === true || this.#pendingDeletion !== undefined,
-      () => runtime.requiresConfigurationCheck
+      () => runtime.supportsConfigurationCheck
     );
     this.tools = new PortableToolsState(id, api, (name) => runtime.toolSettings.activationEnabled(name));
     this.revision = new PortableRevisionState(

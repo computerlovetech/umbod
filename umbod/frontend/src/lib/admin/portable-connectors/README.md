@@ -17,7 +17,7 @@ description: Validated catalog, configuration, HTTP authentication, publication,
 - [Port](./port.ts) — Operations available to the portable connector administration workspace.
 - [HTTP adapter](./http-route.ts) — Portable runtime, revision and deletion requests.
 - [Configuration adapter](../connector-configuration-api.ts) — Reads and saves one configuration snapshot including HTTP authentication metadata and checks candidates.
-- [Credential failures](./credential-failure.ts) — Restricts errors from configuration and revision writes to safe status and conflict details.
+- [Credential failures](./credential-failure.ts) — Restricts errors from configuration and revision writes to safe status, check failures and conflict details.
 - [Inventory adapter](../connector-inventory-api.ts) — Shared collection and selected portable summary refresh.
 - [Publication adapter](../connector-publication-api.ts) — Shared publication commands independent of revision-bound HTTP setup publication.
 - [Capability adapter](../connector-capabilities-api.ts) — Selected portable tools and descriptions with revision-aware updates.

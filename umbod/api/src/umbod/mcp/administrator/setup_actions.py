@@ -8,7 +8,6 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool, ToolResult
 from fastmcp.utilities.authorization import AuthContext
 from pydantic import ConfigDict, PrivateAttr, TypeAdapter, ValidationError, with_config
-from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.connectors.portable.managed.administration import (
     ManagedPortableAdministration, PortableRuntimeConflict, PortableRuntimeUnavailable,
@@ -120,15 +119,18 @@ class _SetupActionTool(Tool):
         return _confirmed("published", current.connector_id, revision_id)
 
     async def _save(self, current: WaitingForUser, configuration: dict[str, str]) -> ToolResult:
-        async def check_runtime(connector_id: UUID, values: dict[str, str]) -> bool:
-            try:
-                async with self._administration() as administration:
-                    checked = await administration.check_configuration(connector_id, values)
-            except _RUNTIME_ERRORS:
-                return False
-            return isinstance(checked, ConnectorConfigurationCheckResult) and checked.valid
-
-        result = await self._setup.approve(current.setup_id, {}, configuration, check_runtime)
+        try:
+            async with self._administration() as administration:
+                result = await self._setup.approve(current.setup_id, {}, configuration, administration.check_settings)
+        except _RUNTIME_ERRORS:
+            raise ToolError("Settings validation unavailable. Try again later.") from None
+        if isinstance(result, SetupFailure):
+            if result.code == "unavailable":
+                raise ToolError("Settings validation unavailable. Try again later.")
+            if result.code == "write_unconfirmed":
+                raise ToolError("Save not confirmed. Review setup status before retrying.")
+            if result.code == "configuration_failed":
+                raise ToolError("Settings rejected. Correct the settings and save again.")
         if isinstance(result, NeedsAttention):
             return _response("needs_attention", reason=result.reason)
         if not isinstance(result, Ready):

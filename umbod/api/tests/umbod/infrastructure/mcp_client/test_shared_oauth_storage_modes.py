@@ -37,7 +37,7 @@ def test_factory_selects_explicit_storage_mode(persist_refresh: bool) -> None:
         persist_refresh=persist_refresh,
     )
     strategy = FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=True).create(configuration)
-    oauth = shared_http_transport(strategy.create_client()).auth
+    oauth = shared_http_transport(strategy.create_client(probe=False)).auth
     assert isinstance(oauth, ConnectorOAuth)
     expected_type = PersistedConnectorOAuthStorage if persist_refresh else DetachedConnectorOAuthStorage
     assert isinstance(oauth.storage, expected_type)
@@ -110,8 +110,8 @@ async def test_detached_probe_refresh_exports_into_preparation_without_shared_st
     store.credentials["one"] = shared
     create_client = FastMCPOAuthConnection.create_client
 
-    def refreshing_client(connection: FastMCPOAuthConnection) -> FastMcpClient:
-        oauth = shared_http_transport(create_client(connection)).auth
+    def refreshing_client(connection: FastMCPOAuthConnection, *, probe: bool) -> FastMcpClient:
+        oauth = shared_http_transport(create_client(connection, probe=probe)).auth
         assert isinstance(oauth, ConnectorOAuth)
         assert isinstance(oauth.storage, DetachedConnectorOAuthStorage)
         return cast(FastMcpClient, RefreshingProbeClient(oauth))

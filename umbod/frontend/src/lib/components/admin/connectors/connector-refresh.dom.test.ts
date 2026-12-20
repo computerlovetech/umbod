@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { mount, tick, unmount } from 'svelte';
+import { createRawSnippet, mount, tick, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import ConnectorConfigurationForm from './ConnectorConfigurationForm.svelte';
 import { goto, refreshAll } from '$app/navigation';
@@ -19,7 +19,7 @@ import { DownstreamMcpWorkspaceState } from '../downstream-mcp-connectors/downst
 import ConnectorList from './ConnectorList.svelte';
 
 const navigation = vi.hoisted(() => ({ path: '/admin/connectors', capability: 'tools', shallowSelection: 'b' }));
-const submission = vi.hoisted(() => ({ update: vi.fn<BrowserSubmitUpdate>().mockResolvedValue(undefined) }));
+const submission = vi.hoisted(() => ({ edits: vi.fn<(mode: FormDataEntryValue | null) => void>(), update: vi.fn<BrowserSubmitUpdate>().mockResolvedValue(undefined) }));
 vi.mock('$app/state', () => ({ navigating: { to: null, from: null }, page: {
   state: {},
   get url(): URL { return new URL(`${navigation.path}?connector=a&capability=${navigation.capability}`, 'https://umbod.test'); },
@@ -34,7 +34,9 @@ vi.mock('#lib/admin/operations/browser-submit.js', () => ({
       const cleanups: Array<() => void> = [];
       const submitter = event instanceof SubmitEvent ? event.submitter : null;
       const status = submitter?.dataset.operation === 'checkConfiguration' ? 'check-valid' : 'saved';
-      const after = await callback?.({ formData: new FormData(form), formElement: form, submitter, cancel: (): void => {}, onComplete: (cleanup): void => { cleanups.push(cleanup); } });
+      const formData = new FormData(form);
+      const after = await callback?.({ formData, formElement: form, submitter, cancel: (): void => {}, onComplete: (cleanup): void => { cleanups.push(cleanup); } });
+      submission.edits(formData.get('edits'));
       try {
         await after?.({ result: { type: 'success', status: 200, data: { status, connectorId: 'b' } }, update: submission.update });
       } finally {
@@ -67,6 +69,60 @@ function submitConfiguration(): void {
 }
 
 
+test('native guided review is local and saves only after explicit confirmation', async (): Promise<void> => {
+  const onsaved = vi.fn();
+  component = mount(ConnectorConfigurationForm, { target: document.body, props: {
+    connector: { id: 'b', name: 'Example', configurationRevision: 'original' },
+    fields: [{ name: 'workspace', label: 'Workspace', value: 'draft', inputType: 'text', required: true, unsupported: false }],
+    progress: createRawSnippet<[number]>((step) => ({ render: (): string => `<span>${step()}</span>` })),
+    onsaved
+  } });
+  await tick();
+  const next = document.querySelector<HTMLButtonElement>('button[type="submit"]');
+  if (!next) throw new Error('Missing native review action');
+  next.click();
+  await tick();
+  expect(submission.update).not.toHaveBeenCalled();
+  expect(document.querySelector<HTMLInputElement>('input[name="workspace"]')?.readOnly).toBe(true);
+  const save = document.querySelector<HTMLButtonElement>('button[type="submit"]');
+  if (!save) throw new Error('Missing native save action');
+  expect(save.textContent.trim()).toBe('Save');
+  save.click();
+  await afterPendingUpdates(() => expect(onsaved).toHaveBeenCalledOnce());
+  expect(submission.update).toHaveBeenCalledExactlyOnceWith({ reset: false, invalidateAll: true });
+});
+
+test('native saves submit directly without running the optional check', async (): Promise<void> => {
+  const onsaved = vi.fn();
+  component = mount(ConnectorConfigurationForm, { target: document.body, props: {
+    connector: { id: 'b', name: 'Example', configurationRevision: 'original' },
+    fields: [{ name: 'workspace', label: 'Workspace', value: 'draft', inputType: 'text', required: true, unsupported: false }],
+    onsaved
+  } });
+  await tick();
+  const save = document.querySelector<HTMLButtonElement>('button[type="submit"]:not([data-operation])');
+  if (!save) throw new Error('Missing native save button');
+  save.click();
+  await afterPendingUpdates(() => expect(onsaved).toHaveBeenCalledOnce());
+  expect(submission.update).toHaveBeenCalledExactlyOnceWith({ reset: false, invalidateAll: true });
+});
+
+test('an uncertain native save blocks another request until reload', async (): Promise<void> => {
+  component = mount(ConnectorConfigurationForm, { target: document.body, props: {
+    connector: { id: 'b', name: 'Example', configurationRevision: 'original' },
+    fields: [{ name: 'workspace', label: 'Workspace', value: 'draft', inputType: 'text', required: true, unsupported: false }],
+    form: { connectorId: 'b', status: 'failed', errorMessage: 'Reload the configuration.', reloadRequired: true }
+  } });
+  await tick();
+  const save = document.querySelector<HTMLButtonElement>('button[type="submit"]:not([data-operation])');
+  if (!save?.form) throw new Error('Missing native save button');
+  expect(save.disabled).toBe(true);
+  expect(document.body.textContent).toContain('Reload the configuration.');
+  save.form.dispatchEvent(new SubmitEvent('submit', { submitter: save, bubbles: true, cancelable: true }));
+  await tick();
+  expect(submission.update).not.toHaveBeenCalled();
+});
+
 test('native checks do not refresh the draft or inherit another administrator’s revision', async (): Promise<void> => {
   const versions = new SvelteMap([['b', 'original']]);
   component = mount(ConnectorConfigurationForm, { target: document.body, props: {
@@ -90,15 +146,26 @@ test('native checks do not refresh the draft or inherit another administrator’
   expect(check.disabled).toBe(true);
 });
 
-test('MCP configuration submits through the browser operation', async (): Promise<void> => {
-  const connector = { ...serverFixture(), authorization_mode: 'shared' as const };
+test.each([
+  ['metadata', { displayName: 'Accounting' }],
+  ['configuration', { endpointUrl: 'https://new.test/mcp' }],
+  ['both', { displayName: 'Accounting', endpointUrl: 'https://new.test/mcp' }]
+] as const)('MCP editor submits %s edits once', async (mode, edits): Promise<void> => {
+  const connector = { ...serverFixture(), authorization_mode: 'shared' as const, auth_mode: 'none' as const };
   const state = new DownstreamMcpWorkspaceState();
   try {
     state.open('configure', document.body, connector);
     component = mount(DownstreamMcpSetupModal, { target: document.body, props: { state, connector } });
     await tick();
+    for (const [name, value] of Object.entries(edits)) {
+      const field = document.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+      if (!field) throw new Error(`Missing ${name}`);
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     submitConfiguration();
     await afterPendingUpdates(() => expect(submission.update).toHaveBeenCalledTimes(1));
+    expect(submission.edits).toHaveBeenCalledExactlyOnceWith(mode);
   } finally {
     state.operations.dispose();
   }

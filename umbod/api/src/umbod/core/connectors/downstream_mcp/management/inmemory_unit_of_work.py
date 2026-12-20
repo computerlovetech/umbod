@@ -27,14 +27,16 @@ from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCo
 from copy import deepcopy
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
+from uuid import UUID
 
 from umbod.core.connectors.downstream_mcp.errors import (
     DownstreamConnectorNotFoundError,
     DownstreamConnectorUnavailableError,
+    DownstreamPublicPathConflictError,
     PersonalDiscoveryUnavailableError,
 )
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, uses_personal_oauth
-from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionFound, ToolCatalogFound
+from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionFound, PublicPathQuery, ToolCatalogFound
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameValidator
 from umbod.core.activation import ActivationStore
@@ -129,6 +131,12 @@ class InMemoryDownstreamConnectorUnitOfWork:
     async def configuration_generation(self, connector_id: str) -> int:
         async with self._lock:
             return self._discovery_revisions.get(connector_id, 0)
+
+    async def setup_generation(
+        self, setup_id: UUID, definition: ConnectorDefinition, credential_replaced: bool, review_version: int,
+    ) -> int:
+        del setup_id, definition, credential_replaced, review_version
+        raise DownstreamSetupConflict
 
     async def admit_discovery(self, connector_id: str) -> DiscoveryAdmission:
         async with self._lock:
@@ -227,6 +235,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
             definition = command.apply(await self._definition(command.connector_id))
             await self._replace(
                 ReplaceDownstreamConnectorAggregate(
+                    expected_generation=self._discovery_revisions.get(command.connector_id, 0),
                     native_identities=command.native_identities,
                     definition=definition,
                     credential=KeepCredential(),
@@ -269,6 +278,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
     async def invalidate(self, command: InvalidateDownstreamConnectorAggregate) -> None:
         async def mutate() -> None:
             await self._replace(ReplaceDownstreamConnectorAggregate(
+                expected_generation=self._discovery_revisions.get(command.connector_id, 0),
                 native_identities=(),
                 definition=await self._definition(command.connector_id),
                 credential=KeepCredential(),
@@ -290,6 +300,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
                 raise ObsoleteDownstreamCatalogError(command.connector_id)
             catalog = command.catalog
             await self._replace(ReplaceDownstreamConnectorAggregate(
+                expected_generation=self._discovery_revisions.get(command.connector_id, 0),
                 native_identities=command.native_identities,
                 definition=await self._definition(command.connector_id),
                 credential=KeepCredential(),
@@ -307,6 +318,11 @@ class InMemoryDownstreamConnectorUnitOfWork:
 
         await self._atomic(mutate, command.connector_id)
 
+    async def _require_available_path(self, definition: ConnectorDefinition) -> None:
+        owner = await self._definitions.get_by_public_path(PublicPathQuery(public_path=definition.public_path))
+        if isinstance(owner, ConnectorDefinitionFound) and owner.definition.connector_id != definition.connector_id:
+            raise DownstreamPublicPathConflictError(definition.public_path)
+
     async def _replace(
         self, command: CreateDownstreamConnectorAggregate | ReplaceDownstreamConnectorAggregate
     ) -> None:
@@ -314,6 +330,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
         if source != "standalone":
             raise DownstreamSetupConflict
         query = ConnectorIdQuery(connector_id=command.definition.connector_id)
+        await self._require_available_path(command.definition)
         self._phase("definition")
         await self._definitions.save(SaveConnectorDefinition(definition=command.definition))
         if not isinstance(command.credential, KeepCredential):
@@ -341,10 +358,9 @@ class InMemoryDownstreamConnectorUnitOfWork:
             await self._activations.reconcile(
                 "downstream_mcp", command.definition.connector_id, "tool", command.activation.operation_names
             )
-        await self._apply_publication_mutation(command)
-
         if isinstance(command, ReplaceDownstreamConnectorAggregate):
             await self._validate_namespace(command.definition, command.native_identities, False)
+        await self._apply_publication_mutation(command)
 
     async def _apply_publication_mutation(
         self, command: CreateDownstreamConnectorAggregate | ReplaceDownstreamConnectorAggregate

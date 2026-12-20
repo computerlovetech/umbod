@@ -1,4 +1,5 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum, auto
@@ -8,6 +9,7 @@ from uuid import UUID, uuid4
 from umbod_sdk.connectors.api.targets import TargetRef
 
 from umbod.core.connectors import downstream_setup_schema as downstream
+from umbod.core.connectors.configuration_submission import ConfigurationInvalid, submit_configuration
 from umbod.core.connectors.native_setup_schema import native_key_in_use
 from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS, SetupReceipt, utc_now
 from umbod.core.identity.portable import portable_permission_id
@@ -23,10 +25,13 @@ from umbod.core.system_settings.store import portable_authoring_disabled_in_sess
 
 from ..queries import matches_text
 from ..managed.catalog import check_configuration
-from ..managed.catalog_models import SavedConfiguration, UnsavedConfiguration
+from ..managed.administration import PortableRuntimeConflict, PortableRuntimeUnavailable
+from ..managed.catalog_models import CheckedSettings, SavedConfiguration, StaleConfiguration
+from ..managed.catalog_store import KeepSettings
+from ..managed.configuration import RejectedSettings, SettingsCheck, prepare_settings, validate_settings
 from ..managed.configuration_schema import UnsupportedManagedConfiguration, pinned_configuration_fields
 from ..managed.pinned_source import PinnedPortableSourceUnavailable, read_managed_connector
-from ..managed.ports import ManagedConnectorNotFound
+from ..managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from ..managed.readiness_store import (
     configuration_exists, configuration_generation, configuration_values, install_configuration,
 )
@@ -48,7 +53,7 @@ class _Action(Enum):
 @dataclass(frozen=True, slots=True)
 class _Approval:
     bindings: dict[TargetRef, BindingInput] = field(repr=False)
-    checked: SavedConfiguration | UnsavedConfiguration
+    checked: CheckedSettings | KeepSettings
 
 
 type _Operation = _Action | PrepareSetup | _Approval
@@ -107,21 +112,35 @@ class PortableSetupService:
 
     async def approve(
         self, setup_id: UUID, bindings: dict[TargetRef, BindingInput], configuration: dict[str, str],
-        check_runtime: Callable[[UUID, dict[str, str]], Awaitable[bool]],
+        check_runtime: SettingsCheck,
     ) -> SetupResult:
         review = await self.status_by_id(setup_id)
         if not isinstance(review, WaitingForUser):
             return review
-        approved = dict(bindings)
+        approved = deepcopy(bindings)
         if not self._targets.accepts(review.targets, approved):
             return SetupFailure("ineligible")
-        checked = check_configuration(review.configuration_fields, configuration)
-        if not isinstance(checked, SavedConfiguration):
+
+        async def prepare() -> SavedConfiguration | KeepSettings:
+            settings = prepare_settings(review.configuration_fields, configuration)
+            return settings if review.needs_configuration else KeepSettings.UNCHANGED
+
+        async def validate(candidate: SavedConfiguration | KeepSettings) -> CheckedSettings | KeepSettings:
+            return await validate_settings(review.connector_id, review.active_revision_id, candidate, check_runtime)
+
+        async def commit(checked: CheckedSettings | KeepSettings) -> SetupResult:
+            return await self._run(SETUP_ID, setup_id, _Approval(approved, checked))
+
+        try:
+            return await submit_configuration(prepare=prepare, validate=validate, commit=commit)
+        except (ConfigurationInvalid, RejectedSettings):
             return SetupFailure("configuration_failed")
-        if review.needs_configuration and not await check_runtime(review.connector_id, dict(checked.values)):
-            return SetupFailure("configuration_failed")
-        approval = _Approval(approved, checked if review.needs_configuration else UnsavedConfiguration.NOT_SAVED)
-        return await self._run(SETUP_ID, setup_id, approval)
+        except StaleConfiguration:
+            return NeedsAttention(setup_id, review.expires_at, "revision_changed")
+        except ManagedConnectorNotFound:
+            return NeedsAttention(setup_id, review.expires_at, "connector_unavailable")
+        except (ManagedCatalogUnavailable, PortableRuntimeConflict, PortableRuntimeUnavailable):
+            return SetupFailure("unavailable")
 
     async def cancel(self, setup_id: UUID) -> SetupResult:
         return await self._run(SETUP_ID, setup_id, _Action.CANCEL)
@@ -207,8 +226,10 @@ class PortableSetupService:
         snapshot = await self._targets.read(session, current.connector_id, current.active_revision_id)
         if isinstance(snapshot, str):
             return NeedsAttention(current.setup_id, current.expires_at, snapshot)
-        if isinstance(approval.checked, SavedConfiguration):
-            generation = await install_configuration(session, current.connector_id, approval.checked.values, ready=True)
+        if isinstance(approval.checked, CheckedSettings):
+            if approval.checked.connector_id != current.connector_id or approval.checked.revision_id != current.active_revision_id:
+                return NeedsAttention(current.setup_id, current.expires_at, "configuration_changed")
+            generation = await install_configuration(session, approval.checked)
         else:
             generation = await configuration_generation(session, current.connector_id)
         versions = await self._targets.install(session, current.connector_id, snapshot, current.targets, approval.bindings)

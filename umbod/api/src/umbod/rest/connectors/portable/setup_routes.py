@@ -3,10 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 from starlette.requests import ClientDisconnect
-from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
-from umbod.core.connectors.portable.managed.administration import PortableRuntimeConflict, PortableRuntimeUnavailable
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.configuration_schema import MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
 from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, WaitingForUser
 
@@ -93,15 +90,8 @@ def review(result: WaitingForUser | Ready | NeedsAttention | SetupFailure) -> Se
 async def approve_portable_setup(
     identifier: UUID, request: Request, setup: PortableSetupAccess, administration: PortableAdministrationAccess,
 ) -> SetupResponse:
-    async def check_runtime(connector_id: UUID, configuration: dict[str, str]) -> bool:
-        try:
-            checked = await administration.check_configuration(connector_id, configuration)
-        except (ManagedCatalogUnavailable, ManagedConnectorNotFound, PortableRuntimeConflict, PortableRuntimeUnavailable):
-            return False
-        return isinstance(checked, ConnectorConfigurationCheckResult) and checked.valid
-
     approval = await _approval_input(request, setup, identifier)
-    return review(await setup.approve(identifier, approval.bindings(), approval.configuration, check_runtime))
+    return review(await setup.approve(identifier, approval.bindings(), approval.configuration, administration.check_settings))
 
 
 @router.post(

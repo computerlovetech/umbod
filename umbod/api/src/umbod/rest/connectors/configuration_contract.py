@@ -16,10 +16,13 @@ from umbod.core.connectors.portable.managed.catalog_models import (
 from umbod.proxies import Model
 
 from .downstream_mcp.errors import DownstreamMcpErrorDetail
+from .downstream_mcp.schemas import ConnectorMetadataPatchRequest
 
 
 class InvalidConfiguration(Model):
-    code: Literal["invalid_configuration_request", "unknown_field", "configuration_too_large"]
+    code: Literal[
+        "invalid_configuration_request", "configuration_invalid", "fresh_credentials_required", "unknown_field", "configuration_too_large",
+    ]
 
 
 class PortableFieldError(Model):
@@ -67,6 +70,27 @@ class ConfigurationInput(Model):
         default_factory=str, pattern="^[0-9a-f]{64}$",
         description="Optional native or portable configuration precondition. Omit for downstream MCP.",
     )
+
+
+@with_config(ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True))
+class DownstreamConfigurationInput(TypedDict):
+    configuration: dict[str, str]
+    metadata: NotRequired[ConnectorMetadataPatchRequest]
+
+
+DOWNSTREAM_INPUT = TypeAdapter(DownstreamConfigurationInput)
+
+
+def save_input_schema() -> dict[str, object]:
+    downstream = DOWNSTREAM_INPUT.json_schema()
+    metadata = downstream.pop("$defs")["ConnectorMetadataPatchRequest"]
+    downstream["properties"]["metadata"] = {
+        **metadata, "minProperties": 1, "allOf": [{"additionalProperties": {"type": "string"}}],
+    }
+    return {"anyOf": [
+        {**ConfigurationInput.model_json_schema(), "description": "Native connector settings."},
+        {**downstream, "description": "Downstream MCP settings and optional metadata, saved atomically."},
+    ]}
 
 
 class Resource(Model):

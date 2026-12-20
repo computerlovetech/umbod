@@ -10,8 +10,8 @@ description: Configuration, HTTP authentication, publication, tool invocation po
 - [Description editor selection](./portable-capability-description-selection.svelte.ts) — Keeps the shared editor tied to the clicked row without changing the Tools deep link.
 - [Workspace state](./portable-connector-workspace-state.svelte.ts) — Coordinates selected connector state, local mutation interlocks, and in-place detail refresh.
 - [Configuration wizard](./PortableConnectorConfiguration.svelte) — Shows applicable connector setup steps with one final Save action.
-- [Wizard state](./portable-configuration-wizard-state.svelte.ts) — Plans steps, runs the connector's offline check before saving when supported, and submits settings and target changes atomically.
-- [Configuration state](./portable-configuration-state.svelte.ts) — Owns draft values, read-only checks, and configuration writes for the selected connector.
+- [Wizard state](./portable-configuration-wizard-state.svelte.ts) — Plans steps and submits settings and target changes together without a separate runtime request.
+- [Configuration state](./portable-configuration-state.svelte.ts) — Owns draft values, optional settings diagnostics, and revision-guarded writes for the selected connector.
 - [Target editors](./target-editors.ts) — Registered editors consume the configuration snapshot and collect target changes for one revision-guarded save.
 - [HTTP authentication](./PortableConnectorHttpAuthentication.svelte) — Edits HTTPS origins and manages no-auth, bearer, and declared token headers with write-only rotation and removal.
 - [Write-only token field](../../primitives/fields/WriteOnlyTokenField.svelte) — Portable selects fresh-token guidance when a target already has a stored token.

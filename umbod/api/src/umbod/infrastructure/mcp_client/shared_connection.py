@@ -35,7 +35,7 @@ class FastMCPConnectionStrategy(Protocol):
     @property
     def configuration(self) -> DownstreamMcpConnectionConfiguration: ...
 
-    def create_client(self) -> FastMcpClient: ...
+    def create_client(self, *, probe: bool) -> FastMcpClient: ...
 
     def export_authorization(self) -> SecretStr | None: ...
 
@@ -64,9 +64,9 @@ class _FastMCPConnection:
 
 
 class FastMCPUnauthenticatedConnection(_FastMCPConnection):
-    def create_client(self) -> FastMcpClient:
+    def create_client(self, *, probe: bool) -> FastMcpClient:
         return create_shared_mcp_client(
-            self.configuration.endpoint_url, self._tls_verification, headers={},
+            self.configuration.endpoint_url, self._tls_verification, probe=probe, headers={},
         )
 
 
@@ -79,7 +79,7 @@ class FastMCPStaticBearerConnection(_FastMCPConnection):
         super().__init__(configuration, tls_verification)
         self._bearer_configuration = configuration
 
-    def create_client(self) -> FastMcpClient:
+    def create_client(self, *, probe: bool) -> FastMcpClient:
         configuration = self._bearer_configuration
         token = configuration.bearer_token.get_secret_value()
         if configuration.header_type == "bearer":
@@ -91,7 +91,7 @@ class FastMCPStaticBearerConnection(_FastMCPConnection):
                 raise ValueError("custom header name is required")
             headers = {configuration.custom_header_name: token}
         return create_shared_mcp_client(
-            configuration.endpoint_url, self._tls_verification, headers=headers,
+            configuration.endpoint_url, self._tls_verification, probe=probe, headers=headers,
         )
 
 
@@ -110,9 +110,9 @@ class FastMCPOAuthConnection(_FastMCPConnection):
             raise SignInRequired()
         self._oauth = InteractiveConnectorOAuth(storage)
 
-    def create_client(self) -> FastMcpClient:
+    def create_client(self, *, probe: bool) -> FastMcpClient:
         return create_shared_mcp_client(
-            self.configuration.endpoint_url, self._tls_verification, auth=self._oauth,
+            self.configuration.endpoint_url, self._tls_verification, probe=probe, auth=self._oauth,
         )
 
     def export_authorization(self) -> SecretStr | None:

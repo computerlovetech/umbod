@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import type { ConnectorConfigurationApiResponse, ConnectorConfigurationCheckResult, SaveConnectorConfigurationRequest } from './connectors';
-import type { downstreamMcpConnectorConfigurationSchema, DownstreamMcpConnectorConfigurationInput } from './downstream-mcp-connectors';
+import type { downstreamMcpConnectorConfigurationSchema, DownstreamMcpConfigurationChanges } from './downstream-mcp-connectors';
 import type { PortableConfigurationChanges, PortableConfigurationInput, PortableConnectorConfiguration } from './portable-connectors/domain/schemas';
 
 interface WritableConfiguration<Input, Result> {
@@ -15,5 +15,5 @@ interface CheckedConfiguration<Input, Detail, Result, Changes = Input> extends W
 export interface ConnectorConfiguration {
   readonly native: CheckedConfiguration<SaveConnectorConfigurationRequest, ConnectorConfigurationApiResponse, void>;
   readonly portable: CheckedConfiguration<PortableConfigurationInput, PortableConnectorConfiguration, PortableConnectorConfiguration, PortableConfigurationChanges>;
-  readonly downstream_mcp: WritableConfiguration<DownstreamMcpConnectorConfigurationInput, z.infer<typeof downstreamMcpConnectorConfigurationSchema>>;
+  readonly downstream_mcp: WritableConfiguration<DownstreamMcpConfigurationChanges, z.infer<typeof downstreamMcpConnectorConfigurationSchema>>;
 }

@@ -1,6 +1,6 @@
 from typing import Literal
-from uuid import UUID
 
+from umbod.core.connectors.configuration_submission import submit_configuration
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamCredentialMissingError
@@ -21,8 +21,6 @@ from umbod.core.connectors.downstream_mcp.models import (
 from umbod.core.connectors.downstream_mcp.management.preparation import DownstreamConnectorPreparation
 from umbod.core.connectors.downstream_mcp.management.queries import DownstreamConnectorQueries
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
-    DeleteCatalog,
-    DeleteHealth,
     DownstreamConnectorUnitOfWork,
     KeepCatalog,
     KeepCredential,
@@ -33,7 +31,6 @@ from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     ReplaceCatalog,
     ReplaceCredential,
     ReplaceDownstreamConnectorAggregate,
-
     ReplaceHealth,
     UnpublishConnector,
     ConnectorMetadataChanges,
@@ -42,6 +39,7 @@ from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
 from umbod.core.connectors.downstream_mcp.stores.ports import (
     ConnectorIdQuery,
     CredentialFound,
+    CredentialMissing,
     EncryptedCredentialStore,
     ToolCatalogFound,
 )
@@ -70,15 +68,16 @@ class DownstreamConnectorUpdater:
         self, connector_id: str, endpoint_url: str, *,
         authentication: Literal["none"] | StaticTokenHeader,
         replacement_token: str,
+        changes: ConnectorMetadataChanges,
     ) -> ConnectorDefinition:
         generation = await self._unit_of_work.configuration_generation(connector_id)
         current = await self._queries.get(connector_id)
         metadata = dict(
             connector_id=current.connector_id,
-            display_name=current.display_name,
-            tool_name_prefix=current.tool_name_prefix,
-            capability_description=current.capability_description,
-            public_path=current.public_path,
+            display_name=changes.get("display_name", current.display_name),
+            tool_name_prefix=changes.get("tool_name_prefix", current.tool_name_prefix),
+            capability_description=changes.get("capability_description", current.capability_description),
+            public_path=changes.get("public_path", current.public_path),
             endpoint_url=endpoint_url,
         )
         definition = (
@@ -88,7 +87,7 @@ class DownstreamConnectorUpdater:
                 **metadata, header_type=authentication.header_type, custom_header_name=authentication.custom_header_name,
             )
         )
-        return await self._update(current, definition, replacement_token, setup_id="standalone", generation=generation)
+        return await self._update(current, definition, replacement_token, setup_id="standalone", generation=generation, review_version=0)
 
     async def update(
         self,
@@ -97,20 +96,41 @@ class DownstreamConnectorUpdater:
         replacement_token: str,
         *,
         setup_id: RegistrationSource,
+        review_version: int,
     ) -> ConnectorDefinition:
-        return await self._update(current, definition, replacement_token, setup_id=setup_id, generation="unchecked")
+        generation = await self._unit_of_work.configuration_generation(current.connector_id)
+        if setup_id == "standalone" and await self._queries.get(current.connector_id) != current:
+            raise DownstreamConnectorConflictError(current.connector_id)
+        return await self._update(
+            current, definition, replacement_token, setup_id=setup_id, generation=generation, review_version=review_version,
+        )
 
     async def _update(
         self, current: ConnectorDefinition, definition: ConnectorDefinition, replacement_token: str, *,
-        setup_id: RegistrationSource, generation: int | Literal["unchecked"],
+        setup_id: RegistrationSource, generation: int, review_version: int,
     ) -> ConnectorDefinition:
         if uses_personal_oauth(current) or uses_personal_oauth(definition):
             raise ValueError("Personal OAuth configuration is not supported yet")
-        if setup_id != "standalone":
-            return await self._approve_setup(current, definition, replacement_token, setup_id)
-        connection_changed = not self._same_connection(current, definition)
-        if connection_changed and isinstance(definition, StaticBearerConnectorDefinition) and not replacement_token:
+        if current.connector_id != definition.connector_id:
+            raise DownstreamConnectorConflictError(current.connector_id)
+        definition = type(definition).model_validate(definition.model_dump())
+        changed = bool(replacement_token) or not self._same_connection(current, definition)
+        if changed and isinstance(definition, StaticBearerConnectorDefinition) and not replacement_token:
             raise DownstreamCredentialMissingError("A fresh bearer token is required when the endpoint or header changes")
+        if setup_id != "standalone" and not changed:
+            await self._unit_of_work.replace(ReplaceDownstreamConnectorAggregate(
+                setup_id=setup_id,
+                review_version=review_version,
+                expected_generation=generation,
+                native_identities=await self._identity_source.identities(),
+                definition=definition,
+                credential=KeepCredential(),
+                catalog=KeepCatalog(),
+                health=KeepHealth(),
+                activation=PreserveActivation(),
+                publication=PreservePublication(),
+            ))
+            return definition
         if (
             current.tool_name_prefix != definition.tool_name_prefix
             and await self._publishing.is_published(definition.connector_id)
@@ -121,47 +141,27 @@ class DownstreamConnectorUpdater:
             return await self.update_metadata(
                 definition.connector_id, {"tool_name_prefix": definition.tool_name_prefix}
             )
-        query = ConnectorIdQuery(connector_id=definition.connector_id)
-        existing = await self._credentials.get(query)
-        if generation != "unchecked" and generation != await self._unit_of_work.configuration_generation(definition.connector_id):
-            raise DownstreamConnectorConflictError(definition.connector_id)
-        prepared, credential_mutation = await self._prepare_configuration(
-            current,
-            definition,
-            existing,
-            replacement_token,
-        )
-        definition = prepared.definition
-        configuration_changed = bool(replacement_token) or not self._same_connection(current, definition)
-        await self._replace(prepared, credential_mutation, configuration_changed, generation)
-        return definition
 
-    async def _approve_setup(
-        self, current: ConnectorDefinition, definition: ConnectorDefinition, replacement_token: str, setup_id: UUID,
-    ) -> ConnectorDefinition:
-        definition = type(definition).model_validate(definition.model_dump())
-        changed = bool(replacement_token) or not self._same_connection(current, definition)
-        credential: KeepCredential | ReplaceCredential = KeepCredential()
-        if changed:
-            if isinstance(definition, NoAuthConnectorDefinition) and not replacement_token:
-                credential = ReplaceCredential(credential=NoAuthCredentialState(connector_id=definition.connector_id))
-            elif isinstance(definition, StaticBearerConnectorDefinition) and replacement_token:
-                credential = ReplaceCredential(credential=StaticBearerCredentialState(
-                    connector_id=definition.connector_id, bearer_token=replacement_token,
-                ))
+        async def prepare() -> CredentialState:
+            existing = await self._credentials.get(ConnectorIdQuery(connector_id=definition.connector_id))
+            credential = self._resolve_credential(current, definition, existing, replacement_token)
+            if setup_id == "standalone":
+                latest = await self._unit_of_work.configuration_generation(definition.connector_id)
             else:
-                raise ValueError("A fresh bearer token is required for static authentication")
-        await self._unit_of_work.replace(ReplaceDownstreamConnectorAggregate(
-            setup_id=setup_id,
-            native_identities=await self._identity_source.identities(),
-            definition=definition,
-            credential=credential,
-            catalog=DeleteCatalog() if changed else KeepCatalog(),
-            health=DeleteHealth() if changed else KeepHealth(),
-            activation=PreserveActivation(),
-            publication=UnpublishConnector() if changed else PreservePublication(),
-        ))
-        return definition
+                latest = await self._unit_of_work.setup_generation(setup_id, definition, changed, review_version)
+            if latest != generation:
+                raise DownstreamConnectorConflictError(definition.connector_id)
+            return credential
+
+        async def validate(credential: CredentialState) -> PreparedCatalogConnector:
+            return await self._preparation.prepare_update(definition, credential)
+
+        async def commit(prepared: PreparedCatalogConnector) -> ConnectorDefinition:
+            connection_changed = changed or not self._same_connection(current, prepared.definition)
+            await self._replace(prepared, connection_changed, generation, setup_id, review_version)
+            return prepared.definition
+
+        return await submit_configuration(prepare=prepare, validate=validate, commit=commit)
 
     def _same_connection(self, current: ConnectorDefinition, definition: ConnectorDefinition) -> bool:
         return (
@@ -223,27 +223,13 @@ class DownstreamConnectorUpdater:
             )
         return tuple(identities)
 
-    async def _prepare_configuration(
-        self,
-        current: ConnectorDefinition,
-        definition: ConnectorDefinition,
-        existing: object,
-        replacement_token: str,
-    ) -> tuple[
-        PreparedCatalogConnector,
-        ReplaceCredential,
-    ]:
-        credential = self._resolve_credential(current, definition, existing, replacement_token)
-        self._validate_pair(definition, credential)
-        prepared = await self._preparation.prepare_update(definition, credential)
-        return prepared, ReplaceCredential(credential=prepared.credential)
-
     async def _replace(
         self,
         prepared: PreparedCatalogConnector,
-        credential_mutation: ReplaceCredential,
         configuration_changed: bool,
-        generation: int | Literal["unchecked"],
+        generation: int,
+        setup_id: RegistrationSource,
+        review_version: int,
     ) -> None:
         catalog_mutation = ReplaceCatalog(snapshot=prepared.snapshot)
         health_mutation = ReplaceHealth(health=prepared.health)
@@ -253,10 +239,12 @@ class DownstreamConnectorUpdater:
             )
         )
         aggregate = ReplaceDownstreamConnectorAggregate(
+            setup_id=setup_id,
+            review_version=review_version,
             expected_generation=generation,
             native_identities=await self._identity_source.identities(),
             definition=prepared.definition,
-            credential=credential_mutation,
+            credential=ReplaceCredential(credential=prepared.credential),
             catalog=catalog_mutation,
             health=health_mutation,
             activation=activation_mutation if configuration_changed else PreserveActivation(),
@@ -269,13 +257,15 @@ class DownstreamConnectorUpdater:
         self,
         current: ConnectorDefinition,
         definition: ConnectorDefinition,
-        existing: object,
+        existing: CredentialFound | CredentialMissing,
         replacement_token: str,
     ) -> CredentialState:
         if isinstance(definition, NoAuthConnectorDefinition):
+            if replacement_token:
+                raise ValueError("Unexpected credential")
             return NoAuthCredentialState(connector_id=definition.connector_id)
         if isinstance(definition, OAuthConnectorDefinition):
-            if (replacement_token or current.endpoint_url != definition.endpoint_url
+            if (replacement_token or not isinstance(current, OAuthConnectorDefinition) or current.endpoint_url != definition.endpoint_url
                 or not isinstance(existing, CredentialFound)
                 or not isinstance(existing.credential, OAuthCredentialState)):
                 raise ValueError("Sign in again before changing an OAuth connection's server.")
@@ -289,12 +279,5 @@ class DownstreamConnectorUpdater:
             or not isinstance(existing, CredentialFound)
             or not isinstance(existing.credential, StaticBearerCredentialState)
         ):
-            raise ValueError("bearer token is required")
+            raise DownstreamCredentialMissingError("bearer token is required")
         return existing.credential
-
-    def _validate_pair(self, definition: ConnectorDefinition, credential: CredentialState) -> None:
-        if (
-            definition.connector_id != credential.connector_id
-            or definition.auth_type != credential.auth_type
-        ):
-            raise ValueError("connector authentication configuration does not match credential")

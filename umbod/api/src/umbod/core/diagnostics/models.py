@@ -42,9 +42,6 @@ class ApplicationFailureKind(Enum):
         "Portable connector draft validation could not initialize", "portable_connector",
         "initialize_draft_validation", "startup_failed",
     )
-    PORTABLE_READINESS_RECHECK = (
-        "Portable connector readiness recheck unavailable", "portable_connector", "recheck_readiness", "runtime_unavailable",
-    )
     FAVICON_DISCOVERY_STRATEGY = (
         "Favicon discovery strategy failed", "favicon_discovery", "discover", "strategy_failed",
     )

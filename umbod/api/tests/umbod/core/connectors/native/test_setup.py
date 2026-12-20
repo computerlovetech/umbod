@@ -1,6 +1,8 @@
+from asyncio import create_task, to_thread, wait_for
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from threading import Event
 from uuid import uuid4
 
 import pytest
@@ -8,12 +10,16 @@ import pytest_asyncio
 from pydantic import ConfigDict, Field, SecretStr
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from umbod.core.administrator.native_configuration import ConfigurationConflict, NativeConfiguration
+from umbod.core.configuration.admin import NativeSettings
 from umbod.core.configuration.persistence.cipher import AuthenticatedTextCipher
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from umbod.core.configuration.persistence.registry import ConnectorConfigurationRegistry
 from umbod.core.configuration.persistence.service import ConnectorConfigurationService
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService, PendingDownstreamSetup, PrepareDownstreamSetup
-from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
+from umbod.core.connectors.native.registry import (
+    ConnectorConfigurationCheck, ConnectorDefinitionFilter, ConnectorRegistry, InMemoryConnectorRegistry,
+)
 from umbod.core.connectors.native.setup import (
     NativeFreshCredentialsRequired, NativeInspection, NativePending, NativeReady, NativeReview, NativeSetupService,
 )
@@ -37,11 +43,11 @@ class OtherSettings(Model):
     host: str
 
 
-def registry(schema: type[Model]) -> ConnectorRegistry:
+def registry(schema: type[Model], **checks: ConnectorConfigurationCheck) -> ConnectorRegistry:
     return InMemoryConnectorRegistry([{
         "id": "test", "display_name": "Test", "description": "Test connector",
         "capability_description": "Read test results", "extension": {"source": "built-in"},
-        "configuration_schema": schema,
+        "configuration_schema": schema, **checks,
     }], ["test"])
 
 
@@ -140,6 +146,92 @@ async def test_reconfiguration_preserves_omissions_and_prevents_secret_redirecti
     assert await service.status_by_id(pending.setup_id) == NeedsAttention(
         pending.setup_id, pending.expires_at, "configuration_changed",
     )
+
+
+@pytest.mark.parametrize("failure", ["configuration_failed", "unavailable"])
+async def test_failed_approval_keeps_receipt_and_credentials_for_corrected_retry(
+    database: Database, configuration: ConnectorConfigurationService, failure: str,
+) -> None:
+    calls: list[Model] = []
+
+    def check(candidate: Model) -> bool:
+        calls.append(candidate.model_copy())
+        if len(calls) == 1:
+            if failure == "unavailable":
+                raise TimeoutError("sensitive exception")
+            return False
+        candidate.host = "mutated.test"
+        return True
+
+    service = NativeSetupService(
+        database, registry(Settings, configuration_check=check), credential_encryption_available=True, clock=utc_now,
+    )
+    original = Settings(host="one.test", port=80, enabled=False, token=SecretStr("old"))
+    await configuration.save_current_configuration("test", original)
+    pending = await prepare(service, {})
+    await service.browser_review(pending.setup_id, CIPHER)
+    assert await service.approve(pending.setup_id, {"port": "443"}, CIPHER) == NativeFreshCredentialsRequired()
+    assert await service.approve(pending.setup_id, {"unknown": "secret"}, CIPHER) == SetupFailure("configuration_failed")
+    assert not calls
+    assert await service.approve(pending.setup_id, {"token": "bad"}, CIPHER) == SetupFailure(failure)
+    assert await service.status_by_id(pending.setup_id) == pending
+    assert await configuration.get_current_configuration("test") == original
+    ready = await service.approve(pending.setup_id, {"port": "443", "token": "corrected"}, CIPHER)
+    assert isinstance(ready, NativeReady)
+    assert await service.approve(pending.setup_id, {}, CIPHER) == ready
+    saved = await configuration.get_current_configuration("test")
+    assert saved == Settings(host="one.test", port=443, enabled=False, token=SecretStr("corrected"))
+    assert calls == [original.model_copy(update={"token": SecretStr("bad")}), saved]
+
+
+class BlockingCheck:
+    def __init__(self) -> None:
+        self.started = Event()
+        self.resume = Event()
+
+    def __call__(self, candidate: Model) -> bool:
+        self.started.set()
+        return self.resume.wait(5)
+
+
+async def test_cancel_during_check_prevents_installation(
+    database: Database, configuration: ConnectorConfigurationService,
+) -> None:
+    check = BlockingCheck()
+    service = NativeSetupService(
+        database, registry(Settings, configuration_check=check), credential_encryption_available=True, clock=utc_now,
+    )
+    pending = await prepare(service, {})
+    values = {"host": "one.test", "port": "80", "enabled": "false", "token": "secret"}
+    approval = create_task(service.approve(pending.setup_id, values, CIPHER))
+    try:
+        assert await to_thread(check.started.wait, 2)
+        cancelled = await wait_for(service.cancel(pending.setup_id), 2)
+    finally:
+        check.resume.set()
+    assert await approval == cancelled == NeedsAttention(pending.setup_id, pending.expires_at, "cancelled")
+    assert await configuration.get_current_configuration("test") is None
+
+
+async def test_save_without_expected_revision_detects_intervening_save_and_delete(
+    database: Database, configuration: ConnectorConfigurationService,
+) -> None:
+    check = BlockingCheck()
+    connectors = registry(Settings, configuration_check=check)
+    definition = connectors.get_connector_definition("test", ConnectorDefinitionFilter(availability="available"))
+    assert definition is not None
+    form = NativeConfiguration(definition, connectors, database, NativeSettings("test", Settings, CIPHER))
+    values = {"host": "one.test", "port": "80", "enabled": "false", "token": "secret"}
+    saving = create_task(form.save(values, ""))
+    try:
+        assert await to_thread(check.started.wait, 2)
+        await wait_for(configuration.save_current_configuration("test", Settings.model_validate(values)), 2)
+        await configuration.delete_current_configuration("test")
+    finally:
+        check.resume.set()
+    with pytest.raises(ConfigurationConflict):
+        await saving
+    assert await configuration.get_current_configuration("test") is None
 
 
 async def test_external_writes_and_schema_changes_block_stale_approval(

@@ -1,6 +1,19 @@
 import { z } from 'zod';
 import { connectorTargetSchema } from './connector-target';
 
+export const checkUnavailableSchema = z.object({
+  detail: z.object({ code: z.enum(['configuration_unavailable', 'portable_runtime_unavailable']) })
+});
+
+export const approvalUnavailableSchema = z.union([
+  checkUnavailableSchema,
+  z.object({ detail: z.object({ code: z.literal('connector_setup_unavailable') }) })
+]);
+
+export const freshCredentialsRequiredSchema = z.object({
+  detail: z.object({ code: z.literal('fresh_credentials_required') })
+});
+
 const revision = z.string().regex(/^[0-9a-f]{64}$/);
 const fieldName = z.string().min(1).refine((name) =>
   !name.startsWith('__') && !['constructor', 'prototype', 'connectorId'].includes(name) && !name.includes(',')

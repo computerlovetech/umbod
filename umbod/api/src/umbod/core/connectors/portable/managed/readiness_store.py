@@ -22,6 +22,7 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 
+from .catalog_models import CheckedSettings
 from .evidence import read_authored_description, read_tool_inventory, runtime_inventory_tools
 from .pinned_source import EffectivePortablePin, find_effective_pin_metadata, find_managed_connector
 from .ports import ManagedCatalogUnavailable
@@ -185,14 +186,13 @@ async def configuration_values(session: ReadSession, connector_id: UUID) -> dict
     return dict(row.configuration.root) if row else {}
 
 
-async def install_configuration(
-    session: DatabaseSession, connector_id: UUID, values: dict[str, str], *, ready: bool,
-) -> str:
+async def install_configuration(session: DatabaseSession, settings: CheckedSettings) -> str:
+    connector_id = settings.connector_id
     await session.upsert(MANAGED_CONFIGURATION_TABLE, UpsertCommand(
         key=ManagedConfigurationKey(connector_id=str(connector_id)),
-        row=ManagedConfigurationRow(connector_id=str(connector_id), configuration=ManagedValues(values)),
+        row=ManagedConfigurationRow(connector_id=str(connector_id), configuration=ManagedValues(dict(settings.values))),
     ))
-    state = await _write_state(session, connector_id, uuid4(), ready=ready)
+    state = await _write_state(session, connector_id, uuid4(), ready=True)
     await _record_configuration_write(session, connector_id, state.generation)
     return state.generation
 

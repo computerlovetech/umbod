@@ -1,5 +1,17 @@
+from collections.abc import Awaitable, Callable
+from functools import partial
+
 from umbod.core.administrator.connector_configuration.models import ConnectorReference
 from umbod.core.capabilities import CapabilityIdentity
+from umbod.core.invocation.policy import ConnectorKind
+from umbod.core.invocation.policy_store import connector_policy_revisions
+from umbod.core.persistence import DatabaseSession
+
+
+def policy_revisions(
+    kind: ConnectorKind, connector_id: str,
+) -> Callable[[DatabaseSession], Awaitable[tuple[tuple[str, int], ...]]]:
+    return partial(connector_policy_revisions, connector_kind=kind, connector_id=connector_id)
 
 
 class InMemoryConnectorConfigurationCatalog:

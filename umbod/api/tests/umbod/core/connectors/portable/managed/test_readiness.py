@@ -20,6 +20,7 @@ from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventoryAvailable,
     ManagedToolInventoryUnavailable,
     SavedConfiguration,
+    StaleConfiguration,
 )
 from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.managed.http_inventory import HttpCatalogEvidence, ManagedHttpTargetDeclaration
@@ -285,5 +286,13 @@ async def test_proposed_check_discards_result_after_revision_changes() -> None:
 
     scenario.on_check = switch_revision
 
-    with pytest.raises(PortableExecutionError, match="revision changed during configuration check"):
-        await scenario.service().check_proposed(scenario.connector_id, SavedConfiguration({}))
+    with pytest.raises(StaleConfiguration):
+        await scenario.service().check_proposed(scenario.connector_id, scenario.pin.revision.revision_id, SavedConfiguration({}))
+
+
+@pytest.mark.asyncio
+async def test_proposed_check_rejects_a_stale_revision_before_runtime_validation() -> None:
+    scenario = ReadinessScenario()
+    with pytest.raises(StaleConfiguration):
+        await scenario.service().check_proposed(scenario.connector_id, uuid4(), SavedConfiguration({}))
+    assert scenario.checks == []

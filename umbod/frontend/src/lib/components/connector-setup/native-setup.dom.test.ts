@@ -70,6 +70,21 @@ test('preserves a saved secret by omission and opens the confirmed connector', a
   expect(open).toHaveBeenCalledWith('catalog');
 });
 
+test('an unavailable check keeps public edits and requires entering a replacement again', async (): Promise<void> => {
+  const { approve } = await show(false);
+  approve.mockResolvedValueOnce({ kind: 'check_unavailable' });
+  await change('host', 'new');
+  await change('token', 'first');
+  await click('Save settings');
+  expect(document.body.textContent).toContain('Try again later');
+  expect(input('host').value).toBe('new');
+  expect(input('token').value).toBe('');
+  await change('token', 'second');
+  await click('Save settings');
+  expect(approve).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenCalledWith('catalog');
+});
+
 test('retains edited settings after a fresh credentials challenge and accepts a replacement', async (): Promise<void> => {
   const { approve } = await show();
   approve.mockResolvedValueOnce({ kind: 'fresh_credentials_required' });

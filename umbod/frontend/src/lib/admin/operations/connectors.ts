@@ -37,7 +37,7 @@ function saveConfiguration(destination: 'stay' | 'return'): BrowserOperation {
     const { connectorId, configuration, configurationRevision, values } = connectorConfigurationActionInput(data);
     const result = await saveConnectorConfiguration(api.configuration.native, connectorId, configuration, configurationRevision);
     if (result.status === 'failed') {
-      return { status: 'failed', connectorId, errorMessage: result.errorMessage, values, configurationRevision };
+      return { ...result, connectorId, values, configurationRevision };
     }
     if (destination === 'return') {
       return operationRedirect(resolve(`admin/connectors?configured=${encodeURIComponent(connectorId)}`));
@@ -63,7 +63,7 @@ export const connectorsOperations: BrowserOperations = {
       return { status: 'check-invalid', connectorId, errorMessage: result.message, fieldMessages: result.fieldMessages, values, configurationRevision };
     }
 
-    return { status: 'failed', connectorId, errorMessage: result.errorMessage, values, configurationRevision };
+    return { ...result, connectorId, values, configurationRevision };
   },
   saveConfigurationAndReturn: saveConfiguration('return'),
   saveConfiguration: saveConfiguration('stay')

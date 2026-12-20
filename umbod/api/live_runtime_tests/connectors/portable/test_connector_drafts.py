@@ -227,6 +227,49 @@ async def _review_extension(
     assert all(value not in str(results) for value in tokens.values())
 
 
+async def _item_configuration(
+    author: Client[Any], reference: dict[str, str], *operations: dict[str, object],
+) -> dict[str, Any]:
+    request: dict[str, object] = {"operation": "read_connector_configuration", "connector": reference}
+    if operations:
+        request.update(operation="update_connector_configuration", desired_state={"operations": list(operations)})
+    response = await author.call_tool("admin_apply" if operations else "admin_inspect", {"request": request})
+    assert response.structured_content is not None
+    return response.structured_content["result"]["result"]
+
+
+async def _check_item_capability_changes(
+    author: Client[Any], admin: httpx2.Client, reference: dict[str, str], capabilities: str,
+) -> None:
+    state = await _item_configuration(author, reference)
+    refresh = next(item for item in state["capabilities"] if item["capability_key"] == "refresh_items")
+    override = "List, refresh and rename items."
+    for mode, expected_state, description_change in (
+        ("ask", "overridden", {"operation": "set_capability_description", "description": override}),
+        ("direct", "system", {"operation": "use_system_capability_description"}),
+    ):
+        changed = await _item_configuration(author, reference, {
+            "operation": "set_capability_invocation_policy", "capability_kind": "tool",
+            "capability_key": refresh["capability_key"], "mode": mode,
+            "expected_revision": refresh["invocation_policy"]["revision"],
+        }, {**description_change, "expected_revision": state["capability_description"]["revision"]})
+        state = await _item_configuration(author, reference)
+        persisted = checked(admin.get(f"{capabilities}&include=description"))
+        tools = {tool["name"]: tool for tool in persisted["tools"]}
+        assert {name: tool["activation_status"] for name, tool in tools.items()} == {
+            "rename": "enabled", "list_items": "enabled", "refresh_items": "disabled",
+        }
+        assert tools["refresh_items"]["invocation_mode"] == mode
+        assert changed["capabilities"] == state["capabilities"]
+        refresh = next(item for item in state["capabilities"] if item["capability_key"] == "refresh_items")
+        assert refresh["activation_status"] == "disabled"
+        assert refresh["invocation_policy"] == {"mode": mode, "revision": tools["refresh_items"]["policy_revision"]}
+        description = persisted["description"]
+        assert changed["capability_description"] == state["capability_description"] == description["override"]
+        assert description["override"]["state"] == expected_state
+        assert description["effective_description"] == description_change.get("description", description["base_description"])
+
+
 async def _extend_published_items(
     author: Client[Any], admin: httpx2.Client, draft_id: str, receipt: dict[str, Any], source: str, tokens: dict[str, str],
 ) -> None:
@@ -256,23 +299,22 @@ async def _extend_published_items(
         assert {tool["name"]: tool["activation_status"] for tool in tools} == {
             "rename": "enabled", "list_items": "disabled", "refresh_items": "disabled",
         }
-        activated = await author.call_tool("admin_apply", {"request": {
-            "operation": "update_connector_configuration", "connector": reference,
-            "desired_state": {"operations": [{
-                "operation": "set_capability_activation", "capability_kind": "tool",
-                "capability_key": added["capability_key"], "activation_status": "enabled",
-            }]},
-        }})
-        assert activated.structured_content is not None
-        assert {item["capability_key"] for item in activated.structured_content["result"]["result"]["capabilities"]
+        activated = await _item_configuration(author, reference, {
+            "operation": "set_capability_activation", "capability_kind": "tool",
+            "capability_key": added["capability_key"], "activation_status": "enabled",
+        })
+        assert {item["capability_key"] for item in activated["capabilities"]
                 if item["activation_status"] == "enabled"} == {"rename", "list_items"}
         await author.call_tool("admin_apply", {"request": {
             "operation": "update_group_permissions", "group_id": group_id,
             "capabilities": [{"capability": added, "permission_status": "enabled"}],
         }})
-        grants = checked(admin.get("/api/admin/permissions/group-grants", params={"group_id": group_id}))["grants"]
+        grants_url = "/api/admin/permissions/group-grants"
+        grants = checked(admin.get(grants_url, params={"group_id": group_id}))["grants"]
         for item in (capability, added):
             assert {"resource": {"kind": "connector_capability", **item}, "action": "use"} in grants
+        await _check_item_capability_changes(author, admin, reference, capabilities)
+        assert checked(admin.get(grants_url, params={"group_id": group_id}))["grants"] == grants
     finally:
         patch_connector_grants(admin, group_id, {"capabilities": [
             {**item, "permission_status": "disabled"} for item in (capability, added)
@@ -316,7 +358,7 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                 }})
                 assert inspected.structured_content is not None
                 assert inspected.structured_content["result"]["result"]["setup"]["token_headers"] == {"api": slots}
-                await _review_http_setup(author, receipt, {"origin": "https://items.example", "authentication_type": "header_token"}, "api", slots)
+                await _review_http_setup(author, receipt, {"origin": "https://items.example", "authentication_type": "header_token"}, "api", slots, {})
                 tokens = {slot: f"kind-{slot}-not-for-egress" for slot in slots}
                 approved = checked(admin.get(configuration_url))
                 replacement = configuration_changes(approved, api={
@@ -352,7 +394,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
         'configuration={"type": "object",', 'configuration={"type": "object", "additionalProperties": False,',
     ).replace(
         '    result = await context.request_status("tracker", path=["projects", configuration["project"]], query=[])\n'
-        '    if result.get("status") == 200:', '    if configuration.get("project"):',
+        '    if result.get("status") == 200:', '    if configuration["project"] in ("kind", "approved"):',
     ).replace(
         '"tracker": "Read and create project issues"',
         '"tracker": {"description": "Read and create project issues", "authentication": "bearer"}',
@@ -446,20 +488,24 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert removed.structured_content["result"]["result"]["targets"][0]["binding"] == {"status": "missing"}
                 assert revoked["diagnostic"] == "missing_http_authentication"
                 assert admin.post(f"{connector}/unpublish").status_code == 200
-                await _review_http_setup(author, receipt.structured_content, metadata, "tracker", {})
+                await _review_http_setup(author, receipt.structured_content, metadata, "tracker", {}, {"project": "approved"})
+                approved = checked(admin.get(configuration_url))
+                assert approved["values"] == {"project": "approved"}
+                assert approved["http_authentication"]["targets"][0]["authentication"] == metadata
             finally:
                 set_portable_authoring(admin, False)
 
 
 async def _review_http_setup(
     author: Client[Any], receipt: dict[str, Any], metadata: dict[str, str], target: str, token_headers: dict[str, str],
+    settings: dict[str, str],
 ) -> None:
     prepared = await author.call_tool("admin_apply", {"request": {
         "operation": "update_connector_configuration",
         "proposal": {
             "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
             "expected_revision": receipt["active_revision_id"],
-            "configuration": {"http_targets": [{"target_id": target, **metadata}]},
+            "configuration": {"http_targets": [{"target_id": target, **metadata}], "settings": settings},
             "idempotency_key": str(uuid4()),
         },
     }})
@@ -486,10 +532,20 @@ async def _review_http_setup(
             {"header_tokens": {slot: f"kind-review-{slot}" for slot in token_headers}}
             if token_headers else {"bearer_token": "kind-review-only"}
         )
-        approved = browser.post(f"{path}/approve", json={
-            "http_targets": {target: {**metadata, **credentials}}, "configuration": {},
-        })
-        assert checked(approved) == {"status": "ready", "connector_id": str(managed_id_from_permission_id(receipt["connector_id"]))}
+        connector_id = str(managed_id_from_permission_id(receipt["connector_id"]))
+        targets = {target: {**metadata, **credentials}}
+        if settings:
+            configuration_url = f"{_CATALOG}/{connector_id}/configuration"
+            previous = checked(browser.get(configuration_url))
+            rejected = browser.post(f"{path}/approve", json={
+                "http_targets": targets, "configuration": {"project": "rejected"},
+            })
+            assert rejected.status_code == 422
+            assert "kind-review-only" not in rejected.text
+            assert checked(browser.get(configuration_url)) == previous
+            assert checked(browser.get(path)) == checked(review)
+        approved = browser.post(f"{path}/approve", json={"http_targets": targets, "configuration": settings})
+        assert checked(approved) == {"status": "ready", "connector_id": connector_id}
     status = await author.call_tool("admin_inspect", {"request": {
         "operation": "read_setup", "setup_id": setup_id,
     }})
@@ -582,7 +638,12 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
     admin_token = runtime_endpoints.bearer_token
     other_token = os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
     mcp_url = runtime_endpoints.admin_mcp_url
-    source = _CONFIGURATION_PROBE.read_text(encoding="utf-8")
+    source = _CONFIGURATION_PROBE.read_text(encoding="utf-8").replace(
+        'raise RuntimeError("Configuration check must not run for the inactive fixture")',
+        'if configuration["mode"] == "preview":\n'
+        '        return ConfigurationCheckResult.valid()\n'
+        '    return ConfigurationCheckResult.invalid(message="Preview only.")',
+    )
     with (
         httpx2.Client(
             base_url=runtime_endpoints.api_base_url,
@@ -631,6 +692,12 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
             assert fields["workspace"]["title"] == "Workspace"
             assert "workspace" in detail["schema"]["required"]
             assert fields["mode"]["enum"] == ["preview", "review"]
+
+            rejected = admin_api.put(configuration_url, json={
+                **configuration_changes(detail), "configuration": {"workspace": "kind-probe", "mode": "review"},
+            })
+            assert rejected.status_code == 422
+            assert checked(admin_api.get(configuration_url)) == detail
 
             configuration = {"workspace": "kind-probe", "mode": "preview"}
             saved = checked(admin_api.put(configuration_url, json={**configuration_changes(detail), "configuration": configuration}))

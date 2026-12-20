@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorSummarySchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorSchema } from './downstream-mcp-connectors';
+import { downstreamMcpConfigurationChangesSchema, downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorSummarySchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorSchema } from './downstream-mcp-connectors';
 
 describe('downstream MCP schemas', () => {
   test('requires a validated capability description in create, update, and response DTOs', () => {
@@ -9,6 +9,18 @@ describe('downstream MCP schemas', () => {
     expect(downstreamMcpConnectorConfigurationInputSchema.safeParse({ endpoint_url: 'bad', auth_mode: 'none', bearer_token: null }).success).toBe(false);
     expect(downstreamMcpConnectorCreateInputSchema.safeParse({ metadata: { ...metadata, capability_description: 'x'.repeat(301) }, configuration }).success).toBe(false);
     expect(downstreamMcpConnectorCreateInputSchema.safeParse({ metadata: { ...metadata, capability_description: 'Search\u0085records' }, configuration }).success).toBe(false);
+  });
+
+  test.each([
+    { metadata: null },
+    { metadata: {} },
+    { metadata: { display_name: 17 } },
+    { metadata: { display_name: 'Accounting', bearer_token: 'secret' } },
+    { metadata: { public_path: '/mcp' } },
+    { expected_revision: 'a'.repeat(64) }
+  ])('rejects invalid downstream save fields %j', (fields): void => {
+    const configuration = { endpoint_url: 'https://one.test/mcp', auth_mode: 'none', bearer_token: null };
+    expect(downstreamMcpConfigurationChangesSchema.safeParse({ configuration, ...fields }).success).toBe(false);
   });
 
   test('rejects exposed credential material in responses', () => {

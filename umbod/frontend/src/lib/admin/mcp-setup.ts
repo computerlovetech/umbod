@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  downstreamMcpCapabilityDescriptionSchema, downstreamMcpCustomHeaderNameSchema, downstreamMcpHeaderTypeSchema,
+  downstreamMcpCapabilityDescriptionSchema, downstreamMcpConnectorConfigurationSchema, downstreamMcpCustomHeaderNameSchema, downstreamMcpHeaderTypeSchema,
   downstreamMcpPublicPathSchema, downstreamMcpToolNamePrefixSchema
 } from './downstream-mcp-connectors.js';
 import { discoveryEndpointSchema } from './personal-mcp-servers/domain/discovery.js';
@@ -30,24 +30,52 @@ const pending = {
   expires_at: z.iso.datetime({ offset: true })
 };
 
-const configuration = z.strictObject({
-  ...metadata,
-  endpoint_url: z.url(),
-  authentication,
+const sharedAuthentication = authentication.refine((auth) =>
+  auth.authorization_mode === 'shared' && (auth.auth_type !== 'static_bearer' || auth.header_type !== 'custom' || (!!auth.custom_header_name && auth.custom_header_name.length <= 128))
+);
+const endpoint = downstreamMcpConnectorConfigurationSchema.shape.endpoint_url;
+const reviewedSettings = z.strictObject({
+  review_version: z.int().nonnegative(),
+  endpoint_url: endpoint,
+  authentication: sharedAuthentication,
   credential_action: credentialAction
 }).refine(({ authentication: auth, credential_action }): boolean => {
   if (credential_action === 'remove') return auth.auth_type === 'none';
   if (credential_action === 'preserve') return true;
-  return auth.auth_type === 'static_bearer' && (auth.header_type !== 'custom' || !!auth.custom_header_name);
+  return auth.auth_type === 'static_bearer';
 });
 
-export const mcpApprovalSchema = configuration.safeExtend({ bearer_token: z.string() })
-  .refine(({ bearer_token, credential_action }) => credential_action === 'replace' ? !!bearer_token.trim() : bearer_token === '');
+const credentialPath = /\/(?:sk[-_]|pk_live_|gh[pousr]_|github_pat_|xox[baprs]-|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.|(?:access[-_]?token|api[-_]?key|bearer|secret|token)\/|[a-z0-9_-]{48,}(?:\/|$))/i;
+const publicEndpoint = discoveryEndpointSchema.refine((value): boolean => /^https:\/\/[a-z0-9.-]+(?:\/|$)/i.test(value));
+
+export function mcpCorrectionSchema(currentEndpoint: string): typeof reviewedSettings {
+  return reviewedSettings.safeExtend({
+    endpoint_url: endpoint.refine((value): boolean => {
+      const match = /^https?:\/\/[^/?#@]+(\/[a-z0-9._~/-]*)?$/i.exec(value);
+      const path = match?.[1] ?? '/';
+      return !!match && value.length <= 2048 && !path.includes('//') && !/\/\.{1,2}(?:\/|$)/.test(path)
+        && !credentialPath.test(path) && (value === currentEndpoint || publicEndpoint.safeParse(value).success);
+    })
+  });
+}
+
+export const mcpApprovalSchema = reviewedSettings.safeExtend({ ...metadata, bearer_token: z.string().regex(/^[^\r\n]*$/) })
+  .refine(({ bearer_token, credential_action }) => credential_action === 'replace' ? !!bearer_token.trim() && bearer_token.trim() !== '**********' : bearer_token === '');
 
 export const registeredSchema = z.strictObject({
   status: z.literal('registered'),
   connector_id: z.string().min(1),
   authorization_mode: authorizationMode
+});
+
+export const mcpConfigurationSchema = reviewedSettings.safeExtend({
+  ...pending, ...metadata, operation: z.literal('configure'), connector_id: z.string().min(1),
+  current_authentication: sharedAuthentication, current_endpoint_url: endpoint
+}).refine(({ authentication, current_authentication: current, credential_action, endpoint_url, current_endpoint_url }) => {
+  if (credential_action === 'remove') return current.auth_type === 'static_bearer';
+  if (credential_action === 'replace') return current.auth_type !== 'oauth';
+  return JSON.stringify(authentication) === JSON.stringify(current)
+    && (current.auth_type === 'none' || endpoint_url === current_endpoint_url);
 });
 
 export const mcpSetupReviewSchema = z.union([
@@ -60,7 +88,7 @@ export const mcpSetupReviewSchema = z.union([
     tool_name_prefix: metadata.tool_name_prefix.or(z.literal('')),
     public_path: metadata.public_path.or(z.literal(''))
   }),
-  configuration.safeExtend({ ...pending, operation: z.literal('configure'), connector_id: z.string().min(1) }),
+  mcpConfigurationSchema,
   registeredSchema,
   z.strictObject({ status: z.literal('needs_attention'), reason: z.enum(['expired', 'cancelled', 'deleted', 'configuration_changed']) })
 ]);
@@ -68,11 +96,13 @@ export const mcpSetupReviewSchema = z.union([
 export type McpSetupReview = z.infer<typeof mcpSetupReviewSchema>;
 export type McpProposal = Extract<McpSetupReview, { status: 'waiting_for_user' }>;
 export type McpConfiguration = Extract<McpProposal, { operation: 'configure' }>;
+export type McpCorrection = z.infer<typeof reviewedSettings>;
 export type McpApproval = z.infer<typeof mcpApprovalSchema>;
 export type McpRegistered = z.infer<typeof registeredSchema>;
 
 export interface McpSetup {
   get(id: string, signal: AbortSignal): Promise<McpSetupReview>;
   cancel(id: string, signal: AbortSignal): Promise<McpSetupReview>;
+  reprepare(id: string, body: McpCorrection, currentEndpoint: string, signal: AbortSignal): Promise<McpConfiguration>;
   approve(id: string, body: McpApproval, signal: AbortSignal): Promise<McpRegistered>;
 }

@@ -1,6 +1,6 @@
 import { connectorProposalPath, type ProposalAction } from './infrastructure/connector-proposal-path.js';
 import { SchemaValidationError, type Transport } from './infrastructure/transport.js';
-import { mcpApprovalSchema, registeredSchema, type McpApproval, type McpRegistered, mcpSetupIdSchema, mcpSetupReviewSchema, type McpSetup, type McpSetupReview } from './mcp-setup.js';
+import { mcpConfigurationSchema, mcpCorrectionSchema, type McpConfiguration, type McpCorrection, mcpApprovalSchema, registeredSchema, type McpApproval, type McpRegistered, mcpSetupIdSchema, mcpSetupReviewSchema, type McpSetup, type McpSetupReview } from './mcp-setup.js';
 
 function setupPath(id: string, action: ProposalAction = ''): string {
   const parsed = mcpSetupIdSchema.safeParse(id);
@@ -15,6 +15,14 @@ export class McpSetupRoute implements McpSetup {
     return this.transport.request({
       method: 'GET', path: setupPath(id), signal, privateSameOrigin: true,
       outputSchema: mcpSetupReviewSchema.refine((result): boolean => result.status !== 'waiting_for_user' || result.setup_id === id)
+    });
+  }
+
+  reprepare(id: string, body: McpCorrection, currentEndpoint: string, signal: AbortSignal): Promise<McpConfiguration> {
+    return this.transport.request({
+      method: 'POST', path: setupPath(id, '/reprepare'), signal, privateSameOrigin: true,
+      body, inputSchema: mcpCorrectionSchema(currentEndpoint),
+      outputSchema: mcpConfigurationSchema.refine((review) => review.setup_id === id && review.review_version === body.review_version + 1)
     });
   }
 

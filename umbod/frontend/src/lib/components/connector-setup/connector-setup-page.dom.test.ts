@@ -514,6 +514,18 @@ test('sends an empty configuration when all declared fields are omitted', async 
   expect(approve).toHaveBeenCalledExactlyOnceWith(id, { configuration: {}, http_targets: { listings: { origin, authentication_type: 'none' } } }, expect.any(AbortSignal));
 });
 
+test('an unavailable runtime keeps approval open but clears submitted credentials', async (): Promise<void> => {
+  const approve = vi.fn<PortableSetup['approve']>().mockResolvedValue({ kind: 'check_unavailable' });
+  show({ get: () => Promise.resolve(waiting()), approve });
+  await shows('Save connection');
+  await change('input[type="password"]', secret);
+  submit();
+  await shows('Try again later');
+  expect(control<HTMLInputElement>('input[type="password"]').value).toBe('');
+  expect(approve).toHaveBeenCalledOnce();
+  expect(openConnector).not.toHaveBeenCalled();
+});
+
 test('a failed runtime check keeps the review open without retaining the token or navigating', async (): Promise<void> => {
   show({ get: () => Promise.resolve(waiting()), approve: () => Promise.resolve({ kind: 'invalid', fields: [['body', 'configuration']] }) });
   await shows('Save connection');

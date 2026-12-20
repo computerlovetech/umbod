@@ -140,7 +140,7 @@ class DownstreamConnectorFixture:
 
     async def update(self, definition: Any, replacement_token: str) -> Any:
         current = await self.queries.get(definition.connector_id)
-        return await self.updater.update(current, definition, replacement_token, setup_id="standalone")
+        return await self.updater.update(current, definition, replacement_token, setup_id="standalone", review_version=0)
 
     async def publish(self, connector_id: str) -> None:
         await self.publisher.publish(connector_id)

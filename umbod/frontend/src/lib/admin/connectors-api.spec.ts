@@ -141,13 +141,13 @@ describe('checkConnectorConfiguration', () => {
     expect(result).toEqual({ status: 'invalid', message: 'Token rejected', fieldMessages: { token: 'Use a valid token' } });
   });
 
-  test('maps validation detail bodies into a failed result', async () => {
+  test('does not echo diagnostic detail fields or messages', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      jsonResponse({ detail: [{ loc: ['body', 'token'], msg: 'field required' }] }, { status: 422, statusText: 'Unprocessable Entity' })
+      jsonResponse({ detail: [{ loc: ['body', 'private-name'], msg: 'private-detail' }] }, { status: 422, statusText: 'Unprocessable Entity' })
     );
     const result = await checkConnectorConfiguration(apiFromFetch(fetch), 'c1', { token: '' });
 
-    expect(result).toEqual({ status: 'failed', errorMessage: 'token: field required' });
+    expect(result).toEqual({ status: 'failed', reloadRequired: false, errorMessage: 'Check the settings and credentials, then try again.' });
   });
 });
 
@@ -164,12 +164,12 @@ describe('saveConnectorConfiguration', () => {
     expect(result).toEqual({ status: 'saved' });
   });
 
-  test('maps validation detail bodies into an error message', async () => {
+  test('allows correction without exposing raw validation details', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      jsonResponse({ detail: [{ loc: ['body', 'token'], msg: 'field required' }] }, { status: 400, statusText: 'Bad Request' })
+      jsonResponse({ detail: [{ loc: ['body', 'private-name'], msg: 'private-detail' }] }, { status: 400, statusText: 'Bad Request' })
     );
     const result = await saveConnectorConfiguration(apiFromFetch(fetch), 'c1', { token: '' });
 
-    expect(result).toEqual({ status: 'failed', errorMessage: 'token: field required' });
+    expect(result).toEqual({ status: 'failed', reloadRequired: false, errorMessage: 'Check the settings and credentials, then try again.' });
   });
 });

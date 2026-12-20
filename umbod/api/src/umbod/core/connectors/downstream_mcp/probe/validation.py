@@ -1,5 +1,6 @@
 from typing import Literal
 
+from umbod.core.connectors.downstream_mcp.discovery_evidence import ProbeFailureCode
 from umbod.core.connectors.downstream_mcp.models import DomainModel
 
 
@@ -9,14 +10,7 @@ class DownstreamConnectorValidationSucceeded(DomainModel):
 
 class DownstreamConnectorValidationFailed(DomainModel):
     valid: Literal[False] = False
-    code: Literal[
-        "oauth_disabled",
-        "endpoint_not_found",
-        "auth_rejected",
-        "unreachable",
-        "timeout",
-        "invalid_mcp_protocol",
-    ]
+    code: ProbeFailureCode
 
 
 DownstreamConnectorValidationResult = (

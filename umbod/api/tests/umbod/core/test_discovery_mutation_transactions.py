@@ -9,6 +9,7 @@ from umbod.core.persistence import Database
 from umbod.core.activation import ActivationStatus, ActivationStore, CapabilityActivationState, CapabilityRef, create_capability_activation_store
 from umbod.core.capabilities.descriptions import ClearCapabilityDescriptionOverride, ConnectorCapabilityDescriptionKey, ConnectorCapabilityDescriptionOverrideStore, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
+from tests.support.administrator_configuration import policy_revisions
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation, SetCapabilityInvocationPolicy
@@ -54,7 +55,7 @@ async def test_discovery_event_append_failure_rolls_back_mutation(database: Data
     elif mutation == "batch_activation":
         attempt = activations.set_statuses((CapabilityActivationState(ref=ref, activation_status=ActivationStatus.ENABLED),))
     elif mutation == "tool_configuration":
-        attempt = CapabilityMutation(database, descriptions, ExposureDefaults()).apply(
+        attempt = CapabilityMutation(database, descriptions, ExposureDefaults()).apply_and_read(
             key,
             (
                 SetCapabilityActivation(
@@ -66,7 +67,7 @@ async def test_discovery_event_append_failure_rolls_back_mutation(database: Data
                     capability_key="echo", mode="ask", expected_revision=0,
                 ),
             ),
-            publish_tool_events=True,
+            policy_revisions(key.kind, key.connector_id), publish_tool_events=True,
         )
     elif mutation == "activation_reconcile":
         attempt = activations.reconcile("native", "test", "tool", ())

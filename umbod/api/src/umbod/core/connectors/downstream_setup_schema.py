@@ -51,6 +51,20 @@ SetupAuthentication = Annotated[
 CredentialAction = Literal["preserve", "replace", "remove"]
 
 
+ConcreteAuthentication = Annotated[
+    NoAuthentication | StaticAuthentication | OAuthAuthentication,
+    ModelField(discriminator="auth_type"),
+]
+ReviewVersion = Annotated[int, ModelField(strict=True, ge=0)]
+
+
+class BrowserCorrection(AuthenticationModel):
+    review_version: ReviewVersion
+    endpoint_url: str
+    authentication: ConcreteAuthentication
+    credential_action: CredentialAction
+
+
 class Proposal(Model):
     kind: Literal["pending"]
     endpoint_url: str
@@ -62,6 +76,20 @@ class Proposal(Model):
     credential_action: CredentialAction = "preserve"
     connector_id: str = ""
     expected_revision: str = ""
+    correction: BrowserCorrection | Literal["original"] = "original"
+
+    @property
+    def review_version(self) -> int:
+        return 0 if self.correction == "original" else self.correction.review_version
+
+    def effective(self) -> "Proposal":
+        if self.correction == "original":
+            return self
+        return self.model_copy(update={
+            "endpoint_url": self.correction.endpoint_url,
+            "authentication": self.correction.authentication,
+            "credential_action": self.correction.credential_action,
+        })
 
 
 class Registration(Model):

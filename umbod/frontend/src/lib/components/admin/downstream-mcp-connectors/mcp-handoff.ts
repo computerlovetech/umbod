@@ -76,6 +76,9 @@ export class McpHandoff {
     const latest = await this.resume(proposal.setup_id);
     if (!latest) return false;
     const matches = latest.operation === proposal.operation && latest.connector_id === proposal.connector_id
+      && (latest.operation !== 'configure' || (proposal.operation === 'configure'
+        && latest.review_version === proposal.review_version && latest.current_endpoint_url === proposal.current_endpoint_url
+        && JSON.stringify(latest.current_authentication) === JSON.stringify(proposal.current_authentication)))
       && latest.credential_action === proposal.credential_action && latest.credential_configured === proposal.credential_configured
       && JSON.stringify(latest.authentication) === JSON.stringify(proposal.authentication)
       && latest.endpoint_url === proposal.endpoint_url && latest.display_name === proposal.display_name

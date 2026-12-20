@@ -1,12 +1,17 @@
 import re
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import AfterValidator, Field, StringConstraints
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
+from umbod.core.connectors.downstream_mcp.models import EndpointUrl
 from umbod.core.connectors.portable.managed.http_authentication import canonical_http_origin
-from umbod.core.connectors.downstream_setup_schema import CredentialAction, SetupAuthentication, UnspecifiedAuthentication
+from umbod.core.connectors.downstream_setup_schema import (
+    BrowserCorrection, ConcreteAuthentication, CredentialAction, SetupAuthentication, StaticAuthentication,
+    UnspecifiedAuthentication,
+)
 from umbod.core.connectors.setup import SetupFailure, SetupReceipt
 
 
@@ -17,15 +22,21 @@ _CREDENTIAL_PATH = re.compile(
 )
 
 
+def safe_review_endpoint(value: str) -> bool:
+    path = urlsplit(value).path
+    return (
+        len(value) <= 2048 and value.isprintable() and "?" not in value and "#" not in value
+        and bool(re.fullmatch(r"[a-zA-Z0-9._~/-]*", path))
+        and "//" not in path and not {".", ".."}.intersection(path.split("/"))
+        and not _CREDENTIAL_PATH.search(path)
+    )
+
+
 def _endpoint(value: str) -> str:
     matched = re.fullmatch(r"(https://[a-z0-9.-]+)(/[a-z0-9._~/-]*)?", value, re.ASCII | re.IGNORECASE)
-    if not matched:
+    if not matched or not safe_review_endpoint(value):
         raise ValueError("Expected a public HTTPS endpoint with a non-secret path")
     path = matched[2] or "/"
-    if "//" in path or {".", ".."}.intersection(path.split("/")):
-        raise ValueError("Expected an unambiguous endpoint path")
-    if _CREDENTIAL_PATH.search(path):
-        raise ValueError("Expected a non-secret endpoint path")
     origin = canonical_http_origin(matched[1])
     if origin.endswith((".localhost", ".local", ".internal")):
         raise ValueError("Expected a public HTTPS endpoint")
@@ -40,6 +51,19 @@ def _name(value: str) -> str:
 
 DownstreamSetupEndpoint = Annotated[str, Field(max_length=2048), AfterValidator(_endpoint)]
 DownstreamSetupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128), AfterValidator(_name)]
+
+
+class ReprepareDownstreamSetup(BrowserCorrection):
+    endpoint_url: Annotated[EndpointUrl, Field(max_length=2048)]
+
+    @model_validator(mode="after")
+    def check_public_fields(self) -> "ReprepareDownstreamSetup":
+        if not safe_review_endpoint(self.endpoint_url):
+            raise ValueError("Expected a non-secret endpoint")
+        auth = self.authentication
+        if isinstance(auth, StaticAuthentication) and auth.header_type == "custom" and not auth.custom_header_name:
+            raise ValueError("Expected a custom header name")
+        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +91,13 @@ class PendingDownstreamSetup(SetupReceipt):
     credential_action: CredentialAction
     connector_id: str
     credential_configured: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PendingDownstreamUpdate(PendingDownstreamSetup):
+    review_version: int
+    current_endpoint_url: str
+    current_authentication: ConcreteAuthentication
 
 
 @dataclass(frozen=True, slots=True)

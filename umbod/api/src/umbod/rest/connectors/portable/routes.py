@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
+from umbod.core.connectors.portable.managed.catalog_models import StaleConfiguration
 from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision
 from umbod.core.connectors.portable.managed.administration import (
     PortableConnectorRuntimeState,
@@ -98,6 +99,8 @@ class PortableCatalogRoute(APIRoute):
                 raise HTTPException(
                     404, detail={"code": "portable_connector_not_found"}
                 ) from None
+            except StaleConfiguration:
+                raise HTTPException(409, detail={"code": "configuration_changed"}) from None
             except PortableRuntimeConflict as error:
                 raise HTTPException(409, detail={"code": "portable_runtime_not_eligible", "reason": error.reason}) from None
             except PortableRuntimeUnavailable:

@@ -9,9 +9,13 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
+from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
+from umbod.core.connectors.downstream_mcp.discovery_evidence import DiscoveryFailureEvidence, DiscoveryHttpResponseEvidence
 from umbod.core.connectors.downstream_mcp.probe import (
     DiscoveredCapabilities,
+    DiscoveredCapabilityTool,
     ProbeCapabilities,
+    ProbeFailed,
     ScriptedDownstreamMcpProbe,
 )
 from umbod.core.connectors.setup import utc_now
@@ -21,6 +25,7 @@ from umbod.core.connectors.downstream_mcp.setup import (
     PendingDownstreamSetup,
     PrepareDownstreamSetup,
     RegisteredDownstreamSetup,
+    ReprepareDownstreamSetup,
 )
 from umbod.core.connectors.downstream_mcp.setup.authentication import NoAuthentication, StaticAuthentication
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
@@ -72,9 +77,8 @@ def workspace(settings: APISettings) -> Iterator[Workspace]:
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
     app = create_app_with_dependency_factories(factories)
     admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
-    probe = ScriptedDownstreamMcpProbe([
-        ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=_ENDPOINT),
-    ])
+    success = ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=_ENDPOINT)
+    probe = ScriptedDownstreamMcpProbe([success, success, success])
 
     def get_probe() -> ScriptedDownstreamMcpProbe:
         return probe
@@ -146,7 +150,7 @@ def test_ambiguous_proposal_cannot_be_reviewed_or_changed(workspace: Workspace) 
 
     workspace.client.portal.call(insert_native_proposal)
     path = f"/api/admin/connector-proposals/{identifier}"
-    for method, suffix in (("GET", ""), ("POST", "/approve"), ("POST", "/cancel")):
+    for method, suffix in (("GET", ""), ("POST", "/approve"), ("POST", "/reprepare"), ("POST", "/cancel")):
         response = workspace.client.request(method, path + suffix)
         assert response.status_code == 404
         assert response.headers["cache-control"] == "no-store"
@@ -273,7 +277,7 @@ def test_review_preserves_credentials_and_rejects_stale_or_redirected_approvals(
     result = client.post(approve, json={**body, "display_name": "Corrected"})
     assert result.json() == {"status": "registered", "connector_id": command.connector_id, "authorization_mode": "shared"}
     assert client.get(path).json() == result.json()
-    assert client.post(approve, json=body).status_code == 409
+    assert client.post(approve, json=body).json() == result.json()
     assert client.post(stale + "/approve", json=body).status_code == 409
     assert client.get(stale).json()["reason"] == "configuration_changed"
     assert client.portal.call(workspace.service.prepare, replace(command, idempotency_key=uuid4())) == SetupFailure("ineligible")
@@ -301,9 +305,247 @@ def test_replacement_and_removal_require_explicit_intent(workspace: Workspace) -
         expected_revision=snapshot.revision, idempotency_key=uuid4(),
     )
     path, body = _prepare_update(workspace, remove)
+    assert client.post(path + "/approve", json={**body, "bearer_token": "browser-secret"}).status_code == 422
     assert client.post(path + "/approve", json=body).status_code == 200
     snapshot = _snapshot(workspace, command.connector_id)
     assert snapshot.definition.auth_type == "none" and not snapshot.credential_configured
+    assert len(workspace.probe.commands) == 3
+    assert workspace.probe.commands[1].custom_header_name == "X-Key"
+    assert workspace.probe.commands[2].connection_type == "none"
+
+
+@pytest.mark.parametrize("reason", ["auth_rejected", "invalid_mcp_protocol", "timeout"])
+def test_failed_discovery_preserves_review_and_retry_commits_once(workspace: Workspace, reason: str) -> None:
+    command = _existing(workspace)
+    auth = StaticAuthentication(auth_type="static_bearer", header_type="bearer")
+    path, body = _prepare_update(workspace, replace(command, authentication=auth, credential_action="replace"))
+    before = _snapshot(workspace, command.connector_id)
+    probe = ScriptedDownstreamMcpProbe([
+        ProbeFailed(code=reason),
+        ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=_ENDPOINT),
+    ])
+    workspace.admin.dependency_overrides[get_downstream_connector_probe] = lambda: probe
+    approve = path + "/approve"
+    failed = workspace.client.post(approve, json={**body, "bearer_token": "failed-browser-secret"})
+    assert failed.status_code == 422 and "browser-secret" not in failed.text
+    assert failed.json()["detail"]["code"] == reason
+    assert failed.json()["detail"]["retryable"] == (reason == "timeout")
+    assert _snapshot(workspace, command.connector_id) == before
+    assert workspace.client.get(path).json()["status"] == "waiting_for_user"
+    corrected = {**body, "bearer_token": "corrected-browser-secret"}
+    receipt = workspace.client.post(approve, json=corrected)
+    assert receipt.status_code == 200 and "browser-secret" not in receipt.text
+    assert workspace.client.post(approve, json=corrected).json() == receipt.json()
+    assert _snapshot(workspace, command.connector_id).revision != before.revision
+    assert [item.bearer_token.get_secret_value() for item in probe.commands] == [
+        "failed-browser-secret", "corrected-browser-secret",
+    ]
+
+
+def test_published_replacement_installs_discovered_tools_and_health_and_unpublishes(workspace: Workspace) -> None:
+    def discovery(name: str) -> ProbeCapabilities:
+        tool = DiscoveredCapabilityTool(name=name, title=name, description=name, input_schema={"type": "object"})
+        return ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=(tool,)), endpoint_url=_ENDPOINT)
+
+    probe = ScriptedDownstreamMcpProbe([discovery("previous"), discovery("replacement")])
+    workspace.admin.dependency_overrides[get_downstream_connector_probe] = lambda: probe
+    command = _existing(workspace)
+    member = f"/api/admin/connectors/downstream_mcp/{command.connector_id}"
+    assert workspace.client.post(member + "/publish").status_code == 200
+    auth = StaticAuthentication(auth_type="static_bearer", header_type="bearer")
+    path, body = _prepare_update(workspace, replace(command, authentication=auth, credential_action="replace"))
+    result = workspace.client.post(path + "/approve", json={**body, "bearer_token": "rotated-secret"})
+    assert result.status_code == 200
+    connector = workspace.client.get(f"/api/admin/connectors/inventory/downstream_mcp/{command.connector_id}").json()
+    assert connector["publication_status"] == "unpublished"
+    assert connector["health"]["status"] == "healthy"
+    catalog = workspace.client.get(member + "/capabilities?include=tools").json()
+    assert [tool["name"] for tool in catalog["tools"]] == ["replacement"]
+    assert len(probe.commands) == 2
+
+
+def test_cancellation_during_discovery_prevents_replacement_and_receipt(workspace: Workspace) -> None:
+    command = _existing(workspace)
+    auth = StaticAuthentication(auth_type="static_bearer", header_type="bearer")
+    path, body = _prepare_update(workspace, replace(command, authentication=auth, credential_action="replace"))
+    before = _snapshot(workspace, command.connector_id)
+
+    class CancellingProbe:
+        async def probe(self, configuration: DownstreamMcpConnectionConfiguration) -> ProbeCapabilities:
+            await workspace.service.cancel(UUID(path.rsplit("/", 1)[1]))
+            return ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=configuration.endpoint_url)
+
+    workspace.admin.dependency_overrides[get_downstream_connector_probe] = CancellingProbe
+    result = workspace.client.post(path + "/approve", json={**body, "bearer_token": "browser-secret"})
+    assert result.status_code == 409
+    assert workspace.client.get(path).json()["reason"] == "cancelled"
+    assert _snapshot(workspace, command.connector_id) == before
+
+
+def _replacement() -> dict[str, object]:
+    return {
+        "endpoint_url": "https://new.example.com/mcp",
+        "authentication": StaticAuthentication(auth_type="static_bearer", header_type="basic").model_dump(),
+        "credential_action": "replace", "review_version": 0,
+    }
+
+
+def test_corrected_update_survives_replay_and_http_503_until_explicit_retry(workspace: Workspace) -> None:
+    client = workspace.client
+    command = replace(
+        _existing(workspace), credential_action="replace",
+        authentication=StaticAuthentication(auth_type="static_bearer", header_type="custom", custom_header_name="X-Key"),
+    )
+    path, body = _prepare_update(workspace, command)
+    before = _snapshot(workspace, command.connector_id)
+    initial = client.get(path).json()
+    assert initial["review_version"] == 0
+    assert initial["current_authentication"]["header_type"] == "bearer"
+    assert initial["current_endpoint_url"] == _ENDPOINT
+    correction = _replacement()
+    assert client.post(path + "/approve", json={
+        **body, "endpoint_url": correction["endpoint_url"], "bearer_token": "unreviewed",
+    }).status_code == 409
+    reviewed = client.post(path + "/reprepare", json=correction)
+    assert reviewed.status_code == 200 and reviewed.headers["cache-control"] == "no-store"
+    assert reviewed.json() == {**initial, **correction, "review_version": 1}
+    assert len(workspace.probe.commands) == 1
+    replay = client.portal.call(workspace.service.prepare, command)
+    assert isinstance(replay, PendingDownstreamSetup) and replay.authentication == command.authentication
+    assert replay.endpoint_url == "" and str(replay.setup_id) == initial["setup_id"]
+    assert client.portal.call(workspace.service.status_by_key, command.idempotency_key) == replay
+    assert client.portal.call(workspace.service.prepare, replace(command, display_name="Other")) == SetupFailure("idempotency_conflict")
+    assert client.get(path).json() == reviewed.json()
+    assert _snapshot(workspace, command.connector_id) == before
+
+    evidence = DiscoveryFailureEvidence(
+        reason="downstream_http_error", stage="initialize", elapsed_ms=1,
+        details=(DiscoveryHttpResponseEvidence(status_code=503),),
+    )
+    probe = ScriptedDownstreamMcpProbe([
+        ProbeFailed(code="unreachable", evidence=evidence),
+        ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=str(correction["endpoint_url"])),
+    ])
+    workspace.admin.dependency_overrides[get_downstream_connector_probe] = lambda: probe
+    approval = {**body, **correction, "review_version": 1, "display_name": "Final"}
+    assert client.post(path + "/approve", json=approval).status_code == 422
+    assert client.post(path + "/approve", json={**approval, "authentication": body["authentication"],
+                                               "bearer_token": "unreviewed"}).status_code == 409
+    assert not probe.commands
+    failed = client.post(path + "/approve", json={**approval, "bearer_token": "browser-secret-one"})
+    assert failed.status_code == 422 and "browser-secret" not in failed.text
+    assert failed.json()["detail"]["code"] == "unreachable" and failed.json()["detail"]["retryable"]
+    assert len(probe.commands) == 1
+    assert _snapshot(workspace, command.connector_id) == before
+    assert client.get(path).json() == reviewed.json()
+    receipt = client.post(path + "/approve", json={**approval, "bearer_token": "browser-secret-two"})
+    assert receipt.json() == {"status": "registered", "connector_id": command.connector_id, "authorization_mode": "shared"}
+    assert client.post(path + "/approve", json=body).json() == receipt.json()
+    assert client.post(path + "/reprepare", json={**correction, "review_version": 1}).status_code == 409
+    assert [item.bearer_token.get_secret_value() for item in probe.commands] == ["browser-secret-one", "browser-secret-two"]
+    saved = _snapshot(workspace, command.connector_id).definition
+    assert saved.display_name == "Final" and saved.endpoint_url == correction["endpoint_url"] and saved.header_type == "basic"
+
+
+def test_corrected_removal_discards_the_static_credential_and_anonymous_updates_preserve_none(workspace: Workspace) -> None:
+    client = workspace.client
+    command = _existing(workspace)
+    path, body = _prepare_update(workspace, command)
+    remove = {
+        "authentication": NoAuthentication(auth_type="none").model_dump(), "credential_action": "remove",
+        "endpoint_url": _ENDPOINT, "review_version": 0,
+    }
+    reviewed = client.post(path + "/reprepare", json=remove).raise_for_status().json()
+    assert reviewed["credential_configured"] and reviewed["credential_action"] == "remove"
+    assert reviewed["authentication"] == remove["authentication"]
+    approval = {**body, **remove, "review_version": 1}
+    assert client.post(path + "/approve", json={**approval, "bearer_token": "must-not-send"}).status_code == 422
+    assert client.post(path + "/approve", json=approval).status_code == 200
+    after = _snapshot(workspace, command.connector_id)
+    assert not after.credential_configured and after.definition.auth_type == "none"
+    path, body = _prepare_update(workspace, replace(command, idempotency_key=uuid4(), expected_revision=after.revision))
+    assert client.post(path + "/reprepare", json=remove).status_code == 409
+    preserve = {**remove, "credential_action": "preserve", "endpoint_url": "https://OTHER.example/mcp"}
+    corrected = client.post(path + "/reprepare", json=preserve).raise_for_status().json()
+    assert corrected["endpoint_url"] == "https://other.example/mcp"
+    probe = ScriptedDownstreamMcpProbe([
+        ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=corrected["endpoint_url"]),
+    ])
+    workspace.admin.dependency_overrides[get_downstream_connector_probe] = lambda: probe
+    assert client.post(path + "/approve", json={**body, **preserve, "review_version": 1}).status_code == 200
+    assert [item.connection_type for item in workspace.probe.commands[1:] + probe.commands] == ["none", "none"]
+    assert _snapshot(workspace, command.connector_id).definition.endpoint_url == corrected["endpoint_url"]
+
+
+def test_reverting_to_original_settings_invalidates_both_stale_tabs(workspace: Workspace) -> None:
+    client = workspace.client
+    path, body = _prepare_update(workspace, _existing(workspace))
+    revert = {key: body[key] for key in ("endpoint_url", "authentication", "credential_action")}
+    assert client.post(path + "/reprepare", json=_replacement()).status_code == 200
+    assert client.post(path + "/reprepare", json=_replacement()).status_code == 409
+    reverted = client.post(path + "/reprepare", json={**revert, "review_version": 1})
+    assert reverted.json()["review_version"] == 2
+    for stale in (body, {**body, "review_version": 0}, {**body, "review_version": 1}):
+        assert client.post(path + "/approve", json=stale).status_code == 409
+    assert client.post(path + "/approve", json={**body, "review_version": 2}).status_code == 200
+    assert len(workspace.probe.commands) == 1
+
+
+def test_same_settings_reprepared_during_probe_fence_the_inflight_approval(workspace: Workspace) -> None:
+    client = workspace.client
+    command = _existing(workspace)
+    path, body = _prepare_update(workspace, command)
+    before = _snapshot(workspace, command.connector_id)
+    assert client.post(path + "/reprepare", json=_replacement()).status_code == 200
+
+    class CorrectingProbe:
+        async def probe(self, configuration: DownstreamMcpConnectionConfiguration) -> ProbeCapabilities:
+            await workspace.service.reprepare(
+                UUID(path.rsplit("/", 1)[1]), ReprepareDownstreamSetup.model_validate({**_replacement(), "review_version": 1}),
+            )
+            return ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=configuration.endpoint_url)
+
+    workspace.admin.dependency_overrides[get_downstream_connector_probe] = CorrectingProbe
+    approval = {**body, **_replacement(), "review_version": 1, "bearer_token": "browser-secret"}
+    assert client.post(path + "/approve", json=approval).status_code == 409
+    assert client.get(path).json()["review_version"] == 2
+    assert _snapshot(workspace, command.connector_id) == before
+
+
+def test_reprepare_rejects_non_updates_secrets_and_unsupported_transitions(workspace: Workspace) -> None:
+    client = workspace.client
+    creation = f"/api/admin/connector-proposals/{workspace.pending.setup_id}"
+    assert client.post(creation + "/reprepare", json=_replacement()).status_code == 409
+    assert "review_version" not in client.get(creation).json()
+    command = _existing(workspace)
+    path, body = _prepare_update(workspace, command)
+    route = path + "/reprepare"
+    assert client.post(route, json=_replacement(), headers={"Origin": "https://other.example"}).status_code == 404
+    for invalid in (
+        {"bearer_token": ""}, {"bearer_token": "browser-secret"}, {"display_name": "Other"},
+        {"endpoint_url": "https://browser-secret@tools.example/mcp"},
+        {"endpoint_url": "https://tools.example/mcp?token=browser-secret"},
+        {"endpoint_url": "https://tools.example/token/browser-secret"},
+        {"authentication": {"auth_type": "unspecified"}},
+        {"authentication": {"auth_type": "static_bearer", "header_type": "custom", "custom_header_name": ""}},
+        {"endpoint_url": "http://localhost:9000/mcp"},
+        {"authentication": {"auth_type": "static_bearer", "bearer_token": "browser-secret"}},
+        {"review_version": -1}, {"review_version": "0"}, {"review_version": False},
+    ):
+        rejected = client.post(route, json={**_replacement(), **invalid})
+        assert rejected.status_code == 422 and "browser-secret" not in rejected.text
+        assert rejected.headers["cache-control"] == "no-store"
+    assert client.post(route, json={key: value for key, value in _replacement().items() if key != "review_version"}).status_code == 422
+    for invalid in (
+        {"credential_action": "preserve", "authentication": body["authentication"]},
+        {"credential_action": "preserve", "endpoint_url": _ENDPOINT},
+        {"authentication": {"auth_type": "oauth", "authorization_mode": "shared"}},
+        {"authentication": {"auth_type": "oauth", "authorization_mode": "personal"}},
+    ):
+        assert client.post(route, json={**_replacement(), **invalid}).status_code == 409
+    assert client.get(path).json()["review_version"] == 0
+    assert client.post(path + "/cancel").status_code == 200
+    assert client.post(route, json=_replacement()).status_code == 409
     assert len(workspace.probe.commands) == 1
 
 

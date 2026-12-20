@@ -1,5 +1,5 @@
 from asyncio import to_thread
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -25,6 +25,7 @@ from umbod.core.access_logging import AccessLogTransformation
 from umbod.core.access_logging.adapters.asgi import AccessLogMiddleware
 from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_DEVELOPMENT_ISSUER, SubjectIdentity
+from umbod.core.connectors.portable.managed.configuration import SettingsCheck
 from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration, PortableRuntimeConflict, PortableRuntimeUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication, UnauthenticatedPortableHttp
@@ -83,7 +84,7 @@ class SetupService:
 
     async def approve(
         self, setup_id: UUID, authentications: dict[TargetRef, PortableHttpAuthentication], configuration: dict[str, str],
-        check_runtime: Callable[[UUID, dict[str, str]], Awaitable[bool]],
+        check_runtime: SettingsCheck,
     ) -> SetupResult:
         self.calls.append(("approve", setup_id))
         self.approvals.append(({ref.target_id: value for ref, value in authentications.items()}, configuration))

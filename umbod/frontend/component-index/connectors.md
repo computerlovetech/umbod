@@ -23,7 +23,9 @@ description: Entry points for connector workspaces, setup fields, status and cap
 
 # Setup and publication
 
-- [ConnectorConfigurationForm](../src/lib/components/admin/connectors/ConnectorConfigurationForm.svelte) — Native configuration checks and revision-aware saves with write-only credential fields.
+- [McpSetupReview](../src/lib/components/connector-setup/McpSetupReview.svelte) — Versioned shared MCP update review with public corrections, credential-loss consent and separate approval; creation opens the setup wizard.
+
+- [ConnectorConfigurationForm](../src/lib/components/admin/connectors/ConnectorConfigurationForm.svelte) — Native configuration review, optional checks and revision-aware saves with write-only credential fields.
 
 - [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Native, MCP, and Portable setup picker; opens pending MCP endpoint reviews by ID and lists only unconfigured Portable submissions.
 - [SetupFrame](../src/lib/components/connector-setup/SetupFrame.svelte) — Browser setup shell with status, retry and page lifecycle hooks for native and Portable reviews.

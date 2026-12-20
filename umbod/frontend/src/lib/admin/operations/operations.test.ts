@@ -2,7 +2,8 @@ import { describe, expect, test } from 'vitest';
 import { AdminApi } from '../infrastructure/admin-api';
 import { AuthenticationRequiredError, HttpError, type Transport, type TransportRequest } from '../infrastructure/transport';
 import { connectorsOperations } from './connectors';
-import { downstreamMcpConnectorsOperations } from './downstream-mcp-connectors';
+import { serverFixture } from '../personal-mcp-servers/fixtures.test-support';
+import { downstreamMcpConnectorsOperations, selectConnectionEdits } from './downstream-mcp-connectors';
 import { groupPermissionsOperations } from './group-permissions';
 import { OperationFailure } from './contracts';
 
@@ -28,15 +29,70 @@ function form(values: Record<string, string>): FormData {
 describe('typed browser administration operations', () => {
   test.each(['authMode', 'bearerToken'])('rejects a file-valued downstream %s before saving configuration', async (field): Promise<void> => {
     const transport = new InMemoryOperationTransport([]);
-    const data = form({ connectorId: 'billing', displayName: 'Billing', toolNamePrefix: 'billing', capabilityDescription: 'Manage billing', endpointUrl: 'https://api.example.test/mcp', publicPath: '/mcp/proxies/billing', authMode: 'static_bearer', bearerToken: 'replacement-token' });
+    const data = form({ edits: 'configuration', connectorId: 'billing', displayName: 'Billing', toolNamePrefix: 'billing', capabilityDescription: 'Manage billing', endpointUrl: 'https://api.example.test/mcp', publicPath: '/mcp/proxies/billing', authMode: 'static_bearer', bearerToken: 'replacement-token' });
     data.set(field, new File(['not a form value'], 'auth.txt'));
     expect(await downstreamMcpConnectorsOperations.configure(new AdminApi(transport), data)).toMatchObject({ status: 422, data: { status: 'invalid' } });
     expect(transport.requests).toHaveLength(0);
   });
+  test.each([
+    ['displayName', 'New display name', 'PATCH'],
+    ['endpointUrl', 'https://other.example/mcp', 'PUT'],
+    ['bearerToken', 'replacement', 'PUT']
+  ])('submits only the edited downstream section for %s', async (name, value, method): Promise<void> => {
+    const connector = { ...serverFixture('billing'), authorization_mode: 'shared' as const, auth_mode: 'static_bearer' as const, credential_configured: true };
+    const data = form({
+      connectorId: connector.connector_id, displayName: connector.display_name, toolNamePrefix: connector.tool_name_prefix,
+      capabilityDescription: connector.capability_description, endpointUrl: connector.endpoint_url, publicPath: connector.public_path,
+      authMode: connector.auth_mode, headerType: connector.header_type, [name]: value
+    });
+    selectConnectionEdits(data, connector);
+    const transport = new InMemoryOperationTransport([connector, method === 'PATCH' ? connector : new HttpError(422, 'Invalid', { detail: { code: 'fresh_credentials_required' } })]);
+    const result = await downstreamMcpConnectorsOperations.configure(new AdminApi(transport), data);
+    expect(transport.requests.map((request) => request.method)).toEqual(['GET', method]);
+    if (method === 'PATCH') {
+      expect(transport.requests[1].body).toEqual({ display_name: value });
+    } else {
+      expect(transport.requests[1].requestBody).toMatchObject({ kind: 'json', value: { configuration: { auth_mode: connector.auth_mode } } });
+      expect(transport.requests[1].requestBody).not.toHaveProperty('value.metadata');
+      expect(result).toHaveProperty('data.message', expect.stringContaining('Re-enter credentials'));
+    }
+  });
+
+  test.each([
+    [422, { detail: { code: 'fresh_credentials_required' } }, 'Re-enter credentials'],
+    [503, {}, 'Reload']
+  ] as const)('combined save failure (%i) gives recovery guidance without claiming partial success', async (status, body, guidance): Promise<void> => {
+    const connector = { ...serverFixture('billing'), authorization_mode: 'shared' as const, auth_mode: 'none' as const };
+    const data = form({
+      connectorId: connector.connector_id, displayName: 'Accounting', toolNamePrefix: connector.tool_name_prefix,
+      capabilityDescription: connector.capability_description, endpointUrl: 'https://other.example/mcp', publicPath: connector.public_path,
+      authMode: connector.auth_mode
+    });
+    selectConnectionEdits(data, connector);
+    const transport = new InMemoryOperationTransport([connector, new HttpError(status, 'private', body)]);
+    const result = await downstreamMcpConnectorsOperations.configure(new AdminApi(transport), data);
+    expect(transport.requests.map((request) => request.method)).toEqual(['GET', 'PUT']);
+    expect(transport.requests[1].requestBody).toMatchObject({
+      kind: 'json', value: { configuration: { endpoint_url: 'https://other.example/mcp', auth_mode: 'none' } }
+    });
+    expect(transport.requests[1].requestBody).toHaveProperty('value.metadata', { display_name: 'Accounting' });
+    expect(result).toHaveProperty('data.message', expect.stringContaining(guidance));
+    expect(JSON.stringify(result)).not.toMatch(/was saved|private/i);
+  });
+
+  test('metadata-only edits do not require connection fields', async (): Promise<void> => {
+    const connector = { ...serverFixture('billing'), authorization_mode: 'shared' as const };
+    const transport = new InMemoryOperationTransport([connector, connector]);
+    const data = form({ connectorId: 'billing', edits: 'metadata', toolNamePrefix: 'finance' });
+    await downstreamMcpConnectorsOperations.configure(new AdminApi(transport), data);
+    expect(transport.requests.map((request) => request.method)).toEqual(['GET', 'PATCH']);
+    expect(transport.requests[1].body).toEqual({ tool_name_prefix: 'finance' });
+  });
+
   test('missing authentication mode cannot implicitly remove an existing credential', async (): Promise<void> => {
     const transport = new InMemoryOperationTransport([]);
     const data = form({
-      connectorId: 'billing', displayName: 'Billing', toolNamePrefix: 'billing', capabilityDescription: 'Manage billing',
+      edits: 'configuration', connectorId: 'billing', displayName: 'Billing', toolNamePrefix: 'billing', capabilityDescription: 'Manage billing',
       endpointUrl: 'https://api.example.test/mcp', publicPath: '/mcp/proxies/billing'
     });
     expect(await downstreamMcpConnectorsOperations.configure(new AdminApi(transport), data)).toMatchObject({ status: 422 });
@@ -54,6 +110,21 @@ describe('typed browser administration operations', () => {
     if (transport.requests[0].requestBody?.kind !== 'json') throw new Error('Expected JSON settings');
     const { schema, value } = transport.requests[0].requestBody;
     expect(schema.parse(value)).toEqual({ expected_revision: revision, configuration: { host: 'api.example.test' } });
+  });
+
+  test.each([
+    [422, 'fresh_credentials_required', 'Re-enter credentials'],
+    [422, 'configuration_invalid', 'Check the settings'],
+    [503, 'configuration_unavailable', 'Try again later'],
+    [503, 'configuration_write_unconfirmed', 'Reload the configuration'],
+    [409, 'configuration_changed', 'Reload before editing']
+  ] as const)('reports safe native recovery for %s %s after one save', async (status, code, message): Promise<void> => {
+    const transport = new InMemoryOperationTransport([new HttpError(status, 'secret', { detail: { code }, message: 'secret' })]);
+    const result = await connectorsOperations.saveConfiguration(new AdminApi(transport), form({ connectorId: 'billing', host: 'new' }));
+    expect(transport.requests.map(({ method }) => method)).toEqual(['PUT']);
+    expect(result).toMatchObject({ status: 'failed' });
+    expect(result).toHaveProperty('errorMessage', expect.stringContaining(message));
+    expect(JSON.stringify(result)).not.toContain('secret');
   });
 
   test('preserves safe configuration values without echoing secrets after failure', async () => {

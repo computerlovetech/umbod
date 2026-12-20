@@ -31,7 +31,7 @@ from umbod.infrastructure.mcp_client.shared_connection import (
 async def test_mcp_transport_propagates_only_active_child_and_preserves_auth(interactive: bool) -> None:
     url = "https://weather.example/mcp"
     auth = httpx2.BasicAuth("user", "password")
-    client = create_interactive_mcp_client(url, auth) if interactive else create_shared_mcp_client(url, True, auth=auth)
+    client = create_interactive_mcp_client(url, auth) if interactive else create_shared_mcp_client(url, True, probe=False, auth=auth)
     transport = shared_http_transport(client)
     sent: list[dict[str, str]] = []
 

@@ -105,7 +105,9 @@ test.each([
   const workspace = control<HTMLInputElement>('input[type="text"]');
   workspace.value = 'Draft';
   workspace.dispatchEvent(new Event('input', { bubbles: true }));
-  submit();
+  const check = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.trim() === 'Check settings');
+  if (!check) throw new Error('Missing settings diagnostic');
+  check.click();
   await vi.waitFor(() => expect(control('[role="alert"]').textContent).toContain(message));
   expect(document.body.textContent).not.toContain('raw server detail');
   expect(replace).not.toHaveBeenCalled();

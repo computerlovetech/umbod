@@ -139,6 +139,7 @@ async def test_published_catalogue_collision_rolls_back_catalogue_activation_and
             await aggregate.unit_of_work.apply_discovery(discovery)
     else:
         replacement = ReplaceDownstreamConnectorAggregate(
+            expected_generation=await aggregate.unit_of_work.configuration_generation("alpha"),
             native_identities=native, definition=alpha.definition, credential=KeepCredential(),
             catalog=ReplaceCatalog(snapshot=snapshot), health=KeepHealth(),
             activation=PreserveActivation(), publication=PreservePublication(),

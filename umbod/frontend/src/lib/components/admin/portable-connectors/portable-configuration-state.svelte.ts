@@ -1,5 +1,6 @@
 import { ConfigurationDraft, type RuntimeField } from '#lib/components/domains/connectors/portable/configuration-draft.js';
-import { isConfigurationConflict } from '#lib/admin/portable-connectors/credential-failure.js';
+import { checkUnavailableSchema } from '#lib/admin/configuration-contract.js';
+import { configurationRejectedSchema, isConfigurationConflict } from '#lib/admin/portable-connectors/credential-failure.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { PortableConfigurationInput, PortableConnectorConfiguration, PortableConnectorField } from '#lib/admin/portable-connectors/domain/schemas.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
@@ -9,7 +10,7 @@ import type { TargetChanges } from './target-editors.js';
 
 type ConfigurationApi = PortableConnectors['configuration'];
 type CheckState =
-  | { status: 'idle' | 'checking' }
+  | { status: 'idle' | 'checking' | 'passed' }
   | { status: 'rejected'; message: string | undefined; fieldMessages: Readonly<Record<string, string>> }
   | { status: 'failed'; message: string };
 const rejectedConfiguration = 'The connector rejected this configuration.';
@@ -41,7 +42,7 @@ export class PortableConfigurationState {
     initial: PortableConnectorRow,
     private readonly api: ConfigurationApi,
     private readonly runtimeWriting: () => boolean = () => false,
-    private readonly runtimeRequiresCheck: () => boolean = () => false
+    readonly supportsCheck: () => boolean = () => false
   ) {
     this.#connector = $state.raw(initial);
   }
@@ -130,7 +131,7 @@ export class PortableConfigurationState {
 
   check = async (): Promise<boolean> => {
     if (this.status !== 'ready' || this.#request || this.savingDisabled) return false;
-    if (!this.runtimeRequiresCheck()) return true;
+    if (!this.supportsCheck()) return false;
     const input = this.#validatedInput();
     if (!input) return false;
     const draft = this.#draft;
@@ -140,7 +141,9 @@ export class PortableConfigurationState {
     try {
       const result = await this.api.validate(this.#connector.id, input, request.signal);
       if (request.signal.aborted || draft !== this.#draft) return false;
-      if (!result.valid) {
+      if (result.valid) {
+        this.#check = { status: 'passed' };
+      } else {
         const messages = result.field_messages;
         const fieldMessages = Object.fromEntries(this.fields.flatMap(({ name }) =>
           messages && Object.hasOwn(messages, name) && messages[name] ? [[name, messages[name]] as const] : []
@@ -165,12 +168,6 @@ export class PortableConfigurationState {
     }
   };
 
-  resetCheck = (): void => {
-    this.#checkRequest?.abort();
-    this.#checkRequest = undefined;
-    this.#check = { status: 'idle' };
-  };
-
   save = async (targets: TargetChanges): Promise<boolean> => {
     const current = this.#configuration;
     if (current.status !== 'ready' || this.#request || this.savingDisabled) return false;
@@ -178,6 +175,7 @@ export class PortableConfigurationState {
     if (!input) return false;
     const request = new AbortController();
     this.#request = request;
+    this.#check = { status: 'idle' };
     const settings = this.changed ? { configuration: input.configuration } : {};
     this.#configuration = { ...current, save: 'saving' };
     try {
@@ -197,9 +195,8 @@ export class PortableConfigurationState {
           this.#draft = new ConfigurationDraft({});
           this.#configuration = { status: 'load-error' };
         } else {
-          const rejected = error instanceof HttpError && error.status >= 400 && error.status < 500;
-          const stale = error instanceof HttpError && error.status === 409;
-          this.#configuration = { ...current, save: stale ? 'stale' : rejected ? 'save-error' : 'write-unconfirmed' };
+          const failure = this.#saveFailure(error);
+          this.#configuration = { ...current, save: failure };
         }
       }
       return false;
@@ -207,6 +204,22 @@ export class PortableConfigurationState {
       if (this.#request === request) this.#request = undefined;
     }
   };
+
+  #saveFailure(error: unknown): SaveStatus {
+    if (!(error instanceof HttpError)) return 'write-unconfirmed';
+    if (error.status === 422 && configurationRejectedSchema.safeParse(error.body).success) {
+      this.#check = { status: 'rejected', message: undefined, fieldMessages: {} };
+      return 'idle';
+    }
+    const eligibility = portableEligibilityMessage(error);
+    if (eligibility || (error.status === 503 && checkUnavailableSchema.safeParse(error.body).success)) {
+      this.#check = { status: 'failed', message: eligibility ?? 'Configuration check is unavailable. Try again later.' };
+      return 'idle';
+    }
+    const rejected = error.status >= 400 && error.status < 500;
+    if (error.status === 409) return 'stale';
+    return rejected ? 'save-error' : 'write-unconfirmed';
+  }
 
   invalidate(): void {
     this.dispose();
@@ -220,7 +233,9 @@ export class PortableConfigurationState {
   }
 
   dispose = (): void => {
-    this.resetCheck();
+    this.#checkRequest?.abort();
+    this.#checkRequest = undefined;
+    this.#check = { status: 'idle' };
     this.#request?.abort();
     this.#request = undefined;
   };

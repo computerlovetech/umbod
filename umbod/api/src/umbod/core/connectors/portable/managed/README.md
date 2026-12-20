@@ -36,15 +36,15 @@ description: Exact-revision submission, review, and application, administrator-o
 # Administration
 
 - [factory.py](./factory.py) — Checks readiness, authentication and any required setup receipt in the publication transaction.
-- [activation.py](./activation.py) — Checks activation eligibility and applies tool changes with durable events without editing invocation policies.
-- [administration.py](./administration.py) — Keeps publication, activation, invocation policy, and grants independent and reports host-authored runtime diagnostics.
+- [administration.py](./administration.py) — Keeps publication, activation, invocation policy and grants independent. Discards diagnostic results when the active revision or settings change.
 - [deletion_store.py](./deletion_store.py) — Removes the managed aggregate and its shared state atomically when no grants remain, without removing draft history.
 - [catalog.py](./catalog.py) — Reads submitted connectors, configuration and active revisions, and validates settings.
 - [catalog_models.py](./catalog_models.py) — Administrator summaries, form descriptors, and saved or unconfigured state.
 - [capability_descriptions.py](./capability_descriptions.py) — Reads the authored capability description without loading pinned source.
 - [catalog_evidence.py](./catalog_evidence.py) — Registers target-specific catalog readers and writers and verifies ownership of every persisted target field.
 - [evidence.py](./evidence.py) — Interprets stored tool inventories per connector and reads authored capability descriptions.
-- [catalog_store.py](./catalog_store.py) — Checks the active pin and settings revision before committing configuration and selected target edits together.
+- [configuration.py](./configuration.py) — Validates pinned settings before saving; binding-only edits skip the runtime check.
+- [catalog_store.py](./catalog_store.py) — Compares settings and binding versions and commits checked settings, readiness and target edits together.
 - [target_readiness.py](./target_readiness.py) — Requires every target kind to agree on the active revision and report ready bindings; intersects batch results for discovery.
 - [readiness_ports.py](./readiness_ports.py) — Contracts for binding evidence, single and batch readiness readers, configuration checks and preparation.
 - [http_authentication.py](./http_authentication.py) — Checks canonical origins, credential types and approved scopes against HTTP requirements.

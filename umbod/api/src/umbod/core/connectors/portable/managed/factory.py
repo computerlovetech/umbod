@@ -66,9 +66,9 @@ class ConfiguredPortableReadiness:
         return isinstance(prepared, PreparedPortableConnector)
 
     async def check_proposed(
-        self, connector_id: UUID, configuration: SavedConfiguration,
+        self, connector_id: UUID, revision_id: UUID, configuration: SavedConfiguration,
     ) -> ConnectorConfigurationCheckResult:
-        return await self._readiness.check_proposed(connector_id, configuration)
+        return await self._readiness.check_proposed(connector_id, revision_id, configuration)
 
 
 class ReadyPortablePublication:

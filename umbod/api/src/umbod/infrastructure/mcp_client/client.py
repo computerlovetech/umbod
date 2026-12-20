@@ -98,6 +98,15 @@ class FastMcpClient:
         return await self._client.session.send_request(request, result_type)
 
 
+class _ProbeHttpClient(TracedMcpHttpClient):
+    async def send(self, request: httpx2.Request, **options: object) -> httpx2.Response:
+        response = await super().send(request, **options)
+        if request.method == "POST" and response.status_code in (401, 403, 503):
+            await response.aclose()
+            raise httpx2.HTTPStatusError("Discovery rejected", request=request, response=response)
+        return response
+
+
 class _SharedTransportOptions(TypedDict, total=False):
     headers: dict[str, str]
     auth: httpx2.Auth
@@ -106,13 +115,16 @@ class _SharedTransportOptions(TypedDict, total=False):
 def create_shared_mcp_client(
     endpoint_url: str,
     tls_verification: ssl.SSLContext | bool | str,
+    *,
+    probe: bool,
     **transport_options: Unpack[_SharedTransportOptions],
 ) -> FastMcpClient:
     def http_client_factory(**options: object) -> httpx2.AsyncClient:
         options.setdefault("timeout", httpx2.Timeout(30.0, read=300.0))
         options["follow_redirects"] = False
         options["verify"] = tls_verification
-        return TracedMcpHttpClient(**options)
+        client_type = _ProbeHttpClient if probe else TracedMcpHttpClient
+        return client_type(**options)
 
     transport = StreamableHttpTransport(
         url=endpoint_url,
@@ -139,7 +151,7 @@ def create_personal_mcp_client(
 def create_interactive_mcp_client(
     endpoint_url: str, auth: httpx2.Auth
 ) -> DownstreamMcpClient:
-    return create_shared_mcp_client(endpoint_url, True, auth=auth)
+    return create_shared_mcp_client(endpoint_url, True, probe=False, auth=auth)
 
 
 def is_mcp_client_error(error: BaseException) -> bool:

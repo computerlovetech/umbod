@@ -15,6 +15,11 @@ from uuid import UUID, uuid4
 import httpx2
 import jwt
 import pytest
+from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.connectors.portable.managed.catalog_models import ManagedToolInventoryUnavailable, SavedConfiguration
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
+from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from tests.support.portable_configuration import save_settings
 from tests.support.tool_exposure import seed_provider_exposure
 from fastmcp import Client
@@ -57,11 +62,13 @@ from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_T
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedSubmissionWriteUnconfirmed
 from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision, RevisionDependencies
 from umbod.core.connectors.portable.managed.models import PortableConnectorSubmission
-from umbod.core.connectors.portable.managed.ports import ManagedSubmissionWriteResult
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedSubmissionWriteResult
 from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, PortableHttpAuthenticationKey
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
-from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
+from umbod.core.connectors.portable.managed.schema import (
+    CAPABILITY_DESCRIPTION_CONNECTOR_ID, MANAGED_CAPABILITY_DESCRIPTION_TABLE, MANAGED_CONNECTOR_TABLE, ManagedConnectorRow,
+)
 from umbod.core.connectors.portable.setup import create_portable_setup, http_approvals, PortableSetupService, PrepareSetup, SetupFailure, SetupResult, utc_now
 from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.core.groups.models import RegisterGroup
@@ -72,7 +79,7 @@ from umbod.core.connectors.portable.managed.revision_application import Prepared
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
 from umbod.core.identity.portable import managed_id_from_permission_id, portable_permission_id
 from umbod.core.persistence import (
-    AllFields, Database, DatabaseSession, InsertCommand, NoFilter, PersistenceBusyError, PersistenceRuntime, Query,
+    AllFields, Database, DatabaseSession, DeleteQuery, Equals, InsertCommand, NoFilter, PersistenceBusyError, PersistenceRuntime, Query,
     TransactionMode, Unordered,
 )
 from umbod.core.publishing.factories import create_connector_publishing_store
@@ -1163,6 +1170,247 @@ async def _published_revision_pair(
     return compare
 
 
+@dataclass(frozen=True)
+class _PortableConfiguration:
+    client: Client
+    connector: dict[str, str]
+    events: DatabaseEventStream
+    database: Database
+
+    async def inspect(self) -> dict[str, Any]:
+        result = await self.client.call_tool(_INSPECT, {"request": {
+            "operation": "read_connector_configuration", "connector": self.connector,
+        }})
+        return _payload(result)["result"]["result"]
+
+    async def apply(self, desired: dict[str, Any]) -> CallToolResult:
+        return await self.client.call_tool(_APPLY, {"request": {
+            "operation": "update_connector_configuration", "connector": self.connector, "desired_state": desired,
+        }}, raise_on_error=False)
+
+    async def patch(self, *operations: dict[str, Any]) -> dict[str, Any]:
+        return _payload(await self.apply({"operations": list(operations)}))["result"]["result"]
+
+
+@asynccontextmanager
+async def _portable_configuration(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_PortableConfiguration]:
+    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
+        await register_group_instance(harness.database, "team")
+        pair = await _published_revision_pair(harness, client, source, source.replace("Workspace", "New workspace"))
+        yield _PortableConfiguration(client, pair["connector"], DatabaseEventStream(harness.database), harness.database)
+
+
+_ENABLE = {
+    "operation": "set_capability_activation", "capability_kind": "tool",
+    "capability_key": "probe", "activation_status": "enabled",
+}
+_ASK = {
+    "operation": "set_capability_invocation_policy", "capability_kind": "tool",
+    "capability_key": "probe", "mode": "ask", "expected_revision": 0,
+}
+_OVERRIDE = {"operation": "set_capability_description", "description": "Review probes", "expected_revision": 0}
+_RESTORE = {"operation": "use_system_capability_description", "expected_revision": 1}
+_EXPOSE = {
+    "operation": "set_tool_exposure", "expected_revision": 0,
+    "policy": {"mode": "direct", "groups": {"team": {"mode": "deferred"}}},
+}
+
+
+async def test_portable_empty_updates_only_read_configuration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _portable_configuration(monkeypatch) as config:
+        events = await config.events.list_after(0, 100)
+        before = await config.inspect()
+        assert before["connector"] == config.connector
+        assert before["publication_state"] == "published"
+        assert before["ready"] and before["can_enable"] and before["can_publish"]
+        assert before["diagnostic"] == "ready"
+        assert before["bindings_ready"] and before["targets"] == []
+        assert before["capability_description"] == {"state": "system", "revision": 0}
+        assert before["capabilities"] == [{
+            "capability_kind": "tool", "capability_key": "probe", "activation_status": "disabled",
+            "invocation_policy": {"mode": "direct", "revision": 0},
+        }]
+        assert "private-value" not in repr(before)
+        inspection_fields = {"setup", "targets", "bindings_ready", "active_revision_id"}
+        expected = {key: value for key, value in before.items() if key not in inspection_fields}
+        for desired in ({}, {"operations": []}):
+            assert _payload(await config.apply(desired))["result"]["result"] == expected
+            assert await config.inspect() == before
+            assert await config.events.list_after(0, 100) == events
+
+
+async def test_portable_policy_does_not_activate_tool_and_description_can_be_restored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _portable_configuration(monkeypatch) as config:
+        before = await config.inspect()
+        updated = await config.patch(_ASK)
+        assert updated["capabilities"] == [{
+            **before["capabilities"][0], "activation_status": "disabled", "invocation_policy": {"mode": "ask", "revision": 1},
+        }]
+        assert await config.inspect() == {**before, **updated}
+        overridden = await config.patch(_OVERRIDE)
+        assert overridden["capability_description"] == {"state": "overridden", "description": "Review probes", "revision": 1}
+        publication = await config.client.call_tool(_APPLY, {"request": {
+            "operation": "set_connector_publication", "connector": config.connector, "publication_state": "unpublished",
+        }})
+        assert _payload(publication)["result"]["result"] == {**overridden, "publication_state": "unpublished"}
+        unpublished = await config.inspect()
+        restored = await config.patch(_RESTORE, {**_ASK, "mode": "direct", "expected_revision": 1})
+        assert restored["capability_description"] == {"state": "system", "revision": 2}
+        assert restored["capabilities"] == [{
+            **before["capabilities"][0], "invocation_policy": {"mode": "direct", "revision": 2},
+        }]
+        assert await config.inspect() == {**unpublished, **restored}
+
+
+async def test_portable_mixed_patch_is_atomic_and_stale_edits_emit_no_events(
+    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
+) -> None:
+    async with _portable_configuration(monkeypatch) as config:
+        before = await config.inspect()
+        prior_events = await config.events.list_after(0, 100)
+        changed = await config.patch(_ENABLE, _ASK, _OVERRIDE, _EXPOSE)
+        assert changed["capabilities"] == [{
+            **before["capabilities"][0], "activation_status": "enabled", "invocation_policy": {"mode": "ask", "revision": 1},
+        }]
+        assert changed["capability_description"] == {"state": "overridden", "description": "Review probes", "revision": 1}
+        assert changed["exposure"] == {"revision": 1, "policy": _EXPOSE["policy"]}
+        current = await config.inspect()
+        assert current == {**before, **changed}
+        assert current["publication_state"] == "published"
+        events = await config.events.list_after(0, 100)
+        assert sorted(entry.event.event_type for entry in events[len(prior_events):]) == [
+            "connector.capability_activation.changed",
+            "connector.capability_description_override.changed",
+            "connector.invocation_policy.changed",
+            "mcp.provider_exposure.changed",
+        ]
+        reverse = [
+            {**_ENABLE, "activation_status": "disabled"}, {**_ASK, "mode": "direct", "expected_revision": 1},
+            _RESTORE, {**_EXPOSE, "policy": before["exposure"]["policy"], "expected_revision": 1},
+        ]
+        for index, code in ((1, "revision_conflict"), (2, "revision_conflict"), (3, "tool_exposure_revision_conflict")):
+            with subtests.test(stale=reverse[index]["operation"]):
+                operations = reverse.copy()
+                operations[index] = {**operations[index], "expected_revision": 0}
+                guidance = _failure(await config.apply({"operations": operations}))
+                assert guidance["error"]["code"] == code
+                assert guidance["recovery"]["retry"] == "inspect_before_retry"
+                assert await config.inspect() == current
+                assert await config.events.list_after(0, 100) == events
+
+
+async def test_invalid_portable_batches_do_not_apply_valid_siblings(
+    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
+) -> None:
+    async with _portable_configuration(monkeypatch) as config:
+        before = await config.inspect()
+        events = await config.events.list_after(0, 100)
+        permission = {"operation": "update_group_permissions", "group_id": "team", "connector_status": "enabled"}
+        for operations, code in (
+            ([_ENABLE, {**_ENABLE, "capability_key": "unknown"}], "portable_tool_not_found"),
+            ([_OVERRIDE, {**_ASK, "capability_key": "unknown"}], "portable_tool_not_found"),
+            ([_OVERRIDE, _ENABLE, _ENABLE], "invalid_arguments"),
+            ([_OVERRIDE, _ASK, _ASK], "invalid_arguments"),
+            ([_ASK, _OVERRIDE, _RESTORE], "invalid_arguments"),
+            ([_ASK, _EXPOSE, _EXPOSE], "invalid_arguments"),
+            ([_ASK, {**_OVERRIDE, "description": "   "}], "invalid_arguments"),
+            ([_ASK, permission], "invalid_arguments"),
+        ):
+            with subtests.test(operations=operations):
+                guidance = _failure(await config.apply({"operations": operations}))
+                assert guidance["error"]["code"] == code
+                assert await config.inspect() == before
+                assert await config.events.list_after(0, 100) == events
+
+
+async def test_unsupported_portable_runtime_allows_idempotent_disable_without_losing_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _portable_configuration(monkeypatch) as config:
+        await config.patch(_ENABLE, _ASK)
+        last = (await config.events.list_after(0, 100))[-1].sequence
+        monkeypatch.setattr("umbod.hosting.administrator.supports_portable_tools", lambda _mode: False)
+        for operation in (_ENABLE, {**_ASK, "mode": "direct", "expected_revision": 1}):
+            guidance = _failure(await config.apply({"operations": [operation]}))
+            assert guidance["error"]["code"] == "portable_runtime_conflict"
+            assert "unsupported_deployment" in guidance["error"]["message"]
+        exposure_only = await config.patch(_EXPOSE)
+        assert exposure_only["exposure"] == {"revision": 1, "policy": _EXPOSE["policy"]}
+        assert exposure_only["capabilities"][0]["activation_status"] == "enabled"
+        for _ in range(2):
+            result = await config.patch({**_ENABLE, "activation_status": "disabled"})
+            assert result["diagnostic"] == "unsupported_deployment"
+            tool, = result["capabilities"]
+            assert tool["activation_status"] == "disabled"
+            assert tool["invocation_policy"] == {"mode": "ask", "revision": 1}
+        event, = await config.events.list_after_types(last, 10, ("connector.capability_activation.changed",))
+        assert event.event.metadata["capability_key"] == "probe"
+
+
+@pytest.mark.parametrize("overridden", [False, True])
+async def test_missing_authored_description_allows_inspection_exposure_and_atomic_disable(
+    monkeypatch: pytest.MonkeyPatch, overridden: bool,
+) -> None:
+    async with _portable_configuration(monkeypatch) as config:
+        enabled = await config.patch(_ENABLE, _OVERRIDE) if overridden else await config.patch(_ENABLE)
+        identifier = managed_id_from_permission_id(config.connector["connector_id"])
+        async with config.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await session.delete(
+                MANAGED_CAPABILITY_DESCRIPTION_TABLE,
+                DeleteQuery(Equals(CAPABILITY_DESCRIPTION_CONNECTOR_ID, str(identifier))),
+            )
+        before = await config.inspect()
+        assert before["diagnostic"] == "unsupported_inventory"
+        assert not before["can_enable"] and not before["can_publish"]
+        assert before["capability_description"] == enabled["capability_description"]
+        assert before["capabilities"][0]["activation_status"] == "enabled"
+
+        exposed = await config.patch(_EXPOSE)
+        assert exposed["exposure"] == {"revision": 1, "policy": _EXPOSE["policy"]}
+        assert exposed["capability_description"] == before["capability_description"]
+        current = await config.inspect()
+        assert current == {**before, **exposed}
+
+        disable = {**_ENABLE, "activation_status": "disabled"}
+        events = await config.events.list_after(0, 100)
+        stale = {**_EXPOSE, "policy": before["exposure"]["policy"]}
+        failure = _failure(await config.apply({"operations": [disable, stale]}))
+        assert failure["error"]["code"] == "tool_exposure_revision_conflict"
+        assert await config.inspect() == current
+        assert await config.events.list_after(0, 100) == events
+
+        disabled = await config.patch(disable)
+        assert disabled["capabilities"][0]["activation_status"] == "disabled"
+        assert disabled["capability_description"] == before["capability_description"]
+        assert disabled["diagnostic"] == "unsupported_inventory"
+        assert await config.inspect() == {**current, **disabled}
+
+
+async def test_portable_inventory_diagnostics_and_safe_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _portable_configuration(monkeypatch) as config:
+        inventory = AsyncMock(return_value=ManagedToolInventoryUnavailable.NOT_SAVED)
+        monkeypatch.setattr(DatabaseManagedConnectorCatalogStore, "read_tool_inventory", inventory)
+        report = await config.inspect()
+        assert report["diagnostic"] == "unsupported_inventory"
+        assert not report["can_enable"] and not report["can_publish"]
+        assert report["capabilities"] == []
+        assert report["capability_description"] == {"state": "system", "revision": 0}
+        inventory.side_effect = ManagedCatalogUnavailable(_PRIVATE_SOURCE)
+        failure = await config.apply({"operations": [{**_ENABLE, "activation_status": "disabled"}]})
+        assert _PRIVATE_SOURCE not in repr(failure)
+        guidance = _failure(failure)
+        assert guidance["error"]["code"] == "portable_runtime_unavailable"
+        assert guidance["recovery"]["retry"] == "inspect_before_retry"
+
+
 @pytest.mark.parametrize("outcome", ["valid", "invalid", "http"])
 async def test_apply_portable_revision_checks_runtime_and_http_dependencies(monkeypatch: pytest.MonkeyPatch, outcome: str) -> None:
     source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
@@ -1962,8 +2210,8 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         assert "suggested-project" not in repr(prepared)
         assert "suggested-project" not in repr(harness.logs.invocation_records())
 
-        async def check_runtime(connector_id: UUID, values: dict[str, str]) -> bool:
-            return connector_id == managed_id and values == {"project": "corrected-project"}
+        async def check_runtime(connector_id: UUID, revision_id: UUID, settings: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+            return ConnectorConfigurationCheckResult(valid=connector_id == managed_id and settings.values == {"project": "corrected-project"})
 
         await setup.approve(UUID(pending["setup_id"]), http_approvals({"tracker": BearerPortableHttp(
             origin=corrected_origin, authentication_type="bearer", bearer_token=_PRIVATE_SOURCE,

@@ -2,7 +2,6 @@ from typing import Protocol
 
 from messaging.events import McpGroupPermissionChanged
 from umbod.core.administrator.connector_configuration import (
-    ConfigurationConflict,
     ConfigurationError,
     ConfigurationRejected,
     ConfigurationResult,
@@ -103,15 +102,7 @@ class CatalogAdministratorConfigurationMutation:
                 if isinstance(result, ConfigurationRejected):
                     return result
                 if isinstance(result, ConnectorInvocationPolicyRevisionConflict):
-                    conflicts = tuple(
-                        ConfigurationConflict(
-                            target=f"tool/{conflict.key.operation_name}/invocation_policy",
-                            expected_revision=conflict.expected_revision,
-                            current_revision=conflict.current_revision,
-                        )
-                        for conflict in result.conflicts
-                    )
-                    return self._capabilities.revision_rejection("Invocation policy", conflicts)
+                    return self._capabilities.policy_rejection(result)
                 for update in self._permission_updates(request):
                     await self._apply_permissions(session, update)
         except OverrideRevisionConflictError:

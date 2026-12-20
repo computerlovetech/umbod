@@ -14,6 +14,14 @@ function adapter(fetch: typeof globalThis.fetch): PortableSetupRoute {
   return new PortableSetupRoute(browserTransport({ configuration, fetch }));
 }
 
+test.each([
+  ['connector_setup_unavailable', 'check_unavailable'],
+  ['connector_setup_write_unconfirmed', 'unknown']
+])('distinguishes %s during approval', async (code, kind): Promise<void> => {
+  const setup = adapter(() => Promise.resolve(Response.json({ detail: { code, message: 'private' } }, { status: 503 })));
+  await expect(setup.approve(id, { configuration: {}, http_targets: {} }, signal)).resolves.toEqual({ kind });
+});
+
 test('reads and writes only the protected same-origin setup resource without caching or disclosing the setup path in referrers', async (): Promise<void> => {
   const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(Response.json(ready)));
   const setup = adapter(fetch);

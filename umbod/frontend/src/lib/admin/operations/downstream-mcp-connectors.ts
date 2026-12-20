@@ -2,8 +2,8 @@ import { resolve } from '$app/paths';
 import { formText, hasFileInTextField } from '../form-data-text';
 import type { ResolvedPathname } from '$app/types';
 import { operationFailure, operationRedirect, type BrowserOperation, type BrowserOperations } from './contracts';
-import { presentDownstreamMcpActionError } from '#lib/admin/downstream-mcp-errors.js';
-import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorMetadataPatchSchema, downstreamMcpConnectorConfigurationInputSchema, type DownstreamMcpConnectorCreateInput } from '#lib/admin/downstream-mcp-connectors.js';
+import { presentConnectionFailure, presentDownstreamMcpActionError } from '#lib/admin/downstream-mcp-errors.js';
+import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorMetadataPatchSchema, downstreamMcpConnectorConfigurationInputSchema, type DownstreamMcpConnector, type DownstreamMcpConnectorCreateInput, type DownstreamMcpConfigurationChanges, type DownstreamMcpConnectorMetadataPatch } from '#lib/admin/downstream-mcp-connectors.js';
 import { capabilityOperations } from './capabilities';
 import type { PublicationAction } from '../connector-publication';
 
@@ -65,17 +65,42 @@ function createConnectorInput(data: FormData): DownstreamMcpConnectorCreateInput
   return parsed.success ? parsed.data : null;
 }
 
-function updateConnectorInput(data: FormData) {
+function metadataPatch(data: FormData): DownstreamMcpConnectorMetadataPatch | undefined {
+  const fields = connectorFields(data);
+  return downstreamMcpConnectorMetadataPatchSchema.safeParse({
+    ...(data.has('displayName') && { display_name: fields.display_name }),
+    ...(data.has('toolNamePrefix') && { tool_name_prefix: fields.tool_name_prefix }),
+    ...(data.has('capabilityDescription') && { capability_description: fields.capability_description }),
+    ...(data.has('publicPath') && { public_path: fields.public_path })
+  }).data;
+}
+
+function updateConnection(data: FormData): DownstreamMcpConfigurationChanges['configuration'] | null {
   if (hasFileInTextField(data, 'bearerToken') || data.getAll('authMode').length !== 1) return null;
   const requestedMode = formText(data, 'authMode');
   if (requestedMode !== 'none' && requestedMode !== 'static_bearer') return null;
   const authMode = requestedMode;
   const fields = connectorFields(data);
-  const metadata = downstreamMcpConnectorMetadataPatchSchema.safeParse({ display_name: fields.display_name, tool_name_prefix: fields.tool_name_prefix, capability_description: fields.capability_description, public_path: fields.public_path });
   const token = formText(data, 'bearerToken');
   const headerType = formText(data, 'headerType', 'bearer');
   const configuration = downstreamMcpConnectorConfigurationInputSchema.safeParse(authMode === 'static_bearer' ? { endpoint_url: fields.endpoint_url, auth_mode: 'static_bearer', header_type: headerType, custom_header_name: headerType === 'custom' ? formText(data, 'customHeaderName') : null, bearer_token: token || null } : { endpoint_url: fields.endpoint_url, auth_mode: authMode, header_type: null, custom_header_name: null, bearer_token: null });
-  return metadata.success && configuration.success ? { metadata: metadata.data, configuration: configuration.data } : null;
+  return configuration.success ? configuration.data : null;
+}
+
+export function selectConnectionEdits(data: FormData, connector: DownstreamMcpConnector): void {
+  const fields = connectorFields(data);
+  if (fields.display_name === connector.display_name) data.delete('displayName');
+  if (fields.tool_name_prefix === connector.tool_name_prefix) data.delete('toolNamePrefix');
+  if (fields.capability_description === connector.capability_description) data.delete('capabilityDescription');
+  if (fields.public_path === connector.public_path) data.delete('publicPath');
+  const metadataChanged = ['displayName', 'toolNamePrefix', 'capabilityDescription', 'publicPath'].some((key) => data.has(key));
+  const connectionChanged = fields.endpoint_url !== connector.endpoint_url ||
+    formText(data, 'authMode') !== connector.auth_mode || Boolean(formText(data, 'bearerToken')) ||
+    (connector.auth_mode === 'static_bearer' && (
+      formText(data, 'headerType', 'bearer') !== connector.header_type ||
+      formText(data, 'customHeaderName') !== (connector.custom_header_name ?? '')
+    ));
+  data.set('edits', !metadataChanged ? 'configuration' : connectionChanged ? 'both' : 'metadata');
 }
 
 export const downstreamMcpConnectorsOperations: BrowserOperations = {
@@ -103,7 +128,7 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
         ? await api.downstreamMcpConnectors.create(input, formText(data, 'mcpSetupId'))
         : await api.downstreamMcpConnectors.create(input);
     } catch (error) {
-      const presented = presentDownstreamMcpActionError(error, 'Connector creation');
+      const presented = presentConnectionFailure(error);
       return operationFailure(presented.statusCode, { ...presented.data, mode: 'create', values });
     }
     return operationRedirect(location(connector.connector_id));
@@ -111,17 +136,30 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
   configure: async (api, data) => {
     if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
     const connectorId = formText(data, 'connectorId');
-    const input = updateConnectorInput(data);
-    if (!input) return operationFailure(422, { status: 'invalid', message: 'Check the configuration values.' });
-    try {
-      await api.downstreamMcpConnectors.patchMetadata(connectorId, input.metadata);
-    } catch (error) {
-      return presentActionFailure(error, 'Metadata was not saved. Configuration was not changed.');
+    const edits = formText(data, 'edits');
+    const metadata = edits === 'configuration' ? undefined : metadataPatch(data);
+    if (edits !== 'configuration' && !metadata) {
+      return operationFailure(422, { status: 'invalid', message: 'Check the connector details.' });
+    }
+    if (edits === 'metadata' && metadata) {
+      try {
+        await api.downstreamMcpConnectors.patchMetadata(connectorId, metadata);
+      } catch (error) {
+        return presentActionFailure(error, 'Metadata update');
+      }
+      return operationRedirect(location(connectorId));
+    }
+    const configuration = updateConnection(data);
+    if (!configuration || (edits !== 'configuration' && edits !== 'both')) {
+      return operationFailure(422, { status: 'invalid', message: 'Check the configuration values.' });
     }
     try {
-      await api.configuration.downstream_mcp.replace(connectorId, input.configuration);
+      await api.configuration.downstream_mcp.replace(connectorId, {
+        configuration, ...(metadata && { metadata })
+      });
     } catch (error) {
-      return presentActionFailure(error, 'Metadata was saved, but configuration failed. Review the preserved values and try again.');
+      const { statusCode, data: failure } = presentConnectionFailure(error);
+      return operationFailure(statusCode, failure);
     }
     return operationRedirect(location(connectorId));
   },

@@ -126,6 +126,16 @@ class SetToolExposure(_StrictModel):
 PatchOperation = Annotated[CapabilityOperation | SetToolExposure, Field(discriminator="operation")]
 
 
+def has_duplicate_targets(operations: tuple[PatchOperation, ...]) -> bool:
+    targets = {
+        (op.operation, op.capability_kind, op.capability_key)
+        if isinstance(op, (SetCapabilityActivation, SetCapabilityInvocationPolicy))
+        else ("exposure",) if isinstance(op, SetToolExposure) else ("description",)
+        for op in operations
+    }
+    return len(targets) != len(operations)
+
+
 class CapabilityPatch(_StrictModel):
     operations: tuple[PatchOperation, ...] = Field(min_length=1)
 

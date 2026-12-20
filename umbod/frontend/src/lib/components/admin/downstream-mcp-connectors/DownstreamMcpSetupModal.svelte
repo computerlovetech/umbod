@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fromAction } from 'svelte/attachments';
   import { browserSubmit, type BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
+  import { selectConnectionEdits } from '#lib/admin/operations/downstream-mcp-connectors.js';
   import type { DownstreamMcpConnector } from '#lib/admin/downstream-mcp-connectors.js';
   import ConfigurationField from '#lib/components/primitives/fields/ConfigurationField.svelte';
   import SetupProgress from '../shared/SetupProgress.svelte';
@@ -43,6 +44,7 @@
   }
 
   const submit: SubmitFunction = async ({ onComplete, formData, formElement, cancel }) => {
+    if (configuring && connector) selectConnectionEdits(formData, connector);
     clearToken(formElement);
     onComplete(state.finishSubmit);
     state.beginSubmit();
@@ -135,7 +137,7 @@
             <ConfigurationField id={`${fieldPrefix}-bearer-token`} name="bearerToken" label="Token" type="password" autocomplete="new-password" required configuredSecret={configuring && Boolean(connector?.credential_configured)} />
           {/key}
         {/if}
-        {#if configuring}<p class="warning">Changing the endpoint or authentication unpublishes this connector and requires discovery to run again. The dedicated MCP path is immutable and remains additional to the shared <code>/mcp</code> endpoint.</p>{/if}
+        {#if configuring}<p class="warning">Changing the endpoint, authentication or credentials unpublishes this connector. Review discovered tools before publishing again. The dedicated MCP path is immutable and remains additional to the shared <code>/mcp</code> endpoint.</p>{/if}
         {#if message}<p class="error" id={`${fieldPrefix}-error`} role="alert">{message}</p>{/if}
         {#if state.submitError}<p class="error" role="alert">{state.submitError}</p>{/if}
       {/snippet}

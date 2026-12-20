@@ -50,6 +50,9 @@ test('rejects invalid IDs, mismatched reviews and prefilled secrets', async (): 
 test.each([
   [403, 'private', 'unavailable'],
   [422, 'fresh_credentials_required', 'fresh_credentials_required'],
+  [422, { code: 'fresh_credentials_required' }, 'fresh_credentials_required'],
+  [503, { code: 'configuration_unavailable' }, 'check_unavailable'],
+  [503, { code: 'connector_setup_write_unconfirmed' }, 'unknown'],
   [422, 'private', 'invalid'],
   [500, 'private', 'unknown']
 ] as const)('maps %s with %s without forwarding private data', async (status, detail, kind): Promise<void> => {

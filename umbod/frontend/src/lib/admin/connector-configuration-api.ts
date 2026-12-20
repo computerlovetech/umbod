@@ -4,7 +4,7 @@ import type { ConnectorConfiguration } from './connector-configuration';
 import { connectorTargetSchema } from './connector-target';
 import { configurationFor, configurationInputSchema, nativeConfigurationInputSchema } from './configuration-contract';
 import { connectorConfigurationCheckResultSchema, type ConnectorConfigurationCheckResult } from './connectors';
-import { downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorConfigurationSchema } from './downstream-mcp-connectors';
+import { downstreamMcpConfigurationChangesSchema, downstreamMcpConnectorConfigurationSchema } from './downstream-mcp-connectors';
 import { SchemaValidationError, type Transport } from './infrastructure/transport';
 import { credentialFailure } from './portable-connectors/credential-failure';
 import { portableConfigurationChangesSchema, portableConfigurationFor } from './portable-connectors/domain/schemas';
@@ -68,9 +68,10 @@ export class ConnectorConfigurationRoute implements ConnectorConfiguration {
           method: 'PUT', path, signal,
           requestBody: {
             kind: 'json', value,
-            schema: downstreamMcpConnectorConfigurationInputSchema.transform((input) => ({
-              configuration: Object.fromEntries(Object.entries(input).filter(([, item]) => item != null))
-            })).pipe(configurationInputSchema)
+            schema: downstreamMcpConfigurationChangesSchema.transform(({ configuration, ...changes }) => ({
+              ...changes,
+              configuration: Object.fromEntries(Object.entries(configuration).filter(([, item]) => item != null))
+            }))
           },
           outputSchema: configurationFor('downstream_mcp', id, true).transform((form): unknown => ({
             ...form.values, header_type: form.values.header_type ?? 'bearer',

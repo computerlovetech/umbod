@@ -34,11 +34,6 @@
       "count": 1
     }
   },
-  "src/lib/admin/connectors.ts": {
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
-    }
-  },
   "src/lib/admin/filesystem/namespaces-route.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
@@ -433,7 +428,7 @@
   },
   "src/lib/components/admin/portable-connectors/portable-connector-workspace.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 94
+      "count": 93
     }
   },
   "src/lib/components/admin/portable-connectors/portable-revision-state.test.ts": {

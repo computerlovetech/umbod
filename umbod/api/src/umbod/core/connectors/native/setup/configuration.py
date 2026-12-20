@@ -1,31 +1,22 @@
 from dataclasses import dataclass
 from hashlib import sha256
 from json import dumps
-from math import isfinite
-from typing import Literal, cast
+from typing import Literal
 
-from pydantic import SecretStr, TypeAdapter, ValidationError
-from umbod.core.configuration.models import EncryptedConnectorConfiguration
+from pydantic import SecretStr, ValidationError
+
+from umbod.core.configuration.admin import AbsentConfiguration, NativeSettings, native_version
 from umbod.core.configuration.persistence.cipher import TextCipher
-from umbod.core.configuration.persistence.crypto import _configuration_plain_json
-from umbod.core.configuration.persistence.stores.schema import (
-    CONFIGURATION_GENERATIONS, CONNECTOR_CONFIGURATION_CONNECTOR_ID, CONNECTOR_CONFIGURATION_TABLE,
-    CONNECTOR_CONFIGURATION_UPDATED_AT, GENERATION_CONNECTOR,
-)
-from umbod.core.configuration.persistence.stores.service import save_configuration_in_session
+from umbod.core.connectors.configuration_submission import ConfigurationInvalid
 from umbod.core.connectors.native.registry import ConnectorDefinition, ConnectorDefinitionFilter, ConnectorRegistry
+from umbod.core.connectors.native.validation import CheckedConfiguration, NativeCandidate, prepare_candidate, typed_values
 from umbod.core.connectors.setup import SetupFailure
-from umbod.core.persistence import AllFields, DatabaseSession, Equals, Field, Fields, Query, ReadSession, Unordered
+from umbod.core.persistence import DatabaseSession, ReadSession
 from umbod.proxies import Model
 
-from .models import NativeField, NativeFreshCredentialsRequired, NativeInspection
+from .models import NativeField, NativeInspection
 
 
-class ConfigurationVersion(Model):
-    updated_at: str
-
-
-_VERSION = Fields(ConfigurationVersion, (cast(Field, CONNECTOR_CONFIGURATION_UPDATED_AT),))
 _TYPES: dict[type, Literal["string", "integer", "number", "boolean"]] = {
     str: "string", int: "integer", float: "number", bool: "boolean", SecretStr: "string",
 }
@@ -58,14 +49,6 @@ class Snapshot:
     def public_names(self) -> set[str]:
         return {item.name for item in self.inspection.fields if not item.secret}
 
-    def _typed(self, settings: dict[str, str]) -> dict[str, object]:
-        fields = self.definition.configuration_schema.model_fields
-        return {
-            name: TypeAdapter(fields[name].annotation).validate_python(value)
-            if fields[name].annotation in (int, float, bool) else value
-            for name, value in settings.items()
-        }
-
     def proposal(self, settings: dict[str, str]) -> dict[str, str] | SetupFailure:
         if not settings.keys() <= self.public_names or len(dumps(settings).encode()) > 65536:
             return SetupFailure("ineligible")
@@ -73,10 +56,8 @@ class Snapshot:
         if not all(map(_single_line, settings.values())):
             return SetupFailure("ineligible")
         try:
-            typed = self._typed(settings)
-        except ValidationError:
-            return SetupFailure("ineligible")
-        if any(isinstance(v, float) and not isfinite(v) for v in typed.values()):
+            typed = typed_values(schema, settings)
+        except (ConfigurationInvalid, ValidationError):
             return SetupFailure("ineligible")
         try:
             schema.model_validate(typed)
@@ -88,46 +69,34 @@ class Snapshot:
                 return SetupFailure("ineligible")
         return {key: _text(value) for key, value in typed.items()}
 
-    async def current(self, session: ReadSession, cipher: TextCipher) -> dict[str, str] | SetupFailure:
-        row = await session.find_one(CONNECTOR_CONFIGURATION_TABLE, Query(
-            Equals(CONNECTOR_CONFIGURATION_CONNECTOR_ID, self.connector_id), AllFields(), Unordered(),
-        ))
-        if row is None:
+    async def current(self, session: ReadSession, cipher: TextCipher) -> Model | AbsentConfiguration | SetupFailure:
+        settings = NativeSettings(self.connector_id, self.definition.configuration_schema, cipher)
+        model = (await settings.read(session)).configuration
+        if not all(map(_single_line, self.public_settings(model).values())):
+            return SetupFailure("ineligible")
+        return model
+
+    def public_settings(self, model: Model | AbsentConfiguration) -> dict[str, str]:
+        if model is AbsentConfiguration.NOT_SAVED:
             return {}
-        model = self.definition.configuration_schema.model_validate_json(cipher.decrypt(row.ciphertext))
-        values = {}
-        for item in self.inspection.fields:
-            value = getattr(model, item.name)
-            if item.secret:
-                values[item.name] = value.get_secret_value()
-            else:
-                values[item.name] = _text(value)
-                if not _single_line(values[item.name]):
-                    return SetupFailure("ineligible")
-        return values
+        return {name: _text(getattr(model, name)) for name in self.public_names}
+
+    def candidate(self, saved: Model | AbsentConfiguration, submitted: dict[str, str]) -> NativeCandidate:
+        if not all(map(_single_line, submitted.values())):
+            raise ConfigurationInvalid()
+        return prepare_candidate(
+            self.definition, self.inspection.revision, saved, submitted, retain_public=True,
+        )
 
     async def install(
-        self, session: DatabaseSession, cipher: TextCipher, saved: dict[str, str], submitted: dict[str, str],
-    ) -> str | SetupFailure | NativeFreshCredentialsRequired:
-        if not submitted.keys() <= self.definition.configuration_schema.model_fields.keys():
-            return SetupFailure("configuration_failed")
-        secrets = {item.name for item in self.inspection.fields if item.secret}
-        if not all(map(_single_line, submitted.values())) or any(not submitted[name].strip() for name in secrets & submitted.keys()):
-            return SetupFailure("configuration_failed")
-        try:
-            model = self.definition.configuration_schema.model_validate(self._typed(saved | submitted))
-        except ValidationError:
-            return SetupFailure("configuration_failed")
-        values = {name: getattr(model, name) for name in self.public_names}
-        if any(isinstance(value, float) and not isfinite(value) for value in values.values()):
-            return SetupFailure("configuration_failed")
-        if saved and not secrets <= submitted.keys() and any(saved[k] != _text(v) for k, v in values.items()):
-            return NativeFreshCredentialsRequired()
-        ciphertext = cipher.encrypt(_configuration_plain_json(model))
-        updated = await save_configuration_in_session(session, CONNECTOR_CONFIGURATION_TABLE, EncryptedConnectorConfiguration(
-            connector_id=self.connector_id, ciphertext=ciphertext,
-        ))
-        return _revision(self.definition, updated)
+        self, session: DatabaseSession, cipher: TextCipher, checked: CheckedConfiguration,
+    ) -> str | SetupFailure:
+        candidate = checked.candidate
+        if candidate.version != self.inspection.revision or candidate.connector_id != self.connector_id:
+            return SetupFailure("ineligible")
+        settings = NativeSettings(self.connector_id, self.definition.configuration_schema, cipher)
+        saved = await settings.save(session, candidate.configuration)
+        return _revision(self.definition, saved.generation)
 
 
 async def snapshot(
@@ -147,12 +116,5 @@ async def snapshot(
         return SetupFailure("ineligible")
     if not credential_encryption_available and any(item.secret for item in fields):
         return SetupFailure("unavailable")
-    version = await session.find_one(CONNECTOR_CONFIGURATION_TABLE, Query(
-        Equals(CONNECTOR_CONFIGURATION_CONNECTOR_ID, connector_id), _VERSION, Unordered(),
-    ))
-    generation = await session.find_one(CONFIGURATION_GENERATIONS, Query(
-        Equals(GENERATION_CONNECTOR, connector_id), AllFields(), Unordered(),
-    ))
-    previous = version.updated_at if version else ""
-    revision = _revision(definition, generation.generation if generation else previous)
-    return Snapshot(definition, NativeInspection(revision, version is not None, tuple(fields)))
+    version, saved = await native_version(session, connector_id)
+    return Snapshot(definition, NativeInspection(_revision(definition, version), saved, tuple(fields)))

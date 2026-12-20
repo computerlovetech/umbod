@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import cast
@@ -32,7 +33,8 @@ class RemoveBinding(Enum):
     REMOVE = auto()
 
 
-type BindingChange = Callable[[DatabaseSession, UUID, PinnedTargets], Awaitable[None]]
+type PreparedBindingChange = Callable[[DatabaseSession, UUID, PinnedTargets], Awaitable[None]]
+type BindingChange = Callable[[ReadSession, UUID, PinnedTargets], Awaitable[PreparedBindingChange]]
 
 
 def binding_changes[D: TargetDeclaration, C](
@@ -41,29 +43,48 @@ def binding_changes[D: TargetDeclaration, C](
     remove: Callable[[DatabaseSession, ManagedTargetKey], Awaitable[None]],
     undeclared: Callable[[], Exception], expected_versions: Mapping[str, UUID],
     versions: Callable[[ReadSession, UUID, UUID], Awaitable[Mapping[str, UUID]]],
+    generations: Callable[[ReadSession, UUID, UUID], Awaitable[dict[str, str]]],
+    validate: Callable[[D, C], None],
 ) -> BindingChange:
-    selected = dict(changes)
+    selected = deepcopy(dict(changes))
     expected = dict(expected_versions)
 
-    async def apply(session: DatabaseSession, connector_id: UUID, scope: PinnedTargets) -> None:
+    async def inspect(session: ReadSession, connector_id: UUID, scope: PinnedTargets) -> dict[str, str]:
+        if not selected and not expected:
+            return {}
         declarations = {target.target_id: target for target in scope.targets.for_kind(kind).declarations}
         if selected.keys() - declarations.keys():
             raise undeclared()
-        if not selected and not expected:
-            return
-        if any(name not in expected and change is RemoveBinding.REMOVE for name, change in selected.items()):
-            raise StaleConfiguration()
-        current = await versions(session, connector_id, scope.pin.revision.revision_id)
+        for name, change in selected.items():
+            if change is RemoveBinding.REMOVE:
+                if name not in expected:
+                    raise StaleConfiguration()
+            else:
+                validate(declarations[name], change)
+        revision_id = scope.pin.revision.revision_id
+        current = await versions(session, connector_id, revision_id)
         if expected != {name: current[name] for name in selected if name in current}:
             raise StaleConfiguration()
-        for name, change in selected.items():
-            key = ManagedTargetKey.for_revision(connector_id, scope.pin.revision.revision_id, name)
-            if change is RemoveBinding.REMOVE:
-                await remove(session, key)
-            else:
-                await save(session, key, change, declarations[name])
+        markers = await generations(session, connector_id, revision_id)
+        return {name: markers[name] for name in selected if name in markers}
 
-    return apply
+    async def prepare(session: ReadSession, connector_id: UUID, scope: PinnedTargets) -> PreparedBindingChange:
+        markers = await inspect(session, connector_id, scope)
+
+        async def apply(session: DatabaseSession, connector_id: UUID, scope: PinnedTargets) -> None:
+            if await inspect(session, connector_id, scope) != markers:
+                raise StaleConfiguration()
+            declarations = {target.target_id: target for target in scope.targets.for_kind(kind).declarations}
+            for name, change in selected.items():
+                key = ManagedTargetKey.for_revision(connector_id, scope.pin.revision.revision_id, name)
+                if change is RemoveBinding.REMOVE:
+                    await remove(session, key)
+                else:
+                    await save(session, key, change, declarations[name])
+
+        return apply
+
+    return prepare
 
 
 @asynccontextmanager

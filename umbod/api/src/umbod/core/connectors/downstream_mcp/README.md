@@ -15,7 +15,8 @@ description: "Shared and personal downstream MCP connector coordination."
 - [discovery_evidence.py](./discovery_evidence.py) — Bounded diagnostic facts carried from failed probes and catalog validation.
 - [endpoint_access.py](./endpoint_access.py) — Pre-registration access checks that distinguish anonymous initialization from OAuth evidence.
 - [errors.py](./errors.py) — Connector failures.
-- [management/](./management/) — Aggregate lifecycle, passive authentication readiness, transaction-bound setup approvals, discovery and grant-checked deletion shared by REST and Admin MCP.
+- [management/](./management/) — Shared registration, discovery, publication readiness and grant-checked deletion.
+- [update.py](./management/update.py) — Shared connection saves merge metadata before probing once and replace the aggregate only at the captured generation.
 - [Setup](./setup/README.md) — Expiring browser reviews for shared and personal registration and shared connector edits.
 - [models.py](./models.py) — Definitions and creation commands.
 - [oauth/](./oauth/README.md) — Shared authorization and injected session boundaries.

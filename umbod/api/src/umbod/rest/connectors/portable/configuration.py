@@ -4,16 +4,16 @@ from fastapi import HTTPException, Request
 from pydantic import ConfigDict, Field
 from starlette.requests import ClientDisconnect
 
+from umbod.core.connectors.portable.managed.configuration import save_configuration
 from umbod.core.connectors.portable.managed.catalog_store import ConfigurationSnapshot, KeepSettings
 from umbod.core.connectors.portable.managed.catalog_models import (
-    ConfigurationFieldRejection, ConfigurationRejection, StaleConfiguration,
+    ConfigurationFieldRejection, ConfigurationRejection,
 )
 from umbod.core.connectors.portable.managed.configuration_schema import MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
 from umbod.core.connectors.portable.setup.models import ConfigurationInput
 
 from ..configuration_contract import ConfigurationResponse, portable_response
 from .dependencies import PortableAdministrationAccess, PortableCatalogStore, canonical_managed_id
-from .diagnostics import PortableRecheckDiagnostics
 from .request_body import json_object
 from .target_interfaces import MAX_TARGET_BYTES, TargetChanges, TargetInspection, TargetReadinessAccess, TargetWriterAccess, inspect_targets
 
@@ -53,7 +53,7 @@ async def read_portable_configuration(
 
 async def save_portable_changes(
     connector_id: str, request: Request, store: PortableCatalogStore, targets: TargetWriterAccess,
-    administration: PortableAdministrationAccess, diagnostics: PortableRecheckDiagnostics, readiness: TargetReadinessAccess,
+    administration: PortableAdministrationAccess, readiness: TargetReadinessAccess,
 ) -> PortableConfigurationResponse:
     identifier = canonical_managed_id(connector_id)
     content_types = request.headers.getlist("content-type")
@@ -65,18 +65,13 @@ async def save_portable_changes(
         ))
     except (ValueError, RecursionError, ClientDisconnect):
         raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
-    try:
-        updated = await store.replace_with_targets(
-            identifier, body.configuration if "configuration" in body.model_fields_set else KeepSettings.UNCHANGED,
-            expected_revision=body.expected_revision,
-            expected_active_revision_id=body.expected_active_revision_id, changes=targets(body), targets=readiness,
-        )
-    except StaleConfiguration:
-        raise HTTPException(409, detail={"code": "configuration_changed"}) from None
+    updated = await save_configuration(
+        store, identifier, body.configuration if "configuration" in body.model_fields_set else KeepSettings.UNCHANGED,
+        expected_revision=body.expected_revision, check=administration.check_settings,
+        expected_active_revision_id=body.expected_active_revision_id, changes=targets(body), targets=readiness,
+    )
     if not isinstance(updated, ConfigurationSnapshot):
         raise rejection(updated)
-    if updated.settings.revision != body.expected_revision and await administration.recheck_published_configuration(identifier) == "unavailable":
-        diagnostics.report_unavailable()
     return _response(updated)
 
 

@@ -1,13 +1,8 @@
 from datetime import UTC, datetime
-from typing import NoReturn
 
 from pydantic import ValidationError
 
 from umbod.core.connectors.downstream_mcp.connection import (
-    DownstreamMcpConnectionConfiguration,
-    NoAuthConnectionConfiguration,
-    OAuthConnectionConfiguration,
-    StaticBearerConnectionConfiguration,
     connection_configuration_from_persisted_models,
 )
 from umbod.core.connectors.downstream_mcp.models import (
@@ -23,7 +18,6 @@ from umbod.core.connectors.downstream_mcp.models import (
     OAuthCreateConnectorDefinition,
     OAuthCredentialState,
     PreparedCatalogConnector,
-    PreparedConnector,
     StaticBearerConnectorDefinition,
     StaticBearerCreateConnectorDefinition,
     StaticBearerCredentialState,
@@ -37,7 +31,6 @@ from umbod.core.connectors.downstream_mcp.probe import (
     DownstreamMcpProbe,
     ProbeCapabilities,
     ProbeFailed,
-    ProbeFailureCode,
 )
 
 
@@ -45,33 +38,37 @@ class DownstreamConnectorPreparation:
     def __init__(self, probe: DownstreamMcpProbe) -> None:
         self._probe = probe
 
-    async def prepare_create(
-        self, connector_id: str, request: CreateConnectorDefinition
-    ) -> PreparedConnector:
-        definition, credential, configuration = self._create_authentication(
-            connector_id, request
-        )
-        result = await self._probe.probe(configuration)
-        if isinstance(result, ProbeCapabilities):
-            definition = definition.model_copy(update={"endpoint_url": result.endpoint_url})
-        return self.catalog_preparation(definition, credential, result)
-
     async def prepare_update(
         self, definition: ConnectorDefinition, credential: CredentialState
     ) -> PreparedCatalogConnector:
+        if isinstance(credential, StaticBearerCredentialState):
+            token = credential.bearer_token.get_secret_value()
+            if token.strip() in {"", "**********"} or not token.isprintable() or not token.isascii():
+                raise DownstreamConnectorValidationError(DownstreamConnectorValidationFailed(code="auth_rejected"))
         configuration = connection_configuration_from_persisted_models(
             definition, credential, persist_refresh=False
         )
-        result = await self._probe.probe(configuration)
-        if isinstance(result, ProbeCapabilities):
-            definition = definition.model_copy(update={"endpoint_url": result.endpoint_url})
-        return self.catalog_preparation(definition, credential, result)
-
-    def catalog_preparation(
-        self, definition: ConnectorDefinition, credential: CredentialState, result: object
-    ) -> PreparedCatalogConnector:
+        try:
+            result = await self._probe.probe(configuration)
+        except DownstreamConnectorValidationError:
+            raise
+        except TimeoutError:
+            raise DownstreamConnectorValidationError(DownstreamConnectorValidationFailed(code="timeout")) from None
+        except Exception:
+            raise DownstreamConnectorValidationError(DownstreamConnectorValidationFailed(code="unreachable")) from None
+        if isinstance(result, ProbeFailed):
+            raise DownstreamConnectorValidationError(DownstreamConnectorValidationFailed(code=result.code))
         if not isinstance(result, ProbeCapabilities):
-            self.raise_probe_failure(result, "auth_rejected")
+            raise DownstreamConnectorValidationError(DownstreamConnectorValidationFailed(code="invalid_mcp_protocol"))
+        if definition.endpoint_url != result.endpoint_url:
+            if not isinstance(definition, NoAuthConnectorDefinition):
+                raise DownstreamConnectorValidationError(DownstreamConnectorValidationFailed(code="unsafe_redirect"))
+            definition = definition.model_copy(update={"endpoint_url": result.endpoint_url})
+        return self._catalog_preparation(definition, credential, result)
+
+    def _catalog_preparation(
+        self, definition: ConnectorDefinition, credential: CredentialState, result: ProbeCapabilities
+    ) -> PreparedCatalogConnector:
         checked_at = datetime.now(UTC)
         try:
             snapshot = ToolCatalogSnapshot(
@@ -99,18 +96,10 @@ class DownstreamConnectorPreparation:
             health=ConnectorHealthy(connector_id=definition.connector_id, checked_at=checked_at),
         )
 
-    def raise_probe_failure(self, result: object, fallback: ProbeFailureCode) -> NoReturn:
-        code = result.code if isinstance(result, ProbeFailed) else fallback
-        raise DownstreamConnectorValidationError(DownstreamConnectorValidationFailed(code=code))
-
     @staticmethod
-    def _create_authentication(
+    def create_candidate(
         connector_id: str, request: CreateConnectorDefinition
-    ) -> tuple[
-        ConnectorDefinition,
-        CredentialState,
-        DownstreamMcpConnectionConfiguration,
-    ]:
+    ) -> tuple[ConnectorDefinition, CredentialState]:
         shared = {
             "connector_id": connector_id,
             "display_name": request.display_name,
@@ -123,12 +112,6 @@ class DownstreamConnectorPreparation:
             return (
                 OAuthConnectorDefinition(**shared),
                 OAuthCredentialState(connector_id=connector_id, authorization=request.authorization),
-                OAuthConnectionConfiguration(
-                    endpoint_url=request.endpoint_url,
-                    connector_id=connector_id,
-                    authorization=request.authorization,
-                    persist_refresh=False,
-                ),
             )
         if isinstance(request, StaticBearerCreateConnectorDefinition):
             return (
@@ -141,17 +124,10 @@ class DownstreamConnectorPreparation:
                     connector_id=connector_id,
                     bearer_token=request.bearer_token,
                 ),
-                StaticBearerConnectionConfiguration(
-                    endpoint_url=request.endpoint_url,
-                    bearer_token=request.bearer_token,
-                    header_type=request.header_type,
-                    custom_header_name=request.custom_header_name,
-                ),
             )
         return (
             NoAuthConnectorDefinition(**shared),
             NoAuthCredentialState(connector_id=connector_id),
-            NoAuthConnectionConfiguration(endpoint_url=request.endpoint_url),
         )
 
     @staticmethod

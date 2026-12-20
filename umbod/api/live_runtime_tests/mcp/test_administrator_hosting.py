@@ -60,10 +60,18 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
             with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
                 review = browser.get(path).raise_for_status().json()
                 assert review["settings"] == {"instance_name": "Suggested"}
-                approved = browser.post(f"{path}/approve", json={"settings": {"instance_name": "Kind"}})
+                configuration_url = "/api/admin/connectors/native/test/configuration"
+                previous = browser.get(configuration_url).raise_for_status().json()
+                rejected = browser.post(f"{path}/approve", json={"settings": {"instance_name": ""}})
+                assert rejected.status_code == 422
+                assert browser.get(configuration_url).raise_for_status().json() == previous
+                assert browser.get(path).raise_for_status().json() == review
+                corrected = {"instance_name": f"Kind-{setup_id}"}
+                approved = browser.post(f"{path}/approve", json={"settings": corrected})
                 assert approved.raise_for_status().json() == {"status": "ready", "connector_id": "test"}
-                saved = browser.get("/api/admin/connectors/native/test/configuration").raise_for_status().json()
-                assert saved["values"] == {"instance_name": "Kind"}
+                saved = browser.get(configuration_url).raise_for_status().json()
+                assert saved["values"] == corrected
+                assert saved["revision"] != previous["revision"]
             status = await author.call_tool("admin_inspect", {"request": {
                 "operation": "recover_setup", "idempotency_key": key,
             }})

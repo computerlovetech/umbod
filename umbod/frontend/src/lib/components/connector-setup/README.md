@@ -9,11 +9,11 @@ description: Browser review for native, Portable and MCP connector setup, change
 - [Shared setup fields](../domains/connectors/setup/README.md) — Host-independent inputs composed here with browser-only credentials and actions.
 - [Setup frame](./SetupFrame.svelte) — Native and Portable setup layout, recovery, page hide cleanup and restoration.
 - [Native setup](./NativeSetupPage.svelte) — Installed connector settings and write-only credentials.
-- [Native setup state](./native-setup-state.svelte.ts) — Validation, secret clearing, approval, cancellation and expiry.
+- [Native setup state](./native-setup-state.svelte.ts) — Clears secrets, preserves editable settings on check failures and handles approval, cancellation and expiry.
 - [Native setup tests](./native-setup.dom.test.ts) — Typed fields, credential challenges, saved secrets and terminal states.
-- [MCP review](./McpSetupReview.svelte) — Reviews connection changes and fixed credential intent, collects replacement tokens and shows terminal status.
-- [MCP review state](./mcp-setup-review-state.svelte.ts) — Routes creation to Administration and checks the proposal and endpoint before approval.
-- [MCP configuration tests](./mcp-setup-review.dom.test.ts) — Editable metadata, credential replacement, removal and endpoint locking.
+- [MCP review](./McpSetupReview.svelte) — Edits public authentication settings, reviews the effective proposal and collects consent and fresh credentials only for approval.
+- [MCP review state](./mcp-setup-review-state.svelte.ts) — Reprepares public edits, checks version freshness and keeps rejected connections editable without storing tokens.
+- [MCP configuration tests](./mcp-setup-review.dom.test.ts) — Versioned correction, local metadata, consent, credential isolation, endpoint locking and recovery.
 - [MCP review tests](./mcp-setup-review-state.test.ts) — Automatic navigation, explicit retry, existing registration, access checks and stale proposals.
 
 - [ConnectorSetupPage.svelte](./ConnectorSetupPage.svelte) — Composes the proposal, approval controls and optional publication after a confirmed save.

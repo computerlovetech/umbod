@@ -176,6 +176,19 @@ test('rejects invalid HTTP target destinations and incomplete credential sets', 
   expect(approvedHttpTargetSchema.safeParse({ ...bearer, bearer_token: 'a'.repeat(4097) }).success).toBe(false);
 });
 
+test.each([
+  [422, 'configuration_invalid'],
+  [503, 'configuration_unavailable'],
+  [503, 'portable_runtime_unavailable']
+] as const)('preserves only the safe failure code on portable save: %s %s', async (status, code): Promise<void> => {
+  const error = new HttpError(status, 'private', { detail: { code, message: 'private' } });
+  const api = portableApi({ request: () => Promise.reject(error) });
+  await expect(api.configuration.replace(submittedConnector.connector_id, {
+    configuration: {}, expected_revision: unconfiguredConnector.revision,
+    expected_active_revision_id: revisionPair.expected_active_revision_id, http_targets: {}
+  }, new AbortController().signal)).rejects.toMatchObject({ status, body: { detail: { code } }, statusText: '' });
+});
+
 test('checks candidate configuration with the bounded shape and shared result schema', async (): Promise<void> => {
   const { signal } = new AbortController();
   const input = { configuration: { workspace: 'Unsaved', mode: 'preview' } };

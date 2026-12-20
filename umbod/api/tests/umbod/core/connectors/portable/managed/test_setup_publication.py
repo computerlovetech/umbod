@@ -8,6 +8,8 @@ from tests.support.portable_configuration import save_settings
 from tests.support.portable_revision_application import (
     AUTHOR, CANDIDATE_SOURCE, SAVED_VALUES, RevisionApplyScenario, RevisionTestRuntime,
 )
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
+from umbod.core.connectors.portable.managed.catalog_models import SavedConfiguration
 from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration, PortableRuntimeConflict
 from umbod.core.connectors.portable.managed.factory import create_managed_portable_administration
 from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationKey, UnauthenticatedPortableHttp
@@ -55,8 +57,10 @@ async def review(scenario: RevisionApplyScenario) -> WaitingForUser:
 
 @pytest_asyncio.fixture
 async def approved(scenario: RevisionApplyScenario, review: WaitingForUser) -> WaitingForUser:
-    async def valid(connector_id: UUID, values: dict[str, str]) -> bool:
-        return connector_id == review.connector_id and values == SAVED_VALUES
+    async def valid(connector_id: UUID, revision_id: UUID, settings: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+        return ConnectorConfigurationCheckResult(valid=(
+            connector_id == review.connector_id and revision_id == review.active_revision_id and settings.values == SAVED_VALUES
+        ))
 
     setup = create_portable_setup(scenario.database, scenario.http, clock=utc_now)
     result = await setup.approve(review.setup_id, http_approvals({"tracker": _PUBLIC}), SAVED_VALUES, valid)
@@ -119,8 +123,10 @@ async def test_expired_review_cannot_republish_after_unpublication(
 async def test_settings_only_receipt_rejects_replaced_existing_binding(
     administration: ManagedPortableAdministration, scenario: RevisionApplyScenario, approved: WaitingForUser,
 ) -> None:
-    async def valid(connector_id: UUID, values: dict[str, str]) -> bool:
-        return connector_id == approved.connector_id and values == SAVED_VALUES
+    async def valid(connector_id: UUID, revision_id: UUID, settings: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+        return ConnectorConfigurationCheckResult(valid=(
+            connector_id == approved.connector_id and revision_id == approved.active_revision_id and settings.values == SAVED_VALUES
+        ))
 
     setup = create_portable_setup(scenario.database, scenario.http, clock=utc_now)
     settings = await setup.prepare(PrepareSetup(

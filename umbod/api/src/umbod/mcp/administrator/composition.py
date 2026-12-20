@@ -17,6 +17,8 @@ from umbod.core.administrator import (
     AdministratorInspection,
     AdministratorGrantChanges,
 )
+from umbod.core.administrator.capabilities import CapabilityManagement
+from umbod.core.administrator.capability_catalog import CapabilityCatalog
 from umbod.core.administrator.connector_configuration import AdministratorConnectorConfigurationService
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.mutation import CatalogAdministratorConfigurationMutation
@@ -47,10 +49,13 @@ from umbod.core.connectors.native.configuration_adapter import ConnectorConfigur
 from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.native.setup import NativeSetupService
+from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionReader, ToolCatalogStore
 from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration
+from umbod.core.connectors.portable.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
+from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
 from umbod.core.connectors.portable.managed.factory import create_managed_portable_administration
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.binding_management import BindingManagement
@@ -330,8 +335,27 @@ async def _register_administrator_operations(
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
     defaults = ExposureDefaults(tool_exposure_default_mode, direct_only_connectors(native))
     exposure = ExposureStore(database, defaults)
+    policies = DatabaseConnectorInvocationPolicyStore(database)
+
+    async def downstream_catalog() -> tuple[ConnectorDefinitionReader, ToolCatalogStore]:
+        return downstream.definitions, downstream.catalogs
+
+    capability_catalog = CapabilityCatalog(
+        native=lambda: native, downstream=downstream_catalog, portable=PortableConnectorCatalog(portable_catalog),
+        portable_description=DatabaseManagedCapabilityDescriptionReader(database).read,
+        activations=activations, policies=policies,
+    )
+
+    def capability_management(administration: ManagedPortableAdministration) -> CapabilityManagement:
+        async def portable() -> ManagedPortableAdministration:
+            return administration
+
+        return CapabilityManagement(
+            capability_catalog, descriptions, CapabilityMutation(database, descriptions, defaults), publishing, portable, exposure,
+        )
+
     reader = CatalogAdministratorConnectorConfigurationReader(
-        catalog, activations, DatabaseConnectorInvocationPolicyStore(database),
+        catalog, activations, policies,
         descriptions, group_permissions, exposure,
     )
     configuration = AdministratorConnectorConfigurationService(
@@ -388,7 +412,7 @@ async def _register_administrator_operations(
         AdministratorGroupOperations(access, groups, confirmation, identity.membership_claim),
         identity.membership_claim,
         PortableOperations(
-            access, database, portable_administration, CapabilityMutation(database, descriptions, defaults), exposure,
+            access, portable_administration, capability_management,
             RevisionOperations(
                 access, authors, PortableConnectorDrafts(DatabaseDraftStore(database)), validation, revisions, revisions,
                 DatabaseRevisionApplicationStore(database, revision_targets(http_store)), open_admin_portable_runtime, setup.workspace_origin,

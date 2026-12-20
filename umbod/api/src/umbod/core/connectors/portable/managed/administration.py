@@ -12,9 +12,11 @@ from umbod.core.invocation.tools.configuration_read import ConnectorToolConfigur
 from .catalog import PortableConnectorCatalog, check_configuration
 from .catalog_models import (
     ConfigurationRejection,
+    ManagedConnectorConfiguration,
     ManagedToolInventory,
     ManagedToolInventoryAvailable,
     SavedConfiguration,
+    StaleConfiguration,
 )
 from .evidence import runtime_inventory_tools
 from .pinned_source import PinnedPortableSourceUnavailable
@@ -27,7 +29,6 @@ from .target_readiness import TargetBlocker, TargetSupport
 type PortableRuntimeBlocker = TargetBlocker | Literal[
     "unsupported_deployment", "unsupported_inventory", "pinned_source_unavailable", "temporarily_unavailable",
 ]
-type PublishedConfigurationRecheck = ConfigurationReadinessRecheck | Literal["not_published"]
 type PortableRuntimeSupport = PortableRuntimeBlocker | Literal["supported"]
 type PortableRuntimeDiagnostic = PortableRuntimeBlocker | SavedPortableReadiness | Literal["preparation_failed"]
 
@@ -46,7 +47,7 @@ class PortableRuntimeReadiness(Protocol):
     async def verify_tool_inventory(self, connector_id: UUID) -> bool: ...
 
     async def check_proposed(
-        self, connector_id: UUID, configuration: SavedConfiguration,
+        self, connector_id: UUID, revision_id: UUID, configuration: SavedConfiguration,
     ) -> ConnectorConfigurationCheckResult: ...
 
 
@@ -79,13 +80,17 @@ class PortableToolRuntimeState:
 
 
 @dataclass(frozen=True, slots=True)
-class PortableConnectorRuntimeState:
+class PortableRuntimeStatus:
     supported: bool
     published: bool
     ready: bool
     can_publish: bool
-    tools: tuple[PortableToolRuntimeState, ...]
     diagnostic: PortableRuntimeDiagnostic
+
+
+@dataclass(frozen=True, slots=True)
+class PortableConnectorRuntimeState(PortableRuntimeStatus):
+    tools: tuple[PortableToolRuntimeState, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,31 +124,38 @@ class ManagedPortableAdministration:
         self._readiness = readiness
         self._supported_deployment = supported_deployment
 
-    async def runtime_state(self, connector_id: UUID) -> PortableConnectorRuntimeState:
+    async def runtime_status(self, connector_id: UUID) -> PortableRuntimeStatus:
         inventory = await self._catalog.read_tool_inventory(connector_id)
+        return await self._runtime_status(connector_id, inventory)
+
+    async def _runtime_status(self, connector_id: UUID, inventory: ManagedToolInventory) -> PortableRuntimeStatus:
         support = await self._runtime_support(connector_id, inventory)
         if support == "supported":
             support = await self._target_support(connector_id)
         supported = support == "supported"
         diagnostic = await self._configuration_state(connector_id) if support == "supported" else support
         published = await _confirmed(self._publication.is_published(connector_id))
+        return PortableRuntimeStatus(
+            supported=supported, published=published, ready=diagnostic == "ready",
+            can_publish=supported and diagnostic in ("ready", "unchecked", "rejected"), diagnostic=diagnostic,
+        )
+
+    async def runtime_state(self, connector_id: UUID) -> PortableConnectorRuntimeState:
+        inventory = await self._catalog.read_tool_inventory(connector_id)
+        status = await self._runtime_status(connector_id, inventory)
         tools = tuple(
             PortableToolRuntimeState(
                 operation_name=tool.operation_name,
                 enabled=tool.activation_status == ActivationStatus.ENABLED,
-                can_enable=supported,
+                can_enable=status.supported,
                 invocation_mode=tool.invocation_mode,
                 policy_revision=tool.policy_revision,
             )
             for tool in await self._read_tool_configuration(connector_id, inventory)
         )
         return PortableConnectorRuntimeState(
-            supported=supported,
-            published=published,
-            ready=diagnostic == "ready",
-            can_publish=supported and diagnostic in ("ready", "unchecked", "rejected"),
-            tools=tools,
-            diagnostic=diagnostic,
+            supported=status.supported, published=status.published, ready=status.ready,
+            can_publish=status.can_publish, diagnostic=status.diagnostic, tools=tools,
         )
 
     async def publish(self, connector_id: UUID) -> None:
@@ -186,32 +198,33 @@ class ManagedPortableAdministration:
         return inventory
 
     async def check_configuration(
-        self, connector_id: UUID, values: Mapping[str, object],
+        self, snapshot: ManagedConnectorConfiguration, values: Mapping[str, object],
     ) -> ConnectorConfigurationCheckResult | ConfigurationRejection:
-        managed = await self._catalog.read_configuration(connector_id)
-        configuration = check_configuration(managed.fields, values)
+        configuration = check_configuration(snapshot.fields, values)
         if not isinstance(configuration, SavedConfiguration):
             return configuration
+        connector_id = snapshot.connector.connector_id
+        checked = await self.check_settings(connector_id, UUID(snapshot.active_revision_id), configuration)
+        current = await self._catalog.read_configuration(connector_id)
+        if current.active_revision_id != snapshot.active_revision_id or current.revision != snapshot.revision:
+            raise StaleConfiguration()
+        return checked
+
+    async def check_settings(
+        self, connector_id: UUID, revision_id: UUID, configuration: SavedConfiguration,
+    ) -> ConnectorConfigurationCheckResult:
         inventory = await self._catalog.read_tool_inventory(connector_id)
         await self._require_runtime_support(connector_id, inventory)
         try:
-            return await self._readiness.check_proposed(connector_id, configuration)
+            return await self._readiness.check_proposed(connector_id, revision_id, configuration)
         except PinnedPortableSourceUnavailable:
             raise PortableRuntimeConflict("pinned_source_unavailable") from None
         except PortablePinnedInventoryUnsupported:
             raise PortableRuntimeConflict("unsupported_inventory") from None
-        except ManagedConnectorNotFound:
+        except (ManagedConnectorNotFound, StaleConfiguration):
             raise
         except Exception:
             raise PortableRuntimeUnavailable() from None
-
-    async def recheck_published_configuration(self, connector_id: UUID) -> PublishedConfigurationRecheck:
-        try:
-            if not await _confirmed(self._publication.is_published(connector_id)):
-                return "not_published"
-            return await _confirmed(self._readiness.recheck(connector_id))
-        except (PortableRuntimeUnavailable, ManagedConnectorNotFound):
-            return "unavailable"
 
     async def _publish(self, connector_id: UUID, source: PublicationSource) -> None:
         inventory = await self._catalog.read_tool_inventory(connector_id)

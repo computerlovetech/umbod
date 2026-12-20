@@ -38,9 +38,13 @@ First choose how users reach the server:
 
 1. Start adding an MCP server and choose **Shared**.
 2. Find the server in the MCP Registry or enter its endpoint URL. Add the shared credentials.
-3. Discover the tools and activate the ones you want to offer.
+3. Review the endpoint and authentication, then save. Umbod checks the connection and discovers tools before saving. Activate the tools you want to offer.
 4. Publish the connector.
 5. In **Administration → Access → Permissions**, grant a group the connector and its tools.
+
+Changing a shared endpoint or credentials unpublishes the connector on success. Review the newly discovered tools before publishing again. If you edit the server details and connection together, a failed check leaves both unchanged. Correct the endpoint or credentials, or retry later if the server is unavailable. If you did not receive a save result, reload the connector before retrying.
+
+When reviewing an agent’s proposed update, you can correct the destination, authentication method or header. Choose **Review changes** and check where Umbod will send credentials. This does not contact the server. Enter a fresh token only for replacement, then confirm the update. Replacing or removing saved credentials is permanent. If you edit the connection again, review it again and re-enter any replacement token. Shared OAuth can only be kept at the existing endpoint.
 
 ### Personal
 

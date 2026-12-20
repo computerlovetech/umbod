@@ -1,21 +1,25 @@
-from typing import Annotated
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import TypeAdapter, ValidationError
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult as PortableCheck
 
 from umbod.core.administrator.native_configuration import ConfigurationConflict, NativeConfiguration
+from umbod.core.connectors.configuration_submission import ConfigurationInvalid, ConfigurationUnavailable
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUpdater
 from umbod.core.connectors.downstream_mcp.probe import DownstreamConnectorValidationError
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
+from umbod.core.connectors.native.validation import FreshCredentialsRequired
 from umbod.core.connectors.portable.managed.catalog_models import (
+    ManagedConnectorConfiguration,
     SavedConfiguration,
 )
 
 from .configuration_contract import (
     ConfigurationConflictResponse, ConfigurationInput, ConfigurationResponse, ConfigurationValidationResponse,
-    downstream_response, native_response, native_schema,
+    DOWNSTREAM_INPUT, downstream_response, native_response, native_schema, save_input_schema,
 )
 from .configuration_dependencies import Factories, Form, get_configuration_form, get_configuration_writer, get_native_form
 from .downstream_mcp.errors import present_downstream_mcp_error
@@ -26,11 +30,28 @@ from .portable.request_body import decode_json_object, json_object
 from .portable.routes import PortableCatalogRoute
 
 
-class ConfigurationRoute(PortableCatalogRoute):
+class SubmissionRoute(PortableCatalogRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except FreshCredentialsRequired:
+                raise HTTPException(422, detail={"code": "fresh_credentials_required"}) from None
+            except ConfigurationInvalid:
+                raise HTTPException(422, detail={"code": "configuration_invalid"}) from None
+            except ConfigurationUnavailable:
+                raise HTTPException(503, detail={"code": "configuration_unavailable"}) from None
+
+        return handle
+
+
+class ConfigurationRoute(SubmissionRoute):
     validation_error_code = "invalid_configuration_request"
 
 
-router = APIRouter(tags=["connector configuration"], route_class=PortableCatalogRoute)
+router = APIRouter(tags=["connector configuration"], route_class=SubmissionRoute)
 _PORTABLE = "/connectors/portable/{connector_id}/configuration"
 router.add_api_route(_PORTABLE, read_portable_configuration, methods=["GET"])
 router.add_api_route(_PORTABLE, save_portable_changes, methods=["PUT"], openapi_extra=CHANGES_BODY)
@@ -41,6 +62,7 @@ forms = APIRouter(
     responses={
         409: {"model": ConfigurationConflictResponse, "description": "Configuration changed, unsupported or unavailable for this operation"},
         422: {"model": ConfigurationValidationResponse, "description": "Invalid request, field constraints or connection settings"},
+        503: {"description": "Configuration check unavailable; retry later"},
     },
 )
 FormAccess = Annotated[Form, Depends(get_configuration_form)]
@@ -48,6 +70,11 @@ Writer = Annotated[NativeConfiguration | DownstreamConnectorUpdater, Depends(get
 _DOWNSTREAM = TypeAdapter(ConnectorConfigurationRequest)
 _BODY = {"requestBody": {"required": True, "content": {
     "application/json": {"schema": ConfigurationInput.model_json_schema()},
+}}}
+
+
+_SAVE_BODY = {"requestBody": {"required": True, "content": {
+    "application/json": {"schema": save_input_schema()},
 }}}
 
 
@@ -79,39 +106,38 @@ async def check_configuration(
         except ConfigurationConflict:
             raise _conflict() from None
         except ValidationError as error:
-            raise _field_errors(error) from None
+            raise _field_errors(target, error) from None
     administration = await portable_administration(target.catalog, factories, request)
-    await _check_portable_revision(target, body)
-    checked = await administration.check_configuration(target.identifier, body.configuration)
+    snapshot = await _portable_snapshot(target, body)
+    checked = await administration.check_configuration(snapshot, body.configuration)
     if not isinstance(checked, PortableCheck):
         raise rejection(checked)
     return ConnectorConfigurationCheckResult.model_validate(checked.model_dump())
 
 
-@forms.put("", openapi_extra=_BODY)
+@forms.put("", openapi_extra=_SAVE_BODY)
 async def save_configuration(
     connector_id: str, target: Writer, request: Request,
 ) -> ConfigurationResponse:
+    if isinstance(target, DownstreamConnectorUpdater):
+        return await _save_downstream(target, connector_id, await _payload(request, target))
     body = await _input(request, target)
-    if isinstance(target, NativeConfiguration):
-        _validate_native(target, body)
-        try:
-            saved = await target.save(body.configuration, body.expected_revision)
-        except ConfigurationConflict:
-            raise _conflict() from None
-        except ValidationError as error:
-            raise _field_errors(error) from None
-        return native_response(target, native_schema(target.definition.configuration_schema), saved)
-    return await _save_downstream(target, connector_id, body)
+    _validate_native(target, body)
+    try:
+        saved = await target.save(body.configuration, body.expected_revision)
+    except ConfigurationConflict:
+        raise _conflict() from None
+    except ValidationError as error:
+        raise _field_errors(target, error) from None
+    return native_response(target, native_schema(target.definition.configuration_schema), saved)
 
 
 async def _save_downstream(
-    target: DownstreamConnectorUpdater, connector_id: str, candidate: ConfigurationInput,
+    target: DownstreamConnectorUpdater, connector_id: str, payload: object,
 ) -> ConfigurationResponse:
-    if candidate.expected_revision:
-        raise _invalid()
     try:
-        body = _DOWNSTREAM.validate_python(candidate.configuration)
+        candidate = DOWNSTREAM_INPUT.validate_python(payload)
+        body = _DOWNSTREAM.validate_python(candidate["configuration"])
     except ValidationError:
         raise _invalid() from None
     if body.bearer_token is not None:
@@ -121,6 +147,7 @@ async def _save_downstream(
             connector_id, body.endpoint_url,
             authentication=body if isinstance(body, BearerConfigurationRequest) else "none",
             replacement_token=body.bearer_token or "",
+            changes=candidate["metadata"].model_dump(exclude_unset=True) if "metadata" in candidate else {},
         )
     except (DownstreamConnectorNotFoundError, DownstreamConnectorValidationError, ValueError) as error:
         raise present_downstream_mcp_error(error) from None
@@ -144,7 +171,7 @@ def _validate_native(target: NativeConfiguration, body: ConfigurationInput) -> N
             _require_replacement(value)
 
 
-async def _check_portable_revision(target: PortableTarget, body: ConfigurationInput) -> None:
+async def _portable_snapshot(target: PortableTarget, body: ConfigurationInput) -> ManagedConnectorConfiguration:
     current = await target.catalog.read_configuration(target.identifier)
     if body.expected_revision and body.expected_revision != current.revision:
         raise _conflict()
@@ -152,18 +179,24 @@ async def _check_portable_revision(target: PortableTarget, body: ConfigurationIn
         omitted = current.configuration.values.keys() - body.configuration.keys()
         if any(not field.required and field.name in omitted for field in current.fields):
             raise _conflict()
+    return current
 
 
-async def _input(request: Request, target: Form | DownstreamConnectorUpdater) -> ConfigurationInput:
+async def _payload(request: Request, target: Form | DownstreamConnectorUpdater) -> object:
     media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if len(request.headers.getlist("content-type")) != 1 or media_type != "application/json":
         raise _invalid()
     try:
         if isinstance(target, PortableTarget):
-            data = await json_object(request, MAX_PORTABLE_BYTES, too_large_code="configuration_too_large")
-        else:
-            data = decode_json_object(await request.body())
-        candidate = ConfigurationInput.model_validate(data)
+            return await json_object(request, MAX_PORTABLE_BYTES, too_large_code="configuration_too_large")
+        return decode_json_object(await request.body())
+    except ValueError, RecursionError:
+        raise _invalid() from None
+
+
+async def _input(request: Request, target: Form) -> ConfigurationInput:
+    try:
+        candidate = ConfigurationInput.model_validate(await _payload(request, target))
         if not isinstance(target, NativeConfiguration) and any(not isinstance(value, str) for value in candidate.configuration.values()):
             raise _invalid()
         return candidate
@@ -171,11 +204,19 @@ async def _input(request: Request, target: Form | DownstreamConnectorUpdater) ->
         raise _invalid() from None
 
 
-def _field_errors(error: ValidationError) -> HTTPException:
-    details = error.errors(include_input=False, include_context=False, include_url=False)
-    for detail in details:
-        if detail["type"] not in {"missing", "string_type", "string_too_short", "string_too_long", "literal_error"}:
-            detail["msg"] = "Invalid configuration value"
+def _field_errors(target: NativeConfiguration, error: ValidationError) -> HTTPException:
+    fields = target.definition.configuration_schema.model_fields
+    details = []
+    for issue in error.errors(include_input=False, include_context=False, include_url=False):
+        location = issue["loc"]
+        if len(location) != 1 or location[0] not in fields:
+            return _invalid()
+        missing = issue["type"] == "missing"
+        details.append({
+            "loc": location,
+            "type": "missing" if missing else "value_error",
+            "msg": "Field required" if missing else "Invalid configuration value",
+        })
     return HTTPException(422, detail=details)
 
 

@@ -13,6 +13,7 @@ from ..stores.personal_refresh_schema import PERSONAL_REFRESH_TABLE, PERSONAL_RE
 from ..stores.personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE, PERSONAL_AUTHORIZATION_REJECTION_CONNECTOR_ID
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 from ..stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
 
@@ -50,6 +51,7 @@ from umbod.core.connectors.downstream_mcp.errors import (
     DiscoveryDefinitionMissingError,
     DownstreamConnectorNotFoundError,
     DownstreamConnectorUnavailableError,
+    DownstreamPublicPathConflictError,
     PersonalDiscoveryUnavailableError,
 )
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, ConnectorHealth, ToolCatalogSnapshot
@@ -67,6 +69,7 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
     CONNECTOR_CREDENTIAL_CONNECTOR_ID,
     CONNECTOR_CREDENTIAL_TABLE,
     CONNECTOR_DEFINITION_CONNECTOR_ID,
+    CONNECTOR_DEFINITION_PUBLIC_PATH,
     CONNECTOR_DEFINITION_TABLE,
     CONNECTOR_HEALTH_CONNECTOR_ID,
     CONNECTOR_HEALTH_TABLE,
@@ -224,6 +227,12 @@ async def _replace_definition(
     fault: DownstreamConnectorMutationFault,
 ) -> None:
     definition = command.definition
+    owner = await session.find_one(
+        CONNECTOR_DEFINITION_TABLE,
+        Query(Equals(CONNECTOR_DEFINITION_PUBLIC_PATH, definition.public_path), AllFields(), Unordered()),
+    )
+    if owner is not None and owner.connector_id != definition.connector_id:
+        raise DownstreamPublicPathConflictError(definition.public_path)
     fault("definition")
     await session.upsert(
         CONNECTOR_DEFINITION_TABLE,
@@ -332,6 +341,16 @@ async def _replace_publication(
         )
 
 
+def _setup_credential_replaced(command: ReplaceDownstreamConnectorAggregate) -> bool:
+    if isinstance(command.credential, KeepCredential):
+        return False
+    if isinstance(command.credential, ReplaceCredential):
+        state = command.credential.credential
+        if state.connector_id == command.definition.connector_id and state.auth_type == command.definition.auth_type:
+            return True
+    raise setup.DownstreamSetupConflict
+
+
 async def _replace(
     session: DatabaseSession,
     command: AggregateReplacement,
@@ -339,7 +358,8 @@ async def _replace(
 ) -> None:
     if isinstance(command, ReplaceDownstreamConnectorAggregate) and command.setup_id != "standalone":
         await setup.register_update_in_session(
-            session, command.setup_id, command.definition, isinstance(command.credential, ReplaceCredential)
+            session, command.setup_id, command.definition, _setup_credential_replaced(command),
+            command.review_version, context.clock,
         )
     await _replace_definition(session, command, context.fault)
     await _replace_credential(session, command, context.cipher, context.fault)
@@ -347,11 +367,11 @@ async def _replace(
     if not isinstance(command.health, KeepHealth):
         await _replace_health(session, command, context.fault)
     await _replace_activation(session, command, context.fault)
-    if not isinstance(command.publication, PreservePublication):
-        await _replace_publication(session, command, context.fault, context.clock)
     if isinstance(command, ReplaceDownstreamConnectorAggregate):
         await _validate_published_namespace(session, command.native_identities)
-    elif command.registration_source != "standalone":
+    if not isinstance(command.publication, PreservePublication):
+        await _replace_publication(session, command, context.fault, context.clock)
+    if isinstance(command, CreateDownstreamConnectorAggregate) and command.registration_source != "standalone":
         await setup.register_setup_in_session(
             session,
             command.registration_source,
@@ -488,6 +508,7 @@ async def _update_metadata(
         raise DownstreamConnectorNotFoundError(command.connector_id)
     definition = command.apply(CONNECTOR_DEFINITION_ADAPTER.validate_python(row.document))
     replacement = ReplaceDownstreamConnectorAggregate(
+        expected_generation=await discovery_generation(session, command.connector_id),
         native_identities=command.native_identities,
         definition=definition,
         credential=KeepCredential(),
@@ -567,6 +588,15 @@ class DownstreamConnectorUnitOfWorkService:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             return await discovery_generation(session, connector_id)
 
+    async def setup_generation(
+        self, setup_id: UUID, definition: ConnectorDefinition, credential_replaced: bool, review_version: int,
+    ) -> int:
+        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await setup.require_update_in_session(
+                session, setup_id, definition, credential_replaced, review_version, self._context.clock,
+            )
+            return await discovery_generation(session, definition.connector_id)
+
     async def admit_discovery(self, connector_id: str) -> DiscoveryAdmission:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             return await _admit_discovery(session, connector_id, self._context.cipher)
@@ -589,8 +619,7 @@ class DownstreamConnectorUnitOfWorkService:
         connector_id = command.definition.connector_id
 
         async def mutate(session: DatabaseSession) -> None:
-            if command.expected_generation != "unchecked":
-                command.require_current(await discovery_generation(session, connector_id))
+            command.require_current(await discovery_generation(session, connector_id))
             await _replace(session, command, self._context)
 
         await self._run(mutate, connector_id)

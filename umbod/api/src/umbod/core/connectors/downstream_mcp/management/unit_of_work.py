@@ -1,4 +1,5 @@
 from typing import Callable, Literal, Protocol, TypedDict
+from uuid import UUID
 
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.capabilities.tools.names import PublicToolIdentity
@@ -109,6 +110,7 @@ class CreatePersonalOAuthConnectorAggregate(DomainModel):
 
 class ReplaceDownstreamConnectorAggregate(DomainModel):
     setup_id: RegistrationSource = "standalone"
+    review_version: int = 0
     native_identities: tuple[PublicToolIdentity, ...]
     definition: ConnectorDefinition
     credential: CredentialMutation
@@ -116,10 +118,10 @@ class ReplaceDownstreamConnectorAggregate(DomainModel):
     health: HealthMutation
     activation: ActivationMutation
     publication: PublicationMutation
-    expected_generation: int | Literal["unchecked"] = "unchecked"
+    expected_generation: int
 
     def require_current(self, generation: int) -> None:
-        if self.expected_generation != "unchecked" and generation != self.expected_generation:
+        if generation != self.expected_generation:
             raise DownstreamConnectorConflictError(self.definition.connector_id)
 
 
@@ -192,6 +194,10 @@ class ApplyDiscoveredCatalog(DomainModel):
 
 class DownstreamConnectorUnitOfWork(Protocol):
     async def configuration_generation(self, connector_id: str) -> int: ...
+
+    async def setup_generation(
+        self, setup_id: UUID, definition: ConnectorDefinition, credential_replaced: bool, review_version: int,
+    ) -> int: ...
 
     async def admit_discovery(self, connector_id: str) -> DiscoveryAdmission: ...
 

@@ -9,7 +9,6 @@ from umbod.core.connectors.native.registry.domain import (
     ConnectorRegistration,
     ConnectorRegistry,
 )
-from umbod.core.connectors.native.registry.builder import default_configuration_check
 from umbod.core.connectors.native.registry.registration import (
     connector_definitions_from_registrations,
 )
@@ -53,7 +52,7 @@ class _InMemoryConnectorRegistry:
             ConnectorDefinitionFilter(availability="registered"),
         )
         if connector_definition is None:
-            return _configuration_check_result(default_configuration_check(configuration))
+            raise LookupError("Connector is not registered")
         return _configuration_check_result(connector_definition.configuration_check(configuration))
 
 
@@ -73,6 +72,8 @@ def _configuration_check_result(
         return result
     if hasattr(result, "valid"):
         return ConnectorConfigurationCheckResult.model_validate(result.model_dump())
+    if not isinstance(result, bool):
+        raise TypeError("Invalid configuration check result")
     if result:
         return ConnectorConfigurationCheckResult(valid=True)
     return ConnectorConfigurationCheckResult(

@@ -69,6 +69,11 @@ class CapabilitySelection:
         return ConnectorCapabilityDescriptionKey(kind=self.kind, connector_id=identifier)
 
 
+class PortableConfigurationSelection(CapabilitySelection):
+    def __init__(self, identifier: UUID) -> None:
+        super().__init__("portable", str(identifier), frozenset({"tools", "exposure"}))
+
+
 class Description(Model):
     connector_kind: ConnectorKind
     connector_id: str
@@ -82,6 +87,10 @@ class Capabilities(CapabilityProjection):
     connector_id: str
     description: Description | None = None
     exposure: ExposureState | None = None
+
+
+class PortableConfigurationCapabilities(Capabilities):
+    override: CapabilityDescriptionState
 
 
 @dataclass(frozen=True)
@@ -104,10 +113,15 @@ class CapabilityManagement:
         read_exposure: Callable[[str], Awaitable[ExposureState]],
     ) -> Capabilities:
         projection = await catalog.project(selection.key, selection.include, declarations)
-        result = Capabilities(
-            connector_kind=selection.kind, connector_id=selection.connector_id,
-            **projection.model_dump(exclude_unset=True),
-        )
+        fields = projection.model_dump(exclude_unset=True)
+        if isinstance(selection, PortableConfigurationSelection):
+            state = await read_override(selection.key)
+            result = PortableConfigurationCapabilities(
+                connector_kind=selection.kind, connector_id=selection.connector_id,
+                override=state.model_dump(exclude={"key"}), **fields,
+            )
+        else:
+            result = Capabilities(connector_kind=selection.kind, connector_id=selection.connector_id, **fields)
         if "exposure" in selection.include:
             exposure = await read_exposure(exposure_key(selection.key))
             result.exposure = ExposureState.model_validate(exposure.model_dump())

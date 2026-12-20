@@ -7,7 +7,7 @@ from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import DiscoveryActivationConflict
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import ApplyDiscoveredCatalog, DeleteCatalog, InvalidateDownstreamConnectorAggregate
-from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError
+from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamPublicPathConflictError
 from umbod.core.connectors.downstream_mcp.models import ConnectorUnhealthy
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -32,7 +32,7 @@ import pytest_asyncio
 from umbod.core.capabilities.tools.names import PublicToolNameConflictError
 from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, DiscoveredToolWithoutOutputSchema, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, ToolCatalogFound
-from umbod.core.connectors.downstream_mcp.management import CreateDownstreamConnectorAggregate, PreservePublication, ReconcileActivation, ReplaceCatalog, ReplaceCredential, ReplaceDownstreamConnectorAggregate, ReplaceHealth, UpdateDownstreamConnectorMetadata
+from umbod.core.connectors.downstream_mcp.management import CreateDownstreamConnectorAggregate, PreservePublication, ReconcileActivation, ReplaceCatalog, ReplaceCredential, ReplaceDownstreamConnectorAggregate, ReplaceHealth, UnpublishConnector, UpdateDownstreamConnectorMetadata
 
 async def _inmemory(fault: Callable[[str], None]) -> AggregateHarness:
     from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
@@ -175,6 +175,64 @@ async def test_stale_probe_cannot_restore_a_previous_connection(
 
 @pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.asyncio
+@pytest.mark.parametrize("interruption", ("metadata", "path", "namespace", "event"))
+async def test_interrupted_combined_save_cannot_replace_the_working_aggregate(
+    factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]], interruption: str,
+) -> None:
+    saving = False
+
+    def fault(phase: str) -> None:
+        if saving and interruption == "event" and phase == "event":
+            raise RuntimeError("event failed")
+
+    harness = await factory(fault)
+    created = _published_prefix_command("alpha", "Alpha")
+    await harness.unit_of_work.create(created)
+    await harness.publishing.publish_connector("alpha")
+    retired = CapabilityRef(connector_kind="downstream_mcp", connector_id="alpha", capability_kind="tool", capability_key="retired")
+    await harness.activations.set_status(retired, ActivationStatus.ENABLED)
+    checked_at = datetime(2026, 2, 1, tzinfo=UTC)
+    pending = ReplaceDownstreamConnectorAggregate(
+        expected_generation=await harness.unit_of_work.configuration_generation("alpha"),
+        native_identities=(),
+        definition=created.definition.model_copy(update={
+            "display_name": "Rejected", "endpoint_url": "https://new.test/mcp", "public_path": "/mcp/proxies/beta",
+            "tool_name_prefix": "Claimed",
+        }),
+        credential=ReplaceCredential(credential=StaticBearerCredentialState(connector_id="alpha", bearer_token="replacement")),
+        catalog=ReplaceCatalog(snapshot=created.catalog.snapshot.model_copy(update={"discovered_at": checked_at})),
+        health=ReplaceHealth(health=ConnectorHealthy(connector_id="alpha", checked_at=checked_at)),
+        activation=created.activation, publication=UnpublishConnector(),
+    )
+    if interruption == "metadata":
+        await harness.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(
+            connector_id="alpha", changes={"display_name": "Concurrent"}, native_identities=(),
+        ))
+    if interruption == "path":
+        await harness.unit_of_work.create(_published_prefix_command("beta", "Beta"))
+    if interruption == "namespace":
+        await harness.unit_of_work.create(_published_prefix_command("gamma", "Claimed"))
+        await harness.publishing.publish_connector("gamma")
+    before = await harness.unit_of_work.admit_discovery("alpha")
+    query = ConnectorIdQuery(connector_id="alpha")
+    health = await harness.health.get(query)
+    catalog = await harness.catalogs.get(query)
+    expected = {
+        "metadata": DownstreamConnectorConflictError, "path": DownstreamPublicPathConflictError,
+        "namespace": PublicToolNameConflictError, "event": RuntimeError,
+    }
+    saving = True
+    with pytest.raises(expected[interruption]):
+        await harness.unit_of_work.replace(pending)
+    assert await harness.unit_of_work.admit_discovery("alpha") == before
+    assert await harness.health.get(query) == health
+    assert await harness.activations.get_status(retired) == ActivationStatus.ENABLED
+    assert await harness.catalogs.get(query) == catalog
+    assert await harness.publishing.is_published("alpha")
+
+
+@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.asyncio
 async def test_metadata_write_preserves_configuration_changed_after_command_creation(
     factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
 ) -> None:
@@ -185,6 +243,7 @@ async def test_metadata_write_preserves_configuration_changed_after_command_crea
         connector_id="alpha", changes={"display_name": "Renamed Alpha"}, native_identities=(),
     )
     replacement = ReplaceDownstreamConnectorAggregate(
+        expected_generation=await harness.unit_of_work.configuration_generation("alpha"),
         native_identities=(),
         definition=created.definition.model_copy(update={"endpoint_url": "https://new.test/mcp"}),
         credential=created.credential,

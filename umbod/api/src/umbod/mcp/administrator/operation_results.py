@@ -3,7 +3,7 @@ from typing import Literal
 from pydantic import ConfigDict
 
 from umbod.core.administrator.connector_configuration import ConnectorConfigurableState
-from umbod.core.administrator.connector_configuration.models import CapabilityState
+from umbod.core.administrator.connector_configuration.models import CapabilityDescriptionState, CapabilityState
 from umbod.core.administrator.models import PortableReference
 from umbod.core.connectors.portable.managed.administration import PortableRuntimeDiagnostic
 from umbod.core.publishing import PublishState
@@ -15,6 +15,7 @@ class PortableState(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     connector: PortableReference
+    capability_description: CapabilityDescriptionState
     exposure: ExposureState
     publication_state: PublishState
     ready: bool

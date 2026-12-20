@@ -100,13 +100,13 @@ describe('personal server HTTP port contract', () => {
     expect(await api.inventory.get('downstream_mcp', 'personal')).toEqual(serverFixture());
     request.mockClear();
     const shared = api.downstreamMcpConnectors;
-    const operations = [() => shared.discover('personal'), () => shared.requireShared('personal'), () => api.configuration.downstream_mcp.replace('personal', { endpoint_url: 'https://p.test', auth_mode: 'none', bearer_token: null }), () => shared.patchMetadata('personal', { display_name: 'Name' })];
+    const operations = [() => shared.discover('personal'), () => shared.requireShared('personal'), () => api.configuration.downstream_mcp.replace('personal', { configuration: { endpoint_url: 'https://p.test', auth_mode: 'none', bearer_token: null } }), () => shared.patchMetadata('personal', { display_name: 'Name' })];
     for (const operation of operations) await expect(operation()).rejects.toMatchObject({ direction: 'inbound' });
     expect(request).toHaveBeenCalledTimes(operations.length);
     expect(request.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
     expect(request.mock.calls.every(([path]) => fetchUrl(path).endsWith('/inventory/downstream_mcp/personal'))).toBe(true);
   });
-  test('replaces only shared MCP configuration without returning the credential', async (): Promise<void> => {
+  test.each([{}, { metadata: { display_name: 'Accounting' } }])('replaces shared MCP configuration with %j in one write without returning the credential', async (changes): Promise<void> => {
     const id = 'org/server';
     const settings = { endpoint_url: 'https://example.test/mcp', auth_mode: 'static_bearer', header_type: 'bearer', custom_header_name: null } as const;
     const saved = { ...settings, authorization_mode: 'shared', credential_configured: true };
@@ -127,12 +127,13 @@ describe('personal server HTTP port contract', () => {
         }
       });
     const input = { ...settings, bearer_token: null };
-    await expect(api.configuration.downstream_mcp.replace(id, input)).resolves.toEqual(saved);
+    await expect(api.configuration.downstream_mcp.replace(id, { configuration: input, ...changes })).resolves.toEqual(saved);
     expect(request.mock.calls.map(([url, init]) => [init?.method, fetchUrl(url)])).toEqual([
       ['GET', '/api/admin/connectors/inventory/downstream_mcp/org%2Fserver'],
       ['PUT', '/api/admin/connectors/downstream_mcp/org%2Fserver/configuration']
     ]);
     expect(parseJsonText(request.mock.calls[1][1]?.body)).toEqual({
+      ...changes,
       configuration: { endpoint_url: settings.endpoint_url, auth_mode: settings.auth_mode, header_type: 'bearer' }
     });
   });

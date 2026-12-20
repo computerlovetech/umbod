@@ -6,6 +6,7 @@ from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
+from tests.support.administrator_configuration import policy_revisions
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.models import SetCapabilityInvocationPolicy
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
@@ -245,15 +246,15 @@ class DownstreamApprovalHarness:
         return (result, transport.observed_states)
 
     async def switch_to_direct(self) -> None:
-        result = await self.mutation.apply(
+        result = await self.mutation.apply_and_read(
             ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=CONNECTOR_ID),
             (SetCapabilityInvocationPolicy(
                 operation="set_capability_invocation_policy", capability_kind="tool",
                 capability_key="search_tools", mode="direct", expected_revision=1,
             ),),
-            publish_tool_events=True,
+            policy_revisions("downstream_mcp", CONNECTOR_ID), publish_tool_events=True,
         )
-        assert result is None
+        assert result == (("search_tools", 2),)
 
     async def call_direct(self) -> CallToolResult:
         async with Client(self.context.mcp) as client:
@@ -268,15 +269,15 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
     database = persistence_runtime.database
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
     mutation = CapabilityMutation(database, descriptions, ExposureDefaults())
-    result = await mutation.apply(
+    result = await mutation.apply_and_read(
         ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=CONNECTOR_ID),
         (SetCapabilityInvocationPolicy(
             operation="set_capability_invocation_policy", capability_kind="tool",
             capability_key="search_tools", mode="ask", expected_revision=0,
         ),),
-        publish_tool_events=True,
+        policy_revisions("downstream_mcp", CONNECTOR_ID), publish_tool_events=True,
     )
-    assert result is None
+    assert result == (("search_tools", 1),)
     recorder = ExecutionRecorder()
     downstream = FastMCP('approval-downstream')
     downstream.tool(name='search_tools')(recorder.search_tools)

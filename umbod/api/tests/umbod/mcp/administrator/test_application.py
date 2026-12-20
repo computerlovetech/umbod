@@ -16,6 +16,8 @@ from starlette.applications import Starlette
 
 from tests.mcp_telemetry_fixtures import RecordingApplicationMetricsRecorder, RecordingAuditSink, RecordingMetricsServerFactory
 from tests.support.connector_plugins import TestConnectorPlugin
+from tests.support.portable_revision_application import AUTHOR, BASELINE_SOURCE, RevisionApplyScenario, RevisionTestRuntime
+from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration.service import AdministratorConnectorConfigurationService
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
@@ -205,6 +207,50 @@ async def test_inventory_reports_a_safe_retry_when_portable_catalog_is_unavailab
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "description, valid",
+    [
+        ("  Find records\t", True), ("x" * 300, True),
+        ("x" * 301, False), (" " + "x" * 300, False), ("   ", False),
+        ("a\tb", False), ("a\nb", False), ("a\x80b", False),
+    ],
+    ids=["trimmed", "at-limit", "over-limit", "over-limit-before-trimming", "blank", "tab", "newline", "c1-control"],
+)
+async def test_portable_description_changes_respect_published_validation_rules(
+    telemetry: McpTelemetryDependencies, description: str, valid: bool,
+) -> None:
+    settings = application_settings()
+    connector = {"connector_kind": "portable"}
+
+    async def provision(database: Database) -> None:
+        scenario = RevisionApplyScenario(database, RevisionTestRuntime())
+        draft = await scenario.drafts.create(AUTHOR, BASELINE_SOURCE)
+        receipt = await scenario.submission.submit(AUTHOR, draft.draft_id, draft.revision_id)
+        assert isinstance(receipt, ManagedConnectorReceipt)
+        connector["connector_id"] = f"portable:{receipt.connector_id}"
+
+    async with application(settings, telemetry, provision=provision) as app, Client(
+        transport(app, settings.mcp.test_bearer_token)
+    ) as client:
+        inspect = {"request": {"operation": "read_connector_configuration", "connector": connector}}
+        before = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
+        change = {"operation": "set_capability_description", "description": description, "expected_revision": 0}
+        result = await client.call_tool("admin_apply", {"request": {
+            **update_connector([change]), "connector": connector,
+        }}, raise_on_error=False)
+        after = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
+        if valid:
+            assert not result.is_error
+            assert after["capability_description"] == {
+                "state": "overridden", "description": description.strip(), "revision": 1,
+            }
+        else:
+            assert result.is_error
+            assert result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "invalid_arguments"
+            assert after == before
+
+
+@pytest.mark.asyncio
 async def test_dedicated_portable_actions_reject_missing_connectors_and_unsupported_patches(
     telemetry: McpTelemetryDependencies,
 ) -> None:
@@ -214,19 +260,38 @@ async def test_dedicated_portable_actions_reject_missing_connectors_and_unsuppor
         "operation": "set_capability_activation", "capability_kind": "tool",
         "capability_key": "lookup", "activation_status": "enabled",
     }
+    policy = policy_operation("tool")
+    description = {"operation": "set_capability_description", "description": "Find records", "expected_revision": 0}
+    restore = {"operation": "use_system_capability_description", "expected_revision": 1}
+    exposure = {"operation": "set_tool_exposure", "policy": {"mode": "direct", "groups": {}}, "expected_revision": 0}
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        schema = next(tool.input_schema for tool in await client.list_tools() if tool.name == "admin_apply")
+        validator = Draft202012Validator(schema)
+        for operations in ([policy], [restore], [activation, policy, description, exposure]):
+            validator.validate({"request": {**update_connector(operations), "connector": connector}})
         for tool, request in (
             ("admin_inspect", {"operation": "read_connector_configuration", "connector": connector}),
+            ("admin_apply", {**update_connector([policy]), "connector": connector}),
+            ("admin_apply", {**update_connector([description]), "connector": connector}),
             ("admin_apply", {**update_connector([activation]), "connector": connector}),
             ("admin_apply", {"operation": "set_connector_publication", "connector": connector, "publication_state": "unpublished"}),
         ):
             rejected = await client.call_tool(tool, {"request": request}, raise_on_error=False)
             assert rejected.is_error
             assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "portable_connector_not_found"
-        schema = next(tool.input_schema for tool in await client.list_tools() if tool.name == "admin_apply")
-        validator = Draft202012Validator(schema)
+        for operations in ([description, restore], [exposure, exposure]):
+            assert not validator.is_valid({"request": {**update_connector(operations), "connector": connector}})
+        for operation in (
+            policy_operation("prompt"), {**policy, "mode": "automatic"}, {**description, "description": "x" * 301},
+            {"operation": "update_group_permissions", "group_id": "team", "connector_status": "enabled"},
+            *({key: value for key, value in item.items() if key != "expected_revision"}
+              for item in (policy, description, restore, exposure)),
+        ):
+            request = {**update_connector([activation, operation]), "connector": connector}
+            assert not validator.is_valid({"request": request})
+            rejected = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
+            assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "invalid_arguments"
         for invalid in (
-            {**update_connector([policy_operation("tool")]), "connector": connector},
             {**update_connector([{**activation, "capability_kind": "prompt"}]), "connector": connector},
             {**update_connector([]), "connector": {**connector, "connector_id": NAMESPACE_ID}},
             {"operation": "set_portable_publication", "connector": connector, "publication_state": "published"},
@@ -331,13 +396,21 @@ async def test_unknown_namespace_group_preserves_mcp_guidance_and_state(
 @pytest.mark.asyncio
 @pytest.mark.parametrize('administrator,enabled', [(False, True), (True, False)])
 async def test_unavailable_administrator_tools_cannot_be_called(
-    administrator: bool, enabled: bool, telemetry: McpTelemetryDependencies,
+    administrator: bool, enabled: bool, telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = application_settings(administrator=administrator, enabled=enabled)
+    administration = AsyncMock()
+    monkeypatch.setattr("umbod.mcp.administrator.composition.create_managed_portable_administration", administration)
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         assert await client.list_tools() == []
-        result = await client.call_tool("admin_inspect", {"request": INSPECT_MISSING}, raise_on_error=False)
-        assert result.is_error
+        portable = {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}
+        for tool, request in (
+            ("admin_inspect", INSPECT_MISSING),
+            ("admin_inspect", {**INSPECT_MISSING, "connector": portable}),
+            ("admin_apply", {**update_connector([policy_operation("tool")]), "connector": portable}),
+        ):
+            assert (await client.call_tool(tool, {"request": request}, raise_on_error=False)).is_error
+        administration.assert_not_awaited()
 
 
 async def _discover_descriptors() -> tuple[str, ...]:
@@ -586,6 +659,10 @@ def test_tools_list_explains_update_semantics(descriptors: dict[str, Tool]) -> N
         "omitted or empty operations read the current configuration without changes",
         "Do not repeat a target within an operation type",
         "combine description override and restore",
+        "set_capability_description requires plain text of at most 300 characters as supplied",
+        "Surrounding whitespace is trimmed",
+        "must be nonblank and contain no Unicode control characters (Cc)",
+        "embedded tabs or newlines",
         "one permission patch per group",
         "at least one connector or capability change",
         "full replacement list of group grants",

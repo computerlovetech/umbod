@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import TypeAdapter
 
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorQueries, DownstreamConnectorUpdater
+from umbod.core.connectors.downstream_mcp.setup import ReprepareDownstreamSetup
 from umbod.core.connectors.native.setup import NativePending
 from umbod.core.connectors.proposals import ProposalKind, resolve_proposal_kind
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
@@ -14,13 +15,16 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.system_settings.dependencies import SystemSettingsAccess
 
+from .configuration import SubmissionRoute
 from .downstream_mcp import setup_routes as downstream
 from .downstream_mcp.dependencies import get_downstream_connector_queries, get_downstream_connector_updater
-from .downstream_mcp.setup_approval import UpdateApproval, approve_downstream_update
+from .downstream_mcp.errors import setup_conflict
+from .downstream_mcp.setup_approval import (
+    UpdateApproval, approve_downstream_update, reprepare_downstream_update,
+)
 from .native import setup_routes as native
 from .portable import setup_routes as portable
 from .portable.dependencies import PortableAdministrationFactory
-from .portable.routes import PortableCatalogRoute
 from .portable.setup_dependencies import (
     PortableSetupAccess, parse_setup_id, require_empty_body, require_portable_setup_access, require_setup_access,
 )
@@ -29,7 +33,7 @@ from .portable.setup_models import SetupApproval, SetupResponse
 
 PROPOSALS_PREFIX = "/connector-proposals"
 router = APIRouter(
-    prefix=PROPOSALS_PREFIX, tags=["connector proposals"], route_class=PortableCatalogRoute,
+    prefix=PROPOSALS_PREFIX, tags=["connector proposals"], route_class=SubmissionRoute,
     dependencies=[Depends(require_setup_access)],
 )
 ProposalId = Annotated[UUID, Depends(parse_setup_id)]
@@ -83,6 +87,19 @@ def get_portable_approval(
         return await portable.approve_portable_setup(identifier, request, setup, await administration())
 
     return approve
+
+
+@router.post("/{setup_id}/reprepare", openapi_extra={
+    "requestBody": {"required": True, "content": {"application/json": {"schema": {
+        "$id": "urn:umbod:connector-proposal-reprepare", **ReprepareDownstreamSetup.model_json_schema(),
+    }}}},
+})
+async def reprepare_proposal(
+    identifier: ProposalId, kind: AuthorizedKind, request: Request, downstream_setup: downstream.SetupAccess,
+) -> downstream.PendingUpdate:
+    if kind != "downstream_mcp":
+        raise setup_conflict()
+    return await reprepare_downstream_update(identifier, request, downstream_setup)
 
 
 @router.post("/{setup_id}/approve", openapi_extra={

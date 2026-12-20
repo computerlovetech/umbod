@@ -19,6 +19,9 @@ from umbod.core.connectors.portable.draft_validation.models import PortableToolD
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts,
 )
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
+from umbod.core.connectors.portable.managed.administration import PortableRuntimeUnavailable
+from umbod.core.connectors.portable.managed.configuration import save_configuration
 from umbod.core.connectors.portable.managed.catalog_models import SavedConfiguration
 from umbod.core.connectors.portable.managed.catalog_store import ConfigurationSnapshot, DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.factory import create_target_readiness
@@ -137,8 +140,8 @@ async def test_setup_idempotency_keys_are_exclusive_across_connector_types(setup
     assert await service.prepare(replace(setup.command, idempotency_key=other.idempotency_key)) == SetupFailure("idempotency_conflict")
 
 
-async def valid_defaults(_connector_id: UUID, _values: dict[str, str]) -> bool:
-    return True
+async def valid_defaults(_connector_id: UUID, revision_id: UUID, _values: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+    return ConnectorConfigurationCheckResult(valid=True)
 
 
 _PHOTOS = HttpTargetProposal("photos", _PUBLIC.origin, "none", "configure")
@@ -158,8 +161,8 @@ async def test_editing_an_unrelated_target_preserves_checked_settings_and_setup_
     readiness = DatabaseManagedPortableReadinessStore(setup.database)
     before = await readiness.read_ready_configuration(review.connector_id)
 
-    saved = await catalog.replace_with_targets(
-        review.connector_id, {}, expected_revision=current.revision, expected_active_revision_id=review.active_revision_id,
+    saved = await save_configuration(
+        catalog, review.connector_id, {}, check=valid_defaults, expected_revision=current.revision, expected_active_revision_id=review.active_revision_id,
         targets=create_target_readiness(setup.database, setup.store), changes=(setup.store.changes({"photos": _PUBLIC}, {}),),
     )
 
@@ -283,10 +286,10 @@ async def test_empty_settings_only_request_reviews_saved_values_and_detects_conc
     assert await service.receipt_by_id(proposal.setup_id) == proposal
     assert await service.status_by_id(proposal.setup_id) == replace(proposal, configuration=values)
 
-    async def concurrent(connector_id: UUID, _values: dict[str, str]) -> bool:
+    async def concurrent(connector_id: UUID, revision_id: UUID, _values: SavedConfiguration) -> ConnectorConfigurationCheckResult:
         await save_settings(setup.database, connector_id, {**values, "team": "green"})
         await save_settings(setup.database, connector_id, values)
-        return True
+        return ConnectorConfigurationCheckResult(valid=True)
 
     result = await service.approve(proposal.setup_id, {}, {**values, "team": "blue"}, concurrent)
     assert isinstance(result, NeedsAttention) and result.reason == "configuration_changed"
@@ -306,10 +309,16 @@ async def test_target_only_replacement_preserves_saved_configuration_and_require
     assert await service.status_by_id(review.setup_id) == review
     assert await service.prepare(replace(command, targets=command.targets[::-1])) == review
     assert await service.approve(review.setup_id, http_approvals({"photos": _PUBLIC}), {}, valid_defaults) == SetupFailure("ineligible")
-    ready = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC, "photos": _PRIVATE}), {}, valid_defaults)
+    before = await catalog.read_configuration(review.connector_id)
+
+    async def unexpected(_id: UUID, _revision: UUID, _configuration: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+        pytest.fail("Target-only approval attempted to validate settings")
+
+    ready = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC, "photos": _PRIVATE}), {}, unexpected)
     assert isinstance(ready, Ready)
-    assert (await catalog.read_configuration(review.connector_id)).configuration == SavedConfiguration(values)
-    assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "unchecked"
+    assert await catalog.read_configuration(review.connector_id) == before
+    assert before.configuration == SavedConfiguration(values)
+    assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "ready"
     bindings = (await setup.store.read(review.connector_id)).configured
     assert bindings["listings"].authentication.origin == _PUBLIC.origin
     assert bindings["photos"].authentication.origin == _PRIVATE.origin
@@ -361,12 +370,12 @@ async def test_second_target_change_during_runtime_check_invalidates_entire_revi
     review = await service.prepare(replace(setup.command, targets=(*setup.command.targets, _PHOTOS)))
     assert isinstance(review, WaitingForUser)
 
-    async def concurrent(_connector_id: UUID, _values: dict[str, str]) -> bool:
+    async def concurrent(_connector_id: UUID, revision_id: UUID, _values: SavedConfiguration) -> ConnectorConfigurationCheckResult:
         key = replace(setup.key, target_id="photos")
         await setup.store.put(key, _PRIVATE)
         version = (await setup.store.read(key.connector_id)).configured[key.target_id].version
         await setup.store.delete_version(key, version)
-        return True
+        return ConnectorConfigurationCheckResult(valid=True)
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC, "photos": _PRIVATE}), {}, concurrent)
     assert isinstance(result, NeedsAttention) and result.reason == "binding_changed"
@@ -399,10 +408,10 @@ async def test_concurrent_settings_win_without_leaking_or_binding_unreviewed_con
     review = await service.prepare(request)
     assert isinstance(review, WaitingForUser)
 
-    async def concurrent(connector_id: UUID, values: dict[str, str]) -> bool:
-        assert values == {"team": "corrected"}
+    async def concurrent(connector_id: UUID, revision_id: UUID, values: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+        assert values.values == {"team": "corrected"}
         await save_settings(setup.database, connector_id, {"team": "existing"})
-        return True
+        return ConnectorConfigurationCheckResult(valid=True)
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {"team": "corrected"}, concurrent)
     assert isinstance(result, NeedsAttention) and result.reason == "configuration_changed"
@@ -414,9 +423,9 @@ async def test_concurrent_settings_win_without_leaking_or_binding_unreviewed_con
 async def test_rejected_default_check_leaves_both_configuration_and_target_unsaved(
     service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
-    async def rejected(connector_id: UUID, _values: dict[str, str]) -> bool:
-        assert connector_id == review.connector_id
-        return False
+    async def rejected(connector_id: UUID, revision_id: UUID, _values: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+        assert (connector_id, revision_id) == (review.connector_id, review.active_revision_id)
+        return ConnectorConfigurationCheckResult(valid=False)
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, rejected)
     assert result == SetupFailure("configuration_failed")
@@ -425,24 +434,45 @@ async def test_rejected_default_check_leaves_both_configuration_and_target_unsav
     assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "not_configured"
 
 
-async def test_concurrent_admin_save_is_not_replaced_or_marked_ready_by_the_default_check(
+async def test_unavailable_check_preserves_review_for_retry_and_replay_skips_validation(
     service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
-    async def concurrent_save(connector_id: UUID, _values: dict[str, str]) -> bool:
+    calls: list[UUID] = []
+
+    async def retry(_connector_id: UUID, revision: UUID, settings: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+        calls.append(revision)
+        if len(calls) == 1:
+            raise PortableRuntimeUnavailable("private runtime failure")
+        return ConnectorConfigurationCheckResult(valid=True)
+
+    bindings = http_approvals({"listings": _PRIVATE})
+    assert await service.approve(review.setup_id, bindings, {}, retry) == SetupFailure("unavailable")
+    assert await service.status_by_id(review.setup_id) == review
+    assert not (await setup.store.read(review.connector_id)).configured
+    saved = await service.approve(review.setup_id, bindings, {}, retry)
+    assert isinstance(saved, Ready)
+    assert await service.approve(review.setup_id, bindings, {}, retry) == saved
+    assert calls == [review.active_revision_id, review.active_revision_id]
+
+
+async def test_concurrent_admin_save_is_not_replaced_by_the_default_check(
+    service: PortableSetupService, setup: Setup, review: WaitingForUser,
+) -> None:
+    async def concurrent_save(connector_id: UUID, revision_id: UUID, _values: SavedConfiguration) -> ConnectorConfigurationCheckResult:
         await save_settings(setup.database, connector_id, {})
-        return True
+        return ConnectorConfigurationCheckResult(valid=True)
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, concurrent_save)
     assert isinstance(result, NeedsAttention) and result.reason == "configuration_changed"
-    assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "unchecked"
+    assert await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id) == "ready"
 
 
 async def test_expiry_during_default_check_prevents_both_writes(
     service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
-    async def slow_check(_connector_id: UUID, _values: dict[str, str]) -> bool:
+    async def slow_check(_connector_id: UUID, revision_id: UUID, _values: SavedConfiguration) -> ConnectorConfigurationCheckResult:
         setup.now = review.expires_at
-        return True
+        return ConnectorConfigurationCheckResult(valid=True)
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, slow_check)
     assert isinstance(result, NeedsAttention) and result.reason == "expired"
@@ -575,9 +605,9 @@ async def test_uncertain_commit_recovers_both_receipt_and_binding_or_neither(
         raise PersistenceOperationError("response lost")
 
     with monkeypatch.context() as patch:
-        async def checked(_connector_id: UUID, _values: dict[str, str]) -> bool:
+        async def checked(_connector_id: UUID, revision_id: UUID, _values: SavedConfiguration) -> ConnectorConfigurationCheckResult:
             patch.setattr(setup.database, "session", interrupted)
-            return True
+            return ConnectorConfigurationCheckResult(valid=True)
 
         assert await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, checked) == SetupFailure("write_unconfirmed")
     result = await service.status_by_id(review.setup_id)

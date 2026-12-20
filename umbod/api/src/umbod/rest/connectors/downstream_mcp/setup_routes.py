@@ -7,20 +7,20 @@ from pydantic import Field
 
 from umbod.core.connectors.setup import utc_now
 from umbod.core.connectors.downstream_mcp.setup import (
-    ClosedDownstreamSetup, DownstreamSetupResult, DownstreamSetupService, PendingDownstreamSetup, RegisteredDownstreamSetup,
+    ClosedDownstreamSetup, DownstreamSetupResult, DownstreamSetupService, PendingDownstreamSetup,
+    PendingDownstreamUpdate, RegisteredDownstreamSetup, ReviewVersion,
 )
-from umbod.core.connectors.downstream_mcp.setup.authentication import CredentialAction, SetupAuthentication
+from umbod.core.connectors.downstream_mcp.setup.authentication import ConcreteAuthentication, CredentialAction, SetupAuthentication
 from umbod.proxies import Model
 from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
-class PendingReview(Model):
+
+class PendingFields(Model):
     status: Literal["waiting_for_user"]
     setup_id: UUID
-    operation: Literal["create", "configure"]
     connector_id: str
-    authentication: SetupAuthentication
     credential_action: CredentialAction
     credential_configured: bool
     endpoint_url: str
@@ -29,6 +29,22 @@ class PendingReview(Model):
     tool_name_prefix: str
     public_path: str
     expires_at: datetime
+
+
+class PendingCreation(PendingFields):
+    operation: Literal["create"]
+    authentication: SetupAuthentication
+
+
+class PendingUpdate(PendingFields):
+    operation: Literal["configure"]
+    authentication: ConcreteAuthentication
+    review_version: ReviewVersion
+    current_endpoint_url: str
+    current_authentication: ConcreteAuthentication
+
+
+type PendingReview = Annotated[PendingCreation | PendingUpdate, Field(discriminator="operation")]
 
 
 class Registered(Model):
@@ -56,14 +72,20 @@ SetupAccess = Annotated[DownstreamSetupService, Depends(get_downstream_setup_ser
 
 def review(result: DownstreamSetupResult) -> Review:
     if isinstance(result, PendingDownstreamSetup):
-        return PendingReview(
+        fields = dict(
             status="waiting_for_user", setup_id=result.setup_id, endpoint_url=result.endpoint_url,
             display_name=result.display_name, expires_at=result.expires_at,
             capability_description=result.capability_description, tool_name_prefix=result.tool_name_prefix,
-            public_path=result.public_path, operation="configure" if result.connector_id else "create",
+            public_path=result.public_path,
             connector_id=result.connector_id, authentication=result.authentication,
             credential_action=result.credential_action, credential_configured=result.credential_configured,
         )
+        if isinstance(result, PendingDownstreamUpdate):
+            return PendingUpdate(
+                **fields, operation="configure", review_version=result.review_version,
+                current_endpoint_url=result.current_endpoint_url, current_authentication=result.current_authentication,
+            )
+        return PendingCreation(**fields, operation="create")
     if isinstance(result, RegisteredDownstreamSetup):
         return Registered(status="registered", connector_id=result.connector_id, authorization_mode=result.authorization_mode)
     if isinstance(result, ClosedDownstreamSetup):

@@ -556,14 +556,11 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
                 await second_worker_tools.assert_pinned_result(tool_name)
 
-                offline = checked(api.put(configuration_url, json={**configuration_changes(saved), **proposal}))
-                not_ready = checked(second_api.get(f"{endpoint}/runtime"))
-                assert not_ready["published"] and not not_ready["ready"]
-                assert not_ready["diagnostic"] == "rejected"
-                await second_worker_tools.assert_denied(tool_name)
-                await wait_on_both_workers(visible=False)
-                checked(api.put(configuration_url, json={**configuration_changes(offline), "configuration": {}}))
-                await second_worker_tools.wait_for_tool(tool_name, visible=True)
+                refused = api.put(configuration_url, json={**configuration_changes(saved), **proposal})
+                assert refused.status_code == 422
+                assert checked(second_api.get(configuration_url)) == saved
+                assert checked(second_api.get(f"{endpoint}/runtime")) == armed
+                await second_worker_tools.assert_pinned_result(tool_name)
 
                 set_activation("disabled")
                 await second_worker_tools.assert_denied(tool_name)

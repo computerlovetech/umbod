@@ -1,3 +1,4 @@
+import { approvalUnavailableSchema, freshCredentialsRequiredSchema } from '../configuration-contract.js';
 import { connectorProposalPath, type ProposalAction } from '../infrastructure/connector-proposal-path.js';
 import { AuthenticationRequiredError, HttpError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
 import { approvalSchema, freshCredentialsSchema, nativeReviewSchema, nativeSetupId, type NativeApproval, type NativeReview } from './domain.js';
@@ -7,8 +8,9 @@ function failure(error: unknown): NativeResult {
   if (error instanceof AuthenticationRequiredError) return { kind: 'unavailable' };
   if (!(error instanceof HttpError)) return { kind: 'unknown' };
   if ([401, 403, 404].includes(error.status)) return { kind: 'unavailable' };
+  if (error.status === 503 && approvalUnavailableSchema.safeParse(error.body).success) return { kind: 'check_unavailable' };
   if (error.status !== 422) return { kind: 'unknown' };
-  return { kind: freshCredentialsSchema.safeParse(error.body).success ? 'fresh_credentials_required' : 'invalid' };
+  return { kind: freshCredentialsSchema.safeParse(error.body).success || freshCredentialsRequiredSchema.safeParse(error.body).success ? 'fresh_credentials_required' : 'invalid' };
 }
 
 export class NativeSetupRoute implements NativeSetup {

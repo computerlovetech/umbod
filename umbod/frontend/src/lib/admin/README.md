@@ -33,7 +33,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [connector-configuration.ts](./connector-configuration.ts) — Typed configuration operations by connector kind, with write-only downstream MCP access.
 - [configuration-contract.ts](./configuration-contract.ts) — Validates shared configuration documents, actions, revision preconditions and secret boundaries.
 - [connector-configuration-api.ts](./connector-configuration-api.ts) — Shared configuration requests, candidate validation and shared MCP ownership checks.
-- [connectors-api.ts](./connectors-api.ts) — Native configuration page data and form outcomes.
+- [connectors-api.ts](./connectors-api.ts) — Native configuration saves, optional diagnostics, credential challenges and safe retry guidance.
 - [connectors-api.spec.ts](./connectors-api.spec.ts) — Native connector API tests.
 - [connectors-forms.ts](./connectors-forms.ts) — Native connector form validation.
 - [downstream-mcp-connectors.ts](./downstream-mcp-connectors.ts) — Shared and Personal MCP models.
@@ -53,8 +53,8 @@ description: "Administration contracts, browser clients and feature state for co
 - [Native setup port](./native-setup/port.ts) — Browser review, approval and cancellation outcomes.
 - [Native setup adapter](./native-setup/route.ts) — Same-origin requests with setup ID checks and safe credential challenges.
 - [Native setup tests](./native-setup/route.test.ts) — Request boundaries, secret rejection and error mapping.
-- [MCP setup handoff](./mcp-setup.ts) — Validates create suggestions, configuration proposals, approval credentials and terminal states.
-- [MCP setup adapter](./mcp-setup-api.ts) — Same-origin review, approval, cancellation and scoped registration headers.
+- [MCP setup handoff](./mcp-setup.ts) — Validates create suggestions, versioned public corrections, approval credentials and terminal states.
+- [MCP setup adapter](./mcp-setup-api.ts) — Same-origin review, public correction, approval, cancellation and scoped registration headers.
 - [MCP handoff tests](./mcp-setup-api.test.ts) — Request privacy, setup binding and create header isolation.
 - [mcp-endpoint-setup.ts](./mcp-endpoint-setup.ts) — MCP registry search and endpoint access contracts.
 - [mcp-endpoint-setup-api.ts](./mcp-endpoint-setup-api.ts) — Registry search and endpoint access HTTP adapter.

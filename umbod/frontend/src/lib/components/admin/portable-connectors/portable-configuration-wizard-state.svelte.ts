@@ -91,10 +91,6 @@ export class PortableConfigurationWizardState {
     }
     this.#saving = true;
     try {
-      if (!await this.configuration.check()) {
-        this.#recover();
-        return;
-      }
       await this.#persist();
     } finally {
       this.#saving = false;

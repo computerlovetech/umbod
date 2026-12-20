@@ -4,7 +4,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.support.connector_plugins import TestConnectorPlugin
+from tests.support.connector_plugins import TestConnectorPlugin, check_configuration
+from tests.support.connector_plugins import TestConnectorAdminConfiguration as ConnectorSettings
+from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.config import AppConfig
 from umbod.rest.main import create_app
 
@@ -15,7 +17,19 @@ def server_root_secret(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, request: pytest.FixtureRequest) -> TestClient:
+    registration = dict(TestConnectorPlugin.registration())
+    if getattr(request, "param", "") == "revoked":
+        accepted = True
+
+        def revoked_after_save(configuration: ConnectorSettings) -> bool | ConnectorConfigurationCheckResult:
+            nonlocal accepted
+            if accepted:
+                accepted = False
+                return True
+            return check_configuration(configuration)
+
+        registration["configuration_check"] = revoked_after_save
     availability_path = tmp_path / "connector-availability.json"
     availability_path.write_text(json.dumps({"connectors": [{"id": "test"}]}))
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
@@ -25,7 +39,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
             connector_store={"type": "inmemory"},
             admin_authentication={"mode": "simulation", "simulated_admin": True},
         ),
-        connector_registrations=[TestConnectorPlugin.registration()],
+        connector_registrations=[registration],
     ))
 
 
@@ -181,6 +195,19 @@ def test_admin_saves_valid_configuration_as_draft_and_can_publish_it(client: Tes
     }
 
 
+def test_rejected_update_keeps_published_configuration(client: TestClient) -> None:
+    url = "/api/admin/connectors/native/test/configuration"
+    fields = {"instance_name": "Demo", "default_response": "Hello"}
+    saved = client.put(url, json={"configuration": {**fields, "api_key": "test-key"}}).raise_for_status()
+    client.post("/api/admin/connectors/native/test/publish").raise_for_status()
+
+    rejected = client.put(url, json={"configuration": {**fields, "api_key": "invalid-key"}})
+
+    assert rejected.status_code == 422
+    assert client.get(url).json() == saved.json()
+    assert client.get("/api/admin/connectors/inventory/native/test").json()["publication_status"] == "published"
+
+
 def test_admin_unpublishes_connector_and_keeps_configuration_for_later_publishing(
     client: TestClient,
 ) -> None:
@@ -224,6 +251,7 @@ def test_admin_unpublishes_connector_and_keeps_configuration_for_later_publishin
     }
 
 
+@pytest.mark.parametrize("client", ["revoked"], indirect=True)
 def test_publish_is_blocked_when_saved_configuration_fails_connector_check(
     client: TestClient,
 ) -> None:
@@ -232,11 +260,11 @@ def test_publish_is_blocked_when_saved_configuration_fails_connector_check(
         json={
             "configuration": {
                 "instance_name": "Demo",
-                "api_key": "invalid-key",
+                "api_key": "revoked-key",
                 "default_response": "Hello",
             }
         },
-    )
+    ).raise_for_status()
 
     publish_response = client.post("/api/admin/connectors/native/test/publish")
     list_response = client.get("/api/admin/connectors/inventory?kind=native")

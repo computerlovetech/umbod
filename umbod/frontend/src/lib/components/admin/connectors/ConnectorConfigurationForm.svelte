@@ -20,6 +20,7 @@
     connectorId?: string;
     configurationRevision?: string;
     errorMessage?: string;
+    reloadRequired?: boolean;
     successMessage?: string;
     values?: Record<string, string>;
     fieldMessages?: Record<string, string>;
@@ -30,7 +31,6 @@
     fields,
     form: submittedForm = null,
     operation = 'saveConfiguration',
-    checkAction = 'checkConfiguration',
     onsaved,
     progress,
     onback
@@ -39,13 +39,10 @@
     fields: ConnectorConfigurationField[];
     form?: FormData;
     operation?: string;
-    checkAction?: string;
     onsaved?: () => void;
     progress?: Snippet<[number]>;
     onback?: () => void;
   } = $props();
-
-  let formElement: HTMLFormElement | undefined;
 
   const form = $derived(submittedForm?.connectorId === connector.id &&
     (!submittedForm.values || submittedForm.configurationRevision === connector.configurationRevision) ? submittedForm : null);
@@ -56,31 +53,14 @@
   const checkConfigurationKey = $derived(`check-configuration:${connector.id}`);
   const saveConfigurationPending = $derived(pendingState.isPending(saveConfigurationKey));
   const checkConfigurationPending = $derived(pendingState.isPending(checkConfigurationKey));
-  const reviewing = $derived(Boolean(progress) && state.saveEnabled);
+  const reloadRequired = $derived(state.stale || form?.reloadRequired === true);
+  const reviewing = $derived(Boolean(progress) && state.reviewing && !reloadRequired);
+  const orderedFields = $derived(fields.toSorted((a, b) => Number(a.inputType === 'password') - Number(b.inputType === 'password')));
   const feedback = $derived(state.feedback(form?.status, form?.errorMessage));
   const secretFieldNames = $derived(fields.filter((field) => field.inputType === 'password').map((field) => field.name));
   const hasRequiredUnsupportedFields = $derived(
     fields.some((field) => field.required && field.unsupported)
   );
-
-  $effect(() => {
-    if (state.stale) state.invalidateCheck();
-    if (formElement) {
-      state.replaceCurrentSignature(configurationSignature(formElement));
-    }
-  });
-
-  function configurationSignature(form: HTMLFormElement): string {
-    const entries: Array<[string, string]> = [];
-
-    for (const [key, value] of new FormData(form).entries()) {
-      if ((!key.startsWith('__') || key === '__revision') && typeof value === 'string') {
-        entries.push([key, value]);
-      }
-    }
-
-    return JSON.stringify(entries.sort(([left], [right]) => left.localeCompare(right)));
-  }
 
   function actionIsCheck(submitter: HTMLElement | null): boolean {
     return submitter instanceof HTMLButtonElement && submitter.dataset.operation === 'checkConfiguration';
@@ -98,14 +78,12 @@
     return result.data.status;
   }
 
-  function updateSignature(): void {
-    if (!formElement) {
-      return;
-    }
-
-    state.pinDraft();
-    state.replaceCurrentSignature(configurationSignature(formElement));
+  function edit(event: Event & { currentTarget: HTMLFormElement }): void {
+    state.edit();
+    if (!(event.target instanceof HTMLInputElement) || event.target.type === 'password') return;
+    for (const secret of event.currentTarget.querySelectorAll<HTMLInputElement>('input[type="password"]')) secret.value = '';
   }
+
   function focusHeading(heading: HTMLElement): void {
     heading.focus({ preventScroll: true });
   }
@@ -116,7 +94,7 @@
   <div class="section-heading">
     <p class="eyebrow">{progress ? connector.name : 'Configuration'}</p>
     {#if reviewing}
-      <h2 id="connector-configuration-title" tabindex="-1" {@attach focusHeading}>Check &amp; save</h2>
+      <h2 id="connector-configuration-title" tabindex="-1" {@attach focusHeading}>Review &amp; save</h2>
     {:else if progress}
       <h2 id="connector-configuration-title" tabindex="-1" {@attach focusHeading}>Configure connector</h2>
     {:else}
@@ -125,43 +103,41 @@
   </div>
 
   <form
-    bind:this={formElement}
     method="POST"
     data-operation={operation}
     aria-label={`${connector.name} configuration`}
-    oninput={updateSignature}
+    oninput={edit}
     use:browserSubmit={({ submitter, cancel, onComplete }) => {
       const checkingConfiguration = actionIsCheck(submitter);
       state.pinDraft();
-      const submittedSignature = formElement ? configurationSignature(formElement) : '';
-      if (state.stale || checkConfigurationPending || saveConfigurationPending ||
-        (!checkingConfiguration && (!state.saveEnabled || submittedSignature !== state.checkedSignature))) {
+      if (reloadRequired || hasRequiredUnsupportedFields || checkConfigurationPending || saveConfigurationPending) {
         cancel();
         return;
       }
+      if (progress && !reviewing) {
+        cancel();
+        state.review();
+        return;
+      }
       const pendingKey = checkingConfiguration ? checkConfigurationKey : saveConfigurationKey;
-      if (checkingConfiguration) state.invalidateCheck();
+      state.submitting();
       onComplete(() => pendingState.stop(pendingKey));
       pendingState.start(pendingKey);
 
       return async ({ update, result }) => {
         const status = actionStatus(result);
         await update({ reset: false, invalidateAll: !checkingConfiguration && status === 'saved' });
-        if (checkingConfiguration && status === 'check-valid') {
-          state.markChecked(submittedSignature);
-        }
+        state.complete(status);
         if (!checkingConfiguration && status === 'saved') {
           toast.success(form?.successMessage ?? `${connector.name} configuration saved`);
           onsaved?.();
         } else if (!checkingConfiguration && status === 'failed') {
           toast.error(form?.errorMessage ?? 'Configuration could not be saved');
         }
-
-        pendingState.stop(pendingKey);
       };
     }}
   >
-    {#if !progress || reviewing || feedback.tone === 'error'}
+    {#if feedback}
       <p class={["feedback-message", `feedback-message--${feedback.tone}`]} role="status">{feedback.message}</p>
     {/if}
 
@@ -171,16 +147,16 @@
       <input type="hidden" name="__revision" value={state.revision} />
     {/if}
 
-    <div class="configuration-fields" hidden={reviewing} inert={reviewing}>
-    {#each fields as field (field.name)}
-      {@const fieldError = progress && form?.status === 'check-invalid' ? form.fieldMessages?.[field.name] : undefined}
+    <div class="configuration-fields">
+    {#each orderedFields as field (field.name)}
+      {@const fieldError = feedback?.tone === 'error' && form?.status === 'check-invalid' ? form.fieldMessages?.[field.name] : undefined}
       <ConfigurationField
         id={field.name}
         name={field.name}
         label={field.label}
         type={field.inputType}
         required={field.required}
-        readonly={Boolean(progress) && (checkConfigurationPending || saveConfigurationPending)}
+        readonly={reviewing || reloadRequired || checkConfigurationPending || saveConfigurationPending}
         invalid={Boolean(fieldError)}
         describedBy={fieldError ? `${field.name}-error` : undefined}
         configuredSecret={field.inputType === 'password' && field.secretConfigured}
@@ -199,7 +175,7 @@
 
     <div class={['form-actions', progress && 'wizard-actions']}>
       {#if progress}
-        <Button type="button" variant="soft" disabled={checkConfigurationPending || saveConfigurationPending} onclick={reviewing ? state.invalidateCheck : onback}>Back</Button>
+        <Button type="button" variant="soft" disabled={checkConfigurationPending || saveConfigurationPending} onclick={reviewing ? state.edit : onback}>Back</Button>
       {/if}
       {#if !reviewing}
       <LoadingButton
@@ -207,9 +183,9 @@
         label={progress ? 'Next' : 'Check configuration'}
         loadingLabel="Checking configuration..."
         loading={checkConfigurationPending}
-        disabled={hasRequiredUnsupportedFields || state.stale}
+        disabled={hasRequiredUnsupportedFields || reloadRequired || saveConfigurationPending}
         variant={progress ? 'primary' : 'secondary'}
-        data-operation={checkAction}
+        data-operation={progress ? undefined : 'checkConfiguration'}
       />
       {/if}
       {#if !progress || reviewing}
@@ -218,7 +194,7 @@
         label={progress ? 'Save' : 'Save configuration'}
         loadingLabel="Saving configuration..."
         loading={saveConfigurationPending}
-        disabled={hasRequiredUnsupportedFields || !state.saveEnabled}
+        disabled={hasRequiredUnsupportedFields || reloadRequired || checkConfigurationPending}
       />
       {/if}
     </div>
@@ -265,7 +241,7 @@
     max-width: 42rem;
   }
 
-  .configuration-fields:not([hidden]) { display: grid; gap: 16px; }
+  .configuration-fields { display: grid; gap: 16px; }
   .wizard-actions { justify-content: space-between; }
 
   .unsupported,
@@ -286,22 +262,10 @@
     color: var(--admin-success-text);
   }
 
-  .feedback-message--warning {
-    background: var(--admin-warning-bg);
-    border: 1px solid var(--admin-warning-border);
-    color: var(--admin-warning-text);
-  }
-
   .feedback-message--error {
     background: var(--admin-danger-bg);
     border: 1px solid var(--admin-danger-border);
     color: var(--admin-danger-text);
-  }
-
-  .feedback-message--muted {
-    background: var(--admin-soft);
-    border: 1px solid var(--admin-border);
-    color: var(--admin-muted);
   }
 
   .form-actions {

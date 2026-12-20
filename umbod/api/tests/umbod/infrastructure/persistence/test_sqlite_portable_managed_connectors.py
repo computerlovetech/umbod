@@ -41,6 +41,7 @@ from umbod.core.connectors.portable.managed.schema import (
     SUBMISSION_ACTOR_DRAFT_ID, ManagedActiveRevision, ManagedSubmissionActorRow,
 )
 from umbod.core.identity.portable import portable_permission_id
+from tests.support.administrator_configuration import policy_revisions
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
@@ -302,13 +303,13 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
                 "group", (), (ConnectorCapabilityRef(connector_id, "tool", "probe"),),
             ))
         with pytest.raises(ManagedConnectorNotFound):
-            await settings.apply(
+            await settings.apply_and_read(
                 ConnectorCapabilityDescriptionKey(kind="portable", connector_id=connector_id),
                 (SetCapabilityActivation(
                     operation="set_capability_activation", capability_kind="tool",
                     capability_key="probe", activation_status="enabled",
                 ),),
-                publish_tool_events=True,
+                policy_revisions("portable", connector_id), publish_tool_events=True,
             )
         with pytest.raises(CapabilityDescriptionTargetNotFoundError):
             await overrides.set(SetCapabilityDescriptionOverride(

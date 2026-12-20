@@ -171,59 +171,7 @@ export function mapConnectorConfigurationApiResponse(
   };
 }
 
-export function formatConnectorConfigurationError(body: unknown): string {
-  if (isValidationDetailBody(body)) {
-    return body.detail.map((detail) => `${formatValidationLocation(detail.loc)}: ${detail.msg}`).join(', ');
-  }
-
-  if (isMessageBody(body)) {
-    return body.message;
-  }
-
-  return 'Connector configuration could not be saved';
-}
-
 export function formatFieldLabel(name: string): string {
   const label = name.replaceAll('_', ' ');
   return label.charAt(0).toUpperCase() + label.slice(1);
-}
-
-type ValidationDetail = {
-  loc: unknown[];
-  msg: string;
-};
-
-type ValidationDetailBody = {
-  detail: ValidationDetail[];
-};
-
-type MessageBody = {
-  message: string;
-};
-
-function isValidationDetailBody(body: unknown): body is ValidationDetailBody {
-  return (
-    typeof body === 'object' &&
-    body !== null &&
-    'detail' in body &&
-    Array.isArray(body.detail) &&
-    body.detail.every(
-      (detail) =>
-        typeof detail === 'object' &&
-        detail !== null &&
-        'loc' in detail &&
-        Array.isArray(detail.loc) &&
-        'msg' in detail &&
-        typeof detail.msg === 'string'
-    )
-  );
-}
-
-function isMessageBody(body: unknown): body is MessageBody {
-  return typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string';
-}
-
-function formatValidationLocation(location: unknown[]): string {
-  const fieldLocation = location.filter((part) => typeof part === 'string').at(-1);
-  return fieldLocation ?? 'configuration';
 }

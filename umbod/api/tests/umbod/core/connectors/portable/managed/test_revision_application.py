@@ -29,7 +29,7 @@ from umbod.core.connectors.portable.draft_validation import DraftValidationUnava
 from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.drafts.schema import SHARED_DRAFT_ID, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
-from umbod.core.connectors.portable.managed.catalog_models import ConfigurationFieldRejection, ManagedConnectorConfiguration, SavedConfiguration, StaleConfiguration
+from umbod.core.connectors.portable.managed.catalog_models import CheckedSettings, ConfigurationFieldRejection, ManagedConnectorConfiguration, SavedConfiguration, StaleConfiguration
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.factory import create_target_readiness
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
@@ -152,7 +152,8 @@ async def test_catalog_commit_requires_current_pin_and_write_generation(
     assert original.fields == current.fields
     with pytest.raises(StaleConfiguration):
         await scenario.catalog.replace_with_targets(
-            command.connector_id, {"workspace": "stale"}, expected_revision=original.revision,
+            command.connector_id, CheckedSettings(command.connector_id, UUID(current.active_revision_id), (("workspace", "stale"),)),
+            expected_revision=original.revision,
             expected_active_revision_id=UUID(current.active_revision_id), changes=(),
             targets=create_target_readiness(scenario.database, scenario.http),
         )

@@ -578,7 +578,10 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 await _admin(agent, "admin_apply", "create_group", group_id="umbod-admins", label="Administrators", description="")
                 override = {"mode": "direct", "groups": {"umbod-admins": {"mode": "code_mode"}}}
                 exposure = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": override}
-                for invalid in (activation, exposure, {**activation, "capability_key": "missing"}, {**activation, "capability_kind": "prompt"}):
+                for invalid in (
+                    activation, {**exposure, "expected_revision": 1},
+                    {**activation, "capability_key": "missing"}, {**activation, "capability_kind": "prompt"},
+                ):
                     rejected = await agent.call_tool("admin_apply", {"request": {
                         **update, "desired_state": {"operations": [activation, invalid]},
                     }}, raise_on_error=False)

@@ -33,7 +33,7 @@ export class PortableRuntimeState {
 
   get status(): RuntimeStatus { return this.#status; }
   get error(): string | undefined { return this.#error; }
-  get requiresConfigurationCheck(): boolean {
+  get supportsConfigurationCheck(): boolean {
     const diagnostic = this.#status === 'current' ? this.#runtime?.diagnostic : undefined;
     return diagnostic !== 'unsupported_deployment' && diagnostic !== 'unsupported_inventory';
   }

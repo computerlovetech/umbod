@@ -13,7 +13,11 @@ from pydantic import ValidationError
 from umbod.core.configuration.exceptions import ConnectorConfigurationError
 from umbod.core.configuration.persistence.cipher import TextCipher
 from umbod.core.connectors import downstream_setup_schema as downstream
+from umbod.core.connectors.configuration_submission import ConfigurationInvalid, ConfigurationUnavailable, submit_configuration
 from umbod.core.connectors.native.registry import ConnectorRegistry
+from umbod.core.connectors.native.validation import (
+    CheckedConfiguration, FreshCredentialsRequired, NativeCandidate, validate_candidate,
+)
 from umbod.core.connectors.native_setup_schema import (
     IDEMPOTENCY_KEY, PURGE_AT, SETUP_ID, SETUPS, Closed, Pending, Saved, SetupKey, SetupRecord, SetupRow,
 )
@@ -55,11 +59,15 @@ class Review:
 @dataclass(frozen=True, slots=True)
 class Approve:
     cipher: TextCipher = field(repr=False)
-    settings: dict[str, str] = field(repr=False)
+    checked: CheckedConfiguration
+
+
+class RecheckStatus(Exception):
+    pass
 
 
 type Operation = Action | Prepare | Review | Approve
-type Result = NativeResult | NativeReview | NativeFreshCredentialsRequired
+type Result = NativeResult | NativeReview
 
 
 async def _save(session: DatabaseSession, row: SetupRow) -> None:
@@ -74,19 +82,18 @@ async def _close(session: DatabaseSession, row: SetupRow, state: Closed, now: in
 
 async def _browser(
     session: DatabaseSession, row: SetupRow, pending: Pending, current: Snapshot, operation: Review | Approve, now: int,
-) -> BrowserResult | NativeFreshCredentialsRequired:
-    saved = await current.current(session, operation.cipher)
-    if isinstance(saved, SetupFailure):
-        return saved
+) -> BrowserResult:
     setup_id = UUID(row.setup_id)
     expires = datetime.fromtimestamp(row.record.expires_at, UTC)
-    if not isinstance(operation, Approve):
-        public = {key: value for key, value in saved.items() if key in current.public_names}
+    if isinstance(operation, Review):
+        saved = await current.current(session, operation.cipher)
+        if isinstance(saved, SetupFailure):
+            return saved
         return NativeReview(
             setup_id, expires, current.connector_id, current.definition.metadata.display_name,
-            current.inspection.fields, public | pending.settings, current.inspection.configuration_saved,
+            current.inspection.fields, current.public_settings(saved) | pending.settings, current.inspection.configuration_saved,
         )
-    revision = await current.install(session, operation.cipher, saved, operation.settings)
+    revision = await current.install(session, operation.cipher, operation.checked)
     if not isinstance(revision, str):
         return revision
     record = row.record.model_copy(update={"state": Saved(kind="saved"), "revision": revision})
@@ -100,6 +107,7 @@ class NativeSetupService:
         credential_encryption_available: bool,
     ) -> None:
         self._database = database
+        self._registry = registry
         self._snapshot = partial(snapshot, registry=registry, credential_encryption_available=credential_encryption_available)
         self._clock = clock
 
@@ -131,18 +139,46 @@ class NativeSetupService:
     async def approve(
         self, setup_id: UUID, settings: dict[str, str], cipher: TextCipher,
     ) -> BrowserResult | NativeFreshCredentialsRequired:
-        return await self._run(SETUP_ID, setup_id, Approve(cipher, settings))
+        async def commit(checked: CheckedConfiguration) -> BrowserResult:
+            return await self._run(SETUP_ID, setup_id, Approve(cipher, checked))
+
+        try:
+            return await submit_configuration(
+                prepare=partial(self._approval_candidate, setup_id, settings, cipher),
+                validate=partial(validate_candidate, self._registry),
+                commit=commit,
+            )
+        except RecheckStatus:
+            status = await self.status_by_id(setup_id)
+            return SetupFailure("ineligible") if isinstance(status, NativePending) else status
+        except FreshCredentialsRequired:
+            return NativeFreshCredentialsRequired()
+        except (ConfigurationInvalid, ValidationError):
+            return SetupFailure("configuration_failed")
+        except (ConfigurationUnavailable, PersistenceBusyError, PersistenceDecodingError,
+                PersistenceOperationError, ConnectorConfigurationError):
+            return SetupFailure("unavailable")
+
+    async def _approval_candidate(
+        self, setup_id: UUID, settings: dict[str, str], cipher: TextCipher,
+    ) -> NativeCandidate:
+        async with self._database.read_session() as session:
+            row = await session.find_one(SETUPS, Query(Equals(SETUP_ID, str(setup_id)), AllFields(), Unordered()))
+            if row is None or not isinstance(row.record.state, Pending) or self._clock().timestamp() >= row.record.expires_at:
+                raise RecheckStatus()
+            current = await self._snapshot(session, connector_id=row.record.connector_id)
+            if isinstance(current, SetupFailure) or current.inspection.revision != row.record.revision:
+                raise RecheckStatus()
+            saved = await current.current(session, cipher)
+            if isinstance(saved, SetupFailure):
+                raise RecheckStatus()
+        return current.candidate(saved, settings)
 
     @overload
     async def _run(self, column: Field[SetupRow, str], key: UUID, operation: Action | Prepare) -> NativeResult: ...
 
     @overload
-    async def _run(self, column: Field[SetupRow, str], key: UUID, operation: Review) -> BrowserResult: ...
-
-    @overload
-    async def _run(
-        self, column: Field[SetupRow, str], key: UUID, operation: Approve,
-    ) -> BrowserResult | NativeFreshCredentialsRequired: ...
+    async def _run(self, column: Field[SetupRow, str], key: UUID, operation: Review | Approve) -> BrowserResult: ...
 
     async def _run(self, column: Field[SetupRow, str], key: UUID, operation: Operation) -> Result:
         try:

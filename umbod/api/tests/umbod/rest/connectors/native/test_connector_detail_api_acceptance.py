@@ -36,7 +36,7 @@ def test_inventory_reads_configuration_presence_without_decrypting_credentials(
 ) -> None:
     configured = client.put(
         "/api/admin/connectors/native/test/configuration",
-        json={"configuration": {"instance_name": "Demo", "api_key": "private-key", "default_response": "Hello"}},
+        json={"configuration": {"instance_name": "Demo", "api_key": "test-key", "default_response": "Hello"}},
     )
     assert configured.status_code == 200
 
@@ -50,7 +50,7 @@ def test_inventory_reads_configuration_presence_without_decrypting_credentials(
     assert listed.status_code == detail.status_code == 200
     assert listed.json()["items"][0]["connectors"] == [detail.json()]
     assert detail.json()["publication_status"] == "draft"
-    assert "private-key" not in listed.text
+    assert "test-key" not in listed.text
 
 
 def test_native_inventory_detail_rejects_unknown_id(client: TestClient) -> None:

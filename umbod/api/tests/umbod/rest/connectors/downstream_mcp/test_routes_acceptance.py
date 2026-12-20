@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 import pytest
 from fastapi import FastAPI
+from httpx2 import ASGITransport, AsyncClient
+from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
 from fastapi.testclient import TestClient
 from tests.support.admin_applications import admin_application
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
@@ -139,11 +141,108 @@ def test_saved_token_cannot_be_probed_against_a_changed_destination(validation_c
     connector_id = created["connector_id"]
     response = client.put(
         f"/api/admin/connectors/downstream_mcp/{connector_id}/configuration",
-        json={"configuration": {"auth_mode": "static_bearer", "endpoint_url": created["endpoint_url"], **changes}},
+        json={
+            "configuration": {"auth_mode": "static_bearer", "endpoint_url": created["endpoint_url"], **changes},
+            "metadata": {"display_name": "Rejected"},
+        },
     )
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "credential_missing"
     assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json() == created
+
+
+def test_combined_save_probes_once_and_replaces_the_published_connection() -> None:
+    client = _client(capabilities=_echo_catalog())
+    created = client.post("/api/admin/connectors/mcp", json=_payload()).raise_for_status().json()
+    connector_id = created["connector_id"]
+    path = f"/api/admin/connectors/downstream_mcp/{connector_id}"
+    client.post(f"{path}/publish").raise_for_status()
+    endpoint = "https://new.test/mcp"
+    probe = _probe((DownstreamConnectorValidationSucceeded(),), endpoint, _echo_catalog())
+    _install_probe(cast(FastAPI, client.app), probe)
+    metadata = {"display_name": "Accounting", "tool_name_prefix": "Accounts", "public_path": "/mcp/proxies/accounts"}
+    response = client.put(f"{path}/configuration", json={
+        "configuration": {"auth_mode": "none", "endpoint_url": endpoint}, "metadata": metadata,
+    }).raise_for_status()
+
+    assert len(probe.commands) == 1
+    assert response.json()["display_name"] == "Accounting"
+    assert response.json()["configured_secrets"] == []
+    stored = client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").raise_for_status().json()
+    assert metadata.items() <= stored.items()
+    assert stored["capability_description"] == created["capability_description"]
+    assert stored["endpoint_url"] == endpoint
+    assert stored["auth_mode"] == "none"
+    assert stored["publication_status"] == "unpublished"
+
+
+@pytest.mark.parametrize("extra", [
+    {"metadata": None}, {"metadata": {}}, {"metadata": {"display_name": None}},
+    {"metadata": {"display_name": 5}}, {"metadata": {"public_path": "/invalid"}},
+    {"metadata": {"bearer_token": "private-replacement"}}, {"metadata": {"tool_name_prefix": "a.b"}},
+    {"expected_revision": "a" * 64},
+])
+def test_invalid_combined_envelope_is_rejected_before_probe(validation_app: FastAPI, extra: dict[str, object]) -> None:
+    probe = ScriptedDownstreamMcpProbe(())
+    _install_probe(validation_app, probe)
+    with TestClient(validation_app) as client:
+        response = client.put("/api/admin/connectors/downstream_mcp/alpha/configuration", json={
+            "configuration": _payload()["configuration"], **extra,
+        })
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_configuration_request"}}
+    assert not probe.commands
+
+
+def test_metadata_patch_during_combined_discovery_wins_without_replacing_the_connection() -> None:
+    client = _client()
+    created = client.post("/api/admin/connectors/mcp", json=_payload()).raise_for_status().json()
+    connector_id = created["connector_id"]
+
+    class ConcurrentPatch(ScriptedDownstreamMcpProbe):
+        async def probe(self, configuration: DownstreamMcpConnectionConfiguration) -> ProbeCapabilities:
+            async with AsyncClient(transport=ASGITransport(app=client.app), base_url="http://testserver") as other:
+                patch = await other.patch(f"/api/admin/connectors/mcp/{connector_id}", json={"display_name": "Concurrent"})
+                patch.raise_for_status()
+            return ProbeCapabilities(capabilities=_echo_catalog(), endpoint_url=created["endpoint_url"])
+
+    _install_probe(cast(FastAPI, client.app), ConcurrentPatch(()))
+    response = client.put(f"/api/admin/connectors/downstream_mcp/{connector_id}/configuration", json={
+        "configuration": {"auth_mode": "none", "endpoint_url": created["endpoint_url"]},
+        "metadata": {"display_name": "Rejected", "tool_name_prefix": "Rejected"},
+    })
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "connector_conflict"
+    stored = client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").raise_for_status().json()
+    assert stored == {**created, "display_name": "Concurrent"}
+
+
+def test_combined_save_requires_admin_access() -> None:
+    response = _client(admin=False).put("/api/admin/connectors/downstream_mcp/alpha/configuration", json=_payload())
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(("field", "conflict_code"), [
+    ("public_path", "public_path_conflict"), ("tool_name_prefix", "public_tool_name_conflict"),
+])
+def test_combined_conflict_preserves_both_sections(field: str, conflict_code: str) -> None:
+    client = _client(capabilities=_echo_catalog())
+    first = client.post("/api/admin/connectors/mcp", json=_payload()).raise_for_status().json()
+    second = _payload()
+    second["metadata"].update(display_name="Bravo", public_path="/mcp/proxies/bravo")
+    other = client.post("/api/admin/connectors/mcp", json=second).raise_for_status().json()
+    for connector in (first, other):
+        client.post(f"/api/admin/connectors/downstream_mcp/{connector['connector_id']}/publish").raise_for_status()
+    connector_id = first["connector_id"]
+    inventory = f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}"
+    before = client.get(inventory).raise_for_status().json()
+    response = client.put(f"/api/admin/connectors/downstream_mcp/{connector_id}/configuration", json={
+        "configuration": {"auth_mode": "none", "endpoint_url": first["endpoint_url"]},
+        "metadata": {field: other[field], "display_name": "Rejected"},
+    })
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == conflict_code
+    assert client.get(inventory).raise_for_status().json() == before
 
 
 def test_invalid_configuration_does_not_echo_credentials_or_change_the_connection() -> None:
@@ -185,8 +284,18 @@ def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
         kind = next(parameter["schema"] for parameter in operation["parameters"] if parameter["name"] == "connector_kind")
         allowed = set(kind["enum"]) if "enum" in kind else {kind["const"]}
         assert allowed == kinds
-    assert save["requestBody"] == validate["requestBody"]
-    body = save["requestBody"]["content"]["application/json"]["schema"]
+    body = validate["requestBody"]["content"]["application/json"]["schema"]
+    native, downstream = save["requestBody"]["content"]["application/json"]["schema"]["anyOf"]
+    assert native["properties"] == body["properties"]
+    assert "metadata" not in body["properties"]
+    assert downstream["required"] == ["configuration"]
+    assert not downstream["additionalProperties"]
+    assert set(downstream["properties"]) == {"configuration", "metadata"}
+    assert downstream["properties"]["configuration"]["additionalProperties"] == {"type": "string"}
+    metadata = downstream["properties"]["metadata"]
+    assert metadata["minProperties"] == 1
+    assert not metadata["additionalProperties"]
+    assert set(metadata["properties"]) == {"display_name", "public_path", "capability_description", "tool_name_prefix"}
     assert body["required"] == ["configuration"]
     assert not body["additionalProperties"]
     scalar = body["properties"]["configuration"]["additionalProperties"]
@@ -217,9 +326,19 @@ async def test_new_connector_immediately_exposes_probed_catalog() -> None:
     assert created.json()['health']['status'] == 'healthy'
 
 @pytest.mark.asyncio
-async def test_create_persists_canonical_endpoint_returned_by_probe() -> None:
+async def test_create_rejects_redirect_with_static_credentials() -> None:
     client = _client(canonical_endpoint_url='https://example.test/mcp/')
     response = client.post('/api/admin/connectors/mcp', json=_payload())
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "unsafe_redirect"
+
+
+@pytest.mark.asyncio
+async def test_anonymous_create_persists_canonical_endpoint_returned_by_probe() -> None:
+    client = _client(canonical_endpoint_url='https://example.test/mcp/')
+    payload = _payload()
+    payload["configuration"] = {"auth_mode": "none", "endpoint_url": "https://example.test/mcp"}
+    response = client.post('/api/admin/connectors/mcp', json=payload)
     assert response.status_code == 201
     assert response.json()['endpoint_url'] == 'https://example.test/mcp/'
     connector_id = response.json()['connector_id']
@@ -392,7 +511,7 @@ def test_metadata_patch_succeeds_when_downstream_is_unreachable(display_name: st
 async def test_failed_update_retains_prior_configuration() -> None:
     client = _client(validation_results=(DownstreamConnectorValidationSucceeded(), DownstreamConnectorValidationFailed(code='endpoint_not_found')))
     created = client.post('/api/admin/connectors/mcp', json=_payload()).json()
-    response = client.put(f"/api/admin/connectors/downstream_mcp/{created['connector_id']}/configuration", json={"configuration": {'auth_mode': 'static_bearer', 'endpoint_url': 'https://changed.example.test/mcp', 'bearer_token': 'replacement'}})
+    response = client.put(f"/api/admin/connectors/downstream_mcp/{created['connector_id']}/configuration", json={"metadata": {"display_name": "Rejected"}, "configuration": {'auth_mode': 'static_bearer', 'endpoint_url': 'https://changed.example.test/mcp', 'bearer_token': 'replacement'}})
     retained = client.get(f"/api/admin/connectors/inventory/downstream_mcp/{created['connector_id']}").json()
     assert response.status_code == 422
     assert response.json()['detail']['code'] == 'endpoint_not_found'

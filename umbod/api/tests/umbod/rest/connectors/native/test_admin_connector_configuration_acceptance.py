@@ -115,6 +115,20 @@ def test_configuration_requires_json_media_type(
     assert validation_client.get(url).json()["configured"] is False
 
 
+@pytest.mark.parametrize(("method", "suffix"), [("PUT", ""), ("POST", "/validations")])
+def test_downstream_metadata_is_not_accepted_for_native_settings(
+    validation_client: TestClient, method: str, suffix: str,
+) -> None:
+    url = "/api/admin/connectors/native/slack/configuration"
+    response = validation_client.request(method, url + suffix, json={
+        "configuration": {"workspace_name": "Acme", "bot_token": "xoxb-valid", "default_channel_id": "C123"},
+        "metadata": {"display_name": "Renamed"},
+    })
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_configuration_request"}}
+    assert validation_client.get(url).json()["configured"] is False
+
+
 @pytest.mark.parametrize("secret", ["", "  ", "**********", None, {"clear": True}])
 def test_ambiguous_secret_changes_do_not_replace_credentials(validation_client: TestClient, secret: object) -> None:
     url = "/api/admin/connectors/native/slack/configuration"
@@ -175,7 +189,7 @@ def test_native_text_forms_and_typed_requests_round_trip_primitives(
         for change in ({"enabled": 1}, {"retries": 6}, {"ratio": "NaN"}, {"prefix": "UPPER"}, {"token": 10}):
             assert client.put(url, json={"configuration": {**values, **change}}).status_code == 422
         assert client.get(url).json() == saved.json()
-        form = {"enabled": "true", "retries": "3", "ratio": "0.5", "prefix": "team"}
+        form = {"enabled": "true", "retries": "3", "ratio": "0.5", "prefix": "team", "token": "new-token"}
         assert client.post(f"{url}/validations", json={"configuration": form}).raise_for_status().json()["valid"]
         updated = client.put(url, json={"configuration": form}).raise_for_status().json()
         assert updated["values"] == {"enabled": True, "retries": 3, "ratio": 0.5, "prefix": "team"}
@@ -192,6 +206,7 @@ def test_native_schema_and_strict_replacement_use_the_same_constraints(
     registrations: list[ConnectorRegistration],
 ) -> None:
     registrations[0]["configuration_schema"] = ConstrainedConfiguration
+    registrations[0].pop("configuration_check")
     app = create_app(settings=in_memory_app_settings(), connector_registrations=registrations)
     url = "/api/admin/connectors/native/slack/configuration"
     with TestClient(app) as client:
@@ -343,32 +358,57 @@ def test_admin_views_existing_configuration_without_secret_value(client: TestCli
     assert "xoxb-secret" not in response.text
 
 
-def test_admin_updates_non_secret_fields_without_replacing_existing_secret(
-    client: TestClient,
+@pytest.mark.parametrize(("method", "suffix"), [("PUT", ""), ("POST", "/validations")])
+def test_changed_public_fields_require_fresh_credentials_before_check(
+    registrations: list[ConnectorRegistration], method: str, suffix: str,
 ) -> None:
-    client.put(
-        "/api/admin/connectors/native/slack/configuration",
-        json={
-            "configuration": {
-                "workspace_name": "Acme",
-                "bot_token": "xoxb-secret",
-                "default_channel_id": "C123",
-            }
-        },
-    )
+    calls: list[str] = []
 
-    response = client.put(
-        "/api/admin/connectors/native/slack/configuration",
-        json={"configuration": {"workspace_name": "Acme Support", "default_channel_id": "C789"}},
-    )
+    def check(configuration: SlackAdminConfiguration) -> bool:
+        calls.append(configuration.workspace_name)
+        return True
 
-    assert response.status_code == 200
-    assert response.json()["configured_secrets"] == ["bot_token"]
-    assert response.json()["values"] == {
-        "workspace_name": "Acme Support",
-        "default_channel_id": "C789",
-    }
-    assert "xoxb-secret" not in response.text
+    registrations[0]["configuration_check"] = check
+    url = "/api/admin/connectors/native/slack/configuration"
+    values = {"workspace_name": "Acme", "default_channel_id": "C123"}
+    with TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=registrations)) as client:
+        saved = client.put(url, json={"configuration": {**values, "bot_token": "private"}}).raise_for_status()
+        response = client.request(method, url + suffix, json={"configuration": {**values, "workspace_name": "Other"}})
+        assert response.status_code == 422
+        assert response.json() == {"detail": {"code": "fresh_credentials_required"}}
+        assert calls == ["Acme"]
+        assert client.get(url).json() == saved.json()
+
+
+@pytest.mark.parametrize(("replacement", "status", "code"), [
+    ("rejected", 422, "configuration_invalid"), ("timeout", 503, "configuration_unavailable"),
+])
+def test_save_rechecks_after_diagnostic_and_preserves_prior_settings_on_failure(
+    registrations: list[ConnectorRegistration], replacement: str, status: int, code: str,
+) -> None:
+    calls: list[str] = []
+
+    def check(configuration: SlackAdminConfiguration) -> ConnectorConfigurationCheckResult:
+        token = configuration.bot_token.get_secret_value()
+        calls.append(token)
+        if len(calls) <= 2:
+            return ConnectorConfigurationCheckResult(valid=True)
+        if token == "timeout":
+            raise TimeoutError("sensitive exception")
+        return ConnectorConfigurationCheckResult(valid=False, message=token, field_messages={"sensitive field": token})
+
+    registrations[0]["configuration_check"] = check
+    url = "/api/admin/connectors/native/slack/configuration"
+    values = {"workspace_name": "Acme", "default_channel_id": "C123"}
+    with TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=registrations)) as client:
+        saved = client.put(url, json={"configuration": {**values, "bot_token": "original"}}).raise_for_status()
+        body = {"configuration": {**values, "bot_token": replacement}}
+        assert client.post(url + "/validations", json=body).raise_for_status().json()["valid"]
+        response = client.put(url, json=body)
+        assert response.status_code == status
+        assert response.json() == {"detail": {"code": code}}
+        assert client.get(url).json() == saved.json()
+        assert calls == ["original", replacement, replacement]
 
 
 @pytest.mark.parametrize(
@@ -477,8 +517,8 @@ def test_admin_checks_invalid_configuration_without_saving_it(client: TestClient
     assert response.status_code == 200
     assert response.json() == {
         "valid": False,
-        "message": "Slack bot token is invalid.",
-        "field_messages": {"bot_token": "Use a valid Slack bot token."},
+        "message": "Check the settings and credentials.",
+        "field_messages": {},
     }
     assert current_response.json()["configured"] is False
 
@@ -499,7 +539,7 @@ def test_admin_checks_configuration_with_existing_secret_when_secret_is_omitted(
 
     response = client.post(
         "/api/admin/connectors/native/slack/configuration/validations",
-        json={"configuration": {"workspace_name": "Acme Support", "default_channel_id": "C789"}},
+        json={"configuration": {"workspace_name": "Acme", "default_channel_id": "C123"}},
     )
 
     assert response.status_code == 200
@@ -539,12 +579,12 @@ def test_admin_cannot_check_configuration_for_connector_that_is_not_available(
 def check_slack_configuration(
     configuration: SlackAdminConfiguration,
 ) -> ConnectorConfigurationCheckResult:
-    if configuration.bot_token.get_secret_value() == "xoxb-valid":
+    if configuration.bot_token.get_secret_value() in {"xoxb-valid", "xoxb-secret", "xoxb-replacement"}:
         return ConnectorConfigurationCheckResult(valid=True)
     return ConnectorConfigurationCheckResult(
         valid=False,
-        message="Slack bot token is invalid.",
-        field_messages={"bot_token": "Use a valid Slack bot token."},
+        message="Sensitive diagnostics",
+        field_messages={configuration.bot_token.get_secret_value(): "Remote response"},
     )
 
 

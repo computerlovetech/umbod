@@ -13,7 +13,7 @@ description: Domain handlers and registration for discovery, inspection and chan
 - [skill_setup.py](./skill_setup.py) — Prepare browser review and recover shared setup status without exposing the proposal or authorizing a save.
 - [skill_sources.py](./skill_sources.py) — Discover types and sources, inspect publication status and stage a preview without publishing.
 - [discovery.py](./discovery.py) — Connector and group inventory, permission targets, published skills, registry search, observed users and namespaces.
-- [connectors.py](./connectors.py) — Configuration and publication handlers with readiness checks for native, downstream and portable connectors.
+- [connectors.py](./connectors.py) — Connector inspection, publication and configuration contracts, including portable tool policies and connector-wide description changes.
 - [bindings.py](./bindings.py) — Adds pinned binding readiness and setup requirements to configuration reads. Registers version-bound removal as a direct, human-confirmed configuration change.
 - [deletion.py](./deletion.py) — Direct, human-confirmed removal of downstream MCP and managed portable connectors.
 - [downstream.py](./downstream.py) — Downstream connectivity, authentication and shared discovery.

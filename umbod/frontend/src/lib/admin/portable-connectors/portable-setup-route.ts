@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { approvalUnavailableSchema } from '../configuration-contract.js';
 import { connectorProposalPath, type ProposalAction } from '../infrastructure/connector-proposal-path.js';
 import { AuthenticationRequiredError, HttpError, SchemaValidationError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
 import { approvalLocationSchema, portableSetupApprovalSchema, portableSetupIdSchema, portableSetupReviewSchema, type PortableSetupApproval, type PortableSetupReview } from './domain/portable-setup.js';
@@ -14,6 +15,7 @@ function failure(error: unknown): PortableSetupResult {
   if (error instanceof AuthenticationRequiredError) return { kind: 'unavailable' };
   if (!(error instanceof HttpError)) return { kind: 'unknown' };
   if ([401, 403, 404].includes(error.status)) return { kind: 'unavailable' };
+  if (error.status === 503 && approvalUnavailableSchema.safeParse(error.body).success) return { kind: 'check_unavailable' };
   if (error.status !== 422) return { kind: 'unknown' };
   const details = validationDetails.safeParse(error.body);
   const fields = details.data?.detail.flatMap(({ loc }) => {

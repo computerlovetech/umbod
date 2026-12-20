@@ -8,7 +8,7 @@ const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
 const proposal: McpProposal = { status: 'waiting_for_user', setup_id: id, operation: 'create', connector_id: '', authentication: { auth_type: 'unspecified' }, credential_action: 'preserve', credential_configured: false, endpoint_url: 'https://provider.test/mcp', display_name: 'Acme', capability_description: 'Search projects', tool_name_prefix: 'Project_Kit', public_path: '/mcp/proxies/work-tools', expires_at: '2099-10-10T12:00:00Z' };
 
 test('loading a pending review automatically hands only the ID to Administration', async (): Promise<void> => {
-  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve(proposal), cancel: () => Promise.resolve({ status: 'needs_attention', reason: 'cancelled' }) };
+  const api: McpSetup = { reprepare: vi.fn(), approve: vi.fn(), get: () => Promise.resolve(proposal), cancel: () => Promise.resolve({ status: 'needs_attention', reason: 'cancelled' }) };
   const configure = vi.fn();
   const state = new McpSetupReviewState(id, api, vi.fn(), configure);
   await state.load();
@@ -19,13 +19,14 @@ test('loading a pending review automatically hands only the ID to Administration
 test.each(['https://provider.test/mcp?version=1', 'http://127.0.0.1:8080/mcp'])('preserves a saved shared endpoint: %s', (endpoint: string): void => {
   const review = mcpSetupReviewSchema.parse({
     ...proposal, operation: 'configure', connector_id: 'tracker', endpoint_url: endpoint,
+    review_version: 0, current_endpoint_url: endpoint, current_authentication: { auth_type: 'none', authorization_mode: 'shared' },
     authentication: { auth_type: 'none', authorization_mode: 'shared' }
   });
   expect(review).toMatchObject({ endpoint_url: endpoint });
 });
 
 test.each(['expired', 'cancelled', 'deleted', 'configuration_changed'] as const)('does not open Administration for %s requests', async (reason): Promise<void> => {
-  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve({ status: 'needs_attention', reason }), cancel: vi.fn() };
+  const api: McpSetup = { reprepare: vi.fn(), approve: vi.fn(), get: () => Promise.resolve({ status: 'needs_attention', reason }), cancel: vi.fn() };
   const configure = vi.fn();
   const state = new McpSetupReviewState(id, api, vi.fn(), configure);
   await state.load();
@@ -35,7 +36,7 @@ test.each(['expired', 'cancelled', 'deleted', 'configuration_changed'] as const)
 
 test('failed navigation waits for explicit retry', async (): Promise<void> => {
   const configure = vi.fn().mockRejectedValueOnce(new Error('Navigation failed'));
-  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve(proposal), cancel: vi.fn() };
+  const api: McpSetup = { reprepare: vi.fn(), approve: vi.fn(), get: () => Promise.resolve(proposal), cancel: vi.fn() };
   const state = new McpSetupReviewState(id, api, vi.fn(), configure);
   await state.load();
   expect(state.failed).toBe(true);
@@ -46,7 +47,7 @@ test('failed navigation waits for explicit retry', async (): Promise<void> => {
 });
 
 test('a locally expired proposal never enters the wizard', async (): Promise<void> => {
-  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve({ ...proposal, expires_at: '2000-01-01T00:00:00Z' }), cancel: vi.fn() };
+  const api: McpSetup = { reprepare: vi.fn(), approve: vi.fn(), get: () => Promise.resolve({ ...proposal, expires_at: '2000-01-01T00:00:00Z' }), cancel: vi.fn() };
   const configure = vi.fn();
   const state = new McpSetupReviewState(id, api, vi.fn(), configure);
   await state.load();
@@ -84,7 +85,7 @@ test('a failed Administration recheck ends the handoff instead of reopening it',
 });
 
 test.each(['shared', 'personal'] as const)('registered %s setup opens only its connector', async (authorization_mode): Promise<void> => {
-  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve({ status: 'registered', connector_id: 'acme', authorization_mode }), cancel: vi.fn() };
+  const api: McpSetup = { reprepare: vi.fn(), approve: vi.fn(), get: () => Promise.resolve({ status: 'registered', connector_id: 'acme', authorization_mode }), cancel: vi.fn() };
   const open = vi.fn();
   const configure = vi.fn();
   const state = new McpSetupReviewState(id, api, open, configure);

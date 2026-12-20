@@ -4,7 +4,7 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from ..contracts import PreparedPortableConnector
 from ..ports import PortableExecutionError, PortableExecutionTimeout
 from ..validation import json_snapshot
-from .catalog_models import SavedConfiguration
+from .catalog_models import SavedConfiguration, StaleConfiguration
 from .evidence import runtime_inventory_tools
 from .inventory_registry import MANAGED_TARGETS
 from .pinned_source import PinnedPortableBundle, PinnedPortableBundleReader, PinnedPortableSourceUnavailable
@@ -52,14 +52,16 @@ class ManagedPortableReadiness:
             return "unavailable"
 
     async def check_proposed(
-        self, connector_id: UUID, configuration: SavedConfiguration,
+        self, connector_id: UUID, revision_id: UUID, configuration: SavedConfiguration,
     ) -> ConnectorConfigurationCheckResult:
         bundle = await self._source_reader.read_pinned_bundle(connector_id)
+        if bundle.pin.revision.revision_id != revision_id:
+            raise StaleConfiguration()
         prepared = await prepare_portable_bundle(self._runtime, bundle)
         result = await self._runtime.check_configuration(prepared, dict(configuration.values))
         current = await self._source_reader.read_pinned_targets(connector_id)
         if current.pin != bundle.pin:
-            raise PortableExecutionError("Portable connector revision changed during configuration check")
+            raise StaleConfiguration()
         return result
 
     async def prepare_pinned(self, connector_id: UUID) -> PreparedPortableConnector | PortableReadinessMissing:

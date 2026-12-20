@@ -6,9 +6,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from pydantic import SecretStr, ValidationError
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher, UnavailableConfigurationCipher
+from tests.support.portable_configuration import valid_settings
 from tests.support.portable_inventory import http_inventory
 from tests.umbod.core.filesystem.test_database_persistence import FailingCommitDatabase
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
@@ -18,6 +20,9 @@ from umbod.core.connectors.portable.drafts import (
 )
 from umbod.core.connectors.portable.drafts.queries import revision_filter
 from umbod.core.connectors.portable.drafts.schema import REVISION_TABLE
+from umbod.core.connectors.portable.managed.catalog_models import SavedConfiguration, StaleConfiguration
+from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
+from umbod.core.connectors.portable.managed.configuration import save_configuration
 from umbod.core.connectors.portable.managed.catalog_store import ConfigurationSnapshot, DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.target_binding_store import RemoveBinding
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
@@ -345,12 +350,42 @@ async def test_header_token_is_unavailable_after_stored_origin_changes() -> None
 
 
 @pytest.mark.asyncio
+async def test_binding_add_then_remove_during_check_rolls_back_ready_settings(catalog_database: Database) -> None:
+    fixture = await _prepare(catalog_database)
+    catalog = DatabaseManagedConnectorCatalogStore(catalog_database)
+    store = DatabasePortableHttpAuthenticationStore(catalog_database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+    before = await catalog.read_configuration(fixture.connector_id)
+    calls: list[UUID] = []
+
+    async def concurrent(connector_id: UUID, revision_id: UUID, settings: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+        calls.append(revision_id)
+        assert settings.values == {}
+        await store.put(fixture.key, _AUTHENTICATION)
+        version = (await store.read(connector_id)).configured[_TARGET].version
+        await store.delete_version(fixture.key, version)
+        return ConnectorConfigurationCheckResult(valid=True)
+
+    with pytest.raises(StaleConfiguration):
+        await save_configuration(
+            catalog, fixture.connector_id, {}, check=concurrent, targets=create_target_readiness(catalog_database, store),
+            expected_revision=before.revision, expected_active_revision_id=fixture.receipt.revision_id,
+            changes=(store.changes({_TARGET: _AUTHENTICATION}, {}),),
+        )
+
+    assert calls == [fixture.receipt.revision_id]
+    assert await catalog.read_configuration(fixture.connector_id) == before
+    assert not (await store.read(fixture.connector_id)).configured
+    assert await DatabaseManagedPortableReadinessStore(catalog_database).read_status(fixture.connector_id) == "not_configured"
+
+
+@pytest.mark.asyncio
 async def test_failed_configuration_commit_preserves_settings_binding_version_and_events(catalog_database: Database) -> None:
     fixture = await _prepare(catalog_database)
     catalog = DatabaseManagedConnectorCatalogStore(catalog_database)
     store = DatabasePortableHttpAuthenticationStore(catalog_database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     targets = create_target_readiness(catalog_database, store)
-    saved = await catalog.replace_with_targets(
+    saved = await save_configuration(
+        catalog, check=valid_settings,
         targets=targets,
         connector_id=fixture.connector_id, values={}, expected_revision=(await catalog.read_configuration(fixture.connector_id)).revision,
         expected_active_revision_id=fixture.receipt.revision_id, changes=(store.changes({_TARGET: _AUTHENTICATION}, {}),),
@@ -363,8 +398,8 @@ async def test_failed_configuration_commit_preserves_settings_binding_version_an
     failing = DatabaseManagedConnectorCatalogStore(FailingCommitDatabase(catalog_database, cancelled=False))
 
     with pytest.raises(RuntimeError, match="injected transaction failure"):
-        await failing.replace_with_targets(
-            fixture.connector_id, {}, targets=targets, expected_revision=saved.settings.revision, expected_active_revision_id=fixture.receipt.revision_id,
+        await save_configuration(
+            failing, fixture.connector_id, {}, check=valid_settings, targets=targets, expected_revision=saved.settings.revision, expected_active_revision_id=fixture.receipt.revision_id,
             changes=(store.changes({_TARGET: RemoveBinding.REMOVE}, {_TARGET: binding.version}),),
         )
 

@@ -1,3 +1,4 @@
+from umbod.core.connectors.configuration_submission import submit_configuration
 from umbod.core.identity import ConnectorIdentity
 from umbod.core.connectors.downstream_mcp.errors import (
     DownstreamConnectorConflictError,
@@ -5,6 +6,7 @@ from umbod.core.connectors.downstream_mcp.errors import (
 )
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
+    CredentialState,
     CreateConnectorDefinition,
     CreatePersonalOAuthConnectorDefinition,
     OAuthConnectorDefinition,
@@ -55,12 +57,21 @@ class DownstreamConnectorCreator:
         self._unit_of_work = unit_of_work
 
     async def create(self, request: CreateConnectorDefinition) -> ConnectorDefinition:
-        connector_id = self._ids.new_id()
-        await self._ensure_identity_available(connector_id)
-        prepared = await self._preparation.prepare_create(connector_id, request)
-        await self._ensure_public_path_available(prepared.definition)
-        await self._unit_of_work.create(self._aggregate(prepared, request.registration_source))
-        return prepared.definition
+        async def prepare() -> tuple[ConnectorDefinition, CredentialState]:
+            connector_id = self._ids.new_id()
+            await self._ensure_identity_available(connector_id)
+            candidate = self._preparation.create_candidate(connector_id, request)
+            await self._ensure_public_path_available(candidate[0])
+            return candidate
+
+        async def validate(candidate: tuple[ConnectorDefinition, CredentialState]) -> PreparedCatalogConnector:
+            return await self._preparation.prepare_update(*candidate)
+
+        async def commit(prepared: PreparedCatalogConnector) -> ConnectorDefinition:
+            await self._unit_of_work.create(self._aggregate(prepared, request.registration_source))
+            return prepared.definition
+
+        return await submit_configuration(prepare=prepare, validate=validate, commit=commit)
 
     async def create_personal_oauth(
         self, request: CreatePersonalOAuthConnectorDefinition
@@ -101,26 +112,14 @@ class DownstreamConnectorCreator:
             raise DownstreamPublicPathConflictError(definition.public_path)
 
     @staticmethod
-    def _aggregate(prepared: object, registration_source: RegistrationSource) -> CreateDownstreamConnectorAggregate:
-        if isinstance(prepared, PreparedCatalogConnector):
-            operation_names = tuple(
-                tool.identity.downstream_name for tool in prepared.snapshot.tools
-            )
-            return CreateDownstreamConnectorAggregate(
-                registration_source=registration_source,
-                definition=prepared.definition,
-                credential=ReplaceCredential(credential=prepared.credential),
-                catalog=ReplaceCatalog(snapshot=prepared.snapshot),
-                health=ReplaceHealth(health=prepared.health),
-                activation=ReconcileActivation(operation_names=operation_names),
-                publication=PreservePublication(),
-            )
+    def _aggregate(prepared: PreparedCatalogConnector, registration_source: RegistrationSource) -> CreateDownstreamConnectorAggregate:
+        operation_names = tuple(tool.identity.downstream_name for tool in prepared.snapshot.tools)
         return CreateDownstreamConnectorAggregate(
             registration_source=registration_source,
             definition=prepared.definition,
-            credential=DeleteCredential(),
-            catalog=DeleteCatalog(),
-            health=DeleteHealth(),
-            activation=ReconcileActivation(operation_names=()),
+            credential=ReplaceCredential(credential=prepared.credential),
+            catalog=ReplaceCatalog(snapshot=prepared.snapshot),
+            health=ReplaceHealth(health=prepared.health),
+            activation=ReconcileActivation(operation_names=operation_names),
             publication=PreservePublication(),
         )

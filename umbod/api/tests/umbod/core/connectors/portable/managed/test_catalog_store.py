@@ -10,7 +10,7 @@ from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_T
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventoryUnavailable, StaleConfiguration, UnknownConfigurationFields, UnsavedConfiguration,
 )
-from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore, KeepSettings
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
@@ -62,7 +62,7 @@ async def test_catalog_operations_raise_not_found_after_a_successful_lookup_of_a
 
 async def _save_missing(database: Database) -> None:
     await DatabaseManagedConnectorCatalogStore(database).replace_with_targets(
-        uuid4(), {}, expected_revision="0" * 64, expected_active_revision_id=uuid4(),
+        uuid4(), KeepSettings.UNCHANGED, expected_revision="0" * 64, expected_active_revision_id=uuid4(),
         changes=(), targets=configuration_targets(database),
     )
 
@@ -241,7 +241,7 @@ async def test_configuration_save_cannot_bypass_revision_check_with_empty_revisi
     connector_id = UUID(connector.connector_id)
     with pytest.raises(StaleConfiguration):
         await store.replace_with_targets(
-            connector_id, {}, expected_revision="", expected_active_revision_id=UUID(connector.revision_id),
+            connector_id, KeepSettings.UNCHANGED, expected_revision="", expected_active_revision_id=UUID(connector.revision_id),
             changes=(), targets=configuration_targets(catalog_database),
         )
     assert (await store.read_configuration(connector_id)).configuration is UnsavedConfiguration.NOT_SAVED
@@ -270,7 +270,7 @@ async def test_configuration_replacement_cannot_confirm_a_write_with_an_invalid_
     await _pin_configuration(catalog_database, managed_connector)
     with pytest.raises(ManagedConfigurationWriteUnconfirmed) as failure:
         await DatabaseManagedConnectorCatalogStore(catalog_database).replace_with_targets(
-            UUID(managed_connector.connector_id), {}, expected_revision="0" * 64,
+            UUID(managed_connector.connector_id), KeepSettings.UNCHANGED, expected_revision="0" * 64,
             expected_active_revision_id=UUID(managed_connector.revision_id), changes=(), targets=configuration_targets(catalog_database),
         )
 

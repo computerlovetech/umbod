@@ -4,6 +4,11 @@ from umbod.mcp.tools.errors import BuiltinToolRejected
 
 
 _REJECTION_DETAILS: dict[str, ToolErrorDetails] = {
+    "portable_tool_not_found": ToolErrorDetails(
+        code="portable_tool_not_found",
+        message="Inspect the connector and use its exact tool capability keys.",
+        issues=(),
+    ),
     "connector_not_found": ToolErrorDetails(
         code="connector_not_found",
         message="The connector was not found.",
@@ -88,4 +93,23 @@ def configuration_rejection_error(result: ConfigurationRejected) -> BuiltinToolR
         details.message,
         details=details,
         retry=RetryAdvice.AFTER_CORRECTION,
+    )
+
+
+def request_rejection_error(result: ConfigurationRejected) -> BuiltinToolRejected:
+    rejection = configuration_rejection_error(result)
+    issues = tuple(
+        issue.model_copy(
+            update={
+                "field": "request.connector.connector_id"
+                if issue.field == "connector_id"
+                else f"request.{issue.field}",
+            }
+        )
+        for issue in rejection.details.issues
+    )
+    return BuiltinToolRejected(
+        rejection.details.message,
+        details=rejection.details.model_copy(update={"issues": issues}),
+        retry=rejection.retry,
     )

@@ -123,7 +123,8 @@ class DatabasePortableHttpAuthenticationStore:
     async def _install_binding(
         self, session: DatabaseSession, target: ManagedTargetKey, authentication: PortableHttpAuthentication, declaration: ManagedHttpTargetDeclaration,
     ) -> UUID:
-        if target.target_id != declaration.target_id or not accepts_credentials(declaration, authentication):
+        _validate_authentication(declaration, authentication)
+        if target.target_id != declaration.target_id:
             raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TYPE_MISMATCH)
         version = uuid4()
         encrypted_token = self._protect_token(target, str(version), authentication, declaration.token_headers)
@@ -202,7 +203,7 @@ class DatabasePortableHttpAuthenticationStore:
         return binding_changes(
             HTTP_INVENTORY, edits, self.save_in_session, self._remove_in_session,
             lambda: PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED),
-            expected_versions, _binding_versions,
+            expected_versions, _binding_versions, HTTP_BINDINGS.revision_generations, _validate_authentication,
         )
 
     async def bearer_token_for(self, key: PortableHttpAuthenticationKey, version: UUID) -> SecretStr:
@@ -332,6 +333,11 @@ class DatabasePortableHttpAuthenticationStore:
             raise ManagedCatalogUnavailable() from None
         except Exception:
             raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED) from None
+
+
+def _validate_authentication(declaration: ManagedHttpTargetDeclaration, authentication: PortableHttpAuthentication) -> None:
+    if not accepts_credentials(declaration, authentication):
+        raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TYPE_MISMATCH)
 
 
 async def _binding_versions(session: ReadSession, connector_id: UUID, revision_id: UUID) -> dict[str, UUID]:

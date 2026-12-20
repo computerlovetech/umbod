@@ -1,20 +1,36 @@
 import { HttpError, isOperationalError, SchemaValidationError } from './infrastructure/transport';
 import {
-  formatConnectorConfigurationError,
   mapConnectorConfigurationApiResponse,
   type ConnectorConfigurationFailedPageData,
   type ConnectorConfigurationPageData
 } from './connectors';
+import { checkUnavailableSchema, freshCredentialsRequiredSchema } from './configuration-contract';
 import type { ConnectorConfiguration } from './connector-configuration';
 
 type NativeConfiguration = ConnectorConfiguration['native'];
 
-type SaveConnectorConfigurationResult = { status: 'saved' } | { status: 'failed'; errorMessage: string };
+const unconfirmed = 'Could not confirm the save. Reload the configuration before trying again.';
+
+type ConfigurationFailure = { status: 'failed'; errorMessage: string; reloadRequired: boolean };
+
+function configurationFailure(error: HttpError, saving: boolean): ConfigurationFailure {
+  if (error.status === 409) return { status: 'failed', errorMessage: 'Configuration changed. Reload before editing again.', reloadRequired: true };
+  if (error.status === 422 && freshCredentialsRequiredSchema.safeParse(error.body).success) {
+    return { status: 'failed', errorMessage: 'Re-enter credentials to use the changed settings, or restore the saved settings.', reloadRequired: false };
+  }
+  if (error.status === 400 || error.status === 422) return { status: 'failed', errorMessage: 'Check the settings and credentials, then try again.', reloadRequired: false };
+  if (error.status === 503 && checkUnavailableSchema.safeParse(error.body).success) {
+    return { status: 'failed', errorMessage: 'Configuration check is unavailable. Try again later.', reloadRequired: false };
+  }
+  return { status: 'failed', errorMessage: saving ? unconfirmed : 'Connector configuration could not be checked', reloadRequired: saving };
+}
+
+type SaveConnectorConfigurationResult = { status: 'saved' } | ConfigurationFailure;
 
 type CheckConnectorConfigurationResult =
   | { status: 'valid' }
   | { status: 'invalid'; message: string; fieldMessages: Record<string, string> }
-  | { status: 'failed'; errorMessage: string };
+  | ConfigurationFailure;
 
 const configurationLoadFailure: ConnectorConfigurationFailedPageData = {
   status: 'failed',
@@ -41,11 +57,9 @@ export async function saveConnectorConfiguration(
     await api.replace(connectorId, { configuration, ...(revision ? { expected_revision: revision } : {}) });
     return { status: 'saved' };
   } catch (error) {
-    if (error instanceof HttpError) {
-      return { status: 'failed', errorMessage: formatConnectorConfigurationError(error.body) };
-    }
+    if (error instanceof HttpError) return configurationFailure(error, true);
     if (!isOperationalError(error) && !(error instanceof SchemaValidationError && error.direction === 'inbound')) throw error;
-    return { status: 'failed', errorMessage: 'Connector configuration could not be saved' };
+    return { status: 'failed', errorMessage: unconfirmed, reloadRequired: true };
   }
 }
 
@@ -67,9 +81,9 @@ export async function checkConnectorConfiguration(
     };
   } catch (error) {
     if (error instanceof HttpError) {
-      return { status: 'failed', errorMessage: formatConnectorConfigurationError(error.body) };
+      return configurationFailure(error, false);
     }
     if (!isOperationalError(error)) throw error;
-    return { status: 'failed', errorMessage: 'Connector configuration could not be checked' };
+    return { status: 'failed', errorMessage: 'Connector configuration could not be checked', reloadRequired: false };
   }
 }

@@ -92,6 +92,13 @@ class ManagedConnectorConfiguration:
         return sha256(dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
+@dataclass(frozen=True, slots=True)
+class CheckedSettings:
+    connector_id: UUID
+    revision_id: UUID
+    values: tuple[tuple[str, str], ...] = field(repr=False)
+
+
 class StaleConfiguration(Exception):
     pass
 

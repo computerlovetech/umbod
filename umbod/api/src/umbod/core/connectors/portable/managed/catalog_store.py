@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from enum import Enum, auto
@@ -22,8 +22,7 @@ from umbod.core.persistence import (
 from ..drafts.queries import shared_draft_ids
 from .catalog import check_configuration
 from .catalog_models import (
-    ConfigurationRejection,
-    ConfigurationReplacementResult,
+    CheckedSettings,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
     ManagedPermissionTarget,
@@ -50,7 +49,7 @@ from .ports import (
     ManagedConnectorNotFound,
 )
 from .readiness_store import configuration_generation, install_configuration
-from .target_binding_store import BindingChange
+from .target_binding_store import BindingChange, PreparedBindingChange
 from .target_readiness import TargetReadiness, TargetReport
 from .schema import (
     ACTIVE_REVISION_CONNECTOR_ID,
@@ -285,22 +284,39 @@ class DatabaseManagedConnectorCatalogStore:
         ):
             raise ManagedCatalogUnavailable() from None
 
+    async def prepare_changes(
+        self, connector_id: UUID, expected_revision: str, expected_active_revision_id: UUID,
+        changes: tuple[BindingChange, ...],
+    ) -> tuple[ManagedConnectorConfiguration, tuple[PreparedBindingChange, ...]]:
+        try:
+            async with self._database.read_session() as session:
+                current = await _require_current(session, connector_id, expected_revision, expected_active_revision_id)
+                scope = require_pinned_read(await find_pinned_targets(session, connector_id))
+                if scope.pin.revision.revision_id != expected_active_revision_id:
+                    raise StaleConfiguration()
+                return current, tuple([await change(session, connector_id, scope) for change in changes])
+        except (
+            PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, PinnedPortableSourceUnavailable,
+            _InvalidManagedCatalogRow, UnsupportedManagedConfiguration,
+        ):
+            raise ManagedCatalogUnavailable() from None
+
     async def replace_with_targets(
-        self, connector_id: UUID, values: Mapping[str, object] | KeepSettings, *, expected_revision: str,
-        expected_active_revision_id: UUID, changes: tuple[BindingChange, ...], targets: TargetReadiness,
-    ) -> ConfigurationSnapshot | ConfigurationRejection:
+        self, connector_id: UUID, values: CheckedSettings | KeepSettings, *, expected_revision: str,
+        expected_active_revision_id: UUID, changes: tuple[PreparedBindingChange, ...], targets: TargetReadiness,
+    ) -> ConfigurationSnapshot:
         async with self._configuration_transaction() as session:
             scope = require_pinned_read(await find_pinned_targets(session, connector_id))
             if scope.pin.revision.revision_id != expected_active_revision_id:
                 raise StaleConfiguration()
-            result = await _replace_settings(session, connector_id, values, expected_revision)
-            if isinstance(result, _MissingConnectorRow):
-                raise ManagedConnectorNotFound()
-            if isinstance(result, ManagedConnectorConfiguration):
-                for change in changes:
-                    await change(session, connector_id, scope)
-                return await _snapshot(session, result, targets)
-            return result
+            current = await _require_current(session, connector_id, expected_revision, expected_active_revision_id)
+            if isinstance(values, CheckedSettings):
+                current = await _replace_settings(session, current, values)
+            elif values is not KeepSettings.UNCHANGED:
+                raise TypeError("Expected checked settings")
+            for change in changes:
+                await change(session, connector_id, scope)
+            return await _snapshot(session, current, targets)
 
     @asynccontextmanager
     async def _configuration_transaction(self) -> AsyncIterator[DatabaseSession]:
@@ -338,22 +354,26 @@ async def _current_configuration(
     return ManagedConnectorConfiguration(_summary(connector, True), fields, saved, pin, generation)
 
 
-async def _replace_settings(
-    session: DatabaseSession, connector_id: UUID, values: Mapping[str, object] | KeepSettings, expected_revision: str,
-) -> ConfigurationReplacementResult | _MissingConnectorRow:
+async def _require_current(
+    session: ReadSession, connector_id: UUID, expected_revision: str, expected_active_revision_id: UUID,
+) -> ManagedConnectorConfiguration:
     current = await _current_configuration(session, connector_id)
     if isinstance(current, _MissingConnectorRow):
-        return current
-    if current.revision != expected_revision:
+        raise ManagedConnectorNotFound()
+    if current.revision != expected_revision or current.active_revision_id != str(expected_active_revision_id):
         raise StaleConfiguration()
-    if values is KeepSettings.UNCHANGED:
-        return current
-    configuration = check_configuration(current.fields, values)
-    if not isinstance(configuration, SavedConfiguration):
-        return configuration
+    return current
+
+
+async def _replace_settings(
+    session: DatabaseSession, current: ManagedConnectorConfiguration, checked: CheckedSettings,
+) -> ManagedConnectorConfiguration:
+    if checked.connector_id != current.connector.connector_id or str(checked.revision_id) != current.active_revision_id:
+        raise StaleConfiguration()
+    configuration = SavedConfiguration(dict(checked.values))
     if configuration == current.configuration:
         return current
-    generation = await install_configuration(session, connector_id, configuration.values, ready=False)
+    generation = await install_configuration(session, checked)
     return replace(current, connector=replace(current.connector, configured=True), configuration=configuration, generation=generation)
 
 
