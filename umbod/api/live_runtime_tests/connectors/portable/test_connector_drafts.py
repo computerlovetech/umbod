@@ -1,7 +1,9 @@
 import os
+import re
 import ssl
 from hashlib import sha256
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import httpx2
@@ -9,6 +11,7 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextResourceContents
 
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.identity.portable import managed_id_from_permission_id
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
@@ -147,6 +150,136 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
             )
 
 
+def _extended_items_source(source: str) -> str:
+    return source.replace(
+        '"request_encoding": "form"', '"request_encoding": "multipart", "file_fields": {"image": "image/png"}',
+    ).replace(
+        'form_body={"name": "x"}',
+        'multipart_body={"fields": {"name": "x"}, "files": {"image": {"filename": "x.png", "base64": "AA=="}}}',
+    ).replace('    http_operations={', '''    http_operations={
+        "fetch": {"target": "api", "method": "GET", "path": ["items"]},
+        "refresh": {"target": "api", "method": "POST", "path": ["items", "refresh"]},''') + '''
+
+
+@connector.tool(name="list_items", description="List items.", input_schema={"type": "object"})
+async def list_items(*, configuration: dict[str, str], context: HttpContext) -> dict[str, object]:
+    return await context.call("fetch", path={}, query={})
+
+
+@connector.tool(name="refresh_items", description="Refresh items.", input_schema={"type": "object"})
+async def refresh_items(*, configuration: dict[str, str], context: HttpContext) -> dict[str, object]:
+    return await context.call("refresh", path={}, query={})
+'''
+
+
+async def _revision_operation(
+    author: Client[Any], operation: str, connector: dict[str, str], **pair: str,
+) -> dict[str, Any]:
+    tool = "admin_apply" if operation == "apply_portable_revision" else "admin_inspect"
+    response = await author.call_tool(tool, {"request": {"operation": operation, "connector": connector, **pair}})
+    assert response.structured_content is not None
+    return response.structured_content["result"]["result"]
+
+
+async def _review_extension(
+    author: Client[Any], admin: httpx2.Client, reference: dict[str, str], pair: dict[str, str], tokens: dict[str, str],
+) -> None:
+    comparison = await _revision_operation(author, "inspect_portable_revision", reference, **pair)
+    assert comparison["disposition"] == "browser_review"
+    assert comparison["runtime_checks"] == "not_run"
+    assert comparison["http_targets"] == [{"target_id": "api", "action": "retain"}]
+    assert set(comparison["added_http_operations"]) == {"fetch", "refresh"}
+    assert comparison["changed_http_operations"] == ["change"]
+    assert set(comparison["added_tools"]) == {"list_items", "refresh_items"}
+    handoff = await _revision_operation(author, "apply_portable_revision", reference, **pair)
+    assert handoff["status"] == "review_required" and handoff["connector"] == reference
+    assert all(handoff[key] == value for key, value in pair.items())
+    url = urlsplit(handoff["review_url"])
+    assert url.path == "/admin/portable-connectors"
+    query = parse_qs(url.query, strict_parsing=True, keep_blank_values=True)
+    review_id, = query.pop("review_id")
+    assert re.fullmatch("[0-9a-f]{64}", review_id)
+    connector_id = str(managed_id_from_permission_id(reference["connector_id"]))
+    assert query == {"connector": [connector_id], **{key: [value] for key, value in pair.items()}}
+    endpoint = f"{_CATALOG}/{connector_id}"
+    report = checked(admin.post(f"{endpoint}/revision/inspect", json=pair))
+    dependencies = report["dependencies"]
+    assert dependencies["review_id"] == review_id
+    operations = {item["name"]: item for item in dependencies["operations"]}
+    assert operations.keys() == {"change", "fetch", "refresh"}
+    change = operations["change"]
+    assert {"request_encoding", "file_fields"} <= set(change["changed_fields"])
+    assert change["before"] == change["after"] == {"target": "api", "method": "PATCH", "path": "/items/{id}"}
+    assert dependencies["targets"][0]["action"] == "retain"
+    pending = await _revision_operation(author, "read_portable_revision_status", reference)
+    assert pending["active_revision_id"] == pair["expected_active_revision_id"]
+    assert pending["candidate_revision_id"] == pair["candidate_revision_id"]
+    applied = checked(admin.post(f"{endpoint}/revision/apply", json={
+        **pair, "review_id": review_id, "http_authentication": {},
+    }))
+    assert applied["active_revision_id"] == pair["candidate_revision_id"]
+    status = await _revision_operation(author, "read_portable_revision_status", reference)
+    assert status["published"] and status["connector"] == reference
+    assert status["active_revision_id"] == pair["candidate_revision_id"]
+    updated = checked(admin.get(f"{endpoint}/configuration"))
+    assert updated["http_authentication"]["active_revision_id"] == pair["candidate_revision_id"]
+    results = (comparison, handoff, report, pending, applied, status, updated)
+    assert all(value not in str(results) for value in tokens.values())
+
+
+async def _extend_published_items(
+    author: Client[Any], admin: httpx2.Client, draft_id: str, receipt: dict[str, Any], source: str, tokens: dict[str, str],
+) -> None:
+    reference = {"connector_kind": "portable", "connector_id": receipt["connector_id"]}
+    connector_id = managed_id_from_permission_id(reference["connector_id"])
+    capabilities = f"{_CATALOG}/{connector_id}/capabilities?include=tools"
+    checked(admin.patch(capabilities, json={"operations": [{
+        "operation": "set_capability_activation", "capability_kind": "tool",
+        "capability_key": "rename", "activation_status": "enabled",
+    }]}))
+    group_id = f"finance-{uuid4().hex}"
+    capability = {"connector_id": reference["connector_id"], "capability_kind": "tool", "capability_key": "rename"}
+    added = {**capability, "capability_key": "list_items"}
+    register_group(admin, group_id)
+    try:
+        patch_connector_grants(admin, group_id, {"capabilities": [{**capability, "permission_status": "enabled"}]})
+        saved = await author.call_tool(_SAVE, {
+            "draft_id": draft_id, "expected_revision_id": receipt["revision_id"], "source": _extended_items_source(source),
+        })
+        assert saved.structured_content is not None
+        pair = {
+            "expected_active_revision_id": receipt["revision_id"],
+            "candidate_revision_id": saved.structured_content["revision_id"],
+        }
+        await _review_extension(author, admin, reference, pair, tokens)
+        tools = checked(admin.get(capabilities))["tools"]
+        assert {tool["name"]: tool["activation_status"] for tool in tools} == {
+            "rename": "enabled", "list_items": "disabled", "refresh_items": "disabled",
+        }
+        activated = await author.call_tool("admin_apply", {"request": {
+            "operation": "update_connector_configuration", "connector": reference,
+            "desired_state": {"operations": [{
+                "operation": "set_capability_activation", "capability_kind": "tool",
+                "capability_key": added["capability_key"], "activation_status": "enabled",
+            }]},
+        }})
+        assert activated.structured_content is not None
+        assert {item["capability_key"] for item in activated.structured_content["result"]["result"]["capabilities"]
+                if item["activation_status"] == "enabled"} == {"rename", "list_items"}
+        await author.call_tool("admin_apply", {"request": {
+            "operation": "update_group_permissions", "group_id": group_id,
+            "capabilities": [{"capability": added, "permission_status": "enabled"}],
+        }})
+        grants = checked(admin.get("/api/admin/permissions/group-grants", params={"group_id": group_id}))["grants"]
+        for item in (capability, added):
+            assert {"resource": {"kind": "connector_capability", **item}, "action": "use"} in grants
+    finally:
+        patch_connector_grants(admin, group_id, {"capabilities": [
+            {**item, "permission_status": "disabled"} for item in (capability, added)
+        ]})
+        admin.request("DELETE", "/api/admin/groups", json={"group_id": group_id}).raise_for_status()
+
+
 @pytest.mark.asyncio
 async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(runtime_endpoints: RuntimeEndpoints) -> None:
     if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
@@ -195,35 +328,13 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                 assert admin.post(f"{connector}/publish").status_code == 200
                 try:
                     assert checked(admin.get(f"{connector}/runtime"))["ready"]
-                    saved = await author.call_tool(_SAVE, {
-                        "draft_id": created.structured_content["draft_id"], "expected_revision_id": receipt["revision_id"],
-                        "source": source.replace(
-                            '"request_encoding": "form"', '"request_encoding": "multipart", "file_fields": {"image": "image/png"}',
-                        ).replace(
-                            'form_body={"name": "x"}',
-                            'multipart_body={"fields": {"name": "x"}, "files": {"image": {"filename": "x.png", "base64": "AA=="}}}',
-                        ),
-                    })
-                    assert saved.structured_content is not None
-                    pair = {
-                        "expected_active_revision_id": receipt["revision_id"],
-                        "candidate_revision_id": saved.structured_content["revision_id"],
-                    }
-                    report = checked(admin.post(f"{connector}/revision/inspect", json=pair))
-                    dependencies = report["dependencies"]
-                    change, = dependencies["operations"]
-                    assert change["name"] == "change"
-                    assert change["before"] == change["after"] == {"target": "api", "method": "PATCH", "path": "/items/{id}"}
-                    assert dependencies["targets"][0]["action"] == "retain"
-                    applied = checked(admin.post(f"{connector}/revision/apply", json={
-                        **pair, "review_id": dependencies["review_id"], "http_authentication": {},
-                    }))
-                    assert applied["active_revision_id"] == pair["candidate_revision_id"]
-                    updated = checked(admin.get(configuration_url))["http_authentication"]
-                    assert updated["active_revision_id"] == pair["candidate_revision_id"]
-                    assert updated["targets"][0]["token_headers"] == slots
+                    await _extend_published_items(author, admin, created.structured_content["draft_id"], receipt, source, tokens)
+                    updated = checked(admin.get(configuration_url))
+                    retained, = updated["http_authentication"]["targets"]
+                    assert retained["token_headers"] == slots
+                    assert retained["authentication"] == rotated["http_authentication"]["targets"][0]["authentication"]
+                    assert updated["values"] == rotated["values"]
                     assert checked(admin.get(f"{connector}/runtime"))["ready"]
-                    assert all(value not in str((updated, report, applied)) for value in tokens.values())
                 finally:
                     assert admin.post(f"{connector}/unpublish").status_code == 200
             finally:

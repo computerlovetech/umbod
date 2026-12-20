@@ -19,6 +19,7 @@ from .target_revision import BindingAction, BindingPlan, TargetRevisionPolicy
 
 class RevisionTarget(ManagedHttpTargetDeclaration):
     action: BindingAction
+    binding_exists: bool
     origin: str | None
     authentication_type: PortableHttpAuthenticationType | None
     token_endpoint: str | None
@@ -37,6 +38,7 @@ class OperationChange:
     name: str
     before: OperationRequest | None
     after: OperationRequest | None
+    changed_fields: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,11 +75,21 @@ def _request(operation: dict[str, JsonValue]) -> OperationRequest:
     return OperationRequest(str(operation["method"]), str(operation["target"]), "/" + "/".join(map(str, path)))
 
 
+def _changed_fields(before: dict[str, JsonValue], after: dict[str, JsonValue]) -> tuple[str, ...]:
+    return tuple(
+        key for key in sorted(before.keys() | after.keys())
+        if key not in before or key not in after or json_snapshot(before[key]) != json_snapshot(after[key])
+    )
+
+
 def _operation_changes(pair: CheckedRevisionPair) -> tuple[OperationChange, ...]:
     before = pair.baseline.manifest.http_operations
     after = pair.candidate.manifest.http_operations
     return tuple(
-        OperationChange(name, _request(before[name]) if name in before else None, _request(after[name]) if name in after else None)
+        OperationChange(
+            name, _request(before[name]) if name in before else None, _request(after[name]) if name in after else None,
+            _changed_fields(before[name], after[name]) if name in before and name in after else (),
+        )
         for name in sorted(before.keys() | after.keys())
         if name not in before or name not in after or json_snapshot(before[name]) != json_snapshot(after[name])
     )
@@ -90,7 +102,7 @@ def _target_changes(previous: PortableHttpAuthenticationSnapshot, plan: HttpBind
         approved = entry.authentication if entry and entry.available else None
         changes.append(RevisionTarget(
             **change.declaration.model_dump(),
-            action=change.action,
+            action=change.action, binding_exists=entry is not None,
             origin=approved.origin if approved else None,
             authentication_type=approved.authentication_type if approved else None,
             token_endpoint=approved.token_endpoint if approved else None,

@@ -16,7 +16,7 @@ description: Exact-revision submission, review, and application, administrator-o
 
 # Revision inspection
 
-- [revision_review.py](./revision_review.py) — Reviews an exact managed revision pair against the saved configuration, live catalog, and invocation policies without writing.
+- [revision_review.py](./revision_review.py) — Classifies exact revision pairs for direct application, target review or blocked changes against live configuration and policies.
 - [revision_inspection.py](./revision_inspection.py) — Revalidates two exact shared draft revisions and binds the report to their source receipts and validation profile.
 - [revision_comparison.py](./revision_comparison.py) — Reports structural contract changes and static blockers without executing handlers or changing saved configuration.
 

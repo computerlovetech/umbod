@@ -391,7 +391,7 @@ async def _register_administrator_operations(
             access, database, portable_administration, CapabilityMutation(database, descriptions, defaults), exposure,
             RevisionOperations(
                 access, authors, PortableConnectorDrafts(DatabaseDraftStore(database)), validation, revisions, revisions,
-                DatabaseRevisionApplicationStore(database, revision_targets(http_store)), open_admin_portable_runtime,
+                DatabaseRevisionApplicationStore(database, revision_targets(http_store)), open_admin_portable_runtime, setup.workspace_origin,
             ),
         ),
         PersonalToolOperations(

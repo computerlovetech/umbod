@@ -43,6 +43,7 @@
 
   beforeNavigate(({ from, to, cancel }) => {
     if (!from || !to || to.url.pathname !== from.url.pathname ||
+      (state.data.revisionPin && to.url.search !== from.url.search) ||
       to.url.searchParams.get('connector') !== from.url.searchParams.get('connector')) {
       if (state.configurationWizard?.saving) {
         cancel();

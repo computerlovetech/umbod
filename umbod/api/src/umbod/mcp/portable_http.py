@@ -91,16 +91,22 @@ class TargetChange(Model):
 
 class HttpComparison(Model):
     http_targets: tuple[TargetChange, ...]
+    added_http_operations: tuple[str, ...]
     changed_http_operations: tuple[str, ...]
+    removed_http_operations: tuple[str, ...]
     raw_http: bool
 
 
 def compare(report: PortableRevisionReviewReport[RevisionDependencies]) -> HttpComparison:
     dependencies = report.dependencies
     if not isinstance(dependencies, RevisionDependencies):
-        return HttpComparison(http_targets=(), changed_http_operations=(), raw_http=False)
+        return HttpComparison(
+            http_targets=(), added_http_operations=(), changed_http_operations=(), removed_http_operations=(), raw_http=False,
+        )
     return HttpComparison(
         http_targets=tuple(TargetChange(target_id=item.target_id, action=item.action) for item in dependencies.targets),
-        changed_http_operations=tuple(item.name for item in dependencies.operations),
+        added_http_operations=tuple(item.name for item in dependencies.operations if item.before is None),
+        changed_http_operations=tuple(item.name for item in dependencies.operations if item.before and item.after),
+        removed_http_operations=tuple(item.name for item in dependencies.operations if item.after is None),
         raw_http=dependencies.raw_http,
     )

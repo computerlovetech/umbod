@@ -17,7 +17,7 @@ from mcp.types import TextContent, ToolListChangedNotification
 from tests.support.connector_grant_http import patch_connector_grants
 from umbod.core.identity.portable import managed_id_from_permission_id
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
-from live_runtime_tests.support.exposure import Exposure, change_exposure
+from live_runtime_tests.support.exposure import Exposure, change_exposure, visible_search_matches
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
     _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SUBMIT, _VALIDATE,
@@ -54,11 +54,7 @@ class PortableToolAccess:
         return {item["tool_name"] for item in matches}
 
     async def search_matches(self) -> list[dict[str, Any]]:
-        response = await self.client.call_tool("search_tools", {
-            "query": _OPERATION, "connector_ids": [f"portable:{self.connector_id}"],
-        })
-        assert response.structured_content is not None
-        matches = response.structured_content["matches"]
+        matches = await visible_search_matches(self.client, query=_OPERATION, connector_ids=[f"portable:{self.connector_id}"])
         if self.exposure == "code_mode":
             for item in matches:
                 assert item["code_function_name"] == self.code_binding(item["operation_name"])
@@ -66,13 +62,9 @@ class PortableToolAccess:
 
     async def capability_description_visibility(self, description: str, query: str) -> tuple[bool, bool]:
         listed = {tool.name: tool for tool in await self.client.list_tools()}
-        matches = await self.client.call_tool("search_tools", {
-            "query": query, "connector_ids": [f"portable:{self.connector_id}"],
-        })
-        assert matches.structured_content is not None
-        manifest = listed["search_tools"].description or ""
+        matching_tools = await visible_search_matches(self.client, query=query, connector_ids=[f"portable:{self.connector_id}"])
+        manifest = (listed["search_tools"].description or "") if "search_tools" in listed else ""
         expected_name = f"portable.{UUID(self.connector_id).hex}.{_OPERATION}"
-        matching_tools = matches.structured_content["matches"]
         assert all(item["tool_name"] == expected_name for item in matching_tools)
         assert all(item["description"] == "Return a greeting." for item in matching_tools)
         assert all(
@@ -92,7 +84,7 @@ class PortableToolAccess:
     async def call_with_arguments(self, name: str, arguments: dict[str, str]) -> CallToolResult:
         if self.exposure == "code_mode":
             binding = self.code_binding(name.rsplit(".", 1)[1])
-            return await self.client.call_tool("execute_code", {"code": f"{binding}(arguments={arguments!r})"})
+            return await self.client.call_tool("execute_code", {"code": f"{binding}(arguments={arguments!r})"}, raise_on_error=False)
         if self.exposure == "deferred":
             return await self.client.call_tool("execute_tool", {"tool_name": name, "arguments": arguments}, raise_on_error=False)
         return await self.client.call_tool(name, arguments, raise_on_error=False)
@@ -111,7 +103,10 @@ class PortableToolAccess:
 
     async def assert_denied(self, name: str) -> None:
         result = await self.call(name)
-        if self.exposure == "code_mode":
+        if self.exposure == "code_mode" and result.is_error:
+            assert result.content[0].text == "Authorization failed for tool 'execute_code': not found or not authorized"
+            assert not result.structured_content
+        elif self.exposure == "code_mode":
             assert result.structured_content is not None
             assert result.structured_content["outcome"] == "failure"
             assert all(call["outcome"] == "failure" for call in result.structured_content["nested_calls"])

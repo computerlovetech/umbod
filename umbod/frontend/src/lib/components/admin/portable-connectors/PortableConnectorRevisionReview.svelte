@@ -35,6 +35,8 @@
     {@const { added, removed, changed } = report.tools}
     {@const changes = added.length + removed.length + changed.length}
     {@const schemaChanged = changed.some((tool) => tool.fields.some(({ field }) => field !== 'description'))}
+    <p class="notice"><strong>This update replaces shared code.</strong> Existing tools can behave differently even when their definitions and HTTP access stay the same.</p>
+    {#if added.length}<p>New tools start disabled.</p>{/if}
     {#if schemaChanged}
       <p class="notice"><strong>Tool schemas changed.</strong> {revisionSchemaWarning}</p>
     {/if}

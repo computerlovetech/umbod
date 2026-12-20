@@ -23,6 +23,9 @@
   {#each dependencies.operations as operation (operation.name)}
     <div>
       <p>{!operation.before ? 'Added' : !operation.after ? 'Removed' : 'Changed'} HTTP operation: <code>{operation.name}</code></p>
+      {#if operation.changed_fields.length}
+        <p>Changed fields: {operation.changed_fields.map((field) => field.replaceAll('_', ' ')).join(', ')}</p>
+      {/if}
       {#if operation.before}
         <p>Before: <code>{operation.before.method} {operation.before.target}{operation.before.path}</code></p>
       {/if}
@@ -39,6 +42,9 @@
       <p>{target.description}</p>
       {#if target.origin && target.authentication_type}
         <p>{target.action === 'configure' ? 'Previous' : 'Current'}: <strong>{target.origin}</strong> · {httpAuthenticationLabels[target.authentication_type]}</p>
+      {/if}
+      {#if target.binding_exists && !target.origin}
+        <p class="warning">The existing binding is unavailable. Applying this update permanently discards its saved credentials.</p>
       {/if}
       {#if target.token_endpoint}
         <p>Token endpoint: <code>{target.token_endpoint}</code></p>

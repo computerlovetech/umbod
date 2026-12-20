@@ -3,6 +3,8 @@ import { nullishOptional } from '../../infrastructure/schema.js';
 import { httpDependencies, httpReplacements } from './http-revision.js';
 
 const revisionId = z.uuidv4();
+const reviewId = z.string().regex(/^[0-9a-f]{64}$/);
+const revisionDependencies = z.strictObject({ review_id: reviewId, ...httpDependencies });
 
 export const portableActiveRevisionSchema = z.strictObject({ active_revision_id: revisionId });
 
@@ -20,9 +22,18 @@ export const portableRevisionPairSchema = z.strictObject({
   expected_active_revision_id: revisionId
 });
 
+export const portableRevisionPinSchema = portableRevisionPairSchema.extend({
+  connector: z.uuid(),
+  review_id: reviewId
+}).refine(({ expected_active_revision_id, candidate_revision_id }) =>
+  expected_active_revision_id !== candidate_revision_id
+).readonly();
+
+export type PortableRevisionPin = z.infer<typeof portableRevisionPinSchema>;
+
 export const portableRevisionApplySchema = z.union([
   portableRevisionPairSchema,
-  portableRevisionPairSchema.extend(httpReplacements)
+  portableRevisionPairSchema.extend({ review_id: reviewId, ...httpReplacements })
 ]);
 
 type JsonValue = z.infer<ReturnType<typeof z.json>>;
@@ -80,7 +91,7 @@ export const portableRevisionReportSchema = z.strictObject({
     schema_changed: z.boolean(),
     saved_configuration: z.enum(['not_required', 'retained', 'unsaved', 'rejected', 'not_checkable'])
   }),
-  dependencies: nullishOptional(httpDependencies),
+  dependencies: nullishOptional(revisionDependencies),
   blockers: z.array(blocker),
   prompts: z.literal('unsupported'),
   resources: z.literal('unsupported'),
@@ -119,6 +130,6 @@ export type PortableActiveRevision = z.infer<typeof portableActiveRevisionSchema
 export type PortableRevisionStatus = z.infer<typeof portableRevisionStatusSchema>;
 export type PortableRevisionPair = Readonly<z.infer<typeof portableRevisionPairSchema>>;
 export type PortableRevisionApply = z.infer<typeof portableRevisionApplySchema>;
-export type PortableRevisionDependencies = z.infer<typeof httpDependencies>;
+export type PortableRevisionDependencies = z.infer<typeof revisionDependencies>;
 export type PortableRevisionReport = z.infer<typeof portableRevisionReportSchema>;
 export type PortableRevisionReceipt = z.infer<typeof portableRevisionReceiptSchema>;

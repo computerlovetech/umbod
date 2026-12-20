@@ -16,9 +16,9 @@ from umbod.core.connectors.portable.managed.revision_application import (
 )
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore, DatabaseRevisionReviewStore
 from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
-from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReview
+from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReview, RevisionDisposition
 from umbod.core.connectors.portable.managed.revision_strategy import (
-    InvalidReplacements, RevisionContext, RevisionRequest, TargetRevisionPlan, TargetRevisionUnavailable,
+    InvalidReplacements, NoRevisionDependencies, RevisionContext, RevisionRequest, TargetRevisionPlan, TargetRevisionUnavailable,
 )
 from umbod.core.connectors.portable.managed.target_inventory import InventoryRegistry, TargetInventory
 from umbod.core.persistence import DatabaseSession, ReadSession, TransactionMode
@@ -58,6 +58,8 @@ class _LookupEvidence:
                 return InvalidReplacements()
             return _LookupWrite(command.edition, self.writes)
 
+        if self.edition == 0:
+            return TargetRevisionPlan("", NoRevisionDependencies(), prepare)
         return TargetRevisionPlan(f"{context.connector_id}:{self.edition}", self.edition, prepare)
 
 
@@ -94,6 +96,8 @@ async def test_lookup_strategy_drives_review_validation_and_transactional_writes
     request = _LookupRequest(command.connector_id, command.candidate_revision_id, original.revision_id, edition=1)
     report = await review.inspect(AUTHOR, request)
     assert report.dependencies == 2
+    assert report.disposition == RevisionDisposition.BROWSER_REVIEW
+    assert report.review_id == f"{command.connector_id}:2"
     reviewed = replace(request, review_id=f"{command.connector_id}:2")
     with pytest.raises(RevisionApplyError) as rejected:
         await application.apply(AUTHOR, reviewed)
@@ -163,6 +167,10 @@ async def test_mixed_revision_validates_every_part_before_writing_in_one_session
         assert plan.review == (3, 4)
         assert isinstance(plan.prepare(request), InvalidReplacements)
         assert not first.writes and not second.writes
+        second.edition = 0
+        incomplete = await registry.read(session, command.connector_id, scope)
+        with pytest.raises(TargetRevisionUnavailable):
+            incomplete.plan(context)
         second.edition = 3
         updated = (await registry.read(session, command.connector_id, scope)).plan(context)
         assert updated.review_id != plan.review_id

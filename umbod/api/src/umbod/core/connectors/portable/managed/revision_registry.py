@@ -39,6 +39,7 @@ class _Writes:
 @dataclass(frozen=True, slots=True)
 class _Evidence[Command, Part, Review]:
     entries: tuple[tuple[TargetKindId, TargetRevisionEvidence[Command, Part]], ...]
+    baseline_kinds: frozenset[TargetKindId]
     render: Callable[[str, tuple[Part, ...]], Review]
 
     def matches(self, targets: TargetInventory) -> bool:
@@ -46,15 +47,20 @@ class _Evidence[Command, Part, Review]:
 
     def plan(self, context: RevisionContext) -> TargetRevisionPlan[Command, Review]:
         plans = tuple((kind, evidence.plan(context)) for kind, evidence in self.entries)
+        required = self.baseline_kinds.union(ref.kind for ref in context.targets.references)
         identifiers: list[tuple[TargetKindId, str]] = []
         parts: list[Part] = []
         for kind, plan in plans:
             if isinstance(plan.review, NoRevisionDependencies):
+                if plan.review_id:
+                    raise TargetRevisionUnavailable()
                 continue
             if not plan.review_id:
                 raise TargetRevisionUnavailable()
             identifiers.append((kind, plan.review_id))
             parts.append(plan.review)
+        if not required.issubset(kind for kind, _ in identifiers):
+            raise TargetRevisionUnavailable()
         review_id = ""
         if identifiers:
             review_id = identifiers[0][1] if len(plans) == 1 else sha256(dumps(identifiers).encode()).hexdigest()
@@ -89,4 +95,4 @@ class RevisionStrategies[Command, Part, Review]:
     ) -> TargetRevisionEvidence[Command, Review]:
         self.inventory.require_complete(scope.targets)
         entries = [(entry.key.kind, await entry.strategy.read(session, connector_id, scope)) for entry in self.entries]
-        return _Evidence(tuple(entries), self.render)
+        return _Evidence(tuple(entries), frozenset(ref.kind for ref in scope.targets.references), self.render)

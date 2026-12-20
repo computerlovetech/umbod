@@ -1,5 +1,5 @@
 import { revisionTargets } from './revision-targets.js';
-import type { PortableRevisionApply, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from '#lib/admin/portable-connectors/domain/revision.js';
+import type { PortableRevisionApply, PortableRevisionPair, PortableRevisionPin, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { revisionFailure, revisionFailureCopy, shortRevision, type RevisionFailure, type RevisionRefreshFailure } from './portable-revision-feedback.js';
 
@@ -51,12 +51,14 @@ export class PortableRevisionState {
   #inspectionRequest: AbortController | undefined;
   #switchRequest: AbortController | undefined;
   #disposed = false;
+  #openOnLoad = true;
 
   constructor(
     private readonly connectorId: string,
     private readonly api: RevisionApi,
     private readonly localBusy: () => boolean,
-    private readonly refreshDetails: (signal: AbortSignal) => Promise<boolean>
+    private readonly refreshDetails: (signal: AbortSignal) => Promise<boolean>,
+    private readonly pin?: PortableRevisionPin
   ) {}
 
   get availability(): Availability { return this.#availability; }
@@ -66,12 +68,21 @@ export class PortableRevisionState {
   get refreshing(): boolean { return this.#refreshing; }
   get busy(): boolean { return this.#applying || this.#refreshing; }
   get refreshFailed(): boolean { return this.#refreshFailed; }
-  get notice(): Notice | undefined { return this.#outcome && outcomeNotice(this.#outcome); }
+  get notice(): Notice | undefined {
+    if (this.#outcome) return outcomeNotice(this.#outcome);
+    if (this.pin && this.#availability.phase === 'current' && !this.pair) {
+      return { kind: 'warning', message: revisionFailureCopy.stale };
+    }
+    return undefined;
+  }
   get activeRevisionId(): string | undefined {
     return this.#availability.phase === 'current' ? this.#availability.status.active_revision_id : this.#fallbackActive;
   }
   get pair(): PortableRevisionPair | undefined {
-    return this.#availability.phase === 'current' ? pairFor(this.#availability.status) : undefined;
+    if (this.#availability.phase !== 'current') return undefined;
+    const pair = pairFor(this.#availability.status);
+    if (this.pin && (this.pin.connector !== this.connectorId || !samePair(this.pin, pair))) return undefined;
+    return pair;
   }
   get canInspect(): boolean {
     return !!this.pair && !this.#inspection && !this.busy && !this.#refreshFailed && !this.localBusy();
@@ -79,9 +90,24 @@ export class PortableRevisionState {
   get canConfirm(): boolean {
     const inspection = this.#inspection;
     return inspection?.phase === 'reviewed' && !inspection.report.blockers.length &&
+      this.#matchesReport(inspection.pair, inspection.report) &&
       inspection.targets.every(({ review }) => review.valid) &&
       samePair(inspection.pair, this.pair) && !this.busy && !this.#refreshFailed && !this.localBusy();
   }
+
+  #matchesReport(pair: PortableRevisionPair, report: PortableRevisionReport): boolean {
+    return pair.expected_active_revision_id === report.active_revision_id &&
+      pair.candidate_revision_id === report.candidate_revision_id &&
+      (!this.pin || report.dependencies?.review_id === this.pin.review_id);
+  }
+
+  initialize = async (): Promise<void> => {
+    if (this.#disposed) return;
+    const availability = await this.#loadStatus();
+    if (!this.pin || !this.#openOnLoad || availability?.phase !== 'current') return;
+    this.#openOnLoad = false;
+    await this.inspect();
+  };
 
   reload = async (): Promise<void> => {
     if (this.#disposed || this.busy) return;
@@ -102,9 +128,18 @@ export class PortableRevisionState {
     try {
       const report = await this.api.inspectRevision(this.connectorId, pair, request.signal);
       if (this.#inspectionRequest !== request) return;
-      if (!samePair(pair, { expected_active_revision_id: report.active_revision_id, candidate_revision_id: report.candidate_revision_id })) {
+      if (!this.#matchesReport(pair, report)) {
         await this.#invalidateAndRefresh('stale');
         return;
+      }
+      if (this.pin) {
+        const status = await this.api.getRevisionStatus(this.connectorId, request.signal);
+        if (this.#inspectionRequest !== request) return;
+        if (!samePair(pair, pairFor(status))) {
+          this.#clearReview();
+          this.#availability = { phase: 'current', status };
+          return;
+        }
       }
       const targets = revisionTargets(report, this.cancelConfirmation);
       this.#inspection = { phase: 'reviewed', pair, report, targets };
@@ -142,6 +177,10 @@ export class PortableRevisionState {
     const inspection = this.#inspection;
     if (this.#disposed || !pair || !this.canConfirm || inspection?.phase !== 'reviewed' || pair !== inspection.pair) return;
     const input = inspection.targets.reduce<PortableRevisionApply>((command, { review }) => review.apply(command), pair);
+    if (this.pin && (!('review_id' in input) || input.review_id !== this.pin.review_id || !samePair(this.pin, input))) {
+      await this.#invalidateAndRefresh('stale');
+      return;
+    }
     this.#clearCredentials();
     const request = new AbortController();
     this.#switchRequest = request;
@@ -178,6 +217,7 @@ export class PortableRevisionState {
   }
 
   #clearReview(): void {
+    this.#openOnLoad = false;
     this.#clearCredentials();
     this.#inspectionRequest?.abort();
     this.#inspectionRequest = undefined;

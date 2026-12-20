@@ -6,6 +6,7 @@ import HttpDependencies from './PortableRevisionDependencies.svelte';
 
 export interface RevisionDraft {
   readonly valid: boolean;
+  readonly effects: readonly { target: string; summary: string; permanent: boolean }[];
   clear(): void;
   apply(command: PortableRevisionApply): PortableRevisionApply;
 }

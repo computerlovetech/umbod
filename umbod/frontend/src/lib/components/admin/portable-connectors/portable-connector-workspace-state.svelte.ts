@@ -1,6 +1,7 @@
 import { resolve } from '$app/paths';
 import type { ResolvedPathname } from '$app/types';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
+import type { PortableRevisionPin } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { connectorWorkspaceHref, connectorWorkspaceRoutes, portableRow, type PortableConnectorRow, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
 import { portableAccessFailure } from './portable-runtime-feedback.js';
@@ -14,6 +15,7 @@ import { targetEditors, type EditorStep } from './target-editors.js';
 export type PortableConnectorWorkspaceData = UnifiedConnectorInventory & {
   connectors: readonly PortableConnectorRow[];
   selected: PortableConnectorRow | undefined;
+  revisionPin?: PortableRevisionPin;
 };
 
 export class PortableConnectorConfigurationSelection {
@@ -87,7 +89,7 @@ export class PortableConnectorWorkspaceState {
       id, api,
       () => this.configurationWizard?.saving === true || this.#configurationBusy || runtime.writing || this.#pendingPublication !== undefined ||
         this.#pendingDeletion !== undefined,
-      (signal) => this.#refreshDetail(signal)
+      (signal) => this.#refreshDetail(signal), data.revisionPin
     );
     this.editors = targetEditors(
       () => this.#configurationBusy || runtime.writing || this.revision?.busy === true || this.#pendingPublication !== undefined || this.#pendingDeletion !== undefined
@@ -200,7 +202,7 @@ export class PortableConnectorWorkspaceState {
   initialize = (): (() => void) => {
     void this.runtime?.load();
     void this.tools?.load();
-    void this.revision?.reload();
+    void this.revision?.initialize();
     return this.dispose;
   };
 

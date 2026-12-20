@@ -14,7 +14,7 @@ from fastmcp import Client
 
 from tests.support.connector_grant_http import patch_connector_grants
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
-from live_runtime_tests.support.exposure import change_exposure
+from live_runtime_tests.support.exposure import change_exposure, visible_search_matches
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 
 ISSUER = "https://personal-runtime.kind.invalid"
@@ -476,8 +476,9 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
             assert revoked.is_error
             assert checked(fixture.get("/control"))["forwarded"] == before
             async with asyncio.timeout(10):
-                while await search(sales, "echo_owner"):
+                while any(match["operation_name"] == "echo_owner" for match in await visible_search_matches(sales, query="echo_owner")):
                     await asyncio.sleep(0.25)
+            assert echo not in {tool.name for tool in await sales.list_tools()}
             await change_exposure(
                 admin, "downstream_mcp", connector_id, ("admin", group), "deferred", "direct", (accounting, posting),
             )

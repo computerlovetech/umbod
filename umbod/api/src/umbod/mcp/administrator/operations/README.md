@@ -6,7 +6,7 @@ description: Domain handlers and registration for discovery, inspection and chan
 
 # Files
 
-- [revisions.py](./revisions.py) — Author-only managed portable revision status, offline comparison and exact revision application without HTTP targets.
+- [revisions.py](./revisions.py) — Portable revision status, offline comparison, direct application and pinned workspace review handoffs.
 - [__init__.py](./__init__.py) — Combines domain registrations into the three tool registries. Add new domains here, not in the dispatcher.
 - [github_apps.py](./github_apps.py) — List saved GitHub App connection identities without credential access.
 - [skill_lifecycle.py](./skill_lifecycle.py) — Validate registered source definitions, publish reviewed candidates and confirm deletion.

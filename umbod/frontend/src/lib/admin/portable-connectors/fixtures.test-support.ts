@@ -58,21 +58,21 @@ export const revisionDependencies: PortableRevisionDependencies = {
   review_id: 'a1'.repeat(32),
   raw_http: false,
   operations: [
-    { name: 'create_item', before: null, after: { method: 'POST', target: 'tracker', path: '/items' } },
-    { name: 'list_items', before: { method: 'GET', target: 'tracker', path: '/items' }, after: null },
+    { name: 'create_item', changed_fields: [], before: null, after: { method: 'POST', target: 'tracker', path: '/items' } },
+    { name: 'list_items', changed_fields: [], before: { method: 'GET', target: 'tracker', path: '/items' }, after: null },
     {
-      name: 'read_item', before: { method: 'GET', target: 'tracker', path: '/items/{id}' },
+      name: 'read_item', changed_fields: ['method', 'request_encoding'], before: { method: 'GET', target: 'tracker', path: '/items/{id}' },
       after: { method: 'DELETE', target: 'tracker', path: '/items/{id}' }
     }
   ],
   targets: [
-    { target_id: 'archive', description: 'Old records', token_headers: {}, action: 'remove',
+    { target_id: 'archive', description: 'Old records', binding_exists: true, token_headers: {}, action: 'remove',
       origin: 'https://old.example', authentication_type: 'none' },
-    { target_id: 'project', description: 'Project records', token_headers: { key: 'X-Key', client: 'X-Client' }, action: 'configure',
+    { target_id: 'project', description: 'Project records', binding_exists: true, token_headers: { key: 'X-Key', client: 'X-Client' }, action: 'configure',
       origin: 'https://previous.example', authentication_type: 'bearer' },
-    { target_id: 'search', description: 'Search records', token_headers: {}, action: 'retain',
+    { target_id: 'search', description: 'Search records', binding_exists: true, token_headers: {}, action: 'retain',
       origin: 'https://search.example', authentication_type: 'bearer' },
-    { target_id: 'tracker', description: 'Tracker records', token_headers: {}, action: 'configure',
+    { target_id: 'tracker', description: 'Tracker records', binding_exists: false, token_headers: {}, action: 'configure',
       origin: null, authentication_type: null }
   ]
 };

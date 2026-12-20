@@ -51,7 +51,10 @@ def target_proposals(configuration: TargetConfiguration) -> tuple[TargetProposal
 
 
 TARGET_LABELS = " or ".join(entry.label for entry in TARGETS.entries)
-REVISION_GUIDANCE = f"Use the administrator GUI if either revision has {TARGET_LABELS} targets."
+REVISION_GUIDANCE = (
+    "For review_required, present review_url unchanged. Only a signed-in administrator can review and apply there. "
+    "Never request credentials. Check read_portable_revision_status afterward; continue only if the requested candidate is active."
+)
 
 
 def inspect_targets(snapshot: PortableSetupSnapshot) -> TargetInspection:

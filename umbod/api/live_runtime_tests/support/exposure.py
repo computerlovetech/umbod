@@ -10,6 +10,16 @@ from live_runtime_tests.support.mcp import checked
 Exposure = Literal["direct", "deferred", "code_mode"]
 
 
+async def visible_search_matches(client: Client[Any], **query: object) -> list[dict[str, Any]]:
+    response = await client.call_tool("search_tools", query, raise_on_error=False)
+    if response.is_error:
+        assert response.content[0].text == "Authorization failed for tool 'search_tools': not found or not authorized"
+        assert not response.structured_content
+        return []
+    assert response.structured_content is not None
+    return response.structured_content["matches"]
+
+
 def _policy(exposure: Exposure, granting_groups: tuple[str, ...]) -> dict[str, object]:
     groups = {} if exposure == "direct" else {group: {"mode": exposure} for group in granting_groups}
     return {"mode": "direct", "groups": groups}

@@ -9,6 +9,7 @@ from json import loads
 from pathlib import Path
 from typing import Any, Literal, Never
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import httpx2
@@ -1194,8 +1195,13 @@ async def test_apply_portable_revision_checks_runtime_and_http_dependencies(monk
             assert _failure(replay)["error"]["code"] == "portable_active_revision_changed"
         else:
             assert status["active_revision_id"] == pair["expected_active_revision_id"]
-            expected = "portable_revision_apply_state_changed" if outcome == "http" else "portable_candidate_configuration_rejected"
-            assert _failure(result)["error"]["code"] == expected
+            if outcome == "invalid":
+                assert _failure(result)["error"]["code"] == "portable_candidate_configuration_rejected"
+            else:
+                handoff = _payload(result)["result"]["result"]
+                assert handoff["status"] == "review_required"
+                assert "read_portable_revision_status" in handoff["next_action"]
+                assert handoff["review_url"] in repr(result.content)
 
 
 @pytest.mark.parametrize("decision", ["approve", "deny", "replace"])
@@ -1258,9 +1264,16 @@ async def test_portable_binding_administration(monkeypatch: pytest.MonkeyPatch, 
             assert response.is_error and after == report
 
 
-async def test_revision_removing_http_target_preserves_existing_binding(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("action", ["retain", "remove", "blocked"])
+async def test_http_revision_requires_review_without_touching_existing_binding(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, action: str,
+) -> None:
     candidate = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
     source = candidate.replace("http_targets={}", 'http_targets={"api": "Manage items"}')
+    if action == "retain":
+        candidate = source.replace('raise RuntimeError("Tool must not run for the inactive fixture")', 'return {"changed": "true"}')
+    if action == "blocked":
+        candidate = source.replace('name="probe"', 'name="other"')
     async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
         pair = await _published_revision_pair(harness, client, source, candidate)
         managed = managed_id_from_permission_id(pair["connector"]["connector_id"])
@@ -1274,10 +1287,36 @@ async def test_revision_removing_http_target_preserves_existing_binding(monkeypa
         before = await bindings.read(managed)
         request = {**pair, "operation": "apply_portable_revision"}
         result = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
-        assert _failure(result)["error"]["code"] == "portable_revision_apply_state_changed"
-        assert _PRIVATE_SOURCE not in repr(result)
+        inspection = _payload(await client.call_tool(_INSPECT, {"request": pair}))["result"]["result"]
+        if action == "blocked":
+            assert inspection["disposition"] == "blocked" and inspection["blockers"]
+            assert _failure(result)["error"]["code"] == "portable_revision_blocked"
+            assert "review_url" not in repr(result)
+        else:
+            assert inspection["disposition"] == "browser_review"
+            assert inspection["http_targets"] == [{"target_id": "api", "action": action}]
+            handoff = _payload(result)["result"]["result"]
+            assert handoff["status"] == "review_required"
+            url = urlsplit(handoff["review_url"])
+            assert (url.scheme, url.netloc, url.path) == ("http", "127.0.0.1:3197", "/admin/portable-connectors")
+            query = parse_qs(url.query, strict_parsing=True)
+            fingerprint, = query.pop("review_id")
+            assert len(bytes.fromhex(fingerprint)) == 32
+            assert query == {
+                "connector": [str(managed)], "expected_active_revision_id": [pair["expected_active_revision_id"]],
+                "candidate_revision_id": [pair["candidate_revision_id"]],
+            }
+        assert "https://example.test" not in repr((result, inspection))
+        assert _PRIVATE_SOURCE not in repr((result, inspection))
         assert (await bindings.read(managed)) == before
         assert (await bindings.bearer_token_for(key, before.configured["api"].version)).get_secret_value() == _PRIVATE_SOURCE
+        if action == "retain":
+            await client.call_tool(_SAVE, {
+                "draft_id": str(before.pin.revision.draft_id), "expected_revision_id": pair["candidate_revision_id"], "source": source,
+            })
+            stale = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+            assert _failure(stale)["error"]["code"] == "portable_revision_apply_state_changed"
+            assert "review_url" not in repr(stale)
 
 
 async def test_revision_switch_unconfirmed_requires_status_readback(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -22,14 +22,16 @@ function revisionApi(): { [Method in keyof RevisionApi]: ReturnType<typeof vi.fn
   };
 }
 
-function fixture(): {
+const pin = { connector: connectorId, ...revisionPair, review_id: revisionDependencies.review_id };
+
+function fixture(reviewPin?: typeof pin): {
   api: ReturnType<typeof revisionApi>;
   refreshDetails: ReturnType<typeof vi.fn<(signal: AbortSignal) => Promise<boolean>>>;
   state: PortableRevisionState;
 } {
   const api = revisionApi();
   const refreshDetails = vi.fn<(signal: AbortSignal) => Promise<boolean>>().mockResolvedValue(true);
-  return { api, refreshDetails, state: new PortableRevisionState(connectorId, api, () => false, refreshDetails) };
+  return { api, refreshDetails, state: new PortableRevisionState(connectorId, api, () => false, refreshDetails, reviewPin) };
 }
 
 async function prepare(state: PortableRevisionState): Promise<void> {
@@ -38,6 +40,74 @@ async function prepare(state: PortableRevisionState): Promise<void> {
   state.openConfirmation();
   expect(state.confirmation).toEqual(revisionPair);
 }
+
+test.each([
+  { candidate_revision_id: nextHead }, { active_revision_id: nextHead },
+  { published: false }, { authoring_enabled: false }
+])('a stale pinned status %o cannot substitute the live pair on reload', async (change): Promise<void> => {
+  const { state, api } = fixture(pin);
+  api.getRevisionStatus.mockResolvedValue({ ...availableRevision, ...change });
+  await state.initialize();
+  await state.reload();
+  await state.inspect();
+  expect(state.notice?.message).toContain('Inspect the current revision again');
+  expect(state.canInspect).toBe(false);
+  expect(api.inspectRevision).not.toHaveBeenCalled();
+});
+
+test.each([
+  { dependencies: undefined }, { dependencies: { ...revisionDependencies, review_id: 'b'.repeat(64) } },
+  { active_revision_id: nextHead }, { candidate_revision_id: nextHead }
+])('mismatched pinned report %o never exposes target drafts or authorizes a switch', async (change): Promise<void> => {
+  const { state, api } = fixture(pin);
+  api.inspectRevision.mockResolvedValue({ ...revisionReport, dependencies: revisionDependencies, ...change });
+  await state.initialize();
+  expect(state.inspection).toBeUndefined();
+  expect(state.notice?.message).toContain('Inspect the current revision again');
+  state.openConfirmation();
+  await state.confirm();
+  expect(api.applyRevision).not.toHaveBeenCalled();
+});
+
+test('leaving during the initial status read prevents a late pinned review opening', async (): Promise<void> => {
+  const { state, api } = fixture(pin);
+  const pending = Promise.withResolvers<typeof availableRevision>();
+  api.getRevisionStatus.mockReturnValueOnce(pending.promise);
+  const opening = state.initialize();
+  state.closeReview();
+  pending.resolve(availableRevision);
+  await opening;
+  expect(api.inspectRevision).not.toHaveBeenCalled();
+  expect(state.inspection).toBeUndefined();
+});
+
+test('a newer draft after review does not retarget an explicit switch or reopen a comparison', async (): Promise<void> => {
+  const { state, api } = fixture(pin);
+  const targets = revisionDependencies.targets.filter(({ action }) => action === 'retain');
+  api.inspectRevision.mockResolvedValue({ ...revisionReport, dependencies: { ...revisionDependencies, targets } });
+  await state.initialize();
+  expect(api.applyRevision).not.toHaveBeenCalled();
+  api.getRevisionStatus.mockResolvedValue({ ...appliedRevision, candidate_revision_id: nextHead });
+  state.openConfirmation();
+  await state.confirm();
+  await state.reload();
+  expect(api.applyRevision).toHaveBeenCalledExactlyOnceWith(connectorId, {
+    ...revisionPair, review_id: pin.review_id, http_authentication: {}
+  }, expect.any(AbortSignal));
+  expect(state.canInspect).toBe(false);
+  expect(state.inspection).toBeUndefined();
+  expect(api.inspectRevision).toHaveBeenCalledOnce();
+});
+
+test('a changed head during pinned inspection cannot open a superseded review', async (): Promise<void> => {
+  const { state, api } = fixture(pin);
+  api.getRevisionStatus.mockResolvedValueOnce(availableRevision).mockResolvedValue({ ...availableRevision, candidate_revision_id: nextHead });
+  api.inspectRevision.mockResolvedValue({ ...revisionReport, dependencies: revisionDependencies });
+  await state.initialize();
+  expect(state.inspection).toBeUndefined();
+  expect(state.notice?.message).toContain('Inspect the current revision again');
+  expect(state.canInspect).toBe(false);
+});
 
 test('cancelling comparison and disposing interrupt observation even when a read ignores abort', async (): Promise<void> => {
   const { api, state } = fixture();
@@ -76,7 +146,7 @@ test('superseded status reads cannot restore an obsolete candidate', async (): P
 test('requires fresh OAuth2 credentials and all required scopes for revision approval', async (): Promise<void> => {
   const { state, api } = fixture();
   const targets = [{
-    target_id: 'tracker', description: 'Records', action: 'configure' as const, origin: null, authentication_type: null,
+    target_id: 'tracker', description: 'Records', binding_exists: false, action: 'configure' as const, origin: null, authentication_type: null,
     token_headers: {}, authentication: 'oauth2' as const, scopes: ['read']
   }];
   api.inspectRevision.mockResolvedValue({ ...revisionReport, dependencies: { ...revisionDependencies, targets } });

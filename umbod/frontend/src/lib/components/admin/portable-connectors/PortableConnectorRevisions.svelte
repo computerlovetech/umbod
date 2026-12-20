@@ -92,19 +92,26 @@
     <PortableConnectorRevisionReview inspection={state.inspection} applyId={`${id}-apply`}
       canConfirm={state.canConfirm} applying={state.applying} onconfirm={state.openConfirmation}>
       {#snippet confirmation(schemaChanged)}
-        {#if state.confirmation}
+        {#if state.confirmation && state.inspection?.phase === 'reviewed'}
+          {@const targets = state.inspection.targets}
           {@const candidate = state.confirmation.candidate_revision_id}
           <ModalShell title={`Update ${connectorName}?`} titleId={`${id}-confirm`}
             descriptionId={`${id}-confirm-message`} close={state.cancelConfirmation} closeDisabled={state.applying}
-            dialogAttachment={attachConfirmation}>
+            dialogAttachment={attachConfirmation} --modal-overflow="auto">
             <div id={`${id}-confirm-message`} class="confirmation">
               <p>This will replace the live revision. The connector will stay published, and existing access permissions won’t change.</p>
               <p>New revision ID: <code>{candidate}</code></p>
+              {#each targets as target (target.kind)}
+                <p><strong>Approve these authentication settings and binding changes:</strong></p>
+                {#each target.review.effects as effect (effect.target)}
+                  <p class={effect.permanent ? 'error' : undefined}><code>{effect.target}</code>: {effect.summary}</p>
+                {/each}
+              {/each}
               {#if schemaChanged}<p class="warning"><strong>Tool schemas changed.</strong> {revisionSchemaWarning}</p>{/if}
             </div>
             <div class="actions">
               <Button variant="secondary" data-dialog-cancel disabled={state.applying} onclick={state.cancelConfirmation}>Cancel</Button>
-              <LoadingButton label="Apply update" loadingLabel="Applying update" loading={state.applying} disabled={!state.canConfirm} onclick={state.confirm} />
+              <LoadingButton label={targets.length ? 'Approve and apply update' : 'Apply update'} loadingLabel="Applying update" loading={state.applying} disabled={!state.canConfirm} onclick={state.confirm} />
             </div>
           </ModalShell>
         {/if}
@@ -119,6 +126,7 @@
   code { font: .82rem var(--admin-mono); overflow-wrap: anywhere; }
   .available { background: var(--admin-accent-soft); border: 1px solid var(--admin-accent-border); border-radius: 999px; color: var(--admin-accent); font-size: .72rem; font-weight: 650; padding: .15rem .5rem; }
   p { color: var(--admin-muted); font-size: .875rem; margin: .65rem 0 0; }
+  .confirmation { overflow-wrap: anywhere; }
   .error { color: var(--admin-danger); }
   .warning { color: var(--admin-warning-text); }
   .success { color: var(--admin-accent); }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ConnectorApiItem } from '#lib/admin/connectors.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
-import { submittedConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
+import { revisionDependencies, revisionPair, submittedConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import { load } from './+page';
 import { load as loadPortable } from '../portable-connectors/+page';
 
@@ -86,6 +86,42 @@ describe('connector workspace landing', () => {
     await expect(loadPortable({ url: new URL(location, 'https://umbod.test'), fetch: vi.fn() } as unknown as Parameters<typeof loadPortable>[0]))
       .resolves.toMatchObject({ selected: { id: submittedConnector.connector_id, kind: 'portable', configured: false } });
     expect(api.getNative).not.toHaveBeenCalled();
+  });
+
+  const pin = { connector: submittedConnector.connector_id, ...revisionPair, review_id: revisionDependencies.review_id };
+
+  function loadReview(params: URLSearchParams): ReturnType<typeof loadPortable> {
+    api.list.mockResolvedValue({
+      native: { status: 'available', connectors: [] },
+      downstream_mcp: { status: 'available', connectors: [] },
+      portable: { status: 'available', connectors: [submittedConnector] }
+    });
+    const url = new URL(`https://umbod.test/admin/portable-connectors?${params}`);
+    return loadPortable({ url, fetch: vi.fn() } as unknown as Parameters<typeof loadPortable>[0]);
+  }
+
+  test('selects only the connector and immutable evidence named in a revision link', async (): Promise<void> => {
+    await expect(loadReview(new URLSearchParams(pin))).resolves.toMatchObject({
+      invalidReview: false, selected: { id: pin.connector }, revisionPin: pin
+    });
+  });
+
+  test.each(Object.entries(pin))('rejects duplicate or missing %s without selecting a fallback', async (key, value): Promise<void> => {
+    const params = new URLSearchParams(pin);
+    params.append(key, value);
+    await expect(loadReview(params)).resolves.toMatchObject({ invalidReview: true, selected: undefined });
+    params.delete(key);
+    await expect(loadReview(params)).resolves.toMatchObject({ invalidReview: true, selected: undefined });
+  });
+
+  test.each([
+    { connector: `portable:${pin.connector}` }, { connector: revisionPair.candidate_revision_id },
+    { review_id: 'a'.repeat(63) }, { review_id: pin.review_id.toUpperCase() },
+    { candidate_revision_id: pin.expected_active_revision_id }, { expected_active_revision_id: 'invalid' }
+  ])('does not open an invalid pin %o', async (invalid): Promise<void> => {
+    await expect(loadReview(new URLSearchParams({ ...pin, ...invalid }))).resolves.toMatchObject({
+      invalidReview: true, selected: undefined
+    });
   });
 
   test('leaves a genuinely empty mixed inventory unselected', async (): Promise<void> => {

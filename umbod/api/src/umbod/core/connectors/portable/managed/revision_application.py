@@ -17,7 +17,8 @@ from .configuration_schema import (
 )
 from .models import InactiveConnectorSnapshot
 from .revision_strategy import (
-    InvalidReplacements, RevisionContext, RevisionRequest, TargetRevisionEvidence, TargetRevisionPlan, TargetRevisionWrite,
+    InvalidReplacements, NoRevisionDependencies, RevisionContext, RevisionRequest, TargetRevisionEvidence,
+    TargetRevisionPlan, TargetRevisionUnavailable, TargetRevisionWrite,
 )
 from .inventory_registry import MANAGED_TARGETS
 from .target_inventory import TargetInventory
@@ -215,7 +216,16 @@ def plan_revision[Command: RevisionRequest, Review](
     context = RevisionContext(
         pair, catalog.targets, snapshot.connector_id, snapshot.configuration.generation, snapshot.publication_revision,
     )
-    return RevisionPlan(comparison, catalog, snapshot.evidence.plan(context))
+    try:
+        targets = snapshot.evidence.plan(context)
+    except TargetRevisionUnavailable:
+        raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+    if isinstance(targets.review, NoRevisionDependencies):
+        if snapshot.targets.references or catalog.targets.references or targets.review_id:
+            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
+    elif not targets.review_id:
+        raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
+    return RevisionPlan(comparison, catalog, targets)
 
 
 def _matches_candidate(prepared: PreparedPortableConnector, candidate: CheckedRevision) -> bool:

@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Literal
+from urllib.parse import urlencode
 from uuid import UUID
 
 from umbod.core.administrator import AdministratorAccess, AdministratorAccessDenied
@@ -19,7 +20,7 @@ from umbod.core.connectors.portable.managed.revision_comparison import (
 from umbod.mcp.portable_targets import REVISION_GUIDANCE, TargetComparison, compare_targets
 from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
 from umbod.core.connectors.portable.managed.revision_review import (
-    PortableRevisionReview, PortableRevisionReviewReport, RevisionReviewReader, RevisionStatusReader,
+    PortableRevisionReview, PortableRevisionReviewReport, RevisionDisposition, RevisionReviewReader, RevisionStatusReader,
 )
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.core.responses import RetryAdvice
@@ -43,6 +44,18 @@ class RevisionApplied(Model):
     active_revision_id: UUID
 
 
+class RevisionReviewRequired(Model):
+    status: Literal["review_required"]
+    connector: PortableReference
+    expected_active_revision_id: UUID
+    candidate_revision_id: UUID
+    review_url: str
+    next_action: str
+
+
+RevisionApplicationResult = RevisionApplied | RevisionReviewRequired
+
+
 class ChangedTool(Model):
     operation_name: str
     fields: tuple[ToolContractField, ...]
@@ -64,6 +77,18 @@ class RevisionComparison(TargetComparison):
     saved_configuration: ConfigurationRetention
     blockers: tuple[ContractBlocker | OperationBlocker, ...]
     runtime_checks: Literal["not_run"]
+    disposition: RevisionDisposition
+    next_action: str
+
+
+_NEXT_ACTION = {
+    RevisionDisposition.BLOCKED: "Resolve blockers and inspect again before applying.",
+    RevisionDisposition.DIRECT: "Use apply_portable_revision with the same revision IDs to run runtime checks and switch.",
+    RevisionDisposition.BROWSER_REVIEW: (
+        "Shared code can change how existing tools use targets, even with retained bindings. "
+        "Use apply_portable_revision with the same IDs to obtain a browser review link."
+    ),
+}
 
 
 def _comparison(connector: PortableReference, report: PortableRevisionReviewReport[RevisionDependencies]) -> RevisionComparison:
@@ -81,6 +106,7 @@ def _comparison(connector: PortableReference, report: PortableRevisionReviewRepo
             *(OperationBlocker(code="ask_policy", operation_name=name) for name in report.ask_operation_names),
         ),
         **dict(compare_targets(report)), runtime_checks=comparison.runtime_checks,
+        disposition=report.disposition, next_action=_NEXT_ACTION[report.disposition],
     )
 
 
@@ -89,7 +115,9 @@ class RevisionOperations:
         self, access: AdministratorAccess, authors: PortableDraftAccess, drafts: PortableConnectorDrafts,
         validation: PortableDraftValidationRuntime, status: RevisionStatusReader, reviews: RevisionReviewReader[ApplyPortableRevision, RevisionDependencies],
         application_store: RevisionApplicationStore[ApplyPortableRevision, RevisionDependencies], runtime: Callable[[], AbstractAsyncContextManager[ManagedPortablePreparationRuntime]],
+        workspace_origin: str,
     ) -> None:
+        self._workspace_origin = workspace_origin
         self._access = access
         self._authors = authors
         self._drafts = drafts
@@ -117,7 +145,7 @@ class RevisionOperations:
                 ) from None
             if error.code == RevisionApplyErrorCode.STATE_CHANGED:
                 raise operation_rejected(
-                    error.code.value, f"Inspect the revisions again. {REVISION_GUIDANCE}",
+                    error.code.value, "Use read_portable_revision_status and inspect the current pair again.",
                     RetryAdvice.AFTER_CORRECTION,
                 ) from None
             if error.code == RevisionApplyErrorCode.UNAVAILABLE:
@@ -150,25 +178,50 @@ class RevisionOperations:
                 candidate_revision_id=status.candidate if isinstance(status.candidate, UUID) else "no_candidate",
             )
 
+    async def _inspect(
+        self, author: AdministratorDraftAuthor, command: ApplyPortableRevision,
+    ) -> PortableRevisionReviewReport[RevisionDependencies]:
+        review = PortableRevisionReview(
+            self._reviews, PortableRevisionInspection(self._drafts, self._validation.current()), self._authors.check_access,
+        )
+        return await review.inspect(author, command)
+
     async def compare(
         self, principal: AdministratorPrincipal, connector: PortableReference, active: UUID, candidate: UUID,
     ) -> RevisionComparison:
         async with self._authorize(principal, require_enabled=True) as author:
-            review = PortableRevisionReview(
-                self._reviews, PortableRevisionInspection(self._drafts, self._validation.current()), self._authors.check_access,
-            )
             command = ApplyPortableRevision(managed_id_from_permission_id(connector.connector_id), candidate, active)
-            return _comparison(connector, await review.inspect(author, command))
+            return _comparison(connector, await self._inspect(author, command))
 
     async def apply(
         self, principal: AdministratorPrincipal, connector: PortableReference, active: UUID, candidate: UUID,
-    ) -> RevisionApplied:
-        async with self._authorize(principal, require_enabled=True) as author, self._runtime() as runtime:
-            application = PortableRevisionApplication(
-                self._application_store, PortableRevisionInspection(self._drafts, self._validation.current()), runtime,
-            )
+    ) -> RevisionApplicationResult:
+        async with self._authorize(principal, require_enabled=True) as author:
             command = ApplyPortableRevision(managed_id_from_permission_id(connector.connector_id), candidate, active)
-            result = await application.apply(author, command)
+            report = await self._inspect(author, command)
+            if report.disposition == RevisionDisposition.BLOCKED:
+                raise operation_rejected(
+                    "portable_revision_blocked", "Use inspect_portable_revision to resolve blockers before applying.",
+                    RetryAdvice.AFTER_CORRECTION,
+                )
+            if report.disposition == RevisionDisposition.BROWSER_REVIEW:
+                status = await self._status.read_status(command.connector_id, authoring_enabled=await self._authors.check_access())
+                if status.active_revision_id != active or status.candidate != candidate:
+                    raise RevisionApplyError(RevisionApplyErrorCode.STATE_CHANGED)
+                query = urlencode({
+                    "connector": command.connector_id, "expected_active_revision_id": active,
+                    "candidate_revision_id": candidate, "review_id": report.review_id,
+                })
+                return RevisionReviewRequired(
+                    status="review_required", connector=connector, expected_active_revision_id=active,
+                    candidate_revision_id=candidate, review_url=f"{self._workspace_origin}/admin/portable-connectors?{query}",
+                    next_action=REVISION_GUIDANCE,
+                )
+            async with self._runtime() as runtime:
+                application = PortableRevisionApplication(
+                    self._application_store, PortableRevisionInspection(self._drafts, self._validation.current()), runtime,
+                )
+                result = await application.apply(author, command)
             return RevisionApplied(
                 connector=connector, previous_active_revision_id=result.previous_active_revision_id,
                 active_revision_id=result.active_revision_id,

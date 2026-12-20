@@ -356,7 +356,7 @@ def test_inspect_then_apply_configures_new_http_target_without_returning_credent
         "raw_http": True,
         "operations": [],
         "targets": [{
-            **target, "authentication": requirement, "action": "configure", "origin": None,
+            **target, "authentication": requirement, "action": "configure", "origin": None, "binding_exists": False,
             "authentication_type": None, "token_endpoint": None, "approved_scopes": [],
         }],
     }

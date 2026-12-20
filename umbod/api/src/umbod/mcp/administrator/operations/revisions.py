@@ -9,7 +9,7 @@ from umbod.core.administrator.connector_configuration import AdministratorPrinci
 from umbod.core.administrator.models import PortableReference
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.registry import Interaction, change, inspect
-from umbod.mcp.administrator.revisions import RevisionApplied, RevisionComparison, RevisionStatus
+from umbod.mcp.administrator.revisions import RevisionApplicationResult, RevisionComparison, RevisionStatus
 from umbod.mcp.administrator.services import AdministratorServices
 
 
@@ -32,7 +32,7 @@ class ApplyRevision(RevisionPair):
     operation: Literal["apply_portable_revision"]
 
 
-async def apply_revision(services: AdministratorServices, principal: AdministratorPrincipal, request: ApplyRevision) -> RevisionApplied:
+async def apply_revision(services: AdministratorServices, principal: AdministratorPrincipal, request: ApplyRevision) -> RevisionApplicationResult:
     return await services.portable.revisions.apply(
         principal, request.connector, request.expected_active_revision_id, request.candidate_revision_id,
     )
@@ -50,10 +50,10 @@ async def compare(services: AdministratorServices, principal: AdministratorPrinc
 
 STATUS = inspect(status, "Read the active revision. A distinct shared draft head is offered only when published and authoring is enabled.")
 COMPARE = inspect(compare, f"Compare exact IDs from read_portable_revision_status for tool, configuration, policy and {TARGET_LABELS} changes. "
-                  f"Runtime checks are not run. Use the administrator GUI for {TARGET_LABELS} targets.")
+                  "Offline only. Resolve blockers first. For direct or browser_review, call apply_portable_revision with the same IDs.")
 APPLY = change(
     apply_revision, "Switch a published portable connector after inspect_portable_revision using the exact same IDs. "
-    f"Runs runtime checks. {REVISION_GUIDANCE}",
+    f"Direct application runs runtime checks. Target changes or retained execution access require browser review. {REVISION_GUIDANCE}",
     interaction=Interaction.REVERSIBLE,
     recovery="Check read_portable_revision_status before retrying. Compare the exact revisions again if the pin has not changed.",
 )

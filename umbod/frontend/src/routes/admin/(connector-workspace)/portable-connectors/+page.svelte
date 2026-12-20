@@ -12,6 +12,10 @@
   const configurationSelection = new PortableConnectorConfigurationSelection();
 </script>
 
-{#key data}
-  <PortableConnectorWorkspace {data} {api} {addConnector} {configurationSelection} navigate={(href, options) => goto(href, { reset: false, ...options })} />
-{/key}
+{#if data.invalidReview}
+  <p role="alert">This revision link is invalid or unavailable. Inspect the current revision again.</p>
+{:else}
+  {#key data}
+    <PortableConnectorWorkspace {data} {api} {addConnector} {configurationSelection} navigate={(href, options) => goto(href, { reset: false, ...options })} />
+  {/key}
+{/if}

@@ -46,7 +46,7 @@ from umbod.core.connectors.portable.managed.http_revision_store import HttpRevis
 from umbod.core.connectors.portable.managed.configuration_schema import inactive_connector_snapshot
 from umbod.core.connectors.portable.managed.revision_strategy import RevisionContext
 from umbod.core.connectors.portable.managed.revision_review import (
-    CandidateAvailability, PortableRevisionReview, PortableRevisionStatus, RevisionReviewSnapshot,
+    CandidateAvailability, PortableRevisionReview, PortableRevisionStatus, RevisionDisposition, RevisionReviewSnapshot,
 )
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_READINESS_TABLE, ManagedActiveRevision, ManagedActiveRevisionKey,
@@ -126,6 +126,13 @@ async def test_http_review_id_preserves_serialized_evidence_vector(scenario: Rev
     evidence = HttpRevisionEvidence(scenario.http, previous, {"tracker": "generation-1"})
     plan = evidence.plan(RevisionContext(pair, targets, UUID(int=5), UUID(int=6), 7))
     assert plan.review_id == "e9d78d8f89a3b6f7f93fd70cfcfee811c46dd2eda6c079fa12344f0ae335b6eb"
+    unavailable = replace(previous, configured={"tracker": replace(previous.configured["tracker"], available=False)})
+    changed = replace(evidence, previous=unavailable).plan(RevisionContext(pair, targets, UUID(int=5), UUID(int=6), 7))
+    assert changed.review_id != plan.review_id
+    assert isinstance(changed.review, RevisionDependencies)
+    target, = changed.review.targets
+    assert target.binding_exists and target.action == "configure"
+    assert target.origin is None and target.authentication_type is None
 
 
 @pytest.mark.parametrize("new_scope", [True, False])
@@ -184,7 +191,7 @@ async def test_review_and_apply_named_to_raw_requires_explicit_new_binding(scena
     report = await _review(scenario).inspect(EDITOR, command)
     plan = report.dependencies
     assert isinstance(plan, RevisionDependencies) and plan.raw_http
-    assert plan.operations == (OperationChange("lookup", OperationRequest("GET", "tracker", "/issues"), None),)
+    assert plan.operations == (OperationChange("lookup", OperationRequest("GET", "tracker", "/issues"), None, ()),)
     assert plan.targets[0].action == "configure" and not plan.targets[0].token_headers
     reviewed = replace(command, review_id=plan.review_id)
     with pytest.raises(RevisionApplyError) as failure:
@@ -664,6 +671,7 @@ async def test_inspect_reports_ask_policy_even_for_a_disabled_unchanged_tool(sce
 
     assert report.comparison.no_static_blockers
     assert report.ask_operation_names == ("disabled",)
+    assert report.disposition == RevisionDisposition.BLOCKED
 
 
 @pytest.mark.parametrize("input_schema,blockers", [
@@ -682,6 +690,7 @@ async def test_inspect_validates_added_tool_without_blocking_its_addition(
 
     assert report.comparison.tools.added == (added,)
     assert report.comparison.blockers == blockers
+    assert report.disposition == (RevisionDisposition.BLOCKED if blockers else RevisionDisposition.DIRECT)
 
 
 @pytest.mark.parametrize("condition", ["operation", "schema", "configuration", "implementation"])

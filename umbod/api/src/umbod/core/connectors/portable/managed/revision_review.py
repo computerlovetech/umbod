@@ -1,6 +1,6 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 from typing import Protocol
 from uuid import UUID
 
@@ -18,6 +18,12 @@ from .revision_application import (
     plan_revision,
 )
 from .revision_comparison import RevisionContractComparison
+
+
+class RevisionDisposition(StrEnum):
+    BLOCKED = "blocked"
+    DIRECT = "direct"
+    BROWSER_REVIEW = "browser_review"
 
 
 class CandidateAvailability(Enum):
@@ -53,6 +59,15 @@ class PortableRevisionReviewReport[Review]:
     comparison: RevisionContractComparison
     ask_operation_names: tuple[str, ...]
     dependencies: Review | NoRevisionDependencies
+    review_id: str
+
+    @property
+    def disposition(self) -> RevisionDisposition:
+        if self.ask_operation_names or not self.comparison.no_static_blockers:
+            return RevisionDisposition.BLOCKED
+        if isinstance(self.dependencies, NoRevisionDependencies):
+            return RevisionDisposition.DIRECT
+        return RevisionDisposition.BROWSER_REVIEW
 
 
 class PortableRevisionReview[Command: RevisionRequest, Review]:
@@ -84,6 +99,7 @@ class PortableRevisionReview[Command: RevisionRequest, Review]:
             plan.comparison if isinstance(plan, RevisionPlan) else plan,
             tuple(policy.key.operation_name for policy in snapshot.policies if policy.mode == "ask"),
             plan.targets.review if isinstance(plan, RevisionPlan) else NoRevisionDependencies(),
+            plan.targets.review_id if isinstance(plan, RevisionPlan) else "",
         )
 
     async def _require_authoring(self) -> None:

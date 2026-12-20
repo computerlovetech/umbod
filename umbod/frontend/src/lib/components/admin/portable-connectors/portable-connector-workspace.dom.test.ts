@@ -8,7 +8,7 @@ import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js'
 import type { ConnectorConfigurationCheckResult } from '#lib/admin/connectors.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { PortableHttpAuthentication } from '#lib/admin/portable-connectors/domain/http-authentication.js';
-import { portableRevisionReportSchema } from '#lib/admin/portable-connectors/domain/revision.js';
+import { portableRevisionReportSchema, type PortableRevisionPin } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { Capabilities } from '#lib/admin/capability-contract.js';
 import { ConnectorCapabilitiesRoute } from '#lib/admin/connector-capabilities-api.js';
 import type { PortableConnectorRuntime } from '#lib/admin/portable-connectors/domain/schemas.js';
@@ -92,7 +92,8 @@ function show(
   capability: 'tools' | 'prompts' | 'resources' | 'configuration' = 'tools',
   apiOverrides: Partial<OptionalApi> = {},
   connector = selected,
-  rows: readonly UnifiedConnectorRow[] = [selected, second, { kind: 'native', id: 'other', name: 'Other connector', status: 'Draft' }]
+  rows: readonly UnifiedConnectorRow[] = [selected, second, { kind: 'native', id: 'other', name: 'Other connector', status: 'Draft' }],
+  revisionPin?: PortableRevisionPin
 ): {
   url: SvelteURL;
   getConfiguration: ReturnType<typeof vi.fn<PortableConnectors['configuration']['get']>>;
@@ -101,6 +102,7 @@ function show(
 } {
   const url = new SvelteURL(`https://umbod.test/admin/portable-connectors?connector=${connector.id}`);
   if (capability !== 'configuration') url.searchParams.set('capability', capability);
+  if (revisionPin) url.search = new URLSearchParams(revisionPin).toString();
   navigation.url = url;
   const getConfiguration = vi.fn<PortableConnectors['configuration']['get']>().mockResolvedValue(unconfiguredConnector);
   const replaceConfiguration: PortableConnectors['configuration']['replace'] = async (_id, { configuration = {} }) => ({
@@ -144,7 +146,7 @@ function show(
       },
       data: {
         connectors: rows.filter((row) => row.kind === 'portable'), selected: connector, nativeAvailable: false, unavailableKinds: [],
-        unifiedRows: rows
+        unifiedRows: rows, revisionPin
       },
       navigate
     }
@@ -1688,7 +1690,7 @@ test('warns when named operations give way to unrestricted relative GET and JSON
 
 test('displays retained OAuth2 approval separately from author scopes without credential fields', async (): Promise<void> => {
   const targets = [{
-    target_id: 'search', description: 'Search', action: 'retain' as const, origin: httpOrigin, token_headers: {},
+    target_id: 'search', description: 'Search', binding_exists: true, action: 'retain' as const, origin: httpOrigin, token_headers: {},
     authentication: 'oauth2' as const, scopes: ['read'], authentication_type: 'oauth2' as const,
     token_endpoint: 'https://issuer.example/token', approved_scopes: ['read', 'write']
   }];
@@ -1702,6 +1704,37 @@ test('displays retained OAuth2 approval separately from author scopes without cr
   expect(document.body.textContent).toContain('Required scopes: read');
   expect(document.body.textContent).toContain('Token endpoint: https://issuer.example/token');
   expect(document.querySelector('dialog input[name="client_secret"]')).toBeNull();
+});
+
+test.each([false, true])('a pinned review confirms a destination with existing binding %s before applying', async (bindingExists): Promise<void> => {
+  const targets = revisionDependencies.targets.filter(({ target_id }) => target_id === 'tracker')
+    .map((target) => ({ ...target, binding_exists: bindingExists }));
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>().mockResolvedValue(revisionReceipt);
+  const inspectRevision = vi.fn<PortableConnectors['inspectRevision']>().mockResolvedValue({
+    ...revisionReport, dependencies: { ...revisionDependencies, targets }
+  });
+  show(() => Promise.resolve(toolsResponse), 'tools', {
+    getRevisionStatus: () => Promise.resolve(availableRevision), inspectRevision, applyRevision
+  }, selected, [second, selected], { connector: selected.id, ...revisionPair, review_id: revisionDependencies.review_id });
+  await afterPendingUpdates(() => expect(button('Apply revision')?.disabled).toBe(true));
+  expect(element('dialog').textContent).toContain('Existing tools can behave differently');
+  expect(inspectRevision).toHaveBeenCalledExactlyOnceWith(selected.id, revisionPair, expect.any(AbortSignal));
+  fill('dialog input[name="origin"]', httpOrigin);
+  await tick();
+  press('Apply revision');
+  await tick();
+  const change = bindingExists ? 'Permanently replace the unavailable binding and discard its saved credentials. Use' : 'Configure';
+  expect(element('dialog dialog').textContent).toContain(`tracker: ${change} ${httpOrigin} · No authentication`);
+  press('Cancel');
+  await tick();
+  expect(applyRevision).not.toHaveBeenCalled();
+  press('Apply revision');
+  await tick();
+  press('Approve and apply update');
+  await afterPendingUpdates(() => expect(applyRevision).toHaveBeenCalledExactlyOnceWith(selected.id, {
+    ...revisionPair, review_id: revisionDependencies.review_id,
+    http_authentication: { tracker: { origin: httpOrigin, authentication_type: 'none' } }
+  }, expect.any(AbortSignal)));
 });
 
 test('applies only fresh credentials for configured targets and discards them after a failed write without replay', async (): Promise<void> => {
@@ -1718,7 +1751,7 @@ test('applies only fresh credentials for configured targets and discards them af
   const review = element('dialog[open]');
   for (const text of [
     'Added HTTP operation: create_item', 'Changed HTTP operation: read_item', 'Removed HTTP operation: list_items',
-    'Before: GET tracker/items/{id}', 'After: DELETE tracker/items/{id}',
+    'Before: GET tracker/items/{id}', 'After: DELETE tracker/items/{id}', 'Changed fields: method, request encoding',
     'Retain search', 'Current: https://search.example · Bearer token', 'Remove archive', 'Current: https://old.example · No authentication',
     'Configure project', 'Previous: https://previous.example · Bearer token'
   ]) expect(review.textContent).toContain(text);
@@ -1745,7 +1778,13 @@ test('applies only fresh credentials for configured targets and discards them af
   press('Apply revision');
   await tick();
   expect(review.textContent).not.toContain('secret-key');
-  press('Apply update');
+  const confirmation = element('dialog dialog');
+  expect(confirmation.textContent).toContain('archive: Permanently delete the binding for https://old.example');
+  expect(confirmation.textContent).toContain('project: Permanently replace https://previous.example');
+  expect(confirmation.textContent).toContain('Use https://new.example · Header token');
+  expect(confirmation.textContent).toContain('search: Keep https://search.example · Bearer token');
+  expect(applyRevision).not.toHaveBeenCalled();
+  press('Approve and apply update');
   await afterPendingUpdates(() => expect(document.body.textContent).toContain('Inspect the current revision again'));
   expect(document.body.textContent).not.toContain('secret-key');
   expect(document.querySelector('dialog')).toBeNull();
