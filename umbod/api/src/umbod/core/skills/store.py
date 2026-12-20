@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 from umbod.core.persistence import (
     AllFields,
     Database,
+    DatabaseSession,
     DeleteQuery,
     Equals,
     Field,
@@ -22,7 +23,6 @@ from umbod.core.persistence import (
 
 from .configuration import (
     ConfiguredSkillSource,
-    GitHubSourceConfig,
     SkillSourceConfigurationFailure,
     SkillSourceDefinition,
     SkillSourceVersionConflict,
@@ -35,6 +35,7 @@ from .schema import (
     SkillSourceRow,
     StoredSkillSourceDefinition,
 )
+from .source_types import SOURCE_REGISTRY
 from .snapshot_store import (
     discard_pending_skill_snapshot,
     discard_skill_snapshots,
@@ -47,7 +48,7 @@ _STORAGE_ERRORS = (
 )
 
 
-async def _get_source(
+async def get_source_in_session(
     session: ReadSession, source_id: UUID
 ) -> SkillSourceRow | SkillSourceConfigurationFailure:
     row = await session.find_one(
@@ -67,8 +68,46 @@ def _configured(row: SkillSourceRow) -> ConfiguredSkillSource:
     )
 
 
-def _selector(config: GitHubSourceConfig) -> tuple[str, str, str]:
-    return (config.repository_url, config.ref, config.directory)
+async def create_source_in_session(
+    session: DatabaseSession, source: SkillSourceDefinition
+) -> ConfiguredSkillSource | SkillSourceConfigurationFailure:
+    row = SkillSourceRow(
+        id=str(uuid4()),
+        configuration_version=1,
+        definition=StoredSkillSourceDefinition(source),
+    )
+    if not await session.insert(SKILL_SOURCE_TABLE, InsertCommand(row=row)):
+        return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
+    return _configured(row)
+
+
+async def replace_source_in_session(
+    session: DatabaseSession, source_id: UUID, expected_version: int, source: SkillSourceDefinition
+) -> ConfiguredSkillSource | SkillSourceConfigurationFailure | SkillSourceVersionConflict:
+    row = await get_source_in_session(session, source_id)
+    if isinstance(row, SkillSourceConfigurationFailure):
+        return row
+    if row.definition.root.type != source.type:
+        return SkillSourceConfigurationFailure.TYPE_CHANGE
+    if row.configuration_version != expected_version:
+        return SkillSourceVersionConflict(
+            current_configuration_version=row.configuration_version
+        )
+    if row.definition.root == source:
+        return _configured(row)
+    updated = SkillSourceRow(
+        id=row.id,
+        configuration_version=row.configuration_version + 1,
+        definition=StoredSkillSourceDefinition(source),
+    )
+    await session.upsert(
+        SKILL_SOURCE_TABLE,
+        UpsertCommand(key=SkillSourceKey(id=row.id), row=updated),
+    )
+    if SOURCE_REGISTRY.invalidates_grants(row.definition.root, source):
+        await discard_skill_grants(session, row.id)
+    await discard_pending_skill_snapshot(session, row.id)
+    return _configured(updated)
 
 
 class DatabaseSkillSourceConfigurationStore:
@@ -78,23 +117,13 @@ class DatabaseSkillSourceConfigurationStore:
     async def create(
         self, source: SkillSourceDefinition
     ) -> ConfiguredSkillSource | SkillSourceConfigurationFailure:
-        row = SkillSourceRow(
-            id=str(uuid4()),
-            configuration_version=1,
-            definition=StoredSkillSourceDefinition(source),
-        )
         try:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
             ) as session:
-                inserted = await session.insert(
-                    SKILL_SOURCE_TABLE, InsertCommand(row=row)
-                )
+                return await create_source_in_session(session, source)
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
-        if not inserted:
-            return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
-        return _configured(row)
 
     async def list_sources(
         self,
@@ -114,7 +143,7 @@ class DatabaseSkillSourceConfigurationStore:
     ) -> ConfiguredSkillSource | SkillSourceConfigurationFailure:
         try:
             async with self._database.read_session() as session:
-                row = await _get_source(session, source_id)
+                row = await get_source_in_session(session, source_id)
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
         if isinstance(row, SkillSourceConfigurationFailure):
@@ -132,32 +161,11 @@ class DatabaseSkillSourceConfigurationStore:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
             ) as session:
-                row = await _get_source(session, source_id)
-                if isinstance(row, SkillSourceConfigurationFailure):
-                    return row
-                if row.definition.root.type != source.type:
-                    return SkillSourceConfigurationFailure.TYPE_CHANGE
-                if row.configuration_version != expected_version:
-                    return SkillSourceVersionConflict(
-                        current_configuration_version=row.configuration_version
-                    )
-                if row.definition.root == source:
-                    return _configured(row)
-                updated = SkillSourceRow(
-                    id=row.id,
-                    configuration_version=row.configuration_version + 1,
-                    definition=StoredSkillSourceDefinition(source),
+                return await replace_source_in_session(
+                    session, source_id, expected_version, source
                 )
-                await session.upsert(
-                    SKILL_SOURCE_TABLE,
-                    UpsertCommand(key=SkillSourceKey(id=row.id), row=updated),
-                )
-                if _selector(row.definition.root.config) != _selector(source.config):
-                    await discard_skill_grants(session, row.id)
-                await discard_pending_skill_snapshot(session, row.id)
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
-        return _configured(updated)
 
     async def delete(
         self, source_id: UUID, expected_version: int
@@ -166,18 +174,20 @@ class DatabaseSkillSourceConfigurationStore:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
             ) as session:
-                row = await _get_source(session, source_id)
+                row = await get_source_in_session(session, source_id)
                 if isinstance(row, SkillSourceConfigurationFailure):
                     return row
                 if row.configuration_version != expected_version:
                     return SkillSourceVersionConflict(
                         current_configuration_version=row.configuration_version
                     )
-                await discard_skill_snapshots(session, row.id)
-                await session.delete(
-                    SKILL_SOURCE_TABLE, DeleteQuery(Equals(SKILL_SOURCE_ID, row.id))
-                )
-                await discard_skill_grants(session, row.id)
+                await delete_source_in_session(session, row.id)
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
         return True
+
+
+async def delete_source_in_session(session: DatabaseSession, source_id: str) -> None:
+    await discard_skill_snapshots(session, source_id)
+    await session.delete(SKILL_SOURCE_TABLE, DeleteQuery(Equals(cast(Field[SkillSourceRow, object], SKILL_SOURCE_ID), source_id)))
+    await discard_skill_grants(session, source_id)

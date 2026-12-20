@@ -87,6 +87,11 @@ async def _read_baseline(
     source = await _read_source(session, source_id)
     if source is None:
         return None
+    return await source_baseline(session, source)
+
+
+async def source_baseline(session: ReadSession, source: SkillSourceRow) -> SkillImportBaseline:
+    source_id = source.id
     published = await session.find_one(
         PUBLISHED_SKILL_SNAPSHOT_TABLE,
         Query(

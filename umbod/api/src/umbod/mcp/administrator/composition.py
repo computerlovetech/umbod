@@ -84,7 +84,11 @@ from umbod.core.permissions.factories import create_existing_group_permission_pa
 from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.signals import SignalPublisher
+from umbod.core.skills.deletion import SkillSourceDeletion
 from umbod.core.skills.grant_catalogue_store import DatabaseSkillGrantCatalogueReader
+from umbod.core.skills.setup import SkillSourceSetup
+from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
+from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
 from umbod.infrastructure import (
     create_downstream_mcp_discovery, create_downstream_mcp_probe, create_filesystem_namespace_management,
@@ -113,7 +117,8 @@ from umbod.core.tool_exposure import BuiltinProvider
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
 from .internal_exposure import InternalExposureOperations
 from .operation_facade import AdministratorOperationFacade
-from .services import AdministratorServices
+from .services import AdministratorServices, ListGitHubAppConnections
+from .skill_sources import OpenSkillReader, SkillSourceOperations
 from .portable import PortableOperations
 from .revisions import RevisionOperations
 from umbod.core.connectors.portable.managed.http_revision_store import revision_targets
@@ -201,6 +206,8 @@ async def register_administrator_tools(
     database: Database,
     *,
     identity: AdministratorIdentityPolicy,
+    list_github_app_connections: ListGitHubAppConnections,
+    open_skill_reader: OpenSkillReader,
     workspace_origin: str,
     personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
@@ -256,7 +263,7 @@ async def register_administrator_tools(
     inspector = ConnectorSetupInspector(database, native_setup)
     visibility = await _register_administrator_operations(
         registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
-        personal_connections=personal_connections,
+        personal_connections=personal_connections, open_skill_reader=open_skill_reader, list_github_app_connections=list_github_app_connections,
         downstream_settings=downstream_settings, require_public_ip=require_public_ip,
         personal_oauth_redirect_uri=personal_oauth_redirect_uri,
         setup=ConnectorSetup(access, inspector, setup, workspace_origin),
@@ -281,6 +288,8 @@ async def _register_administrator_operations(
     *,
     ciphers: ConnectorCiphers,
     native: ConnectorRegistry,
+    list_github_app_connections: ListGitHubAppConnections,
+    open_skill_reader: OpenSkillReader,
     downstream: DownstreamMcpStores,
     downstream_settings: DownstreamMcpInfrastructureSettings,
     require_public_ip: bool,
@@ -391,6 +400,11 @@ async def _register_administrator_operations(
         bindings=BindingManagement(database, MANAGED_TARGETS, find_pinned_targets, http_binding_management(http_store)),
         confirmation=administrator_confirmation,
         grants=grants,
+        list_github_app_connections=list_github_app_connections,
+        skill_sources=SkillSourceOperations(
+            access, DatabaseSkillSourceConfigurationStore(database), DatabaseSkillSnapshotStore(database),
+            open_skill_reader, SkillSourceDeletion(database), SkillSourceSetup(database, utc_now), setup.workspace_origin,
+        ),
         namespace_deletion=AdministratorNamespaceDeletion(access, namespaces, administrator_confirmation),
         downstream=DownstreamOperations(
             access, queries, downstream.personal_oauth_setup, personal_oauth_redirect_uri,

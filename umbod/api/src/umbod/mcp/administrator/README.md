@@ -18,6 +18,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [publication.py](./publication.py) — Publication readiness and native and downstream publication through the shared publishers.
 - [portable.py](./portable.py) — Authorizes managed portable inspection, explicit publication and independent tool activation through the same readiness and storage checks as Administration.
 - [Operations](./operations/README.md) — Register typed handlers by domain, with agent guidance, interaction requirements and recovery instructions.
+- [skill_sources.py](./skill_sources.py) — Verified source inventory, shared setup authorization, publication inspection and pending preview preparation.
 - [registry.py](./registry.py) — Derives request and result schemas, dispatch and direct-only visibility from explicit operation registrations.
 - [services.py](./services.py) — Injected application services shared by administrator handlers.
 - [operation_facade.py](./operation_facade.py) — Principal capture, common failures and progress for the three administrator tools.

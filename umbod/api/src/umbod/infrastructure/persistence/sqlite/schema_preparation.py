@@ -32,6 +32,7 @@ SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=1, name="sqlite_application_baseline"),
     Revision(version=2, name="sqlite_filesystem_parent_name"),
     Revision(version=3, name="sqlite_subscription_grants"),
+    Revision(version=4, name="sqlite_skill_source_setups"),
 )
 
 
@@ -46,6 +47,21 @@ V3_SUBSCRIPTION_GRANTS = (
     '"recipient_issuer" TEXT NOT NULL, "recipient_subject" TEXT NOT NULL, '
     'PRIMARY KEY ("publisher_issuer", "publisher_subject", "recipient_issuer", "recipient_subject"))'
 )
+
+
+V4_SKILL_SOURCE_SETUPS = (
+    'CREATE TABLE IF NOT EXISTS "skill_source_setups" ('
+    '"setup_id" TEXT NOT NULL, '
+    '"idempotency_key" TEXT NOT NULL, "purge_at" INTEGER NOT NULL, "record" TEXT NOT NULL, PRIMARY KEY ("setup_id"))'
+)
+_SETUP_KEY = BaselineIndex(
+    "skill_source_setups_key_uq", "skill_source_setups", ("idempotency_key",), True
+)
+
+
+async def _create_skill_source_setups(connection: Connection) -> None:
+    await connection.execute(V4_SKILL_SOURCE_SETUPS)
+    await connection.execute(_SETUP_KEY.statement)
 
 
 async def _create_subscription_grants(connection: Connection) -> None:
@@ -80,7 +96,7 @@ class SQLiteCurrentSchemaPreparation:
 
     async def _migrate_locked(self) -> tuple[Revision, ...]:
         async with self._database.schema_connection() as connection:
-            baseline, filesystem_lookup, subscriptions = SQLITE_REVISIONS
+            baseline, filesystem_lookup, subscriptions, setups = SQLITE_REVISIONS
             applied = await apply_migrations(
                 SQLiteMigrationHistory(connection),
                 (
@@ -91,10 +107,11 @@ class SQLiteCurrentSchemaPreparation:
                     Migration(
                         subscriptions, lambda: _create_subscription_grants(connection)
                     ),
+                    Migration(setups, lambda: _create_skill_source_setups(connection)),
                 ),
             )
             await validate_current_schema(
-                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME)
+                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY)
             )
             await backfill_group_instance_reservations(connection)
         return applied

@@ -5,12 +5,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from umbod.rest.authentication.rest_paths import within_namespace
 from umbod.rest.connectors.proposals import PROPOSALS_PREFIX
+from umbod.rest.skills.setup_routes import SKILL_SETUP_PREFIX
 
-from .setup_errors import setup_not_found
-from .setup_routes import PORTABLE_SETUP_PREFIX
+from umbod.rest.connectors.portable.setup_errors import setup_not_found
+from umbod.rest.connectors.portable.setup_routes import PORTABLE_SETUP_PREFIX
 
 
-_PRIVATE_SETUP_PREFIXES = (PORTABLE_SETUP_PREFIX, PROPOSALS_PREFIX, "/connectors/portable/http-setup")
+_PRIVATE_SETUP_PREFIXES = (PORTABLE_SETUP_PREFIX, PROPOSALS_PREFIX, SKILL_SETUP_PREFIX, "/connectors/portable/http-setup")
 
 
 class SetupPrivacyMiddleware:
@@ -29,7 +30,12 @@ class SetupPrivacyMiddleware:
     async def _protect_setup_response(self, scope: Scope, receive: Receive, send: Send) -> None:
         headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
         error = setup_not_found()
-        not_found = JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=headers)
+        detail = (
+            {"code": "not_found"}
+            if within_namespace(get_route_path(scope), f"/api/admin{SKILL_SETUP_PREFIX}")
+            else error.detail
+        )
+        not_found = JSONResponse({"detail": detail}, status_code=error.status_code, headers=headers)
         if get_route_path(scope).endswith("/"):
             await not_found(scope, receive, send)
             return

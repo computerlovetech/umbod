@@ -43,8 +43,14 @@ def is_setup_operation(name: str, arguments: dict[str, Any]) -> bool:
 
 def private_configuration_call(name: str, arguments: dict[str, Any]) -> bool:
     request = arguments.get("request")
-    return is_setup_operation(name, arguments) or (
-        name == "admin_inspect" and isinstance(request, dict) and request.get("operation") == "read_connector_configuration"
+    if not isinstance(request, dict):
+        return False
+    operation = request.get("operation")
+    return (
+        is_setup_operation(name, arguments)
+        or (name == "admin_inspect" and operation in ("read_connector_configuration", "read_skill_source", "validate_skill_source", "read_skill_source_setup"))
+        or (name == "admin_discover" and operation in ("list_skill_sources", "list_github_app_connections"))
+        or (name == "admin_apply" and operation in ("preview_skill_source", "publish_skill_source", "delete_skill_source", "prepare_skill_source_setup"))
     )
 
 

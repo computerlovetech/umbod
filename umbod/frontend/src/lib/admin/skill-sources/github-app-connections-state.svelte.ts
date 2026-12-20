@@ -99,7 +99,7 @@ export class GitHubAppConnectionsState {
     if (selectedId && !eligible.some(({ id }) => id === selectedId)) {
       options.push({ value: selectedId, label: `Saved connection (${selectedId})`, disabled: true });
     }
-    return [...options, ...eligible.map(({ id, name, repository_url }) => ({ value: id, label: `${name} — ${repository_url}` }))];
+    return [...options, ...eligible.map(({ id, name, repository_url }) => ({ value: id, label: `${name} (${id}) — ${repository_url}` }))];
   }
 
   connection(id: string): GitHubAppConnection | undefined {

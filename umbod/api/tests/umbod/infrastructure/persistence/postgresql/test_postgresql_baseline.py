@@ -17,6 +17,7 @@ from umbod.infrastructure.persistence.postgresql.compiler import PostgreSQLCompi
 from umbod.infrastructure.persistence.postgresql.schema_preparation import (
     POSTGRESQL_REVISIONS,
     V3_SUBSCRIPTION_GRANTS,
+    V4_SKILL_SOURCE_SETUPS,
     migrate_postgresql_schema,
 )
 from umbod.infrastructure.persistence.schema_preparation import (
@@ -28,7 +29,7 @@ def test_migrations_match_application_table_ddl() -> None:
     compiler = PostgreSQLCompiler("snapshot")
     assert tuple(
         create_table("snapshot", name, definition).as_string()
-        for name, definition in (*TABLE_DEFINITIONS, V3_SUBSCRIPTION_GRANTS)
+        for name, definition in (*TABLE_DEFINITIONS, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS)
     ) == tuple(
         compiler.create_table(table).statement.as_string()
         for table in APPLICATION_PERSISTENCE_TABLES

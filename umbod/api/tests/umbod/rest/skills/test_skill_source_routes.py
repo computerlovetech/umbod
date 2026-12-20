@@ -10,9 +10,12 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
+from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.admin_applications import admin_application
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.config import AdminAuthConfig, AppConfig
+from umbod.core.administrator.skill_setup import setup_owner
+from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.skills.configuration import (
     ConfiguredSkillSource,
     GitHubSourceConfig,
@@ -23,12 +26,16 @@ from umbod.core.skills.ports import (
     SkillSourceAccessChecker,
     SkillSourceConfigurationStore,
 )
+from umbod.core.skills.setup import CreateSource, Pending
 from umbod.core.skills.sources import SkillSourceReadFailure
-from umbod.rest.main import create_app
+from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.main import create_app, create_app_with_dependency_factories
 from umbod.rest.skills import router as skill_sources_router
 from umbod.rest.skills.dependencies import (
     get_skill_source_access_checker,
     get_skill_source_store,
+    get_skill_source_setup,
 )
 
 SOURCES = "/api/admin/skill-sources"
@@ -124,6 +131,62 @@ def _create(client: TestClient) -> str:
     response = client.post(SOURCES, json=_github_source())
     assert response.status_code == 201
     return response.headers["Location"]
+
+
+def test_verified_admin_can_review_another_admins_proposal_and_save_final_configuration_once(
+    settings: AppConfig, checker: InMemoryAccessChecker,
+) -> None:
+    runtime = create_inmemory_runtime()
+    root = create_app_with_dependency_factories(ConnectorApiDependencyFactories.from_settings(settings, runtime, ()))
+    admin = _admin_app(root)
+    issuer = "https://issuer.example"
+
+    def caller() -> CallerContext:
+        return CallerContext(
+            authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
+            subject=SubjectIdentity(issuer=DeclaredIssuer(value=issuer), subject="owner"),
+        )
+
+    owner = setup_owner(caller())
+    assert owner is not False
+    source = GitHubSourceDefinition.model_validate(_github_source())
+    with _checked_client(root, checker) as client:
+        assert client.portal is not None
+        setup = get_skill_source_setup(runtime.database)
+        pending = client.portal.call(setup.prepare, owner, uuid4(), CreateSource(action="create", source=source))
+        assert isinstance(pending, Pending)
+        path = f"/api/admin/skill-source-setups/{pending.setup_id}"
+        hidden = client.get(path)
+        assert hidden.status_code == 404
+        assert source.name not in hidden.text
+        admin.dependency_overrides[get_caller_context] = caller
+        issuer = "https://other.example"
+        review = client.get(path)
+        assert review.json()["proposal"]["source"] == _github_source()
+        assert review.headers["cache-control"] == "no-store"
+        assert review.headers["referrer-policy"] == "no-referrer"
+        assert client.post(f"{path}/cancel", json={}, headers={"Origin": "https://other.example"}).status_code == 404
+        client.headers.update({"Origin": settings.endpoints.site_base_url, "X-Umbod-Web-Request": "1"})
+        approval = f"{path}/approve"
+        invalid = client.post(approval, json={"source": _github_source(private_key="sensitive-probe")})
+        assert invalid.status_code == 422
+        assert "sensitive-probe" not in invalid.text
+        assert checker.checked == []
+        final = _github_source(ref="reviewed")
+        checker.outcome = SkillSourceReadFailure.SOURCE_UNAVAILABLE
+        assert client.post(approval, json={"source": final}).status_code == 422
+        assert client.get(SOURCES).json() == {"items": []}
+        checker.outcome = True
+        receipt = client.post(approval, json={"source": final}).json()
+        assert receipt["status"] == "saved"
+        assert client.get(path).json() == receipt
+        replay = client.post(approval, json={"source": _github_source()})
+        assert replay.status_code == 409
+        assert replay.json()["detail"]["code"] == "already_saved"
+        assert len(checker.checked) == 2
+        assert client.get(SOURCES).json()["items"] == [
+            {**final, "id": receipt["source_id"], "configuration_version": 1}
+        ]
 
 
 def test_source_pages_reuse_the_public_list_without_access_checks(client: TestClient, checker: InMemoryAccessChecker) -> None:
@@ -333,7 +396,9 @@ def test_mounted_source_rejects_private_fields_before_access_checks(
     assert client.get(SOURCES).json() == {"items": []}
 
 
-def test_replacement_does_not_allow_stale_writes(client: TestClient) -> None:
+def test_stale_replacement_is_rejected_before_access_verification(
+    client: TestClient, checker: InMemoryAccessChecker
+) -> None:
     location = _create(client)
     first = {**_github_source(ref="release"), "expected_configuration_version": 1}
     stale = {**_github_source(ref="other"), "expected_configuration_version": 1}
@@ -341,8 +406,10 @@ def test_replacement_does_not_allow_stale_writes(client: TestClient) -> None:
     assert committed.status_code == 200
     assert committed.json()["configuration_version"] == 2
 
+    checker.checked.clear()
     response = client.put(location, json=stale)
 
+    assert checker.checked == []
     assert response.status_code == 409
     assert response.json()["detail"] == {
         "code": "skill_source_version_conflict",

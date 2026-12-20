@@ -13,6 +13,13 @@ VERIFIED_ACCESS_CLAIMS_STATE_KEY = "verified_access_claims"
 CALLER_CONTEXT_STATE_KEY = "caller_context"
 
 
+def is_workspace_origin(request: Request, config: AppConfig) -> bool:
+    origins = request.headers.getlist("origin")
+    if (origins or request.method != "GET") and origins != [config.endpoints.site_base_url]:
+        return False
+    return request.headers.getlist("sec-fetch-site") in ([], ["none"], ["same-origin"])
+
+
 def get_caller_context(request: Request) -> CallerContext:
     context = getattr(request.state, CALLER_CONTEXT_STATE_KEY, None)
     if not isinstance(context, CallerContext):

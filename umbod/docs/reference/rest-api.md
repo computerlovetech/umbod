@@ -152,6 +152,8 @@ Built-in provider exposure has its own revision and is separate from system sett
 
 Send `name`, `type` and `config` to `POST /api/admin/skill-sources/validate` to check access without saving, or to `POST /api/admin/skill-sources` to create a source. Neither operation publishes skills. Read a source at `/api/admin/skill-sources/{id}`. To replace it, include `expected_configuration_version` in the `PUT` body. To delete it, supply that version as a `DELETE` query parameter. On a version conflict (`409`), reload and review the current source before retrying.
 
+For a proposal prepared in Admin MCP, a verified administrator can review `GET /api/admin/skill-source-setups/{setup_id}` in Umbod. A pending review expires after 15 minutes. The GUI sends the final non-secret `source` to `POST /api/admin/skill-source-setups/{setup_id}/approve`, or an empty JSON object to `POST /api/admin/skill-source-setups/{setup_id}/cancel`. Approval saves configuration only. A second approval returns `409 already_saved` without applying its edits. After an uncertain response, read the status before taking further action. A changed source requires fresh review.
+
 Clients should ignore unfamiliar operations and additional response fields. For an unknown source type, show its identity without interpreting its configuration or offering provider-specific actions.
 
 ## Group grants

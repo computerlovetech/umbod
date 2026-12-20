@@ -83,7 +83,7 @@ from umbod.rest.connectors.portable import (
 from umbod.rest.connectors.portable.diagnostics import install_portable_diagnostics
 from umbod.portable_runtime import open_admin_portable_runtime
 from umbod.rest.connectors.proposals import router as proposals_router
-from umbod.rest.connectors.portable.setup_privacy import SetupPrivacyMiddleware
+from umbod.rest.setup_privacy import SetupPrivacyMiddleware
 from umbod.rest.connectors.portable.setup_routes import router as portable_setup_router
 from umbod.rest.system.routes import health
 from umbod.rest.system.schemas import HealthResponse

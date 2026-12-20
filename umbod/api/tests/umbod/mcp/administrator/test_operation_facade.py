@@ -32,7 +32,7 @@ def _services() -> AdministratorServices:
         discovery=AsyncMock(), inspection=AsyncMock(), changes=AsyncMock(), groups=AsyncMock(),
         membership_claim="admin_membership", portable=AsyncMock(), personal=AsyncMock(),
         internal=AsyncMock(), setup=AsyncMock(), bindings=AsyncMock(), deletion=AsyncMock(), confirmation=AsyncMock(),
-        downstream=AsyncMock(), publication=AsyncMock(), grants=AsyncMock(), namespace_deletion=AsyncMock(),
+        downstream=AsyncMock(), publication=AsyncMock(), grants=AsyncMock(), skill_sources=AsyncMock(), list_github_app_connections=AsyncMock(), namespace_deletion=AsyncMock(),
     )
 
 
@@ -64,7 +64,7 @@ async def test_facade_schema_and_result_round_trip(
         (descriptor,) = await client.list_tools()
         request_schema = descriptor.input_schema["properties"]["request"]
         branches = request_schema.get("oneOf", request_schema.get("anyOf", []))
-        assert {branch["properties"]["operation"]["const"] for branch in branches} == {
+        assert {branch["properties"]["operation"]["const"] for operation in branches for branch in operation.get("oneOf", [operation])} == {
             "read_connector_configuration",
             "check_connector_connectivity",
             "read_connector_authentication_status",
@@ -73,6 +73,9 @@ async def test_facade_schema_and_result_round_trip(
             "read_group_permissions",
             "read_group_grants",
             "read_personal_tools",
+            "read_skill_source",
+            "read_skill_source_setup",
+            "validate_skill_source",
             "read_internal_tool_exposure",
         }
         result = await client.call_tool(

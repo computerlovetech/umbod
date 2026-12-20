@@ -31,6 +31,7 @@ POSTGRESQL_REVISIONS: tuple[Revision, ...] = (
     Revision(version=1, name="postgresql_application_baseline"),
     Revision(version=2, name="postgresql_filesystem_parent_hash"),
     Revision(version=3, name="postgresql_subscription_grants"),
+    Revision(version=4, name="postgresql_skill_source_setups"),
 )
 _FILESYSTEM_PARENT_HASH = ApplicationIndex(
     "__umbod_filesystem_parent_hash", "filesystem_nodes", ("parent_id",), False
@@ -50,6 +51,26 @@ V3_SUBSCRIPTION_GRANTS = (
 )
 
 
+V4_SKILL_SOURCE_SETUPS = (
+    "skill_source_setups",
+    sql.SQL(
+        '"setup_id" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"idempotency_key" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"purge_at" BIGINT NOT NULL, '
+        '"record" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_fa0ee6972ed696935b4115c4b8453d29" PRIMARY KEY ("setup_id")'
+    ),
+)
+_SETUP_KEY = ApplicationIndex(
+    "__umbod_skill_source_setups_key", "skill_source_setups", ("idempotency_key",), True
+)
+
+
+async def _create_skill_source_setups(connection: AsyncConnection[DictRow], schema: str) -> None:
+    await connection.execute(create_table(schema, *V4_SKILL_SOURCE_SETUPS))
+    await ensure_index(connection, schema, _SETUP_KEY, method="btree", create=True)
+
+
 async def _create_subscription_grants(
     connection: AsyncConnection[DictRow], schema: str
 ) -> None:
@@ -60,7 +81,7 @@ async def migrate_postgresql_schema(
     database: PostgreSQLDatabase, schema: str
 ) -> tuple[Revision, ...]:
     async with database.schema_connection() as connection:
-        baseline, filesystem_lookup, subscriptions = POSTGRESQL_REVISIONS
+        baseline, filesystem_lookup, subscriptions, setups = POSTGRESQL_REVISIONS
         migrations = (
             Migration(
                 baseline, partial(ensure_baseline, connection, schema, create=True)
@@ -79,6 +100,7 @@ async def migrate_postgresql_schema(
             Migration(
                 subscriptions, partial(_create_subscription_grants, connection, schema)
             ),
+            Migration(setups, partial(_create_skill_source_setups, connection, schema)),
         )
         applied = await apply_migrations(
             PostgreSQLMigrationHistory(connection, schema), migrations
@@ -87,6 +109,8 @@ async def migrate_postgresql_schema(
             connection, schema, V3_SUBSCRIPTION_GRANTS[0],
             ["publisher_issuer", "publisher_subject", "recipient_issuer", "recipient_subject"],
         )
+        if setups not in applied:
+            await ensure_index(connection, schema, _SETUP_KEY, method="btree", create=False)
         if baseline not in applied:
             await ensure_baseline(connection, schema, create=False)
         if filesystem_lookup not in applied:

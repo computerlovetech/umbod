@@ -24,6 +24,8 @@ from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, Draf
 from umbod.core.connectors.portable.managed.exposure import supports_portable_tools
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.signals import SignalPublisher
+from umbod.core.skills.github_app_store import DatabaseGitHubAppConnections
+from umbod.infrastructure import create_github_app_private_key_store, open_github_skill_reader
 from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.hosting.config import validate_site_origin
 from umbod.core.persistence import PersistenceRuntime
@@ -94,8 +96,12 @@ async def register_configured_administrator_tools(
     def portable_execution_available() -> bool:
         return supports_portable_tools(settings.mcp.auth_mode)
 
+    storage = settings.oauth_storage
+    connections = DatabaseGitHubAppConnections(database, create_github_app_private_key_store(storage.directory, storage.encryption_key))
     return await register_administrator_tools(
         server, publisher, runtime, database,
+        list_github_app_connections=connections.list_connections,
+        open_skill_reader=partial(open_github_skill_reader, connections),
         personal_connections=settings.personal_connections,
         downstream_settings=downstream_mcp_infrastructure_settings_from_app_config(settings),
         require_public_ip=settings.mcp.require_public_ip,

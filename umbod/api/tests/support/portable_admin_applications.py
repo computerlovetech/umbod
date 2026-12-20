@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from tests.support.admin_applications import admin_application, admin_runtime
 from umbod.portable_runtime import open_admin_portable_runtime
-from umbod.rest.connectors.portable.setup_privacy import SetupPrivacyMiddleware
+from umbod.rest.setup_privacy import SetupPrivacyMiddleware
 from umbod.rest.settings import APISettings
 
 

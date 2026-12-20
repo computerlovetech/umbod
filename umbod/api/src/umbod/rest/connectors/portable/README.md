@@ -20,4 +20,3 @@ description: Administrator configuration checks, revision review and application
 - [setup_dependencies.py](./setup_dependencies.py) — Checks workspace identity, workspace origin, and the authoring switch before composing the encrypted setup service.
 - [setup_errors.py](./setup_errors.py) — Defines safe setup failure responses without request data.
 - [setup_models.py](./setup_models.py) — Maps review outcomes, validates per-target authentication, and limits error locations to known targets and fields.
-- [setup_privacy.py](./setup_privacy.py) — Sets no-store and no-referrer headers and avoids exposing setup URLs through redirects.

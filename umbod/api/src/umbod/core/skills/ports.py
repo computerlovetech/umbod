@@ -1,6 +1,8 @@
 from typing import Literal, Protocol
 from uuid import UUID
 
+from umbod.proxies import Model
+
 from .configuration import (
     ConfiguredSkillSource,
     GitHubSourceConfig,
@@ -20,26 +22,42 @@ from .sources import (
 )
 
 
-class SkillSourceConfigurationStore(Protocol):
-    async def create(
-        self, source: SkillSourceDefinition
-    ) -> ConfiguredSkillSource | SkillSourceConfigurationFailure: ...
+class SourceDefinition(Protocol):
+    @property
+    def type(self) -> str: ...
 
-    async def list_sources(
-        self,
-    ) -> tuple[ConfiguredSkillSource, ...] | SkillSourceConfigurationFailure: ...
+    @property
+    def config(self) -> Model: ...
+
+
+class SavedSource(Protocol):
+    @property
+    def configuration_version(self) -> int: ...
+
+    @property
+    def source(self) -> SourceDefinition: ...
+
+
+class SourceWriter[Definition: SourceDefinition, Saved: SavedSource](Protocol):
+    async def create(
+        self, source: Definition
+    ) -> Saved | SkillSourceConfigurationFailure: ...
 
     async def get(
         self, source_id: UUID
-    ) -> ConfiguredSkillSource | SkillSourceConfigurationFailure: ...
+    ) -> Saved | SkillSourceConfigurationFailure: ...
 
     async def replace(
-        self, source_id: UUID, expected_version: int, source: SkillSourceDefinition
-    ) -> (
-        ConfiguredSkillSource
-        | SkillSourceConfigurationFailure
-        | SkillSourceVersionConflict
-    ): ...
+        self, source_id: UUID, expected_version: int, source: Definition
+    ) -> Saved | SkillSourceConfigurationFailure | SkillSourceVersionConflict: ...
+
+
+class SkillSourceConfigurationStore(
+    SourceWriter[SkillSourceDefinition, ConfiguredSkillSource], Protocol
+):
+    async def list_sources(
+        self,
+    ) -> tuple[ConfiguredSkillSource, ...] | SkillSourceConfigurationFailure: ...
 
     async def delete(
         self, source_id: UUID, expected_version: int

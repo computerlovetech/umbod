@@ -64,6 +64,45 @@ function browserClient(response: Response): { api: SkillSources & SkillSourceSyn
   return { api: new AdminApi(browserTransport({ fetch, configuration })).skillSources, fetch };
 }
 
+describe('skill source setup HTTP adapter', (): void => {
+  const setupId = 'c0d0a723-7c47-4a05-b7ec-330486d7b421';
+  const base = `/admin/skill-source-setups/${setupId}`;
+  const pending = {
+    setup_id: setupId, status: 'waiting_for_user', expires_at: '2030-10-20T12:00:00+00:00',
+    proposal: { action: 'update', source_id: id, expected_configuration_version: 1, source: definition }
+  };
+  const signal = new AbortController().signal;
+
+  it('uses private status, approval and cancellation routes without including target or revision in the body', async (): Promise<void> => {
+    const confirmed = { setup_id: setupId, status: 'saved', source_id: id, configuration_version: 2 };
+    const cancelled = { setup_id: setupId, status: 'cancelled' };
+    const transport = new RecordingTransport([pending, confirmed, cancelled]);
+    const api = new AdminApi(transport).skillSourceSetups;
+    await expect(api.status(setupId, signal)).resolves.toEqual(pending);
+    await expect(api.approve(setupId, { source: updated }, signal)).resolves.toEqual(confirmed);
+    await expect(api.cancel(setupId, signal)).resolves.toEqual(cancelled);
+    expect(transport.requests.map(({ method, path, requestBody, privateSameOrigin }) => [
+      method, path, privateSameOrigin, requestBody?.kind === 'json' ? requestBody.schema.parse(requestBody.value) : undefined
+    ])).toEqual([
+      ['GET', base, true, undefined], ['POST', `${base}/approve`, true, { source: updated }], ['POST', `${base}/cancel`, true, {}]
+    ]);
+  });
+
+  it('rejects invalid IDs and unreviewed fields before dispatch and mismatched or unsupported responses on receipt', async (): Promise<void> => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ ...pending, setup_id: id }))
+      .mockResolvedValueOnce(Response.json({ ...pending, proposal: { action: 'create', source: future } }));
+    const api = new AdminApi(browserTransport({ fetch })).skillSourceSetups;
+    const command = { source: updated, private_key: 'unexpected' };
+    await expect(api.status('..', signal)).rejects.toMatchObject({ direction: 'outbound' });
+    await expect(api.approve(setupId, command, signal)).rejects.toMatchObject({ direction: 'outbound' });
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(api.status(setupId, signal)).rejects.toMatchObject({ direction: 'inbound' });
+    await expect(api.status(setupId, signal)).rejects.toMatchObject({ direction: 'inbound' });
+    expect(fetch).toHaveBeenCalledWith(`/api${base}`, expect.objectContaining({ cache: 'no-store', redirect: 'error', mode: 'same-origin' }));
+  });
+});
+
 describe('skill sources HTTP adapter', (): void => {
   it('discovers, lists, reads, creates and replaces source configuration through the admin transport', async (): Promise<void> => {
     const replaced: SkillSource = { ...updated, id, configuration_version: 2 };

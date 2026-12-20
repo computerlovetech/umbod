@@ -46,6 +46,7 @@ async def test_postgresql_v1_upgrade_preserves_data_and_history(
     assert [revision.name for revision in before.pending] == [
         "postgresql_filesystem_parent_hash",
         "postgresql_subscription_grants",
+        "postgresql_skill_source_setups",
     ]
     schema = sql.Identifier(namespace.schema)
     history = sql.SQL("SELECT * FROM {}.__umbod_migrations WHERE version=1").format(

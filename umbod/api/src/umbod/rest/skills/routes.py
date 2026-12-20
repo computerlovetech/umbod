@@ -4,6 +4,9 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import BeforeValidator
 
+from umbod.core.skills.management import SkillSourceManagement, validate_source
+from umbod.core.skills.source_types import SKILL_SOURCE_TYPES, SkillSourceTypeList
+from umbod.core.skills.summaries import SkillSourceResponse
 from umbod.core.skills.configuration import (
     ConfigurationVersion,
     ConfiguredSkillSource,
@@ -19,18 +22,20 @@ from umbod.core.skills.sources import SkillSourceReadFailure
 
 from umbod.rest.pagination import PAGE_PARAMETERS, CollectionPage, Complete, Paging, PaginationError
 
-from .dependencies import get_skill_source_access_checker, get_skill_source_store
+from .dependencies import (
+    get_skill_source_access_checker,
+    get_skill_source_management,
+    get_skill_source_store,
+)
 from .models import (
     ConflictResponse,
     RepositoryAccessFailureResponse,
     ReplaceGitHubSourceRequest,
     SkillSourceList,
-    SkillSourceResponse,
     SourceFailureResponse,
     ValidationFailureResponse,
 )
 from .route_policy import SkillSourceRoute, raise_read_failure
-from .source_types import SKILL_SOURCE_TYPES, SkillSourceTypeList
 
 router = APIRouter(
     tags=["skill-sources"],
@@ -73,6 +78,7 @@ _WRITE_ACCESS_RESPONSES = {
     },
 }
 Store = Annotated[SkillSourceConfigurationStore, Depends(get_skill_source_store)]
+Management = Annotated[SkillSourceManagement, Depends(get_skill_source_management)]
 AccessChecker = Annotated[
     SkillSourceAccessChecker, Depends(get_skill_source_access_checker)
 ]
@@ -89,20 +95,13 @@ def _raise_failure(failure: SkillSourceConfigurationFailure) -> Never:
 
 
 def _source_response(
-    outcome: ConfiguredSkillSource | SkillSourceConfigurationFailure,
+    outcome: ConfiguredSkillSource | SkillSourceConfigurationFailure | SkillSourceReadFailure,
 ) -> SkillSourceResponse:
+    if isinstance(outcome, SkillSourceReadFailure):
+        raise_read_failure(outcome)
     if isinstance(outcome, SkillSourceConfigurationFailure):
         _raise_failure(outcome)
     return SkillSourceResponse.from_configured(outcome)
-
-
-async def _verify_access(
-    source: SkillSourceDefinition, checker: SkillSourceAccessChecker
-) -> Literal[True]:
-    result = await checker.verify_access(source.config)
-    if isinstance(result, SkillSourceReadFailure):
-        raise_read_failure(result)
-    return result
 
 
 def _raise_version_conflict(current_version: int) -> Never:
@@ -139,11 +138,9 @@ async def create_skill_source(
     source: Annotated[SkillSourceDefinition, Body()],
     request: Request,
     response: Response,
-    store: Store,
-    checker: AccessChecker,
+    management: Management,
 ) -> SkillSourceResponse:
-    await _verify_access(source, checker)
-    created = _source_response(await store.create(source))
+    created = _source_response(await management.create(source))
     response.headers["Location"] = request.url_for(
         "get_skill_source", source_id=str(created.id)
     ).path
@@ -159,7 +156,10 @@ async def create_skill_source(
 async def validate_skill_source(
     source: Annotated[SkillSourceDefinition, Body()], checker: AccessChecker
 ) -> Literal[True]:
-    return await _verify_access(source, checker)
+    result = await validate_source(source, checker)
+    if isinstance(result, SkillSourceReadFailure):
+        raise_read_failure(result)
+    return result
 
 
 @router.get(
@@ -200,18 +200,11 @@ async def get_skill_source(source_id: UUID, store: Store) -> SkillSourceResponse
 async def replace_skill_source(
     source_id: UUID,
     source: Annotated[ReplaceGitHubSourceRequest, Body(discriminator="type")],
-    store: Store,
-    checker: AccessChecker,
+    management: Management,
 ) -> SkillSourceResponse:
-    current = await store.get(source_id)
-    if isinstance(current, SkillSourceConfigurationFailure):
-        _raise_failure(current)
-    version = source.expected_configuration_version
-    if current.configuration_version != version:
-        _raise_version_conflict(current.configuration_version)
-    definition = source.definition()
-    await _verify_access(definition, checker)
-    outcome = await store.replace(source_id, version, definition)
+    outcome = await management.replace(
+        source_id, source.expected_configuration_version, source.definition()
+    )
     if isinstance(outcome, SkillSourceVersionConflict):
         _raise_version_conflict(outcome.current_configuration_version)
     return _source_response(outcome)

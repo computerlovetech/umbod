@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from umbod.core.skills.ports import SkillSnapshotStore
 from umbod.core.skills.sources import SkillImportConflict, SkillSourceReadFailure
+from umbod.core.skills.summaries import PublishedSkillSyncResponse, SkillSyncPreviewResponse, SkillSyncStatusResponse
 from umbod.core.skills.sync import SkillSync
 
 from .dependencies import get_skill_snapshot_store, get_skill_sync
@@ -13,10 +14,7 @@ from .models import ValidationFailureResponse
 from .route_policy import SkillSourceRoute, raise_read_failure
 from .sync_models import (
     PrepareSkillSyncRequest,
-    PublishedSkillSyncResponse,
     SkillSyncFailureResponse,
-    SkillSyncPreviewResponse,
-    SkillSyncStatusResponse,
 )
 
 router = APIRouter(

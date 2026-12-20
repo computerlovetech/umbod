@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException
 
+from umbod.core.connectors.setup import utc_now
 from umbod.core.persistence import Database
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.skills.configuration import SkillSourceConfigurationFailure
@@ -16,12 +17,14 @@ from umbod.core.skills.grant_catalogue import (
     SkillGrantCatalogueReader,
 )
 from umbod.core.skills.grant_catalogue_store import DatabaseSkillGrantCatalogueReader
+from umbod.core.skills.management import SkillSourceManagement, SourceManagement, validate_source
 from umbod.core.skills.ports import (
     SkillSnapshotStore,
     SkillSourceAccessChecker,
     SkillSourceConfigurationStore,
     SkillSourceReader,
 )
+from umbod.core.skills.setup import SkillSourceSetup
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 from umbod.core.skills.sync import SkillSync
@@ -60,6 +63,10 @@ async def get_skill_source_database(factories: SkillFactories) -> Database:
 
 
 SkillDatabase = Annotated[Database, Depends(get_skill_source_database)]
+
+
+def get_skill_source_setup(database: SkillDatabase) -> SkillSourceSetup:
+    return SkillSourceSetup(database, utc_now)
 
 
 async def get_skill_grant_catalogue_reader(
@@ -113,6 +120,13 @@ def get_github_app_connection_verifier(
 
 def get_skill_source_access_checker(reader: GitHubReader) -> SkillSourceAccessChecker:
     return reader
+
+
+def get_skill_source_management(
+    store: Annotated[SkillSourceConfigurationStore, Depends(get_skill_source_store)],
+    checker: Annotated[SkillSourceAccessChecker, Depends(get_skill_source_access_checker)],
+) -> SkillSourceManagement:
+    return SourceManagement(store, checker, validate_source)
 
 
 def get_skill_source_reader(reader: GitHubReader) -> SkillSourceReader:

@@ -10,7 +10,7 @@ from umbod.core.callers import AuthenticationProvenance, CallerContext, Declared
 from umbod.portable_runtime import create_portable_http_store
 from umbod.core.connectors.portable.setup import create_portable_setup, PortableSetupService, utc_now
 from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
-from umbod.rest.authentication.deps import get_caller_context, is_verified_caller
+from umbod.rest.authentication.deps import get_caller_context, is_verified_caller, is_workspace_origin
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.instance_configuration.dependencies import get_app_config
@@ -55,11 +55,7 @@ def _is_workspace_caller(request: Request, caller: CallerContext, config: AppCon
 
 
 def _require_workspace_request(request: Request, config: AppConfig) -> None:
-    origins = request.headers.getlist("origin")
-    if origins or request.method != "GET":
-        if origins != [config.endpoints.site_base_url]:
-            raise setup_not_found()
-    if request.headers.get("sec-fetch-site", "none") not in {"none", "same-origin"}:
+    if not is_workspace_origin(request, config):
         raise setup_not_found()
     if request.scope["query_string"]:
         raise invalid_setup_request()

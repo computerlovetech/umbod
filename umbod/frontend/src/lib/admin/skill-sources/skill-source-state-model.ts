@@ -1,15 +1,12 @@
-import type { SkillSource, SkillSourceDefinition, SkillSourceType } from './domain/schemas.js';
+import { githubSourceStrategy, type GitHubAccess, type GitHubDraft } from './github-source-strategy.js';
+import { SourceStrategies } from './source-strategy.js';
 
-export type SkillSourceAccess = SkillSourceDefinition['config']['access']['type'];
+export type { SourceConnection } from './github-source-strategy.js';
 
-export type SkillSourceDraft = Readonly<{
-  name: string;
-  repository_url: string;
-  ref: string;
-  directory: string;
-  access: SkillSourceAccess;
-  connection_id: string;
-}>;
+export const sourceStrategies = new SourceStrategies(githubSourceStrategy);
+export const wizardSourceType = githubSourceStrategy.type;
+export type SkillSourceAccess = GitHubAccess;
+export type SkillSourceDraft = GitHubDraft;
 
 export type SkillSourceField = keyof SkillSourceDraft;
 export type EditableSkillSourceField = Exclude<SkillSourceField, 'access'>;
@@ -34,30 +31,3 @@ export type SkillSourceFailure =
   | RepositoryCheckFailure;
 
 export type InterpretSkillSourceError = (error: unknown) => SkillSourceFailure;
-
-export function newSkillSourceDraft(access: SkillSourceAccess): SkillSourceDraft {
-  return { name: '', repository_url: '', ref: 'main', directory: '.', access, connection_id: '' };
-}
-
-export function draftFrom(source: SkillSource): SkillSourceDraft {
-  const { repository_url, ref, directory, access } = source.config;
-  return {
-    name: source.name, repository_url, ref, directory, access: access.type,
-    connection_id: access.type === 'github_app' ? access.connection_id : ''
-  };
-}
-
-export function definitionFrom(type: SkillSourceType, draft: SkillSourceDraft): SkillSourceDefinition {
-  return {
-    name: draft.name,
-    type,
-    config: {
-      repository_url: draft.repository_url,
-      ref: draft.ref,
-      directory: draft.directory,
-      access: draft.access === 'github_app'
-        ? { type: 'github_app', connection_id: draft.connection_id }
-        : { type: 'public' }
-    }
-  };
-}

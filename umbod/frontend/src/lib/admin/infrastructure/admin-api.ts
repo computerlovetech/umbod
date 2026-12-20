@@ -31,6 +31,8 @@ import { SkillGrantsRoute } from '../skill-grants/http-route.js';
 import type { GroupSkillGrants } from '../skill-grants/port.js';
 import { GitHubAppConnectionsRoute } from '../skill-sources/github-app-connections-route.js';
 import type { GitHubAppConnections } from '../skill-sources/github-app-connections-port.js';
+import type { SkillSourceSetups } from '../skill-sources/setup-port.js';
+import { SkillSourceSetupsRoute } from '../skill-sources/setup-route.js';
 import { SkillSourcesRoute } from '../skill-sources/http-route';
 import type { SkillSources } from '../skill-sources/port';
 import type { SkillSourceSync } from '../skill-sources/sync-port.js';
@@ -67,6 +69,7 @@ export class AdminApi {
   readonly portableSetup: PortableSetup;
   readonly mcpEndpointSetup: McpEndpointSetup;
   readonly gitHubAppConnections: GitHubAppConnections;
+  readonly skillSourceSetups: SkillSourceSetups;
   readonly skillSources: SkillSources & SkillSourceSync;
   readonly skillGrants: GroupSkillGrants;
 
@@ -99,6 +102,7 @@ export class AdminApi {
     this.portableSetup = new PortableSetupRoute(transport);
     this.mcpEndpointSetup = new McpEndpointSetupRoute(transport);
     this.gitHubAppConnections = new GitHubAppConnectionsRoute(transport);
+    this.skillSourceSetups = new SkillSourceSetupsRoute(transport);
     this.skillSources = new SkillSourcesRoute(transport);
     this.skillGrants = new SkillGrantsRoute(transport);
   }

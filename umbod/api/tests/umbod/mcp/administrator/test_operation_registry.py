@@ -95,7 +95,7 @@ def test_confirmed_changes_require_continuations_and_are_direct_only() -> None:
         change(confirm_revision, "Change grants.", interaction=Interaction.REVERSIBLE, recovery="Inspect.")
     entry = change(confirm_revision, "Confirm revision.", interaction=Interaction.CONFIRM, recovery="Inspect.")
     registry = OperationRegistry("admin_apply", (*APPLY.entries.values(), entry), **APPLY.variants)
-    assert {op.name for op in registry.direct_only} == {"delete_group", "delete_connector", "delete_namespace", "update_connector_configuration", "confirm_revision"}
+    assert {op.name for op in registry.direct_only} == {"delete_group", "delete_connector", "delete_namespace", "delete_skill_source", "update_connector_configuration", "confirm_revision"}
     assert registry.resolve({"operation": "update_connector_configuration", "desired_state": {}}) not in registry.direct_only
     assert registry.resolve({"operation": "update_connector_configuration", "delete_portable_target_binding": {}}) in registry.direct_only
     assert "InputRequiredResult" not in repr(TypeAdapter(registry.response_type).json_schema())

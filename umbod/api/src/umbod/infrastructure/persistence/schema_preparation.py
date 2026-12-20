@@ -59,6 +59,7 @@ from umbod.core.system_settings.provider_group_mappings.schema import (
 from umbod.core.skills.github_app_schema import GITHUB_APP_CONNECTION_TABLE
 from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE
 from umbod.core.skills.schema import SKILL_SOURCE_TABLE
+from umbod.core.skills.setup_schema import SKILL_SOURCE_SETUP_TABLE
 from umbod.core.skills.snapshot_schema import (
     PENDING_SKILL_SNAPSHOT_TABLE,
     PUBLISHED_SKILL_SNAPSHOT_TABLE,
@@ -132,6 +133,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     CHECKPOINT_TABLE,
     *ROUTED_EVENT_TABLES,
     SUBSCRIPTION_GRANT_TABLE,
+    SKILL_SOURCE_SETUP_TABLE,
 )
 
 def validate_application_columns(columns: set[tuple[str, str]]) -> None:

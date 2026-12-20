@@ -8,6 +8,10 @@ description: Domain handlers and registration for discovery, inspection and chan
 
 - [revisions.py](./revisions.py) — Author-only managed portable revision status, offline comparison and exact revision application without HTTP targets.
 - [__init__.py](./__init__.py) — Combines domain registrations into the three tool registries. Add new domains here, not in the dispatcher.
+- [github_apps.py](./github_apps.py) — List saved GitHub App connection identities without credential access.
+- [skill_lifecycle.py](./skill_lifecycle.py) — Validate registered source definitions, publish reviewed candidates and confirm deletion.
+- [skill_setup.py](./skill_setup.py) — Prepare browser review and recover shared setup status without exposing the proposal or authorizing a save.
+- [skill_sources.py](./skill_sources.py) — Discover types and sources, inspect publication status and stage a preview without publishing.
 - [discovery.py](./discovery.py) — Connector and group inventory, permission targets, published skills, registry search, observed users and namespaces.
 - [connectors.py](./connectors.py) — Configuration and publication handlers with readiness checks for native, downstream and portable connectors.
 - [bindings.py](./bindings.py) — Adds pinned binding readiness and setup requirements to configuration reads. Registers version-bound removal as a direct, human-confirmed configuration change.

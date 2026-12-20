@@ -10,10 +10,16 @@ description: Transport-independent Agent Skills, snapshot publication, and group
 - [Models](./models.py) — Require DTO identity and description to match SKILL.md, and validate supporting file paths.
 - [Frontmatter](./frontmatter.py) — Validate required SKILL.md frontmatter without rewriting the document or interpreting optional fields.
 - [Ports](./ports.py) — Verify repository access, read one upstream revision, and stage or approve versioned import candidates.
+- [Deletion](./deletion.py) — Bind source deletion to the reviewed configuration, preview, publication and grants; recheck under the write lock.
+- [Source types](./source_types.py) — Register source descriptors, access checks and grant selectors, and project the public discovery list.
+- [Management](./management.py) — Validate source access and coordinate creation and revision-checked replacement before committing changes.
+- [Setup](./setup.py) — Share setup reviews across administrators, validate final settings, and save the receipt and source atomically.
+- [Setup schema](./setup_schema.py) — Instance-wide idempotency records, internal initiator and decision identities, and public review states.
+- [Summaries](./summaries.py) — Shared source, publication and preview metadata without repository contents or credentials.
 - [Sources](./sources.py) — Git selectors, snapshot revisions, import previews, and typed failures.
 - [Configuration](./configuration.py) — Typed source definitions, GitHub access references, and configuration revisions.
 - [Schema](./schema.py) — Backend-neutral storage for source definitions and their revisions.
-- [Configuration store](./store.py) — Persist revision-checked settings and clear grants when a source changes Git selector or is deleted.
+- [Configuration store](./store.py) — Persist revision-checked settings and clear grants when a source changes its registered selector or is deleted.
 - [GitHub App connections](./github_app_connections.py) — Repository bindings, protected key values, and connection outcomes.
 - [GitHub App ports](./github_app_ports.py) — Manage connection metadata, read credentials, and verify an installation.
 - [Private-key port](./github_app_private_key_port.py) — Read and write a connection’s private key by its opaque ID.

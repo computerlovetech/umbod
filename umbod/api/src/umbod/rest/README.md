@@ -6,6 +6,7 @@ description: "FastAPI delivery for administration, authenticated users, system e
 
 # Files
 
+- [setup_privacy.py](./setup_privacy.py) — Prevent caching, referrer disclosure and redirects on private connector and skill source reviews.
 - [config.py](./config.py) — REST, CORS, authentication, and user profile settings.
 - [__init__.py](./__init__.py) — Deferred package exports preserving original owner identities.
 - [activity/](./activity/README.md) — Personal operation reports, conversations, usage and collection health.

@@ -26,6 +26,7 @@ async def test_status_is_read_only_and_competing_commands_apply_once(
         "postgresql_application_baseline",
         "postgresql_filesystem_parent_hash",
         "postgresql_subscription_grants",
+        "postgresql_skill_source_setups",
     ]
     cursor = await namespace.control.execute(
         "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = %s",

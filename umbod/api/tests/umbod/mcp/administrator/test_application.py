@@ -351,6 +351,9 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "list_connectors"},
             {"operation": "list_groups"},
             {"operation": "list_permission_targets"},
+            {"operation": "list_github_app_connections"},
+            {"operation": "list_skill_source_types"},
+            {"operation": "list_skill_sources", "offset": 0, "limit": 1},
             {"operation": "list_published_skills"},
             {"operation": "list_published_skills", "group_id": "ops", "query": "check", "limit": 1, "source_id": NAMESPACE_ID},
             {"operation": "search_users", "query": "Ada", "limit": 1},
@@ -370,8 +373,26 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "read_personal_tools", "connector_id": "personal"},
             {"operation": "read_group_permissions", "group_id": " Team "},
             {"operation": "read_group_grants", "group_id": " Team "},
+            {"operation": "validate_skill_source", "source": {
+                "type": "github", "name": "Skills", "config": {
+                    "repository_url": "https://github.com/example/skills", "ref": "main", "directory": ".", "access": {"type": "public"},
+                },
+            }},
+            {"operation": "read_skill_source", "source_id": NAMESPACE_ID},
+            {"operation": "read_skill_source_setup", "setup_id": NAMESPACE_ID},
+            {"operation": "read_skill_source_setup", "idempotency_key": NAMESPACE_ID},
         )),
         ("admin_apply", (
+            {"operation": "publish_skill_source", "source_id": NAMESPACE_ID, "candidate_id": NAMESPACE_ID},
+            {"operation": "delete_skill_source", "source_id": NAMESPACE_ID, "expected_configuration_version": 1},
+            {"operation": "preview_skill_source", "source_id": NAMESPACE_ID, "expected_configuration_version": 1},
+            {"operation": "prepare_skill_source_setup", "idempotency_key": NAMESPACE_ID, "proposal": {
+                "action": "create", "source": {
+                    "type": "github", "name": "Skills", "config": {
+                        "repository_url": "https://github.com/example/skills", "ref": "main", "directory": ".", "access": {"type": "public"},
+                    },
+                },
+            }},
             {"operation": "prepare_connector_setup", "proposal": {
                 "operation": "create", "connector": {"connector_kind": "downstream_mcp"},
                 "configuration": {}, "idempotency_key": NAMESPACE_ID,

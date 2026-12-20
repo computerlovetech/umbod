@@ -5,9 +5,8 @@
   import type { SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
-  import Select from '#lib/components/primitives/selection/Select.svelte';
   import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';
-  import TextField from '#lib/components/shared/TextField.svelte';
+  import GitHubSourceFields from './GitHubSourceFields.svelte';
 
   let { form, state, connections, dialogTitleId, close, focusStep, changeAccess, manageConnections, backInSetup }: {
     form: Extract<SkillSourcesState['screen'], { kind: 'form' }>;
@@ -20,16 +19,6 @@
     manageConnections: () => void;
     backInSetup: () => void;
   } = $props();
-  const id = $props.id();
-  const accessOptions = [
-    { value: 'public', label: 'Public' },
-    { value: 'github_app', label: 'GitHub App' }
-  ] as const;
-
-  function chooseConnection(id: string): void {
-    const connection = connections.connection(id);
-    if (connection) state.chooseConnection(connection);
-  }
 
   function focusNameWhenReady(fields: HTMLFieldSetElement): void {
     const dialog = fields.closest('dialog[open]');
@@ -103,42 +92,9 @@
   {#if form.feedback.kind !== 'missing'}
     <form onsubmit={submit}>
       <fieldset disabled={state.pending !== null} aria-labelledby={dialogTitleId} {@attach focusNameWhenReady}>
-        {@render textField('name', 'Name', state.issues?.fields.name)}
-        {@render textField('repository_url', 'Repository URL', state.issues?.fields.repository_url, 'https://github.com/owner/repository')}
-        {@render textField('ref', 'Git ref', state.issues?.fields.ref)}
-        {@render textField('directory', 'Directory', state.issues?.fields.directory)}
-        {#if !form.setup}
-          <div>
-            <Select id={`${id}-access`} label="Access" options={accessOptions} value={form.draft.access} onchange={changeAccess}
-              disabled={state.pending !== null} invalid={Boolean(state.issues?.fields.access)} describedBy={state.issues?.fields.access ? `${id}-access-error` : undefined} />
-            {#if state.issues?.fields.access}
-              <p class="field-error" id={`${id}-access-error`} role="alert">{state.issues.fields.access}</p>
-            {/if}
-          </div>
-        {/if}
-        {#if !form.setup && form.draft.access === 'github_app'}
-          {@const issue = state.issues?.fields.connection_id}
-          {@const options = connections.options(form.draft.repository_url, form.draft.connection_id)}
-          <div {@attach connections.observeInventory}>
-            <Select id={`${id}-connection`} label="Connection" {options}
-              value={form.draft.connection_id} onchange={chooseConnection} disabled={state.pending !== null}
-              invalid={Boolean(issue)} describedBy={`${id}-connection-message`} />
-            <div id={`${id}-connection-message`}>
-              {#if issue}<p class="field-error" role="alert">{issue}</p>{/if}
-              {#if connections.listStatus === 'loading'}
-                <p class="field-help" role="status">Loading connections…</p>
-              {:else if connections.listStatus === 'failed'}
-                <p class="field-help" role="alert">Could not load GitHub App connections.</p>
-                <Button variant="secondary" onclick={connections.refresh}>Retry loading connections</Button>
-              {:else if form.draft.connection_id && options.some((option) => option.value === form.draft.connection_id && option.disabled)}
-                <p class="field-help">The saved connection is not in the inventory. Choose another connection to replace it.</p>
-              {:else if !options.some((option) => !option.disabled)}
-                <p class="field-help">No matching connection.</p>
-              {/if}
-            </div>
-          </div>
-          <div><Button variant="secondary" data-manage-skill-source-connections onclick={manageConnections}>Manage GitHub App connections</Button></div>
-        {/if}
+        <GitHubSourceFields draft={form.draft} issues={state.issues} disabled={state.pending !== null} {connections}
+          change={(field: EditableSkillSourceField, value: string) => state.change(field, value)} {changeAccess} onConnection={state.chooseConnection}
+          {manageConnections} setup={form.setup} />
       </fieldset>
       <div class="actions">
         {#if state.canGoBackInSetup}<Button type="button" variant="secondary" onclick={backInSetup}>Back</Button>{/if}
@@ -156,23 +112,9 @@
   {/if}
 </div>
 
-{#snippet textField(field: Exclude<EditableSkillSourceField, 'connection_id'>, label: string, message: string | undefined, placeholder?: string)}
-  {@const descriptionId = `${id}-${field}-description`}
-  <div>
-    <TextField id={`${id}-${field}`} {label} {placeholder} value={form.draft[field]} readonly={form.setup && form.draft.access === 'github_app' && field === 'repository_url'} data-skill-source-name={field === 'name' ? '' : undefined} aria-invalid={Boolean(message)} aria-describedby={message ? descriptionId : undefined}
-      oninput={(event: Event & { currentTarget: HTMLInputElement }) => state.change(field, event.currentTarget.value)} />
-    {#if message}
-      <p class="field-error" id={descriptionId} role="alert">{message}</p>
-    {/if}
-  </div>
-{/snippet}
-
 <style>
   .metadata { display: flex; align-items: center; gap: .5rem; color: var(--admin-muted); font-size: .875rem; margin: 0 0 1rem; }
   .actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
   form { margin-top: 1rem; }
   fieldset { display: grid; gap: .875rem; border: 0; margin: 0 0 1rem; min-width: 0; padding: 0; }
-  .field-error, .field-help { font-size: .8125rem; margin: .3rem 0 0; }
-  .field-error { color: var(--admin-danger-text); }
-  .field-help { color: var(--admin-muted); }
 </style>

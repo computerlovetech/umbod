@@ -13,6 +13,7 @@ from umbod.infrastructure.persistence.sqlite.factories import create_unpooled_sq
 from umbod.infrastructure.persistence.sqlite.schema_preparation import (
     SQLITE_REVISIONS,
     V3_SUBSCRIPTION_GRANTS,
+    V4_SKILL_SOURCE_SETUPS,
     SQLiteCurrentSchemaPreparation,
 )
 from umbod.infrastructure.persistence.sqlite.value_mapping import SQLiteValueMapper
@@ -31,7 +32,7 @@ def test_migrations_match_compiled_application_tables_except_sqlite_specific_def
         if table.name not in {"connector_capability_description_overrides", "messaging_checkpoints"}
     }
 
-    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS}
+    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS}
     assert generic <= statements
     assert len(statements) == len(generic) + 2
 
@@ -62,6 +63,7 @@ async def test_migrate_commits_all_application_tables_and_indexes_once(tmp_path:
         "messaging_events_type_sequence_idx",
         "mcp_permission_groups_instance_id_uq",
         "explicit_group_grants_resource_idx",
+        "skill_source_setups_key_uq",
     }
     assert await preparation.migrate() == ()
 

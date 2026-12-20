@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from umbod.core.administrator import AdministratorChanges, AdministratorDiscovery, AdministratorInspection
@@ -7,6 +8,7 @@ from umbod.core.administrator.connector_deletion import ConnectorDeletion
 from umbod.core.connectors.portable.managed.binding_management import BindingManagement
 from umbod.core.connectors.portable.managed.http_binding_management import HttpBindingMetadata as BindingMetadata
 
+from umbod.core.skills.github_app_connections import GitHubAppConnection, GitHubAppConnectionFailure
 from umbod.mcp.connector_setup import ConnectorSetup
 
 from .confirmation import AdministratorConfirmation
@@ -18,6 +20,10 @@ from .internal_exposure import InternalExposureOperations
 from .personal_tools import PersonalToolOperations
 from .portable import PortableOperations
 from .publication import PublicationOperations
+from .skill_sources import SkillSourceOperations
+
+
+type ListGitHubAppConnections = Callable[[], Awaitable[tuple[GitHubAppConnection, ...] | GitHubAppConnectionFailure]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,3 +44,5 @@ class AdministratorServices:
     confirmation: AdministratorConfirmation
     grants: AdministratorGrantOperations
     namespace_deletion: AdministratorNamespaceDeletion
+    skill_sources: SkillSourceOperations
+    list_github_app_connections: ListGitHubAppConnections
