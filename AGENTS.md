@@ -47,8 +47,8 @@ Run the checks applicable to the changed area.
 
 - Python tests: `uv run umbod/scripts/run_tests.py <module>`. Modules: `all`, `cli`, `config`, `core`, `hosting`, `infrastructure`, `mcp`, `rest`, `messaging`, `deployment`. See `uv run umbod/scripts/run_tests.py --help` for defaults and pytest arguments.
 - Analyse test timings: `uv run umbod/scripts/run_tests.py core --analyse`.
-- Frontend: `cd umbod/frontend && bun run test && bun run lint && bun run check`. ESLint checks TypeScript and Svelte patterns; `svelte-check` checks types and compiler diagnostics. Run `bun run lint --prune-suppressions` from `umbod/frontend` after fixing a baselined issue.
-  - For quick feedback, run `bunx eslint <changed-files>` from `umbod/frontend` after `bunx svelte-kit sync`. Run the full `bun run lint` before finishing: shared type changes can cause errors in files you didn’t edit.
+- Frontend: `cd umbod/frontend && bun run test && bun run lint && bun run check`. Bun lint uses the ESLint configuration to check TypeScript and Svelte patterns; `svelte-check` checks types and compiler diagnostics. Run `bun run lint --prune-suppressions` from `umbod/frontend` after fixing a baselined issue.
+  - For quick feedback, run `bunx svelte-kit sync` then `bun lint --no-script <changed-files>` from `umbod/frontend`. Run the full `bun run lint` before finishing: shared type changes can cause errors in files you didn’t edit.
 - Python lint: `cd umbod/api && uv run --locked ruff check .`
 
 ### Maintainability (advisory)
