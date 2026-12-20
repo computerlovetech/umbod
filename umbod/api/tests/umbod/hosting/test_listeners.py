@@ -10,7 +10,7 @@ from dataclasses import FrozenInstanceError, replace
 from io import StringIO
 from typing import Optional
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI, Request
 
@@ -43,12 +43,12 @@ def _listener(name: str, app: FastAPI) -> HttpListener:
 
 async def _response(
     addresses: list[tuple[str, int]], index: int, path: str
-) -> httpx.Response:
+) -> httpx2.Response:
     async with asyncio.timeout(3):
         while True:
             if len(addresses) > index:
                 host, port = addresses[index]
-                async with httpx.AsyncClient(trust_env=False) as client:
+                async with httpx2.AsyncClient(trust_env=False) as client:
                     return await client.get(f"http://{host}:{port}{path}")
             await asyncio.sleep(0.01)
 

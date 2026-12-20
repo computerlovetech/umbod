@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-import httpx
+import httpx2
 
 
 def _ports(count: int) -> tuple[int, ...]:
@@ -38,20 +38,20 @@ def _wait_for[Result](
 
 
 
-def _healthy(client: httpx.Client, origins: tuple[str, str]) -> bool:
+def _healthy(client: httpx2.Client, origins: tuple[str, str]) -> bool:
     try:
         return (
             client.get(f"{origins[0]}/system/health", timeout=0.5).status_code == 200
             and client.get(f"{origins[1]}/ready", timeout=0.5).status_code == 200
         )
-    except httpx.TransportError:
+    except httpx2.TransportError:
         return False
 
 
 
 def _metrics_recorded(
-    client: httpx.Client, origin: str, samples: frozenset[str],
-) -> Optional[httpx.Response]:
+    client: httpx2.Client, origin: str, samples: frozenset[str],
+) -> Optional[httpx2.Response]:
     response = client.get(f"{origin}/metrics", timeout=0.5)
     if response.status_code == 200 and samples.issubset(response.text.splitlines()):
         return response
@@ -59,7 +59,7 @@ def _metrics_recorded(
 
 
 
-def _count(client: httpx.Client, origin: str) -> int:
+def _count(client: httpx2.Client, origin: str) -> int:
     response = client.post(
         f"{origin}/api/admin/telemetry/log-counts",
         json={
@@ -136,7 +136,7 @@ def test_api_command_serves_private_collector_and_shared_analytics(
     subprocess.run(
         [*arguments[:3], "migrate", "apply"], cwd=tmp_path, env=environment, check=True, timeout=30,
     )
-    with log.open("wb") as output, httpx.Client(trust_env=False) as client:
+    with log.open("wb") as output, httpx2.Client(trust_env=False) as client:
         process = subprocess.Popen(
             arguments,
             cwd=tmp_path,

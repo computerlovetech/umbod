@@ -2,7 +2,7 @@ from contextlib import AbstractContextManager
 from tests.support.personal_oauth_applications import InMemoryPersonalOAuthApplicationStore, application_clock
 
 import anyio
-import httpcore
+import httpcore2
 import pytest
 from pydantic import ValidationError
 
@@ -68,7 +68,7 @@ async def test_exchange_retains_only_current_response_evidence(provider_case: Pr
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error,reason", [(TimeoutError(SENTINEL), "timeout"), (httpcore.ReadTimeout(SENTINEL), "timeout"), (httpcore.ConnectError(SENTINEL), "network_failure"), (OSError(SENTINEL), "network_failure"), (RuntimeError(SENTINEL), "unexpected_failure"), (TypeError(SENTINEL), "unexpected_failure")])
+@pytest.mark.parametrize("error,reason", [(TimeoutError(SENTINEL), "timeout"), (httpcore2.ReadTimeout(SENTINEL), "timeout"), (httpcore2.ConnectError(SENTINEL), "network_failure"), (OSError(SENTINEL), "network_failure"), (RuntimeError(SENTINEL), "unexpected_failure"), (TypeError(SENTINEL), "unexpected_failure")])
 async def test_refresh_classifies_failures_without_secrets_or_retry(refresh_command: RefreshPersonalOAuth, error: Exception, reason: str) -> None:
     transport = FailedTransport(error)
     provider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)

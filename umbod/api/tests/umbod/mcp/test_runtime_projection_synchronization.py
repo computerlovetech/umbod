@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, Mock
 
-import httpx
+import httpx2
 import pytest
 from pydantic import ValidationError
 from fastmcp.server.http import StarletteWithLifespan
@@ -586,7 +586,7 @@ async def test_scoped_routing_uses_snapshot_publication_without_persistence() ->
     health = RuntimeProjectionHealth()
     health.ready = True
     dispatcher = DynamicPublicMcpDispatcher(application, runtime, health)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=dispatcher), base_url='http://test') as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=dispatcher), base_url='http://test') as client:
         response = await client.get('/mcp/proxies/connector/extra')
         runtime.capture.return_value = DownstreamDiscoverySnapshot(personal_contracts={}, definitions=(definition,), published_connector_ids=frozenset(), records=(), namespaces={}, published_records=(), available_records=(), catalogs=(), descriptions={})
         unpublished = await client.get('/mcp/proxies/connector')
@@ -601,7 +601,7 @@ async def test_failed_synchronization_blocks_root_requests() -> None:
     application = AsyncMock()
     runtime = Mock(spec=DownstreamDiscoveryRuntime)
     dispatcher = DynamicPublicMcpDispatcher(application, runtime, health)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=dispatcher), base_url='http://test') as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=dispatcher), base_url='http://test') as client:
         response = await client.get('/mcp')
     assert response.status_code == 503
     application.assert_not_awaited()

@@ -6,7 +6,7 @@ from typing import cast
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory_runtime

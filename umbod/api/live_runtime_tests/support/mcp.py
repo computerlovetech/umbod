@@ -8,24 +8,24 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
 
 
-def checked(response: httpx.Response, status: int = 200) -> dict[str, Any]:
+def checked(response: httpx2.Response, status: int = 200) -> dict[str, Any]:
     assert response.status_code == status, f"Unexpected HTTP status {response.status_code}"
     return response.json() if response.content else {}
 
 
 def proxy_token(
-    url: str, token: str, fixture: httpx.Client, *, selected_groups: tuple[str, ...] = (),
+    url: str, token: str, fixture: httpx2.Client, *, selected_groups: tuple[str, ...] = (),
 ) -> str:
     redirect_uri = "http://127.0.0.1:29876/callback"
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    with httpx.Client(base_url=url.removesuffix("/mcp"), follow_redirects=False, timeout=30) as proxy:
+    with httpx2.Client(base_url=url.removesuffix("/mcp"), follow_redirects=False, timeout=30) as proxy:
         registration = checked(proxy.post("/register", json={"client_name": "Kind controlled identity client", "redirect_uris": [redirect_uri], "grant_types": ["authorization_code"], "response_types": ["code"], "token_endpoint_auth_method": "none"}), 201)
         state = secrets.token_urlsafe(24)
         response = proxy.get("/authorize", params={"client_id": registration["client_id"], "redirect_uri": redirect_uri, "response_type": "code", "state": state, "code_challenge": challenge, "code_challenge_method": "S256"})

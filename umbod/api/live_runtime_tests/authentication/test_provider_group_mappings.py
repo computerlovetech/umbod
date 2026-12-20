@@ -4,7 +4,7 @@ from contextlib import AsyncExitStack, ExitStack
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 
@@ -21,24 +21,24 @@ DIRECT_GROUP = "members"
 ADMIN_GROUP = "admin"
 
 
-def caller_api(resources: ExitStack, url: str, bearer: str) -> httpx.Client:
-    return resources.enter_context(httpx.Client(
+def caller_api(resources: ExitStack, url: str, bearer: str) -> httpx2.Client:
+    return resources.enter_context(httpx2.Client(
         base_url=url, headers={"Authorization": "Bearer " + bearer}, timeout=30,
     ))
 
 
-def delete_group(admin: httpx.Client, group_id: str) -> None:
+def delete_group(admin: httpx2.Client, group_id: str) -> None:
     checked(admin.request("DELETE", GROUPS, json={"group_id": group_id}), 204)
 
 
-def delete_namespace(admin: httpx.Client, namespace: dict[str, Any]) -> None:
+def delete_namespace(admin: httpx2.Client, namespace: dict[str, Any]) -> None:
     checked(admin.request("DELETE", f"{NAMESPACE_ADMIN}/{namespace['id']}", json={
         "expected_revision": namespace["revision"], "expected_root_revision": namespace["root_revision"],
     }), 204)
 
 
 def prepare_membership_namespaces(
-    resources: ExitStack, admin: httpx.Client, test_id: str, group_ids: tuple[str, ...],
+    resources: ExitStack, admin: httpx2.Client, test_id: str, group_ids: tuple[str, ...],
 ) -> dict[str, str]:
     registered = {group["group_id"] for group in checked(admin.get(GROUPS))["groups"]}
     roots: dict[str, str] = {}
@@ -55,7 +55,7 @@ def prepare_membership_namespaces(
 
 
 async def assert_membership_access(
-    rest: httpx.Client, mcp: Client[Any], allowed_roots: set[str], denied_roots: set[str],
+    rest: httpx2.Client, mcp: Client[Any], allowed_roots: set[str], denied_roots: set[str],
 ) -> None:
     rest_namespaces = caller_namespaces(rest)
     browse = tool_payload(await mcp.call_tool("filesystem_browse", {"operation": "namespaces"}))
@@ -88,7 +88,7 @@ def mapping(external_value: str, group_id: str) -> dict[str, str]:
 
 
 def set_overrides(
-    writer: httpx.Client, reader: httpx.Client, mappings: list[dict[str, str]],
+    writer: httpx2.Client, reader: httpx2.Client, mappings: list[dict[str, str]],
 ) -> None:
     saved = checked(writer.patch(MAPPINGS, json={"operation": "set", "mappings": mappings}))
     assert saved == {"source": "admin_override", "mappings": mappings}
@@ -112,7 +112,7 @@ async def test_provider_group_overrides_change_live_access_across_api_and_mcp_wo
         http = mcp.enter_context(ExitStack())
         primary_admin, secondary_admin = (caller_api(http, url, admin_bearer) for url in api_urls)
         member_apis = [caller_api(http, url, member_bearer) for url in api_urls]
-        identity = http.enter_context(httpx.Client(
+        identity = http.enter_context(httpx2.Client(
             base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30,
         ))
         roots = prepare_membership_namespaces(http, primary_admin, test_id, (DIRECT_GROUP, mapped_group, ADMIN_GROUP))
@@ -177,7 +177,7 @@ async def test_public_mcp_oauth_applies_only_the_explicitly_selected_groups(
     with ExitStack() as resources:
         admin = caller_api(resources, runtime_endpoints.api_base_url, runtime_endpoints.bearer_token)
         member = caller_api(resources, runtime_endpoints.api_base_url, member_bearer)
-        identity = resources.enter_context(httpx.Client(
+        identity = resources.enter_context(httpx2.Client(
             base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30,
         ))
         roots = prepare_membership_namespaces(resources, admin, test_id, group_ids)

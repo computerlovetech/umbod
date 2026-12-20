@@ -6,7 +6,6 @@ from umbod.core.persistence import Database
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from contextlib import AsyncExitStack
 from ssl import SSLContext
-import httpx
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -64,7 +63,7 @@ class DeterministicDownstream:
 
 class DownstreamHttpJourney:
 
-    def __init__(self, app: Starlette, token: str, admin: httpx.AsyncClient, connector_id: str, downstream: DeterministicDownstream, context: PublicAppRuntimeContext) -> None:
+    def __init__(self, app: Starlette, token: str, admin: httpx2.AsyncClient, connector_id: str, downstream: DeterministicDownstream, context: PublicAppRuntimeContext) -> None:
         self.app = app
         self.token = token
         self.admin = admin
@@ -120,8 +119,8 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
 
     mounted_admin.dependency_overrides[get_downstream_connector_probe] = provide_probe
     await runtime_resources.enter_async_context(admin_app.router.lifespan_context(admin_app))
-    admin = await runtime_resources.enter_async_context(httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=admin_app), base_url="http://testserver",
+    admin = await runtime_resources.enter_async_context(httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=admin_app), base_url="http://testserver",
     ))
     created = await admin.post('/api/admin/connectors/mcp', json={'metadata': {'display_name': 'Deterministic downstream', 'capability_description': 'Look up records', 'public_path': '/mcp/proxies/deterministic-downstream'}, 'configuration': {'endpoint_url': 'https://downstream.example.test/mcp', 'auth_mode': 'static_bearer', 'bearer_token': DOWNSTREAM_TEST_BEARER}})
     assert created.status_code == 201

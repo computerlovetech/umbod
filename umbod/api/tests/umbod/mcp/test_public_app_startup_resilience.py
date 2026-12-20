@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 from urllib.error import URLError
 
-import httpx
+import httpx2
 import pytest
 from fastmcp.server.http import StarletteWithLifespan
 
@@ -76,7 +76,7 @@ async def test_failed_projection_bootstrap_never_enters_ready_lifespan_and_respe
     assert event.kind is ApplicationFailureKind.MCP_RUNTIME_PROJECTION
     assert dict(event.attributes)["projection.phase"] == "bootstrap"
     assert dict(event.attributes)["projection.stage"] == "event_read"
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         health = await client.get("/system/health")
         request = await client.get("/mcp")
     assert health.status_code == request.status_code == 503

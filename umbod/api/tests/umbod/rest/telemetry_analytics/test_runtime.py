@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -79,7 +79,7 @@ async def test_admin_reader_queries_private_collector_records_after_application_
         authorize_telemetry_token(collector, "analytics-ingestion")
         collector.dependency_overrides[get_telemetry_sink] = provide_sink
         async with collector.router.lifespan_context(collector):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=collector), base_url="http://collector") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=collector), base_url="http://collector") as client:
                 exported = await client.post("/v1/logs", json=payload, headers={"Authorization": "Bearer analytics-ingestion"})
                 assert exported.status_code == 200
                 assert len(sink.batches) == 1
@@ -89,8 +89,8 @@ async def test_admin_reader_queries_private_collector_records_after_application_
             await runtimes[0].ensure_ready()
         recreated = create_app(settings, (), admin_verifier=AnalyticsVerifier())
         async with recreated.router.lifespan_context(recreated):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=recreated), base_url="http://api",
+            async with httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=recreated), base_url="http://api",
                 headers={"Authorization": "Bearer admin"},
             ) as client:
                 response = await client.post(BASE, json=query_body | {

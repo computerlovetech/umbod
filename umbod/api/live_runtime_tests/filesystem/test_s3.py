@@ -7,7 +7,7 @@ import subprocess
 from typing import Any
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 from mcp.types import BlobResourceContents
@@ -77,7 +77,7 @@ async def test_s3_direct_put_publishes_only_after_completion_and_survives_worker
     assert staged[key]["size"] == len(content)
     assert staged[key]["etag"] == transferred.headers["etag"]
     assert "-" not in staged[key]["etag"]
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={
         "Authorization": "Bearer " + runtime_endpoints.bearer_token,
     }, timeout=60) as primary:
         completed = primary.post(session["complete_url"])
@@ -100,7 +100,7 @@ async def test_s3_direct_put_publishes_only_after_completion_and_survives_worker
         assert base64.b64decode(read[0].blob) == content
         assert read[0].meta == {"revision": node["revision"], "size_bytes": len(content)}
         tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-        with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity:
+        with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity:
             endpoint = os.environ["UMBOD_TEST_MCP_B_URL"]
             token = proxy_token(endpoint, runtime_endpoints.bearer_token, identity)
             async with mcp_client(endpoint, token) as secondary:
@@ -116,7 +116,7 @@ async def test_s3_direct_put_publishes_only_after_completion_and_survives_worker
 
 async def test_s3_content_redirect_is_private_get_only_and_preserves_stream_and_mcp_reads(
     native_upload_runtime: NativeUploadRuntime,
-    other_upload_api: httpx.Client,
+    other_upload_api: httpx2.Client,
 ) -> None:
     runtime = native_upload_runtime
     content = bytes(range(256)) * 32 + b"\x00\xffdirect S3 download\r\n"
@@ -184,7 +184,7 @@ async def test_s3_pending_transfer_cannot_complete_or_publish(
 
 async def test_s3_direct_put_is_private_and_cannot_overwrite_or_authorize_completion(
     native_upload_runtime: NativeUploadRuntime,
-    other_upload_client: Client[Any], other_upload_api: httpx.Client,
+    other_upload_client: Client[Any], other_upload_api: httpx2.Client,
 ) -> None:
     runtime = native_upload_runtime
     session = upload_request(runtime, "private.bin", 3)
@@ -196,7 +196,7 @@ async def test_s3_direct_put_is_private_and_cannot_overwrite_or_authorize_comple
     assert raw_s3_request(transfer, b"xyz").status_code == 412
     assert children(runtime) == []
     assert other_upload_api.post(session["complete_url"]).status_code == 403
-    with httpx.Client(base_url=str(runtime.api.base_url), timeout=30, follow_redirects=False) as anonymous:
+    with httpx2.Client(base_url=str(runtime.api.base_url), timeout=30, follow_redirects=False) as anonymous:
         assert anonymous.post(session["complete_url"]).status_code == 401
     await wait_for_filesystem_tools(other_upload_client, {"filesystem_complete_upload"})
     denied = await other_upload_client.call_tool("filesystem_complete_upload", {

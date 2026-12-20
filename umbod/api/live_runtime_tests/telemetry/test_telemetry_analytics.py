@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -49,7 +49,7 @@ def test_running_canonical_activity_reports_preserve_raw_events(
             ]},
             "scopeLogs": [{"logRecords": records}],
         })
-    ingestion = httpx.post(
+    ingestion = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/logs",
         json={"resourceLogs": resource_logs},
         headers={"Authorization": f"Bearer {otlp_bearer_token}"}, timeout=10,
@@ -69,7 +69,7 @@ def test_running_canonical_activity_reports_preserve_raw_events(
         ([{"dimension": "event_name", "values": ["codex.skill_invocation"]}], [(codex_source, 1)]),
         ([], [(claude_source, 2), (codex_source, 3)]),
     ):
-        response = httpx.post(
+        response = httpx2.post(
             f"{runtime_endpoints.api_base_url}/api/admin/telemetry/log-counts",
             json={
                 "time_range": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"},
@@ -144,7 +144,7 @@ def test_running_model_usage_and_estimated_cost_logs_do_not_become_tool_activity
                 *({"key": key, "value": value} for key, value in attributes),
             ],
         })
-    ingestion = httpx.post(
+    ingestion = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/logs",
         json={"resourceLogs": [{
             "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": source}}]},
@@ -153,7 +153,7 @@ def test_running_model_usage_and_estimated_cost_logs_do_not_become_tool_activity
         headers={"Authorization": f"Bearer {otlp_bearer_token}"}, timeout=10,
     )
     assert ingestion.status_code == 200, ingestion.text
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.api_base_url}/api/admin/telemetry/log-counts",
         json={
             "time_range": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"},
@@ -192,7 +192,7 @@ def test_running_another_harness_declares_activity_and_outcomes(
                 {"key": "mcp.tool.name", "value": {"stringValue": "external_operation"}},
             ],
         })
-    ingestion = httpx.post(
+    ingestion = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/logs",
         json={"resourceLogs": [{
             "resource": {"attributes": [
@@ -203,7 +203,7 @@ def test_running_another_harness_declares_activity_and_outcomes(
         headers={"Authorization": f"Bearer {otlp_bearer_token}"}, timeout=10,
     )
     assert ingestion.status_code == 200, ingestion.text
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.api_base_url}/api/admin/telemetry/log-counts",
         json={
             "time_range": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"},
@@ -261,7 +261,7 @@ def test_running_unified_normalization_keeps_approvals_out_of_execution_counts(
                 {"key": "app.version", "value": {"boolValue": False}},
             ],
         })
-    ingestion = httpx.post(
+    ingestion = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/logs",
         json={"resourceLogs": [{
             "resource": {"attributes": [
@@ -273,7 +273,7 @@ def test_running_unified_normalization_keeps_approvals_out_of_execution_counts(
         headers={"Authorization": f"Bearer {otlp_bearer_token}"}, timeout=10,
     )
     assert ingestion.status_code == 200, ingestion.text
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.api_base_url}/api/admin/telemetry/log-counts",
         json={
             "time_range": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"},
@@ -319,7 +319,7 @@ def analytics_source(runtime_endpoints: RuntimeEndpoints, otlp_bearer_token: str
             {"timeUnixNano": "1767229800000000000", "eventName": "user_prompt"},
         ]}],
     }]}
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/logs", json=payload,
         headers={"Authorization": f"Bearer {otlp_bearer_token}"}, timeout=10,
     )
@@ -355,7 +355,7 @@ def test_running_analytics_reads_exports_in_multiple_aggregate_views(
     limit: int,
 ) -> None:
     for offset in range(0, len(expected), limit):
-        response = httpx.post(
+        response = httpx2.post(
             f"{runtime_endpoints.api_base_url}/api/admin/telemetry/log-counts",
             json={
                 "time_range": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"},

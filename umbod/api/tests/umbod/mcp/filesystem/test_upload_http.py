@@ -3,7 +3,7 @@ import json
 from typing import Any
 from uuid import UUID
 
-import httpx
+import httpx2
 import pytest
 
 from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
@@ -15,7 +15,7 @@ from .test_tools import METADATA
 CAP = 10_485_760
 
 
-async def call_tool(client: httpx.AsyncClient, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+async def call_tool(client: httpx2.AsyncClient, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if "mcp-session-id" not in client.headers:
         await initialize_session(client)
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -33,7 +33,7 @@ async def test_ten_mib_upload_roundtrips_over_http(filesystem_invocation_mcp: Fi
     app = create_mcp_http_app(filesystem_invocation_mcp.server, path="/mcp",
                               max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
             root = await call_tool(client, "filesystem_browse", {"operation": "home"})
             before = filesystem_invocation_mcp.callers.count
             result = await call_tool(client, "filesystem_upload", {
@@ -59,7 +59,7 @@ async def test_oversize_decoded_upload_reaches_safe_tool_error_over_http(filesys
     app = create_mcp_http_app(filesystem_invocation_mcp.server, path="/mcp",
                               max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
             root = await call_tool(client, "filesystem_browse", {"operation": "home"})
             before = filesystem_invocation_mcp.callers.count
             result = await call_tool(client, "filesystem_upload", {

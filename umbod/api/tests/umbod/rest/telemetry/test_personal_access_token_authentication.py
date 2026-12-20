@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 
@@ -144,8 +144,8 @@ async def test_telemetry_audience_and_ingestion_scope_allow_each_signal(
         (TELEMETRY_INGEST_SCOPE,),
         datetime.now(timezone.utc) + timedelta(hours=1),
     )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=receiver.app),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=receiver.app),
         base_url="http://collector",
     ) as client:
         response = await client.post(
@@ -178,8 +178,8 @@ async def test_other_purposes_are_denied_before_payload_parsing(
         scopes,
         datetime.now(timezone.utc) + timedelta(hours=1),
     )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=receiver.app),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=receiver.app),
         base_url="http://collector",
     ) as client:
         response = await client.post(
@@ -200,8 +200,8 @@ async def test_expired_token_is_denied(receiver: TokenReceiver) -> None:
         (TELEMETRY_INGEST_SCOPE,),
         datetime.now(timezone.utc) - timedelta(minutes=1),
     )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=receiver.app),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=receiver.app),
         base_url="http://collector",
     ) as client:
         response = await client.post(
@@ -230,8 +230,8 @@ async def test_revocation_is_immediate_and_cannot_fall_back_to_anonymous_access(
         )
 
     receiver.app.dependency_overrides[get_receiver_config] = provide_config
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=receiver.app),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=receiver.app),
         base_url="http://collector",
     ) as client:
         headers = {"Authorization": f"Bearer {issued.token.get_secret_value()}"}
@@ -263,8 +263,8 @@ async def test_registry_failure_rejects_export_without_exposing_diagnostics(
     publisher = receiver.app.dependency_overrides[get_collector_outage_publisher]()
     assert isinstance(publisher, Signal)
     publisher.connect("test.recording_receiver", outages.append)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=receiver.app),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=receiver.app),
         base_url="http://collector",
     ) as client:
         response = await client.post(
@@ -296,8 +296,8 @@ async def test_receiver_without_authoritative_registry_refuses_personal_tokens(
             otlp_receiver=OtlpReceiverConfig(enabled=True),
         ),
     )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app),
         base_url="http://collector",
     ) as client:
         response = await client.post(

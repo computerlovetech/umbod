@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
-import httpx
+import httpx2
 import pytest
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
@@ -21,7 +21,7 @@ def test_running_public_plugin_artifacts_use_configured_endpoint(
     expected_endpoint = "https://mcp.umbod.example.invalid/mcp"
     expected_marketplace = "umbod-" + hashlib.sha256(expected_endpoint.encode("utf-8")).hexdigest()[:12]
     prefix = f"/api/install/v1/{harness}"
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
         responses = {
             artifact: client.get(f"{prefix}/{artifact}")
             for artifact in ("package.zip", "package.sha256", "endpoint.txt", "marketplace.txt")
@@ -84,7 +84,7 @@ def test_running_public_plugin_artifacts_use_configured_endpoint(
 def test_running_browser_download_serves_the_expected_archive_layout(
     runtime_endpoints: RuntimeEndpoints, artifact: str, required_entry: str,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
         response = client.get(f"/api/install/v1/browser/{artifact}")
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
@@ -100,7 +100,7 @@ def test_running_public_installer_scripts_use_instance_configuration(
 ) -> None:
     path = f"/api/install/v1/{harness}/{filename}"
     expected_logs_endpoint = "https://collector.runtime.invalid/otlp/v1/logs"
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
         response = client.get(path)
         spoofed = client.get(
             path + "?base_url=https://attacker.invalid&endpoint=https://attacker.invalid/mcp&harness=unknown"

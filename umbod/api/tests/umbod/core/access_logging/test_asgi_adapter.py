@@ -3,7 +3,7 @@ import json
 from collections.abc import Callable
 from unittest.mock import Mock
 
-import httpx
+import httpx2
 import pytest
 from fastapi import APIRouter, FastAPI, Request, Response
 from starlette.requests import ClientDisconnect
@@ -56,8 +56,8 @@ async def test_records_only_trusted_registered_route_details(
     app.mount("/api/me", personal)
     observed = AccessLogMiddleware(app, AccessLogTransformation(access_records), RegisteredRouteTemplates(app.routes), _clock(), _ignore_observation_failure)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(observed, client=("192.0.2.1", 12345)), base_url="http://localhost",
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(observed, client=("192.0.2.1", 12345)), base_url="http://localhost",
     ) as client:
         response = await client.request(
             method, f"{path}?code=private-token", content=b"private-body",
@@ -173,7 +173,7 @@ async def test_dispatch_label_survives_scope_rewrite_without_using_raw_path(acce
 
     observed = AccessLogMiddleware(proxy, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock(), _ignore_observation_failure)
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(observed), base_url="http://localhost") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(observed), base_url="http://localhost") as client:
         response = await client.post("/mcp/proxies/private-slug/subpath?code=private-token")
 
     assert response.status_code == 202
@@ -252,7 +252,7 @@ async def test_stream_is_logged_at_headers_and_not_logged_again_when_closed(acce
 
     observed = AccessLogMiddleware(stream, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock(), _ignore_observation_failure)
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(observed), base_url="http://localhost") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(observed), base_url="http://localhost") as client:
         response = await client.get("/mcp")
 
     assert response.content == b"private-event"
@@ -340,7 +340,7 @@ async def test_responding_is_unaffected_when_the_access_observer_fails() -> None
     observation_failed = Mock()
     observed = AccessLogMiddleware(app, UnavailableObserver(), RegisteredRouteTemplates(app.routes), _clock(), observation_failed)
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(observed), base_url="http://localhost") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(observed), base_url="http://localhost") as client:
         response = await client.get("/ready")
 
     assert (response.status_code, response.text) == (200, "ok")

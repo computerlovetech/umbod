@@ -1,7 +1,7 @@
 import gzip
 import json
 
-import httpx
+import httpx2
 import pytest
 from pydantic import JsonValue
 
@@ -80,7 +80,7 @@ def test_running_receiver_accepts_authenticated_exports(
     if compressed:
         body = gzip.compress(body)
         headers["Content-Encoding"] = "gzip"
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/{signal}",
         content=body,
         headers=headers,
@@ -92,7 +92,7 @@ def test_running_receiver_accepts_authenticated_exports(
 
 
 def test_local_opt_in_accepts_missing_credentials(runtime_endpoints: RuntimeEndpoints) -> None:
-    response = httpx.post(f"{runtime_endpoints.otlp_base_url}/v1/logs", json={}, timeout=10)
+    response = httpx2.post(f"{runtime_endpoints.otlp_base_url}/v1/logs", json={}, timeout=10)
     assert response.status_code == 200
 
 
@@ -106,7 +106,7 @@ def test_local_opt_in_rejects_invalid_credentials(
         "former-shared-secret": "Bearer former-shared-collector-secret",
         "malformed": "Basic invalid",
     }
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/{signal}",
         json={},
         headers={"Authorization": authorization[credential]},
@@ -120,7 +120,7 @@ def test_local_opt_in_rejects_invalid_credentials(
 def test_running_receiver_rejects_malformed_json(
     runtime_endpoints: RuntimeEndpoints, otlp_bearer_token: str, signal: str
 ) -> None:
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/{signal}",
         content=b"not-json",
         headers={
@@ -138,7 +138,7 @@ def test_running_receiver_rejects_malformed_json(
 def test_running_public_api_does_not_expose_ingestion(
     runtime_endpoints: RuntimeEndpoints, otlp_bearer_token: str, signal: str, prefix: str
 ) -> None:
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.api_base_url}{prefix}/{signal}",
         json={},
         headers={"Authorization": f"Bearer {otlp_bearer_token}"},
@@ -151,7 +151,7 @@ def test_running_public_api_does_not_expose_ingestion(
 def test_running_collector_does_not_expose_application_routes(
     runtime_endpoints: RuntimeEndpoints, otlp_bearer_token: str, path: str
 ) -> None:
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}{path}",
         json={},
         headers={"Authorization": f"Bearer {otlp_bearer_token}"},

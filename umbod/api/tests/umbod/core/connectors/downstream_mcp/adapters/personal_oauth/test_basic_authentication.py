@@ -1,7 +1,7 @@
 import base64
 import ssl
 
-import httpcore
+import httpcore2
 import pytest
 from pydantic import SecretStr
 
@@ -21,7 +21,7 @@ async def test_basic_credentials_are_individually_form_encoded_before_base64(pub
         body=SecretStr("grant_type=authorization_code&code=code"),
         authentication=BasicOAuthHttpAuthentication(client_id=SecretStr("client:+% ä"), client_secret=SecretStr("private:+% ö")),
     )
-    async with httpcore.AsyncConnectionPool(
+    async with httpcore2.AsyncConnectionPool(
         network_backend=PublicAddressNetworkBackend(network), ssl_context=ssl.create_default_context(), retries=0,
     ) as pool:
         port: OAuthHttpTransport = SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True))

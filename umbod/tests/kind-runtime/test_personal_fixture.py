@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 
@@ -12,12 +12,12 @@ import personal_fixture
 
 
 @pytest_asyncio.fixture
-async def provider(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClient]:
+async def provider(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx2.AsyncClient]:
     for name in ("modes", "registered_clients", "codes", "tokens", "refresh_tokens", "refresh_release"):
         monkeypatch.setattr(personal_fixture, name, {})
     monkeypatch.setattr(personal_fixture, "counters", dict.fromkeys(personal_fixture.counters, 0))
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=personal_fixture.application), base_url=personal_fixture.ISSUER,
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=personal_fixture.application), base_url=personal_fixture.ISSUER,
     ) as client:
         yield client
 
@@ -38,8 +38,8 @@ def credentials(client: dict[str, Any], method: str) -> dict[str, Any]:
 
 
 async def token_request(
-    provider: httpx.AsyncClient, grant: dict[str, str], authentication: dict[str, Any],
-) -> httpx.Response:
+    provider: httpx2.AsyncClient, grant: dict[str, str], authentication: dict[str, Any],
+) -> httpx2.Response:
     return await provider.post("/token", data={**grant, **authentication.get("data", {})}, headers=authentication.get("headers", {}))
 
 
@@ -51,7 +51,7 @@ async def token_request(
     ("confidential_post", ["client_secret_post"]),
 ])
 async def test_fixture_metadata_and_registration_honor_controlled_methods(
-    provider: httpx.AsyncClient, mode: str, methods: list[str],
+    provider: httpx2.AsyncClient, mode: str, methods: list[str],
 ) -> None:
     await provider.post("/control", json={"owner": "metadata", "mode": mode})
     metadata = await provider.get("/.well-known/oauth-authorization-server")
@@ -84,7 +84,7 @@ async def test_fixture_metadata_and_registration_honor_controlled_methods(
     ("scope", "write"),
 ])
 async def test_fixture_rejects_unsupported_registration_metadata(
-    provider: httpx.AsyncClient, field: str, value: Any,
+    provider: httpx2.AsyncClient, field: str, value: Any,
 ) -> None:
     await provider.post("/control", json={"owner": "metadata", "mode": "confidential_only"})
     response = await provider.post("/register", json={**registration("client_secret_basic"), field: value})
@@ -95,7 +95,7 @@ async def test_fixture_rejects_unsupported_registration_metadata(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["client_secret_basic", "client_secret_post"])
 async def test_fixture_requires_registered_credentials_for_exchange_and_refresh(
-    provider: httpx.AsyncClient, method: str,
+    provider: httpx2.AsyncClient, method: str,
 ) -> None:
     await provider.post("/control", json={"owner": "metadata", "mode": "confidential_only"})
     registered = (await provider.post("/register", json=registration(method))).json()
@@ -159,7 +159,7 @@ async def test_fixture_requires_registered_credentials_for_exchange_and_refresh(
     ("code_challenge_method", "plain"),
 ])
 async def test_fixture_rejects_invalid_authorization_requests(
-    provider: httpx.AsyncClient, field: str, value: str,
+    provider: httpx2.AsyncClient, field: str, value: str,
 ) -> None:
     parameters = {
         "client_id": "kind-personal-client", "redirect_uri": registration("none")["redirect_uris"][0],

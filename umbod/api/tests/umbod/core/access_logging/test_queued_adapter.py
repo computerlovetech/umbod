@@ -6,7 +6,7 @@ from io import StringIO
 from threading import Event
 
 import anyio
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI, Response
 
@@ -36,7 +36,7 @@ class PausingObserver:
             self._loop.call_soon_threadsafe(self.finished.set)
 
 
-def access_client(delivery: QueuedAccessLog) -> httpx.AsyncClient:
+def access_client(delivery: QueuedAccessLog) -> httpx2.AsyncClient:
     app = FastAPI()
 
     @app.get("/responses/{status}")
@@ -44,7 +44,7 @@ def access_client(delivery: QueuedAccessLog) -> httpx.AsyncClient:
         return Response(status_code=status)
 
     observed = with_access_logging(app, app.routes, delivery)
-    return httpx.AsyncClient(transport=httpx.ASGITransport(observed), base_url="http://localhost")
+    return httpx2.AsyncClient(transport=httpx2.ASGITransport(observed), base_url="http://localhost")
 
 
 @pytest.mark.asyncio

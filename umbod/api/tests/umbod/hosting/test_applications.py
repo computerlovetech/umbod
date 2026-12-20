@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 from starlette.testclient import TestClient
 
@@ -103,7 +103,7 @@ async def test_actual_mcp_app_serves_health_and_enters_lifespan(
     app = await create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
     shutdown.assert_not_awaited()
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://test") as client:
             assert (await client.get("/system/health")).json() == {"status": "ok"}
             assert (await client.get("/.well-known/mcp/server-card.json")).status_code == 200
     shutdown.assert_awaited_once()

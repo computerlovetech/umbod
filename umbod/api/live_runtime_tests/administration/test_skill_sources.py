@@ -1,7 +1,7 @@
 import os
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
@@ -16,7 +16,7 @@ async def test_running_skill_source_discovery_requires_an_administrator(
     endpoint = runtime_endpoints.api_base_url + "/api/admin/skill-source-types"
     member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
     admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    async with httpx.AsyncClient(timeout=10) as api:
+    async with httpx2.AsyncClient(timeout=10) as api:
         discovery = await api.get(endpoint, headers=admin)
         assert discovery.status_code == 200
         assert discovery.headers["Cache-Control"] == "no-store"
@@ -46,7 +46,7 @@ async def test_running_skill_sources_reject_an_unconfigured_github_app_connectio
     secondary_api = os.environ["UMBOD_TEST_API_B_BASE_URL"]
     member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
     admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    async with httpx.AsyncClient(timeout=10) as api:
+    async with httpx2.AsyncClient(timeout=10) as api:
         endpoint = runtime_endpoints.api_base_url + path
         for url in (f"{endpoint}/validate", endpoint):
             assert (await api.post(url, json=command)).status_code == 401
@@ -83,7 +83,7 @@ async def test_running_github_app_connection_routes_require_an_administrator(
         "private_key": probe,
     }
 
-    async with httpx.AsyncClient(timeout=10) as api:
+    async with httpx2.AsyncClient(timeout=10) as api:
         assert (await api.get(endpoint)).status_code == 401
         assert (await api.get(endpoint, headers=member)).status_code == 403
         assert (
@@ -116,7 +116,7 @@ async def test_running_skill_grant_token_can_be_used_by_admin_across_workers(
         "resource": {"kind": "skill", "source_id": str(uuid4()), "name": "unpublished"},
         "action": "use",
     }
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         base_url=runtime_endpoints.api_base_url, timeout=10
     ) as api:
         registered = await api.post(groups, json=group, headers=admin)
@@ -168,7 +168,7 @@ async def test_running_group_patch_updates_shared_namespace_through_another_work
     grants = "/api/admin/permissions/group-grants"
     secondary = os.environ["UMBOD_TEST_API_B_BASE_URL"]
     admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         base_url=runtime_endpoints.api_base_url, headers=admin, timeout=10
     ) as api:
         assert (await api.post(groups, json=group)).status_code == 204

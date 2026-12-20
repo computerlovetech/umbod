@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
-import httpx
+import httpx2
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -227,9 +227,9 @@ def test_personal_supplier_failure_is_not_partial_success_or_retried(
 
     api.personal_app.dependency_overrides[get_personal_catalogue_store_supplier] = provide_supplier
     try:
-        async def request() -> httpx.Response:
-            transport = httpx.ASGITransport(app=api.client.app, raise_app_exceptions=False)
-            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async def request() -> httpx2.Response:
+            transport = httpx2.ASGITransport(app=api.client.app, raise_app_exceptions=False)
+            async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
                 return await client.get("/api/me/connectors", headers=api.headers("alice"))
 
         response = asyncio.run(request())

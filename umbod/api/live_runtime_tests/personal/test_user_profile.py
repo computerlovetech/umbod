@@ -1,6 +1,6 @@
 import os
 
-import httpx
+import httpx2
 import pytest
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
@@ -21,7 +21,7 @@ def test_running_profile_returns_identity_and_effective_capabilities_for_both_ro
     administration: bool,
 ) -> None:
     headers = {"Authorization": "Bearer " + os.environ[token_variable]}
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30) as client:
         response = client.get("/api/me/profile")
         assert response.status_code == 200, response.text
         assert response.headers["cache-control"] == "no-store"
@@ -38,7 +38,7 @@ def test_running_profile_returns_identity_and_effective_capabilities_for_both_ro
 def test_running_profile_rejects_unauthenticated_requests(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         response = client.get("/api/me/profile")
     assert response.status_code == 401
     assert response.headers["cache-control"] == "no-store"

@@ -4,7 +4,7 @@ import os
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import jwt
 import pytest
 from mcp.shared.exceptions import MCPError
@@ -109,7 +109,7 @@ async def test_personal_upload_preserves_receipt_bytes_and_owner_sharing(home_ru
         "parent_id": home["id"], "name": "strategy-" + uuid4().hex + ".md", "size_bytes": len(data),
         "expected_sha256": digest, "metadata": {"content_type": "application/octet-stream", "attributes": {}},
     }))
-    with httpx.Client(timeout=30, follow_redirects=False) as anonymous:
+    with httpx2.Client(timeout=30, follow_redirects=False) as anonymous:
         assert_transfer_succeeded(transfer_upload(anonymous, begun["transfer"], data))
     await wait_for_filesystem_tools(runtime.second_client, {"filesystem_complete_upload"})
     receipt = tool_payload(await runtime.second_client.call_tool("filesystem_complete_upload", {"upload_id": begun["upload_id"]}))
@@ -133,7 +133,7 @@ async def test_personal_upload_preserves_receipt_bytes_and_owner_sharing(home_ru
     assert runtime.api.get(path + "/content?delivery=stream").content == data
 
 
-def save_namespace(api: httpx.Client, namespace: dict[str, Any], groups: list[dict[str, str]]) -> dict[str, Any]:
+def save_namespace(api: httpx2.Client, namespace: dict[str, Any], groups: list[dict[str, str]]) -> dict[str, Any]:
     response = api.put(NAMESPACE_ADMIN + "/" + namespace["id"], json={
         "expected_revision": namespace["revision"], "name": namespace["name"], "groups": groups,
     })

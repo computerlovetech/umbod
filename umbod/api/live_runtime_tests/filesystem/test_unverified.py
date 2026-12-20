@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -16,7 +16,7 @@ pytestmark = pytest.mark.live_development
 async def test_local_rest_personal_namespace_works_while_mcp_requires_verified_identity(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as rest:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as rest:
         assert rest.get("/api/me/profile").status_code == 200
         namespaces = rest.get(FILESYSTEM + "/namespaces")
         assert namespaces.status_code == 200

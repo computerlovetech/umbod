@@ -1,7 +1,7 @@
 import os
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
@@ -18,7 +18,7 @@ def test_group_pages_cross_workers_and_expire_on_visible_changes(
     member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
     admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     created: list[str] = []
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=admin, timeout=10) as api:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=admin, timeout=10) as api:
         assert api.get(_GROUPS, params={"page_size": 0}, headers=member).status_code == 403
         try:
             for _ in range(2):

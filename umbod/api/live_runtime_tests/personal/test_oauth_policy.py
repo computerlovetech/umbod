@@ -1,5 +1,5 @@
 
-import httpx
+import httpx2
 import pytest
 
 from live_runtime_tests.support.policy import CLIENT_SECRET, ROTATED_CLIENT_SECRET, _confidential_settings
@@ -8,7 +8,7 @@ pytestmark = pytest.mark.live_signed_identity
 
 
 def test_personal_oauth_policy_rotation_is_revision_bound_and_secret_free(
-    personal_policy_client: tuple[httpx.Client, str],
+    personal_policy_client: tuple[httpx2.Client, str],
 ) -> None:
     client, connector_id = personal_policy_client
     policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
@@ -45,7 +45,7 @@ def test_personal_oauth_policy_rotation_is_revision_bound_and_secret_free(
 
 
 def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secrets(
-    personal_policy_client: tuple[httpx.Client, str],
+    personal_policy_client: tuple[httpx2.Client, str],
 ) -> None:
     client, connector_id = personal_policy_client
     policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
@@ -70,12 +70,12 @@ def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secre
     unchanged = client.get(policy_url)
     assert unchanged.status_code == 200
     assert unchanged.json() == initial.json()
-    with httpx.Client(base_url=str(client.base_url)) as anonymous:
+    with httpx2.Client(base_url=str(client.base_url)) as anonymous:
         assert anonymous.get(f"/api/me/connectors/mcp/{connector_id}").status_code == 401
 
 
 def test_scoped_configured_client_validation_does_not_authorize_an_account_or_accept_user_overrides(
-    personal_policy_client: tuple[httpx.Client, str],
+    personal_policy_client: tuple[httpx2.Client, str],
 ) -> None:
     client, connector_id = personal_policy_client
     personal_url = f"/api/me/connectors/mcp/{connector_id}"

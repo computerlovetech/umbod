@@ -5,7 +5,7 @@ from json import loads
 from typing import Literal
 from urllib.parse import quote
 
-import httpx
+import httpx2
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -62,8 +62,8 @@ def _source(directory: str = "skills") -> GitHubSourceConfig:
     )
 
 
-def _repo_commit() -> httpx.Response:
-    return httpx.Response(
+def _repo_commit() -> httpx2.Response:
+    return httpx2.Response(
         200,
         json={
             "sha": _COMMIT,
@@ -73,8 +73,8 @@ def _repo_commit() -> httpx.Response:
     )
 
 
-def _tree(*entries: dict[str, JsonValue], truncated: bool = False) -> httpx.Response:
-    return httpx.Response(
+def _tree(*entries: dict[str, JsonValue], truncated: bool = False) -> httpx2.Response:
+    return httpx2.Response(
         200, json={"sha": _TREE, "tree": entries, "truncated": truncated}
     )
 
@@ -98,9 +98,9 @@ def _blob(path: str, content: bytes, mode: str = "100644") -> dict[str, JsonValu
 class FakeGitHub:
     def __init__(self) -> None:
         self.connections: dict[str, GitHubAppCredentials] = {}
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
         self.routes: dict[
-            str, httpx.Response | Callable[[httpx.Request], httpx.Response]
+            str, httpx2.Response | Callable[[httpx2.Request], httpx2.Response]
         ] = {
             _RESOLVE: _repo_commit(),
         }
@@ -110,19 +110,19 @@ class FakeGitHub:
     ) -> GitHubAppCredentials | GitHubAppConnectionFailure:
         return self.connections.get(connection_id, GitHubAppConnectionFailure.NOT_FOUND)
 
-    def send(self, request: httpx.Request) -> httpx.Response:
+    def send(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         result = self.routes[str(request.url)]
         return result(request) if callable(result) else result
 
     def raw(self, path: str, content: bytes) -> None:
-        self.routes[f"{_RAW}/{quote(path, safe='/')}"] = httpx.Response(
+        self.routes[f"{_RAW}/{quote(path, safe='/')}"] = httpx2.Response(
             200, content=content
         )
 
-    def client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            transport=httpx.MockTransport(self.send),
+    def client(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            transport=httpx2.MockTransport(self.send),
             auth=("do-not-use", "secret"),
             cookies={"session": "do-not-use"},
             headers={"Proxy-Authorization": "do-not-use"},
@@ -290,8 +290,8 @@ async def test_commit_not_found_checks_repository_access(
     expected: SkillSourceReadFailure,
 ) -> None:
     github_api = FakeGitHub()
-    github_api.routes[_RESOLVE] = httpx.Response(404)
-    github_api.routes[_API] = httpx.Response(repo_status, json=repo_payload)
+    github_api.routes[_RESOLVE] = httpx2.Response(404)
+    github_api.routes[_API] = httpx2.Response(repo_status, json=repo_payload)
 
     assert await github_api.read(_source()) is expected
     assert [str(request.url) for request in github_api.requests] == [_RESOLVE, _API]
@@ -300,10 +300,10 @@ async def test_commit_not_found_checks_repository_access(
 @pytest.mark.asyncio
 async def test_github_missing_slash_ref_is_recognized_from_its_422_response() -> None:
     github_api = FakeGitHub()
-    github_api.routes[_RESOLVE] = httpx.Response(
+    github_api.routes[_RESOLVE] = httpx2.Response(
         422, json={"message": f"No commit found for SHA: {_REF}"}
     )
-    github_api.routes[_API] = httpx.Response(200, json={"private": False})
+    github_api.routes[_API] = httpx2.Response(200, json={"private": False})
 
     assert await github_api.read(_source()) is SkillSourceReadFailure.REF_NOT_FOUND
     assert [str(request.url) for request in github_api.requests] == [_RESOLVE, _API]
@@ -312,7 +312,7 @@ async def test_github_missing_slash_ref_is_recognized_from_its_422_response() ->
 @pytest.mark.asyncio
 async def test_other_422_response_does_not_claim_ref_is_missing() -> None:
     github_api = FakeGitHub()
-    github_api.routes[_RESOLVE] = httpx.Response(
+    github_api.routes[_RESOLVE] = httpx2.Response(
         422, json={"message": "Validation Failed"}
     )
 
@@ -333,8 +333,8 @@ def _private_source(
     )
 
 
-def _installation_token_response(**fields: JsonValue) -> httpx.Response:
-    return httpx.Response(
+def _installation_token_response(**fields: JsonValue) -> httpx2.Response:
+    return httpx2.Response(
         201,
         json={
             "token": _INSTALLATION_TOKEN,
@@ -369,7 +369,7 @@ def private_github(app_signing_key: rsa.RSAPrivateKey) -> FakeGitHub:
         SecretStr(private_key.decode()),
     )
     github.routes[_TOKEN_URL] = _installation_token_response()
-    github.routes[_API] = httpx.Response(
+    github.routes[_API] = httpx2.Response(
         200, json={"id": _REPOSITORY_ID, "private": True}
     )
     return github
@@ -407,8 +407,8 @@ async def test_github_app_reads_private_snapshot_with_scoped_installation_token(
     )
     entrypoint_url = f"{_API}/git/blobs/{entrypoint['sha']}"
     supporting_url = f"{_API}/git/blobs/{supporting_file['sha']}"
-    private_github.routes[entrypoint_url] = httpx.Response(200, content=_SKILL_MD)
-    private_github.routes[supporting_url] = httpx.Response(
+    private_github.routes[entrypoint_url] = httpx2.Response(200, content=_SKILL_MD)
+    private_github.routes[supporting_url] = httpx2.Response(
         200, content=supporting_content
     )
 
@@ -483,7 +483,7 @@ async def test_github_app_rejects_unbound_sources_without_a_request(
 async def test_github_app_installation_denial_stops_before_repository_access(
     private_github: FakeGitHub, status: int
 ) -> None:
-    private_github.routes[_TOKEN_URL] = httpx.Response(status)
+    private_github.routes[_TOKEN_URL] = httpx2.Response(status)
 
     assert (
         await private_github.verify_access(_private_source())
@@ -496,7 +496,7 @@ async def test_github_app_installation_denial_stops_before_repository_access(
 async def test_github_app_wrong_repository_id_blocks_ref_lookup(
     private_github: FakeGitHub,
 ) -> None:
-    private_github.routes[_API] = httpx.Response(
+    private_github.routes[_API] = httpx2.Response(
         200, json={"id": _REPOSITORY_ID + 1, "private": True}
     )
 
@@ -515,7 +515,7 @@ async def test_github_app_wrong_repository_id_blocks_ref_lookup(
 async def test_github_app_never_follows_credentialed_redirects(
     private_github: FakeGitHub, stage: str
 ) -> None:
-    private_github.routes[stage] = httpx.Response(
+    private_github.routes[stage] = httpx2.Response(
         307, headers={"Location": _UNTRUSTED_URL}
     )
 
@@ -580,7 +580,7 @@ async def test_github_app_rejects_unusable_tokens_before_repository_access(
 async def test_github_app_missing_ref_is_not_an_access_denial(
     private_github: FakeGitHub,
 ) -> None:
-    private_github.routes[_RESOLVE] = httpx.Response(404)
+    private_github.routes[_RESOLVE] = httpx2.Response(404)
 
     assert (
         await private_github.read(_private_source())
@@ -617,7 +617,7 @@ async def test_unsuccessful_response_never_follows_upstream_location(
     status: int, headers: dict[str, str], expected: SkillSourceReadFailure
 ) -> None:
     github_api = FakeGitHub()
-    github_api.routes[_RESOLVE] = httpx.Response(status, headers=headers)
+    github_api.routes[_RESOLVE] = httpx2.Response(status, headers=headers)
 
     assert await github_api.read(_source()) is expected
     assert len(github_api.requests) == 1
@@ -627,7 +627,7 @@ async def test_unsuccessful_response_never_follows_upstream_location(
 @pytest.mark.parametrize("stage", [_RESOLVE, _LIST])
 async def test_malformed_dependency_json_is_unavailable(stage: str) -> None:
     github_api = FakeGitHub()
-    github_api.routes[stage] = httpx.Response(200, content=b"{invalid]")
+    github_api.routes[stage] = httpx2.Response(200, content=b"{invalid]")
 
     assert await github_api.read(_source()) is SkillSourceReadFailure.SOURCE_UNAVAILABLE
 
@@ -657,7 +657,7 @@ async def test_inconsistent_tree_paths_and_modes_fail_closed(
 @pytest.mark.asyncio
 async def test_duplicate_truncation_field_cannot_mask_incomplete_tree() -> None:
     github_api = FakeGitHub()
-    github_api.routes[_LIST] = httpx.Response(
+    github_api.routes[_LIST] = httpx2.Response(
         200,
         content=f'{{"sha":"{_TREE}","truncated":true,"truncated":false,"tree":[]}}'.encode(),
     )
@@ -670,7 +670,7 @@ async def test_duplicate_truncation_field_cannot_mask_incomplete_tree() -> None:
 @pytest.mark.asyncio
 async def test_tree_must_match_resolved_tree_sha() -> None:
     github_api = FakeGitHub()
-    github_api.routes[_LIST] = httpx.Response(
+    github_api.routes[_LIST] = httpx2.Response(
         200,
         json={
             "sha": "c" * 40,
@@ -766,7 +766,7 @@ async def test_raw_partial_content_fails_closed(
     github_api = FakeGitHub()
     path = "skills/SKILL.md"
     github_api.routes[_LIST] = _tree(_directory("skills"), _blob(path, _SKILL_MD))
-    github_api.routes[f"{_RAW}/{path}"] = httpx.Response(
+    github_api.routes[f"{_RAW}/{path}"] = httpx2.Response(
         status, headers=headers, content=_SKILL_MD
     )
 
@@ -832,7 +832,7 @@ async def test_tree_entry_count_is_bounded_even_without_skills() -> None:
     assert len(github_api.requests) == 2
 
 
-class OversizedStream(httpx.AsyncByteStream):
+class OversizedStream(httpx2.AsyncByteStream):
     def __init__(self, chunks: tuple[bytes, ...]) -> None:
         self.chunks = chunks
         self.closed = False
@@ -855,7 +855,7 @@ async def test_unbounded_dependency_json_stream_is_stopped_and_closed(
 ) -> None:
     github_api = FakeGitHub()
     stream = OversizedStream((b" " * limit, b" "))
-    github_api.routes[stage] = httpx.Response(200, stream=stream)
+    github_api.routes[stage] = httpx2.Response(200, stream=stream)
 
     assert (
         await github_api.read(_source()) is SkillSourceReadFailure.SOURCE_LIMIT_EXCEEDED
@@ -869,7 +869,7 @@ async def test_raw_stream_cannot_exceed_declared_blob_size() -> None:
     path = "skills/SKILL.md"
     github_api.routes[_LIST] = _tree(_directory("skills"), _blob(path, _SKILL_MD))
     stream = OversizedStream((_SKILL_MD, b"more"))
-    github_api.routes[f"{_RAW}/{path}"] = httpx.Response(200, stream=stream)
+    github_api.routes[f"{_RAW}/{path}"] = httpx2.Response(200, stream=stream)
 
     assert (
         await github_api.read(_source()) is SkillSourceReadFailure.SOURCE_LIMIT_EXCEEDED
@@ -881,8 +881,8 @@ async def test_raw_stream_cannot_exceed_declared_blob_size() -> None:
 async def test_dependency_timeout_is_typed() -> None:
     github_api = FakeGitHub()
 
-    def timeout(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("upstream timeout", request=request)
+    def timeout(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("upstream timeout", request=request)
 
     github_api.routes[_RESOLVE] = timeout
 

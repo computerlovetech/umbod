@@ -9,7 +9,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 
 from umbod.config import AppConfig, OtlpReceiverConfig, RestConfig, TelemetryAnalyticsConfig
 from tests.support.telemetry_authentication import authorize_telemetry_token

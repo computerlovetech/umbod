@@ -1,14 +1,13 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-import httpx
 import httpx2
 from opentelemetry.trace import INVALID_SPAN, Span
 
 from umbod.tracing import client_span, current_trace, record_http_status, trace_headers
 
 
-def _signed(request: httpx.Request | httpx2.Request) -> bool:
+def _signed(request: httpx2.Request) -> bool:
     scheme = request.headers.get("authorization", "").partition(" ")[0].lower()
     if scheme not in {"", "basic", "bearer"}:
         return True
@@ -19,7 +18,7 @@ def _signed(request: httpx.Request | httpx2.Request) -> bool:
 
 
 @contextmanager
-def outbound_trace(request: httpx.Request | httpx2.Request) -> Iterator[Span]:
+def outbound_trace(request: httpx2.Request) -> Iterator[Span]:
     if _signed(request):
         yield INVALID_SPAN
         return

@@ -55,9 +55,9 @@ RUN go mod init umbod.local/gosu-builder \
 
 FROM python:3.14-slim AS python-runtime
 RUN python -m pip uninstall --yes pip \
-    && rm -rf /usr/local/lib/python3.14/ensurepip \
+    && rm -rf /usr/local/lib/python3.14/ensurepip /usr/local/include /usr/local/lib/pkgconfig \
     && mkdir /runtime-libs \
-    && cp /usr/lib/*/libsqlite3.so.0* /usr/lib/*/libffi.so.8* /runtime-libs/
+    && cp -L /usr/lib/*/libsqlite3.so.0 /usr/lib/*/libffi.so.8 /runtime-libs/
 
 FROM gcr.io/distroless/cc-debian13
 
@@ -74,6 +74,6 @@ ENV LD_LIBRARY_PATH="/usr/local/lib"
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PORT=8000
 
-RUN ["gosu", "10001:10001", "python", "-c", "import os, psycopg; assert os.getuid() == 10001 and os.access('/data', os.W_OK)"]
+RUN ["gosu", "10001:10001", "python", "-c", "import ctypes, os, psycopg, sqlite3; assert os.getuid() == 10001 and os.access('/data', os.W_OK)"]
 
 CMD ["gosu", "10001:10001", "umbod", "local", "serve", "--container", "--data-dir", "/data"]

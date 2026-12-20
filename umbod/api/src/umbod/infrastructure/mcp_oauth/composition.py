@@ -2,7 +2,6 @@ from umbod.core.connectors.downstream_mcp.oauth.ports import OAuthHost
 from umbod.core.connectors.downstream_mcp.oauth.service import OAuthService
 
 from ..http import (
-    OutboundHttpBackend,
     OutboundHttpClientFactory,
     OutboundHttpClientOptions,
 )
@@ -24,7 +23,6 @@ def create_oauth_service(host: OAuthHost) -> OAuthService:
             max_idle_connections=20,
             idle_connection_timeout_seconds=5.0,
         ),
-        backend=OutboundHttpBackend.HTTPX2,
     )
     return OAuthService(
         host,

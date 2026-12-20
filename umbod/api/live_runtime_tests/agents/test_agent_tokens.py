@@ -2,7 +2,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from pydantic import SecretStr
 
@@ -39,7 +39,7 @@ def _mcp_headers() -> dict[str, str]:
 
 
 def _open_session(
-    client: httpx.Client, endpoint: str, token: SecretStr
+    client: httpx2.Client, endpoint: str, token: SecretStr
 ) -> dict[str, str]:
     headers = _mcp_headers() | _bearer(token.get_secret_value())
     initialized = client.post(endpoint, headers=headers, json=_INITIALIZE)
@@ -73,7 +73,7 @@ def test_rest_agent_token_rotation_and_revocation_reach_public_mcp_workers(
         os.environ["UMBOD_TEST_MCP_B_URL"],
     )
     admin = _bearer(runtime_endpoints.bearer_token)
-    with httpx.Client(timeout=30, trust_env=False) as client:
+    with httpx2.Client(timeout=30, trust_env=False) as client:
         assert (
             client.post(
                 primary_api + _GROUPS, headers=admin, json={"group_id": group_id}

@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from typing import Protocol, runtime_checkable
 
 import anyio
-import httpcore
+import httpcore2
 
 from .transport import OAuthHttpRequest, OAuthHttpResponse, OAuthHttpTransport
 
@@ -73,9 +73,9 @@ def adapter_failure_evidence(error: Exception, stage: OAuthFailureStage) -> OAut
         primary = current
         current = current.__cause__ or current.__context__
     evidence = oauth_failure_evidence(primary, stage)
-    if isinstance(primary, httpcore.TimeoutException):
+    if isinstance(primary, httpcore2.TimeoutException):
         return evidence.model_copy(update={"reason": "timeout"})
-    if isinstance(primary, httpcore.NetworkError):
+    if isinstance(primary, httpcore2.NetworkError):
         return evidence.model_copy(update={"reason": "network_failure"})
     return evidence
 

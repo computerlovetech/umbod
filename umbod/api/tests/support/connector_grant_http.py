@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 import httpx2
-from httpx import Client, Response
+from httpx2 import Client, Response
 
 _GROUPS = "/api/admin/groups"
 _GRANTS = "/api/admin/permissions/group-grants"

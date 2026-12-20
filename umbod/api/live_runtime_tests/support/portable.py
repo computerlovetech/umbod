@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 from fastmcp.client.client import CallToolResult
 
 from live_runtime_tests.support.mcp import checked
@@ -39,14 +39,14 @@ def configuration_changes(form: dict[str, Any], **http_targets: object) -> dict[
     }
 
 
-def portable_authoring_enabled(api: httpx.Client) -> bool:
+def portable_authoring_enabled(api: httpx2.Client) -> bool:
     snapshot = checked(api.get(_SETTINGS))
     value = next(item["value"] for item in snapshot["settings"] if item["key"] == "enabled")
     assert isinstance(value, bool)
     return value
 
 
-def set_portable_authoring(api: httpx.Client, enabled: bool) -> None:
+def set_portable_authoring(api: httpx2.Client, enabled: bool) -> None:
     current = checked(api.get(_SETTINGS))
     updated = checked(api.patch(_SETTINGS, json={
         "expected_revision": current["revision"],

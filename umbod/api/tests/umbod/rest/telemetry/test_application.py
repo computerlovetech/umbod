@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -108,7 +108,7 @@ async def test_standalone_analytics_retains_records_across_application_reconstru
         authorize_telemetry_token(app, "collector-test")
         app.dependency_overrides[get_telemetry_sink] = provide_sink
         async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://collector") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://collector") as client:
                 response = await client.post(
                     "/v1/logs",
                     json={"resourceLogs": [{"scopeLogs": [{"logRecords": [{"severityText": "INFO"}]}]}]},

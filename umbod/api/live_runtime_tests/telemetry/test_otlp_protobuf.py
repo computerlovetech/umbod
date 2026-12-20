@@ -1,7 +1,7 @@
 import gzip
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from google.protobuf.message import Message
 from google.rpc.status_pb2 import Status
@@ -124,7 +124,7 @@ def test_running_receiver_accepts_protobuf_exports(
     if compressed:
         body = gzip.compress(body)
         headers["Content-Encoding"] = "gzip"
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/{signal}",
         content=body,
         headers=headers,
@@ -171,7 +171,7 @@ def test_running_protobuf_logs_are_queryable_in_analytics(
             }
         ]
     )
-    exported = httpx.post(
+    exported = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/logs",
         content=request.SerializeToString(),
         headers={
@@ -181,7 +181,7 @@ def test_running_protobuf_logs_are_queryable_in_analytics(
         timeout=10,
     )
     assert exported.status_code == 200, exported.text
-    result = httpx.post(
+    result = httpx2.post(
         f"{runtime_endpoints.api_base_url}/api/admin/telemetry/log-counts",
         json={
             "time_range": {
@@ -225,7 +225,7 @@ def test_running_protobuf_logs_are_queryable_in_analytics(
 def test_running_receiver_rejects_protobuf_with_wrong_credential(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
-    response = httpx.post(
+    response = httpx2.post(
         f"{runtime_endpoints.otlp_base_url}/v1/logs",
         content=b"invalid",
         headers={

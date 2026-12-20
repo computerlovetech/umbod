@@ -5,7 +5,7 @@ import ssl
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -37,7 +37,7 @@ class FileDeletionApprovals:
 
 
 async def check_filesystem_descriptions(
-    alice: httpx.Client, alice_second: httpx.Client, bob: httpx.Client,
+    alice: httpx2.Client, alice_second: httpx2.Client, bob: httpx2.Client,
     alice_mcp: Client[Any], parent_id: str,
 ) -> None:
     for kind in ("file", "directory"):
@@ -95,7 +95,7 @@ async def check_filesystem_descriptions(
 
 
 async def check_filesystem_node_updates(
-    alice: httpx.Client, alice_second: httpx.Client, bob: httpx.Client,
+    alice: httpx2.Client, alice_second: httpx2.Client, bob: httpx2.Client,
     alice_mcp: Client[Any], parent_id: str,
 ) -> None:
     metadata = {"content_type": "text/plain", "attributes": {"team": "retained"}}
@@ -171,7 +171,7 @@ async def check_filesystem_node_updates(
 
 
 async def check_mcp_file_deletion(
-    alice: httpx.Client, alice_second: httpx.Client,
+    alice: httpx2.Client, alice_second: httpx2.Client,
     alice_mcp: Client[Any], bob_mcp: Client[Any], parent_id: str,
     approvals: FileDeletionApprovals,
 ) -> None:
@@ -270,9 +270,9 @@ async def test_verified_personal_filesystem_is_consistent_across_transports_and_
     second_api = os.environ["UMBOD_TEST_API_B_BASE_URL"]
     second_mcp = os.environ["UMBOD_TEST_MCP_B_URL"]
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": "Bearer " + issuer_bearer}, timeout=30) as alice, httpx.Client(base_url=second_api, headers={"Authorization": "Bearer " + second_bearer}, timeout=30) as bob, httpx.Client(base_url=second_api, headers={"Authorization": "Bearer " + issuer_bearer}, timeout=30) as alice_second, httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30, follow_redirects=False) as identity:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": "Bearer " + issuer_bearer}, timeout=30) as alice, httpx2.Client(base_url=second_api, headers={"Authorization": "Bearer " + second_bearer}, timeout=30) as bob, httpx2.Client(base_url=second_api, headers={"Authorization": "Bearer " + issuer_bearer}, timeout=30) as alice_second, httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30, follow_redirects=False) as identity:
         unauthorized_browse = await asyncio.to_thread(
-            httpx.get, runtime_endpoints.api_base_url + FILESYSTEM + "/browse", timeout=30,
+            httpx2.get, runtime_endpoints.api_base_url + FILESYSTEM + "/browse", timeout=30,
         )
         assert unauthorized_browse.status_code == 401
         assert alice.get(FILESYSTEM + "/browse", params={"node_id": STRUCTURAL_ROOT}).status_code == 403
@@ -303,7 +303,7 @@ async def test_verified_personal_filesystem_is_consistent_across_transports_and_
         assert denied_breadcrumbs.status_code == missing_breadcrumbs.status_code == 403
         assert denied_breadcrumbs.json() == missing_breadcrumbs.json()
         unauthorized_breadcrumbs = await asyncio.to_thread(
-            httpx.get, runtime_endpoints.api_base_url + breadcrumb_path, timeout=30,
+            httpx2.get, runtime_endpoints.api_base_url + breadcrumb_path, timeout=30,
         )
         assert unauthorized_breadcrumbs.status_code == 401
         uploads_path = FILESYSTEM + "/nodes/" + alice_directory["id"] + "/uploads"
@@ -494,7 +494,7 @@ async def test_verified_personal_filesystem_is_consistent_across_transports_and_
             assert alice_second.delete(uploaded_path).status_code == 428
             assert alice_second.delete(uploaded_path, headers={"If-Match": 'W/"1"'}).status_code == 422
             unauthorized_delete = await asyncio.to_thread(
-                httpx.delete, runtime_endpoints.api_base_url + uploaded_path, headers=delete_headers, timeout=30,
+                httpx2.delete, runtime_endpoints.api_base_url + uploaded_path, headers=delete_headers, timeout=30,
             )
             assert unauthorized_delete.status_code == 401
             hidden_delete = bob.delete(uploaded_path, headers=delete_headers)
@@ -544,7 +544,7 @@ def test_rejected_requests_for_missing_nodes_preserve_namespaces(
     runtime_endpoints: RuntimeEndpoints, method: str, suffix: str, body: dict[str, str], status: int,
 ) -> None:
     path = FILESYSTEM + suffix.format(id=uuid4())
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={
         "Authorization": "Bearer " + runtime_endpoints.bearer_token,
         "If-Match": '"1"',
     }, timeout=30) as client:
@@ -556,7 +556,7 @@ def test_rejected_requests_for_missing_nodes_preserve_namespaces(
         after = client.get(FILESYSTEM + "/namespaces")
         assert after.status_code == 200
         assert after.json() == before.json()
-    unauthenticated = httpx.request(
+    unauthenticated = httpx2.request(
         method, runtime_endpoints.api_base_url + path, json=body, timeout=30,
     )
     assert unauthenticated.status_code == 401
@@ -564,7 +564,7 @@ def test_rejected_requests_for_missing_nodes_preserve_namespaces(
 
 
 def test_openapi_exposes_namespace_and_node_access_routes(runtime_endpoints: RuntimeEndpoints) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={
         "Authorization": "Bearer " + runtime_endpoints.bearer_token,
     }, timeout=30) as client:
         schema = client.get("/api/admin/openapi.json").json()
@@ -580,7 +580,7 @@ def test_openapi_exposes_namespace_and_node_access_routes(runtime_endpoints: Run
 def test_structural_root_is_not_a_user_namespace(
     runtime_endpoints: RuntimeEndpoints, suffix: str,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={
         "Authorization": "Bearer " + runtime_endpoints.bearer_token,
     }, timeout=30) as client:
         assert checked_namespace_browse(client.get(FILESYSTEM + "/browse"))["id"] != STRUCTURAL_ROOT
@@ -598,7 +598,7 @@ def test_structural_root_is_not_a_user_namespace(
 def test_signed_rest_boundary_requires_authentication(
     runtime_endpoints: RuntimeEndpoints, path: str,
 ) -> None:
-    response = httpx.get(runtime_endpoints.api_base_url + path, headers={
+    response = httpx2.get(runtime_endpoints.api_base_url + path, headers={
         "X-Umbod-Test-User": "Test User", "X-Authentication-Provenance": "local_simulation",
     }, timeout=30)
     assert response.status_code == 401
@@ -609,14 +609,14 @@ def test_signed_rest_boundary_requires_authentication(
 def test_signed_rest_boundary_preserves_public_health(
     runtime_endpoints: RuntimeEndpoints, path: str,
 ) -> None:
-    response = httpx.get(runtime_endpoints.api_base_url + path, timeout=30)
+    response = httpx2.get(runtime_endpoints.api_base_url + path, timeout=30)
     assert response.status_code == 200
 
 
 def test_upload_begin_checks_parent_permissions(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={
         "Authorization": "Bearer " + runtime_endpoints.bearer_token,
     }, timeout=30) as client:
         response = client.post(

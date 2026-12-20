@@ -1,7 +1,7 @@
 import asyncio
 from urllib.parse import urldefrag, urljoin
 
-import httpcore
+import httpcore2
 
 from ..http_models import (
     FaviconHttpPolicy,
@@ -14,7 +14,7 @@ from .network import validate_favicon_url
 
 
 class PublicFaviconHttpClient:
-    def __init__(self, pool: httpcore.AsyncConnectionPool, policy: FaviconHttpPolicy) -> None:
+    def __init__(self, pool: httpcore2.AsyncConnectionPool, policy: FaviconHttpPolicy) -> None:
         self._pool = pool
         self._policy = policy
 
@@ -22,7 +22,7 @@ class PublicFaviconHttpClient:
         try:
             async with asyncio.timeout(self._policy.timeout_seconds):
                 return await self._fetch_redirects(str(request.url))
-        except (httpcore.NetworkError, httpcore.ProtocolError, httpcore.TimeoutException, ValueError, OSError):
+        except (httpcore2.NetworkError, httpcore2.ProtocolError, httpcore2.TimeoutException, ValueError, OSError):
             return FaviconHttpUnavailable()
 
     async def _fetch_redirects(self, url: str) -> FaviconHttpResult:

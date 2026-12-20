@@ -2,7 +2,7 @@ import re
 from unittest.mock import AsyncMock
 
 import pytest
-from httpx import Response
+from httpx2 import Response
 
 from umbod.config import AppConfig
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER

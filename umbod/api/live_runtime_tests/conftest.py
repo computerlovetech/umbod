@@ -2,7 +2,7 @@ import os
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 
-import httpx
+import httpx2
 import pytest
 from pydantic import SecretStr
 
@@ -42,7 +42,7 @@ def personal_token(
     runtime_endpoints: RuntimeEndpoints, token_has_expiry: bool,
 ) -> Iterator[tuple[PersonalAccessTokenMetadata, SecretStr]]:
     headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
-    with httpx.Client(
+    with httpx2.Client(
         base_url=runtime_endpoints.api_base_url,
         headers=headers,
         timeout=30,

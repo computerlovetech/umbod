@@ -5,7 +5,7 @@ import subprocess
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 
 
 def s3_runtime() -> bool:
@@ -31,7 +31,7 @@ def assert_s3_transfer(transfer: dict[str, Any]) -> None:
     assert {"host", "content-type", "content-length", "if-none-match"} <= set(query["X-Amz-SignedHeaders"][0].split(";"))
 
 
-def raw_s3_request(transfer: dict[str, Any], content: bytes, method: str = "PUT") -> httpx.Response:
+def raw_s3_request(transfer: dict[str, Any], content: bytes, method: str = "PUT") -> httpx2.Response:
     payload = json.dumps({"url": transfer["url"], "headers": transfer["headers"], "method": method,
                           "content_base64": base64.b64encode(content).decode("ascii")})
     try:
@@ -51,21 +51,21 @@ def raw_s3_request(transfer: dict[str, Any], content: bytes, method: str = "PUT"
     assert evidence["request"] == {"original_url": True, "authorization": False, "cookie": False,
                                    "headers_preserved": True}
     if "content_base64" in evidence:
-        return httpx.Response(
+        return httpx2.Response(
             evidence["status"], headers=evidence["headers"],
             content=base64.b64decode(evidence["content_base64"], validate=True),
         )
-    return httpx.Response(evidence["status"], headers=evidence["headers"], json={"code": evidence["code"]})
+    return httpx2.Response(evidence["status"], headers=evidence["headers"], json={"code": evidence["code"]})
 
 
-def transfer_upload(client: httpx.Client, transfer: dict[str, Any], content: bytes) -> httpx.Response:
+def transfer_upload(client: httpx2.Client, transfer: dict[str, Any], content: bytes) -> httpx2.Response:
     if s3_runtime():
         assert_s3_transfer(transfer)
         return raw_s3_request(transfer, content)
     return client.put(transfer["url"], headers=transfer["headers"], content=content)
 
 
-def assert_transfer_succeeded(response: httpx.Response) -> None:
+def assert_transfer_succeeded(response: httpx2.Response) -> None:
     assert response.status_code == (200 if s3_runtime() else 204), "Upload transfer failed"
     if s3_runtime():
         assert response.headers["etag"]

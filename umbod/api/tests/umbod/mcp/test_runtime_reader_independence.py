@@ -13,7 +13,7 @@ from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.network.http import AsyncHttpClient
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.ports import GroupPermissionReader
-from umbod.infrastructure import OutboundHttpBackend, OutboundHttpClientOptions
+from umbod.infrastructure import OutboundHttpClientOptions
 from umbod.mcp import public_app
 from umbod.mcp.messaging import lifecycle
 from tests.persistence_runtime import create_inmemory_runtime
@@ -133,7 +133,6 @@ async def test_event_transport_does_not_select_runtime_data_readers(monkeypatch:
             create_http_client.assert_called_once_with()
             client_factory.assert_called_once()
             factory_settings = client_factory.call_args.kwargs
-            assert factory_settings["backend"] is OutboundHttpBackend.HTTPX2
             options = factory_settings["options"]
             assert isinstance(options, OutboundHttpClientOptions)
             assert options.use_environment_settings

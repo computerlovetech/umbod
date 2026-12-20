@@ -9,7 +9,7 @@ from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.network.http import AsyncHttpClient
 from umbod.core.persistence import Database
 from umbod.core.signals import SignalPublisher
-from umbod.infrastructure import OutboundHttpBackend, OutboundHttpClientFactory, OutboundHttpClientOptions
+from umbod.infrastructure import OutboundHttpClientFactory, OutboundHttpClientOptions
 from umbod.logging import flush_logging
 
 from .projection import RuntimeProjectionHealth, RuntimeProjectionSynchronizer
@@ -61,7 +61,6 @@ def _create_runtime_http_client() -> AsyncHttpClient:
             max_idle_connections=20,
             idle_connection_timeout_seconds=5.0,
         ),
-        backend=OutboundHttpBackend.HTTPX2,
     ).create()
 
 

@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi import Depends, FastAPI, Request, Response
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 
 from umbod.config import AppConfig
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind, CorrelatedFailureContext

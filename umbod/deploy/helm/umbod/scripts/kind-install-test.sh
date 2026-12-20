@@ -182,7 +182,7 @@ fixture() {
 }
 fixture 'import sqlite3
 with sqlite3.connect("/app/data/umbod.sqlite3") as db:
-    db.execute("INSERT INTO __umbod_migrations(version,name) VALUES (3, ?) ", ("future",))
+    db.execute("INSERT INTO __umbod_migrations(version,name) SELECT MAX(version) + 1, ? FROM __umbod_migrations", ("future",))
     db.execute("INSERT INTO messaging_checkpoints VALUES (?, 42)", ("upgrade-test",))'
 if "${upgrade[@]}" --timeout 2m; then
     echo "Upgrade accepted a newer database" >&2
@@ -192,7 +192,7 @@ fi
 test "$("${kube[@]}" get deployment "${release_name}-core" -o jsonpath='{.spec.replicas}')" = 0
 fixture 'import sqlite3
 with sqlite3.connect("/app/data/umbod.sqlite3") as db:
-    assert db.execute("SELECT COUNT(*) FROM __umbod_migrations").fetchone() == (3,)
+    assert db.execute("SELECT name FROM __umbod_migrations ORDER BY version DESC LIMIT 1").fetchone() == ("future",)
     db.execute("DELETE FROM __umbod_migrations WHERE version > 1")
     db.execute("DROP INDEX filesystem_nodes_parent_name_idx")'
 helm --kube-context "${kube_context}" upgrade "${release_name}" "${chart_directory}" \

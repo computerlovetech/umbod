@@ -4,7 +4,7 @@ import ssl
 from unittest.mock import AsyncMock
 
 import anyio
-import httpcore
+import httpcore2
 import pytest
 
 from umbod.core.connectors.downstream_mcp.endpoint_access import (
@@ -38,8 +38,8 @@ def _json_response(payload: bytes) -> list[bytes]:
 async def _initialize(
     pieces: list[bytes], maximum_response_bytes: int = 1024
 ) -> AnonymousInitializationResult:
-    async with httpcore.AsyncConnectionPool(
-        network_backend=httpcore.AsyncMockBackend(pieces)
+    async with httpcore2.AsyncConnectionPool(
+        network_backend=httpcore2.AsyncMockBackend(pieces)
     ) as pool:
         return await PublicMcpInitialization(
             pool, timeout_seconds=1, maximum_response_bytes=maximum_response_bytes
@@ -54,14 +54,14 @@ async def test_factory_pins_connection_and_sends_only_anonymous_initialize(
     resolve = AsyncMock(
         return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))]
     )
-    backend = AsyncMock(spec=httpcore.AsyncNetworkBackend)
-    stream = AsyncMock(spec=httpcore.AsyncNetworkStream)
+    backend = AsyncMock(spec=httpcore2.AsyncNetworkBackend)
+    stream = AsyncMock(spec=httpcore2.AsyncNetworkStream)
     stream.read.side_effect = _json_response(_MESSAGE)
     stream.start_tls.return_value = stream
     stream.get_extra_info.return_value = None
     backend.connect_tcp.return_value = stream
     monkeypatch.setattr(anyio, "getaddrinfo", resolve)
-    monkeypatch.setattr(httpcore, "AnyIOBackend", lambda: backend)
+    monkeypatch.setattr(httpcore2, "AnyIOBackend", lambda: backend)
     monkeypatch.setenv("HTTPS_PROXY", "https://proxy.example")
     monkeypatch.setenv("ALL_PROXY", "https://proxy.example")
 
@@ -106,9 +106,9 @@ async def test_factory_rejects_all_dns_answers_if_one_is_disallowed(
     resolve = AsyncMock(return_value=[
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443)) for address in addresses
     ])
-    backend = AsyncMock(spec=httpcore.AsyncNetworkBackend)
+    backend = AsyncMock(spec=httpcore2.AsyncNetworkBackend)
     monkeypatch.setattr(anyio, "getaddrinfo", resolve)
-    monkeypatch.setattr(httpcore, "AnyIOBackend", lambda: backend)
+    monkeypatch.setattr(httpcore2, "AnyIOBackend", lambda: backend)
 
     async with open_anonymous_mcp_initialization(require_public_ip=require_public_ip) as initialization:
         outcome = await initialization.initialize(_ENDPOINT)

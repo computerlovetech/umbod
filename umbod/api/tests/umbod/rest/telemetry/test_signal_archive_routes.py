@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 from starlette.types import Message, Receive, Scope, Send
 
 from tests.support.telemetry_authentication import TELEMETRY_OWNER, authorize_telemetry_token

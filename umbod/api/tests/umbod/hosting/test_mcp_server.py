@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 
@@ -90,8 +90,8 @@ async def test_host_starts_only_configured_listeners_and_closes_shared_persisten
         async with AsyncExitStack() as stack:
             for listener in listeners:
                 await stack.enter_async_context(listener.app.router.lifespan_context(listener.app))
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(listener.app), base_url="http://test",
+                async with httpx2.AsyncClient(
+                    transport=httpx2.ASGITransport(listener.app), base_url="http://test",
                 ) as client:
                     assert (await client.get("/system/health")).status_code == 200
             assert persistence.shutdown_count == 0

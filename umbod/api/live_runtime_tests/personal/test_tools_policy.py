@@ -1,5 +1,5 @@
 import pytest
-import httpx
+import httpx2
 
 from live_runtime_tests.personal.test_mcp_execution import activate, authorize, discover, grant_tools, personal_clients, policy_url
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
@@ -9,7 +9,7 @@ pytestmark = pytest.mark.live_signed_identity
 
 
 def test_personal_tool_revision_change_preserves_activation_and_capability_grants(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     with personal_clients(runtime_endpoints, personal_provider) as (client, _, connector_id):
         url = policy_url(connector_id)
@@ -45,7 +45,7 @@ def test_personal_tool_revision_change_preserves_activation_and_capability_grant
             checked(personal_provider.post("/control", json={"owner": "alice", "mode": "normal"}))
 
 
-def test_personal_tool_policy_validation_and_cookie_checks_are_secret_free(personal_policy_client: tuple[httpx.Client, str]) -> None:
+def test_personal_tool_policy_validation_and_cookie_checks_are_secret_free(personal_policy_client: tuple[httpx2.Client, str]) -> None:
     client, connector_id = personal_policy_client
     url = f"/api/admin/connectors/mcp/{connector_id}/personal-tools"
     initial = client.get(url).json()
@@ -59,7 +59,7 @@ def test_personal_tool_policy_validation_and_cookie_checks_are_secret_free(perso
     assert client.get(url).json() == initial
 
 
-def test_personal_discovery_never_substitutes_admin_client_credentials(personal_policy_client: tuple[httpx.Client, str]) -> None:
+def test_personal_discovery_never_substitutes_admin_client_credentials(personal_policy_client: tuple[httpx2.Client, str]) -> None:
     client, connector_id = personal_policy_client
     url = f"/api/admin/connectors/mcp/{connector_id}/personal-tools"
     assert checked(client.get(url))["candidates"] == []
@@ -72,5 +72,5 @@ def test_personal_discovery_never_substitutes_admin_client_credentials(personal_
     invalid = client.post(personal_url + "/tools/discovery", json={"owner": "other", "authorization": "runtime-client-secret-must-not-be-reflected"})
     assert invalid.status_code == 422
     assert "runtime-client-secret-must-not-be-reflected" not in invalid.text
-    with httpx.Client(base_url=str(client.base_url)) as anonymous:
+    with httpx2.Client(base_url=str(client.base_url)) as anonymous:
         assert anonymous.post(personal_url + "/tools/discovery", json={}).status_code == 401

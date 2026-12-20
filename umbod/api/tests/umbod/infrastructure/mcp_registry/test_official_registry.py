@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-import httpx
+import httpx2
 import pytest
 
 from umbod.core.mcp_registry import (
@@ -53,16 +53,16 @@ def _remote(
 
 
 def _http_client(
-    handler: Callable[[httpx.Request], httpx.Response],
-) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        base_url=OFFICIAL_REGISTRY_ORIGIN, transport=httpx.MockTransport(handler)
+    handler: Callable[[httpx2.Request], httpx2.Response],
+) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(
+        base_url=OFFICIAL_REGISTRY_ORIGIN, transport=httpx2.MockTransport(handler)
     )
 
 
 @asynccontextmanager
 async def _registry(
-    handler: Callable[[httpx.Request], httpx.Response],
+    handler: Callable[[httpx2.Request], httpx2.Response],
 ) -> AsyncIterator[McpRegistry]:
     async with _http_client(handler) as client:
         yield OfficialMcpRegistry(AsyncJsonHttpClient(HttpxClientProxy(client), limits=JsonHttpLimits()))
@@ -73,11 +73,11 @@ async def _registry(
     "cursor", ["", "page/+&=2"], ids=["first-page", "continuation"]
 )
 async def test_search_sends_only_the_official_list_request(cursor: str) -> None:
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(200, json={"servers": [], "metadata": {"count": 0}})
+        return httpx2.Response(200, json={"servers": [], "metadata": {"count": 0}})
 
     async with _registry(respond) as registry:
         await registry.search(
@@ -86,7 +86,7 @@ async def test_search_sends_only_the_official_list_request(cursor: str) -> None:
 
     (request,) = requests
     assert request.method == "GET"
-    assert request.url.copy_with(query=None) == httpx.URL(
+    assert request.url.copy_with(query=None) == httpx2.URL(
         "https://registry.modelcontextprotocol.io/v0.1/servers"
     )
     params = [("limit", "7"), ("search", "catalog & tools"), ("version", "latest")]
@@ -149,11 +149,11 @@ async def test_search_maps_only_active_official_listings_with_concrete_https_rem
         },
         _listing("example/sse", remotes=[_remote(_ENDPOINT, "sse")]),
     ]
-    requests: list[httpx.Request] = []
+    requests: list[httpx2.Request] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "servers": listings,
@@ -196,8 +196,8 @@ async def test_search_maps_only_active_official_listings_with_concrete_https_rem
 
 @pytest.mark.asyncio
 async def test_search_preserves_cursor_when_every_listing_is_filtered() -> None:
-    def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             200,
             json={
                 "servers": [
@@ -230,8 +230,8 @@ async def test_search_preserves_cursor_when_every_listing_is_filtered() -> None:
 async def test_search_normalizes_provider_response_errors(
     status: int, body: bytes
 ) -> None:
-    def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(status, content=body)
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, content=body)
 
     async with _registry(respond) as registry:
         assert await registry.search(_QUERY) == RegistryUnavailable()
@@ -239,8 +239,8 @@ async def test_search_normalizes_provider_response_errors(
 
 @pytest.mark.asyncio
 async def test_search_normalizes_transport_failures() -> None:
-    def disconnect(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("private network details", request=request)
+    def disconnect(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("private network details", request=request)
 
     async with _registry(disconnect) as registry:
         assert await registry.search(_QUERY) == RegistryUnavailable()
@@ -251,7 +251,7 @@ async def test_search_normalizes_transport_failures() -> None:
 async def test_search_does_not_convert_unexpected_errors_or_cancellation(error_type: type[BaseException]) -> None:
     error = error_type()
 
-    def fail(request: httpx.Request) -> httpx.Response:
+    def fail(request: httpx2.Request) -> httpx2.Response:
         raise error
 
     async with _registry(fail) as registry:
@@ -265,8 +265,8 @@ async def test_search_does_not_convert_unexpected_errors_or_cancellation(error_t
 async def test_open_official_registry_sets_origin_and_closes_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"servers": [], "metadata": {}})
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"servers": [], "metadata": {}})
 
     client = _http_client(respond)
     origins: list[str] = []

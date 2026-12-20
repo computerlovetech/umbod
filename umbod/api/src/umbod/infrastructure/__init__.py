@@ -27,7 +27,7 @@ if TYPE_CHECKING:
         create_log_archive_replay,
         create_log_archive_replay_with_normalizer,
     )
-    from umbod.infrastructure.http import OutboundHttpBackend, OutboundHttpClientFactory, OutboundHttpClientOptions
+    from umbod.infrastructure.http import OutboundHttpClientFactory, OutboundHttpClientOptions
     from umbod.infrastructure.http.logging import create_http_log_adapters
     from umbod.infrastructure.mcp_client.proxy import (
         DownstreamMcpProxyClient,
@@ -120,7 +120,6 @@ __all__ = [
     "SQLiteConnectorStoreConfig",
     "TelemetryAnalyticsConfig",
     "validate_telemetry_analytics_sqlite_path",
-    "OutboundHttpBackend",
     "OutboundHttpClientFactory",
     "OutboundHttpClientOptions",
     "create_http_log_adapters",
@@ -237,7 +236,6 @@ _EXPORTS: dict[str, str] = {
     "retry_telemetry_projection": ".telemetry.backfill_composition",
     "create_log_archive_replay": ".telemetry.replay_composition",
     "create_log_archive_replay_with_normalizer": ".telemetry.replay_composition",
-    "OutboundHttpBackend": ".http",
     "OutboundHttpClientFactory": ".http",
     "OutboundHttpClientOptions": ".http",
     "create_http_log_adapters": ".http.logging",

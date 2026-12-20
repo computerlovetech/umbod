@@ -5,9 +5,7 @@ import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import replace
-from types import ModuleType
 
-import httpx
 import httpx2
 import pytest
 from pydantic import ValidationError
@@ -26,7 +24,6 @@ from umbod.infrastructure.http import (
     AsyncJsonHttpClient,
     HttpRequestError,
     JsonHttpLimits,
-    OutboundHttpBackend,
     OutboundHttpClientFactory,
     OutboundHttpClientOptions,
 )
@@ -35,26 +32,7 @@ from umbod.mcp.messaging.transport import HttpProjectionEventReader
 from umbod.tracing import current_trace, operation_span, trace_headers
 
 
-type NativeRequest = httpx.Request | httpx2.Request
-type NativeResponse = httpx.Response | httpx2.Response
-
-_BACKEND_MODULES = {
-    OutboundHttpBackend.HTTPX: httpx,
-    OutboundHttpBackend.HTTPX2: httpx2,
-}
-
-
-@pytest.fixture(params=list(_BACKEND_MODULES), ids=lambda backend: backend.name.lower())
-def backend(request: pytest.FixtureRequest) -> OutboundHttpBackend:
-    return request.param
-
-
-@pytest.fixture
-def native(backend: OutboundHttpBackend) -> ModuleType:
-    return _BACKEND_MODULES[backend]
-
-
-class _ControlledStream(httpx.AsyncByteStream, httpx2.AsyncByteStream):
+class _ControlledStream(httpx2.AsyncByteStream):
     def __init__(self) -> None:
         self.closed = False
 
@@ -67,12 +45,12 @@ class _ControlledStream(httpx.AsyncByteStream, httpx2.AsyncByteStream):
 
 
 @pytest.mark.asyncio
-async def test_factory_defaults_to_httpx() -> None:
+async def test_hardened_factory_disables_environment_and_redirects() -> None:
     factory = OutboundHttpClientFactory.hardened(1.0, 2.0, 3.0, 4.0)
 
     async with aclosing(factory.create()) as client:
         assert isinstance(client, HttpxClientProxy)
-        assert isinstance(client._client, httpx.AsyncClient)
+        assert isinstance(client._client, httpx2.AsyncClient)
         assert client._client.trust_env is False
         assert client._client.follow_redirects is False
 
@@ -80,10 +58,10 @@ async def test_factory_defaults_to_httpx() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("hardened", [True, False], ids=["hardened", "explicit"])
 async def test_factory_applies_native_configuration(
-    backend: OutboundHttpBackend, native: ModuleType, hardened: bool,
+    hardened: bool,
 ) -> None:
     if hardened:
-        factory = OutboundHttpClientFactory.hardened(1.0, 2.0, 3.0, 4.0, backend=backend)
+        factory = OutboundHttpClientFactory.hardened(1.0, 2.0, 3.0, 4.0)
         expected_pool = (100, 20, 5.0)
     else:
         options = OutboundHttpClientOptions(
@@ -93,17 +71,17 @@ async def test_factory_applies_native_configuration(
             max_idle_connections=2,
             idle_connection_timeout_seconds=30.0,
         )
-        factory = OutboundHttpClientFactory(1.0, 2.0, 3.0, 4.0, options=options, backend=backend)
+        factory = OutboundHttpClientFactory(1.0, 2.0, 3.0, 4.0, options=options)
         expected_pool = (8, 2, 30.0)
 
     async with aclosing(factory.create_for_origin("https://api.example.test/")) as client:
         assert isinstance(client, HttpxClientProxy)
         assert client.base_url == "https://api.example.test/"
         raw = client._client
-        assert isinstance(raw, native.AsyncClient)
+        assert isinstance(raw, httpx2.AsyncClient)
         assert raw.trust_env is not hardened
         assert raw.follow_redirects is not hardened
-        assert type(raw.timeout) is native.Timeout
+        assert type(raw.timeout) is httpx2.Timeout
         assert raw.timeout.as_dict() == {"connect": 1.0, "read": 2.0, "write": 3.0, "pool": 4.0}
         pool = raw._transport._pool
         assert (pool._max_connections, pool._max_keepalive_connections, pool._keepalive_expiry) == expected_pool
@@ -125,9 +103,7 @@ def test_client_options_reject_idle_pool_larger_than_total_pool() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("origin_bound", [False, True], ids=["absolute", "relative"])
-async def test_factory_streams_requests_and_responses_through_the_neutral_port(
-    backend: OutboundHttpBackend, native: ModuleType, monkeypatch: pytest.MonkeyPatch, origin_bound: bool,
-) -> None:
+async def test_proxy_streams_requests_and_responses_through_the_neutral_port(origin_bound: bool) -> None:
     stream = _ControlledStream()
     timeout = ClientHttpTimeout.DEFAULT if origin_bound else 2.5
     expected_timeout = (
@@ -135,8 +111,8 @@ async def test_factory_streams_requests_and_responses_through_the_neutral_port(
         if origin_bound else dict.fromkeys(("connect", "read", "write", "pool"), 2.5)
     )
 
-    async def respond(request: NativeRequest) -> NativeResponse:
-        assert isinstance(request, native.Request)
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        assert isinstance(request, httpx2.Request)
         assert request.method == "POST"
         assert str(request.url) == "https://api.example.test/root/items?limit=2&sort=name&page=1"
         assert request.headers["Authorization"] == "Bearer explicit-token"
@@ -144,21 +120,16 @@ async def test_factory_streams_requests_and_responses_through_the_neutral_port(
         assert request.headers["Content-Type"] == "application/json"
         assert request.content == b'{"name":"item"}'
         assert request.extensions["timeout"] == expected_timeout
-        return native.Response(401, headers=[
+        return httpx2.Response(401, headers=[
             ("WWW-Authenticate", 'Bearer resource_metadata="https://api.example.test/metadata"'),
             ("WWW-Authenticate", 'Basic realm="private"'),
         ], stream=stream)
 
-    transport = native.MockTransport(respond)
-
-    def select_mock_transport(client: httpx.AsyncClient | httpx2.AsyncClient, url: httpx.URL | httpx2.URL) -> (
-        httpx.MockTransport | httpx2.MockTransport
-    ):
-        return transport
-
-    monkeypatch.setattr(native.AsyncClient, "_transport_for_url", select_mock_transport)
-    factory = OutboundHttpClientFactory.hardened(1.0, 2.0, 3.0, 4.0, backend=backend)
-    client = factory.create_for_origin("https://api.example.test/root") if origin_bound else factory.create()
+    client = HttpxClientProxy(httpx2.AsyncClient(
+        base_url="https://api.example.test/root" if origin_bound else "",
+        transport=httpx2.MockTransport(respond),
+        timeout=httpx2.Timeout(connect=1.0, read=2.0, write=3.0, pool=4.0),
+    ))
     path = "items?limit=1&sort=name"
     request = replace(
         _get_request(),
@@ -170,7 +141,7 @@ async def test_factory_streams_requests_and_responses_through_the_neutral_port(
         timeout=timeout,
     )
     async with aclosing(client), client.stream(request) as response:
-        assert not isinstance(response, (httpx.Response, httpx2.Response))
+        assert not isinstance(response, httpx2.Response)
         assert response.status_code == 401
         assert response.headers["www-authenticate"] == (
             'Bearer resource_metadata="https://api.example.test/metadata", Basic realm="private"'
@@ -184,14 +155,14 @@ async def test_factory_streams_requests_and_responses_through_the_neutral_port(
 
 
 @pytest.mark.asyncio
-async def test_proxy_distinguishes_explicit_json_null_from_no_body(native: ModuleType) -> None:
+async def test_proxy_distinguishes_explicit_json_null_from_no_body() -> None:
     payloads: list[tuple[bytes, str]] = []
 
-    async def respond(request: NativeRequest) -> NativeResponse:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         payloads.append((request.content, request.headers.get("content-type", "")))
-        return native.Response(204)
+        return httpx2.Response(204)
 
-    async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(respond)))) as client:
+    async with aclosing(HttpxClientProxy(httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))) as client:
         request = replace(_get_request(), method="POST")
         for body in (NoHttpBody(), JsonHttpBody(None)):
             async with client.stream(replace(request, body=body)) as response:
@@ -210,12 +181,12 @@ async def test_proxy_distinguishes_explicit_json_null_from_no_body(native: Modul
     ],
 )
 async def test_proxy_maps_request_errors_to_neutral_exceptions(
-    native: ModuleType, source_error: str, expected_error: type[HttpTransportError],
+    source_error: str, expected_error: type[HttpTransportError],
 ) -> None:
-    async def fail(request: NativeRequest) -> NativeResponse:
-        raise getattr(native, source_error)("private transport failure")
+    async def fail(request: httpx2.Request) -> httpx2.Response:
+        raise getattr(httpx2, source_error)("private transport failure")
 
-    async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(fail)))) as client:
+    async with aclosing(HttpxClientProxy(httpx2.AsyncClient(transport=httpx2.MockTransport(fail)))) as client:
         with pytest.raises(expected_error) as caught:
             async with client.stream(_get_request()):
                 pytest.fail("failed response was yielded")
@@ -224,27 +195,27 @@ async def test_proxy_maps_request_errors_to_neutral_exceptions(
 
 
 @pytest.mark.asyncio
-async def test_proxy_distinguishes_tls_from_other_connection_errors(native: ModuleType) -> None:
-    async def fail(request: NativeRequest) -> NativeResponse:
-        raise native.ConnectError("private connection failure") from ssl.SSLError("private TLS failure")
+async def test_proxy_distinguishes_tls_from_other_connection_errors() -> None:
+    async def fail(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("private connection failure") from ssl.SSLError("private TLS failure")
 
-    async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(fail)))) as client:
+    async with aclosing(HttpxClientProxy(httpx2.AsyncClient(transport=httpx2.MockTransport(fail)))) as client:
         with pytest.raises(HttpTlsError, match="HTTP TLS connection failed"):
             async with client.stream(_get_request()):
                 pytest.fail("failed response was yielded")
 
 
 @pytest.mark.asyncio
-async def test_proxy_translates_stream_read_timeout_and_closes_response(native: ModuleType) -> None:
+async def test_proxy_translates_stream_read_timeout_and_closes_response() -> None:
     class TimedOutStream(_ControlledStream):
         async def __aiter__(self) -> AsyncIterator[bytes]:
             yield b"first"
-            raise native.ReadTimeout("private timeout")
+            raise httpx2.ReadTimeout("private timeout")
 
     stream = TimedOutStream()
 
-    async def respond(request: NativeRequest) -> NativeResponse:
-        return native.Response(200, stream=stream)
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=stream)
 
     async def read_stream(client: HttpxClientProxy) -> None:
         async with client.stream(_get_request()) as response:
@@ -252,7 +223,7 @@ async def test_proxy_translates_stream_read_timeout_and_closes_response(native: 
             assert await anext(chunks) == b"first"
             await anext(chunks)
 
-    async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(respond)))) as client:
+    async with aclosing(HttpxClientProxy(httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))) as client:
         with pytest.raises(HttpTimeoutError, match=r"^HTTP request timed out$"):
             await read_stream(client)
         assert stream.closed
@@ -261,7 +232,7 @@ async def test_proxy_translates_stream_read_timeout_and_closes_response(native: 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("explicit_credentials", [False, True], ids=["no-credentials", "explicit-credentials"])
 async def test_proxy_only_follows_same_origin_without_ambient_credentials(
-    native: ModuleType, explicit_credentials: bool,
+    explicit_credentials: bool,
 ) -> None:
     hits: list[str] = []
     intermediate = _ControlledStream()
@@ -270,7 +241,7 @@ async def test_proxy_only_follows_same_origin_without_ambient_credentials(
         if explicit_credentials else {}
     )
 
-    async def respond(request: NativeRequest) -> NativeResponse:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         hits.append(str(request.url))
         assert {
             name: request.headers[name]
@@ -279,18 +250,18 @@ async def test_proxy_only_follows_same_origin_without_ambient_credentials(
         } == supplied_headers
         assert request.headers["User-Agent"] == "parity-client"
         if request.url.path == "/items":
-            return native.Response(
+            return httpx2.Response(
                 302, headers={"Location": "/next", "Set-Cookie": "session=intermediate"}, stream=intermediate,
             )
         assert intermediate.closed
-        return native.Response(302, headers={"Location": "https://other.example.test/"})
+        return httpx2.Response(302, headers={"Location": "https://other.example.test/"})
 
-    raw_client = native.AsyncClient(
+    raw_client = httpx2.AsyncClient(
         auth=("user", "secret"),
         cookies={"session": "ambient"},
         headers={"X-Api-Key": "ambient-secret", "User-Agent": "parity-client"},
         follow_redirects=True,
-        transport=native.MockTransport(respond),
+        transport=httpx2.MockTransport(respond),
     )
     async with aclosing(HttpxClientProxy(raw_client)) as client:
         request = replace(_get_request(), headers=supplied_headers, redirects=HttpRedirectPolicy.CLIENT_DEFAULT)
@@ -302,16 +273,16 @@ async def test_proxy_only_follows_same_origin_without_ambient_credentials(
 
 
 @pytest.mark.asyncio
-async def test_proxy_declines_same_origin_redirect_when_denied(native: ModuleType) -> None:
+async def test_proxy_declines_same_origin_redirect_when_denied() -> None:
     hits: list[str] = []
 
-    async def respond(request: NativeRequest) -> NativeResponse:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         hits.append(request.url.path)
         if request.url.path == "/items":
-            return native.Response(302, headers={"Location": "/next"})
-        return native.Response(200)
+            return httpx2.Response(302, headers={"Location": "/next"})
+        return httpx2.Response(200)
 
-    raw_client = native.AsyncClient(follow_redirects=True, transport=native.MockTransport(respond))
+    raw_client = httpx2.AsyncClient(follow_redirects=True, transport=httpx2.MockTransport(respond))
     async with aclosing(HttpxClientProxy(raw_client)) as client:
         async with client.stream(_get_request()) as response:
             assert response.status_code == 302
@@ -321,16 +292,16 @@ async def test_proxy_declines_same_origin_redirect_when_denied(native: ModuleTyp
 
 
 @pytest.mark.asyncio
-async def test_proxy_closes_every_redirect_response_when_limit_is_exhausted(native: ModuleType) -> None:
+async def test_proxy_closes_every_redirect_response_when_limit_is_exhausted() -> None:
     streams: list[_ControlledStream] = []
 
-    async def respond(request: NativeRequest) -> NativeResponse:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         assert all(stream.closed for stream in streams)
         stream = _ControlledStream()
         streams.append(stream)
-        return native.Response(302, headers={"Location": request.url.path}, stream=stream)
+        return httpx2.Response(302, headers={"Location": request.url.path}, stream=stream)
 
-    raw_client = native.AsyncClient(follow_redirects=True, max_redirects=2, transport=native.MockTransport(respond))
+    raw_client = httpx2.AsyncClient(follow_redirects=True, max_redirects=2, transport=httpx2.MockTransport(respond))
     async with aclosing(HttpxClientProxy(raw_client)) as client:
         request = replace(_get_request(), redirects=HttpRedirectPolicy.CLIENT_DEFAULT)
         with pytest.raises(HttpTransportError, match=r"^HTTP redirect limit exceeded$"):
@@ -342,27 +313,27 @@ async def test_proxy_closes_every_redirect_response_when_limit_is_exhausted(nati
 
 
 @pytest.mark.asyncio
-async def test_proxy_maps_response_close_failure_to_neutral_error(native: ModuleType) -> None:
+async def test_proxy_maps_response_close_failure_to_neutral_error() -> None:
     class FailedCloseStream(_ControlledStream):
         async def aclose(self) -> None:
-            raise native.CloseError("private close failure")
+            raise httpx2.CloseError("private close failure")
 
-    async def respond(request: NativeRequest) -> NativeResponse:
-        return native.Response(200, stream=FailedCloseStream())
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=FailedCloseStream())
 
-    async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(respond)))) as client:
+    async with aclosing(HttpxClientProxy(httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))) as client:
         with pytest.raises(HttpTransportError, match=r"^HTTP request failed$"):
             async with client.stream(_get_request()) as response:
                 assert await anext(response.aiter_bytes()) == b"first"
 
 
 @pytest.mark.asyncio
-async def test_proxy_maps_client_close_failure_to_neutral_error(native: ModuleType) -> None:
-    class FailedCloseTransport(httpx.AsyncBaseTransport, httpx2.AsyncBaseTransport):
+async def test_proxy_maps_client_close_failure_to_neutral_error() -> None:
+    class FailedCloseTransport(httpx2.AsyncBaseTransport):
         async def aclose(self) -> None:
-            raise native.WriteTimeout("private close failure")
+            raise httpx2.WriteTimeout("private close failure")
 
-    raw_client = native.AsyncClient(transport=FailedCloseTransport())
+    raw_client = httpx2.AsyncClient(transport=FailedCloseTransport())
     with pytest.raises(HttpTimeoutError, match=r"^HTTP request timed out$"):
         await HttpxClientProxy(raw_client).aclose()
 
@@ -384,18 +355,18 @@ async def _assert_completion_survives_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_proxy_completes_client_teardown_when_cancelled(native: ModuleType) -> None:
+async def test_proxy_completes_client_teardown_when_cancelled() -> None:
     entered = asyncio.Event()
     release = asyncio.Event()
     closed = asyncio.Event()
 
-    class PausedTransport(httpx.AsyncBaseTransport, httpx2.AsyncBaseTransport):
+    class PausedTransport(httpx2.AsyncBaseTransport):
         async def aclose(self) -> None:
             entered.set()
             await release.wait()
             closed.set()
 
-    raw_client = native.AsyncClient(transport=PausedTransport())
+    raw_client = httpx2.AsyncClient(transport=PausedTransport())
     await _assert_completion_survives_cancellation(HttpxClientProxy(raw_client).aclose, entered, release)
     assert closed.is_set()
 
@@ -403,7 +374,7 @@ async def test_proxy_completes_client_teardown_when_cancelled(native: ModuleType
 @pytest.mark.asyncio
 @pytest.mark.parametrize("close_fails", [False, True], ids=["close-success", "close-error"])
 async def test_proxy_completes_response_teardown_after_partial_read_when_cancelled(
-    native: ModuleType, close_fails: bool,
+    close_fails: bool,
 ) -> None:
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -414,14 +385,14 @@ async def test_proxy_completes_response_teardown_after_partial_read_when_cancell
             await release.wait()
             self.closed = True
             if close_fails:
-                raise native.CloseError("private close failure")
+                raise httpx2.CloseError("private close failure")
 
     stream = PausedStream()
 
-    async def respond(request: NativeRequest) -> NativeResponse:
-        return native.Response(200, stream=stream)
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=stream)
 
-    async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(respond)))) as client:
+    async with aclosing(HttpxClientProxy(httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))) as client:
         async def read_partially() -> None:
             async with client.stream(_get_request()) as response:
                 assert await anext(response.aiter_bytes()) == b"first"
@@ -433,7 +404,7 @@ async def test_proxy_completes_response_teardown_after_partial_read_when_cancell
 @pytest.mark.asyncio
 @pytest.mark.parametrize("read_fails", [False, True], ids=["end-of-stream", "read-error"])
 async def test_proxy_completes_response_teardown_during_iteration_when_cancelled(
-    native: ModuleType, read_fails: bool,
+    read_fails: bool,
 ) -> None:
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -442,7 +413,7 @@ async def test_proxy_completes_response_teardown_during_iteration_when_cancelled
         async def __aiter__(self) -> AsyncIterator[bytes]:
             yield b"first"
             if read_fails:
-                raise native.ReadTimeout("private timeout")
+                raise httpx2.ReadTimeout("private timeout")
 
         async def aclose(self) -> None:
             entered.set()
@@ -451,10 +422,10 @@ async def test_proxy_completes_response_teardown_during_iteration_when_cancelled
 
     stream = ClosingStream()
 
-    async def respond(request: NativeRequest) -> NativeResponse:
-        return native.Response(200, stream=stream)
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, stream=stream)
 
-    async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(respond)))) as client:
+    async with aclosing(HttpxClientProxy(httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))) as client:
         async def read_body() -> None:
             async with client.stream(_get_request()) as response:
                 chunks = response.aiter_bytes()
@@ -467,28 +438,28 @@ async def test_proxy_completes_response_teardown_during_iteration_when_cancelled
 
 
 @pytest.mark.asyncio
-async def test_redirect_hops_log_their_own_wire_span(native: ModuleType, caplog: pytest.LogCaptureFixture) -> None:
+async def test_redirect_hops_log_their_own_wire_span(caplog: pytest.LogCaptureFixture) -> None:
     sent: list[str] = []
     logged: list[str] = []
 
     def observe(record: logging.LogRecord) -> bool:
-        if record.name == native.__name__:
+        if record.name == httpx2.__name__:
             logged.append(trace_headers()["traceparent"])
         return True
 
-    async def respond(request: NativeRequest) -> NativeResponse:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         sent.append(request.headers["traceparent"])
         assert "tracestate" not in request.headers and "baggage" not in request.headers
         if len(sent) == 1:
-            return native.Response(307, headers={"Location": "/another"})
-        return native.Response(302, headers={"Location": "https://other.example.test/"})
+            return httpx2.Response(307, headers={"Location": "/another"})
+        return httpx2.Response(302, headers={"Location": "https://other.example.test/"})
 
     request = replace(
         _get_request(), redirects=HttpRedirectPolicy.CLIENT_DEFAULT,
         headers={"Traceparent": "spoofed", "TraceState": "private", "Baggage": "private"},
     )
-    raw = native.AsyncClient(transport=native.MockTransport(respond), follow_redirects=True)
-    with operation_span("test"), caplog.at_level(logging.INFO, logger=native.__name__), caplog.filtering(observe):
+    raw = httpx2.AsyncClient(transport=httpx2.MockTransport(respond), follow_redirects=True)
+    with operation_span("test"), caplog.at_level(logging.INFO, logger=httpx2.__name__), caplog.filtering(observe):
         parent = current_trace()
         assert parent is not None
         async with aclosing(HttpxClientProxy(raw)) as client, client.stream(request):
@@ -499,16 +470,16 @@ async def test_redirect_hops_log_their_own_wire_span(native: ModuleType, caplog:
 
 
 @pytest.mark.asyncio
-async def test_signed_redirect_does_not_inherit_traceparent(native: ModuleType) -> None:
+async def test_signed_redirect_does_not_inherit_traceparent() -> None:
     sent: list[bool] = []
 
-    async def respond(request: NativeRequest) -> NativeResponse:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         sent.append("traceparent" in request.headers)
         if len(sent) == 1:
-            return native.Response(307, headers={"Location": "/file?X-Amz-Signature=secret"})
-        return native.Response(200)
+            return httpx2.Response(307, headers={"Location": "/file?X-Amz-Signature=secret"})
+        return httpx2.Response(200)
 
-    raw = native.AsyncClient(transport=native.MockTransport(respond), follow_redirects=True)
+    raw = httpx2.AsyncClient(transport=httpx2.MockTransport(respond), follow_redirects=True)
     request = replace(_get_request(), redirects=HttpRedirectPolicy.CLIENT_DEFAULT)
     with operation_span("test"):
         async with aclosing(HttpxClientProxy(raw)) as client, client.stream(request):
@@ -516,14 +487,14 @@ async def test_signed_redirect_does_not_inherit_traceparent(native: ModuleType) 
 
 
 @pytest.mark.asyncio
-async def test_signed_authorization_headers_are_not_modified(native: ModuleType) -> None:
+async def test_signed_authorization_headers_are_not_modified() -> None:
     headers = {"Authorization": "AWS4-HMAC-SHA256 signed", "Traceparent": "signed-value"}
 
-    async def respond(request: NativeRequest) -> NativeResponse:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         assert all(request.headers[name] == value for name, value in headers.items())
-        return native.Response(200)
+        return httpx2.Response(200)
 
-    raw = native.AsyncClient(transport=native.MockTransport(respond))
+    raw = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
     with operation_span("test"):
         async with aclosing(HttpxClientProxy(raw)) as client, client.stream(replace(_get_request(), headers=headers)):
             pass
@@ -543,18 +514,18 @@ def _get_request() -> HttpRequest:
 
 @pytest.mark.asyncio
 async def test_json_reader_does_not_forward_client_credentials() -> None:
-    async def respond(request: httpx.Request) -> httpx.Response:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         assert "Authorization" not in request.headers
         assert "Cookie" not in request.headers
         assert "X-Api-Key" not in request.headers
-        return httpx.Response(200, content=b"{}")
+        return httpx2.Response(200, content=b"{}")
 
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         base_url="https://api.example.test",
         auth=("user", "token"),
         cookies={"session": "secret"},
         headers={"X-Api-Key": "inherited-secret"},
-        transport=httpx.MockTransport(respond),
+        transport=httpx2.MockTransport(respond),
     ) as client:
         response = await AsyncJsonHttpClient(
             HttpxClientProxy(client), limits=JsonHttpLimits(),
@@ -567,14 +538,14 @@ async def test_json_reader_does_not_forward_client_credentials() -> None:
 async def test_json_reader_does_not_follow_redirects() -> None:
     hits: list[str] = []
 
-    async def redirect(request: httpx.Request) -> httpx.Response:
+    async def redirect(request: httpx2.Request) -> httpx2.Response:
         hits.append(request.url.host)
-        return httpx.Response(302, headers={"Location": "https://other.example.test"})
+        return httpx2.Response(302, headers={"Location": "https://other.example.test"})
 
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         base_url="https://api.example.test",
         follow_redirects=True,
-        transport=httpx.MockTransport(redirect),
+        transport=httpx2.MockTransport(redirect),
     ) as client:
         with pytest.raises(HttpRequestError):
             await AsyncJsonHttpClient(
@@ -586,14 +557,14 @@ async def test_json_reader_does_not_follow_redirects() -> None:
 
 @pytest.mark.asyncio
 async def test_json_reader_rejects_unrequested_compression() -> None:
-    async def respond(request: httpx.Request) -> httpx.Response:
+    async def respond(request: httpx2.Request) -> httpx2.Response:
         assert request.headers["Accept-Encoding"] == "identity"
-        return httpx.Response(
+        return httpx2.Response(
             200, headers={"Content-Encoding": "gzip"}, content=gzip.compress(b"{}")
         )
 
-    async with httpx.AsyncClient(
-        base_url="https://api.example.test", transport=httpx.MockTransport(respond)
+    async with httpx2.AsyncClient(
+        base_url="https://api.example.test", transport=httpx2.MockTransport(respond)
     ) as client:
         with pytest.raises(HttpRequestError, match="content encoding"):
             await AsyncJsonHttpClient(
@@ -603,11 +574,11 @@ async def test_json_reader_rejects_unrequested_compression() -> None:
 
 @pytest.mark.asyncio
 async def test_json_reader_rejects_responses_larger_than_its_limit() -> None:
-    async def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=b"{}")
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=b"{}")
 
-    async with httpx.AsyncClient(
-        base_url="https://api.example.test", transport=httpx.MockTransport(respond)
+    async with httpx2.AsyncClient(
+        base_url="https://api.example.test", transport=httpx2.MockTransport(respond)
     ) as client:
         with pytest.raises(HttpRequestError, match="size limit"):
             await AsyncJsonHttpClient(

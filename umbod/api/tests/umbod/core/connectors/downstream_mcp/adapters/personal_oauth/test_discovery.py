@@ -1,7 +1,7 @@
 from urllib.parse import parse_qs, urlsplit
 from tests.support.personal_oauth_applications import InMemoryPersonalOAuthApplicationStore, application_clock
 
-import httpcore
+import httpcore2
 import pytest
 
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
@@ -209,7 +209,7 @@ class InterruptedMetadataTransport(InMemoryOAuthHttpTransport):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fallback_count", [0, 1])
-@pytest.mark.parametrize("error,reason", [(TimeoutError(SENTINEL), "timeout"), (httpcore.ConnectError(SENTINEL), "network_failure")])
+@pytest.mark.parametrize("error,reason", [(TimeoutError(SENTINEL), "timeout"), (httpcore2.ConnectError(SENTINEL), "network_failure")])
 async def test_metadata_transport_failure_does_not_advance_or_expose_error(provider_case: ProviderCase, fallback_count: int, error: Exception, reason: str) -> None:
     transport = InterruptedMetadataTransport([response(provider_case.resource_metadata), *[_not_found() for _ in range(fallback_count)]], error)
     with pytest.raises(PersonalOAuthProviderFailure) as caught:

@@ -3,7 +3,7 @@ import ssl
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from jsonschema import Draft202012Validator
 
@@ -30,7 +30,7 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
         pytest.skip("Requires the verified-user runtime stage")
     url = runtime_endpoints.admin_mcp_url
     context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
         token = proxy_token(url, runtime_endpoints.bearer_token, identity)
         async with mcp_client(url, token) as author:
             inspection = await author.call_tool("admin_inspect", {"request": {
@@ -57,7 +57,7 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
                 "X-Umbod-Web-Request": "1", "Sec-Fetch-Site": "same-origin",
             }
             path = f"/api/admin/connector-proposals/{setup_id}"
-            with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
+            with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
                 review = browser.get(path).raise_for_status().json()
                 assert review["settings"] == {"instance_name": "Suggested"}
                 approved = browser.post(f"{path}/approve", json={"settings": {"instance_name": "Kind"}})
@@ -81,7 +81,7 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
         pytest.skip("Requires the verified-user runtime stage")
     url = runtime_endpoints.admin_mcp_url
     context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
         token = proxy_token(url, runtime_endpoints.bearer_token, identity)
         async with mcp_client(url, token) as author:
             metadata = {
@@ -108,7 +108,7 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
                 "X-Umbod-Web-Request": "1", "Sec-Fetch-Site": "same-origin",
             }
             path = "/api/admin/connectors/mcp"
-            with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
+            with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
                 review = browser.get(f"/api/admin/connector-proposals/{setup_id}").raise_for_status().json()
                 assert review["endpoint_url"] == endpoint
                 assert review["authentication"] == {"auth_type": "oauth", "authorization_mode": "personal"}
@@ -151,13 +151,13 @@ async def test_mcp_namespace_grant_uses_same_registration_and_policy_as_rest(run
         pytest.skip("Requires the verified-user runtime stage")
     url = runtime_endpoints.admin_mcp_url
     context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
         token = proxy_token(url, runtime_endpoints.bearer_token, identity)
     headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
     group = {"group_id": "namespace-access-" + uuid4().hex}
     groups = "/api/admin/groups"
     namespaces = "/api/admin/filesystem/namespaces"
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as rest:
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as rest:
         rest.post(groups, json=group).raise_for_status()
         try:
             created = rest.post(namespaces, json={"name": "access-" + uuid4().hex, "groups": []}).raise_for_status().json()
@@ -211,7 +211,7 @@ async def test_verified_administrator_tools_remain_authorized_only_on_administra
     arguments: dict[str, Any] = {"request": request}
     administrator_tools = set(ADMINISTRATOR_REQUESTS)
     context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx.Client(
+    with httpx2.Client(
         base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30,
     ) as identity:
         administrator_token = proxy_token(

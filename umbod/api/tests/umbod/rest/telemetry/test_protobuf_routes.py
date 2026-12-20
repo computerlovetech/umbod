@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.protobuf.message import Message
 from google.rpc.status_pb2 import Status
-from httpx import Response
+from httpx2 import Response
 from pydantic import SecretStr
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,

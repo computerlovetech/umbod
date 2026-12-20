@@ -2,7 +2,7 @@ import json
 import logging
 from contextlib import AsyncExitStack
 
-import httpx
+import httpx2
 import pytest
 
 from tests.umbod.mcp.integration.test_public_app_http_client import _build_public_app
@@ -17,7 +17,7 @@ async def test_public_initialization_and_server_card_share_build_identity() -> N
     async with AsyncExitStack() as runtime_resources:
         app, token, _context, _publishing_store = await _build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 card = await client.get("/.well-known/mcp/server-card.json")
                 client.headers["Authorization"] = f"Bearer {token}"
                 initialized = await initialize_session(client)
@@ -46,7 +46,7 @@ async def test_invocation_log_correlates_with_generated_http_request_id(caplog: 
     async with AsyncExitStack() as runtime_resources:
         app, token, _context, _publishing_store = await _build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 client.headers["Authorization"] = f"Bearer {token}"
                 await initialize_session(client)
                 caplog.clear()

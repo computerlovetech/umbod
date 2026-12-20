@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client, FastMCP
 from mcp.types import ResourceLink
@@ -108,8 +108,8 @@ async def test_shared_inmemory_local_storage_mcp_begin_capability_only_rest_put_
             runtime, create_disabled_analytics_runtime(), create_rest_metrics_recorder(), settings, [],
         )
         await stack.enter_async_context(app.router.lifespan_context(app))
-        rest = await stack.enter_async_context(httpx.AsyncClient(
-            transport=httpx.ASGITransport(app), base_url="http://localhost", follow_redirects=False,
+        rest = await stack.enter_async_context(httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app), base_url="http://localhost", follow_redirects=False,
         ))
         services = DatabaseFilesystemServiceFactory(
             runtime.database, create_content_driver(content_config), 20_971_520, "https://issuer", "http://localhost", max_read_bytes=1_048_576, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver())

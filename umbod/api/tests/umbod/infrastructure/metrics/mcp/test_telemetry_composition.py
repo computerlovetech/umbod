@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import pytest
 
 from umbod.mcp.metrics import CompletedToolInvocation, InvocationOutcome, InvocationScope
@@ -24,7 +24,7 @@ async def test_configured_applications_export_only_their_own_metrics_from_bound_
         assert factory.host == "0.0.0.0"
         assert factory.port == 9123
         assert factory.create() is not factory.create()
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(create_metrics_app(factory.recorder)), base_url="http://test") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(create_metrics_app(factory.recorder)), base_url="http://test") as client:
             response = await client.get("/metrics")
         assert response.status_code == 200
         assert ('umbod_mcp_tool_invocations_total{connector_name="inventory",outcome="success",tool_name="read_items"} 1.0' in response.text) is expected

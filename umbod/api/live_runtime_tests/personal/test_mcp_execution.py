@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 
@@ -23,11 +23,11 @@ INITIAL_TOOLS = ("echo_owner", "exclusive_alice")
 
 @contextmanager
 def personal_clients(
-    endpoints: RuntimeEndpoints, fixture: httpx.Client, client_configuration: dict[str, Any] | None = None,
-) -> Iterator[tuple[httpx.Client, httpx.Client, str]]:
-    with httpx.Client(
+    endpoints: RuntimeEndpoints, fixture: httpx2.Client, client_configuration: dict[str, Any] | None = None,
+) -> Iterator[tuple[httpx2.Client, httpx2.Client, str]]:
+    with httpx2.Client(
         base_url=endpoints.api_base_url, headers={"Authorization": f"Bearer {endpoints.bearer_token}"}, timeout=90,
-    ) as alice, httpx.Client(
+    ) as alice, httpx2.Client(
         base_url=endpoints.api_base_url, headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}, timeout=90,
     ) as bob:
         created = checked(alice.post("/api/admin/connectors/mcp/personal-oauth", json={"metadata": {"display_name": "Controlled personal runtime", "capability_description": "Controlled TLS interoperability", "public_path": "/mcp/proxies/runtime-" + uuid4().hex[:20]}, "configuration": {"endpoint_url": ISSUER + "/mcp", "oauth_configuration": {"requested_scopes": ["read"], "client": client_configuration if client_configuration is not None else {"kind": "preconfigured_public", "issuer_url": ISSUER, "client_id": "kind-personal-client"}}}}), 201)
@@ -51,7 +51,7 @@ def personal_clients(
             checked(alice.delete(admin), 204)
 
 
-def validate_setup(client: httpx.Client, connector_id: str) -> None:
+def validate_setup(client: httpx2.Client, connector_id: str) -> None:
     policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
     result = checked(client.post(policy_url + "/setup/validation", json={"expected_revision": client.get(policy_url + "/setup").json()["revision"]}))
     assert result["state"]["status"] == "validated"
@@ -66,19 +66,19 @@ def tool_grants(connector_id: str, status: str, names: tuple[str, ...]) -> list[
     ]
 
 
-def grant_connector(client: httpx.Client, connector_id: str, status: str) -> None:
+def grant_connector(client: httpx2.Client, connector_id: str, status: str) -> None:
     patch_connector_grants(client, "admin", {
         "connectors": [{"connector_id": connector_id, "permission_status": status}],
     })
 
 
-def grant_tools(client: httpx.Client, connector_id: str, status: str, *names: str) -> None:
+def grant_tools(client: httpx2.Client, connector_id: str, status: str, *names: str) -> None:
     patch_connector_grants(client, "admin", {"capabilities": tool_grants(connector_id, status, names)})
 
 
 def authorize(
-    client: httpx.Client, fixture: httpx.Client, connector_id: str, owner: str,
-    callback_client: httpx.Client | None = None,
+    client: httpx2.Client, fixture: httpx2.Client, connector_id: str, owner: str,
+    callback_client: httpx2.Client | None = None,
 ) -> str:
     personal = f"/api/me/connectors/mcp/{connector_id}"
     started = checked(client.post(personal + "/oauth/attempts", json={}), 201)
@@ -114,7 +114,7 @@ def policy_url(connector_id: str) -> str:
     return f"/api/admin/connectors/mcp/{connector_id}/personal-tools"
 
 
-def candidates(client: httpx.Client, connector_id: str) -> list[dict[str, Any]]:
+def candidates(client: httpx2.Client, connector_id: str) -> list[dict[str, Any]]:
     response = client.get(policy_url(connector_id))
     result = checked(response)
     for private_value in ("kind-ci", "kind-member", "kind-personal-downstream-token-", "kind-personal-refresh-token-"):
@@ -127,7 +127,7 @@ def candidate_name(candidate: dict[str, Any]) -> str:
     return candidate["contract"]["identity"]["downstream_name"]
 
 
-def activate(client: httpx.Client, connector_id: str, status: str, *names: str) -> None:
+def activate(client: httpx2.Client, connector_id: str, status: str, *names: str) -> None:
     url = policy_url(connector_id)
     current = checked(client.get(url))
     operations = []
@@ -140,17 +140,17 @@ def activate(client: httpx.Client, connector_id: str, status: str, *names: str) 
     checked(client.put(url, json={"expected_revision": current["revision"], "operations": operations}))
 
 
-def enable_initial_tools(client: httpx.Client, connector_id: str) -> None:
+def enable_initial_tools(client: httpx2.Client, connector_id: str) -> None:
     activate(client, connector_id, "enabled", *INITIAL_TOOLS)
     grant_tools(client, connector_id, "enabled", *INITIAL_TOOLS)
 
 
-def discovery_authorization_state(client: httpx.Client, personal: str) -> str:
+def discovery_authorization_state(client: httpx2.Client, personal: str) -> str:
     try:
         health = client.get(personal + "/authorization", timeout=3)
         health.raise_for_status()
         body = health.json()
-    except (httpx.HTTPError, ValueError):
+    except (httpx2.HTTPError, ValueError):
         return "unavailable"
     state = body.get("state") if isinstance(body, dict) else None
     if isinstance(state, str) and state in {
@@ -160,7 +160,7 @@ def discovery_authorization_state(client: httpx.Client, personal: str) -> str:
     return "unavailable"
 
 
-def discover(client: httpx.Client, connector_id: str) -> None:
+def discover(client: httpx2.Client, connector_id: str) -> None:
     personal = f"/api/me/connectors/mcp/{connector_id}"
     response = client.post(personal + "/tools/discovery", json={})
     if response.status_code == 409:
@@ -186,7 +186,7 @@ async def wait_until_tool_hidden(client: Client[Any], name: str) -> None:
     raise AssertionError("Revoked personal tool remained visible")
 
 
-async def denied(client: Client[Any], name: str, fixture: httpx.Client) -> None:
+async def denied(client: Client[Any], name: str, fixture: httpx2.Client) -> None:
     before = checked(fixture.get("/control"))["forwarded"]
     result = await client.call_tool(name, {"message": "same-arguments"}, raise_on_error=False)
     assert result.is_error is True
@@ -205,7 +205,7 @@ def assert_recovery_link(message: str, connector_id: str) -> None:
     assert destination.fragment == ""
 
 
-async def recovery_required(client: Client[Any], name: str, fixture: httpx.Client, connector_id: str, instruction: str) -> None:
+async def recovery_required(client: Client[Any], name: str, fixture: httpx2.Client, connector_id: str, instruction: str) -> None:
     before = checked(fixture.get("/control"))
     assert any(tool.name == name for tool in await client.list_tools())
     result = await client.call_tool(name, {"message": "same-arguments"}, raise_on_error=False)
@@ -241,7 +241,7 @@ async def assert_private_inventory(client: Client[Any], owner: str, expected: tu
 
 
 async def assert_live_revocation(
-    alice: httpx.Client, fixture: httpx.Client, connector_id: str, a: Client[Any], b: Client[Any],
+    alice: httpx2.Client, fixture: httpx2.Client, connector_id: str, a: Client[Any], b: Client[Any],
 ) -> None:
     name = await find_tool(a, "echo_owner")
     for change in (activate, grant_tools):
@@ -270,8 +270,8 @@ async def assert_live_revocation(
 
 @asynccontextmanager
 async def shared_tool(
-    endpoints: RuntimeEndpoints, fixture: httpx.Client,
-) -> AsyncIterator[tuple[httpx.Client, httpx.Client, str, Client[Any], Client[Any], str]]:
+    endpoints: RuntimeEndpoints, fixture: httpx2.Client,
+) -> AsyncIterator[tuple[httpx2.Client, httpx2.Client, str, Client[Any], Client[Any], str]]:
     with personal_clients(endpoints, fixture) as (alice, bob, connector_id), ExitStack() as cleanup:
         for client, owner in ((alice, "alice"), (bob, "bob")):
             cleanup.callback(fixture.post, "/control", json={"owner": owner, "mode": "normal"})
@@ -292,7 +292,7 @@ async def shared_tool(
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_switching_revision_rejects_cached_calls_only_for_the_superseded_inventory(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     async with shared_tool(runtime_endpoints, fixture) as (alice, bob, connector_id, a, b, name):
@@ -326,7 +326,7 @@ async def test_switching_revision_rejects_cached_calls_only_for_the_superseded_i
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_rediscovery_restores_unavailable_tool_without_new_approval_or_grants(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     async with shared_tool(runtime_endpoints, fixture) as (alice, bob, connector_id, a, b, name):
@@ -362,7 +362,7 @@ async def test_rediscovery_restores_unavailable_tool_without_new_approval_or_gra
 
 
 @contextmanager
-def mapped_member(admin: httpx.Client, connector_id: str) -> Iterator[tuple[httpx.Client, str]]:
+def mapped_member(admin: httpx2.Client, connector_id: str) -> Iterator[tuple[httpx2.Client, str]]:
     group = "sales-" + uuid4().hex[:12]
     groups = "/api/admin/groups"
     mappings = "/api/admin/system-settings/provider-group-mappings"
@@ -377,18 +377,18 @@ def mapped_member(admin: httpx.Client, connector_id: str) -> Iterator[tuple[http
             "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             "capabilities": tool_grants(connector_id, "disabled", ("echo_owner",)),
         })
-        member = cleanup.enter_context(httpx.Client(
+        member = cleanup.enter_context(httpx2.Client(
             base_url=admin.base_url, timeout=30,
             headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]},
         ))
         yield member, group
 
 
-def delete_group(admin: httpx.Client, group: str) -> None:
+def delete_group(admin: httpx2.Client, group: str) -> None:
     checked(admin.request("DELETE", "/api/admin/groups", json={"group_id": group}), 204)
 
 
-def set_mappings(admin: httpx.Client, mappings: list[dict[str, str]]) -> None:
+def set_mappings(admin: httpx2.Client, mappings: list[dict[str, str]]) -> None:
     checked(admin.patch("/api/admin/system-settings/provider-group-mappings", json={"operation": "set", "mappings": mappings}))
 
 
@@ -410,7 +410,7 @@ async def wait_for_match(client: Client[Any], operation: str) -> str:
 @pytest.mark.asyncio
 @pytest.mark.live_deferred
 async def test_deferred_search_and_calls_require_independent_connector_and_tool_grants(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     with (
@@ -481,7 +481,7 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
             await change_exposure(admin, "downstream_mcp", connector_id, "deferred", "direct", (accounting, posting))
 
 
-def public_callback(client: httpx.Client, path: str, query: str) -> httpx.Response:
+def public_callback(client: httpx2.Client, path: str, query: str) -> httpx2.Response:
     client.cookies.clear()
     return client.get(path + "?" + query)
 
@@ -489,10 +489,10 @@ def public_callback(client: httpx.Client, path: str, query: str) -> httpx.Respon
 @pytest.mark.parametrize("metadata_mode", ("issuer_omitted", "issuer_false"))
 @pytest.mark.live_signed_identity
 def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, metadata_mode: str,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client, metadata_mode: str,
 ) -> None:
     fixture = personal_provider
-    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id), httpx.Client(
+    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id), httpx2.Client(
         base_url=runtime_endpoints.api_base_url, follow_redirects=False, timeout=30,
     ) as anonymous:
         before = checked(fixture.post("/control", json={"owner": "metadata", "mode": metadata_mode}))
@@ -527,7 +527,7 @@ def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
             checked(fixture.post("/control", json={"owner": "metadata", "mode": "normal"}))
 
 
-async def wait_for_expiry(client: httpx.Client, personal: str) -> None:
+async def wait_for_expiry(client: httpx2.Client, personal: str) -> None:
     async with asyncio.timeout(12):
         while checked(client.get(personal + "/authorization"))["state"] != "expired":
             await asyncio.sleep(0.1)
@@ -535,8 +535,8 @@ async def wait_for_expiry(client: httpx.Client, personal: str) -> None:
 
 @asynccontextmanager
 async def expired_tool(
-    endpoints: RuntimeEndpoints, fixture: httpx.Client,
-) -> AsyncIterator[tuple[httpx.Client, str, Client[Any], str]]:
+    endpoints: RuntimeEndpoints, fixture: httpx2.Client,
+) -> AsyncIterator[tuple[httpx2.Client, str, Client[Any], str]]:
     with personal_clients(endpoints, fixture) as (alice, _, connector_id):
         token = proxy_token(endpoints.mcp_url, endpoints.bearer_token, fixture)
         async with mcp_client(endpoints.mcp_url, token) as client:
@@ -554,7 +554,7 @@ async def expired_tool(
                 checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
 
 
-def assert_one_renewal(fixture: httpx.Client, before: dict[str, int], executions: int) -> dict[str, int]:
+def assert_one_renewal(fixture: httpx2.Client, before: dict[str, int], executions: int) -> dict[str, int]:
     after = checked(fixture.get("/control"))
     assert after["refreshes"] == before["refreshes"] + 1
     assert after["token_requests"] == before["token_requests"] + 1
@@ -567,7 +567,7 @@ def assert_one_renewal(fixture: httpx.Client, before: dict[str, int], executions
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_expired_inventory_lists_passively_then_invocation_renews_and_executes_once(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     async with expired_tool(runtime_endpoints, fixture) as (alice, connector_id, client, name):
@@ -587,7 +587,7 @@ async def test_expired_inventory_lists_passively_then_invocation_renews_and_exec
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_expired_first_explicit_load_renews_and_discovers_once(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id):
@@ -609,7 +609,7 @@ async def test_expired_first_explicit_load_renews_and_discovers_once(
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_renewal_does_not_dispatch_or_approve_changed_contract(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     async with expired_tool(runtime_endpoints, fixture) as (alice, connector_id, client, name):
@@ -626,7 +626,7 @@ async def test_renewal_does_not_dispatch_or_approve_changed_contract(
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_two_mcp_workers_share_one_renewal_and_each_execute_once(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     second_url = os.environ["UMBOD_TEST_MCP_B_URL"]
@@ -652,7 +652,7 @@ async def test_two_mcp_workers_share_one_renewal_and_each_execute_once(
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_pre_dispatch_rejection_renews_and_continues_once(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     async with shared_tool(runtime_endpoints, fixture) as (_, _, _, client, _, name):
@@ -665,7 +665,7 @@ async def test_pre_dispatch_rejection_renews_and_continues_once(
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_rejection_after_execution_reports_unknown_outcome_without_replay(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
     async with shared_tool(runtime_endpoints, fixture) as (_, _, _, client, _, name):
@@ -689,7 +689,7 @@ async def test_rejection_after_execution_reports_unknown_outcome_without_replay(
 @pytest.mark.parametrize("mode,status", (("refresh_denied", 409), ("refresh_uncertain", 503)))
 @pytest.mark.live_signed_identity
 def test_failed_refresh_requires_reconnect_without_provider_replay(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, mode: str, status: int,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client, mode: str, status: int,
 ) -> None:
     fixture = personal_provider
     with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id):
@@ -725,11 +725,11 @@ def test_failed_refresh_requires_reconnect_without_provider_replay(
 ])
 @pytest.mark.live_signed_identity
 async def test_dynamic_confidential_registration_is_shared_across_users_and_workers(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, metadata_mode: str, method: str,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client, metadata_mode: str, method: str,
 ) -> None:
     fixture = personal_provider
     configuration = {"kind": "dynamic_confidential", "approved_issuers": [ISSUER], "token_endpoint_auth_method": method}
-    with httpx.Client(
+    with httpx2.Client(
         base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"],
         headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=90,
     ) as alice_worker_b:
@@ -798,10 +798,10 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
 @pytest.mark.asyncio
 @pytest.mark.live_signed_identity
 async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     unauthorized_connectors = await asyncio.to_thread(
-        httpx.get, runtime_endpoints.api_base_url + "/api/me/connectors/mcp",
+        httpx2.get, runtime_endpoints.api_base_url + "/api/me/connectors/mcp",
     )
     assert unauthorized_connectors.status_code == 401
     fixture = personal_provider
@@ -852,7 +852,7 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             checked(fixture.post("/control", json={"owner": "alice", "mode": "refresh_hold"}))
             pending_refresh = asyncio.create_task(asyncio.to_thread(alice.post, refresh_url, json={}))
             try:
-                with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=30) as second_worker:
+                with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=30) as second_worker:
                     for _ in range(50):
                         if checked(second_worker.get(health_url))["state"] == "refreshing":
                             break
@@ -951,6 +951,6 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
         for token in (None, "invalid-user"):
             headers = {} if token is None else {"Authorization": "Bearer " + token}
             response = await asyncio.to_thread(
-                httpx.post, runtime_endpoints.mcp_url, headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                httpx2.post, runtime_endpoints.mcp_url, headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
             )
             assert response.status_code == 401

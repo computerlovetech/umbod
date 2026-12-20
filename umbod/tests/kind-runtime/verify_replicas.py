@@ -3,7 +3,7 @@ import os
 import sys
 from typing import Any
 
-import httpx
+import httpx2
 from aiobotocore.session import get_session
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -23,7 +23,7 @@ def authorization() -> dict[str, str]:
     return {'Authorization': 'Bearer ' + os.environ['UMBOD_MCP_TEST_BEARER_TOKEN']}
 
 
-def set_reporting(api: httpx.Client, enabled: bool) -> None:
+def set_reporting(api: httpx2.Client, enabled: bool) -> None:
     path = '/api/admin/agent-behaviour/configuration'
     current = api.get(path, headers=authorization()).raise_for_status().json()
     api.put(path, headers=authorization(), json={
@@ -47,7 +47,7 @@ async def verify_sessionless_updates() -> None:
     ):
         assert 'report_diagnostic' in {tool.name for tool in await legacy.list_tools()}
         assert transport.get_session_id() is None
-        async with httpx.AsyncClient(base_url='http://127.0.0.1:8000', headers=authorization(), timeout=10) as api:
+        async with httpx2.AsyncClient(base_url='http://127.0.0.1:8000', headers=authorization(), timeout=10) as api:
             revision = (await api.get(path)).raise_for_status().json()['exposure']['revision']
             for mode in ('deferred', 'direct'):
                 updated = await api.patch(path, json={
@@ -71,7 +71,7 @@ async def verify_mcp(enabled: bool) -> None:
             await asyncio.sleep(0.25)
 
 
-def begin(api: httpx.Client) -> str:
+def begin(api: httpx2.Client) -> str:
     home = api.get(FILES + '/browse').raise_for_status().json()['node']['id']
     response = api.post(f'{FILES}/nodes/{home}/uploads', json={
         'name': 'shared.bin', 'size_bytes': len(CONTENT),
@@ -80,12 +80,12 @@ def begin(api: httpx.Client) -> str:
     session = response.raise_for_status().json()
     transfer = session['transfer']
     assert transfer['url'].startswith(os.environ['UMBOD_FILESYSTEM_S3_ENDPOINT_URL'] + '/')
-    uploaded = httpx.put(transfer['url'], content=CONTENT, headers=transfer['headers'], timeout=30)
+    uploaded = httpx2.put(transfer['url'], content=CONTENT, headers=transfer['headers'], timeout=30)
     assert uploaded.is_success, uploaded.status_code
     return session['complete_url']
 
 
-def export_telemetry(api: httpx.Client) -> None:
+def export_telemetry(api: httpx2.Client) -> None:
     path = '/api/me/personal-access-tokens'
     response = api.post(path, headers=authorization(), json={
         'name': 'Replica telemetry check', 'permissions': {'telemetry': 'write'}, 'expires_at': None,
@@ -100,7 +100,7 @@ def export_telemetry(api: httpx.Client) -> None:
 
 
 def send_log(token: str) -> None:
-    httpx.post(
+    httpx2.post(
         'http://127.0.0.1:4318/v1/logs',
         headers={'Authorization': 'Bearer ' + token},
         json={'resourceLogs': [{'scopeLogs': [{'logRecords': [{
@@ -110,7 +110,7 @@ def send_log(token: str) -> None:
     ).raise_for_status()
 
 
-def read_telemetry(api: httpx.Client) -> None:
+def read_telemetry(api: httpx2.Client) -> None:
     query = {
         'time_range': {'start': '2026-01-01T00:00:00Z', 'end': '2026-01-02T00:00:00Z'},
         'filters': [{'dimension': 'event_name', 'values': ['replica.analytics.check']}],
@@ -127,7 +127,7 @@ def verify(operation: str, target: str) -> None:
     if operation == 'bucket':
         asyncio.run(create_bucket(target))
         return
-    with httpx.Client(base_url='http://127.0.0.1:8000', timeout=30) as api:
+    with httpx2.Client(base_url='http://127.0.0.1:8000', timeout=30) as api:
         if operation == 'export-telemetry':
             export_telemetry(api)
         elif operation == 'read-telemetry':

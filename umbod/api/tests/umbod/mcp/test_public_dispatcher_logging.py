@@ -1,7 +1,7 @@
 import json
 import logging
 
-import httpx
+import httpx2
 import pytest
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
@@ -54,7 +54,7 @@ async def test_debug_request_logging_never_exports_request_secrets(
         headers["MCP-Session-ID"] = "secret-canary-session"
 
     with caplog.at_level(logging.DEBUG, logger="umbod.mcp.public_app"):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=dispatcher), base_url="http://test") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=dispatcher), base_url="http://test") as client:
             response = await client.request(
                 method, path, params={"token": "secret-canary-query"},
                 headers=headers, content=b"secret-canary-body",

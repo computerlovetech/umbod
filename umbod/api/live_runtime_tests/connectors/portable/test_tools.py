@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
@@ -132,7 +132,7 @@ class PortableToolAccess:
 
 
 def _issue_proxy_token(tls: ssl.SSLContext, url: str, bearer: str) -> str:
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity:
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity:
         return proxy_token(url, bearer, identity)
 
 
@@ -145,14 +145,14 @@ async def _proxy_tokens(tls: ssl.SSLContext, *requests: tuple[str, str]) -> tupl
     return tuple(token.result() for token in tokens)
 
 
-def set_grant(client: httpx.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
+def set_grant(client: httpx2.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
     patch_connector_grants(client, "admin", {"capabilities": [{
         "connector_id": f"portable:{connector_id}", "capability_kind": "tool",
         "capability_key": _OPERATION, "permission_status": status,
     }]})
 
 
-def set_connector_grant(client: httpx.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
+def set_connector_grant(client: httpx2.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
     patch_connector_grants(client, "admin", {"connectors": [{
         "connector_id": f"portable:{connector_id}", "permission_status": status,
     }]})
@@ -166,7 +166,7 @@ class PortableToolChangeNotification(MessageHandler):
         self.received.set()
 
 
-def _discovery_events(api: httpx.Client, after: int) -> list[dict[str, Any]]:
+def _discovery_events(api: httpx2.Client, after: int) -> list[dict[str, Any]]:
     response = api.get("/system/events", params={
         "after_sequence": after, "limit": 100, "event_type": "connector.discovery.changed",
     })
@@ -174,7 +174,7 @@ def _discovery_events(api: httpx.Client, after: int) -> list[dict[str, Any]]:
     return response.json()
 
 
-def _discovery_checkpoint(api: httpx.Client) -> int:
+def _discovery_checkpoint(api: httpx2.Client) -> int:
     checkpoint = 0
     while events := _discovery_events(api, checkpoint):
         checkpoint = events[-1]["sequence"]
@@ -212,7 +212,7 @@ async def _save_exact_apply_candidate(
 
 
 def _review_exact_candidate(
-    api: httpx.Client, editor_api: httpx.Client, endpoint: str, original_id: str, candidate_id: str, head_id: str,
+    api: httpx2.Client, editor_api: httpx2.Client, endpoint: str, original_id: str, candidate_id: str, head_id: str,
 ) -> dict[str, str]:
     status = editor_api.get(f"{endpoint}/revision/status")
     assert status.headers["Cache-Control"] == "no-store"
@@ -233,7 +233,7 @@ def _review_exact_candidate(
 
 
 async def _submit_connector(
-    api: httpx.Client, tls: ssl.SSLContext, admin_url: str, admin_token: str, source: str,
+    api: httpx2.Client, tls: ssl.SSLContext, admin_url: str, admin_token: str, source: str,
 ) -> tuple[dict[str, str], dict[str, Any]]:
     token = _issue_proxy_token(tls, admin_url, admin_token)
     async with mcp_client(admin_url, token) as author:
@@ -259,8 +259,8 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
     admin_token, editor_token = runtime_endpoints.bearer_token, os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
     source = (_FIXTURE_DIRECTORY / "hallo_world.py").read_text(encoding="utf-8")
     with (
-        httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
-        httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {editor_token}"}, timeout=30) as editor_api,
+        httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
+        httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {editor_token}"}, timeout=30) as editor_api,
     ):
         original, submitted = await _submit_connector(api, tls, admin_url, admin_token, source)
         connector_id = str(managed_id_from_permission_id(submitted["connector_id"]))
@@ -291,7 +291,7 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
 
 
 async def _exercise_live_apply(
-    api: httpx.Client, editor_api: httpx.Client, setup_consumer: Client[Any], ungranted: Client[Any],
+    api: httpx2.Client, editor_api: httpx2.Client, setup_consumer: Client[Any], ungranted: Client[Any],
     public_url: str, consumer_token: str, connector_id: str,
     original: dict[str, str], editor: Client[Any], source: str, exposure: Exposure,
 ) -> None:
@@ -414,8 +414,8 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
     admin_mcp_url = runtime_endpoints.admin_mcp_url
     source = (_FIXTURE_DIRECTORY / "hallo_world.py").read_text(encoding="utf-8")
     with (
-        httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
-        httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as second_api,
+        httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
+        httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as second_api,
     ):
         revision, submitted = await _submit_connector(api, tls, admin_mcp_url, admin_token, source)
         connector_id = str(managed_id_from_permission_id(submitted["connector_id"]))

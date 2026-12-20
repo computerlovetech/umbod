@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
-import httpx
+import httpx2
 import pytest
 from fastapi import APIRouter
 from starlette.requests import Request
@@ -56,7 +56,7 @@ async def test_rest_metadata_covers_success_and_errors(path: str, status: int) -
     async def fail() -> None:
         raise RuntimeError("failure")
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app, raise_app_exceptions=False), base_url="http://localhost") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app, raise_app_exceptions=False), base_url="http://localhost") as client:
         response = await client.get(path, headers={"X-Request-ID": "untrusted"})
     assert response.status_code == status
     assert response.headers["X-Umbod-Version"] == UMBOD_RELEASE
@@ -74,7 +74,7 @@ async def test_rest_exposes_metadata_to_cors_clients_and_openapi() -> None:
     settings = APISettings(cors={"origins": ["https://client.example"]}, _env_file=None)
     app = RootApiAppFactory(settings).create()
     app.mount("/api", SubApiAppFactory("test", APIRouter()).create())
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
         response = await client.get("/api/openapi.json", headers={"Origin": "https://client.example"})
     assert response.json()["info"]["version"] == UMBOD_RELEASE
     assert response.headers["access-control-allow-origin"] == "https://client.example"
@@ -93,7 +93,7 @@ async def test_concurrent_and_nested_http_requests_keep_correlation_isolated() -
     inner = HttpMetadataStarlette(routes=[Route("/ok", endpoint)])
     outer = HttpMetadataStarlette(routes=[Mount("/inner", inner)])
     with request_id_context("parent"):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(outer), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(outer), base_url="http://localhost") as client:
             responses = await asyncio.gather(*(client.get("/inner/ok") for _ in range(8)))
         assert current_request_id() == "parent"
         assert current_http_request_id() is None
@@ -122,7 +122,7 @@ async def test_http_request_id_expires_in_a_detached_task_after_the_request() ->
             return JSONResponse({})
 
         app = HttpMetadataStarlette(routes=[Route("/ok", endpoint)])
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
             response = await client.get("/ok")
         request_finished.set()
 

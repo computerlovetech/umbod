@@ -1,6 +1,6 @@
 import time
 
-import httpx
+import httpx2
 import jwt
 import pytest
 
@@ -14,7 +14,7 @@ def test_development_identity_observation_is_skipped_without_mutation(
     if jwt.get_unverified_header(runtime_endpoints.bearer_token).get("alg") != "none":
         pytest.skip("Requires the runner's development-authentication phase")
     headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
-    with httpx.Client(
+    with httpx2.Client(
         base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30
     ) as client:
         before = client.get("/api/admin/identity-directory/users")
@@ -35,7 +35,7 @@ def test_signed_identity_observation_and_admin_directory(
     if jwt.get_unverified_header(runtime_endpoints.bearer_token).get("alg") != "RS256":
         pytest.skip("Requires the runner's signed personal-runtime phase")
     headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
-    with httpx.Client(
+    with httpx2.Client(
         base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30
     ) as client:
         claims = jwt.decode(runtime_endpoints.bearer_token, options={"verify_signature": False})
@@ -74,6 +74,6 @@ def test_signed_identity_observation_and_admin_directory(
             client.get("/api/admin/identity-directory/groups?limit=101").status_code
             == 422
         )
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as anonymous:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as anonymous:
         assert anonymous.post("/api/me/identity-observations").status_code == 401
         assert anonymous.get("/api/admin/identity-directory/users").status_code == 401

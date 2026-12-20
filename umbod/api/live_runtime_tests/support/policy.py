@@ -1,7 +1,7 @@
 from collections.abc import Iterator
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
@@ -28,9 +28,9 @@ def _confidential_settings(secret: str) -> dict[str, object]:
 @pytest.fixture
 def personal_policy_client(
     runtime_endpoints: RuntimeEndpoints,
-) -> Iterator[tuple[httpx.Client, str]]:
+) -> Iterator[tuple[httpx2.Client, str]]:
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
         created = client.post("/api/admin/connectors/mcp/personal-oauth", json={
             "metadata": {
                 "display_name": "Personal provider policy runtime",

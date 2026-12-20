@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from typing import Optional
 
 import anyio
-import httpcore
+import httpcore2
 import pytest
 
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
@@ -93,7 +93,7 @@ async def test_whole_response_timeout_is_bounded_and_post_is_not_retried(
 
     monkeypatch.setattr(anyio, "fail_after", short_deadline)
     network = MemoryNetwork(stream=SlowStream(content=b""))
-    async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(backend=network), retries=0) as pool:
+    async with httpcore2.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(backend=network), retries=0) as pool:
         transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=McpAddressPolicy(require_public_ip=True))
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
             await transport.request(request("https://issuer.example/token"))

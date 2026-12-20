@@ -3,7 +3,7 @@ import signal
 import socket
 from unittest.mock import Mock
 
-import httpx
+import httpx2
 import pytest
 from starlette.testclient import TestClient
 from uvicorn import Config, Server
@@ -53,7 +53,7 @@ async def test_metrics_server_starts_and_stops_on_configured_port(
         assert uvicorn_servers[0].config.port == 0
         listener = uvicorn_servers[0].servers[0]
         port = listener.sockets[0].getsockname()[1]
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             response = await client.get(f"http://127.0.0.1:{port}/metrics")
         assert response.status_code == 200
     finally:

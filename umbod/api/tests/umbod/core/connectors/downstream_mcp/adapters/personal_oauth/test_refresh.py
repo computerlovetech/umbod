@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs
 
 import anyio
-import httpcore
+import httpcore2
 import pytest
 from pydantic import SecretStr
 
@@ -281,7 +281,7 @@ async def test_reflected_credentials_never_reach_debug_logs(
             "client_mode": client.kind, "token_endpoint_auth_method": client.token_endpoint_auth_method,
         }),
     })
-    async with httpcore.AsyncConnectionPool(
+    async with httpcore2.AsyncConnectionPool(
         network_backend=PublicAddressNetworkBackend(network), ssl_context=ssl.create_default_context(), retries=0,
     ) as pool:
         provider: PersonalOAuthRefreshProvider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True)), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
@@ -301,14 +301,14 @@ async def test_reflected_credentials_never_reach_debug_logs(
 
 
 class FailingTLS(MemoryStream):
-    async def start_tls(self, ssl_context: ssl.SSLContext, server_hostname: str, timeout: float | None) -> httpcore.AsyncNetworkStream:
-        raise httpcore.ConnectTimeout("private connection failure")
+    async def start_tls(self, ssl_context: ssl.SSLContext, server_hostname: str, timeout: float | None) -> httpcore2.AsyncNetworkStream:
+        raise httpcore2.ConnectTimeout("private connection failure")
 
 
 @pytest.mark.asyncio
 async def test_connect_timeout_before_submission_is_temporary(refresh_command: RefreshPersonalOAuth, public_dns: list[str]) -> None:
     stream = FailingTLS(b"")
-    async with httpcore.AsyncConnectionPool(network_backend=MemoryNetwork(stream), retries=0) as pool:
+    async with httpcore2.AsyncConnectionPool(network_backend=MemoryNetwork(stream), retries=0) as pool:
         transport = SafeOAuthHttpTransport(pool, McpAddressPolicy(require_public_ip=True))
         provider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, transport, InMemoryPersonalOAuthApplicationStore(application_clock), application_clock)
         with pytest.raises(PersonalOAuthRefreshTemporary) as caught:

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import jwt
 import pytest
 import pytest_asyncio
@@ -29,7 +29,7 @@ class SharingRuntime:
     group_existed: bool
 
 
-def replace_access(api: httpx.Client, node_id: str, recipient_type: str, grants: list[dict[str, Any]]) -> httpx.Response:
+def replace_access(api: httpx2.Client, node_id: str, recipient_type: str, grants: list[dict[str, Any]]) -> httpx2.Response:
     path = FILESYSTEM + "/nodes/" + node_id + "/access"
     current = api.get(path)
     assert current.status_code == 200, current.text

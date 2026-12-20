@@ -1,7 +1,7 @@
 import pytest
 from uuid import uuid4
 
-import httpx
+import httpx2
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
@@ -13,7 +13,7 @@ def test_group_metadata_roundtrip_preserves_identity_permissions_and_registratio
 ) -> None:
     group_id = " ../development/" + uuid4().hex + " "
     groups_path = "/api/admin/groups"
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         registered = client.post(groups_path, json={
             "group_id": group_id, "label": "Development team", "description": "Maintains Umbod",
         })
@@ -57,7 +57,7 @@ def test_group_metadata_update_rejects_untrusted_cookie_mutation(
 ) -> None:
     group_id = "metadata-csrf-" + uuid4().hex
     groups_path = "/api/admin/groups"
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         registered = client.post(groups_path, json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         try:

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-import httpx
+import httpx2
 import pytest
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
@@ -118,7 +118,7 @@ async def test_standalone_collector_retains_protobuf_logs_across_application_rec
         authorize_telemetry_token(app, "collector-token")
         app.dependency_overrides[get_telemetry_sink] = provide_sink
         async with app.router.lifespan_context(app):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://collector") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://collector") as client:
                 response = await client.post(
                     "/v1/logs",
                     content=request.SerializeToString(),

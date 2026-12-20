@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
@@ -35,7 +35,7 @@ async def oauth_service() -> AsyncIterator[OAuthService]:
 
 
 @pytest_asyncio.fixture
-async def oauth_client(oauth_service: OAuthService) -> AsyncIterator[httpx.AsyncClient]:
+async def oauth_client(oauth_service: OAuthService) -> AsyncIterator[httpx2.AsyncClient]:
     definitions = ConnectorDefinitionStoreService(
         create_inmemory_runtime().database, CONNECTOR_DEFINITION_TABLE
     )
@@ -50,14 +50,14 @@ async def oauth_client(oauth_service: OAuthService) -> AsyncIterator[httpx.Async
     app.include_router(router)
     app.dependency_overrides[get_definition_store] = provide_definitions
     app.dependency_overrides[get_oauth_service] = provide_service
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
     ) as client:
         yield client
 
 
 async def test_details_before_discovery_serializes_unknown_endpoint_fields_as_null(
-    oauth_client: httpx.AsyncClient,
+    oauth_client: httpx2.AsyncClient,
 ) -> None:
     response = await oauth_client.get(OAUTH_URL)
     assert response.status_code == 200
@@ -68,7 +68,7 @@ async def test_details_before_discovery_serializes_unknown_endpoint_fields_as_nu
 
 
 async def test_discovered_matching_endpoint_serializes_false_instead_of_null(
-    oauth_client: httpx.AsyncClient,
+    oauth_client: httpx2.AsyncClient,
 ) -> None:
     response = await oauth_client.post(OAUTH_URL + "/discover")
     assert response.status_code == 200
@@ -83,7 +83,7 @@ async def test_discovered_matching_endpoint_serializes_false_instead_of_null(
 
 @pytest.mark.parametrize("granted_scopes", [None, ""])
 async def test_details_preserves_unknown_and_empty_granted_scopes(
-    oauth_client: httpx.AsyncClient,
+    oauth_client: httpx2.AsyncClient,
     oauth_service: OAuthService,
     granted_scopes: str | None,
 ) -> None:
@@ -98,7 +98,7 @@ async def test_details_preserves_unknown_and_empty_granted_scopes(
 
 @pytest.mark.parametrize("error", [None, "Browser sign-in timed out. Return to Connection settings and try again."])
 async def test_details_preserves_null_and_fixed_failure_error(
-    oauth_client: httpx.AsyncClient,
+    oauth_client: httpx2.AsyncClient,
     oauth_service: OAuthService,
     error: str | None,
 ) -> None:

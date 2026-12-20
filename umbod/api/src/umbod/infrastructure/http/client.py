@@ -1,10 +1,8 @@
 from collections.abc import Mapping
-from enum import Enum, auto
-from typing import Annotated, Self, TypedDict, Unpack
+from typing import Annotated, Self
 from urllib.parse import urljoin, urlsplit
 
 import anyio
-import httpx
 import httpx2
 from pydantic import (
     ConfigDict,
@@ -33,23 +31,6 @@ from .httpx_client import HttpxClientProxy
 
 class HttpRequestError(RuntimeError):
     pass
-
-
-class OutboundHttpBackend(Enum):
-    HTTPX = auto()
-    HTTPX2 = auto()
-
-
-class _BackendSelection(TypedDict, total=False):
-    backend: OutboundHttpBackend
-
-
-def _resolve_backend(selection: _BackendSelection) -> OutboundHttpBackend:
-    if not selection:
-        return OutboundHttpBackend.HTTPX
-    if selection.keys() == {"backend"} and isinstance(selection["backend"], OutboundHttpBackend):
-        return selection["backend"]
-    raise TypeError("Expected a backend keyword of type OutboundHttpBackend")
 
 
 class OutboundHttpClientOptions(Model):
@@ -86,10 +67,8 @@ class OutboundHttpClientFactory:
         pool_timeout_seconds: float,
         *,
         options: OutboundHttpClientOptions,
-        **backend_selection: Unpack[_BackendSelection],
     ) -> None:
         self._options = options
-        self._backend = _resolve_backend(backend_selection)
         self._timeouts = {
             "connect": connect_timeout_seconds,
             "read": read_timeout_seconds,
@@ -104,7 +83,6 @@ class OutboundHttpClientFactory:
         read_timeout_seconds: float,
         write_timeout_seconds: float,
         pool_timeout_seconds: float,
-        **backend_selection: Unpack[_BackendSelection],
     ) -> Self:
         return cls(
             connect_timeout_seconds,
@@ -112,7 +90,6 @@ class OutboundHttpClientFactory:
             write_timeout_seconds,
             pool_timeout_seconds,
             options=_HARDENED_OUTBOUND_HTTP_CLIENT_OPTIONS,
-            **backend_selection,
         )
 
     def create(self) -> AsyncHttpClient:
@@ -123,24 +100,12 @@ class OutboundHttpClientFactory:
 
     def _create(self, base_url: str) -> HttpxClientProxy:
         options = self._options
-        if self._backend is OutboundHttpBackend.HTTPX2:
-            return HttpxClientProxy(httpx2.AsyncClient(
-                base_url=base_url,
-                trust_env=options.use_environment_settings,
-                follow_redirects=options.follow_redirects,
-                timeout=httpx2.Timeout(**self._timeouts),
-                limits=httpx2.Limits(
-                    max_connections=options.max_connections,
-                    max_keepalive_connections=options.max_idle_connections,
-                    keepalive_expiry=options.idle_connection_timeout_seconds,
-                ),
-            ))
-        return HttpxClientProxy(httpx.AsyncClient(
+        return HttpxClientProxy(httpx2.AsyncClient(
             base_url=base_url,
             trust_env=options.use_environment_settings,
             follow_redirects=options.follow_redirects,
-            timeout=httpx.Timeout(**self._timeouts),
-            limits=httpx.Limits(
+            timeout=httpx2.Timeout(**self._timeouts),
+            limits=httpx2.Limits(
                 max_connections=options.max_connections,
                 max_keepalive_connections=options.max_idle_connections,
                 keepalive_expiry=options.idle_connection_timeout_seconds,

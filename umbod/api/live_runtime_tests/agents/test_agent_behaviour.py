@@ -1,7 +1,7 @@
 import json
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -20,7 +20,7 @@ async def test_running_admin_publication_mcp_reporting_and_admin_inspection_shar
     base = "/api/admin/agent-behaviour"
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     transport = StreamableHttpTransport(runtime_endpoints.mcp_url, headers=headers)
-    async with httpx.AsyncClient(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30) as api:
+    async with httpx2.AsyncClient(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30) as api:
         original_response = await api.get(f"{base}/configuration")
         assert original_response.status_code == 200, original_response.text
         original = original_response.json()

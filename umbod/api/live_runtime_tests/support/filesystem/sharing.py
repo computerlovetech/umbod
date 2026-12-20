@@ -2,7 +2,7 @@ import asyncio
 import time
 from typing import Any
 
-import httpx
+import httpx2
 from fastmcp import Client
 
 from live_runtime_tests.support.filesystem.contracts import sharing_write_payload, tool_payload
@@ -44,7 +44,7 @@ async def assert_mcp_user_target_sharing(
 
 
 def assert_rest_recipient_scopes(
-    alice: httpx.Client, bob: httpx.Client, node_path: str, recipient: dict[str, str],
+    alice: httpx2.Client, bob: httpx2.Client, node_path: str, recipient: dict[str, str],
 ) -> None:
     group_path = node_path + "/access?recipient_type=group"
     user_path = node_path + "/access?recipient_type=user"

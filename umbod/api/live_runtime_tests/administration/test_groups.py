@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
@@ -17,7 +17,7 @@ def registered_group(group_id: str) -> dict[str, object]:
 def test_shared_group_dot_segment_ids_use_body_and_query_operations(
     runtime_endpoints: RuntimeEndpoints, group_id: str,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         registered = client.post("/api/admin/groups", json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         try:
@@ -36,7 +36,7 @@ def test_shared_catalogue_preserves_exact_group_ids_with_slashes(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = " shared/" + uuid4().hex + " "
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         registered = client.post("/api/admin/groups", json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         try:
@@ -53,7 +53,7 @@ def test_shared_group_registration_rejects_untrusted_cookie_mutation(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = "shared-csrf-" + uuid4().hex
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         rejected = client.post("/api/admin/groups", json={"group_id": group_id}, headers={
             "Cookie": "web-session=runtime-test", "Origin": "https://untrusted.invalid",
         })
@@ -68,7 +68,7 @@ def test_shared_group_registration_and_independent_connector_usage(
 ) -> None:
     group_id = "shared-connector-" + uuid4().hex
     groups_path = "/api/admin/groups"
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         original_policy = client.get("/api/admin/filesystem/namespaces")
         assert original_policy.status_code == 200, original_policy.text
         target_path = "/api/admin/permissions/assignable-targets?include=exposure"
@@ -117,7 +117,7 @@ def test_shared_group_registration_and_independent_filesystem_usage(
     group_id = "shared-group-" + uuid4().hex
     groups_path = "/api/admin/groups"
     namespace_path = "/api/admin/filesystem/namespaces"
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         registered = client.post(groups_path, json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         namespace: dict[str, object] | None = None

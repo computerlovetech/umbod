@@ -1,6 +1,6 @@
 from urllib.parse import quote
 
-import httpx
+import httpx2
 import pytest
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
@@ -16,7 +16,7 @@ pytestmark = pytest.mark.live_development
 def test_running_overview_matches_inventory_and_activation_counts(
     runtime_endpoints: RuntimeEndpoints, kind: str, connector_kind: str,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         response = client.get("/api/admin/overview")
         assert response.status_code == 200, response.text
         assert response.headers["cache-control"] == "no-store"
@@ -51,7 +51,7 @@ def test_running_overview_matches_inventory_and_activation_counts(
 def test_running_overview_counts_registered_nonblank_permission_groups(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         response = client.get("/api/admin/overview")
         groups = client.get("/api/admin/groups")
         assert response.status_code == 200, response.text

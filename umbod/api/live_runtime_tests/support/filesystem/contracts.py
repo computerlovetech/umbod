@@ -4,7 +4,7 @@ import time
 from typing import Any
 from uuid import UUID
 
-import httpx
+import httpx2
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
 from mcp.types import ResourceLink
@@ -100,7 +100,7 @@ def sharing_write_payload(result: CallToolResult) -> dict[str, Any]:
     return {key: value for key, value in payload.items() if key not in {"visible_to", "view_url"}}
 
 
-def checked_summary(response: httpx.Response, status: int) -> dict[str, Any]:
+def checked_summary(response: httpx2.Response, status: int) -> dict[str, Any]:
     assert response.status_code == status, response.text
     assert response.headers["cache-control"] == "no-store"
     payload = response.json()
@@ -112,7 +112,7 @@ def checked_summary(response: httpx.Response, status: int) -> dict[str, Any]:
     return payload
 
 
-def checked_namespace_browse(response: httpx.Response) -> dict[str, Any]:
+def checked_namespace_browse(response: httpx2.Response) -> dict[str, Any]:
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
     payload = response.json()
@@ -134,7 +134,7 @@ def checked_namespace_browse(response: httpx.Response) -> dict[str, Any]:
 
 
 def checked_breadcrumbs(
-    response: httpx.Response, nodes: list[dict[str, Any]], complete: bool,
+    response: httpx2.Response, nodes: list[dict[str, Any]], complete: bool,
 ) -> None:
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"

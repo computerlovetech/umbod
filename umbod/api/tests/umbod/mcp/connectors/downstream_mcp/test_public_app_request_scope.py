@@ -32,7 +32,7 @@ from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSn
 from umbod.infrastructure import InMemoryContentConfig, create_content_driver
 from umbod.mcp.filesystem.caller import CurrentFilesystemCallerCapture
 from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES, DatabaseFilesystemServiceFactory
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 from fastmcp import Client, FastMCP
@@ -83,7 +83,7 @@ async def _persist_catalog(database: Database) -> None:
 def _request(identifier: int, method: str, parameters: dict[str, Any]) -> dict[str, Any]:
     return {'jsonrpc': '2.0', 'id': identifier, 'method': method, 'params': parameters}
 
-async def _post(client: httpx.AsyncClient, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+async def _post(client: httpx2.AsyncClient, path: str, payload: dict[str, Any]) -> dict[str, Any]:
     response = await client.post(path, json=payload, headers={'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'})
     assert response.status_code == 200
     if response.headers.get('content-type', '').startswith('text/event-stream'):
@@ -134,13 +134,13 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
     service_factory = Mock(return_value=browsing)
     monkeypatch.setattr(DatabaseFilesystemServiceFactory, 'browsing', service_factory)
     app = await build_starlette_app(context)
-    transport = httpx.ASGITransport(app=app)
+    transport = httpx2.ASGITransport(app=app)
     async with app.router.lifespan_context(app):
         for group in ('test', settings.mcp.test_user_group):
             context.group_permission_runtime_state.grant_connector(group, CONNECTOR_ID)
             for name in DOWNSTREAM_TOOL_NAMES:
                 context.group_permission_runtime_state.grant_tool(group, CONNECTOR_ID, name)
-        async with httpx.AsyncClient(transport=transport, base_url='http://test', headers={'Authorization': f'Bearer {settings.mcp.test_bearer_token}'}) as client:
+        async with httpx2.AsyncClient(transport=transport, base_url='http://test', headers={'Authorization': f'Bearer {settings.mcp.test_bearer_token}'}) as client:
             await initialize_session(client, PUBLIC_PATH)
             proxy_response = await _post(client, PUBLIC_PATH, _request(2, 'tools/list', {}))
             (root_response, concurrent_proxy_response) = await asyncio.gather(_post(client, '/mcp', _request(3, 'tools/list', {})), _post(client, PUBLIC_PATH, _request(4, 'tools/list', {})))

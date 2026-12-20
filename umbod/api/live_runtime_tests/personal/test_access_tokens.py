@@ -2,7 +2,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from pydantic import SecretStr
 
@@ -22,7 +22,7 @@ def test_running_setup_advertises_configured_collector_not_forwarded_origin(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     bearer = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN", runtime_endpoints.bearer_token)
-    with httpx.Client(timeout=30) as client:
+    with httpx2.Client(timeout=30) as client:
         response = client.get(
             runtime_endpoints.api_base_url + "/api/me/telemetry/setup",
             headers={
@@ -52,7 +52,7 @@ def test_running_claim_redeems_once_and_authorizes_collector_ingestion(
 ) -> None:
     bearer = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN", runtime_endpoints.bearer_token)
     personal_headers = {"Authorization": "Bearer " + bearer}
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
         prepared = client.post("/api/me/telemetry/install-claims", json={"harness": harness}, headers=personal_headers)
         assert prepared.status_code == 201
         assert prepared.headers["cache-control"] == "no-store"
@@ -91,7 +91,7 @@ def test_running_local_user_token_revocation_is_immediate(
     assert metadata.owner.issuer == "urn:umbod:local"
     user_headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
     token_headers = {"Authorization": "Bearer " + token.get_secret_value()}
-    with httpx.Client(timeout=30) as client:
+    with httpx2.Client(timeout=30) as client:
         listed = client.get(
             runtime_endpoints.api_base_url + TOKEN_API_PATH, headers=user_headers
         )
@@ -130,7 +130,7 @@ verified_user_stage = pytest.mark.skipif(
 def test_running_collector_requires_personal_credentials(
     runtime_endpoints: RuntimeEndpoints, headers: dict[str, str],
 ) -> None:
-    response = httpx.post(
+    response = httpx2.post(
         runtime_endpoints.otlp_base_url + "/v1/logs", json={}, headers=headers, timeout=10,
     )
     assert response.status_code == 401
@@ -142,7 +142,7 @@ def test_running_collector_requires_personal_credentials(
 def test_collector_requires_telemetry_scope_on_workspace_access_tokens(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
-    with httpx.Client(base_url=runtime_endpoints.otlp_base_url, timeout=10) as client:
+    with httpx2.Client(base_url=runtime_endpoints.otlp_base_url, timeout=10) as client:
         for bearer, expected in (
             (runtime_endpoints.bearer_token, 200),
             (os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"], 403),
@@ -161,7 +161,7 @@ def test_running_personal_token_allows_only_telemetry_ingestion(
     assert metadata.audience == TELEMETRY_TOKEN_AUDIENCE
     assert metadata.scopes == (TELEMETRY_INGEST_SCOPE,)
     headers = {"Authorization": "Bearer " + token.get_secret_value()}
-    with httpx.Client(headers=headers, timeout=30) as client:
+    with httpx2.Client(headers=headers, timeout=30) as client:
         for signal in ("logs", "metrics", "traces"):
             collected = client.post(
                 runtime_endpoints.otlp_base_url + "/v1/" + signal, json={}
@@ -206,7 +206,7 @@ def test_running_personal_log_counts_exclude_foreign_exports(
         "bucketing": {"kind": "none"},
         "pagination": {"limit": 10, "offset": 0},
     }
-    with httpx.Client(timeout=30) as client:
+    with httpx2.Client(timeout=30) as client:
         exported = client.post(
             runtime_endpoints.otlp_base_url + "/v1/logs",
             json=payload,
@@ -252,7 +252,7 @@ def test_running_activity_reports_include_only_owned_exports(
     activity_url = runtime_endpoints.api_base_url + "/api/me/activity"
     owner_headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
     foreign_headers = {"Authorization": "Bearer " + os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]}
-    with httpx.Client(timeout=30) as client:
+    with httpx2.Client(timeout=30) as client:
         exported = client.post(
             runtime_endpoints.otlp_base_url + "/v1/logs", json=payload,
             headers={"Authorization": "Bearer " + token.get_secret_value()},
@@ -295,7 +295,7 @@ def test_running_owner_revocation_is_visible_to_collector_across_api_processes(
     metadata, token = personal_token
     user_headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
     token_headers = {"Authorization": "Bearer " + token.get_secret_value()}
-    with httpx.Client(timeout=30) as client:
+    with httpx2.Client(timeout=30) as client:
         listed = client.get(
             runtime_endpoints.api_base_url + TOKEN_API_PATH,
             headers=user_headers,

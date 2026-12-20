@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 
 from umbod.core.filesystem import ByteStream, ContentRef, StorageKey
 from umbod.infrastructure import InMemoryContentConfig, create_content_driver

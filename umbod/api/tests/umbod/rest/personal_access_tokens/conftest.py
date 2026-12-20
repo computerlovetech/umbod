@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Request
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 from tests.persistence_runtime import create_inmemory_runtime
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response

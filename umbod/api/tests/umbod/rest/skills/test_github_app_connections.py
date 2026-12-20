@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha1
 from pathlib import Path
 
-import httpx
+import httpx2
 import jwt
 import pytest
 from cryptography.fernet import Fernet
@@ -40,14 +40,14 @@ class GitHubInstallation:
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.token_requests = 0
 
-    def send(self, request: httpx.Request) -> httpx.Response:
+    def send(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path
         if path == "/app/installations/33/access_tokens":
             return self._issue_token(request)
         if request.headers.get("authorization") != f"Bearer {_TOKEN}":
-            return httpx.Response(401)
+            return httpx2.Response(401)
         if path == f"{_REPO_API}/git/blobs/{_BLOB_SHA}":
-            return httpx.Response(200, content=_SKILL)
+            return httpx2.Response(200, content=_SKILL)
         responses: dict[str, JsonValue] = {
             _REPO_API: {"id": 11, "private": True},
             f"{_REPO_API}/commits/main": {
@@ -68,9 +68,9 @@ class GitHubInstallation:
                 ],
             },
         }
-        return httpx.Response(200, json=responses[path])
+        return httpx2.Response(200, json=responses[path])
 
-    def _issue_token(self, request: httpx.Request) -> httpx.Response:
+    def _issue_token(self, request: httpx2.Request) -> httpx2.Response:
         self.token_requests += 1
         try:
             jwt.decode(
@@ -80,8 +80,8 @@ class GitHubInstallation:
                 issuer="22",
             )
         except jwt.InvalidTokenError:
-            return httpx.Response(401)
-        return httpx.Response(
+            return httpx2.Response(401)
+        return httpx2.Response(
             201,
             json={
                 "token": _TOKEN,
@@ -101,7 +101,7 @@ def _pem(key: rsa.RSAPrivateKey) -> str:
 
 
 class GitHubResponse:
-    def __init__(self, response: httpx.Response) -> None:
+    def __init__(self, response: httpx2.Response) -> None:
         self.status_code = response.status_code
         self.headers = response.headers
         self._content = response.content
@@ -120,7 +120,7 @@ class GitHubHttpClient:
     ) -> AsyncIterator[AsyncHttpStreamResponse]:
         yield GitHubResponse(
             self._installation.send(
-                httpx.Request(request.method, request.url, headers=request.headers)
+                httpx2.Request(request.method, request.url, headers=request.headers)
             )
         )
 
@@ -184,7 +184,7 @@ def _source(connection_id: str) -> dict[str, JsonValue]:
     }
 
 
-def _add_connection(client: TestClient, github: GitHubInstallation) -> httpx.Response:
+def _add_connection(client: TestClient, github: GitHubInstallation) -> httpx2.Response:
     response = client.post(_CONNECTIONS, json=_connection(_pem(github.key)))
     assert response.status_code == 201
     return response

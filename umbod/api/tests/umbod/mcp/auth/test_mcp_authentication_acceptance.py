@@ -5,7 +5,7 @@ from unittest.mock import patch
 import httpx2
 import jwt
 import pytest
-from httpx import Response
+from httpx2 import Response
 from starlette.testclient import TestClient
 
 from umbod.mcp.auth import MCPAuthProviderFactory

@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client, Context, FastMCP
 from fastmcp.client.elicitation import ElicitResult
@@ -214,7 +214,7 @@ async def test_legacy_http_cannot_delete_without_backchannel(
         max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
     )
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
             await initialize_session(client)
             response = await client.post("/mcp", headers=HEADERS, json={
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",

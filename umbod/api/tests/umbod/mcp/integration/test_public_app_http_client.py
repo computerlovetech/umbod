@@ -26,7 +26,6 @@ from tests.support.tool_exposure import provider_exposure, seed_provider_exposur
 from umbod.core.tool_exposure import Exposure, ProviderExposure, ProviderExposureMap
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
-import httpx
 from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from pydantic import ConfigDict, Field, SecretStr
@@ -126,14 +125,14 @@ async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Li
 
 async def _admin_client(
     runtime_resources: AsyncExitStack, context: PublicAppRuntimeContext,
-) -> httpx.AsyncClient:
+) -> httpx2.AsyncClient:
     factories = ConnectorApiDependencyFactories.from_settings(
         APISettings.model_validate(context.settings.model_dump()), context.persistence_runtime, [_echo_connector().registration()],
     )
     app = create_app_with_dependency_factories(factories)
     await runtime_resources.enter_async_context(app.router.lifespan_context(app))
-    return await runtime_resources.enter_async_context(httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+    return await runtime_resources.enter_async_context(httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://testserver",
     ))
 
 

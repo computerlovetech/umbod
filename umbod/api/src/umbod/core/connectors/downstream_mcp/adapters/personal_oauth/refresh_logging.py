@@ -18,7 +18,7 @@ _filter = _RefreshNetworkLogFilter()
 
 @contextmanager
 def private_refresh_network_logs() -> Iterator[None]:
-    for name in ("httpcore.connection", "httpcore.http11", "httpcore.http2", "httpcore.proxy", "httpcore.socks"):
+    for name in ("httpcore2.connection", "httpcore2.http11", "httpcore2.http2", "httpcore2.proxy", "httpcore2.socks"):
         logger = logging.getLogger(name)
         if _filter not in logger.filters:
             logger.addFilter(_filter)

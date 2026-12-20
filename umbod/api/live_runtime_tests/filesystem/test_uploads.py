@@ -7,7 +7,7 @@ import subprocess
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 from mcp.shared.exceptions import MCPError
@@ -93,7 +93,7 @@ PNG_BYTES = base64.b64decode(
 async def test_native_upload_is_readable_through_rest_and_private_across_workers(
     native_upload_runtime: NativeUploadRuntime, content: dict[str, str], expected: bytes, content_type: str,
     filesystem_preview_max_bytes: int,
-    other_upload_client: Client[Any], other_upload_api: httpx.Client,
+    other_upload_client: Client[Any], other_upload_api: httpx2.Client,
 ) -> None:
     runtime = native_upload_runtime
     result = await runtime.client.call_tool("filesystem_upload", {
@@ -225,7 +225,7 @@ async def test_native_upload_cannot_write_another_callers_directory(
 async def test_upload_session_transfers_original_bytes_without_oauth_credentials(
     native_upload_runtime: NativeUploadRuntime, runtime_endpoints: RuntimeEndpoints, data: bytes,
     filesystem_preview_max_bytes: int,
-    other_upload_api: httpx.Client,
+    other_upload_api: httpx2.Client,
 ) -> None:
     runtime = native_upload_runtime
     await wait_for_filesystem_tools(runtime.client, {"filesystem_begin_upload", "filesystem_complete_upload"})
@@ -243,7 +243,7 @@ async def test_upload_session_transfers_original_bytes_without_oauth_credentials
     else:
         assert transfer["url"].startswith(runtime_endpoints.api_base_url + "/api/filesystem/uploads/")
     assert "Authorization" not in transfer["headers"]
-    with httpx.Client(timeout=60, follow_redirects=False) as anonymous:
+    with httpx2.Client(timeout=60, follow_redirects=False) as anonymous:
         assert_transfer_succeeded(transfer_upload(anonymous, transfer, data))
     completed = await runtime.client.call_tool("filesystem_complete_upload", {"upload_id": begun["upload_id"]})
     receipt = tool_payload(completed)
@@ -279,7 +279,7 @@ async def test_upload_transfer_capability_does_not_authorize_other_operations_or
         "metadata": {"content_type": "application/octet-stream", "attributes": {}},
     }))
     transfer = begun["transfer"]
-    with httpx.Client(timeout=30, follow_redirects=False) as anonymous:
+    with httpx2.Client(timeout=30, follow_redirects=False) as anonymous:
         denied = anonymous.put(transfer["url"], content=b"abc", headers={"Content-Type": "application/octet-stream"})
         assert denied.status_code == 403
         wrong = anonymous.put(transfer["url"], content=b"abc", headers={
@@ -316,7 +316,7 @@ async def test_upload_checksum_mismatch_can_retry_without_publishing_bad_content
         "metadata": {"content_type": "application/octet-stream", "attributes": {}},
     }))
     transfer = begun["transfer"]
-    with httpx.Client(timeout=30, follow_redirects=False) as anonymous:
+    with httpx2.Client(timeout=30, follow_redirects=False) as anonymous:
         mismatch = anonymous.put(transfer["url"], content=b"xyz", headers=transfer["headers"])
         assert mismatch.status_code == 422
         pending = await runtime.client.call_tool("filesystem_complete_upload", {

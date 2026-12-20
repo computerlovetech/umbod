@@ -1,7 +1,7 @@
 import pytest
 from uuid import uuid4
 
-import httpx
+import httpx2
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
@@ -12,7 +12,7 @@ def test_personal_setup_rejects_private_provider_before_publication(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
         created = client.post("/api/admin/connectors/mcp/personal-oauth", json={
             "metadata": {
                 "display_name": "Personal authorization runtime",
@@ -50,7 +50,7 @@ def test_personal_authorization_callback_is_public_but_state_bound_and_secret_fr
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     secret = "runtime-code-must-not-be-reflected"
-    with httpx.Client(base_url=runtime_endpoints.api_base_url) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url) as client:
         callback = client.get("/api/oauth/downstream-mcp/callback", params={
             "state": "0" * 32 + ".runtime-state-must-not-be-logged", "code": secret,
             "iss": "https://runtime-issuer-must-not-be-logged.invalid",

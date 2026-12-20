@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
-import httpx
+import httpx2
 import pytest
 from typer.testing import CliRunner
 
@@ -144,7 +144,7 @@ def test_telemetry_serve_reports_occupied_port_without_switching(
     assert isinstance(result.exception, SystemExit)
 
 
-def _wait_for_telemetry_health(client: httpx.Client, process: subprocess.Popen[bytes]) -> httpx.Response:
+def _wait_for_telemetry_health(client: httpx2.Client, process: subprocess.Popen[bytes]) -> httpx2.Response:
     deadline = time.monotonic() + 20
     last_probe = "no health probe completed"
     while True:
@@ -154,7 +154,7 @@ def _wait_for_telemetry_health(client: httpx.Client, process: subprocess.Popen[b
         assert remaining > 0, f"Telemetry receiver did not become healthy; last probe: {last_probe}"
         try:
             health = client.get("/health", timeout=min(1.0, remaining))
-        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as error:
+        except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.ReadTimeout) as error:
             last_probe = f"{type(error).__name__}: {error}"
         else:
             if health.status_code == 200 and time.monotonic() < deadline:
@@ -223,7 +223,7 @@ def test_telemetry_cli_serves_authenticated_production_receiver_in_subprocess(
             stderr=subprocess.STDOUT,
         )
         try:
-            with httpx.Client(
+            with httpx2.Client(
                 base_url=f"http://127.0.0.1:{unused_tcp_port}",
                 timeout=1.0,
                 trust_env=False,

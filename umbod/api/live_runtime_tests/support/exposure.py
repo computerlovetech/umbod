@@ -1,7 +1,7 @@
 import asyncio
 from typing import Any, Literal
 
-import httpx
+import httpx2
 from fastmcp import Client
 
 from live_runtime_tests.support.mcp import checked
@@ -27,7 +27,7 @@ async def _wait_for_listing(client: Client[Any], name: str, exposure: Exposure) 
 
 
 async def change_exposure(
-    admin: httpx.Client, kind: Literal["portable", "downstream_mcp"], connector_id: str,
+    admin: httpx2.Client, kind: Literal["portable", "downstream_mcp"], connector_id: str,
     previous: Exposure, target: Exposure, *workers: tuple[Client[Any], str],
 ) -> None:
     url = f"/api/admin/connectors/{kind}/{connector_id}/capabilities?include=exposure"

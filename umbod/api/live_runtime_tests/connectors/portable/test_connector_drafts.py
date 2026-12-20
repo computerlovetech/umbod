@@ -4,7 +4,7 @@ from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import Client
 from mcp.types import TextResourceContents
@@ -58,7 +58,7 @@ def assert_anonymous_draft_tools_denied(url: str, arguments: dict[str, dict[str,
         ("tools/list", {}),
         *(("tools/call", {"name": name, "arguments": payload}) for name, payload in arguments.items()),
     ]
-    with httpx.Client(timeout=30, headers={"Accept": "application/json, text/event-stream"}) as anonymous:
+    with httpx2.Client(timeout=30, headers={"Accept": "application/json, text/event-stream"}) as anonymous:
         for index, (method, params) in enumerate(requests):
             denied = anonymous.post(url, json={"jsonrpc": "2.0", "id": index, "method": method, "params": params})
             assert denied.status_code == 401
@@ -74,12 +74,12 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
         pytest.skip("Requires the runner's signed personal-runtime phase")
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     with (
-        httpx.Client(
+        httpx2.Client(
             base_url=runtime_endpoints.api_base_url,
             headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"},
             timeout=30,
         ) as admin,
-        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
+        httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
     ):
         assert not portable_authoring_enabled(admin)
         public_url = runtime_endpoints.mcp_url
@@ -156,9 +156,9 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
         '"request_schema":', '"request_encoding": "form", "request_schema":',
     ).replace("json_body=", "form_body=")
     with (
-        httpx.Client(base_url=runtime_endpoints.api_base_url,
+        httpx2.Client(base_url=runtime_endpoints.api_base_url,
                      headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=30) as admin,
-        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
+        httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
     ):
         admin_url = runtime_endpoints.admin_mcp_url
         async with mcp_client(admin_url, proxy_token(admin_url, runtime_endpoints.bearer_token, identity)) as author:
@@ -247,9 +247,9 @@ async def test_portable_http_target_binding_is_required_to_publish(
         '"tracker": {"description": "Read and create project issues", "authentication": "bearer"}',
     )
     with (
-        httpx.Client(base_url=runtime_endpoints.api_base_url,
+        httpx2.Client(base_url=runtime_endpoints.api_base_url,
                      headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=30) as admin,
-        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
+        httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
     ):
         assert not portable_authoring_enabled(admin)
         admin_url = runtime_endpoints.admin_mcp_url
@@ -359,7 +359,7 @@ async def _review_http_setup(
     origin = proposal["review_url"].removesuffix(f"/setup/{setup_id}")
     path = f"/api/admin/connector-proposals/{setup_id}"
     headers = {"Origin": origin, "Sec-Fetch-Site": "same-origin", "X-Umbod-Web-Request": "1"}
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
         browser.headers["Authorization"] = f'Bearer {os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]}'
         assert browser.get(path).status_code == 404
         assert browser.post(f"{path}/cancel").status_code == 404
@@ -473,12 +473,12 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
     mcp_url = runtime_endpoints.admin_mcp_url
     source = _CONFIGURATION_PROBE.read_text(encoding="utf-8")
     with (
-        httpx.Client(
+        httpx2.Client(
             base_url=runtime_endpoints.api_base_url,
             headers={"Authorization": f"Bearer {admin_token}"},
             timeout=30,
         ) as admin_api,
-        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
+        httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
     ):
         async with (
             mcp_client(mcp_url, proxy_token(mcp_url, admin_token, identity)) as admin,

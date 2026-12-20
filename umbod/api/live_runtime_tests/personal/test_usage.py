@@ -3,7 +3,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-import httpx
+import httpx2
 import pytest
 from mcp.shared.exceptions import MCPError
 
@@ -24,7 +24,7 @@ pytestmark = [
 ]
 
 
-def read_mcp_activity(client: httpx.Client, base_url: str, token: str, window: dict[str, str]) -> UsageSummary:
+def read_mcp_activity(client: httpx2.Client, base_url: str, token: str, window: dict[str, str]) -> UsageSummary:
     response = client.get(base_url + MCP_SUMMARY, params=window, headers={'Authorization': 'Bearer ' + token})
     assert response.status_code == 200
     assert response.headers['cache-control'] == 'no-store'
@@ -46,7 +46,7 @@ async def exercise_usage(url: str, token: str) -> None:
 
 
 def test_running_mcp_activity_crosses_processes_without_crossing_users(
-    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     member_token = os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']
     other_token = runtime_endpoints.bearer_token
@@ -54,7 +54,7 @@ def test_running_mcp_activity_crosses_processes_without_crossing_users(
     start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=5)
     end = start + timedelta(days=7)
     window = {"from": start.isoformat(), "to": end.isoformat()}
-    with httpx.Client(timeout=30) as http:
+    with httpx2.Client(timeout=30) as http:
         before = read_mcp_activity(http, runtime_endpoints.api_base_url, member_token, window)
         other_before = read_mcp_activity(http, runtime_endpoints.api_base_url, other_token, window)
         previous_browse_count = sum(tool.count for tool in before.top_tools if tool.tool_name == 'filesystem_browse')

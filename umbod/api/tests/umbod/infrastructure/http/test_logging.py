@@ -1,9 +1,7 @@
 import io
 import json
 import logging
-from types import ModuleType
 
-import httpx
 import httpx2
 import pytest
 
@@ -20,20 +18,19 @@ def _configure(level: str) -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("native", [httpx, httpx2])
 @pytest.mark.parametrize("profile", ["standard", "concise", "raw"])
 async def test_http_client_emits_only_approved_response_fields(
-    native: ModuleType, profile: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+    profile: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def respond(request: httpx.Request | httpx2.Request) -> httpx.Response | httpx2.Response:
-        return native.Response(
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
             429, extensions={"http_version": b"HTTP/2", "reason_phrase": b"private-reason"},
             headers={"Set-Cookie": "private-cookie"}, content=b"private-response",
         )
 
     monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", profile)
     _configure("WARNING")
-    async with native.AsyncClient(transport=native.MockTransport(respond)) as client:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
         await client.post(
             "https://private-host.test/private-path?code=private-code",
             headers={"Authorization": "Bearer private-token"}, content=b"private-request",
@@ -45,7 +42,7 @@ async def test_http_client_emits_only_approved_response_fields(
     assert payload["body"] == "Outbound HTTP response"
     assert payload["severity_text"] == "WARNING"
     assert payload["attributes"] == {
-        "logger.name": native.__name__, "event.name": "http.client.response",
+        "logger.name": httpx2.__name__, "event.name": "http.client.response",
         "http.request.method": "POST", "http.response.status_code": 429, "network.protocol.version": "2",
     }
 

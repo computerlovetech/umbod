@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator
 
 import anyio
-import httpcore
+import httpcore2
 
 from umbod.core.connectors.downstream_mcp.endpoint_access import (
     AnonymousAccessRejected,
@@ -31,7 +31,7 @@ class ResponseTooLarge(ValueError):
 class PublicMcpInitialization:
     def __init__(
         self,
-        pool: httpcore.AsyncConnectionPool,
+        pool: httpcore2.AsyncConnectionPool,
         *,
         timeout_seconds: float,
         maximum_response_bytes: int,
@@ -53,17 +53,17 @@ class PublicMcpInitialization:
                     content=INITIALIZE_REQUEST,
                 ) as response:
                     return await self._read_response(response)
-        except TimeoutError, httpcore.TimeoutException:
+        except TimeoutError, httpcore2.TimeoutException:
             return EndpointAccessInconclusive(reason="timeout")
-        except httpcore.ProtocolError:
+        except httpcore2.ProtocolError:
             return EndpointAccessInconclusive(reason="invalid_mcp_protocol")
-        except OSError, httpcore.NetworkError:
+        except OSError, httpcore2.NetworkError:
             return EndpointAccessInconclusive(reason="unreachable")
-        except ValueError, httpcore.UnsupportedProtocol:
+        except ValueError, httpcore2.UnsupportedProtocol:
             return EndpointAccessInconclusive(reason="unsafe_destination")
 
     async def _read_response(
-        self, response: httpcore.Response
+        self, response: httpcore2.Response
     ) -> AnonymousInitializationResult:
         match response.status:
             case 401:
@@ -82,7 +82,7 @@ class PublicMcpInitialization:
                 return EndpointAccessInconclusive(reason="invalid_mcp_protocol")
 
     async def _validate_response(
-        self, response: httpcore.Response
+        self, response: httpcore2.Response
     ) -> AnonymousInitializationResult:
         headers = {key.lower(): value for key, value in response.headers}
         try:
@@ -107,7 +107,7 @@ class PublicMcpInitialization:
         return EndpointAccessInconclusive(reason="invalid_mcp_protocol")
 
     async def _bounded_chunks(
-        self, response: httpcore.Response
+        self, response: httpcore2.Response
     ) -> AsyncIterator[bytes]:
         size = 0
         async for chunk in response.aiter_stream():

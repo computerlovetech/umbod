@@ -5,7 +5,7 @@ from hashlib import sha256
 import re
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 from fastmcp.server.auth import AccessToken, TokenVerifier
@@ -96,7 +96,7 @@ class Memberships:
 class OAuthFlow:
     provider: TestScopedOAuth
     memberships: Memberships
-    browser: httpx.AsyncClient
+    browser: httpx2.AsyncClient
 
 
 async def _read_group_labels(group_ids: tuple[str, ...]) -> Mapping[str, str]:
@@ -149,13 +149,13 @@ async def flow(account_claims: Mapping[str, object], storage: MemoryStore) -> As
     provider.scope_memberships = memberships
     provider.read_consent_group_labels = _read_group_labels
     app = Starlette(routes=provider.get_routes("/mcp"))
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="https://umbod.test"
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="https://umbod.test"
     ) as browser:
         yield OAuthFlow(provider, memberships, browser)
 
 
-async def _start_login(browser: httpx.AsyncClient) -> tuple[str, str]:
+async def _start_login(browser: httpx2.AsyncClient) -> tuple[str, str]:
     registration = await browser.post(
         "/register",
         json={
@@ -186,34 +186,34 @@ async def _start_login(browser: httpx.AsyncClient) -> tuple[str, str]:
     return client_id, _query(login, "state")
 
 
-async def _start_consent(browser: httpx.AsyncClient) -> tuple[str, httpx.Response]:
+async def _start_consent(browser: httpx2.AsyncClient) -> tuple[str, httpx2.Response]:
     client_id, state = await _start_login(browser)
     return client_id, await _complete_login(browser, state)
 
 
-async def _complete_login(browser: httpx.AsyncClient, state: str) -> httpx.Response:
+async def _complete_login(browser: httpx2.AsyncClient, state: str) -> httpx2.Response:
     return await browser.get(
         "/auth/callback", params={"code": "provider-code", "state": state}
     )
 
 
-def _field(response: httpx.Response, name: str) -> str:
+def _field(response: httpx2.Response, name: str) -> str:
     match = re.search(rf'name="{name}" value="([^"]+)"', response.text)
     assert match is not None, response.text
     return match.group(1)
 
 
-def _query(response: httpx.Response, name: str) -> str:
+def _query(response: httpx2.Response, name: str) -> str:
     return parse_qs(urlsplit(response.headers["location"]).query)[name][0]
 
 
 async def _approve(
-    browser: httpx.AsyncClient,
-    page: httpx.Response,
+    browser: httpx2.AsyncClient,
+    page: httpx2.Response,
     selection: str | tuple[str, ...],
     *,
     action: str = "approve",
-) -> httpx.Response:
+) -> httpx2.Response:
     selector = {"group_scope": selection} if selection else {}
     return await browser.post(
         "/consent?group=1",
@@ -226,8 +226,8 @@ async def _approve(
 
 
 async def _exchange(
-    browser: httpx.AsyncClient, client_id: str, approval: httpx.Response
-) -> httpx.Response:
+    browser: httpx2.AsyncClient, client_id: str, approval: httpx2.Response
+) -> httpx2.Response:
     return await browser.post(
         "/token",
         data={

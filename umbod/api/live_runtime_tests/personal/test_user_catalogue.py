@@ -1,5 +1,5 @@
 import pytest
-import httpx
+import httpx2
 
 from tests.support.connector_grant_http import patch_connector_grants
 
@@ -7,7 +7,7 @@ pytestmark = pytest.mark.live_signed_identity
 
 
 def test_running_user_catalogue_is_safe_and_tracks_current_personal_eligibility(
-    personal_policy_client: tuple[httpx.Client, str],
+    personal_policy_client: tuple[httpx2.Client, str],
 ) -> None:
     client, connector_id = personal_policy_client
     response = client.get("/api/me/connectors")

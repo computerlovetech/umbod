@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
-import httpx
+import httpx2
 import pytest
 import uvicorn
 from fastapi import FastAPI
@@ -82,7 +82,7 @@ async def test_mcp_service_defers_composition_and_owns_forwarding_lifespan(
         else:
             async with service.app.router.lifespan_context(service.app):
                 assert events == ["start"]
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(service.app), base_url="http://test") as client:
+                async with httpx2.AsyncClient(transport=httpx2.ASGITransport(service.app), base_url="http://test") as client:
                     assert (await client.get("/system/health")).json() == {"status": "ok"}
             assert events == ["start", "stop"]
         assert service.app.routes == original_routes
@@ -121,7 +121,7 @@ def test_fresh_process_uvicorn_serves_mcp_public_health(tmp_path: Path) -> None:
 import asyncio
 import socket
 from dataclasses import replace
-import httpx
+import httpx2
 import uvicorn
 import umbod.config
 import umbod.hosting.applications as applications
@@ -159,7 +159,7 @@ async def verify() -> None:
                         await task
                         raise AssertionError("Server stopped before startup")
                     await asyncio.sleep(0.01)
-            async with httpx.AsyncClient(base_url=origin) as client:
+            async with httpx2.AsyncClient(base_url=origin) as client:
                 response = await client.get("/system/health")
                 assert response.status_code == 200
                 assert response.json() == {"status": "ok"}

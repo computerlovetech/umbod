@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from fastmcp import FastMCP
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
@@ -27,7 +27,7 @@ INITIALIZE = {
 }
 
 
-async def initialize_session(client: httpx.AsyncClient, path: str = "/mcp") -> httpx.Response:
+async def initialize_session(client: httpx2.AsyncClient, path: str = "/mcp") -> httpx2.Response:
     response = await client.post(path, headers=HEADERS, json=INITIALIZE)
     response.raise_for_status()
     client.headers["mcp-session-id"] = response.headers["mcp-session-id"]
@@ -36,7 +36,7 @@ async def initialize_session(client: httpx.AsyncClient, path: str = "/mcp") -> h
     return response
 
 
-def rpc_result(response: httpx.Response) -> dict[str, Any]:
+def rpc_result(response: httpx2.Response) -> dict[str, Any]:
     response.raise_for_status()
     if response.headers["content-type"].startswith("application/json"):
         return response.json()["result"]
@@ -70,7 +70,7 @@ async def test_oversize_http_body_is_rejected_without_tool_invocation(chunked: b
 
     app = create_mcp_http_app(server, path="/mcp", max_request_body_bytes=512)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
             response = await client.post("/mcp", headers=HEADERS, content=chunks() if chunked else body)
     assert response.status_code == 413
     assert response.headers["X-Umbod-Version"] == UMBOD_RELEASE
@@ -87,7 +87,7 @@ async def test_authentication_is_preserved(token: str, expected: int) -> None:
     server = FastMCP(auth=StaticTokenVerifier(tokens={"good": {"client_id": "test", "scopes": []}}))
     app = create_mcp_http_app(server, path="/mcp", max_request_body_bytes=4096)
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
             response = await client.post("/mcp", json=INITIALIZE,
                                          headers={**HEADERS, "authorization": f"Bearer {token}"})
     assert response.status_code == expected
@@ -115,7 +115,7 @@ async def test_lifespan_runs_once_and_sessions_retain_sdk_semantics() -> None:
     app = create_mcp_http_app(server, path="/custom", max_request_body_bytes=4096)
     async with app.router.lifespan_context(app):
         assert events == ["startup"]
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
             response = await client.post("/custom", headers=HEADERS, json=INITIALIZE)
             assert rpc_result(response)["serverInfo"]["name"] == server.name
             session_headers = {**HEADERS, "mcp-session-id": response.headers["mcp-session-id"]}
@@ -140,7 +140,7 @@ async def test_configuring_limit_preserves_host_and_origin_rejection(
                              allowed_hosts=["localhost"], allowed_origins=["http://localhost"])
     async with app.router.lifespan_context(app):
         configure_request_body_limit(app, "/mcp", 4096)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
             allowed = await client.post("/mcp", json=INITIALIZE, headers=HEADERS)
             rejected = await client.post("/mcp", json=INITIALIZE, headers={**HEADERS, **headers})
     assert allowed.status_code == 200
@@ -207,7 +207,7 @@ async def test_forwarded_lifespan_configures_mounted_inner_app_once() -> None:
     value = "x" * (4 * 1024 * 1024 + 1)
     async with parent.router.lifespan_context(parent):
         assert events == ["startup"]
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(parent), base_url="http://localhost") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(parent), base_url="http://localhost") as client:
             await initialize_session(client)
             response = await client.post("/mcp", headers=HEADERS, json={
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",

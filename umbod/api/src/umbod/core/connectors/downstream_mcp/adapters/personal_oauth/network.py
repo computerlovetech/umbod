@@ -3,7 +3,7 @@ import socket
 from urllib.parse import quote_plus
 
 import anyio
-import httpcore
+import httpcore2
 
 from ...personal.oauth.failures import OAuthFailureEvidence, OAuthFailureStage
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse, DownstreamResponseEvidence, NoDownstreamResponse
@@ -25,7 +25,7 @@ def request_cancellation(error: BaseException, cancelled_error: type[BaseExcepti
             return group or current
         if isinstance(current, BaseExceptionGroup) and not isinstance(current, Exception):
             group = group or current
-        if isinstance(current, (TimeoutError, httpcore.TimeoutException)):
+        if isinstance(current, (TimeoutError, httpcore2.TimeoutException)):
             continue
         for linked_error in (current.__context__, current.__cause__):
             if linked_error is not None:
@@ -41,7 +41,7 @@ def response_failure_evidence(
     evidence = adapter_failure_evidence(error, stage)
     return evidence.model_copy(update={
         "downstream_response": response,
-        "reason": "invalid_response" if isinstance(error, (ValueError, httpcore.ProtocolError)) else evidence.reason,
+        "reason": "invalid_response" if isinstance(error, (ValueError, httpcore2.ProtocolError)) else evidence.reason,
     })
 
 
@@ -62,7 +62,7 @@ def _prepare_request(command: OAuthHttpRequest) -> tuple[bytes, list[tuple[bytes
 
 
 def _record_response_evidence(
-    response: httpcore.Response, downstream_response: DownstreamHttpResponse, progress: OAuthOperationProgress,
+    response: httpcore2.Response, downstream_response: DownstreamHttpResponse, progress: OAuthOperationProgress,
 ) -> OAuthFailureEvidence | None:
     progress.evidence = progress.evidence.model_copy(update={"downstream_response": downstream_response})
     if not 200 <= response.status < 300:
@@ -72,7 +72,7 @@ def _record_response_evidence(
     return None
 
 
-async def _read_bounded_response(response: httpcore.Response) -> OAuthHttpResponse:
+async def _read_bounded_response(response: httpcore2.Response) -> OAuthHttpResponse:
     if 300 <= response.status < 400:
         raise ValueError("Redirect is unsupported")
     for key, value in response.headers:
@@ -93,12 +93,12 @@ class OAuthRequestNotSent(OAuthTransportFailure):
 
 
 def _check_submission(error: Exception, progress: OAuthOperationProgress, response: DownstreamResponseEvidence) -> None:
-    if isinstance(response, NoDownstreamResponse) and isinstance(error, (httpcore.ConnectError, httpcore.ConnectTimeout, httpcore.PoolTimeout, socket.gaierror)):
+    if isinstance(response, NoDownstreamResponse) and isinstance(error, (httpcore2.ConnectError, httpcore2.ConnectTimeout, httpcore2.PoolTimeout, socket.gaierror)):
         raise OAuthRequestNotSent(response_failure_evidence(error, progress.stage, response)) from None
 
 
 class SafeOAuthHttpTransport:
-    def __init__(self, pool: httpcore.AsyncConnectionPool, address_policy: McpAddressPolicy) -> None:
+    def __init__(self, pool: httpcore2.AsyncConnectionPool, address_policy: McpAddressPolicy) -> None:
         self._pool = pool
         self._address_policy = address_policy
 
@@ -142,7 +142,7 @@ class SafeOAuthHttpTransport:
                     except BaseExceptionGroup as error:
                         cancellation = request_cancellation(error, cancelled_error)
                         raise
-        except (TimeoutError, httpcore.TimeoutException) as error:
+        except (TimeoutError, httpcore2.TimeoutException) as error:
             if deadline is not None and deadline.cancel_called:
                 evidence = evidence or progress.evidence
             elif cancellation is not None:

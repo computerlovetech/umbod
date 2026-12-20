@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from typing import Optional
 
 import anyio
-import httpcore
+import httpcore2
 
 
 def validate_public_address(literal: str) -> str:
@@ -36,8 +36,8 @@ async def resolve_public_addresses(host: str, port: int) -> list[str]:
     return await resolve_checked_addresses(host, port, validate_public_address)
 
 
-class AddressCheckedNetworkBackend(httpcore.AsyncNetworkBackend):
-    def __init__(self, backend: httpcore.AsyncNetworkBackend, validate_address: Callable[[str], str]) -> None:
+class AddressCheckedNetworkBackend(httpcore2.AsyncNetworkBackend):
+    def __init__(self, backend: httpcore2.AsyncNetworkBackend, validate_address: Callable[[str], str]) -> None:
         self._backend = backend
         self._validate_address = validate_address
 
@@ -48,7 +48,7 @@ class AddressCheckedNetworkBackend(httpcore.AsyncNetworkBackend):
         timeout: Optional[float],
         local_address: Optional[str],
         socket_options: Optional[Iterable[tuple[int, int, object]]],
-    ) -> httpcore.AsyncNetworkStream:
+    ) -> httpcore2.AsyncNetworkStream:
         with anyio.fail_after(timeout):
             addresses = await resolve_checked_addresses(host, port, self._validate_address)
             return await self._backend.connect_tcp(
@@ -64,7 +64,7 @@ class AddressCheckedNetworkBackend(httpcore.AsyncNetworkBackend):
         path: str,
         timeout: Optional[float],
         socket_options: Optional[Iterable[tuple[int, int, object]]],
-    ) -> httpcore.AsyncNetworkStream:
+    ) -> httpcore2.AsyncNetworkStream:
         del path, timeout, socket_options
         raise ValueError("Unix sockets are unsupported")
 
@@ -73,23 +73,23 @@ class AddressCheckedNetworkBackend(httpcore.AsyncNetworkBackend):
 
 
 class PublicAddressNetworkBackend(AddressCheckedNetworkBackend):
-    def __init__(self, backend: httpcore.AsyncNetworkBackend) -> None:
+    def __init__(self, backend: httpcore2.AsyncNetworkBackend) -> None:
         super().__init__(backend, validate_public_address)
 
 
-def public_http_connection_pool(max_connections: int) -> httpcore.AsyncConnectionPool:
+def public_http_connection_pool(max_connections: int) -> httpcore2.AsyncConnectionPool:
     return checked_http_connection_pool(max_connections, validate_public_address)
 
 
 def checked_http_connection_pool(
     max_connections: int, validate_address: Callable[[str], str],
-) -> httpcore.AsyncConnectionPool:
+) -> httpcore2.AsyncConnectionPool:
     if max_connections <= 0:
         raise ValueError("Connection limit must be positive")
-    return httpcore.AsyncConnectionPool(
+    return httpcore2.AsyncConnectionPool(
         ssl_context=ssl.create_default_context(),
         proxy=None,
-        network_backend=AddressCheckedNetworkBackend(httpcore.AnyIOBackend(), validate_address),
+        network_backend=AddressCheckedNetworkBackend(httpcore2.AnyIOBackend(), validate_address),
         retries=0,
         max_connections=max_connections,
         max_keepalive_connections=0,

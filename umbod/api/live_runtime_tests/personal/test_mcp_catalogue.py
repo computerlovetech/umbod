@@ -1,7 +1,7 @@
 import pytest
 from uuid import uuid4
 
-import httpx
+import httpx2
 
 from tests.support.connector_grant_http import patch_connector_grants, request_connector_grant_patch
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
@@ -13,7 +13,7 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
         created = client.post("/api/admin/connectors/mcp/personal-oauth", json={
             "metadata": {
                 "display_name": "Personal runtime", "capability_description": "Runtime personal catalogue verification",

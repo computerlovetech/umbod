@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 
@@ -33,13 +33,13 @@ def _wait_for(
     raise AssertionError(f"MCP listener condition was not met: {log.read_text()}")
 
 
-def _healthy(client: httpx.Client, origins: tuple[str, ...]) -> bool:
+def _healthy(client: httpx2.Client, origins: tuple[str, ...]) -> bool:
     try:
         return all(
             client.get(f"{origin}/system/health", timeout=0.5).status_code == 200
             for origin in origins
         )
-    except httpx.TransportError:
+    except httpx2.TransportError:
         return False
 
 
@@ -103,7 +103,7 @@ def test_mcp_command_defaults_to_separate_listeners_with_metrics_and_clean_shutd
     subprocess.run(
         [*arguments[:3], "migrate", "apply"], cwd=tmp_path, env=environment, check=True, timeout=30,
     )
-    with log.open("wb") as output, httpx.Client(trust_env=False) as client:
+    with log.open("wb") as output, httpx2.Client(trust_env=False) as client:
         process = subprocess.Popen(
             arguments, cwd=tmp_path, env=environment,
             stdout=output, stderr=subprocess.STDOUT,

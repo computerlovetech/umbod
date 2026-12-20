@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 from fastmcp import Client
@@ -20,14 +20,14 @@ from live_runtime_tests.support.mcp import mcp_client, proxy_token
 
 @dataclass
 class NativeUploadRuntime:
-    api: httpx.Client
+    api: httpx2.Client
     client: Client[Any]
     directory_id: str
 
 
 def _upload_token(url: str, bearer: str) -> SecretStr:
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity:
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity:
         return SecretStr(proxy_token(url, bearer, identity))
 
 
@@ -56,9 +56,9 @@ async def other_upload_client(other_upload_token: SecretStr) -> AsyncIterator[Cl
 
 
 @pytest.fixture
-def other_upload_api(runtime_endpoints: RuntimeEndpoints) -> Iterator[httpx.Client]:
+def other_upload_api(runtime_endpoints: RuntimeEndpoints) -> Iterator[httpx2.Client]:
     headers = {"Authorization": "Bearer " + os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30) as api:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30) as api:
         yield api
 
 
@@ -67,7 +67,7 @@ async def native_upload_runtime(
     runtime_endpoints: RuntimeEndpoints, upload_client: Client[Any],
 ) -> AsyncIterator[NativeUploadRuntime]:
     headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as api:
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as api:
         root = checked_namespace_browse(api.get(FILESYSTEM + "/browse"))
         directory = tool_payload(await upload_client.call_tool("create_filesystem_directory", {
             "parent_id": root["id"], "name": "native-upload-" + uuid4().hex,

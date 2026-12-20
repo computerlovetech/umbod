@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import AppConfig

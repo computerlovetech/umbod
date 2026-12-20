@@ -129,7 +129,6 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'SQLiteConnectorStoreConfig',
         'TelemetryAnalyticsConfig',
         'validate_telemetry_analytics_sqlite_path',
-        'OutboundHttpBackend',
         'OutboundHttpClientFactory',
         'OutboundHttpClientOptions',
         'create_http_log_adapters',

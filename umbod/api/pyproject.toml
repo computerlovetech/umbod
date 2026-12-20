@@ -9,9 +9,7 @@ dependencies = [
     "fastapi>=0.163.1",
     "fastmcp-slim[client]==4.2.6",
     "fastmcp[apps,code-mode]==4.2.6",
-    "httpcore==1.0.9",
     "httpcore2==2.16.2",
-    "httpx>=0.28.1",
     "httpx2==2.16.2",
     "jinja2>=3.1.6,<4",
     "jsonschema>=4.26.0",
@@ -75,11 +73,11 @@ umbod-sdk = { path = "../../packages/umbod-sdk", editable = true }
 shared = [
     "pyjwt[crypto]>=2.15.1",
     "aiosqlite>=0.22.1",
-    "httpx>=0.28.1",
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.3",
     "typer>=0.29.1",
     "uvicorn[standard]>=0.54.0",
+    "httpx2==2.16.2",
 ]
 telemetry-serialization = [
     "opentelemetry-proto>=1.45.2,<2",
@@ -99,7 +97,6 @@ mcp = [
     "starlette>=1.10.0",
 ]
 dev = [
-    "httpx2>=2.16.2",
     "markdown-it-py>=4.3.0,<5",
     "mutmut==3.9.0",
     "pytest>=9.2.0",

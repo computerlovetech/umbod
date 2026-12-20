@@ -4,7 +4,7 @@ import logging
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
-import httpx
+import httpx2
 import pytest
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.proto.trace.v1.trace_pb2 import Span, Status
@@ -49,9 +49,9 @@ async def test_nested_middleware_offload_and_queued_access_share_one_server_span
 
     app = HttpMetadataStarlette(routes=[Route("/ok", endpoint)])
     delivery = create_access_log_delivery()
-    transport = httpx.ASGITransport(app=with_access_logging(app, app.routes, delivery))
+    transport = httpx2.ASGITransport(app=with_access_logging(app, app.routes, delivery))
     with caplog.at_level(logging.INFO, logger="umbod"):
-        async with delivery.running(), httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+        async with delivery.running(), httpx2.AsyncClient(transport=transport, base_url="http://localhost") as client:
             response = await client.get("/ok", headers={"traceparent": HEADER})
     formatter = OpenTelemetryJsonFormatter("test")
     server, child, access = [json.loads(formatter.format(record)) for record in caplog.records
@@ -130,7 +130,7 @@ async def test_otlp_export_preserves_parentage_without_exception_messages(monkey
                 return Response(status_code=502)
 
             app = HttpMetadataStarlette(routes=[Route("/private", fail)])
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 response = await client.get("/private", headers={"traceparent": HEADER})
             assert response.status_code == 502
             assert await asyncio.to_thread(flush_tracing)
