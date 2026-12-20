@@ -110,7 +110,7 @@ function changeInstructions(value: string): void {
 function navigation(from: string, to: string | null, type: 'link' | 'popstate' | 'leave'): BeforeNavigate {
   const target = (path: string): NonNullable<BeforeNavigate['to']> => ({
     params: {},
-    route: { id: path === patternsPath ? '/admin/(agent-insights)/agent-diagnostics' : settingsPath },
+    route: { id: path === patternsPath ? '/admin/agent-diagnostics' : settingsPath },
     url: new URL(path, origin),
     scroll: null
   });
