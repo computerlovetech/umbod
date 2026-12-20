@@ -119,7 +119,7 @@ jobs:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.2'
+          bun-version: '1.5.0'
       - name: Build SDK wheel and source distribution
         working-directory: packages/umbod-sdk
         env:
@@ -465,7 +465,7 @@ jobs:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: '1.4.2'
+          bun-version: '1.5.0'
       - name: Install website dependencies
         working-directory: website
         run: bun install --frozen-lockfile

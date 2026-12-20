@@ -406,7 +406,14 @@ def test_frontend_sets_node_22_before_bun_and_dependency_installation(workflow: 
     bun_index = next(index for index, step in enumerate(steps) if step.get("uses") == "oven-sh/setup-bun@v2")
     install_index = next(index for index, step in enumerate(steps) if step.get("run") == "bun install --frozen-lockfile")
     assert steps[node_index]["with"]["node-version"] == "22"
+    assert steps[bun_index]["with"]["bun-version"] == "1.5.0"
     assert node_index < bun_index < install_index
+
+
+@pytest.mark.parametrize(("component", "stage"), [("api", "frontend"), ("frontend", "builder")])
+def test_frontend_image_builds_pin_bun_on_the_build_platform(component: str, stage: str) -> None:
+    dockerfile = (REPOSITORY / "umbod" / component / "Dockerfile").read_text()
+    assert f"FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS {stage}" in dockerfile.splitlines()
 
 
 def test_frontend_build_context_excludes_generated_coverage() -> None:

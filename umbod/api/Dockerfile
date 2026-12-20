@@ -1,7 +1,7 @@
 FROM --platform=$BUILDPLATFORM scratch AS frontend-source
 COPY umbod/frontend/ /
 
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS frontend
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS frontend
 
 WORKDIR /app
 COPY --from=frontend-source package.json bun.lock ./

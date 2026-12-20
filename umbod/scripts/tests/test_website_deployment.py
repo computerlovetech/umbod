@@ -44,7 +44,10 @@ def test_website_ci_validates_without_deploying_or_requiring_cloudflare_secrets(
     }
     assert "CLOUDFLARE_API_TOKEN" not in str(workflow)
     assert "wrangler deploy" not in str(workflow)
-    assert workflow["jobs"]["website"]["steps"][-1]["run"] == "bun run build:ci"
+    steps = workflow["jobs"]["website"]["steps"]
+    setup = [step for step in steps if step.get("uses") == "oven-sh/setup-bun@v2"]
+    assert [step["with"]["bun-version"] for step in setup] == ["1.5.0"]
+    assert steps[-1]["run"] == "bun run build:ci"
 
 
 @pytest.mark.parametrize("workflow_name", ["website-ci.yml", "umbod-release.yml"])

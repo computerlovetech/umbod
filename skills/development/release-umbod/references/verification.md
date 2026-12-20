@@ -6,7 +6,7 @@ description: Required evidence and commands for release preparation, publication
 
 # Umbod release checks
 
-Run commands from the stated repository directory. Read current `AGENTS.md` and workflows first; stop and reconcile drift. Use Bun for JS packages and uv for Python. SDK/application tests require their declared Python versions; website CI uses Python 3.12 with pip, Node 22 and Bun 1.4.2. Docker, Kind, Helm and the chart validator's dependencies are needed for applicable runtime/deployment checks.
+Run commands from the stated repository directory. Read current `AGENTS.md` and workflows first; stop and reconcile drift. Use Bun for JS packages and uv for Python. SDK/application tests require their declared Python versions; website CI uses Python 3.12 with pip, Node 22 and Bun 1.5.0. Before building the frontend or website, run `bun --version` in the build directory and stop unless it reports `1.5.0`. Docker, Kind, Helm and the chart validator's dependencies are needed for applicable runtime/deployment checks.
 
 ## Before creating the tag
 

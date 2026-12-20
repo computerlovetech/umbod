@@ -17,6 +17,13 @@ def jobs(workflow: str) -> dict[str, Any]:
     return yaml.safe_load(workflow)["jobs"]
 
 
+@pytest.mark.parametrize("job", ["python-build", "website"])
+def test_release_build_pins_bun(jobs: dict[str, Any], job: str) -> None:
+    steps = jobs[job]["steps"]
+    setup = [step for step in steps if step.get("uses") == "oven-sh/setup-bun@v2"]
+    assert [step["with"]["bun-version"] for step in setup] == ["1.5.0"]
+
+
 def test_release_workflow_only_accepts_umbod_tag_pushes(workflow: str) -> None:
     trigger = workflow.split("on:\n", 1)[1].split("\nconcurrency:", 1)[0]
     assert trigger == "  push:\n    tags:\n      - 'umbod-v*'\n"

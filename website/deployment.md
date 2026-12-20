@@ -32,9 +32,14 @@ still rebuild the website with the new release’s installation versions.
 | --- | --- | --- |
 | Worker | umbod-website-preview | umbod-website |
 | Watched branch | main | production |
-| Build command | bun install --frozen-lockfile && bun run build | bun install --frozen-lockfile && bun run build:release |
+| Build variable | `BUN_VERSION=1.5.0` | `BUN_VERSION=1.5.0` |
+| Build command | bun --version && bun install --frozen-lockfile && bun run build | bun --version && bun install --frozen-lockfile && bun run build:release |
 | Deploy command | bunx wrangler deploy --env preview | bunx wrangler deploy --env="" |
 | Custom domain | preview.umbod.ai | umbod.ai |
+
+For each Worker, set the [build variable](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#overriding-default-versions)
+under **Settings → Build → Build Variables and Secrets**, not in the Worker runtime.
+Confirm `bun --version` prints `1.5.0` in both preview and production build logs.
 
 Production's build image must provide `uv`, Bun, and Python. The release build
 uses the documentation group from committed `umbod/uv.lock`, matching website CI.
@@ -49,7 +54,7 @@ it does not exist. Once it exists, select it in Cloudflare and trigger its first
 build if the earlier push was not observed. Do not initialize it from an arbitrary
 main commit: production builds require an exact release tag.
 
-Repository changes do not alter Cloudflare’s branch settings, build commands, or
+Repository changes do not alter Cloudflare’s branch settings, build variables, build commands, or
 custom-domain ownership. Production’s existing deployment remains serving until
 a successful Cloudflare deployment replaces it.
 
