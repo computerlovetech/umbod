@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
 import type { WorkspaceScope } from '#lib/workspace/workspace-scope.svelte.js';
-import { ActivityState } from '#lib/insights/activity/activity-state.svelte.js';
-import type { ActivityApi } from '#lib/insights/activity/domain/activity-api.js';
+import { ActivityState } from '#lib/dashboard/activity/activity-state.svelte.js';
+import type { ActivityApi, ActivityScope } from '#lib/dashboard/activity/domain/activity-api.js';
 
 export class DashboardActivityState {
   private owned = $state.raw<{ key: string; activity: ActivityState }>();
@@ -10,7 +10,7 @@ export class DashboardActivityState {
   private validationRevision = 0;
   private sourceVersion?: number;
 
-  constructor(private readonly api: ActivityApi, private readonly workspace: WorkspaceScope) {}
+  constructor(private readonly createApi: (scope: ActivityScope) => ActivityApi, private readonly workspace: WorkspaceScope) {}
 
   get activity(): ActivityState | undefined {
     const { key, activity } = this.owned ?? {};
@@ -30,7 +30,7 @@ export class DashboardActivityState {
     untrack((): void => {
       if (this.sourceVersion !== version || (key && key !== this.owned?.key)) {
         this.owned?.activity.dispose();
-        this.owned = key ? { key, activity: new ActivityState(this.api, key, this.currentIdentity) } : undefined;
+        this.owned = key ? { key, activity: new ActivityState(this.createApi(this.scope), key, this.currentIdentity) } : undefined;
       }
       this.sourceVersion = version;
       const activity = this.owned?.activity;
@@ -39,7 +39,14 @@ export class DashboardActivityState {
     });
   };
 
-  private currentIdentity = (): string => this.started && !this.checking ? this.workspace.verifiedPersonalIdentityKey : '';
+  private get scope(): ActivityScope {
+    return this.workspace.access.adminAccess === 'allowed' ? 'admin' : 'me';
+  }
+
+  private currentIdentity = (): string => {
+    const identity = this.started && !this.checking ? this.workspace.verifiedPersonalIdentityKey : '';
+    return identity ? `${this.scope}:${identity}` : '';
+  };
 
   observeVisibility = (visible: boolean): void => {
     if (!this.started) return;

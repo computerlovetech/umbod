@@ -21,7 +21,7 @@ These steps work for both the packaged Local mode app and configured deployments
 1. [Add a connector](use/connectors.md) for an API or an MCP server, and grant a group access.
 2. [Connect an agent](use/connect-agents.md) and check that it sees the tools.
 3. Optional: [share files](use/files.md) between people and agents.
-4. Optional: [see what agents do](use/insights.md).
+4. Optional: [see what agents do](use/dashboard.md).
 
 ## How it fits together
 

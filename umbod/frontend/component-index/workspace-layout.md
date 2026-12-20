@@ -14,7 +14,7 @@ description: Workspace frames, navigation, identity, dashboard layout, and share
 - [PageContainer](../src/lib/components/shared/workspace/PageContainer.svelte) — Shared heading, optional actions and content slots for Files and Connectors; pair with the split workspace for sidebar/detail pages.
 - [SubpageContainer](../src/lib/components/shared/workspace/SubpageContainer.svelte) — Page or section frame with heading, introduction, actions and navigation; callers choose the heading level and may tune the heading gap.
 - [SubpageNavigation](../src/lib/components/shared/workspace/SubpageNavigation.svelte) — Horizontal links with current-page or parent-location semantics; parents supply routes, selection and eligibility.
-- [InsightsFrame](../src/lib/components/shared/workspace/InsightsFrame.svelte) — Shared Insights heading and subpage layout; personal and admin callers supply links and content.
+- [DashboardFrame](../src/lib/components/dashboard/DashboardFrame.svelte) — Compact heading and links for Activity and Agent behaviour; the caller supplies the current section and optional actions.
 - [SplitWorkspace](../src/lib/components/patterns/workspace/SplitWorkspace.svelte) — Responsive master/detail surface with optional mobile sidebar drawer and flush detail padding.
 - [AdminRecordList](../src/lib/components/admin/shared/AdminRecordList.svelte) — Responsive administration list with identity, detail, optional secondary column, configurable actions heading and optional expanded content; customize desktop actions with `--record-actions-width`.
 - [AdminPermissionList](../src/lib/components/admin/shared/AdminPermissionList.svelte) — Responsive list with a shared Access heading; pair with AdminPermissionRow for aligned controls.
@@ -34,7 +34,7 @@ description: Workspace frames, navigation, identity, dashboard layout, and share
 ## Shared styling foundations
 
 - [Theme tokens](../src/lib/styles/theme.css) — Shared colours, radii, shadows, and focus styling; use the semantic --admin-* variables across features, not just administration.
-- [Insights styling](../src/lib/styles/insights.css) — Common headings, query-field layout, result frames and pagination for separate Insights views.
+- [Agent report styling](../src/lib/styles/agent-behaviour.css) — Shared heading, filter, result and pagination styles for diagnostic reports.
 - [Subpage navigation styling](../src/lib/styles/subpage-navigation.css) — Underline presentation for route links and in-place tabs; preserves each control's navigation and keyboard semantics.
 - [Page typography and back links](../src/lib/styles/admin.css) — Shared .admin-title, .admin-lede, and .admin-back-link styles; use for consistent page introductions and back navigation.
 - [Panels and messages](../src/lib/styles/admin.css) — Shared .admin-panel and .admin-message variants; use for surfaces and inline feedback, supplying accessibility semantics separately.

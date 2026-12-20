@@ -147,13 +147,12 @@ def test_running_public_api_does_not_expose_ingestion(
     assert response.status_code == 404
 
 
-@pytest.mark.parametrize("path", ["/system/health", "/api/admin/telemetry/log-counts", "/mcp"])
+@pytest.mark.parametrize("method,path", [("GET", "/system/health"), ("GET", "/api/admin/activity/summary"), ("POST", "/mcp")])
 def test_running_collector_does_not_expose_application_routes(
-    runtime_endpoints: RuntimeEndpoints, otlp_bearer_token: str, path: str
+    runtime_endpoints: RuntimeEndpoints, otlp_bearer_token: str, method: str, path: str
 ) -> None:
-    response = httpx2.post(
-        f"{runtime_endpoints.otlp_base_url}{path}",
-        json={},
+    response = httpx2.request(
+        method, f"{runtime_endpoints.otlp_base_url}{path}",
         headers={"Authorization": f"Bearer {otlp_bearer_token}"},
         timeout=10,
     )

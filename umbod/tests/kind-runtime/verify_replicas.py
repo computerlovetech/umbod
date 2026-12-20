@@ -1,7 +1,10 @@
 import asyncio
 import os
 import sys
+from datetime import datetime, timedelta, timezone
+from time import monotonic, sleep, time_ns
 from typing import Any
+from uuid import uuid4
 
 import httpx2
 from aiobotocore.session import get_session
@@ -85,7 +88,7 @@ def begin(api: httpx2.Client) -> str:
     return session['complete_url']
 
 
-def export_telemetry(api: httpx2.Client) -> None:
+def export_telemetry(api: httpx2.Client) -> str:
     path = '/api/me/personal-access-tokens'
     response = api.post(path, headers=authorization(), json={
         'name': 'Replica telemetry check', 'permissions': {'telemetry': 'write'}, 'expires_at': None,
@@ -93,34 +96,50 @@ def export_telemetry(api: httpx2.Client) -> None:
     assert response.status_code == 201
     issued = response.json()
     try:
-        send_log(issued['token'])
+        tool = 'replica-' + uuid4().hex
+        send_log(issued['token'], tool)
+        return tool
     finally:
         revoked = api.delete(path + '/' + issued['metadata']['token_id'], headers=authorization())
         assert revoked.status_code == 204
 
 
-def send_log(token: str) -> None:
+def send_log(token: str, tool: str) -> None:
     httpx2.post(
         'http://127.0.0.1:4318/v1/logs',
         headers={'Authorization': 'Bearer ' + token},
-        json={'resourceLogs': [{'scopeLogs': [{'logRecords': [{
-            'eventName': 'replica.analytics.check', 'timeUnixNano': '1767226200000000000',
-        }]}]}]},
+        json={'resourceLogs': [{
+            'resource': {'attributes': [{'key': 'service.name', 'value': {'stringValue': 'codex'}}]},
+            'scopeLogs': [{'logRecords': [{
+                'eventName': 'codex.tool_result', 'timeUnixNano': str(time_ns()),
+                'attributes': [
+                    {'key': 'tool.name', 'value': {'stringValue': tool}},
+                    {'key': 'success', 'value': {'boolValue': True}},
+                ],
+            }]}],
+        }]},
         timeout=10,
     ).raise_for_status()
 
 
-def read_telemetry(api: httpx2.Client) -> None:
-    query = {
-        'time_range': {'start': '2026-01-01T00:00:00Z', 'end': '2026-01-02T00:00:00Z'},
-        'filters': [{'dimension': 'event_name', 'values': ['replica.analytics.check']}],
-        'group_by': ['event_name'], 'bucketing': {'kind': 'none'},
-        'pagination': {'limit': 10, 'offset': 0},
+def read_telemetry(api: httpx2.Client, tool: str) -> None:
+    assert tool.startswith('replica-')
+    now = datetime.now(timezone.utc)
+    selection = {
+        'from': (now - timedelta(hours=1)).isoformat(),
+        'to': (now + timedelta(minutes=5)).isoformat(),
+        'tool': tool, 'operation': 'execute_tool', 'outcome': 'success',
     }
     for scope in ('admin', 'me'):
-        response = api.post(f'/api/{scope}/telemetry/log-counts', headers=authorization(), json=query)
-        rows = response.raise_for_status().json()['rows']
-        assert len(rows) == 1 and rows[0]['count'] == 1
+        deadline = monotonic() + 30
+        while True:
+            response = api.get(f'/api/{scope}/activity/summary', headers=authorization(), params=selection)
+            count = response.raise_for_status().json()['totals']['tool_executions']
+            if count:
+                assert count == 1
+                break
+            assert monotonic() < deadline, f'Replica export missing from {scope} Activity'
+            sleep(0.25)
 
 
 def verify(operation: str, target: str) -> None:
@@ -129,9 +148,9 @@ def verify(operation: str, target: str) -> None:
         return
     with httpx2.Client(base_url='http://127.0.0.1:8000', timeout=30) as api:
         if operation == 'export-telemetry':
-            export_telemetry(api)
+            sys.stdout.write(export_telemetry(api))
         elif operation == 'read-telemetry':
-            read_telemetry(api)
+            read_telemetry(api, target)
         elif operation == 'begin':
             api.post('/api/admin/groups', headers=authorization(), json={'group_id': 'admin'}).raise_for_status()
             set_reporting(api, True)

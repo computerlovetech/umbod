@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: "Dashboard components"
-description: "Personal activity dashboard and user connector workspace outside administration."
+description: "Activity dashboard and user connector workspace outside administration."
 ---
 
 # Files
@@ -12,10 +12,11 @@ description: "Personal activity dashboard and user connector workspace outside a
 - [CatalogueToolCard.svelte](./CatalogueToolCard.svelte) — Dashboard-owned tool card composition.
 - [ConnectorDetail.svelte](./ConnectorDetail.svelte) — User connector detail presentation.
 - [ConnectorWorkspace.svelte](./ConnectorWorkspace.svelte) — Combined connector list and selection.
-- [Dashboard.svelte](./Dashboard.svelte) — Personal activity dashboard with verified account scoping.
+- [Dashboard.svelte](./Dashboard.svelte) — Activity with verified account and role scoping.
+- [DashboardFrame](./DashboardFrame.svelte) — Compact heading and section navigation with optional page actions.
 - [ConnectorsPage.svelte](./ConnectorsPage.svelte) — Connector catalogue and personal authorization with authorized connector-query recovery selection and frame-scoped identity.
 - [Shared page container](../shared/workspace/PageContainer.svelte) — Common header and content slots shared with Files; catalogue feedback and selection remain feature-owned.
-- [Personal activity presentation](../personal/activity/README.md) — Personal operations, conversations, collection health and MCP request reports.
+- [Activity presentation](./activity/README.md) — Scoped operations, conversations, collection health and MCP request reports.
 - [Shared dashboard visuals](../shared/dashboard/visualizations/README.md) — Neutral charts shared by live usage and preview; callers own data and eligibility.
 - [logout-lifecycle.dom.test.ts](./logout-lifecycle.dom.test.ts) — Pending logout fences refresh events, late profiles and protected page data.
 - [connectors-identity.dom.test.ts](./connectors-identity.dom.test.ts) — Recovery deep-link selection, initial identity validation and account epochs fence stale connector data.

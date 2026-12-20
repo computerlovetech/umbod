@@ -1,10 +1,12 @@
+from collections import Counter
 from datetime import date
 
 from umbod.core.persistence import (
-    AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals,
+    AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals, Field,
     InsertCommand, LessThan, OneOf, Query, TransactionMode, Unordered, UpsertCommand,
 )
 from .models import (
+    UsageModel,
     OutcomeCounts, OwnedUsageWindow, UsageBatch, UsageCounts, UsageDay, UsageKind,
     UsageOutcome, UsageRecord, UsageSummary, UsageTool, UsageTopTool, usage_tool_id,
 )
@@ -79,13 +81,22 @@ async def _increment_tool(session: DatabaseSession, tool: UsageTool, owner_id: s
 
 def _top_tools(rows: tuple[UsageToolDailyRow, ...]) -> tuple[UsageTopTool, ...]:
     combined: dict[str, UsageTopTool] = {}
-    for row in sorted(rows, key=lambda item: item.day):
+    for row in sorted(rows, key=lambda item: (item.day, item.owner_id)):
         previous = combined.get(row.tool_id)
         combined[row.tool_id] = UsageTopTool(
             tool_id=row.tool_id, tool_name=row.tool_name, connector_name=row.connector_name,
             count=row.count + (previous.count if previous is not None else 0),
         )
     return tuple(sorted(combined.values(), key=lambda tool: (-tool.count, tool.tool_id))[:5])
+
+
+def _window_filter[Row: UsageModel](
+    query: OwnedUsageWindow, owner: Field[Row, str], day: Field[Row, int], days: tuple[int, ...],
+) -> OneOf[Row, int] | AllOf[Row]:
+    selected = OneOf(day, days)
+    if query.all_owned:
+        return selected
+    return AllOf((Equals(owner, query.owner_id), selected))
 
 
 class DatabaseUsageStore:
@@ -111,27 +122,24 @@ class DatabaseUsageStore:
         async with self._database.read_session() as session:
             rows = await session.find_many(
                 ROLLUP_TABLE,
-                Query(AllOf((
-                    Equals(ROLLUP_OWNER, query.owner_id), OneOf(ROLLUP_DAY, days),
-                )), AllFields(), Unordered()),
+                Query(_window_filter(query, ROLLUP_OWNER, ROLLUP_DAY, days), AllFields(), Unordered()),
             )
             tool_rows = await session.find_many(
                 TOOL_DAILY_TABLE,
-                Query(AllOf((
-                    Equals(TOOL_DAILY_OWNER, query.owner_id), OneOf(TOOL_DAILY_DAY, days),
-                )), AllFields(), Unordered()),
+                Query(_window_filter(query, TOOL_DAILY_OWNER, TOOL_DAILY_DAY, days), AllFields(), Unordered()),
             )
             events = ()
             if partial_days:
                 events = await session.find_many(
                     EVENT_TABLE,
-                    Query(AllOf((
-                        Equals(EVENT_OWNER, query.owner_id), OneOf(EVENT_DAY, tuple(partial_days)),
-                    )), AllFields(), Unordered()),
+                    Query(_window_filter(query, EVENT_OWNER, EVENT_DAY, tuple(partial_days)), AllFields(), Unordered()),
                 )
         for event in events:
             partial.include(event)
-        values = {(row.day, row.kind, row.outcome): row.count for row in rows if row.day not in partial_days}
+        values: Counter[tuple[int, str, str]] = Counter()
+        for row in rows:
+            if row.day not in partial_days:
+                values[row.day, row.kind, row.outcome] += row.count
         values.update(partial.values)
         return UsageSummary(
             range=dates,

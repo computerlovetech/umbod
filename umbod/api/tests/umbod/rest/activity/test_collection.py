@@ -5,7 +5,7 @@ import pytest
 from umbod.core.activity.collection import ArchiveMode
 from umbod.rest.activity.deps import get_archive_mode
 
-from .conftest import BASE, ActivityApi
+from .conftest import ADMIN, BASE, ActivityApi
 
 _PATH = BASE + "/collection"
 _WINDOW = {"from": "2026-11-12T12:00:00+01:00", "to": "2026-11-12T12:00:00Z"}
@@ -17,6 +17,16 @@ def _all_signals() -> ArchiveMode:
 
 def _logs_only() -> ArchiveMode:
     return "logs_only"
+
+
+def test_admin_collection_combines_owned_receipts_without_expanding_personal_scope(unseeded_api: ActivityApi) -> None:
+    api = unseeded_api
+    for app in (api.admin_app, api.personal_app):
+        app.dependency_overrides[get_archive_mode] = _logs_only
+    for path, count in ((ADMIN, 3), (BASE, 2)):
+        response = api.client.get(path + "/collection", params=_WINDOW, headers=api.admin_headers())
+        assert response.status_code == 200
+        assert response.json()["receipts"][0]["count"] == count
 
 
 def test_collection_requires_authentication(disabled_harness_api: ActivityApi) -> None:

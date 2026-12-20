@@ -17,7 +17,7 @@ from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
-from .deps import get_activity_clock
+from .deps import get_activity_clock, read_all_owned
 from .models import Timestamp
 
 router = APIRouter()
@@ -40,6 +40,7 @@ def get_mcp_window(
     caller: Annotated[CallerContext, Depends(get_caller_context)],
     clock: Annotated[Callable[[], datetime], Depends(get_activity_clock)],
     filters: Annotated[McpFilters, Query()],
+    all_owned: Annotated[bool, Depends(read_all_owned)],
 ) -> OwnedUsageWindow:
     owner = resolve_usage_owner(caller)
     if not isinstance(owner, UsageOwner):
@@ -48,7 +49,8 @@ def get_mcp_window(
         raise HTTPException(status_code=422, detail="Duplicate MCP query parameter")
     try:
         return OwnedUsageWindow.model_validate({
-            "owner_id": owner.owner_id, "start": filters.start, "end": filters.end, "as_of": clock(),
+            "owner_id": owner.owner_id, "all_owned": all_owned,
+            "start": filters.start, "end": filters.end, "as_of": clock(),
         })
     except (ValidationError, OverflowError):
         raise HTTPException(status_code=422, detail="Invalid MCP window") from None
@@ -74,7 +76,7 @@ async def get_mcp_window_reader(
     return DatabaseUsageStore(runtime.database)
 
 
-@router.get("/mcp/summary", operation_id="activity__mcp_summary")
+@router.get("/mcp/summary", name="activity__mcp_summary")
 async def read_mcp_summary(
     response: Response,
     window: Annotated[OwnedUsageWindow, Depends(get_mcp_window)],

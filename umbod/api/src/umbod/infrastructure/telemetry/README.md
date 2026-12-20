@@ -16,7 +16,6 @@ description: Independent analytics runtime composition and backend implementatio
 - [Collection queries](collection_queries.py) — Retention-aware receipt aggregates scoped to the authenticated owner.
 - [Normalized activity](normalized_activity.py) — Map existing normalized logs without requiring raw capture.
 - [Usage report](usage_report.py) — Streams owner evidence in bounded batches for alias resolution and usage without truncating totals.
-- [Log counts](log_counts.py) — Parameterized count queries, filters, time buckets and response mapping for both databases.
 - [Write rows](write_rows.py) — Validated log dimensions and digest-bearing raw receipt parameters.
 - [Projection rows](projection_rows.py) — Receipt integrity, owner validation and evidence serialization.
 - [Retention worker](retention_worker.py) — Archive sweep scheduling, retries and recovery signals.

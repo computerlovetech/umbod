@@ -26,7 +26,12 @@ from umbod.rest.authentication.middleware import SuppliedJwtVerifierFactory
 from umbod.rest.authentication.rest_middleware import RestAuthenticationMiddleware
 from umbod.rest.agent_behaviour import personal_router as personal_agent_behaviour_router
 from umbod.rest.agent_behaviour import router as agent_behaviour_router
-from umbod.rest.activity import router as activity_router
+from umbod.rest.activity import (
+    admin_router as admin_activity_router,
+    read_all_owned,
+    require_activity_admin,
+    router as activity_router,
+)
 from umbod.rest.admin_overview import router as admin_overview_router
 from umbod.rest.user_catalogue import router as user_catalogue_router
 from umbod.rest.errors import personal_internal_error
@@ -87,8 +92,6 @@ from umbod.rest.setup_privacy import SetupPrivacyMiddleware
 from umbod.rest.connectors.portable.setup_routes import router as portable_setup_router
 from umbod.rest.system.routes import health
 from umbod.rest.system.schemas import HealthResponse
-from umbod.rest.telemetry_analytics import personal_router as personal_telemetry_analytics_router
-from umbod.rest.telemetry_analytics import router as telemetry_analytics_router
 from umbod.rest.personal_access_tokens import router as personal_access_tokens_router
 from umbod.rest.telemetry_setup import router as telemetry_setup_router
 from umbod.rest.telemetry_setup.claim_redaction import InstallClaimQueryRedactionMiddleware
@@ -211,7 +214,7 @@ def _mount_admin_app(
     admin_router.include_router(identity_directory_admin_router)
     admin_router.include_router(admin_overview_router)
     admin_router.include_router(agent_behaviour_router)
-    admin_router.include_router(telemetry_analytics_router)
+    admin_router.include_router(admin_activity_router)
     admin_router.include_router(oauth_router)
     admin_router.include_router(proposals_router)
     admin_router.include_router(portable_setup_router)
@@ -235,6 +238,8 @@ def _mount_admin_app(
     install_portable_diagnostics(admin_app, application_failures)
     install_icon_diagnostics(admin_app, application_failures)
     install_analytics_dependencies(admin_app, analytics_runtime)
+    install_collection_dependency(admin_app, analytics_runtime)
+    admin_app.dependency_overrides[read_all_owned] = require_activity_admin
     admin_app.dependency_overrides[get_app_config] = provide_app_config
     _attach_admin_authorization(admin_app, settings, verifier_factory)
     @admin_app.middleware("http")
@@ -244,7 +249,7 @@ def _mount_admin_app(
         response = await call_next(request)
         portable_path = f"/api/admin{PORTABLE_CONNECTORS_PREFIX}"
         if (
-            request.url.path.startswith("/api/admin/telemetry/")
+            request.url.path.startswith("/api/admin/activity/")
             or get_route_path(request.scope) == "/permissions/group-grants"
             or get_route_path(request.scope).startswith("/connectors/inventory")
             or (
@@ -278,7 +283,6 @@ def _mount_personal_app(
     user_router.include_router(user_catalogue_router)
     user_router.include_router(activity_router)
     user_router.include_router(personal_agent_behaviour_router)
-    user_router.include_router(personal_telemetry_analytics_router)
     user_router.include_router(identity_directory_personal_router)
     user_router.include_router(personal_access_tokens_router)
     user_router.include_router(telemetry_setup_router)

@@ -12,6 +12,6 @@ export class ReportReadsRoute implements ReportReadsPort {
   }
 
   get(id: string, signal?: AbortSignal): Promise<DiagnosticReport> {
-    return this.transport.request({ method: 'GET', path: `${this.path}/${encodeURIComponent(id)}`, outputSchema: reportSchema, signal });
+    return this.transport.request({ method: 'GET', path: `${this.path}/${encodeURIComponent(id)}`, outputSchema: reportSchema.refine((report): boolean => report.report_id === id), signal });
   }
 }

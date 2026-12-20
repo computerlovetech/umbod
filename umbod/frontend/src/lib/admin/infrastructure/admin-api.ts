@@ -5,7 +5,6 @@ import { ProviderGroupMappingsRoute } from '../system-settings/provider-group-ma
 import { NamespacesRoute } from '../filesystem/namespaces-route';
 import { AgentTokensRoute } from '../agent-tokens/http-route';
 import type { AgentTokens } from '../agent-tokens/port';
-import { AnalyticsRoute } from '../analytics/http-route';
 import { GroupsRoute } from '../groups/http-route';
 import { PersonalToolRoute } from '../personal-mcp-servers/tool-route';
 import { PersonalServersRoute } from '../personal-mcp-servers/http-route';
@@ -52,7 +51,6 @@ export class AdminApi {
   readonly portableConnectorSettings: BooleanSettingRoute;
   readonly providerGroupMappings: ProviderGroupMappingsRoute;
   readonly agentTokens: AgentTokens;
-  readonly analytics: AnalyticsRoute;
   readonly groups: GroupsRoute;
   readonly personalTools: PersonalToolRoute;
   readonly personalServers: PersonalServersRoute;
@@ -83,7 +81,6 @@ export class AdminApi {
     this.portableConnectorSettings = new BooleanSettingRoute(transport, 'portable-connectors');
     this.providerGroupMappings = new ProviderGroupMappingsRoute(transport);
     this.agentTokens = new AgentTokensRoute(transport);
-    this.analytics = new AnalyticsRoute(transport);
     this.groups = new GroupsRoute(transport);
     this.inventory = new ConnectorInventoryRoute(transport);
     this.personalTools = new PersonalToolRoute(transport);

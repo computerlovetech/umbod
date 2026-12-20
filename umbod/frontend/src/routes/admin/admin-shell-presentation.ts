@@ -2,13 +2,11 @@ import { accessPaths } from '#lib/workspace/access-navigation.js';
 import { agentDiagnosticsHref, matchedPathname, skillSourcesHref, systemSettingsHref } from '#lib/workspace/navigation.js';
 
 type AdminShellPresentation = {
-  activeItem: 'connectors' | 'skillSources' | 'access' | 'insights' | 'agentDiagnostics' | 'systemSettings';
+  activeItem: 'connectors' | 'skillSources' | 'access' | 'agentDiagnostics' | 'systemSettings';
   contentWidth: 'default' | 'wide';
   navigationScope?: string;
   contentScrollScope: string;
 };
-
-const insightsPath = '/admin/insights';
 
 export function adminShellPresentation(urlPathname: string): AdminShellPresentation {
   const pathname = matchedPathname(urlPathname);
@@ -16,10 +14,7 @@ export function adminShellPresentation(urlPathname: string): AdminShellPresentat
     return { activeItem: 'access', contentWidth: 'wide', navigationScope: accessPaths.groups, contentScrollScope: 'access' };
   }
   if (pathname === agentDiagnosticsHref) {
-    return { activeItem: 'agentDiagnostics', contentWidth: 'wide', navigationScope: insightsPath, contentScrollScope: 'agent-insights' };
-  }
-  if (pathname === insightsPath || pathname.startsWith(`${insightsPath}/`)) {
-    return { activeItem: 'insights', contentWidth: 'wide', navigationScope: insightsPath, contentScrollScope: 'agent-insights' };
+    return { activeItem: 'agentDiagnostics', contentWidth: 'wide', contentScrollScope: 'agent-diagnostics' };
   }
   if (pathname === skillSourcesHref) {
     return { activeItem: 'skillSources', contentWidth: 'wide', contentScrollScope: 'skill-sources' };

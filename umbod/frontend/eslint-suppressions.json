@@ -9,26 +9,6 @@
       "count": 1
     }
   },
-  "src/lib/admin/analytics/analytics-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 2
-    }
-  },
-  "src/lib/admin/analytics/filter-choices.svelte.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
-  "src/lib/admin/analytics/filter-choices.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 1
-    }
-  },
-  "src/lib/admin/analytics/query-draft.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 2
-    }
-  },
   "src/lib/admin/clipboard.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
@@ -332,11 +312,6 @@
       "count": 9
     }
   },
-  "src/lib/components/admin/insights/insights-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/personal-mcp-servers/PersonalOAuthSetupDialog.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -610,11 +585,6 @@
       "count": 1
     }
   },
-  "src/lib/components/shared/analytics/AnalyticsWorkspace.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 5
-    }
-  },
   "src/lib/components/shared/dialogs/native-dialog.test.ts": {
     "@typescript-eslint/unbound-method": {
       "count": 6
@@ -783,11 +753,6 @@
       "count": 2
     }
   },
-  "src/lib/insights/analytics/personal-analytics-state.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "src/lib/personal-access-tokens/in-memory-api.test-support.ts": {
     "@typescript-eslint/require-await": {
       "count": 2
@@ -857,11 +822,6 @@
   "src/routes/(workspace)/getting-started/layout.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
-    }
-  },
-  "src/routes/(workspace)/insights/+layout.svelte": {
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
     }
   },
   "src/routes/(workspace)/settings/settings.test.ts": {

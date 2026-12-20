@@ -45,7 +45,7 @@ nav:
       - Connectors: use/connectors.md
       - Connect an agent: use/connect-agents.md
       - Files: use/files.md
-      - Insights: use/insights.md
+      - Dashboard: use/dashboard.md
   - Self-host:
       - Try it locally: self-host/local.md
       - Run standalone with Compose: self-host/standalone.md

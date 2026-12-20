@@ -19,8 +19,7 @@ export type WorkspaceNavigationIcon =
   | 'administration'
   | 'connectors'
   | 'groups'
-  | 'permissions'
-  | 'analytics';
+  | 'permissions';
 
 export interface WorkspaceNavigationItem {
   id: string;
@@ -44,8 +43,6 @@ export const workspacePresentation = {
   navigationLabel: 'Workspace navigation'
 };
 
-export const personalInsightsHref = '/insights/agent-behaviour';
-export const personalInsightsLogsHref = '/insights/logs';
 export const workspaceSettingsHref = '/settings';
 export const workspaceTokensHref = `${workspaceSettingsHref}/tokens`;
 
@@ -58,7 +55,6 @@ const dashboardNavigation = [
   { id: 'dashboard', label: 'Dashboard', href: '/dashboard', icon: 'dashboard' },
   { id: 'connectors', label: 'Connectors', href: '/connectors', icon: 'connectors' },
   { id: 'files', label: 'Files', href: '/files', icon: 'files' },
-  { id: 'insights', label: 'Insights', href: personalInsightsHref, icon: 'analytics' },
   { id: 'gettingStarted', label: 'Getting started', href: '/getting-started', icon: 'gettingStarted' }
 ] as const satisfies readonly WorkspaceNavigationItem[];
 
@@ -67,7 +63,7 @@ const administratorWorkspaceNavigation: readonly WorkspaceNavigationItem[] = [
   { id: 'administration', label: 'Administration', href: '/admin/connectors', icon: 'administration', startsSection: true }
 ];
 
-export const agentBehaviourFindingsHref = '/admin/insights/agent-behaviour';
+export const agentBehaviourFindingsHref = '/dashboard/agent-behaviour';
 export const skillSourcesHref = '/admin/skill-sources';
 export const systemSettingsHref = '/admin/system-settings';
 export const agentDiagnosticsHref = '/admin/agent-diagnostics';
@@ -89,7 +85,6 @@ export const administrationNavigation: readonly WorkspaceNavigationItem[] = [
   { id: 'connectors', label: 'Connectors', href: '/admin/connectors', icon: 'connectors' },
   { id: 'skillSources', label: 'Skill Sources', href: skillSourcesHref, icon: 'files' },
   { id: 'access', label: 'Access', href: accessPaths.groups, icon: 'permissions' },
-  { id: 'insights', label: 'Insights', href: agentBehaviourFindingsHref, icon: 'analytics' },
   { id: 'agentDiagnostics', label: 'Agent diagnostics', href: agentDiagnosticsHref, icon: 'administration' },
   { id: 'systemSettings', label: 'System settings', href: systemSettingsHref, icon: 'settings' }
 ];
@@ -106,11 +101,11 @@ function isWithin(pathname: string, root: string): boolean {
   return pathname === root || pathname.startsWith(`${root}/`);
 }
 
-const workspaceRoots = ['/admin', '/dashboard', '/connectors', '/files', '/insights', '/getting-started', workspaceSettingsHref];
+const workspaceRoots = ['/admin', '/dashboard', '/connectors', '/files', '/getting-started', workspaceSettingsHref];
 
 const workspaceReturnPaths = [
   ...dashboardNavigation.map((item) => item.href),
-  '/getting-started/telemetry', '/insights', '/insights/activity', personalInsightsLogsHref,
+  '/getting-started/telemetry', agentBehaviourFindingsHref,
   workspaceSettingsHref, workspaceTokensHref
 ] as const satisfies readonly WorkspaceHref[];
 

@@ -114,7 +114,7 @@ Try it with an integration your team actually needs. [Report an issue](https://g
 | OTLP-compatible HTTP collector | ✅ Complete | 🟡 Evolving | Receive authenticated logs, metrics, and traces over OTLP/HTTP using JSON or protobuf, with gzip support; opt-in, without gRPC. |
 | Personal downstream MCP connections | ✅ Complete | 🟡 Evolving | Let users authorize their own downstream accounts through OAuth for administrator-approved MCP servers. |
 | Administrator MCP configuration tools | ✅ Complete | 🟡 Evolving | Configure existing connectors through administrator-only MCP tools; connector creation and publication remain separate. |
-| Administrator log analytics | ✅ Complete | 🟡 Evolving | Browse and analyze ingested logs in the admin UI when analytics storage is enabled. |
+| Dashboard activity | ✅ Complete | 🟡 Evolving | Review your agents’ activity, or all users’ activity as an administrator. |
 
 ## Image channels
 

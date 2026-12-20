@@ -1,4 +1,5 @@
 import gzip
+from time import time_ns
 from uuid import uuid4
 
 import httpx2
@@ -16,6 +17,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 from opentelemetry.proto.resource.v1.resource_pb2 import Resource
 
+from live_runtime_tests.support.activity import activity_window, wait_for_operations
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_development
@@ -135,29 +137,33 @@ def test_running_receiver_accepts_protobuf_exports(
     assert response.headers["content-type"] == "application/x-protobuf"
 
 
-def test_running_protobuf_logs_are_queryable_in_analytics(
+def test_running_protobuf_logs_appear_in_activity(
     runtime_endpoints: RuntimeEndpoints,
     otlp_bearer_token: str,
 ) -> None:
-    source = f"protobuf-analytics-{uuid4().hex}"
+    tool = f"protobuf-{uuid4().hex}"
     request = ExportLogsServiceRequest(
         resource_logs=[
             {
                 "resource": {
                     "attributes": [
-                        {"key": "service.name", "value": {"string_value": source}},
+                        {"key": "service.name", "value": {"string_value": "codex"}},
                     ]
                 },
                 "scope_logs": [
                     {
                         "log_records": [
                             {
-                                "time_unix_nano": 1767226200000000000,
-                                "event_name": "tool.completed",
+                                "time_unix_nano": time_ns(),
+                                "event_name": "codex.tool_result",
                                 "attributes": [
                                     {
                                         "key": "tool.name",
-                                        "value": {"string_value": "shell"},
+                                        "value": {"string_value": tool},
+                                    },
+                                    {
+                                        "key": "success",
+                                        "value": {"bool_value": True},
                                     },
                                     {
                                         "key": "session.id",
@@ -181,45 +187,14 @@ def test_running_protobuf_logs_are_queryable_in_analytics(
         timeout=10,
     )
     assert exported.status_code == 200, exported.text
-    result = httpx2.post(
-        f"{runtime_endpoints.api_base_url}/api/admin/telemetry/log-counts",
-        json={
-            "time_range": {
-                "start": "2026-01-01T00:00:00Z",
-                "end": "2026-01-02T00:00:00Z",
-            },
-            "filters": [{"dimension": "source", "values": [source]}],
-            "group_by": ["event_name", "session_id", "tool_name"],
-            "bucketing": {"kind": "none"},
-            "pagination": {"limit": 10, "offset": 0},
-        },
-        headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"},
-        timeout=10,
-    )
-    assert result.status_code == 200, result.text
-    assert result.json() == {
-        "has_more": False,
-        "rows": [
-            {
-                "groups": [
-                    {
-                        "dimension": "event_name",
-                        "value": {"kind": "present", "value": "tool.completed"},
-                    },
-                    {
-                        "dimension": "session_id",
-                        "value": {"kind": "present", "value": "session-protobuf"},
-                    },
-                    {
-                        "dimension": "tool_name",
-                        "value": {"kind": "present", "value": "shell"},
-                    },
-                ],
-                "count": 1,
-                "bucket": {"kind": "none"},
-            }
-        ]
-    }
+    headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
+    selection = activity_window() | {"tool": tool}
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=10) as api:
+        operation, = wait_for_operations(api, "admin", selection, 1)
+    assert operation["tool"] == tool
+    assert operation["kind"] == "execute_tool"
+    assert operation["outcome"] == "success"
+    assert "session-protobuf" not in str(operation)
 
 
 def test_running_receiver_rejects_protobuf_with_wrong_credential(

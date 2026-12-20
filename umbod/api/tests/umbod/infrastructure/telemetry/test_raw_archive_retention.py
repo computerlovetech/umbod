@@ -7,13 +7,6 @@ import pytest
 
 from umbod.config.app import AppConfig
 from umbod.config.defaults import TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS
-from umbod.core.telemetry.analytics import (
-    LogCountQuery,
-    NoTimeBuckets,
-    OwnersScope,
-    PaginationQuery,
-    TimeRange,
-)
 from umbod.infrastructure.telemetry.composition import create_configured_analytics_runtime
 from umbod.infrastructure.telemetry.sqlite import database
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
@@ -68,19 +61,12 @@ async def test_startup_expires_at_receipt_cutoff_without_changing_owned_counts(
     unexpired = cutoff + timedelta(microseconds=1)
     await _seed_archives(path, NOW, (expired, cutoff, unexpired))
     runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: NOW, retention_events=create_archive_retention_signal())
-    query = LogCountQuery(
-        scope=OwnersScope(kind="owners", owner_ids=(OWNER_ID,)),
-        time_range=TimeRange(start=LOG_TIME, end=NOW),
-        filters=(),
-        group_by=(),
-        bucketing=NoTimeBuckets(kind="none"),
-        pagination=PaginationQuery(limit=10, offset=0),
-    )
     try:
         await runtime.ensure_ready()
         assert await _archive_receipts(path) == [to_microseconds(unexpired)]
-        result = await runtime.create_reader().count_logs(query)
-        assert result.rows[0].count == 3
+        async with runtime.connection() as connection:
+            async with connection.execute("SELECT owner_id FROM analytics_logs") as cursor:
+                assert [row[0] for row in await cursor.fetchall()] == [OWNER_ID] * 3
     finally:
         await runtime.shutdown()
 

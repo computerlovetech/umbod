@@ -6,7 +6,8 @@
 /docs/using-umbod/connectors/ /docs/use/connectors/ 301
 /docs/using-umbod/files/ /docs/use/files/ 301
 /docs/using-umbod/codex-plugin/ /docs/use/connect-agents/ 301
-/docs/using-umbod/log-analytics/ /docs/use/insights/ 301
+/docs/using-umbod/log-analytics/ /docs/use/dashboard/ 301
+/docs/use/insights/ /docs/use/dashboard/ 301
 /docs/operations/configuration/ /docs/self-host/install/ 301
 /docs/operations/service-topology/ /docs/self-host/operate/#services-and-ports 301
 /docs/operations/endpoints-and-ports/ /docs/self-host/operate/#services-and-ports 301

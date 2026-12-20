@@ -9,15 +9,21 @@ from pydantic import ValidationError
 
 from umbod.core.activity.collection import ArchiveMode, CollectionReport
 from umbod.core.activity.service import CollectionService
-from umbod.core.telemetry.analytics import OwnedLog, TelemetryAnalyticsUnavailable
+from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
+from umbod.core.telemetry.reporting import OwnerScope
 
-from .deps import get_archive_mode, get_collection_service, get_harness_activity_owner
+from .deps import get_activity_scope, get_archive_mode, get_collection_service, require_activity_admin
 from .mcp import router as mcp_router
 from .models import CollectionFilters
 from .report_routes import router as report_router
 
 
-router = APIRouter(prefix="/activity", tags=["activity"])
+def _personal_id(route: APIRoute) -> str:
+    return route.name
+
+
+def _admin_id(route: APIRoute) -> str:
+    return "admin_" + route.name
 
 
 class CollectionRoute(APIRoute):
@@ -42,10 +48,10 @@ class CollectionRoute(APIRoute):
 collection_router = APIRouter(route_class=CollectionRoute)
 
 
-@collection_router.get("/collection", operation_id="activity__collection")
+@collection_router.get("/collection", name="activity__collection")
 async def read_collection(
     request: Request,
-    owner: Annotated[OwnedLog, Depends(get_harness_activity_owner)],
+    owner: Annotated[OwnerScope, Depends(get_activity_scope)],
     service: Annotated[CollectionService, Depends(get_collection_service)],
     mode: Annotated[ArchiveMode, Depends(get_archive_mode)],
     filters: Annotated[CollectionFilters, Query()],
@@ -60,6 +66,14 @@ async def read_collection(
     return await service.get_collection(owner, window, mode, filters.signal)
 
 
-router.include_router(collection_router)
-router.include_router(report_router)
-router.include_router(mcp_router)
+def _activity_router(identifier: Callable[[APIRoute], str]) -> APIRouter:
+    routes = APIRouter(prefix="/activity", tags=["activity"], generate_unique_id_function=identifier)
+    routes.include_router(collection_router)
+    routes.include_router(report_router)
+    routes.include_router(mcp_router)
+    return routes
+
+
+router = _activity_router(_personal_id)
+admin_router = APIRouter(dependencies=[Depends(require_activity_admin)])
+admin_router.include_router(_activity_router(_admin_id))

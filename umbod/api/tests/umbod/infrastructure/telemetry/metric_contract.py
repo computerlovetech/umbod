@@ -81,6 +81,8 @@ async def assert_metric_report(reader: TelemetryAnalyticsReader) -> None:
     )
     projection = await reader.projection(selection.owner, LATEST)
     report = usage_query(selection, projection.activities, projection.points)
+    admin = await reader.projection(OwnerScope(owner_id="reader", all_owned=True), LATEST)
+    assert admin == projection
     assert report.input_tokens.value == 12
     assert report.input_tokens.coverage is Coverage.PARTIAL
     assert report.output_tokens.value is UNAVAILABLE

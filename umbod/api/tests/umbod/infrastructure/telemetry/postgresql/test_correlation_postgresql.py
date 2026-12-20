@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from tests.umbod.infrastructure.telemetry.correlation_contract import FACTS, LINKS, ORDERS, append_and_claim, assert_correlated, assert_late_alias_usage, publish
+from tests.umbod.infrastructure.telemetry.correlation_contract import FACTS, LINKS, ORDERS, append_and_claim, assert_correlated, assert_late_alias_usage, assert_owned_projection, publish
 from umbod.core.telemetry import TelemetrySignal
 from umbod.core.telemetry.processing import Claim
 from umbod.infrastructure.telemetry.postgresql.database import PostgreSQLAnalyticsRuntime
@@ -22,6 +22,12 @@ async def _assert_persisted(runtime: PostgreSQLAnalyticsRuntime, claims: list[Cl
 
 async def test_usage_resolves_late_bridges_without_destroying_sources(pg_runtime: PostgreSQLAnalyticsRuntime) -> None:
     await assert_late_alias_usage(
+        pg_runtime.create_writer(), PostgreSQLProjectionStore(pg_runtime), pg_runtime.create_reader(),
+    )
+
+
+async def test_owned_projection_is_stable_across_ingestion(pg_runtime: PostgreSQLAnalyticsRuntime) -> None:
+    await assert_owned_projection(
         pg_runtime.create_writer(), PostgreSQLProjectionStore(pg_runtime), pg_runtime.create_reader(),
     )
 

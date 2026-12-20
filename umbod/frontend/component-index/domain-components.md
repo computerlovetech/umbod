@@ -1,7 +1,7 @@
 ---
 type: Component Reference
 title: Domain components
-description: Dashboard charts, insights, file previews, and feature composition references.
+description: Dashboard charts, agent reports, file previews, and feature composition references.
 ---
 
 # Domain components
@@ -15,10 +15,9 @@ description: Dashboard charts, insights, file previews, and feature composition 
 - [DailyActivityChart](../src/lib/components/shared/dashboard/visualizations/DailyActivityChart.svelte) — Stacked daily tool outcomes with hover/focus breakdowns and totals; caller supplies UTC labels and a positive axis maximum.
 - [ToolRankingList](../src/lib/components/shared/dashboard/visualizations/ToolRankingList.svelte) — Ranked tool bars and counts with five static silhouettes when empty; caller owns sorting, filtering and limiting.
 
-## Activity and Insights presentation
+## Agent behaviour presentation
 
-- [AnalyticsWorkspace](../src/lib/components/shared/analytics/AnalyticsWorkspace.svelte) — Log queries, aggregate results, and session drill-down; callers inject state with the correct data scope.
-- [ReportsView](../src/lib/components/shared/agent-behaviour/ReportsView.svelte) — Diagnostic report filters and linked results with agent-reported triggers for personal and admin Insights.
+- [ReportsView](../src/lib/components/shared/agent-behaviour/ReportsView.svelte) — Diagnostic report filters and linked results with agent-reported triggers for personal and administrator views.
 - [ReportDetailView](../src/lib/components/shared/agent-behaviour/ReportDetailView.svelte) — Diagnostic report with saved evidence, criteria, and agent-reported trigger; callers provide read state and actions.
 
 ## Files presentation
@@ -39,8 +38,8 @@ description: Dashboard charts, insights, file previews, and feature composition 
 - [Skill source administration](../src/lib/admin/skill-sources/README.md) — Owns source setup, configuration editing, and standalone snapshot review; reuse the indexed dialog and controls.
 - [Namespace administration composition](../src/lib/components/admin/filesystem/README.md) — Feature-owned namespace inventory, metadata dialogs, and a separate group access editor; reuse the indexed controls, not the workflows.
 - [Agent behaviour composition](../src/lib/components/admin/agent-behaviour/README.md) — Feature-owned pattern editing, global reporting switch, and report inspection; reuse the indexed controls, not the administrator workflows.
-- [Personal Activity composition](../src/lib/components/personal/activity/README.md) — Personal operation drill-downs, receipt diagnostics and separate MCP charts; reuse dashboard panels and neutral visualizations.
-- [Dashboard composition](../src/lib/components/dashboard/README.md) — Feature-owned personal activity and connector pages plus a design preview; reuse the indexed presenters, not the page workflows.
+- [Activity composition](../src/lib/components/dashboard/activity/README.md) — Scoped operation drill-downs, receipt diagnostics and separate MCP charts; reuse dashboard panels and neutral visualizations.
+- [Dashboard composition](../src/lib/components/dashboard/README.md) — Feature-owned activity and connector pages plus a design preview; reuse the indexed presenters, not the page workflows.
 - [Getting started composition](../src/lib/components/getting-started/README.md) — Desktop and browser installer flows, including their shared step navigation frame.
 - [Account settings composition](../src/lib/components/settings/README.md) — Feature-owned profile and personal access navigation, token management, and telemetry setup.
 - [Files compositions](../src/lib/components/files/README.md) — Feature-owned Locations navigation, details, sharing and mutation workflows; reuse neutral layouts and controls, not these compositions.

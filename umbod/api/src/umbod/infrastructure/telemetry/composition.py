@@ -7,8 +7,6 @@ from umbod.core.telemetry.analytics import (
     ArchivedLogWriteBatch,
     ArchivedSignalBatch,
     LogAppendBatch,
-    LogCountQuery,
-    LogCountResult,
     TelemetryAnalyticsReader,
     TelemetryAnalyticsRuntime,
     TelemetryAnalyticsUnavailable,
@@ -48,10 +46,6 @@ class DisabledTelemetryAnalyticsRuntime:
 
     async def projection(self, owner: OwnerScope, watermark: int) -> ReportProjection:
         del owner, watermark
-        raise TelemetryAnalyticsUnavailable("Telemetry analytics is disabled")
-
-    async def count_logs(self, query: LogCountQuery) -> LogCountResult:
-        del query
         raise TelemetryAnalyticsUnavailable("Telemetry analytics is disabled")
 
 

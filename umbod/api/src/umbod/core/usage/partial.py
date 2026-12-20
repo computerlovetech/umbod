@@ -32,15 +32,15 @@ class PartialDayCounts:
     def __init__(self, query: OwnedUsageWindow) -> None:
         self._start = _unix_nanos(query.start)
         self._end = _unix_nanos(query.end)
-        self._excluded_days: set[int] = set()
-        self._tools: Counter[tuple[int, str]] = Counter()
+        self._excluded_days: set[tuple[str, int]] = set()
+        self._tools: Counter[tuple[str, int, str]] = Counter()
         self.values: Counter[tuple[int, str, str]] = Counter()
 
     def include(self, row: UsageEventRow) -> None:
         try:
             log = _Envelope.model_validate_json(row.otel_json).log
             if not self._start <= log.timeUnixNano < self._end:
-                self._excluded_days.add(row.day)
+                self._excluded_days.add((row.owner_id, row.day))
                 return
             attributes = {
                 item.key: item.value['stringValue']
@@ -50,15 +50,15 @@ class PartialDayCounts:
             outcome = UsageOutcome(attributes['mcp.usage.outcome'])
             self.values[row.day, kind.value, outcome.value] += 1
             if kind == UsageKind.TOOL and 'mcp.usage.tool_id' in attributes:
-                self._tools[row.day, str(attributes['mcp.usage.tool_id'])] += 1
+                self._tools[row.owner_id, row.day, str(attributes['mcp.usage.tool_id'])] += 1
         except (ValueError, KeyError) as error:
             raise PersistenceDecodingError('personal_usage_events', 'otel_json', error) from None
 
     def restrict_tools(self, rows: tuple[UsageToolDailyRow, ...]) -> tuple[UsageToolDailyRow, ...]:
         matched: list[UsageToolDailyRow] = []
         for row in rows:
-            if row.day not in self._excluded_days:
+            if (row.owner_id, row.day) not in self._excluded_days:
                 matched.append(row)
-            elif count := self._tools[row.day, row.tool_id]:
+            elif count := self._tools[row.owner_id, row.day, row.tool_id]:
                 matched.append(row.model_copy(update={'count': count}))
         return tuple(matched)

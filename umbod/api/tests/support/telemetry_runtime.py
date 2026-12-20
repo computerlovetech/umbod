@@ -28,20 +28,16 @@ from umbod.core.telemetry.analytics import (
     ArchivedLogWriteBatch,
     ArchivedSignalBatch,
     LogAppendBatch,
-    LogCountQuery,
-    LogCountResult,
     LogWriteBatch,
     OwnedLog,
-    PresentDimensionValue,
-    TelemetryAnalyticsReader,
     TelemetryAnalyticsUnavailable,
     TelemetryAnalyticsWriter,
 )
-
-from tests.support.telemetry_analytics import (
-    InMemoryTelemetryAnalyticsReader,
-    NormalizedLog,
-)
+from umbod.core.telemetry.genai import Activity, Evidence, Harness, map_log
+from umbod.core.telemetry.normalization import NormalizedLogRecord
+from umbod.core.telemetry.normalization.mapping import text
+from umbod.core.telemetry.reporting import OwnerScope
+from umbod.core.telemetry.reporting.projection import ReportProjection
 
 
 class RecordingTelemetrySink:
@@ -113,7 +109,7 @@ class InMemoryTelemetryAnalyticsRuntime:
         async with self._lock:
             self._closed = True
 
-    def create_reader(self) -> TelemetryAnalyticsReader:
+    def create_reader(self) -> "_Reader":
         return _Reader(self)
 
     def create_writer(self) -> TelemetryAnalyticsWriter:
@@ -151,13 +147,7 @@ class _Reader:
     def __init__(self, runtime: InMemoryTelemetryAnalyticsRuntime) -> None:
         self._runtime = runtime
 
-    async def count_logs(self, query: LogCountQuery) -> LogCountResult:
-        try:
-            validated = LogCountQuery.model_validate(query.model_dump())
-        except ValidationError:
-            raise TelemetryAnalyticsUnavailable(
-                "Telemetry analytics is unavailable"
-            ) from None
+    async def records(self) -> tuple[AnalyticsLogRecord, ...]:
         async with self._runtime.operation() as database:
             selection: Query[_LogRow, _LogRow] = Query(
                 filter=NoFilter(),
@@ -168,20 +158,30 @@ class _Reader:
             )
             async with database.read_session() as session:
                 rows = await session.find_many(_TABLE, selection)
-            logs = tuple(
-                NormalizedLog(
-                    occurred_at=row.record.occurred_at,
-                    owner_id=(
-                        row.record.owner.owner_id
-                        if isinstance(row.record.owner, OwnedLog)
-                        else None
-                    ),
-                    dimensions={
-                        group.dimension: group.value.value
-                        for group in row.record.dimensions
-                        if isinstance(group.value, PresentDimensionValue)
-                    },
-                )
-                for row in rows
+            return tuple(row.record for row in rows)
+
+    async def projection(self, owner: OwnerScope, watermark: int) -> ReportProjection:
+        records = (await self.records())[:watermark]
+        activities: list[Activity] = []
+        for index, record in enumerate(records):
+            if not isinstance(record.owner, OwnedLog) or not owner.includes(record.owner.owner_id):
+                continue
+            normalized = record.normalization
+            if not isinstance(normalized, NormalizedLogRecord):
+                continue
+            source = normalized.source
+            service = text(source.service) or "unknown"
+            evidence = Evidence(
+                owner=record.owner.owner_id,
+                instance="",
+                harness=Harness(service, service, "", text(source.service_version)),
+                receipt_id=str(index),
+                position=0,
+                receipt_ns=normalized.timestamps.receipt_ns,
+                resource_schema_url=text(source.resource_schema_url),
+                scope_schema_url=text(source.scope_schema_url),
             )
-            return await InMemoryTelemetryAnalyticsReader(logs).count_logs(validated)
+            activity = map_log(evidence, normalized)
+            if isinstance(activity, Activity):
+                activities.append(activity)
+        return ReportProjection(tuple(activities), (), len(records), str(len(records)))

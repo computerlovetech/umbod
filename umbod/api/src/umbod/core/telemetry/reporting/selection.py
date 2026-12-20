@@ -28,9 +28,15 @@ type Instant = Annotated[AwareDatetime, AfterValidator(_utc)]
 
 class OwnerScope(ReportingModel):
     owner_id: Identifier
+    all_owned: bool = False
+
+    def includes(self, owner_id: str) -> bool:
+        if self.all_owned:
+            return bool(owner_id.strip()) and owner_id != "unowned" and owner_id.isprintable()
+        return self.owner_id == owner_id
 
     @model_validator(mode="after")
-    def require_personal_scope(self) -> Self:
+    def require_reader(self) -> Self:
         if self.owner_id == "unowned":
             raise ValueError("Shared collector evidence has no personal scope")
         return self
@@ -127,7 +133,7 @@ class Selection(ReportingModel):
 
     def matches(self, activity: Activity) -> bool:
         return (
-            activity.evidence.owner == self.owner.owner_id
+            self.owner.includes(activity.evidence.owner)
             and self.window.contains(activity.event_ns)
             and self.filters.matches(activity)
         )

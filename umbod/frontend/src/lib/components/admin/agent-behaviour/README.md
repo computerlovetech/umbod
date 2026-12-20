@@ -7,6 +7,8 @@ description: Administrator-owned definition editors and self-reported report ins
 # Files
 
 - [Page view](AgentBehaviourView.svelte) — Findings landing with collection status and links to System settings.
+- [Agent diagnostics](AgentDiagnostics.svelte) — Independent configuration lifetime and unsaved change protection.
+- [Diagnostics tests](agent-diagnostics.dom.test.ts) — Standalone saving and navigation guards.
 - [Configuration view](ConfigurationView.svelte) — Standalone diagnostic pattern page with links to reporting settings and findings.
 - [Navigation tests](agent-behaviour-navigation.dom.test.ts) — Prop-owned findings, configuration exit, draft preservation and access revocation.
 - [Configuration editor](ConfigurationEditor.svelte) — Shared pattern list and revision-aware save or discard for pattern and reporting edits.

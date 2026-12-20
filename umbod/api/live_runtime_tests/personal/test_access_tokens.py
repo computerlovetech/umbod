@@ -1,11 +1,15 @@
 import os
 from datetime import datetime, timedelta, timezone
+from time import time_ns
 from uuid import uuid4
 
 import httpx2
 import pytest
 from pydantic import SecretStr
 
+from live_runtime_tests.support.activity import (
+    activity_window, export_tool, wait_for_operation_detail, wait_for_operations,
+)
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from umbod.core.personal_access_tokens import PersonalAccessTokenMetadata
 from umbod.core.personal_access_tokens.access import (
@@ -171,14 +175,11 @@ def test_running_personal_token_allows_only_telemetry_ingestion(
             "/api/me/profile",
             TOKEN_API_PATH,
             "/api/admin/overview",
+            "/api/admin/activity/harnesses",
+            "/api/me/activity/harnesses",
         ):
             denied = client.get(runtime_endpoints.api_base_url + path)
             assert denied.status_code == 401
-        analytics = client.post(
-            runtime_endpoints.api_base_url + "/api/admin/telemetry/log-counts",
-            json={},
-        )
-        assert analytics.status_code == 401
         mcp = client.post(
             runtime_endpoints.mcp_url,
             headers={"Accept": "application/json, text/event-stream"},
@@ -189,44 +190,40 @@ def test_running_personal_token_allows_only_telemetry_ingestion(
 
 @pytest.mark.live_signed_identity
 @verified_user_stage
-def test_running_personal_log_counts_exclude_foreign_exports(
-    runtime_endpoints: RuntimeEndpoints,
-    personal_token: tuple[PersonalAccessTokenMetadata, SecretStr],
+def test_running_admin_activity_combines_two_owners_without_expanding_personal_scope(
+    runtime_endpoints: RuntimeEndpoints, otlp_bearer_token: str,
 ) -> None:
-    _, token = personal_token
-    source = f"personal-log-counts-{uuid4().hex}"
-    payload = {"resourceLogs": [{
-        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": source}}]},
-        "scopeLogs": [{"logRecords": [{"eventName": "personal.analytics.runtime"}]}],
-    }]}
-    query = {
-        "time_range": {"start": "2020-01-01T00:00:00Z", "end": "2100-01-01T00:00:00Z"},
-        "filters": [{"dimension": "source", "values": [source]}],
-        "group_by": [],
-        "bucketing": {"kind": "none"},
-        "pagination": {"limit": 10, "offset": 0},
-    }
-    with httpx2.Client(timeout=30) as client:
-        exported = client.post(
-            runtime_endpoints.otlp_base_url + "/v1/logs",
-            json=payload,
-            headers={"Authorization": "Bearer " + token.get_secret_value()},
-        )
-        assert exported.status_code == 200
-        for credential, expected_count in (
-            (runtime_endpoints.bearer_token, 1),
-            (os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"], 0),
-        ):
-            counted = client.post(
-                runtime_endpoints.api_base_url + "/api/me/telemetry/log-counts",
-                json=query,
-                headers={"Authorization": "Bearer " + credential},
-            )
-            assert counted.status_code == 200
-            assert counted.json() == {
-                "has_more": False,
-                "rows": [{"groups": [], "count": expected_count, "bucket": {"kind": "none"}}],
-            }
+    member_headers = {"Authorization": "Bearer " + os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]}
+    admin_headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
+    tool = f"shared-{uuid4().hex}"
+    selection = activity_window() | {"tool": tool}
+    with (
+        httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=member_headers, timeout=10) as member,
+        httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=admin_headers, timeout=10) as admin,
+    ):
+        created = member.post(TOKEN_API_PATH, json={
+            "permissions": {"telemetry": "write"}, "name": "Member activity check",
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+        })
+        assert created.status_code == 201
+        issued = created.json()
+        try:
+            timestamp = str(time_ns())
+            for credential, success in ((otlp_bearer_token, True), (issued["token"], False)):
+                export_tool(
+                    runtime_endpoints.otlp_base_url, {"Authorization": "Bearer " + credential},
+                    tool, timestamp, success,
+                )
+        finally:
+            assert member.delete(TOKEN_API_PATH + "/" + issued["metadata"]["token_id"]).status_code == 204
+        operations = wait_for_operations(admin, "admin", selection, 2)
+        assert len({item["id"] for item in operations}) == 2
+        assert {item["outcome"] for item in operations} == {"success", "error"}
+        for client, expected in ((admin, "success"), (member, "error")):
+            own, = wait_for_operations(client, "me", selection, 1)
+            assert own["outcome"] == expected
+        assert member.get("/api/admin/activity/operations", params=selection).status_code == 403
+        assert member.get("/api/admin/activity/operations/" + operations[0]["id"]).status_code == 403
 
 
 @pytest.mark.live_signed_identity
@@ -242,6 +239,7 @@ def test_running_activity_reports_include_only_owned_exports(
         "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "codex"}}]},
         "scopeLogs": [{"logRecords": [{
             "eventName": "codex.tool_result",
+            "timeUnixNano": str(time_ns()),
             "attributes": [
                 {"key": "session.id", "value": {"stringValue": session_id}},
                 {"key": "tool.name", "value": {"stringValue": tool}},
@@ -252,29 +250,21 @@ def test_running_activity_reports_include_only_owned_exports(
     activity_url = runtime_endpoints.api_base_url + "/api/me/activity"
     owner_headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
     foreign_headers = {"Authorization": "Bearer " + os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]}
-    with httpx2.Client(timeout=30) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         exported = client.post(
             runtime_endpoints.otlp_base_url + "/v1/logs", json=payload,
             headers={"Authorization": "Bearer " + token.get_secret_value()},
         )
         assert exported.status_code == 200
-        now = datetime.now(timezone.utc)
-        selection = {
-            "from": (now - timedelta(days=1)).isoformat(), "to": (now + timedelta(days=1)).isoformat(),
-            "operation": "execute_tool", "tool": tool,
-        }
+        selection = activity_window() | {"operation": "execute_tool", "tool": tool}
+        client.headers.update(owner_headers)
+        detail = wait_for_operation_detail(client, "me", selection)
+        operation = detail.json()["operation"]
         summary = client.get(activity_url + "/summary", params=selection, headers=owner_headers)
         assert summary.status_code == 200
         assert summary.json()["totals"]["tool_executions"] == 1
-        operations = client.get(activity_url + "/operations", params=selection, headers=owner_headers)
-        assert operations.status_code == 200
-        assert session_id not in operations.text
-        operation, = operations.json()["items"]
         assert operation["tool"] == tool
         operation_url = activity_url + "/operations/" + operation["id"]
-        detail = client.get(operation_url, headers=owner_headers)
-        assert detail.status_code == 200
-        assert detail.json()["operation"] == operation
         assert session_id not in detail.text
         foreign_summary = client.get(activity_url + "/summary", params=selection, headers=foreign_headers)
         assert foreign_summary.status_code == 200

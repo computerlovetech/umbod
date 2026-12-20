@@ -7,7 +7,6 @@
   import { useWorkspaceNavigationHistory } from '#lib/workspace/navigation-history-context.js';
 
   type AdminShellActiveItem =
-    | 'insights'
     | 'agentDiagnostics'
     | 'connectors'
     | 'skillSources'

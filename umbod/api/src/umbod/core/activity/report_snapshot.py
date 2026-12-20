@@ -1,3 +1,4 @@
+import asyncio
 from base64 import b64decode, urlsafe_b64encode
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -74,7 +75,7 @@ class ReportSnapshots:
     def _sign(self, owner: OwnerScope, payload: bytes) -> str:
         signature = digest(
             self._key,
-            b"snapshot\0" + owner.owner_id.encode() + b"\0" + payload,
+            b"snapshot\0" + owner.model_dump_json().encode() + b"\0" + payload,
             "sha256",
         )
         return urlsafe_b64encode(signature + payload).decode("ascii")
@@ -107,4 +108,5 @@ class ReportSnapshots:
             )
             token = self._sign(owner, version.model_dump_json().encode())
             snapshot = Snapshot(id=token, owner=owner, **version.model_dump())
-        return ReportRead(snapshot, projection, CursorSigner(self._key), now)
+        scoped = await asyncio.to_thread(projection.for_scope, owner)
+        return ReportRead(snapshot, scoped, CursorSigner(self._key), now)

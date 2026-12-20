@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.umbod.infrastructure.telemetry.correlation_contract import FACTS, LINKS, ORDERS, assert_correlated, assert_late_alias_usage, publish
+from tests.umbod.infrastructure.telemetry.correlation_contract import FACTS, LINKS, ORDERS, assert_correlated, assert_late_alias_usage, assert_owned_projection, publish
 from umbod.core.telemetry import TelemetrySignal
 from umbod.infrastructure.telemetry.retention_logging import create_archive_retention_signal
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
@@ -19,6 +19,18 @@ async def test_usage_resolves_late_bridges_without_destroying_sources(tmp_path: 
     try:
         await runtime.ensure_ready()
         await assert_late_alias_usage(runtime.create_writer(), SqliteProjectionStore(runtime, utc_now), runtime.create_reader())
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_owned_projection_is_stable_across_ingestion(tmp_path: Path) -> None:
+    runtime = SqliteAnalyticsRuntime(
+        tmp_path / "usage.sqlite3", (), retention_events=create_archive_retention_signal(),
+    )
+    try:
+        await runtime.ensure_ready()
+        await assert_owned_projection(runtime.create_writer(), SqliteProjectionStore(runtime, utc_now), runtime.create_reader())
     finally:
         await runtime.shutdown()
 

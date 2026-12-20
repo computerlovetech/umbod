@@ -33,9 +33,9 @@ describe('shared subpage presentation', (): void => {
 
   test('identifies a parent location without claiming its URL is the current page', (): void => {
     const body = render(SubpageNavigation, { props: {
-      label: 'Insights views', activeId: 'behaviour', current: 'location', links: [
-        { id: 'behaviour', label: 'Agent behaviour', href: '/admin/insights/agent-behaviour' },
-        { id: 'logs', label: 'Log analytics', href: '/admin/insights/logs' }
+      label: 'Dashboard views', activeId: 'behaviour', current: 'location', links: [
+        { id: 'behaviour', label: 'Agent behaviour', href: '/dashboard/agent-behaviour' },
+        { id: 'activity', label: 'Activity', href: '/dashboard' }
       ]
     } }).body;
     expect(body.match(/aria-current="location"/g)).toHaveLength(1);

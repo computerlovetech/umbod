@@ -5,7 +5,7 @@ from typing import Any
 
 from umbod.core.telemetry import TelemetrySignal
 from umbod.core.telemetry.adapters.otlp_normalization import normalize_archived_logs
-from umbod.core.telemetry.analytics import ArchivedLogWriteBatch, ArchivedSignalBatch, OwnedLog, TelemetryAnalyticsReader, TelemetryAnalyticsWriter
+from umbod.core.telemetry.analytics import ArchivedLogWriteBatch, ArchivedSignalBatch, OwnedLog, TelemetryAnalyticsReader, TelemetryAnalyticsWriter, UnownedLog
 from umbod.core.telemetry.analytics.write_models import LogArchiveSource
 from umbod.core.telemetry.processing import Claim, ProjectionStore
 from umbod.core.telemetry.genai import UNAVAILABLE
@@ -82,6 +82,33 @@ async def assert_late_alias_usage(
     foreign = await reader.projection(other.owner, LATEST)
     assert not foreign.activities and not foreign.points
     assert usage_query(other, foreign.activities, foreign.points).input_tokens.value is UNAVAILABLE
+
+
+async def assert_owned_projection(
+    writer: TelemetryAnalyticsWriter, store: ProjectionStore, reader: TelemetryAnalyticsReader,
+) -> None:
+    scope = OwnerScope(owner_id="alice", all_owned=True)
+    spans = {"resource": _RESOURCE, "scopeSpans": [{"spans": [_OPERATION]}]}
+    payload = json.dumps({"resourceSpans": [spans]}).encode()
+
+    async def publish_span(owner: OwnedLog | UnownedLog) -> None:
+        await writer.append_signal(ArchivedSignalBatch(
+            signal=_SPAN, raw_payload=payload, encoding="json", received_at=datetime.now(UTC), owner=owner,
+        ))
+        claim = await store.claim()
+        assert isinstance(claim, Claim)
+        assert await store.complete(claim, project_receipt(claim.receipt))
+
+    await publish_span(OwnedLog(kind="owned", owner_id="alice"))
+    await publish_span(UnownedLog(kind="unowned"))
+    snapshot = await reader.projection(scope, LATEST)
+    await publish_span(OwnedLog(kind="owned", owner_id="bob"))
+    combined = await reader.projection(scope, LATEST)
+    assert {item.evidence.owner for item in combined.activities} == {"alice", "bob"}
+    assert len({item.id for item in combined.activities}) == len(combined.activities) == 2
+    personal = await reader.projection(OwnerScope(owner_id="alice"), LATEST)
+    assert snapshot == personal
+    assert await reader.projection(scope, snapshot.watermark) == snapshot
 
 
 async def append_and_claim(writer: TelemetryAnalyticsWriter, store: ProjectionStore, signal: TelemetrySignal) -> Claim:

@@ -3,6 +3,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from umbod.core.activity.relationships import OperationLinks
+from umbod.core.activity.report_snapshot import InvalidContinuation, ReportSnapshots
 from umbod.core.activity.reports import (
     conversations,
     groups,
@@ -32,11 +34,15 @@ from umbod.core.telemetry.reporting import (
     Coverage,
     Dimension,
     Filters,
+    Operations,
     OwnerScope,
+    PageScope,
+    Position,
     Samples,
     Selection,
     Window,
 )
+from umbod.core.telemetry.reporting.projection import ReportProjection
 
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 _NS = int(_START.timestamp()) * 1_000_000_000
@@ -144,6 +150,72 @@ def test_selection_counts_canonical_operations_and_separates_extensions() -> Non
     assert result.tool_executions == result.skill_activations == 2
     assert result.permissions == 1
     assert result.outcomes.blocked == 1
+
+
+_ADMIN = OwnerScope(owner_id="alice", all_owned=True)
+
+
+def test_shared_ranking_preserves_both_owners_and_excludes_shared_collector() -> None:
+    selection = _SELECTION.model_copy(update={"owner": _ADMIN})
+    sources = tuple(replace(_EVIDENCE, owner=name) for name in ("alice", "bob", "unowned"))
+    chat = _activity("chat", Kind.CHAT, _SESSION, _MODEL)
+    activities = tuple(replace(chat, evidence=source) for source in sources)
+    metrics = tuple(replace(_metric(), evidence=source) for source in sources)
+    (group,) = groups(selection, activities, metrics, Dimension.MODEL)
+    assert group.totals.operations == group.totals.conversations == 2
+    assert group.totals.usage.input_tokens.value == 24
+    first, second = conversations(selection, activities)
+    assert first.id != second.id
+    filtered = selection.model_copy(update={"filters": Filters(conversation_id=first.id)})
+    assert conversations(filtered, activities) == (first,)
+
+
+class _Reader:
+    async def projection(self, owner: OwnerScope, watermark: int) -> ReportProjection:
+        call = ("gen_ai.tool.call.id", "call")
+        trace = ("trace_id", "trace")
+        tool = _activity("tool", Kind.EXECUTE_TOOL, _SESSION, call, trace, ("span_id", "parent"))
+        decision = _activity("decision", Kind.PERMISSION, _SESSION, call, trace, ("parent_span_id", "parent"))
+        activities = tuple(
+            replace(item, evidence=replace(_EVIDENCE, owner=name))
+            for name in ("alice", "bob", "unowned")
+            for item in (tool, decision)
+        )
+        return ReportProjection(activities, (), 1, "generation")
+
+
+@pytest.mark.asyncio
+async def test_snapshot_qualifies_operations_before_linking_and_paging() -> None:
+    snapshots = ReportSnapshots(_Reader(), b"x" * 32, lambda: _START)
+    read = await snapshots.read(_ADMIN, "")
+    items = read.projection.activities
+    assert len({item.id for item in items}) == len(items) == 4
+    links = OperationLinks(items)
+    for tool, decision in (items[:2], items[2:]):
+        assert links.related(tool.id) == (decision.id,)
+        assert links.describe(decision).parent_id == tool.id
+    scope = PageScope(
+        selection=_SELECTION.model_copy(update={"owner": _ADMIN}),
+        snapshot=read.snapshot,
+        resource=Operations(),
+    )
+    rows = tuple((Position(sort_value=item.event_ns, key=item.id), item.id) for item in items)
+    first, cursor = read.page(scope, rows, 2, "")
+    assert cursor
+    last, end = read.page(scope, reversed(rows), 2, cursor)
+    assert first + last == tuple(sorted(item.id for item in items))
+    assert end is None
+    personal = await snapshots.read(_SELECTION.owner, "")
+    assert [item.id for item in personal.projection.activities] == ["tool", "decision"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other", [_SELECTION.owner, OwnerScope(owner_id="bob", all_owned=True)])
+async def test_admin_snapshot_rejects_changed_scope_or_reader(other: OwnerScope) -> None:
+    snapshots = ReportSnapshots(_Reader(), b"x" * 32, lambda: _START)
+    read = await snapshots.read(_ADMIN, "")
+    with pytest.raises(InvalidContinuation):
+        await snapshots.read(other, read.snapshot.id)
 
 
 def test_tool_drilldown_only_counts_executions() -> None:

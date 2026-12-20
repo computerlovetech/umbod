@@ -77,6 +77,20 @@ def test_cursor_rejects_changed_search_filter_snapshot_or_signature() -> None:
         CursorSigner(b"y" * 32).verify(scope, cursor, _NOW)
 
 
+@pytest.mark.parametrize("other", [_OWNER, OwnerScope(owner_id="bob", all_owned=True)])
+def test_admin_cursor_is_bound_to_scope_and_reader(other: OwnerScope) -> None:
+    def scoped(owner: OwnerScope) -> PageScope:
+        return PageScope(
+            selection=_SELECTION.model_copy(update={"owner": owner}),
+            snapshot=_SNAPSHOT.model_copy(update={"owner": owner}),
+            resource=Operations(),
+        )
+
+    cursor = _SIGNER.sign(scoped(OwnerScope(owner_id="alice", all_owned=True)), _POSITION)
+    with pytest.raises(ValueError, match="Invalid cursor"):
+        _SIGNER.verify(scoped(other), cursor, _NOW)
+
+
 def test_snapshot_cannot_be_used_by_another_owner() -> None:
     selection = Selection(
         owner=OwnerScope(owner_id="bob"), window=_WINDOW, filters=Filters()

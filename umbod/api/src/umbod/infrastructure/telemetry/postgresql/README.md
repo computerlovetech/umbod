@@ -9,7 +9,7 @@ description: Shared analytics tables, transactional projection workers and opera
 - [Database](database.py) — Schema-scoped transactions, connection pool ownership, retention and background worker lifecycle.
 - [Schema](schema.py) — Advisory-locked initialization and analytics schema version checks independent of application migrations.
 - [Writer](writer.py) — Atomic raw receipts and linked normalized log inserts.
-- [Reader](reader.py) — Owner-scoped aggregate log counts.
+- [Reader](reader.py) — Scoped Activity projections bounded by the snapshot watermark.
 - [Collection reader](collection_reader.py) — Retained receipt counts by owner, signal and processing state.
 - [Projection store](projection_store.py) — Skip-locked claims, database-clock leases, fenced publication, retries and recovery.
 - [Backfill](backfill.py) — Bounded selection of retained log receipts for operator replay.

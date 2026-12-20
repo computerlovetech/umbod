@@ -1,8 +1,9 @@
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 
 from umbod.core.telemetry.genai import UNAVAILABLE, Activity, Evidence, Kind
-from umbod.core.telemetry.genai.metrics import Interval, MetricPoint, account_metrics
+from umbod.core.telemetry.genai.metrics import Interval, MetricPoint, MetricUsage, account_metrics
 from umbod.core.telemetry.genai.usage import standard_usage
 
 from .measures import Coverage, Tokens, UsageResult, summarize_usage
@@ -23,7 +24,7 @@ type _Aggregates = dict[str, list[_Aggregate]]
 
 
 def _scope(evidence: Evidence, dimensions: tuple[tuple[str, str], ...]) -> _Scope:
-    scope = {"family": evidence.harness.family}
+    scope = {"owner": evidence.owner, "family": evidence.harness.family}
     if evidence.instance.strip():
         scope["instance"] = evidence.instance
     for key, value in dimensions:
@@ -51,7 +52,7 @@ def _matches(selection: Selection, point: MetricPoint) -> bool:
         filters.conversation_id,
     )
     return (
-        point.evidence.owner == selection.owner.owner_id
+        selection.owner.includes(point.evidence.owner)
         and labels.get("gen_ai.operation.name") != Kind.FETCH_RESPONSE
         and all(value is ANY for value in unsupported)
         and filters.harness in (ANY, harness.family)
@@ -108,6 +109,17 @@ def _combine(
     )
 
 
+def _metric_usage(
+    selection: Selection, points: Iterable[MetricPoint], window: Interval
+) -> Iterator[MetricUsage]:
+    owners: dict[str, list[MetricPoint]] = defaultdict(list)
+    for point in points:
+        if _matches(selection, point):
+            owners[point.evidence.owner].append(point)
+    for readings in owners.values():
+        yield from account_metrics(readings, window, preferred={})
+
+
 def _aggregates(
     selection: Selection, summaries: list[Activity], points: Iterable[MetricPoint]
 ) -> tuple[_Aggregates, _Aggregates, bool]:
@@ -124,8 +136,7 @@ def _aggregates(
     metrics: _Aggregates = {}
     partial = False
     if end > start:
-        selected = (point for point in points if _matches(selection, point))
-        for metric in account_metrics(selected, window, preferred={}):
+        for metric in _metric_usage(selection, points, window):
             name = metric.stream.measure.value.replace(".", "_")
             partial |= metric.partial
             for item in metric.contributions:

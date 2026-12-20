@@ -10,7 +10,7 @@ from umbod.core.usage.models import BuiltinUsageToolTarget, UnavailableUsageTool
 from umbod.core.usage.store import DatabaseUsageStore
 from umbod.rest.activity.mcp import McpSummary
 
-from .conftest import BASE, ISSUER, NOW, ActivityApi
+from .conftest import ADMIN, BASE, ISSUER, NOW, ActivityApi
 
 
 def _usage_record(subject: str, kind: UsageKind, outcome: UsageOutcome, occurred_at: datetime) -> UsageRecord:
@@ -39,6 +39,31 @@ async def _seed_usage(persistence: PersistenceRuntime) -> None:
         _usage_record("alice", UsageKind.PROMPT, UsageOutcome.CANCELLED, NOW),
         _usage_record("bob", UsageKind.TOOL, UsageOutcome.FAILURE, NOW),
     )))
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_admin_counts_shared_tools_across_owners_without_expanding_personal_scope(
+    disabled_harness_api: ActivityApi, partial: bool,
+) -> None:
+    api = disabled_harness_api
+    assert api.client.portal is not None
+    store = DatabaseUsageStore(api.persistence.database)
+    api.client.portal.call(store.append_usage, UsageBatch(records=(
+        _usage_record("alice", UsageKind.TOOL, UsageOutcome.SUCCESS, NOW),
+        _usage_record("bob", UsageKind.TOOL, UsageOutcome.SUCCESS, NOW),
+        _usage_record("bob", UsageKind.TOOL, UsageOutcome.SUCCESS, NOW - timedelta(hours=2)),
+    )))
+    start = NOW.replace(hour=11 if partial else 0)
+    end = NOW.replace(hour=0) + timedelta(days=1)
+    for path, count in ((ADMIN, 2 if partial else 3), (BASE, 1)):
+        response = api.client.get(
+            path + "/mcp/summary", headers=api.admin_headers(), params={"from": start.isoformat(), "to": end.isoformat()},
+        )
+        assert response.status_code == 200
+        summary = McpSummary.model_validate(response.json()).summary
+        assert summary.totals.tool.success == count
+        assert summary.daily[0].counts.total == count
+        assert [tool.count for tool in summary.top_tools] == [count]
 
 
 @pytest.mark.parametrize(("days", "tool_successes"), [(7, 1), (30, 2)])

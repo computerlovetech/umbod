@@ -75,14 +75,15 @@ initial=$(pods)
 test "$(wc -l <<< "$initial")" -eq 2
 first=$(head -1 <<< "$initial")
 second=$(tail -1 <<< "$initial")
-verify "$first" export-telemetry
-verify "$second" read-telemetry
+tool=$(verify "$first" export-telemetry)
+[[ "$tool" =~ ^replica-[0-9a-f]{32}$ ]]
+verify "$second" read-telemetry "$tool"
 for attempt in {1..30}; do
     projected=$(docker exec "$postgres" psql -U postgres -At -v ON_ERROR_STOP=1 -c "
         SELECT count(*) FROM analytics_logs l
         JOIN analytics_raw_batches r ON l.raw_batch_id = r.id
         JOIN analytics_projection_evidence e ON e.receipt_id = r.id AND e.position = l.raw_record_index
-        WHERE l.event_name = 'replica.analytics.check' AND r.projection_state = 'completed'
+        WHERE l.event_name = 'codex.tool_result' AND l.tool_name = '$tool' AND r.projection_state = 'completed'
           AND e.owner_id = r.owner_id AND l.owner_id = r.owner_id AND e.signal = 'logs'")
     if [[ "$projected" == 1 ]]; then break; fi
     sleep 1
@@ -99,6 +100,6 @@ verify "$second" read "$node"
 replacement=$(pods | grep -Fxv "$second")
 test "$replacement" != "$first"
 verify "$replacement" read "$node"
-verify "$replacement" read-telemetry
+verify "$replacement" read-telemetry "$tool"
 oauth "$replacement" replay < "$workspace/attempt"
 "${kube[@]}" exec "$replacement" -c api -- umbod migrate status --check

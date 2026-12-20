@@ -28,7 +28,7 @@ test('uses owned report snapshots to filter and inspect entries without admin co
     expect(target.textContent).not.toContain('Collection settings');
     const reportLink = target.querySelector<HTMLAnchorElement>('a.report-row');
     expect(reportLink?.textContent).toContain('Agent-reported trigger: user requested');
-    expect(reportLink?.getAttribute('href')).toBe(`/insights/agent-behaviour?report=${api.rows[0].report_id}`);
+    expect(reportLink?.getAttribute('href')).toBe(`/dashboard/agent-behaviour?report=${api.rows[0].report_id}`);
     const reportId = new URL(reportLink!.href).searchParams.get('report');
     await unmount(component);
     component = mount(PersonalAgentBehaviourView, { target, props: { state, reportId } });
@@ -36,7 +36,7 @@ test('uses owned report snapshots to filter and inspect entries without admin co
     expect(target.textContent).toContain('Agent-reported trigger: user requested');
     expect(target.textContent).not.toContain('Delete entry');
     expect(target.querySelector('dialog')).toBeNull();
-    expect(target.querySelector('a.admin-back-link')?.getAttribute('href')).toBe('/insights/agent-behaviour');
+    expect(target.querySelector('a.admin-back-link')?.getAttribute('href')).toBe('/dashboard/agent-behaviour');
     await unmount(component);
     component = mount(PersonalAgentBehaviourView, { target, props: { state } });
     await vi.waitFor((): void => expect(list).toHaveBeenCalledTimes(2));

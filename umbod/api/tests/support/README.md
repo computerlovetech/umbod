@@ -12,6 +12,7 @@ description: Test-only adapters and acceptance drivers for backend behavior test
 - [admin_overview.py](./admin_overview.py) — In-memory administration snapshot reader.
 - [administrator_configuration.py](./administrator_configuration.py) — In-memory administrator connector configuration catalogue.
 - [approval_nonces.py](./approval_nonces.py) — In-memory approval nonce consumption.
+- [collector_activity.py](./collector_activity.py) — Current UTC windows and uniquely identified OTLP tool exports for Activity tests.
 - [configuration.py](./configuration.py) — Isolated application settings, in-memory current configurations and unavailable-secret adapter.
 - [connector_plugins.py](./connector_plugins.py) — Connector plugin test support.
 - [downstream_mcp_aggregates.py](./downstream_mcp_aggregates.py) — Database-backed connector aggregate arrangements.
@@ -33,7 +34,7 @@ description: Test-only adapters and acceptance drivers for backend behavior test
 - [rest_metrics.py](./rest_metrics.py) — In-memory REST request metrics.
 - [signals.py](./signals.py) — Captured signal receiver failures.
 - [sqlite_boundaries.py](./sqlite_boundaries.py) — AST-based test classification and SQLite boundary diagnostics.
-- [telemetry_analytics.py](./telemetry_analytics.py) — In-memory telemetry aggregation reader and normalized log inputs.
-- [telemetry_runtime.py](./telemetry_runtime.py) — Real memory database-backed analytics ingestion, query, and lifecycle support.
+- [telemetry_authentication.py](./telemetry_authentication.py) — Collector token verification and test owner identity.
+- [telemetry_runtime.py](./telemetry_runtime.py) — In-memory telemetry ingestion, stored records, Activity projections and runtime lifecycle.
 - [capability_operations.py](./capability_operations.py) — Activation and invocation policy operations for capability requests.
 - [user_profiles.py](./user_profiles.py) — Fixed user profile provider.

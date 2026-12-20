@@ -29,6 +29,7 @@ from umbod.rest.main import create_app_with_shared_persistence
 ISSUER = "https://activity.identity.test/"
 NOW = datetime(2026, 11, 12, 12, tzinfo=timezone.utc)
 BASE = "/api/me/activity"
+ADMIN = "/api/admin/activity"
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,17 @@ class ActivityApi:
     signing_key: rsa.RSAPrivateKey
     settings: AppConfig
     persistence: PersistenceRuntime
+
+    @property
+    def admin_app(self) -> FastAPI:
+        root = self.client.app
+        assert isinstance(root, FastAPI)
+        app = next(route.app for route in root.routes if isinstance(route, Mount) and route.path == "/api/admin")
+        assert isinstance(app, FastAPI)
+        return app
+
+    def admin_headers(self, subject: str = "alice") -> dict[str, str]:
+        return self.headers(subject, groups=(self.settings.admin_authentication.required_membership,))
 
     def headers(
         self, subject: str, issuer: str = ISSUER, groups: tuple[str, ...] = ("members",),
@@ -74,11 +86,15 @@ def _verifier(key: rsa.RSAPrivateKey) -> ProductionJwksJwtVerifier:
 
 class FixtureCollectionReader:
     async def read_collection(self, query: CollectionQuery) -> tuple[ReceiptBucket, ...]:
-        if query.owner.owner_id != analytics_owner_id(ISSUER, "alice"):
+        count = sum(
+            quantity for subject, quantity in (("alice", 2), ("charlie", 1))
+            if query.owner.includes(analytics_owner_id(ISSUER, subject))
+        )
+        if not count:
             return ()
         return tuple(
             ReceiptBucket(
-                signal=signal, state="pending", count=2,
+                signal=signal, state="pending", count=count,
                 first_receipt_at=query.window.start, last_receipt_at=query.window.end - timedelta(seconds=1),
             )
             for signal in query.signals
@@ -114,7 +130,9 @@ def _mounted_activity_api(
     with TestClient(root) as client:
         assert client.portal is not None
         try:
-            yield ActivityApi(client, personal, signing_key, settings, persistence)
+            api = ActivityApi(client, personal, signing_key, settings, persistence)
+            api.admin_app.dependency_overrides[get_activity_clock] = _provide_clock
+            yield api
         finally:
             client.portal.call(analytics.shutdown)
             client.portal.call(persistence.shutdown)

@@ -5,7 +5,7 @@ from pydantic import ConfigDict, Field, PositiveInt, model_validator
 
 from umbod.core.telemetry import TelemetrySignal
 from umbod.core.telemetry.analytics.models import TimeRange, UtcDatetime
-from umbod.core.telemetry.analytics.write_models import OwnedLog
+from umbod.core.telemetry.reporting import OwnerScope
 
 from umbod.proxies import Model
 
@@ -25,7 +25,7 @@ class CollectionWindow(TimeRange):
 
 
 class CollectionQuery(CollectionModel):
-    owner: OwnedLog
+    owner: OwnerScope
     window: CollectionWindow
     as_of: UtcDatetime
     signals: Annotated[tuple[TelemetrySignal, ...], Field(min_length=1, max_length=len(TelemetrySignal))]

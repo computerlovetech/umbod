@@ -10,13 +10,10 @@ from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
 from umbod.core.telemetry import TelemetrySink
 from umbod.core.telemetry.analytics import (
-    InstanceScope,
-    LogCountQuery,
     LogDimension,
-    NoTimeBuckets,
     TelemetryAnalyticsRuntime,
     TelemetryAnalyticsUnavailable,
-    TimeRange,
+    PresentDimensionValue,
 )
 from umbod.rest.telemetry import application as telemetry_application
 from umbod.infrastructure import create_telemetry_app
@@ -76,22 +73,6 @@ async def test_standalone_collector_retains_protobuf_logs_across_application_rec
             }
         ]
     )
-    query = LogCountQuery(
-        scope=InstanceScope(kind="instance"),
-        time_range=TimeRange(
-            start=datetime(2026, 1, 1, tzinfo=timezone.utc),
-            end=datetime(2026, 1, 2, tzinfo=timezone.utc),
-        ),
-        filters=(),
-        group_by=(
-            LogDimension.SOURCE,
-            LogDimension.EVENT_NAME,
-            LogDimension.SESSION_ID,
-            LogDimension.TOOL_NAME,
-        ),
-        bucketing=NoTimeBuckets(kind="none"),
-        pagination={"limit": 10, "offset": 0},
-    )
     persistence = create_inmemory_runtime()
     selected_settings: list[AppConfig] = []
 
@@ -128,17 +109,18 @@ async def test_standalone_collector_retains_protobuf_logs_across_application_rec
         recreated = create_telemetry_app(settings)
         async with recreated.router.lifespan_context(recreated):
             with pytest.raises(TelemetryAnalyticsUnavailable):
-                await previous_reader.count_logs(query)
+                await previous_reader.records()
             reader = recreated.dependency_overrides[get_analytics_reader]()
-            result = await reader.count_logs(query)
-            assert len(result.rows) == 1
-            assert result.rows[0].count == 1
-            assert tuple(group.value.value for group in result.rows[0].groups) == (
-                "hermes-agent",
-                "tool.completed",
-                "session-1",
-                "shell",
-            )
+            record, = await reader.records()
+            assert record.occurred_at == datetime(2026, 1, 1, 0, 10, tzinfo=timezone.utc)
+            dimensions = {
+                group.dimension: group.value.value
+                for group in record.dimensions if isinstance(group.value, PresentDimensionValue)
+            }
+            assert dimensions[LogDimension.SOURCE] == "hermes-agent"
+            assert dimensions[LogDimension.EVENT_NAME] == "tool.completed"
+            assert dimensions[LogDimension.SESSION_ID] == "session-1"
+            assert dimensions[LogDimension.TOOL_NAME] == "shell"
             assert reader is not previous_reader
         assert len(selected_settings) == 2
         assert all(config is settings for config in selected_settings)

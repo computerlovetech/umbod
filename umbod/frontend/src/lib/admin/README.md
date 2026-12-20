@@ -6,8 +6,6 @@ description: "Administration contracts, browser clients and feature state for co
 
 # Files
 
-- [Log analytics](./analytics/README.md) — Instance-wide log-count query contracts and feature state.
-
 - [capability-catalogs.ts](./capability-catalogs.ts) — Prompt and resource catalogue contracts.
 - [capability-catalogs.spec.ts](./capability-catalogs.spec.ts) — Catalogue contract tests.
 - [Tool exposure](./tool-exposure.ts) — Revisioned policies, built-in provider capabilities and catalogue contracts.

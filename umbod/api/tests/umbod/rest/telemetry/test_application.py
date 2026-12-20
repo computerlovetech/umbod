@@ -1,7 +1,6 @@
 import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx2
@@ -12,7 +11,7 @@ from fastapi.testclient import TestClient
 from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, RestConfig, RuntimeConfig, TelemetryAnalyticsConfig
 from umbod.core.telemetry import TelemetryExport, TelemetrySink
-from umbod.core.telemetry.analytics import InstanceScope, LogCountQuery, NoTimeBuckets, TelemetryAnalyticsRuntime, TelemetryAnalyticsUnavailable, TimeRange
+from umbod.core.telemetry.analytics import TelemetryAnalyticsRuntime, TelemetryAnalyticsUnavailable
 from umbod.rest.telemetry import application as telemetry_application
 from umbod.rest.main import create_app
 from umbod.infrastructure import create_telemetry_app
@@ -82,14 +81,6 @@ async def test_standalone_analytics_retains_records_across_application_reconstru
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = collector_settings()
-    query = LogCountQuery(
-        scope=InstanceScope(kind="instance"),
-        time_range=TimeRange(
-            start=datetime(1970, 1, 1, tzinfo=timezone.utc),
-            end=datetime(3000, 1, 1, tzinfo=timezone.utc),
-        ),
-        filters=(), group_by=(), bucketing=NoTimeBuckets(kind="none"), pagination={"limit": 10, "offset": 0},
-    )
     persistence = create_inmemory_runtime()
     selected_settings: list[AppConfig] = []
 
@@ -116,14 +107,14 @@ async def test_standalone_analytics_retains_records_across_application_reconstru
                 )
                 assert response.status_code == 200
                 reader = app.dependency_overrides[get_analytics_reader]()
-                assert (await reader.count_logs(query)).rows[0].count == 1
+                assert len(await reader.records()) == 1
                 assert len(sink.exports) == 1
         recreated = create_telemetry_app(settings)
         async with recreated.router.lifespan_context(recreated):
             with pytest.raises(TelemetryAnalyticsUnavailable):
-                await reader.count_logs(query)
+                await reader.records()
             recreated_reader = recreated.dependency_overrides[get_analytics_reader]()
-            assert (await recreated_reader.count_logs(query)).rows[0].count == 1
+            assert len(await recreated_reader.records()) == 1
             assert recreated_reader is not reader
         assert len(selected_settings) == 2
         assert all(config is settings for config in selected_settings)

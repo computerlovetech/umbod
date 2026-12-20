@@ -9,7 +9,7 @@ description: "FastAPI delivery for administration, authenticated users, system e
 - [setup_privacy.py](./setup_privacy.py) — Prevent caching, referrer disclosure and redirects on private connector and skill source reviews.
 - [config.py](./config.py) — REST, CORS, authentication, and user profile settings.
 - [__init__.py](./__init__.py) — Deferred package exports preserving original owner identities.
-- [activity/](./activity/README.md) — Personal operation reports, conversations, usage and collection health.
+- [activity/](./activity/README.md) — Personal and administrator operation reports, conversations, usage and collection health.
 - [admin_overview/](./admin_overview/README.md) — Overview metadata summary.
 - [agent_behaviour/](./agent_behaviour/README.md) — Published behaviour configuration and administrator-only self-report inspection.
 - [skills/](./skills/README.md) — Administrator-only source configuration, publication, and group skill grants.
@@ -37,7 +37,6 @@ description: "FastAPI delivery for administration, authenticated users, system e
 - [system_settings/](./system_settings/README.md) — Administrator settings sections and deployment defaults.
 - [telemetry/](./telemetry/README.md) — OTLP receiver.
 - [telemetry_setup/](./telemetry_setup/README.md) — Authenticated discovery of the instance-configured public logs endpoint.
-- [telemetry_analytics/](./telemetry_analytics/README.md) — Instance-wide administrator counts and owner-scoped personal log counts.
 - [personal_access_tokens/](./personal_access_tokens/README.md) — General token issuance with explicit resource permissions and owner-scoped lifecycle management.
 - [user_catalogue/](./user_catalogue/README.md) — Cross-kind user catalogue.
 - [users/](./users/) — Unified authenticated profile, UI capabilities and profile enrichment.

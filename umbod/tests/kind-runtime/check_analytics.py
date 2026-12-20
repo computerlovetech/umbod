@@ -1,55 +1,15 @@
-import asyncio
 import json
 import os
 import sqlite3
 import subprocess
-from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
-from umbod.config import AppConfig, load_server_app_config
+from umbod.config import load_server_app_config
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
-from umbod.core.telemetry.analytics import (
-    analytics_owner_id,
-    DimensionFilter,
-    InstanceScope,
-    LogCountQuery,
-    LogDimension,
-    NoTimeBuckets,
-    OwnersScope,
-    TimeRange,
-)
-from umbod.infrastructure import create_configured_analytics_runtime
-
-
-async def verify_log_counts(config: AppConfig) -> None:
-    runtime = create_configured_analytics_runtime(config)
-    try:
-        await runtime.ensure_ready()
-        query = LogCountQuery(
-            scope=InstanceScope(kind="instance"),
-            time_range=TimeRange(
-                start=datetime(1970, 1, 1, tzinfo=timezone.utc),
-                end=datetime(3000, 1, 1, tzinfo=timezone.utc),
-            ),
-            filters=(DimensionFilter(dimension=LogDimension.SOURCE, values=("umbod-otlp-runtime",)),),
-            group_by=(LogDimension.SOURCE,),
-            bucketing=NoTimeBuckets(kind="none"),
-            pagination={"limit": 10, "offset": 0},
-        )
-        reader = runtime.create_reader()
-        result = await reader.count_logs(query)
-        assert result.has_more is False
-        assert len(result.rows) == 1
-        assert result.rows[0].count == 2
-        owner_query = LogCountQuery.model_validate(query.model_dump() | {
-            "scope": OwnersScope(kind="owners", owner_ids=("untrusted-client",)),
-        })
-        assert (await reader.count_logs(owner_query)).rows == ()
-    finally:
-        await runtime.shutdown()
+from umbod.core.telemetry.analytics import analytics_owner_id
 
 
 def verify_signal_receipts(archive: sqlite3.Connection, expected_owner: str) -> None:
@@ -87,7 +47,6 @@ def verify_analytics() -> None:
     try:
         expected_owner = analytics_owner_id(LOCAL_DEVELOPMENT_ISSUER, config.admin_authentication.simulated_user_id)
         verify_signal_receipts(archive, expected_owner)
-        asyncio.run(verify_log_counts(config))
         rows = archive.execute(
             "SELECT raw.id, raw.raw_payload, raw.encoding, raw.owner_id, log.raw_record_index, log.normalization_json "
             "FROM analytics_logs AS log JOIN analytics_raw_batches AS raw ON raw.id = log.raw_batch_id "

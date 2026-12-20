@@ -10,6 +10,8 @@ from typing import Optional
 
 import httpx2
 
+from tests.support.collector_activity import activity_window, tool_export
+
 
 def _ports(count: int) -> tuple[int, ...]:
     sockets = [socket.socket() for _ in range(count)]
@@ -53,30 +55,24 @@ def _metrics_recorded(
     client: httpx2.Client, origin: str, samples: frozenset[str],
 ) -> Optional[httpx2.Response]:
     response = client.get(f"{origin}/metrics", timeout=0.5)
-    if response.status_code == 200 and samples.issubset(response.text.splitlines()):
+    lines = response.text.splitlines()
+    route = 'umbod_rest_requests_total{method="GET",route="/admin/activity/summary",status_class="2xx"} '
+    if response.status_code == 200 and samples.issubset(lines) and any(
+        line.startswith(route) and float(line.removeprefix(route)) >= 1 for line in lines
+    ):
         return response
     return None
 
 
 
-def _count(client: httpx2.Client, origin: str) -> int:
-    response = client.post(
-        f"{origin}/api/admin/telemetry/log-counts",
-        json={
-            "time_range": {
-                "start": "2026-01-01T00:00:00Z",
-                "end": "2026-01-02T00:00:00Z",
-            },
-            "filters": [],
-            "group_by": [],
-            "bucketing": {"kind": "none"},
-            "pagination": {"limit": 10, "offset": 0},
-        },
+def _activity_visible(client: httpx2.Client, origin: str) -> bool:
+    response = client.get(
+        f"{origin}/api/admin/activity/summary",
+        params={**activity_window(), "tool": "listener_check"},
         timeout=3,
     )
     assert response.status_code == 200, response.text
-    return response.json()["rows"][0]["count"]
-
+    return response.json()["totals"]["operations"] == 1
 
 
 def test_api_command_serves_private_collector_and_shared_analytics(
@@ -153,8 +149,8 @@ def test_api_command_serves_private_collector_and_shared_analytics(
                 response = client.post(f"{origins[0]}/v1/{signal}", json={}, timeout=3)
                 assert response.status_code == 404
             assert (
-                client.post(
-                    f"{origins[1]}/api/admin/telemetry/log-counts", json={}, timeout=3
+                client.get(
+                    f"{origins[1]}/api/admin/activity/summary", params=activity_window(), timeout=3
                 ).status_code
                 == 404
             )
@@ -175,30 +171,17 @@ def test_api_command_serves_private_collector_and_shared_analytics(
             token = created.json()["token"]
             exported = client.post(
                 f"{origins[1]}/v1/logs",
-                json={
-                    "resourceLogs": [
-                        {
-                            "scopeLogs": [
-                                {
-                                    "logRecords": [
-                                        {
-                                            "timeUnixNano": "1767226200000000000",
-                                            "eventName": "tool.completed",
-                                        }
-                                    ]
-                                }
-                            ]
-                        }
-                    ]
-                },
+                json=tool_export("listener_check"),
                 headers={"Authorization": f"Bearer {token}"},
                 timeout=3,
             )
             assert exported.status_code == 200, exported.text
-            assert _count(client, origins[0]) == 1
+            _wait_for(
+                lambda: _activity_visible(client, origins[0]), process, log,
+                timeout=5, description="collector activity visibility",
+            )
             metrics_origin = f"http://127.0.0.1:{rest_metrics}"
             expected_samples = frozenset({
-                'umbod_rest_requests_total{method="POST",route="/admin/telemetry/log-counts",status_class="2xx"} 1.0',
                 'umbod_collector_requests_total{method="POST",route="/v1/logs",status_class="2xx"} 1.0',
                 'umbod_collector_requests_total{method="POST",route="/v1/logs",status_class="4xx"} 1.0',
                 'umbod_collector_request_duration_seconds_count{method="POST",route="/v1/logs",status_class="2xx"} 1.0',

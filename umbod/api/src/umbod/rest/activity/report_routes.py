@@ -14,7 +14,7 @@ from umbod.config.secret_derivation import derive_secret
 from umbod.core.activity import reports
 from umbod.core.activity.relationships import OperationLinks
 from umbod.core.activity.report_snapshot import InvalidContinuation, ReportRead, ReportSnapshots
-from umbod.core.telemetry.analytics import OwnedLog, TelemetryAnalyticsReader, TelemetryAnalyticsUnavailable
+from umbod.core.telemetry.analytics import TelemetryAnalyticsReader, TelemetryAnalyticsUnavailable
 from umbod.core.telemetry.reporting import (
     ANY, Conversations, Dimension, Groups, Operations, OwnerScope, PageScope, Position, Selection, SnapshotExpired,
 )
@@ -22,7 +22,7 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.telemetry.dependencies import get_analytics_reader
 
-from .deps import get_activity_clock, get_harness_activity_owner
+from .deps import get_activity_clock, get_activity_scope
 from .report_models import (
     ConversationDetail, ConversationsQuery, DetailQuery, Discovery, DiscoveryQuery, OperationDetail,
     OperationsQuery, ReportQuery, Results, Summary, SummaryQuery,
@@ -65,11 +65,11 @@ def get_snapshots(
     return ReportSnapshots(reader, key, clock)
 
 
-def report_owner(request: Request, owner: Annotated[OwnedLog, Depends(get_harness_activity_owner)]) -> OwnerScope:
+def report_owner(request: Request, owner: Annotated[OwnerScope, Depends(get_activity_scope)]) -> OwnerScope:
     params = request.query_params
     if len(params.multi_items()) != len(params):
         raise RequestValidationError([])
-    return OwnerScope(owner_id=owner.owner_id)
+    return owner
 
 
 Owner = Annotated[OwnerScope, Depends(report_owner)]
@@ -91,7 +91,7 @@ def _metadata(read: ReportRead) -> dict[str, str | datetime]:
     }
 
 
-@router.get("/harnesses", operation_id="activity__harnesses")
+@router.get("/harnesses", name="activity__harnesses")
 async def discover(owner: Owner, snapshots: Snapshots, query: Annotated[DiscoveryQuery, Query()]) -> Discovery:
     del query
     read = await snapshots.read(owner, "")
@@ -114,14 +114,14 @@ def _summary(read: ReportRead, selection: Selection, query: SummaryQuery) -> Sum
     return Summary(**_metadata(read), window=selection.window, totals=totals, items=items, next_cursor=cursor, limit=query.limit)
 
 
-@router.get("/summary", operation_id="activity__summary")
+@router.get("/summary", name="activity__summary")
 async def summary(owner: Owner, snapshots: Snapshots, query: Annotated[SummaryQuery, Query()]) -> Summary:
     selection = _selection(query, owner)
     read = await snapshots.read(owner, query.snapshot or "")
     return await asyncio.to_thread(_summary, read, selection, query)
 
 
-@router.get("/operations", operation_id="activity__operations")
+@router.get("/operations", name="activity__operations")
 async def operations(
     owner: Owner, snapshots: Snapshots, query: Annotated[OperationsQuery, Query()],
 ) -> Results[reports.Operation]:
@@ -137,7 +137,7 @@ async def operations(
     )
 
 
-@router.get("/operations/{operation_id}", operation_id="activity__operation")
+@router.get("/operations/{operation_id}", name="activity__operation")
 async def operation_detail(
     operation_id: str, owner: Owner, snapshots: Snapshots, query: Annotated[DetailQuery, Query()],
 ) -> OperationDetail:
@@ -153,7 +153,7 @@ async def operation_detail(
     raise HTTPException(404, "Operation not found", headers={"Cache-Control": "no-store"})
 
 
-@router.get("/conversations", operation_id="activity__conversations")
+@router.get("/conversations", name="activity__conversations")
 async def conversations(
     owner: Owner, snapshots: Snapshots, query: Annotated[ConversationsQuery, Query()],
 ) -> Results[reports.Conversation]:
@@ -173,7 +173,7 @@ async def conversations(
     )
 
 
-@router.get("/conversations/{conversation_id}", operation_id="activity__conversation")
+@router.get("/conversations/{conversation_id}", name="activity__conversation")
 async def conversation_detail(
     conversation_id: str, owner: Owner, snapshots: Snapshots, query: Annotated[ReportQuery, Query()],
 ) -> ConversationDetail:

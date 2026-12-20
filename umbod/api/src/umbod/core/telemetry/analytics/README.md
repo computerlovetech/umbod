@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Telemetry analytics
-description: Backend-neutral log counting contracts and validated aggregation models.
+description: Backend-neutral telemetry storage contracts and Activity projection reads.
 ---
 
 # Files
@@ -11,7 +11,7 @@ description: Backend-neutral log counting contracts and validated aggregation mo
 - [Public exports](__init__.py) — Supported analytics contract types and errors.
 - [Ports](ports.py) — Backend-neutral reader, writer, and runtime boundaries.
 - [Write models](write_models.py) — Owner-scoped raw signal receipts, normalized logs and atomic write batches.
-- [Models](models.py) — Immutable paginated queries, dimensions, scopes, time buckets, and count results.
+- [Models](models.py) — Validated dimensions, UTC time ranges and immutable analytics models.
 - [Backfill](backfill.py) — Bounded receipt-window selection and replay port.
 - [Replay](replay.py) — Internal preview and apply operations and sanitized replay summaries.
 - [Errors](errors.py) — Unavailable analytics readers.

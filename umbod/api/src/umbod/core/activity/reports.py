@@ -139,7 +139,11 @@ def _selected(
     selection: Selection, activities: tuple[Activity, ...]
 ) -> tuple[Activity, ...]:
     return tuple(
-        {item.id: item for item in activities if selection.matches(item)}.values()
+        {
+            (item.evidence.owner, item.id): item
+            for item in activities
+            if selection.matches(item)
+        }.values()
     )
 
 
@@ -188,7 +192,7 @@ def groups(
 ) -> tuple[Group, ...]:
     selected = _selected(selection, activities)
     owned = tuple(
-        point for point in points if point.evidence.owner == selection.owner.owner_id
+        point for point in points if selection.owner.includes(point.evidence.owner)
     )
     result: list[Group] = []
     for row in rows(selection, selected, owned, dimension):

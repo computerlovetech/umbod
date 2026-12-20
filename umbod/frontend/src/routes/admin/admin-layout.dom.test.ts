@@ -58,7 +58,6 @@ const destinations = [
   ['/admin/connectors/example/configuration', 'Connectors', false],
   ['/admin/access/permissions/filesystem', 'Access', true],
   ['/admin/skill-sources', 'Skill Sources', true],
-  ['/admin/insights/logs', 'Insights', true],
   ['/admin/agent-diagnostics', 'Agent diagnostics', true],
   ['/admin/system-settings', 'System settings', true],
   ['/admin/%73ystem-settings', 'System settings', true]
@@ -94,14 +93,9 @@ test('preserves scroll within a feature but resets it when a different feature o
   await tick();
   expect(content.scrollTop).toBe(100);
 
-  route.url.pathname = '/admin/insights/logs';
-  await tick();
-  expect(content.scrollTop).toBe(0);
-
-  content.scrollTop = 100;
   route.url.pathname = '/admin/agent-diagnostics';
   await tick();
-  expect(content.scrollTop).toBe(100);
+  expect(content.scrollTop).toBe(0);
 });
 
 test('blocks content during cross-scope loads but not same-scope or shallow navigation', async (): Promise<void> => {

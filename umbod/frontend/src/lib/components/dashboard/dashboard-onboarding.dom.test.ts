@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { mountWorkspace } from '#lib/components/workspace/mount-workspace.test-support.js';
 import { unmount } from 'svelte';
-import { dashboardActivityApi } from '#lib/insights/activity/activity.test-support.js';
+import { dashboardActivityApi } from '#lib/dashboard/activity/activity.test-support.js';
 import { InMemoryWorkspaceApi } from '#lib/workspace/in-memory-api.test-support.js';
 import Dashboard from './Dashboard.svelte';
 
@@ -25,7 +25,10 @@ describe('Dashboard onboarding entry', () => {
         })
       }
     }, '/dashboard');
-    await vi.waitFor(() => expect(document.querySelector('[aria-label="Selection totals"]')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="MCP request outcomes"]')).not.toBeNull());
+    const tabs = document.querySelector('nav[aria-label="Dashboard views"]');
+    expect(tabs?.querySelector('[aria-current="page"]')?.textContent).toBe('Activity');
+    expect(tabs?.querySelector('a[href="/dashboard/agent-behaviour"]')?.textContent).toBe('Agent behaviour');
     expect(document.querySelector('h1')?.textContent).toBe('Dashboard');
     expect(document.querySelector('a[href="/getting-started"]')?.textContent?.trim()).toBe('Getting started');
     expect(document.querySelector('[aria-label="MCP setup"]')).toBeNull();

@@ -40,14 +40,12 @@ describe('admin shell logout', () => {
     expect(shell.body).toContain('href="/dashboard"');
     expect(shell.body).not.toContain('Administration</a>');
     expect(shell.body).not.toContain('href="/admin"');
-    expect(shell.body).toContain('href="/admin/insights/agent-behaviour"');
     expect(shell.body).toContain('href="/admin/agent-diagnostics"');
-    expect(shell.body).not.toContain('href="/admin/analytics"');
     expect(shell.body).not.toContain('href="/admin/agent-behaviour"');
     expect(shell.body).toContain('href="/admin/connectors"');
     expect(shell.body).toContain('href="/admin/access"');
     expect(Array.from(document.querySelectorAll('nav a'), (link): string => link.textContent.trim())).toEqual([
-      'Connectors', 'Skill Sources', 'Access', 'Insights', 'Agent diagnostics', 'System settings'
+      'Connectors', 'Skill Sources', 'Access', 'Agent diagnostics', 'System settings'
     ]);
     expect(document.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
     expect(document.querySelector('nav a[aria-current="page"]')?.getAttribute('href')).toBe('/admin/connectors');

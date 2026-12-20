@@ -1,6 +1,7 @@
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from time import monotonic, sleep, time_ns
 from uuid import uuid4
 
 import httpx2
@@ -40,8 +41,9 @@ def verify_collector(api: httpx2.Client, collector: httpx2.Client) -> None:
     issued = response.json()
     try:
         collector.headers["Authorization"] = "Bearer " + issued["token"]
-        for path in ("/api/admin/telemetry/log-counts", "/system/health", "/mcp"):
-            assert collector.post(path, json={}).status_code == 404
+        for path in ("/api/admin/activity/summary", "/system/health"):
+            assert collector.get(path).status_code == 404
+        assert collector.post("/mcp", json={}).status_code == 404
         for signal in SIGNALS:
             assert collector.post("/v1/" + signal, json={}).status_code == 200
         verify_shared_analytics(api, collector)
@@ -50,24 +52,35 @@ def verify_collector(api: httpx2.Client, collector: httpx2.Client) -> None:
 
 
 def verify_shared_analytics(api: httpx2.Client, collector: httpx2.Client) -> None:
-    source = "helm-cohost-" + uuid4().hex
+    tool = "helm-cohost-" + uuid4().hex
     payload = {"resourceLogs": [{
-        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": source}}]},
+        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "codex"}}]},
         "scopeLogs": [{"logRecords": [{
-            "timeUnixNano": "1767226200000000000",
-            "body": {"stringValue": "shared analytics check"},
+            "timeUnixNano": str(time_ns()),
+            "eventName": "codex.tool_result",
+            "attributes": [
+                {"key": "tool.name", "value": {"stringValue": tool}},
+                {"key": "success", "value": {"boolValue": True}},
+            ],
         }]}],
     }]}
     assert collector.post("/v1/logs", json=payload).status_code == 200
-    response = api.post("/api/admin/telemetry/log-counts", json={
-        "time_range": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"},
-        "filters": [{"dimension": "source", "values": [source]}],
-        "group_by": [],
-        "bucketing": {"kind": "none"},
-        "pagination": {"limit": 10, "offset": 0},
-    })
-    assert response.status_code == 200, response.status_code
-    assert response.json() == {"rows": [{"groups": [], "count": 1, "bucket": {"kind": "none"}}], "has_more": False}
+    now = datetime.now(timezone.utc)
+    selection = {
+        "from": (now - timedelta(minutes=5)).isoformat(),
+        "to": (now + timedelta(minutes=5)).isoformat(),
+        "tool": tool, "operation": "execute_tool", "outcome": "success",
+    }
+    deadline = monotonic() + 30
+    while True:
+        response = api.get("/api/admin/activity/summary", params=selection)
+        assert response.status_code == 200, response.status_code
+        count = response.json()["totals"]["tool_executions"]
+        if count:
+            assert count == 1
+            return
+        assert monotonic() < deadline, "Collector export missing from Activity"
+        sleep(0.25)
 
 
 if __name__ == "__main__":

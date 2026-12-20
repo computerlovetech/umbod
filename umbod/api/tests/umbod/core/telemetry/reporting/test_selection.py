@@ -100,6 +100,21 @@ def test_shared_token_evidence_cannot_be_selected_as_personal_activity() -> None
         OwnerScope(owner_id="unowned")
 
 
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"all_owned": True},
+        {"owner_id": "unowned", "all_owned": True},
+        {"owner_id": " ", "all_owned": True},
+        {"owner_id": "reader", "all_owned": "true"},
+        {"owner_id": "reader", "all_owned": 1},
+    ],
+)
+def test_all_owned_requires_valid_reader_and_explicit_boolean(values: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="validation error"):
+        OwnerScope.model_validate(values)
+
+
 def test_blank_owner_rejected() -> None:
     with pytest.raises(ValueError, match="nonblank"):
         OwnerScope(owner_id=" ")

@@ -1,10 +1,10 @@
 ---
-description: Turn on the private OTLP collector and log analytics so agents can send logs to Umbod.
+description: Turn on the private OTLP collector and analytics storage so agents can send logs to Umbod.
 ---
 
 # Collect telemetry
 
-Let agents send their logs to Umbod so you can see what they do in [Insights](../use/insights.md). Collection is off by default.
+Let agents send their logs to Umbod so you can see what they do in [Dashboard](../use/dashboard.md). Collection is off by default.
 
 !!! warning "Logs can contain prompts and personal data"
     Umbod stores what agents send and does not redact it. Decide who may see it and how long you keep it before you turn this on.
@@ -26,7 +26,7 @@ Let agents send their logs to Umbod so you can see what they do in [Insights](..
 2. Run the `helm upgrade --install` command from [Install](install.md#4-install) again.
 3. Make the collector reachable for your agents at `publicBaseUrl`, over HTTPS. It is the `umbod-telemetry` Service on port `4318`. Keep it off the public Umbod ingress.
 
-`telemetry.enabled` turns on the collector. `config.telemetryAnalytics.enabled` stores the logs so the reports in [Insights](../use/insights.md) work. `publicBaseUrl` only tells the installer where to point agents.
+`telemetry.enabled` turns on the collector. `config.telemetryAnalytics.enabled` stores logs for **Dashboard → Activity**. `publicBaseUrl` only tells the installer where to point agents.
 
 ## Analytics storage
 
@@ -53,9 +53,9 @@ Use a separate personal token for each user's exporter. For OAuth, the workspace
 
 When upgrading, remove `telemetry.bearerTokenSecret` and the old shared secret. Switch exporters to user credentials before upgrading. Existing unowned records stay unowned. Only local development can explicitly allow requests without credentials; supplied credentials are always verified.
 
-Umbod attributes exports to the verified issuer and subject, not to names in the payload. Only logs feed current log reports. A log dimension containing a NUL character is treated as missing; the original payload is unchanged when archived. By default the collector sends exports to standard output. Enabling the all-signal archive replaces that output with durable storage.
+Umbod attributes exports to the verified issuer and subject, not to names in the payload. A log dimension containing a NUL character is treated as missing; the original payload is unchanged when archived. By default the collector sends exports to standard output. Enabling the all-signal archive replaces that output with durable storage.
 
-**Check:** send one test log and expect `200`. It then shows up in **Administration → Insights → Log analytics**.
+**Check:** run a tool in a connected agent and confirm the collector returns `200` for its log export. Look for the execution in **Dashboard → Activity → Tools**. A successful export alone does not mean Umbod recognized an operation.
 
 | Response | Cause |
 | --- | --- |
@@ -79,7 +79,7 @@ Reprocess logs with `umbod telemetry backfill --from <time> --to <time>`. It pre
 
 ## Background processing
 
-All-signal archival starts a worker that processes retained, unexpired batches, including earlier archived logs. It stores mapped activities and their evidence separately from the current reports. Matching execution or trace identities can combine evidence from logs and spans. Conflicting measurements are marked unavailable rather than added together. Supported GenAI token counters and histograms are stored as measurements, never as individual operations. Other metrics remain unmapped. Raw retention does not delete derived activities or measurements. Schema upgrades preserve completed projections; they do not reprocess historical receipts. Turning off all-signal archival pauses processing; raw retention continues while analytics is enabled.
+All-signal archival starts a worker that processes retained, unexpired batches, including earlier archived logs. It stores mapped activities and their evidence for Activity reports. Matching execution or trace identities can combine evidence from logs and spans. Conflicting measurements are marked unavailable rather than added together. Supported GenAI token counters and histograms are stored as measurements, never as individual operations. Other metrics remain unmapped. Raw retention does not delete derived activities or measurements. Schema upgrades preserve completed projections; they do not reprocess historical receipts. Turning off all-signal archival pauses processing; raw retention continues while analytics is enabled.
 
 A worker claims one batch for 60 seconds. If the process stops, another worker using the same database can reclaim it when the lease expires. The old worker cannot publish after losing the lease. After five unsuccessful attempts the batch is isolated; an integrity failure isolates it immediately. Once the cause is resolved, run `umbod telemetry retry --batch-id <id>` with the server configuration to requeue a failed batch before retention expires. This cannot requeue completed batches.
 
@@ -87,7 +87,7 @@ PostgreSQL workers use the database clock and skip locked receipts. No leader el
 
 ## Check collection
 
-`GET /api/me/activity/collection` reports retained batches for the signed-in account. Supply RFC 3339 timestamps for `from` (inclusive) and `to` (exclusive), up to 90 days apart. Optionally select a single `signal`: `logs`, `metrics` or `traces`.
+`GET /api/me/activity/collection` reports retained batches for the signed-in account. Administrators can use `GET /api/admin/activity/collection` to include all users’ batches. Supply RFC 3339 timestamps for `from` (inclusive) and `to` (exclusive), up to 90 days apart. Optionally select a single `signal`: `logs`, `metrics` or `traces`.
 
 Counts are grouped by signal and processing state, not by operation. The report includes the last receipt time and the age of the oldest pending batch in that window. Unowned traffic and expired batches are excluded. An empty result does not prove that no exports arrived. The report does not yet identify gaps or attribute receipts to harnesses.
 

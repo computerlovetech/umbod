@@ -76,7 +76,7 @@
   </div>
   <div class="pattern-status">
     <p>{state.enabledPatternCount} enabled {state.enabledPatternCount === 1 ? 'pattern' : 'patterns'}</p>
-    <a class="admin-back-link" href={resolve('/admin/(agent-insights)/agent-diagnostics')}>Manage patterns <span aria-hidden="true">→</span></a>
+    <a class="admin-back-link" href={resolve('/admin/agent-diagnostics')}>Manage patterns <span aria-hidden="true">→</span></a>
   </div>
 </section>
 

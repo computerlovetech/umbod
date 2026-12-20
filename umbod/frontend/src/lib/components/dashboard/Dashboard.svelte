@@ -2,27 +2,31 @@
   import { onMount, onDestroy } from 'svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { browserTransport, navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
-  import PersonalActivity from '#lib/components/personal/activity/PersonalActivity.svelte';
+  import PeriodActions from './activity/PeriodActions.svelte';
+  import DashboardFrame from './DashboardFrame.svelte';
+  import Activity from '#lib/components/dashboard/activity/Activity.svelte';
   import { DashboardActivityState } from '#lib/dashboard/state/dashboard-activity-state.svelte.js';
-  import type { ActivityApi } from '#lib/insights/activity/domain/activity-api.js';
-  import { createActivityApi } from '#lib/insights/activity/infrastructure/activity-api.js';
+  import type { ActivityApi, ActivityScope } from '#lib/dashboard/activity/domain/activity-api.js';
+  import { createActivityApi } from '#lib/dashboard/activity/infrastructure/activity-api.js';
   import { useWorkspace } from '#lib/workspace/workspace-context.js';
 
   let {
-    createApi = (): ActivityApi => createActivityApi(browserTransport()),
+    createApi = (scope: ActivityScope): ActivityApi => createActivityApi(browserTransport(), scope),
     signIn = navigateToSignIn
   }: {
-    createApi?: () => ActivityApi;
+    createApi?: (scope: ActivityScope) => ActivityApi;
     signIn?: () => void;
   } = $props();
 
   const workspace = useWorkspace();
 
   function createState(): DashboardActivityState {
-    return new DashboardActivityState(createApi(), workspace);
+    return new DashboardActivityState(createApi, workspace);
   }
 
   const dashboard = createState();
+  const access = $derived(workspace.access.adminAccess === 'sign-in' ? 'sign-in' : dashboard.activity?.access);
+  const activity = $derived(access === 'allowed' ? dashboard.activity : undefined);
   onDestroy(workspace.registerDisposal(dashboard.dispose));
   $effect.pre(dashboard.observeAccount);
 
@@ -45,16 +49,18 @@
 <svelte:window onfocus={observeFocus} />
 <svelte:document onvisibilitychange={() => dashboard.observeVisibility(document.visibilityState === 'visible')} />
 
-<div class="dashboard">
-  <h1 class="admin-title">Dashboard</h1>
-  {#if dashboard.activity?.access === 'sign-in' || workspace.access.adminAccess === 'sign-in'}
+<DashboardFrame activeId="activity">
+  {#snippet actions()}
+    {#if activity}<PeriodActions state={activity} />{/if}
+  {/snippet}
+  {#if access === 'sign-in'}
     <p class="admin-message" role="status">Sign in to view your activity.</p>
     <Button onclick={handleSignIn}>Sign in</Button>
-  {:else if dashboard.activity?.access === 'forbidden'}
+  {:else if access === 'forbidden'}
     <p class="admin-message" role="alert">Access to activity is unavailable.</p>
     <Button onclick={dashboard.revalidate}>Try again</Button>
-  {:else if dashboard.activity}
-    <PersonalActivity state={dashboard.activity} />
+  {:else if activity}
+    <Activity state={activity} />
   {:else if dashboard.checking || workspace.personalChecking}
     <p class="admin-message" role="status">Loading activity…</p>
   {:else if workspace.personalUnavailable}
@@ -63,8 +69,4 @@
   {:else}
     <p class="admin-message" role="status">A verified account is required to view your activity.</p>
   {/if}
-</div>
-
-<style>
-  .dashboard { min-width: 0; }
-</style>
+</DashboardFrame>

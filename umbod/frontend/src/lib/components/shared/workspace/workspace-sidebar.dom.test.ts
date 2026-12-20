@@ -93,8 +93,8 @@ describe('contextual sidebar rendering', (): void => {
     await tick();
     const links = Array.from(document.querySelectorAll('nav a'));
     expect(links.map((link): string => link.textContent.trim())).toEqual(allowed
-      ? ['Dashboard', 'Connectors', 'Files', 'Insights', 'Getting started', 'Administration']
-      : ['Dashboard', 'Connectors', 'Files', 'Insights', 'Getting started']);
+      ? ['Dashboard', 'Connectors', 'Files', 'Getting started', 'Administration']
+      : ['Dashboard', 'Connectors', 'Files', 'Getting started']);
     for (const link of links) {
       expect(link.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
       expect(link.querySelector('svg')?.getAttribute('focusable')).toBe('false');
@@ -106,7 +106,7 @@ describe('contextual sidebar rendering', (): void => {
     expect(document.querySelector('h1')?.textContent).toBe('Existing files page');
   });
 
-  test.each(['connectors', 'skillSources', 'access', 'insights', 'agentDiagnostics', 'systemSettings'] as const)('administration selects %s while preserving the page and identity frame', async (activeItem): Promise<void> => {
+  test.each(['connectors', 'skillSources', 'access', 'agentDiagnostics', 'systemSettings'] as const)('administration selects %s while preserving the page and identity frame', async (activeItem): Promise<void> => {
     component = mount(AdminShell, {
       target: document.body,
       props: {
@@ -117,7 +117,7 @@ describe('contextual sidebar rendering', (): void => {
     await tick();
     const links = Array.from(document.querySelectorAll('nav[aria-label="Administration navigation"] a'));
     expect(links.map((link): string | null => link.getAttribute('href'))).toEqual([
-      '/admin/connectors', '/admin/skill-sources', '/admin/access', '/admin/insights/agent-behaviour', '/admin/agent-diagnostics', '/admin/system-settings'
+      '/admin/connectors', '/admin/skill-sources', '/admin/access', '/admin/agent-diagnostics', '/admin/system-settings'
     ]);
     expect(document.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
     expect(document.querySelector('nav a.section-start')).toBeNull();

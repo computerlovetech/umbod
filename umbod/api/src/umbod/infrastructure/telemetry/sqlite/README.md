@@ -11,7 +11,7 @@ description: File-backed analytics storage independent of application persistenc
 - [Schema](schema.py) — Database identity, transactional schema upgrades, and unavailable historical normalization evidence.
 - [Projection schema](projection_schema.py) — Indexed receipt queue, lease metadata, derived facts and evidence links.
 - [Projection store](projection_store.py) — Atomic claims, lease fencing, completion, retry and failed batch isolation.
-- [Reader](reader.py) — Parameterized SQL counts, grouping, filtering, and time buckets.
+- [Reader](reader.py) — Scoped Activity projections bounded by the snapshot watermark.
 - [Collection reader](collection_reader.py) — Retained receipt counts by owner, signal and processing state.
 - [Writer](writer.py) — Atomic OTLP receipts with integrity digests and linked normalized log records.
 - [Backfill](backfill.py) — Existing-schema connections and log-only receipt selection.

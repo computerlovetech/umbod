@@ -95,6 +95,28 @@ async def test_busy_log_history_does_not_hide_recent_activity(tmp_path: Path) ->
         await runtime.shutdown()
 
 
+@pytest.mark.asyncio
+async def test_identical_legacy_logs_keep_owner_local_duplicate_ids(tmp_path: Path) -> None:
+    runtime = SqliteAnalyticsRuntime(tmp_path / "history.sqlite3", (), retention_events=create_archive_retention_signal())
+    payload = _record("claude_model_request.json").model_dump_json()
+    try:
+        await runtime.ensure_ready()
+        async with runtime.connection() as connection:
+            await connection.executemany(
+                "INSERT INTO analytics_logs (occurred_at_us, owner_id, normalization_json) VALUES (1, ?, ?)",
+                [(owner, payload) for owner in ("alice", "bob", None, "alice")],
+            )
+            await connection.commit()
+        reader = runtime.create_reader()
+        admin = await reader.projection(OwnerScope(owner_id="alice", all_owned=True), LATEST)
+        assert len(admin.activities) == 3
+        for owner in ("alice", "bob"):
+            personal = await reader.projection(OwnerScope(owner_id=owner), LATEST)
+            assert personal.activities == tuple(item for item in admin.activities if item.evidence.owner == owner)
+    finally:
+        await runtime.shutdown()
+
+
 def test_unmapped_legacy_event_stays_unmapped() -> None:
     payload = (Path(__file__).parents[3] / "support" / "normalized_log_v1.json").read_text()
     assert normalized_activity("alice", payload, 0) is Disposition.UNMAPPED

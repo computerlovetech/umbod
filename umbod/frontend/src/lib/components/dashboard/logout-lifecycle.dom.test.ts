@@ -5,7 +5,7 @@ import { logoutNavigation } from '#lib/admin/infrastructure/logout.js';
 import { InMemoryDashboardApi } from '#lib/dashboard/infrastructure/in-memory-api.js';
 import { catalogue, sharedConnector } from '#lib/dashboard/test-fixtures.js';
 import { deferred } from '#lib/dashboard/usage-fixtures.test-support.js';
-import { dashboardActivityApi } from '#lib/insights/activity/activity.test-support.js';
+import { dashboardActivityApi } from '#lib/dashboard/activity/activity.test-support.js';
 import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
 import { InMemoryPersonalConnectionsApi } from '#lib/personal-connections/infrastructure/in-memory-api.js';
 import * as personalConnectionsAdapter from '#lib/personal-connections/infrastructure/personal-connections-api.js';
@@ -71,8 +71,11 @@ describe('page logout lifetimes', () => {
     if (page === 'Dashboard') {
       await vi.waitFor(() => expect(getProfile).toHaveBeenCalledTimes(1));
       if (profilePhase === 'loaded') {
-        await vi.waitFor(() => expect(document.querySelector('[aria-label="Selection totals"]')?.textContent).toContain('9'));
-      } else expect(activity.summary).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(document.querySelector('[aria-label="MCP request outcomes"]')).not.toBeNull());
+      } else {
+        expect(activity.mcp).not.toHaveBeenCalled();
+        expect(activity.summary).not.toHaveBeenCalled();
+      }
     } else {
       await vi.waitFor(() => expect(document.body.textContent).toContain(sharedConnector.display_name));
       await vi.waitFor(() => expect(health).toHaveBeenCalledTimes(1));
@@ -80,7 +83,7 @@ describe('page logout lifetimes', () => {
     if (profilePhase === 'loaded') {
       await vi.waitFor(() => expect(document.querySelector('a[href="/admin/connectors"]')).not.toBeNull());
     }
-    const readCounts = (): number[] => [activity.summary, activity.harnesses, list, personalList, health].map((read): number => read.mock.calls.length);
+    const readCounts = (): number[] => [activity.mcp, activity.summary, activity.harnesses, list, personalList, health].map((read): number => read.mock.calls.length);
     const readsBeforeLogout = readCounts();
     const account = document.querySelector<HTMLButtonElement>('aside button[aria-haspopup="menu"]');
     expect(account).not.toBeNull();
@@ -91,6 +94,7 @@ describe('page logout lifetimes', () => {
     button!.click();
     button!.click();
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(document.querySelector('[aria-label="MCP request outcomes"]')).toBeNull();
     expect(document.querySelector('[aria-label="Selection totals"]')).toBeNull();
     expect(document.body.textContent).not.toContain(sharedConnector.display_name);
     expect(document.querySelector('a[href="/admin/connectors"]')).toBeNull();
@@ -104,6 +108,7 @@ describe('page logout lifetimes', () => {
     await tick();
     expect(readCounts()).toEqual(readsBeforeLogout);
     expect(getProfile).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[aria-label="MCP request outcomes"]')).toBeNull();
     expect(document.querySelector('[aria-label="Selection totals"]')).toBeNull();
     expect(document.body.textContent).not.toContain(sharedConnector.display_name);
     expect(document.querySelector('a[href="/admin/connectors"]')).toBeNull();

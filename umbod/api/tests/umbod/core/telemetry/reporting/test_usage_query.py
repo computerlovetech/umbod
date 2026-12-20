@@ -104,6 +104,23 @@ def test_request_wins_over_overlapping_summary_and_metric() -> None:
     assert result.total_tokens.coverage is Coverage.PARTIAL
 
 
+def test_overlapping_producers_only_deduplicate_within_each_owner() -> None:
+    scope = OwnerScope(owner_id="alice", all_owned=True)
+    selection = _SELECTION.model_copy(update={"owner": scope})
+    request = _activity("one", Kind.CHAT, _USAGE)
+    summary = replace(
+        _activity("one", Kind.USAGE, _USAGE),
+        evidence=replace(_EVIDENCE, owner="bob"),
+    )
+    points = [
+        replace(_point("stream", value), evidence=replace(_EVIDENCE, owner=owner))
+        for owner, value in (("alice", 8), ("bob", 12), ("carol", 17), ("unowned", 9))
+    ]
+    report = usage_query(selection, (request, summary), points)
+    assert report.input_tokens.value == 25
+    assert report.output_tokens.value == 4
+
+
 def test_metric_fills_missing_measure_without_manufacturing_request_total() -> None:
     usage = standard_usage({"gen_ai.usage.output_tokens": 2})
     request = _activity("one", Kind.CHAT, usage)

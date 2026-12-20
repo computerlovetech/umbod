@@ -34,8 +34,6 @@
     <path d="m12 2 8 4v6c0 5-8 10-8 10S4 17 4 12V6Z" />
     <circle cx="12" cy="10" r="2" />
     <path d="M12 12v4" />
-  {:else if name === 'analytics'}
-    <path d="M3 3v18h18M8 16v-5m5 5V6m5 10V9" />
   {/if}
 </svg>
 

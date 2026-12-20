@@ -8,7 +8,7 @@ description: Shared application workflows, domain contracts and feature-local ad
 
 - [__init__.py](./__init__.py) — Shared core exports; cross-kind composition belongs in delivery wiring.
 - [access_logging](./access_logging/README.md) — Server-independent HTTP access log transformation, ports, and adapters.
-- [activity](./activity/README.md) — Personal operation reports, conversations, usage and collection health.
+- [activity](./activity/README.md) — Personal and administrator operation reports, conversations, usage and collection health.
 - [activation](./activation/README.md) — Capability enablement.
 - [admin_overview](./admin_overview/README.md) — Administration summary contracts.
 - [administrator](./administrator/README.md) — Shared administrator discovery, inspection, and changes.

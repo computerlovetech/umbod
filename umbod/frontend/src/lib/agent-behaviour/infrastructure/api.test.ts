@@ -49,6 +49,12 @@ test('reads and validates personal list and detail using only the owner-scoped p
   expect(request.mock.calls.every(([path, init]): boolean => typeof path === 'string' && path.startsWith('/api/me/agent-behaviour/reports') && init?.method === 'GET')).toBe(true);
 });
 
+test('rejects a valid report for a different bookmark', async (): Promise<void> => {
+  const { api, request } = fixture();
+  request.mockResolvedValue(Response.json(storedReport()));
+  await expect(api.reports.get('00000000-0000-4000-8000-000000000003')).rejects.toMatchObject({ direction: 'inbound' });
+});
+
 test('loads backend-owned defaults through the validated configuration route', async (): Promise<void> => {
   const signal = new AbortController().signal;
   const captured: TransportRequest<unknown>[] = [];

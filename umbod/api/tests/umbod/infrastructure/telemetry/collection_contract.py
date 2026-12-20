@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from umbod.core.activity.collection import CollectionQuery, CollectionWindow, ReceiptBucket
 from umbod.core.activity.ports import CollectionReader
 from umbod.core.telemetry import TelemetrySignal
-from umbod.core.telemetry.analytics import OwnedLog
+from umbod.core.telemetry.reporting import OwnerScope
 from umbod.infrastructure.telemetry.values import to_microseconds
 
 INSERT = """
@@ -24,6 +24,8 @@ def receipt_rows(now: datetime) -> list[tuple[bytes, int, str | None, str, str]]
             (2, "alice", "metrics", "processing"),
             (2, "Alice", "logs", "failed"),
             (2, None, "logs", "failed"),
+            (2, "unowned", "logs", "failed"),
+            (2, " ", "logs", "failed"),
             (1, "alice", "traces", "failed"),
             (0, "alice", "logs", "failed"),
             (-1, "alice", "logs", "failed"),
@@ -36,7 +38,7 @@ async def assert_retained_collection(reader: CollectionReader, now: datetime) ->
     middle = now - timedelta(days=2)
     end = now - timedelta(days=1)
     query = CollectionQuery(
-        owner=OwnedLog(kind="owned", owner_id="alice"), window=CollectionWindow(start=start, end=end),
+        owner=OwnerScope(owner_id="alice"), window=CollectionWindow(start=start, end=end),
         as_of=now, signals=tuple(TelemetrySignal),
     )
     pending = ReceiptBucket(
@@ -51,6 +53,10 @@ async def assert_retained_collection(reader: CollectionReader, now: datetime) ->
             signal=TelemetrySignal.METRICS, state="processing", count=1, first_receipt_at=middle, last_receipt_at=middle,
         ),
     )
+    admin = query.model_copy(update={"owner": OwnerScope(owner_id="alice", all_owned=True)})
+    assert [(row.signal.value, row.state, row.count) for row in await reader.read_collection(admin)] == [
+        ("logs", "completed", 1), ("logs", "failed", 1), ("logs", "pending", 2), ("metrics", "processing", 1),
+    ]
     retained = query.model_copy(update={
         "window": CollectionWindow(start=now - timedelta(days=31), end=now + timedelta(days=2)),
         "signals": (TelemetrySignal.LOGS,),

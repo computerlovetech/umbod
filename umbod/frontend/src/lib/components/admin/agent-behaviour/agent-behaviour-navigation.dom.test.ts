@@ -46,7 +46,7 @@ test('admin report announces a failed deletion in the confirmation and allows re
   }
   try {
     await vi.waitFor((): void => expect(target.querySelector('nav[aria-label="Patterns in this report"]')).not.toBeNull());
-    expect(target.querySelector('a.admin-back-link')?.getAttribute('href')).toBe('/admin/insights/agent-behaviour');
+    expect(target.querySelector('a.admin-back-link')?.getAttribute('href')).toBe('/dashboard/agent-behaviour');
     expect(target.querySelector('dialog')).toBeNull();
     action(target, 'Delete entry').click(); flushSync();
     const confirmation = target.querySelector('[role="alertdialog"]')!;
@@ -81,7 +81,7 @@ test('Agent diagnostics owns its findings link and leaves the workspace-owned dr
     expect(target.querySelector('h1')?.textContent).toBe('Agent diagnostics');
     expect(target.querySelector('a[href="/admin/system-settings?section=agent-diagnostics"]')?.textContent).toBe('Reporting settings');
     expect(target.querySelector('section[aria-label="Reporting settings"]')).toBeNull();
-    expect(target.querySelector('a[href="/admin/insights/agent-behaviour"]')?.textContent).toContain('View findings');
+    expect(target.querySelector('a[href="/dashboard/agent-behaviour"]')?.textContent).toContain('View findings');
     expect(target.querySelector('dialog')).not.toBeNull();
     expect(target.textContent).toContain('Add pattern');
     expect(target.textContent).not.toContain('Restore defaults');

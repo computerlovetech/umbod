@@ -8,21 +8,16 @@ from pydantic import ValidationError
 
 from umbod.core.telemetry.analytics import (
     AnalyticsLogRecord,
-    DimensionFilter,
     DimensionGroup,
-    FixedTimeBuckets,
-    InstanceScope,
-    LogCountQuery,
-    PaginationQuery,
     LogDimension,
     LogWriteBatch,
-    NoTimeBuckets,
     OwnedLog,
     PresentDimensionValue,
     TelemetryAnalyticsUnavailable,
-    TimeRange,
     UnownedLog,
 )
+from umbod.core.telemetry.reporting import OwnerScope
+from umbod.core.telemetry.reporting.projection import LATEST
 from umbod.core.telemetry.normalization import UnavailableLogNormalization
 from umbod.infrastructure.telemetry.composition import (
     create_disabled_analytics_runtime,
@@ -30,20 +25,15 @@ from umbod.infrastructure.telemetry.composition import (
 )
 
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+OWNER = OwnerScope(owner_id="owner")
 
 
-@pytest.fixture
-def query() -> LogCountQuery:
-    return LogCountQuery(
-        scope=InstanceScope(kind="instance"),
-        time_range=TimeRange(
-            start=EPOCH - timedelta(days=1), end=EPOCH + timedelta(days=1)
-        ),
-        filters=(),
-        group_by=(),
-        bucketing=NoTimeBuckets(kind="none"),
-        pagination={"limit": 1000, "offset": 0},
-    )
+async def _stored_records(path: Path) -> int:
+    async with aiosqlite.connect(path) as connection:
+        async with connection.execute("SELECT COUNT(*) FROM analytics_logs") as cursor:
+            row = await cursor.fetchone()
+            assert row is not None
+            return row[0]
 
 
 @pytest.fixture
@@ -74,21 +64,6 @@ def batch() -> LogWriteBatch:
 
 
 @pytest.mark.asyncio
-async def test_invalid_query_is_rejected_before_filesystem_io(
-    tmp_path: Path, query: LogCountQuery
-) -> None:
-    path = tmp_path / "analytics.sqlite3"
-    runtime = create_sqlite_analytics_runtime(path, ())
-    invalid = query.model_copy(update={"pagination": PaginationQuery.model_construct(limit=0, offset=0)})
-    with pytest.raises(
-        TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"
-    ):
-        await runtime.create_reader().count_logs(invalid)
-    await runtime.shutdown()
-    assert not path.exists()
-
-
-@pytest.mark.asyncio
 async def test_invalid_batch_is_rejected_before_filesystem_io(
     tmp_path: Path, batch: LogWriteBatch
 ) -> None:
@@ -112,7 +87,7 @@ async def test_invalid_batch_is_rejected_before_filesystem_io(
 
 @pytest.mark.asyncio
 async def test_restart_preserves_records(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery
+    tmp_path: Path, batch: LogWriteBatch
 ) -> None:
     path = tmp_path / "analytics.sqlite3"
     first = create_sqlite_analytics_runtime(path, ())
@@ -126,18 +101,18 @@ async def test_restart_preserves_records(
     try:
         await second.ensure_ready()
         with pytest.raises(TelemetryAnalyticsUnavailable):
-            await reader.count_logs(query)
+            await reader.projection(OWNER, LATEST)
         with pytest.raises(TelemetryAnalyticsUnavailable):
             await writer.append_logs(batch)
-        result = await second.create_reader().count_logs(query)
+        await second.create_reader().projection(OWNER, LATEST)
     finally:
         await second.shutdown()
-    assert result.rows[0].count == 2
+    assert await _stored_records(tmp_path / "analytics.sqlite3") == 2
 
 
 @pytest.mark.asyncio
 async def test_reader_and_writer_reuse_eagerly_opened_connections(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, batch: LogWriteBatch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     connections: list[aiosqlite.Connection] = []
     connect = aiosqlite.connect
@@ -154,54 +129,11 @@ async def test_reader_and_writer_reuse_eagerly_opened_connections(
         assert len(connections) == 2
         for _ in range(3):
             await runtime.create_writer().append_logs(batch)
-            result = await runtime.create_reader().count_logs(query)
-        assert result.rows[0].count == 6
+            await runtime.create_reader().projection(OWNER, LATEST)
         assert len(connections) == 2
+        assert await _stored_records(tmp_path / "analytics.sqlite3") == 6
     finally:
         await runtime.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_filter_values_are_not_sql(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery
-) -> None:
-    runtime = create_sqlite_analytics_runtime(tmp_path / "analytics.sqlite3", ())
-    await runtime.create_writer().append_logs(batch)
-    filtered = query.model_copy(
-        update={
-            "filters": (
-                DimensionFilter(
-                    dimension=LogDimension.SOURCE,
-                    values=("'; DROP TABLE analytics_logs; --",),
-                ),
-            )
-        }
-    )
-    result = await runtime.create_reader().count_logs(filtered)
-    assert result.rows[0].count == 1
-    result = await runtime.create_reader().count_logs(query)
-    await runtime.shutdown()
-    assert result.rows[0].count == 2
-
-
-@pytest.mark.asyncio
-async def test_negative_microsecond_buckets_floor_in_sqlite(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery
-) -> None:
-    runtime = create_sqlite_analytics_runtime(tmp_path / "analytics.sqlite3", ())
-    await runtime.create_writer().append_logs(batch)
-    result = await runtime.create_reader().count_logs(
-        query.model_copy(
-            update={
-                "bucketing": FixedTimeBuckets(kind="fixed", width="minute"),
-            }
-        )
-    )
-    await runtime.shutdown()
-    assert [row.bucket.start for row in result.rows] == [
-        EPOCH - timedelta(minutes=1),
-        EPOCH,
-    ]
 
 
 @pytest.mark.asyncio
@@ -271,36 +203,36 @@ async def test_unknown_database_is_not_adopted(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_failed_readiness_can_retry(tmp_path: Path, query: LogCountQuery) -> None:
+async def test_failed_readiness_can_retry(tmp_path: Path) -> None:
     parent = tmp_path / "blocked"
     parent.touch()
     runtime = create_sqlite_analytics_runtime(parent / "analytics.sqlite3", ())
     with pytest.raises(TelemetryAnalyticsUnavailable):
         await runtime.ensure_ready()
     parent.unlink()
-    result = await runtime.create_reader().count_logs(query)
+    await runtime.create_reader().projection(OWNER, LATEST)
     await runtime.shutdown()
-    assert result.rows[0].count == 0
+    assert await _stored_records(parent / "analytics.sqlite3") == 0
 
 
 @pytest.mark.asyncio
 async def test_concurrent_readiness_reads_and_writes(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery
+    tmp_path: Path, batch: LogWriteBatch
 ) -> None:
     runtime = create_sqlite_analytics_runtime(tmp_path / "analytics.sqlite3", ())
     await asyncio.gather(
         *(runtime.ensure_ready() for _ in range(5)),
         *(runtime.create_writer().append_logs(batch) for _ in range(5)),
-        *(runtime.create_reader().count_logs(query) for _ in range(5)),
+        *(runtime.create_reader().projection(OWNER, LATEST) for _ in range(5)),
     )
-    result = await runtime.create_reader().count_logs(query)
+    await runtime.create_reader().projection(OWNER, LATEST)
     await runtime.shutdown()
-    assert result.rows[0].count == 10
+    assert await _stored_records(tmp_path / "analytics.sqlite3") == 10
 
 
 @pytest.mark.asyncio
 async def test_shutdown_prevents_later_io(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery
+    tmp_path: Path, batch: LogWriteBatch
 ) -> None:
     path = tmp_path / "analytics.sqlite3"
     runtime = create_sqlite_analytics_runtime(path, ())
@@ -308,7 +240,7 @@ async def test_shutdown_prevents_later_io(
     with pytest.raises(TelemetryAnalyticsUnavailable):
         await runtime.ensure_ready()
     with pytest.raises(TelemetryAnalyticsUnavailable):
-        await runtime.create_reader().count_logs(query)
+        await runtime.create_reader().projection(OWNER, LATEST)
     with pytest.raises(TelemetryAnalyticsUnavailable):
         await runtime.create_writer().append_logs(batch)
     assert not path.exists()
@@ -316,7 +248,7 @@ async def test_shutdown_prevents_later_io(
 
 @pytest.mark.asyncio
 async def test_batch_transaction_rolls_back_on_sql_failure(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery
+    tmp_path: Path, batch: LogWriteBatch
 ) -> None:
     path = tmp_path / "analytics.sqlite3"
     runtime = create_sqlite_analytics_runtime(path, ())
@@ -332,14 +264,12 @@ async def test_batch_transaction_rolls_back_on_sql_failure(
     ):
         await runtime.create_writer().append_logs(batch)
     try:
-        result = await runtime.create_reader().count_logs(query)
-        assert result.rows[0].count == 0
+        assert await _stored_records(path) == 0
         async with aiosqlite.connect(path) as connection:
             await connection.execute("DROP TRIGGER reject_unowned")
             await connection.commit()
         await runtime.create_writer().append_logs(batch)
-        result = await runtime.create_reader().count_logs(query)
-        assert result.rows[0].count == 2
+        assert await _stored_records(path) == 2
     finally:
         await runtime.shutdown()
 
@@ -376,13 +306,13 @@ async def test_corrupt_database_errors_are_safe(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_disabled_runtime_performs_no_io(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery
+    tmp_path: Path, batch: LogWriteBatch
 ) -> None:
     runtime = create_disabled_analytics_runtime()
     await runtime.ensure_ready()
     await runtime.create_writer().append_logs(batch)
     with pytest.raises(TelemetryAnalyticsUnavailable):
-        await runtime.create_reader().count_logs(query)
+        await runtime.create_reader().projection(OWNER, LATEST)
     await runtime.shutdown()
     assert await asyncio.to_thread(lambda: tuple(tmp_path.iterdir())) == ()
 
@@ -414,7 +344,7 @@ def test_core_analytics_does_not_import_infrastructure() -> None:
 
 @pytest.mark.asyncio
 async def test_shutdown_waits_for_inflight_write(
-    tmp_path: Path, batch: LogWriteBatch, query: LogCountQuery
+    tmp_path: Path, batch: LogWriteBatch
 ) -> None:
     path = tmp_path / "analytics.sqlite3"
     runtime = create_sqlite_analytics_runtime(path, ())
@@ -432,6 +362,6 @@ async def test_shutdown_waits_for_inflight_write(
         await writing
         await stopping
     restarted = create_sqlite_analytics_runtime(path, ())
-    result = await restarted.create_reader().count_logs(query)
+    await restarted.create_reader().projection(OWNER, LATEST)
     await restarted.shutdown()
-    assert result.rows[0].count == 2
+    assert await _stored_records(tmp_path / "analytics.sqlite3") == 2

@@ -102,7 +102,7 @@ Extension-aware clients discover skills with `skills/list`, fetch a manifest wit
 
 ## Agent diagnostics
 
-Diagnostic reports are durable agent self-reports, not independently verified findings or application logs. These MCP capabilities are discoverable to eligible signed-in callers only when [diagnostic reporting is enabled](../use/insights.md#agent-diagnostics) and at least one enabled playbook has an enabled pattern.
+Diagnostic reports are durable agent self-reports, not independently verified findings or application logs. These MCP capabilities are discoverable to eligible signed-in callers only when [diagnostic reporting is enabled](../use/dashboard.md#agent-diagnostics) and at least one enabled playbook has an enabled pattern.
 
 | MCP capability | Name or URI | Contract |
 | --- | --- | --- |

@@ -14,7 +14,7 @@ description: Capability-checked administration layout, workspaces and compatibil
 
 # Workspaces
 
-- [Insights and diagnostic patterns](./(agent-insights)/insights/README.md) — Behaviour findings, log analytics and the standalone pattern editor.
+- [Agent diagnostics](./agent-diagnostics/+page.svelte) — Account-scoped pattern editing independent of Dashboard.
 - [Portable review links](./(connector-workspace)/portable-connectors/+page.ts) — Validates complete revision pins and selects the exact connector without falling back to another row.
 - [Portable connectors](./(connector-workspace)/portable-connectors/+page.svelte) — Configuration and Tools deep links, publication and activation for portable connectors in the shared inventory.
 - [Access](./access/README.md) — Groups, shared namespaces, group permissions, and agent tokens.
@@ -23,5 +23,4 @@ description: Capability-checked administration layout, workspaces and compatibil
 
 # Compatibility redirects
 
-- [Agent behaviour](./agent-behaviour/README.md) — Legacy route redirecting to Insights findings.
-- [Log analytics](./analytics/README.md) — Legacy route redirecting to Insights log analytics.
+- [Diagnostic configuration](./insights/agent-behaviour/configuration/+page.ts) — Redirects legacy pattern and reporting bookmarks to their settings.

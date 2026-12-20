@@ -1,7 +1,7 @@
 ---
 type: Software Module
-title: Personal activity REST
-description: Personal operation reports, MCP requests and collection health.
+title: Activity REST
+description: Personal and administrator operation reports, MCP requests and collection health.
 ---
 
 # Files

@@ -13,14 +13,9 @@ from umbod.config.app import AppConfig
 from umbod.core.telemetry import TelemetrySignal
 from umbod.core.telemetry.analytics import (
     ArchivedLogWriteBatch,
-    InstanceScope,
-    LogCountQuery,
     LogWriteBatch,
-    NoTimeBuckets,
     OwnedLog,
-    PaginationQuery,
     TelemetryAnalyticsUnavailable,
-    TimeRange,
 )
 from umbod.core.telemetry.analytics.replay import (
     ReplayArchiveUnavailable,
@@ -99,17 +94,6 @@ def _codex_batch(encoding: Literal["json", "protobuf"]) -> ArchivedLogWriteBatch
     )
 
 
-async def _analytics_count(runtime: SqliteAnalyticsRuntime) -> int:
-    query = LogCountQuery(
-        scope=InstanceScope(kind="instance"),
-        time_range=TimeRange(start=datetime(1970, 1, 1, tzinfo=timezone.utc), end=_RECEIPT + timedelta(days=1)),
-        filters=(), group_by=(), bucketing=NoTimeBuckets(kind="none"),
-        pagination=PaginationQuery(limit=10, offset=0),
-    )
-    result = await runtime.create_reader().count_logs(query)
-    return sum(row.count for row in result.rows)
-
-
 async def _log_rows(runtime: SqliteAnalyticsRuntime) -> list[tuple[object, ...]]:
     async with runtime.connection() as connection:
         async with connection.execute(
@@ -133,7 +117,7 @@ async def test_repeat_replay_preserves_count_and_stored_archive(
     assert await replay.apply(_BATCH) == ReplaySummary(batch_id=1, received_at=_RECEIPT, record_count=2)
     assert await replay.apply(_BATCH) == ReplaySummary(batch_id=1, received_at=_RECEIPT, record_count=2)
 
-    assert await _analytics_count(runtime) == 6
+    assert len(before) == 6
     assert await _log_rows(runtime) == before
     async with runtime.connection() as connection:
         async with connection.execute(

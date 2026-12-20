@@ -379,7 +379,7 @@ test('uses labelled shared dropdowns to draft filters before explicitly running 
   const state = new ReportsState(api.reports, vi.fn(), () => ({ patterns: [{ id: 'current-pattern', name: 'Current pattern name' }], playbooks: [{ id: 'current-settings', name: 'Current reporting name' }] }));
   await state.load();
   const target = document.createElement('div'); document.body.append(target);
-  const component = mount(ReportsView, { target, props: { state, listHref: '/insights/agent-behaviour' } }); flushSync();
+  const component = mount(ReportsView, { target, props: { state } }); flushSync();
   try {
     expect(target.querySelector('select')).toBeNull();
     const controls = target.querySelectorAll<HTMLButtonElement>('[role="combobox"]');
@@ -456,7 +456,7 @@ test('focuses a linked pattern once the report arrives', async (): Promise<void>
   const originalUrl = window.location.href;
   window.history.replaceState(null, '', '#pattern-fallback');
   const target = document.createElement('div'); document.body.append(target);
-  const component = mount(ReportDetailView, { target, props: { state, reportId: report.report_id, listHref: '/insights/agent-behaviour' } });
+  const component = mount(ReportDetailView, { target, props: { state, reportId: report.report_id } });
   try {
     expect(target.querySelector('#pattern-fallback')).toBeNull();
     pending.resolve(report);
@@ -473,7 +473,7 @@ test('renders original report snapshots and evidence only as escaped text', asyn
   const api = new InMemoryAgentBehaviourApi(); api.rows = [{ report_id: '00000000-0000-4000-8000-000000000001', received_at: '2026-06-01T00:00:00Z', expires_at: '2026-07-01T00:00:00Z', caller: { authentication: 'local_test', subject: { issuer: { value: 'issuer' }, subject: 'caller' } }, submission: { idempotency_key: '00000000-0000-4000-8000-000000000002', configuration_revision: 1, playbook_id: 'review', trigger: 'proactive', assessments: [{ pattern_id: 'first', status: 'observed', summary: 'Observed summary', evidence: ['<img src=x onerror=alert(1)>'] }, { pattern_id: 'second', status: 'not_observed', summary: '', evidence: [] }, { pattern_id: 'third', status: 'not_assessed', summary: 'Unavailable context', evidence: [] }] }, instructions: { configuration_revision: 1, playbook: { id: 'review', name: 'Original review', collection_instructions: 'Original collection instructions', pattern_ids: ['first', 'second', 'third'], enabled: true }, patterns: ['first', 'second', 'third'].map((id) => ({ id, name: id, description: 'Original description', assessment_prompt: 'Original assessment', inclusion_criteria: 'Original inclusion', exclusion_criteria: 'Original exclusion', categories: [], polarity: 'neutral' as const, enabled: true })), reporting_guidance: 'Original guidance', resource_uri: 'umbod://agent-behaviour/playbooks/review' } }];
   const state = new ReportsState(api.reports, vi.fn());
   const target = document.createElement('div'); document.body.append(target);
-  const component = mount(ReportDetailView, { target, props: { state, reportId: api.rows[0].report_id, listHref: '/insights/agent-behaviour' } });
+  const component = mount(ReportDetailView, { target, props: { state, reportId: api.rows[0].report_id } });
   try {
     await afterPendingUpdates((): void => expect(target.querySelector('h2')?.textContent).toBe('Original review'));
     expect(target.querySelector('dialog')).toBeNull();

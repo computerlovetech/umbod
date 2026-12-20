@@ -151,6 +151,7 @@ UtcInstant = Annotated[AwareDatetime, AfterValidator(_utc)]
 
 class OwnedUsageWindow(UsageModel):
     owner_id: OwnerId
+    all_owned: bool = Field(default=False, strict=True)
     start: UtcInstant
     end: UtcInstant
     as_of: UtcInstant

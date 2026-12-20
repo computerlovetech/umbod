@@ -34,9 +34,9 @@ Each request checks access again. A visible change anywhere in the list can inva
 
 Paging limits response size; the server still reads the complete visible collection for each page. Use a single unpaged request when you need the full list.
 
-## Personal activity
+## Activity
 
-These `GET` routes under `/api/me/activity` return only the authenticated account's data. They do not accept personal access tokens or return raw telemetry.
+Use the same `GET` paths under `/api/me/activity` for your own activity or `/api/admin/activity` for all users’ activity. The latter requires an administrator and includes the administrator’s own records. Neither scope includes unowned records, accepts personal access tokens or returns raw telemetry. Treat IDs as opaque and reuse IDs, snapshots and cursors only within the same account and scope.
 
 | Path | Result |
 | --- | --- |

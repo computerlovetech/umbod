@@ -2,7 +2,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from umbod.core.telemetry import TelemetrySignal
-from umbod.core.telemetry.analytics.write_models import OwnedLog
+from umbod.core.telemetry.reporting import OwnerScope
 
 from .collection import ArchiveMode, CollectionQuery, CollectionReport, CollectionWindow, collection_report
 from .ports import CollectionReader
@@ -14,7 +14,7 @@ class CollectionService:
         self._now = now
 
     async def get_collection(
-        self, owner: OwnedLog, window: CollectionWindow, mode: ArchiveMode, selection: tuple[TelemetrySignal, ...],
+        self, owner: OwnerScope, window: CollectionWindow, mode: ArchiveMode, selection: tuple[TelemetrySignal, ...],
     ) -> CollectionReport:
         captured = (TelemetrySignal.LOGS,) if mode == "logs_only" else tuple(TelemetrySignal)
         query = CollectionQuery(owner=owner, window=window, as_of=self._now(), signals=selection or captured)
