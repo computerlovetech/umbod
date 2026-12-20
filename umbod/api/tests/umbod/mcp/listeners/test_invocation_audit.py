@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.mcp_telemetry_fixtures import RecordingAuditSink
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.logging import (
@@ -30,14 +31,6 @@ from umbod.mcp.signals import (
 )
 
 _CORRELATION = McpInvocationCorrelation(trace_id="trace-1", span_id="span-1")
-
-
-class RecordingAuditSink:
-    def __init__(self) -> None:
-        self.events: list[McpAuditEvent] = []
-
-    def record_mcp_activity(self, event: McpAuditEvent) -> None:
-        self.events.append(event)
 
 
 class FailingInvocationLogSink:

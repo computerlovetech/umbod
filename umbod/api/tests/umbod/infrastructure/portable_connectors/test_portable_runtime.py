@@ -263,7 +263,7 @@ async def test_transfer_stops_before_upload_for_unapproved_destination_or_unexpe
     ("fetch", "response_media_type"), ("archive", "request_media_type"), ("attach", "file_fields"),
 ])
 async def test_pinned_transfer_refuses_runtime_media_type_drift(
-    runtime: PortableConnectorRuntime, transport: RecordingTransport, field: str, key: str,
+    runtime: PortableConnectorRuntime, field: str, key: str,
 ) -> None:
     replacement = {"report": "text/plain"} if key == "file_fields" else "text/plain"
     source = _source("reports.py") + f"""
@@ -275,7 +275,6 @@ connector.manifest = lambda: runtime_manifest
     bundle = await _submit_items(source)
     with pytest.raises(PortablePinnedInventoryUnsupported):
         await prepare_portable_bundle(runtime, bundle)
-    assert not transport.requests
 
 
 async def test_pinned_error_contract_exposes_only_declared_data_to_the_handler(
@@ -328,7 +327,7 @@ async def test_one_tool_composes_two_operations_without_publishing_them(
     'runtime_manifest.pop("http_operations")',
 ])
 async def test_managed_preparation_refuses_drift_from_draft_http_operations(
-    runtime: PortableConnectorRuntime, transport: RecordingTransport, change: str,
+    runtime: PortableConnectorRuntime, change: str,
 ) -> None:
     source = _source("items.py") + f"""
 import copy
@@ -340,7 +339,6 @@ connector.manifest = lambda: runtime_manifest
 
     with pytest.raises(PortablePinnedInventoryUnsupported):
         await prepare_portable_bundle(runtime, bundle)
-    assert not transport.requests
 
 
 @pytest.mark.parametrize("call, approved", [
@@ -383,9 +381,7 @@ connector.manifest = lambda: runtime_manifest
         await runtime.prepare(source)
 
 
-async def test_preparation_and_invocation_loading_cannot_send(
-    runtime: PortableConnectorRuntime, transport: RecordingTransport
-) -> None:
+async def test_preparation_and_invocation_loading_cannot_send(runtime: PortableConnectorRuntime) -> None:
     source = _source("issue_tracker.py") + """
 from umbod_http_binding import dispatch
 assert (await dispatch({"target": "tracker", "method": "GET", "path": ["projects", "42"], "query": [], "response_mode": "status"})) == {"error": "invocation_closed"}
@@ -393,7 +389,6 @@ assert (await dispatch({"target": "tracker", "method": "GET", "path": ["projects
     prepared = await runtime.prepare(source)
     assert prepared.manifest["manifest_version"] == 2
     assert not (await runtime.check_configuration(prepared, {"project": "42"})).valid
-    assert not transport.requests
 
 
 @pytest.mark.parametrize("check_request", [
@@ -502,10 +497,9 @@ async def test_invalid_invocation_is_rejected_before_transport(
     assert not transport.requests
 
 
-async def test_preparation_rejects_non_manifest(runtime: PortableConnectorRuntime, transport: RecordingTransport) -> None:
+async def test_preparation_rejects_non_manifest(runtime: PortableConnectorRuntime) -> None:
     with pytest.raises(PortableExecutionError, match="Invalid portable connector manifest"):
         await runtime.prepare(_source("greeting.py") + "\nconnector.manifest = lambda: {'manifest_version': True}")
-    assert not transport.requests
 
 
 async def test_runtime_rejects_different_source_even_with_the_same_manifest(
@@ -519,14 +513,11 @@ async def test_runtime_rejects_different_source_even_with_the_same_manifest(
     assert not transport.requests
 
 
-async def test_sandbox_recursion_budget_rejects_loading(
-    isolated_runtime: PortableConnectorRuntime, transport: RecordingTransport
-) -> None:
+async def test_sandbox_recursion_budget_rejects_loading(isolated_runtime: PortableConnectorRuntime) -> None:
     source = _source("greeting.py") + "\ndef recurse():\n    return recurse()\nrecurse()\n"
 
     with pytest.raises(PortableExecutionError, match="Could not load"):
         await isolated_runtime.prepare(source)
-    assert not transport.requests
 
 
 @pytest.mark.parametrize("invalid_return", [
@@ -578,14 +569,16 @@ def _tool_source(body: str, schema: str = '{"type": "string"}') -> str:
     )
 
 
-@pytest.mark.parametrize("code", list(PortableFailureCode))
-async def test_typed_failure_bypasses_success_schema(runtime: PortableConnectorRuntime, code: PortableFailureCode) -> None:
+async def test_typed_failure_bypasses_success_schema(
+    runtime: PortableConnectorRuntime, subtests: pytest.Subtests,
+) -> None:
     prepared = await runtime.prepare(_tool_source("return ToolFailure(code=name)"))
 
-    result = await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": code.value})
-
-    assert isinstance(result, PortableToolFailure)
-    assert result.code is code
+    for code in PortableFailureCode:
+        with subtests.test(code=code.value):
+            result = await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": code.value})
+            assert isinstance(result, PortableToolFailure)
+            assert result.code is code
 
 
 async def test_explicit_transport_preserves_only_the_failure_code(
@@ -720,7 +713,7 @@ async def test_execution_deadline_cancels_pending_transport(isolated_sandbox: Mo
     assert transport.cancelled["42"].is_set()
 
 
-async def test_sandbox_timeout_before_execution_deadline_remains_an_execution_error(transport: RecordingTransport) -> None:
+async def test_sandbox_timeout_before_execution_deadline_remains_an_execution_error() -> None:
     class UnavailableSandbox:
         def open(self, source: str, bindings: SandboxBindings) -> AbstractAsyncContextManager[PortableSession]:
             raise TimeoutError("private sandbox timeout")

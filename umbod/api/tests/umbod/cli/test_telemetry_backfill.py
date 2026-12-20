@@ -1,4 +1,3 @@
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -68,18 +67,21 @@ class InMemoryBackfillStore:
 
 
 @pytest.fixture
-def backfill_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> InMemoryBackfillStore:
-    for name in tuple(os.environ):
-        if name.upper().startswith("UMBOD_"):
-            monkeypatch.delenv(name)
-    monkeypatch.chdir(tmp_path)
+def archive_spy(monkeypatch: pytest.MonkeyPatch) -> InMemoryBackfillStore:
+    store = InMemoryBackfillStore()
+    monkeypatch.setattr(telemetry, "create_log_archive_backfill", store.open)
+    return store
+
+
+@pytest.fixture
+def backfill_store(
+    archive_spy: InMemoryBackfillStore, tmp_path: Path, _isolated_cli_environment: None,
+) -> InMemoryBackfillStore:
     (tmp_path / ".env").write_text(
         "UMBOD_ROOT_SECRET=backfill-test-root\n"
         "UMBOD_TELEMETRY_ANALYTICS_ENABLED=true\n"
     )
-    store = InMemoryBackfillStore()
-    monkeypatch.setattr(telemetry, "create_log_archive_backfill", store.open)
-    return store
+    return archive_spy
 
 
 def test_backfill_single_batch_previews_with_server_configuration(
@@ -99,11 +101,10 @@ def test_backfill_single_batch_previews_with_server_configuration(
     assert "batch_id=42 received_at=2026-02-01T12:00:00+00:00 record_count=5" in result.stdout
 
 
-@pytest.mark.parametrize("limit_options,limit", [((), 100), (("--limit", "3"), 3)])
 def test_backfill_applies_selected_batches_with_bounded_utc_window(
-    backfill_store: InMemoryBackfillStore, limit_options: tuple[str, ...], limit: int,
+    backfill_store: InMemoryBackfillStore,
 ) -> None:
-    result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW, *limit_options, "--apply"])
+    result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW, "--limit", "3", "--apply"])
 
     assert result.exit_code == 0, result.output
     [(_, apply)] = backfill_store.runs
@@ -113,7 +114,7 @@ def test_backfill_applies_selected_batches_with_bounded_utc_window(
     [window] = backfill_store.selections
     assert window.start.isoformat() == "2026-02-01T12:00:00+00:00"
     assert window.end.isoformat() == "2026-02-01T12:01:00+00:00"
-    assert window.limit == limit
+    assert window.limit == 3
 
 
 def test_backfill_empty_window_completes_without_processing_batches(
@@ -124,6 +125,8 @@ def test_backfill_empty_window_completes_without_processing_batches(
     result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW])
 
     assert result.exit_code == 0, result.output
+    [window] = backfill_store.selections
+    assert window.limit == 100
     assert "Preview complete: 0 batch(es)." in result.stdout
     assert backfill_store.previews == []
 
@@ -158,26 +161,13 @@ def test_backfill_selection_failure_is_not_reported_as_limit_overflow_or_empty_s
     assert backfill_store.closed
 
 
-@pytest.mark.parametrize("failure", [ReplayArchiveUnavailable, ReplayNormalizationFailed, TelemetryAnalyticsUnavailable])
+@pytest.mark.parametrize(
+    "failure", [ReplayArchiveUnavailable, ReplayNormalizationFailed, TelemetryAnalyticsUnavailable, RuntimeError],
+)
 def test_backfill_stops_after_first_failure_reports_progress_and_closes_runtime(
     backfill_store: InMemoryBackfillStore, failure: type[Exception],
 ) -> None:
     backfill_store.batch_failures[43] = failure(_PRIVATE_DETAIL)
-
-    result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW, "--apply"])
-
-    assert result.exit_code == 1
-    assert "Apply stopped at batch_id=43: 1 of 3 batch(es) completed." in result.stderr
-    assert "Check the server configuration" not in result.stderr
-    assert _PRIVATE_DETAIL not in result.output
-    assert backfill_store.applies == [42, 43]
-    assert backfill_store.closed
-
-
-def test_backfill_sanitizes_unexpected_batch_failures_at_the_command_boundary(
-    backfill_store: InMemoryBackfillStore,
-) -> None:
-    backfill_store.batch_failures[43] = RuntimeError(_PRIVATE_DETAIL)
 
     result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW, "--apply"])
 
@@ -219,11 +209,11 @@ def test_backfill_refuses_invalid_server_configuration_before_opening_archive(
     ],
 )
 def test_backfill_invalid_selection_is_rejected_without_opening_archive(
-    backfill_store: InMemoryBackfillStore, options: tuple[str, ...],
+    archive_spy: InMemoryBackfillStore, options: tuple[str, ...],
 ) -> None:
     result = CliRunner().invoke(app, ["telemetry", "backfill", *options])
 
     assert result.exit_code == 2
     assert "Error" in result.stderr
     assert _PRIVATE_DETAIL not in result.output
-    assert backfill_store.runs == []
+    assert archive_spy.runs == []

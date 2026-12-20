@@ -1,29 +1,37 @@
 import json
+import os
 import subprocess
 
 import pytest
 
-from tests.deployment.test_proxy_compose import authentication_compose_configuration
-from tests.deployment.test_static_frontend import FRONTEND_ROOT
+from tests.deployment.compose import FRONTEND_ROOT, authentication_compose_configuration
 from umbod.config import defaults
 
 
-@pytest.mark.parametrize("maximum_bytes", [1, 4096, 2097152, 9007199254740991])
-def test_compose_preview_limit_is_shared_by_backend_and_browser(maximum_bytes: int) -> None:
-    settings = {"UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES": str(maximum_bytes)}
-    configuration = authentication_compose_configuration(settings)
+def test_compose_preview_limit_is_shared_by_backend_and_browser(
+    subtests: pytest.Subtests,
+) -> None:
+    key = "UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES"
+    configuration = authentication_compose_configuration({key: "2097152"})
     for service in ("api", "mcp", "frontend"):
-        assert configuration["services"][service]["environment"]["UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES"] == str(maximum_bytes)
+        with subtests.test(service=service):
+            assert configuration["services"][service]["environment"][key] == "2097152"
 
 
-def test_compose_default_preview_limit_matches_backend_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES", raising=False)
-    configuration = authentication_compose_configuration()
+def test_compose_default_preview_limit_matches_backend_configuration(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = "UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES"
+    if key in os.environ:
+        monkeypatch.delenv(key)
+        configuration = authentication_compose_configuration()
+    else:
+        configuration = json.loads(request.getfixturevalue("default_compose_json"))
     for service in ("api", "mcp", "frontend"):
-        assert configuration["services"][service]["environment"]["UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES"] == str(defaults.FILESYSTEM_PREVIEW_MAX_BYTES)
+        assert configuration["services"][service]["environment"][key] == str(defaults.FILESYSTEM_PREVIEW_MAX_BYTES)
 
 
-@pytest.mark.parametrize("maximum_bytes", [1, 4096, 2097152, 9007199254740991])
+@pytest.mark.parametrize("maximum_bytes", [1, 2097152, 9007199254740991])
 def test_frontend_runtime_configuration_exposes_configured_numeric_preview_limit(maximum_bytes: int) -> None:
     result = subprocess.run(
         ["/bin/sh", str(FRONTEND_ROOT / "deployment" / "generate-config.sh")],

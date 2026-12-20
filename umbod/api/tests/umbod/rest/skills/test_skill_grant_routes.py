@@ -70,11 +70,6 @@ def test_simulated_admin_can_read_but_cannot_write_skill_grants(
     assert response.headers["Cache-Control"] == "no-store"
 
 
-@pytest.fixture(scope="module")
-def signing_key() -> rsa.RSAPrivateKey:
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
-
 def _authorization(signing_key: rsa.RSAPrivateKey, role: str) -> dict[str, str]:
     token = jwt.encode(
         {

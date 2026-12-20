@@ -64,16 +64,17 @@ def test_configured_policy_creation_projection_rotation_and_cas(client: TestClie
     policy_url = f'/api/admin/connectors/mcp/{created.json()["connector_id"]}/personal-oauth'
     current = client.get(policy_url)
     assert current.status_code == 200
-    assert current.json()["requested_scopes"] == ["read", "write"]
-    assert current.json()["client"]["client_secret_configured"] is True
-    assert "client_secret" not in current.json()["client"]
+    current_body = current.json()
+    assert current_body["requested_scopes"] == ["read", "write"]
+    assert current_body["client"]["client_secret_configured"] is True
+    assert "client_secret" not in current_body["client"]
     assert SECRET not in current.text
     unchanged_public = {"requested_scopes": ["read"], "client": {"kind": "dynamic_public"}}
-    replaced = client.put(policy_url, json={"expected_revision": current.json()["revision"], "settings": unchanged_public})
+    replaced = client.put(policy_url, json={"expected_revision": current_body["revision"], "settings": unchanged_public})
     assert replaced.status_code == 200
     assert replaced.json()["client"] == {"kind": "dynamic_public"}
-    assert replaced.json()["revision"] != current.json()["revision"]
-    assert client.put(policy_url, json={"expected_revision": current.json()["revision"], "settings": confidential_settings()}).status_code == 409
+    assert replaced.json()["revision"] != current_body["revision"]
+    assert client.put(policy_url, json={"expected_revision": current_body["revision"], "settings": confidential_settings()}).status_code == 409
     same = client.put(policy_url, json={"expected_revision": replaced.json()["revision"], "settings": unchanged_public})
     assert same.json()["revision"] == replaced.json()["revision"]
 

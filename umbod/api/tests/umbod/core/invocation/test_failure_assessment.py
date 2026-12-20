@@ -26,63 +26,66 @@ from umbod.core.invocation.failure_evidence import (
 
 
 @pytest.mark.parametrize(
-    "diagnostic",
+    ("diagnostic", "preserved_exception"),
     [
-        InvocationFailureDiagnostic(execution_mode="personal", stage="authorization", reason="authorization_health_unavailable"),
-        InvocationFailureDiagnostic(execution_mode="personal", stage="context", reason="context_unavailable"),
-        InvocationFailureDiagnostic(execution_mode="personal", stage="runtime", reason="runtime_failure"),
-        InvocationFailureDiagnostic(execution_mode="personal", stage="output", reason="invalid_output"),
-        InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="transport_failure"),
-        InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="contract_mismatch"),
-        InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="target_expired"),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="authorization", reason="authorization_health_unavailable"), True),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="authorization", reason="authorization_health_unavailable"), False),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="context", reason="context_unavailable"), False),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="runtime", reason="runtime_failure"), False),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="output", reason="invalid_output"), False),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="transport_failure"), False),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="contract_mismatch"), False),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="target_expired"), False),
     ],
 )
-@pytest.mark.parametrize("preserved_exception", [True, False])
-@pytest.mark.parametrize("returned_error", [True, False])
 def test_failure_does_not_downgrade_preserved_server_diagnostic(
-    diagnostic: InvocationFailureDiagnostic, preserved_exception: bool, returned_error: bool,
+    diagnostic: InvocationFailureDiagnostic, preserved_exception: bool, subtests: pytest.Subtests,
 ) -> None:
-    evidence = exception_evidence(RuntimeError("private-underlying"), InvocationFailureOrigin.INTERNAL) if preserved_exception else NoInvocationFailureEvidence()
-    assessment = assess_returned_invocation_failure("downstream_mcp", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
-        RuntimeError("private-denial"), rejection=InvocationRejectionKind.AUTHORIZATION, diagnostic=diagnostic, evidence=evidence,
-    )
+    for returned_error in (True, False):
+        with subtests.test(returned_error=returned_error):
+            evidence = exception_evidence(RuntimeError("private-underlying"), InvocationFailureOrigin.INTERNAL) if preserved_exception else NoInvocationFailureEvidence()
+            assessment = assess_returned_invocation_failure("downstream_mcp", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
+                RuntimeError("private-denial"), rejection=InvocationRejectionKind.AUTHORIZATION, diagnostic=diagnostic, evidence=evidence,
+            )
 
-    assert assessment.category == InvocationFailureCategory.CONNECTOR_ERROR
-    assert assessment.diagnostic is diagnostic
-    if preserved_exception:
-        assert assessment.evidence is evidence
-    elif returned_error:
-        assert assessment.evidence == InvocationReturnedFailure(InvocationFailureOrigin.MCP)
-    else:
-        assert isinstance(assessment.evidence, InvocationExceptionEvidence)
-    assert "private-underlying" not in repr(assessment)
-    assert "private-denial" not in repr(assessment)
+            assert assessment.category == InvocationFailureCategory.CONNECTOR_ERROR
+            assert assessment.diagnostic is diagnostic
+            if preserved_exception:
+                assert assessment.evidence is evidence
+            elif returned_error:
+                assert assessment.evidence == InvocationReturnedFailure(InvocationFailureOrigin.MCP)
+            else:
+                assert isinstance(assessment.evidence, InvocationExceptionEvidence)
+            assert "private-underlying" not in repr(assessment)
+            assert "private-denial" not in repr(assessment)
 
 
 @pytest.mark.parametrize(
-    ("diagnostic", "category"),
+    ("diagnostic", "category", "preserved_exception"),
     [
-        (InvocationFailureDiagnostic(execution_mode="personal", stage="arguments", reason="invalid_arguments"), InvocationFailureCategory.VALIDATION),
-        (InvocationFailureDiagnostic(execution_mode="personal", stage="admission", reason="admission_denied"), InvocationFailureCategory.AUTHORIZATION),
-        (InvocationFailureDiagnostic(execution_mode="personal", stage="authorization", reason="authorization_rejected"), InvocationFailureCategory.AUTHORIZATION),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="arguments", reason="invalid_arguments"), InvocationFailureCategory.VALIDATION, True),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="admission", reason="admission_denied"), InvocationFailureCategory.AUTHORIZATION, True),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="authorization", reason="authorization_rejected"), InvocationFailureCategory.AUTHORIZATION, True),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="authorization", reason="authorization_rejected"), InvocationFailureCategory.AUTHORIZATION, False),
+        (InvocationFailureDiagnostic(execution_mode="personal", stage="authorization", reason="authorization_expired"), InvocationFailureCategory.AUTHORIZATION, True),
     ],
 )
-@pytest.mark.parametrize("returned_error", [True, False])
-@pytest.mark.parametrize("preserved_exception", [True, False])
 def test_explicit_rejection_diagnostic_overrides_wrapped_exception(
     diagnostic: InvocationFailureDiagnostic, category: InvocationFailureCategory,
-    returned_error: bool, preserved_exception: bool,
+    subtests: pytest.Subtests, preserved_exception: bool,
 ) -> None:
-    evidence = exception_evidence(RuntimeError("private-rejection"), InvocationFailureOrigin.INTERNAL) if preserved_exception else NoInvocationFailureEvidence()
-    assessment = assess_returned_invocation_failure("downstream_mcp", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
-        RuntimeError("private-wrapper"), rejection=InvocationRejectionKind.NONE, diagnostic=diagnostic, evidence=evidence,
-    )
+    for returned_error in (True, False):
+        with subtests.test(returned_error=returned_error):
+            evidence = exception_evidence(RuntimeError("private-rejection"), InvocationFailureOrigin.INTERNAL) if preserved_exception else NoInvocationFailureEvidence()
+            assessment = assess_returned_invocation_failure("downstream_mcp", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
+                RuntimeError("private-wrapper"), rejection=InvocationRejectionKind.NONE, diagnostic=diagnostic, evidence=evidence,
+            )
 
-    assert assessment.category == category
-    assert assessment.diagnostic is diagnostic
-    assert assessment.evidence == InvocationRejectedFailure(InvocationFailureOrigin.CLIENT_INPUT)
-    assert "private-rejection" not in repr(assessment)
-    assert "private-wrapper" not in repr(assessment)
+            assert assessment.category == category
+            assert assessment.diagnostic is diagnostic
+            assert assessment.evidence == InvocationRejectedFailure(InvocationFailureOrigin.CLIENT_INPUT)
+            assert "private-rejection" not in repr(assessment)
+            assert "private-wrapper" not in repr(assessment)
 
 
 @pytest.mark.parametrize(

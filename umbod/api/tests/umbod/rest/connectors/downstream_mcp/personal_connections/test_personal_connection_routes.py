@@ -122,6 +122,12 @@ def test_non_admin_catalogue_contains_only_safe_eligible_projection(personal_api
         "enabled": False, "has_authorization": False,
         "runtime_available": False, "runtime_unavailable_reason": "personal_oauth_not_supported",
     }]}
+    fallback = personal_api.client.get("/api/me/connectors/mcp", headers={"Authorization": "Bearer alice"})
+    assert "X-Access" not in fallback.request.headers
+    assert "Cookie" not in fallback.request.headers
+    assert fallback.status_code == 200
+    assert len(fallback.json()["connectors"]) == 1
+    assert fallback.json() == response.json()
     non_admin_claims = {"X-Access": json.dumps({
         "signature": "trusted", "claims": {"sub": "alice", "groups": ["team"]},
     })}
@@ -208,12 +214,6 @@ def test_cookie_mutations_require_trusted_origin_and_marker(personal_api: Person
     assert personal_api.client.put(url, headers=trusted, json={"enabled": True}).status_code == 200
     assert personal_api.client.delete(personal_api.url + "/authorization", headers=headers).status_code == 403
     assert personal_api.client.delete(personal_api.url + "/authorization", headers=trusted).status_code == 204
-
-
-def test_authorization_header_fallback_is_supported(personal_api: PersonalApi) -> None:
-    response = personal_api.client.get("/api/me/connectors/mcp", headers={"Authorization": "Bearer alice"})
-    assert response.status_code == 200
-    assert len(response.json()["connectors"]) == 1
 
 
 def test_unpublished_and_ungranted_definitions_are_not_visible(personal_api: PersonalApi) -> None:

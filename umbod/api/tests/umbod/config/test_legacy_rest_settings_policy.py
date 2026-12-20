@@ -1,18 +1,6 @@
 from pytest import MonkeyPatch
 
-from umbod.config import (
-    AppConfig,
-    OperatorSettings,
-    build_app_config,
-    load_app_config_without_env_file,
-)
-
-
-
-def _config(monkeypatch: MonkeyPatch, **env: str) -> AppConfig:
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    return build_app_config(OperatorSettings(_env_file=None))
+from tests.umbod.config.operator_config import build_config_from_env as _config
 
 
 def test_cors_origins_accepts_comma_separated_env_value(monkeypatch: MonkeyPatch) -> None:
@@ -26,14 +14,6 @@ def test_cors_origins_accepts_comma_separated_env_value(monkeypatch: MonkeyPatch
     settings = _config(monkeypatch, UMBOD_CORS_ORIGINS=raw_origins)
 
     assert settings.cors.origins == expected_origins
-
-
-def test_admin_authentication_defaults_to_development_simulation() -> None:
-    settings = load_app_config_without_env_file()
-
-    assert settings.admin_authentication.environment == "development"
-    assert settings.admin_authentication.mode == "simulation"
-    assert settings.admin_authentication.simulated_admin is True
 
 
 def test_admin_authentication_production_jwt_derives_jwks_url(monkeypatch: MonkeyPatch) -> None:

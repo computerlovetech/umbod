@@ -8,7 +8,7 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
 
 from tests.support.telemetry_authentication import authorize_telemetry_token
 from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig, TelemetryAnalyticsConfig
-from umbod.core.telemetry import TelemetryExport, TelemetrySink
+from umbod.core.telemetry import TelemetrySink
 from umbod.core.telemetry.analytics import (
     InstanceScope,
     LogCountQuery,
@@ -23,15 +23,7 @@ from umbod.infrastructure import create_telemetry_app
 from umbod.rest.telemetry.dependencies import get_analytics_reader, get_telemetry_sink
 
 from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.telemetry_runtime import InMemoryTelemetryAnalyticsRuntime
-
-
-class RecordingSink:
-    def __init__(self) -> None:
-        self.batches: list[TelemetryExport] = []
-
-    def export(self, batch: TelemetryExport) -> None:
-        self.batches.append(batch)
+from tests.support.telemetry_runtime import InMemoryTelemetryAnalyticsRuntime, RecordingTelemetrySink
 
 
 @pytest.mark.anyio
@@ -107,7 +99,7 @@ async def test_standalone_collector_retains_protobuf_logs_across_application_rec
         selected_settings.append(config)
         return InMemoryTelemetryAnalyticsRuntime(persistence.database, persistence.readiness)
 
-    sink = RecordingSink()
+    sink = RecordingTelemetrySink()
 
     def provide_sink() -> TelemetrySink:
         return sink

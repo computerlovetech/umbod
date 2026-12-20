@@ -1,5 +1,5 @@
 from asyncio import Event, TaskGroup, wait, wait_for
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -24,7 +24,7 @@ from fastmcp.server.auth.providers.google import GoogleProvider
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from jsonschema import Draft202012Validator, FormatChecker
 from mcp.shared.exceptions import MCPError
-from mcp.types import TextContent, TextResourceContents
+from mcp.types import Resource, TextContent, TextResourceContents
 from starlette.applications import Starlette
 
 from tests.persistence_runtime import prepared_inmemory_runtime
@@ -250,6 +250,8 @@ async def test_shared_and_dedicated_admin_discovery_contracts_match(
         tools = {tool.name: tool for tool in await client.list_tools()}
         resources = {resource.uri: resource for resource in await client.list_resources()}
         templates = {template.uriTemplate: template for template in await client.list_resource_templates()}
+        if enabled:
+            await _assert_authoring_guide_until_disabled(dedicated, client, resources.values(), tools[_CREATE].description)
 
     assert tools.keys() == (_ADMIN_TOOLS | _NAMES if enabled else _ADMIN_TOOLS)
     async with _harness(monkeypatch, surface="separate_public") as public, public.connect("admin") as client:
@@ -257,19 +259,23 @@ async def test_shared_and_dedicated_admin_discovery_contracts_match(
         public_tools = {tool.name for tool in await client.list_tools()}
         public_resources = {resource.uri for resource in await client.list_resources()}
         public_templates = {template.uriTemplate for template in await client.list_resource_templates()}
+        if enabled:
+            assert not _AUTHORING_RESOURCES.intersection(str(uri) for uri in public_resources)
+            await _assert_authoring_guide_reads_denied(client)
 
     async with _harness(monkeypatch, surface="public") as shared, shared.connect("admin") as client:
         await shared.set_enabled(enabled)
         shared_tools = {tool.name: tool for tool in await client.list_tools()}
         shared_resources = {resource.uri: resource for resource in await client.list_resources()}
         shared_templates = {template.uriTemplate: template for template in await client.list_resource_templates()}
+        if enabled:
+            await _assert_authoring_guide_until_disabled(shared, client, shared_resources.values(), shared_tools[_CREATE].description)
 
     assert tools == {name: tool for name, tool in shared_tools.items() if name not in public_tools}
     assert resources == {uri: resource for uri, resource in shared_resources.items() if uri not in public_resources}
     assert templates == {uri: template for uri, template in shared_templates.items() if uri not in public_templates}
 
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (local, client, _):
-        await local.set_enabled(enabled)
+    async with _packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (_, client, _):
         local_tools = {tool.name: tool for tool in await client.list_tools() if tool.name in tools}
         assert local_tools == tools
 
@@ -588,51 +594,44 @@ async def test_disabled_setting_hides_and_denies_all_authoring_tools(
         assert await harness.authoring_state() == ([], [], [])
 
 
-@pytest.mark.parametrize("surface", ["administrator", "public"])
-async def test_administrator_discovers_and_reads_portable_authoring_guide(
-    surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch,
+async def _assert_authoring_guide_until_disabled(
+    harness: _Harness, client: Client, resources: Iterable[Resource], create_description: str | None,
 ) -> None:
-    async with _harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as client:
-        await harness.set_enabled(True)
-        resources = await client.list_resources()
-        guide = next(resource for resource in resources if str(resource.uri) == _AUTHORING_GUIDE)
-        assert guide.mime_type == "text/markdown"
-        create = next(tool for tool in await client.list_tools() if tool.name == _CREATE)
-        assert str(guide.uri) in (create.description or "")
-        content, = await client.read_resource(str(guide.uri))
-        assert isinstance(content, TextResourceContents)
-        assert content.mime_type == "text/markdown"
-        assert "umbod_sdk.connectors" in content.text
-        assert all(f"`{name}`" in content.text for name in _NAMES)
-        directory = files("umbod_sdk").joinpath("skills", "draft-agent-connector", "references")
-        for topic, filename in _SDK_REFERENCES.items():
-            uri = f"{_AUTHORING_BASE}/{topic}"
-            assert uri in content.text
-            resource = next(entry for entry in resources if str(entry.uri) == uri)
-            assert resource.mime_type == "text/markdown" and resource.description
-            page, = await client.read_resource(uri)
-            assert isinstance(page, TextResourceContents) and page.mime_type == "text/markdown"
-            assert ".md)" not in page.text
-            markdown = page.text
-            for key, target in _SDK_REFERENCES.items():
-                markdown = markdown.replace(f"]({_AUTHORING_BASE}/{key})", f"]({target})")
-            assert markdown == directory.joinpath(filename).read_text(encoding="utf-8")
+    guide = next(resource for resource in resources if str(resource.uri) == _AUTHORING_GUIDE)
+    assert guide.mime_type == "text/markdown"
+    assert str(guide.uri) in (create_description or "")
+    content, = await client.read_resource(str(guide.uri))
+    assert isinstance(content, TextResourceContents)
+    assert content.mime_type == "text/markdown"
+    assert "umbod_sdk.connectors" in content.text
+    assert all(f"`{name}`" in content.text for name in _NAMES)
+    directory = files("umbod_sdk").joinpath("skills", "draft-agent-connector", "references")
+    for topic, filename in _SDK_REFERENCES.items():
+        uri = f"{_AUTHORING_BASE}/{topic}"
+        assert uri in content.text
+        resource = next(entry for entry in resources if str(entry.uri) == uri)
+        assert resource.mime_type == "text/markdown" and resource.description
+        page, = await client.read_resource(uri)
+        assert isinstance(page, TextResourceContents) and page.mime_type == "text/markdown"
+        assert ".md)" not in page.text
+        markdown = page.text
+        for key, target in _SDK_REFERENCES.items():
+            markdown = markdown.replace(f"]({_AUTHORING_BASE}/{key})", f"]({target})")
+        assert markdown == directory.joinpath(filename).read_text(encoding="utf-8")
 
-        await harness.set_enabled(False)
-        await _assert_authoring_guide_unavailable(client)
+    await harness.set_enabled(False)
+    await _assert_authoring_guide_unavailable(client)
 
 
 async def _assert_authoring_guide_unavailable(client: Client) -> None:
     assert not _AUTHORING_RESOURCES.intersection(str(resource.uri) for resource in await client.list_resources())
+    await _assert_authoring_guide_reads_denied(client)
+
+
+async def _assert_authoring_guide_reads_denied(client: Client) -> None:
     for uri in _AUTHORING_RESOURCES:
         with pytest.raises(MCPError, match="not found"):
             await client.read_resource(uri)
-
-
-async def test_separate_public_server_hides_authoring_guide_from_administrators(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness(monkeypatch, surface="separate_public") as harness, harness.connect("admin") as client:
-        await harness.set_enabled(True)
-        await _assert_authoring_guide_unavailable(client)
 
 
 async def test_same_administrator_session_observes_portable_drafts_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1135,7 +1134,6 @@ async def test_submitting_a_portable_http_revision_keeps_it_inactive(monkeypatch
 async def _published_revision_pair(
     harness: _Harness, client: Client, source: str, candidate: str,
 ) -> dict[str, Any]:
-    await harness.set_enabled(True)
     saved = _payload(await client.call_tool(_CREATE, {"source": source}))
     submitted = _payload(await client.call_tool(_SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
     connector = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
@@ -1170,6 +1168,7 @@ async def test_apply_portable_revision_checks_runtime_and_http_dependencies(monk
     if outcome == "http":
         candidate = candidate.replace("http_targets={}", 'http_targets={"api": "Manage items"}')
     async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
         pair = await _published_revision_pair(harness, client, source, candidate)
         request = {**pair, "operation": "apply_portable_revision"}
         query = {"request": {"operation": "read_portable_revision_status", "connector": pair["connector"]}}
@@ -1290,6 +1289,7 @@ async def test_revision_switch_unconfirmed_requires_status_readback(monkeypatch:
         "return ConfigurationCheckResult(valid=True)",
     )
     async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
         pair = await _published_revision_pair(harness, client, source, candidate)
         monkeypatch.setattr(DatabaseRevisionApplicationStore, "switch", uncertain)
         request = {**pair, "operation": "apply_portable_revision"}
@@ -1303,6 +1303,7 @@ async def test_revision_switch_unconfirmed_requires_status_readback(monkeypatch:
 async def test_portable_revision_review_is_offline_and_rechecks_authoring(monkeypatch: pytest.MonkeyPatch) -> None:
     source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
     async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
         compare = await _published_revision_pair(harness, client, source, source.replace("Workspace", _PRIVATE_SOURCE))
         query = {"request": {"operation": "read_portable_revision_status", "connector": compare["connector"]}}
         result = await client.call_tool(_INSPECT, {"request": compare})
@@ -1508,7 +1509,7 @@ async def test_submit_uncertain_write_reports_safe_inspection_guidance(monkeypat
 
 @asynccontextmanager
 async def _packaged_setup_harness(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, registrations: tuple[ConnectorRegistration, ...] = (),
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, enabled: bool = True, registrations: tuple[ConnectorRegistration, ...] = (),
 ) -> AsyncIterator[tuple[_Harness, Client, MCPAppSettings]]:
     settings = configure_local_runtime(tmp_path, 3197, 4371, False, log_level="INFO")
     provider = MCPAuthProviderFactory().create(settings)
@@ -1517,7 +1518,7 @@ async def _packaged_setup_harness(
     async with _harness(
         monkeypatch, surface="public", configured_settings=settings, authentication=provider, registrations=registrations,
     ) as harness, harness.connect(_LOCAL_OAUTH_TOKEN) as client:
-        await harness.set_enabled(True)
+        await harness.set_enabled(enabled)
         yield harness, client, settings
 
 
@@ -1739,8 +1740,9 @@ async def test_installed_native_setup_handoff_and_recovery_keep_values_private(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
 ) -> None:
     registrations = (_native_registration(),)
-    async with _packaged_setup_harness(monkeypatch, tmp_path, registrations=registrations) as (harness, client, _):
-        await harness.set_enabled(enabled)
+    async with _packaged_setup_harness(
+        monkeypatch, tmp_path, enabled=enabled, registrations=registrations,
+    ) as (harness, client, _):
         tools = {tool.name: tool for tool in await client.list_tools()}
         reference = {"connector_kind": "native", "connector_id": "slack"}
         inspect = {"request": {"operation": "read_connector_configuration", "connector": reference}}
@@ -2078,8 +2080,7 @@ async def test_downstream_handoff_recovers_without_portable_authoring(monkeypatc
 async def test_downstream_create_prefills_only_known_fields(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
-        await harness.set_enabled(enabled)
+    async with _packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (harness, client, _):
         tool = next(tool for tool in await client.list_tools() if tool.name == _APPLY)
         service = DownstreamSetupService(harness.database, clock=utc_now)
         for configuration in (
@@ -2103,8 +2104,7 @@ async def test_downstream_create_prefills_only_known_fields(
 async def test_downstream_configure_reviews_explicit_changes_and_closes_on_concurrent_edit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
-        await harness.set_enabled(enabled)
+    async with _packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (harness, client, _):
         tools = {tool.name: tool for tool in await client.list_tools()}
         definitions = ConnectorDefinitionStoreService(harness.database, CONNECTOR_DEFINITION_TABLE)
         definition = StaticBearerConnectorDefinition(

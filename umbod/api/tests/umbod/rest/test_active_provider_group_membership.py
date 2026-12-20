@@ -89,11 +89,6 @@ def factories(
     return ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), ())
 
 
-@pytest.fixture(scope="module")
-def signing_key() -> rsa.RSAPrivateKey:
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
-
 @pytest.fixture
 def app(
     factories: ConnectorApiDependencyFactories,

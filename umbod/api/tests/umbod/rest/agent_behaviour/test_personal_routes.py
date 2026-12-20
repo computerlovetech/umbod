@@ -32,11 +32,6 @@ class ReportsApi:
     other_user_report: UUID
 
 
-@pytest.fixture(scope="module")
-def signing_key() -> rsa.RSAPrivateKey:
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
-
 def headers(key: rsa.RSAPrivateKey, subject: str) -> dict[str, str]:
     token = jwt.encode(
         {"iss": ISSUER, "sub": subject, "aud": "api", "exp": int(time()) + 600, "groups": ["members"]},

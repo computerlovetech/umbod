@@ -1,41 +1,28 @@
 import json
-import os
-from pathlib import Path
-from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from umbod.cli.config import ShowCommand
+from umbod.cli.main import app
 from umbod.config import load_app_config
 
 
 @pytest.fixture(autouse=True)
 def isolated_operator_environment(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+    _isolated_cli_environment: None,
 ) -> None:
-    for name in os.environ:
-        if name.startswith("UMBOD_"):
-            monkeypatch.delenv(name)
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UMBOD_PROFILE", "local")
     monkeypatch.setenv("UMBOD_AUTH", "dev")
     monkeypatch.setenv("UMBOD_APP_NAME", "cli-instance")
 
 
-def _run_show(
-    capsys: pytest.CaptureFixture[str],
-    advanced: bool,
-) -> dict[str, Any]:
-    ShowCommand()(advanced=advanced)
+def test_config_show_without_local_root_only_includes_auth_mode_for_mcp() -> None:
+    invocation = CliRunner().invoke(app, ["config", "show"])
 
-    return json.loads(capsys.readouterr().out)
-
-
-def test_config_show_summary_only_includes_auth_mode_for_mcp(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    result = _run_show(capsys, advanced=False)
+    assert invocation.exit_code == 0, invocation.output
+    result = json.loads(invocation.stdout)
 
     assert list(result) == [
         "admin_authentication",
@@ -61,7 +48,8 @@ def test_config_show_advanced_uses_public_allow_list(
     monkeypatch.setenv("UMBOD_OIDC_CLIENT_SECRET", "cli-secret")
     assert load_app_config(".env").oidc.client_secret == "cli-secret"
 
-    result = _run_show(capsys, advanced=True)
+    ShowCommand()(advanced=True)
+    result = json.loads(capsys.readouterr().out)
     serialized = json.dumps(result)
 
     assert result["runtime"]["app_name"] == "cli-instance"

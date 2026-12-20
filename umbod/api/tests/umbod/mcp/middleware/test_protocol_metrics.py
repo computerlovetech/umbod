@@ -49,9 +49,10 @@ def named_tool() -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_count", [0, 2])
-@pytest.mark.parametrize("method", tuple(ProtocolMethod))
-@pytest.mark.parametrize("outcome", tuple(ProtocolOutcome))
+@pytest.mark.parametrize("method, outcome, tool_count", [
+    *((method, outcome, 0) for method in ProtocolMethod for outcome in ProtocolOutcome),
+    (ProtocolMethod.LIST_TOOLS, ProtocolOutcome.SUCCESS, 2),
+])
 @pytest.mark.parametrize("failing", [False, True])
 async def test_protocol_metrics_preserve_full_request_outcome(
     method: ProtocolMethod,

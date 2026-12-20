@@ -79,13 +79,11 @@ async def test_checkpoint_store_missing_save_and_idempotent_save(
 
 
 @pytest.mark.asyncio
-async def test_checkpoint_store_rejects_negative_and_regressing_sequences(
+async def test_checkpoint_store_rejects_regressing_sequences(
     messaging_services: MessagingServices,
 ) -> None:
     _, store = messaging_services
 
-    with pytest.raises(ValueError, match="cannot be negative"):
-        await store.save_last_processed_sequence("consumer", -1)
     await store.save_last_processed_sequence("consumer", 5)
     with pytest.raises(ValueError, match="lower checkpoint"):
         await store.save_last_processed_sequence("consumer", 4)

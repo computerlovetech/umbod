@@ -5,7 +5,6 @@ import pytest
 from pydantic import ValidationError
 
 from messaging.in_memory import (
-    InMemoryEventCheckpointStore,
     InMemoryEventCheckpointStoreFactory,
     InMemoryEventCheckpointStoreMessages,
 )
@@ -17,11 +16,6 @@ from tests.support.messaging import InMemoryEventStream, InMemoryEventStreamFact
 @pytest.fixture
 def event_stream() -> InMemoryEventStream:
     return InMemoryEventStreamFactory("Event stream is closed").create()
-
-
-@pytest.fixture
-def checkpoint_store() -> InMemoryEventCheckpointStore:
-    return InMemoryEventCheckpointStoreFactory(InMemoryEventCheckpointStoreMessages()).create()
 
 
 @pytest.mark.asyncio
@@ -75,25 +69,16 @@ async def test_generic_stream_operations_after_close_raise_runtime_error(
 
 
 @pytest.mark.asyncio
-async def test_generic_checkpoint_store_saves_sequences(
-    checkpoint_store: InMemoryEventCheckpointStore,
-) -> None:
-    store: EventCheckpointStore = checkpoint_store
+async def test_generic_checkpoint_store_saves_sequence_and_rejects_regression() -> None:
+    store: EventCheckpointStore = InMemoryEventCheckpointStoreFactory(
+        InMemoryEventCheckpointStoreMessages()
+    ).create()
 
     assert await store.get_last_processed_sequence("consumer") == 0
 
     await store.save_last_processed_sequence("consumer", 4)
 
     assert await store.get_last_processed_sequence("consumer") == 4
-
-
-@pytest.mark.asyncio
-async def test_generic_checkpoint_store_rejects_lower_sequence(
-    checkpoint_store: InMemoryEventCheckpointStore,
-) -> None:
-    store: EventCheckpointStore = checkpoint_store
-
-    await store.save_last_processed_sequence("consumer", 4)
 
     with pytest.raises(ValueError, match="Cannot save a lower checkpoint sequence"):
         await store.save_last_processed_sequence("consumer", 3)

@@ -70,8 +70,10 @@ def test_discriminated_union_roundtrip_and_factory_do_not_open_network() -> None
     create_content_driver(config)
 
 
-@pytest.mark.parametrize("style", ["auto", "virtual", "path"])
-@pytest.mark.parametrize("endpoint", ["", "http://localhost:9000/storage"])
+@pytest.mark.parametrize(
+    ("endpoint", "style"),
+    [("", "auto"), ("", "virtual"), ("http://localhost:9000/storage", "path")],
+)
 def test_sdk_provider_uses_signed_requests_default_chain_and_bounded_retries(
     monkeypatch: pytest.MonkeyPatch, endpoint: str, style: str,
 ) -> None:

@@ -11,7 +11,7 @@ import pytest_asyncio
 
 from tests.support.persistence_contracts import table
 from umbod.core.usage.config import PersonalUsageConfig
-from umbod.core.diagnostics import ApplicationFailure
+from tests.support.application_failures import CapturingApplicationFailures as FailureCollector
 from umbod.core.cleanup import CleanupRunner
 from tests.support.usage import usage_window
 from umbod.core.usage.models import UnavailableUsageTool
@@ -33,14 +33,6 @@ LONG_QUERY = (
     "(VALUES(0) UNION ALL SELECT value+1 FROM numbers WHERE value<1000000000) "
     "SELECT sum(value) FROM numbers"
 )
-class FailureCollector:
-    def __init__(self) -> None:
-        self.events: list[ApplicationFailure] = []
-
-    def send(self, event: ApplicationFailure) -> None:
-        self.events.append(event)
-
-
 def worker(store: DatabaseUsageStore, settings: PersonalUsageConfig) -> UsageWriteBehind:
     clock = asyncio.get_running_loop().time
     return UsageWriteBehind(

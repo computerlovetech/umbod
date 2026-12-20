@@ -13,7 +13,7 @@ from httpx2 import ASGITransport, AsyncClient
 
 from umbod.config import AppConfig, OtlpReceiverConfig, RestConfig, TelemetryAnalyticsConfig
 from tests.support.telemetry_authentication import authorize_telemetry_token
-from umbod.core.telemetry import TelemetryExport, TelemetrySink
+from umbod.core.telemetry import TelemetrySink
 from umbod.core.telemetry.analytics import (
     InstanceScope,
     ArchivedSignalBatch,
@@ -30,7 +30,7 @@ from umbod.core.telemetry.analytics import (
     analytics_owner_id,
 )
 from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.telemetry_runtime import InMemoryTelemetryAnalyticsRuntime
+from tests.support.telemetry_runtime import InMemoryTelemetryAnalyticsRuntime, RecordingTelemetrySink
 from umbod.core.persistence import PersistenceRuntime
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
 from umbod.rest.authentication.verifiers import ProductionJwksJwtVerifier
@@ -50,14 +50,6 @@ BASE = "/api/admin/telemetry/log-counts"
 PERSONAL = "/api/me/telemetry/log-counts"
 ISSUER = "https://identity.example.test/"
 pytestmark = pytest.mark.anyio
-
-
-class RecordingSink:
-    def __init__(self) -> None:
-        self.batches: list[TelemetryExport] = []
-
-    def export(self, batch: TelemetryExport) -> None:
-        self.batches.append(batch)
 
 
 class AdminVerifier:
@@ -130,7 +122,7 @@ class Applications:
     collector: AsyncClient
     collector_app: FastAPI
     runtime: RecordingRuntime
-    sink: RecordingSink
+    sink: RecordingTelemetrySink
     metrics: PrometheusRestMetricsRecorder
 
 
@@ -170,7 +162,7 @@ async def _applications(
     user_verifier: ProductionJwksJwtVerifier | None,
 ) -> AsyncIterator[Applications]:
     runtime = RecordingRuntime(InMemoryTelemetryAnalyticsRuntime(persistence.database, persistence.readiness))
-    sink = RecordingSink()
+    sink = RecordingTelemetrySink()
     metrics = PrometheusRestMetricsRecorder()
 
     def provide_sink() -> TelemetrySink:

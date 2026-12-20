@@ -118,6 +118,9 @@ async def test_live_permission_update_reloads_latest_known_state_and_notifies_cl
 
     result = await synchronizer.sync_group_permissions()
 
+    assert result == PermissionRuntimeSyncResult(
+        latest_known_state_applied=True, clients_notified=True
+    )
     assert result.latest_known_state_applied is True
     assert result.clients_notified is True
     assert reloader.applied_latest_state is True
@@ -135,18 +138,3 @@ async def test_runtime_does_not_notify_clients_when_latest_known_state_cannot_be
 
     assert reloader.applied_latest_state is False
     assert notifier.notifications == 0
-
-
-@pytest.mark.asyncio
-async def test_runtime_catch_up_applies_latest_known_state_and_notifies_clients() -> None:
-    reloader = RecordingPermissionStateReloader(applied_latest_state=False, fail=False)
-    notifier = RecordingToolListChangeNotifier(notifications=0, notify_result=True)
-    synchronizer = RuntimeGroupPermissionSynchronizer(permission_state_reloader=reloader, client_notifier=notifier)
-
-    result = await synchronizer.sync_group_permissions()
-
-    assert result == PermissionRuntimeSyncResult(
-        latest_known_state_applied=True, clients_notified=True
-    )
-    assert reloader.applied_latest_state is True
-    assert notifier.notifications == 1

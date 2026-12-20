@@ -8,12 +8,12 @@ from umbod.core.telemetry.analytics import TelemetryAnalyticsRuntime, TelemetryA
 from umbod.rest import main as rest_application
 from umbod.rest.telemetry import application as telemetry_application
 from umbod.infrastructure import create_telemetry_app
-from umbod.core.telemetry import TelemetryExport, TelemetrySink
+from umbod.core.telemetry import TelemetrySink
 from umbod.rest.main import create_app
 from umbod.rest.telemetry.dependencies import get_telemetry_sink
 
 from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.telemetry_runtime import InMemoryTelemetryAnalyticsRuntime
+from tests.support.telemetry_runtime import InMemoryTelemetryAnalyticsRuntime, RecordingTelemetrySink
 
 from .conftest import AnalyticsVerifier
 from .test_routes import BASE
@@ -28,14 +28,6 @@ def test_disabled_runtime_reports_unavailability_not_zero(
     assert response.status_code == 503
     assert "unavailable" in response.json()["detail"]
     assert response.headers["cache-control"] == "no-store"
-
-
-class RecordingTelemetrySink:
-    def __init__(self) -> None:
-        self.batches: list[TelemetryExport] = []
-
-    def export(self, batch: TelemetryExport) -> None:
-        self.batches.append(batch)
 
 
 @pytest.mark.anyio

@@ -1,11 +1,10 @@
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 
 
-FRONTEND_ROOT = Path(__file__).parents[3] / "frontend"
+from tests.deployment.compose import FRONTEND_ROOT
 
 
 @pytest.mark.parametrize(
@@ -117,7 +116,6 @@ def test_nginx_routes_assets_api_and_health_outside_spa_fallback() -> None:
     assert "location /_app/ {\n        try_files $uri =404;" in configuration
     assert '"public, max-age=31536000, immutable"' in configuration
     assert "try_files $uri $uri/ /200.html;" in configuration
-    assert 'Cache-Control "no-store" always;' in configuration
     assert 'location = /signed-out.html {\n        try_files $uri =404;\n        add_header Cache-Control "no-store" always;' in configuration
     assert "location = /system/health" in configuration
     assert 'return 200 \'{"status":"ok","service":"umbod-frontend"}\';' in configuration

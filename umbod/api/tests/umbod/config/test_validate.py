@@ -1,15 +1,9 @@
 from pydantic import ValidationError
 from pytest import MonkeyPatch, mark, raises
 
-from umbod.config import AppConfig, OperatorSettings, build_app_config
+from tests.umbod.config.operator_config import build_config_from_env as _config
 
 _ROOT_SECRET = "production-root-secret-with-sufficient-entropy"
-
-
-def _config(monkeypatch: MonkeyPatch, **env: str) -> AppConfig:
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    return build_app_config(OperatorSettings(_env_file=None))
 
 
 def test_rest_ports_must_be_positive(monkeypatch: MonkeyPatch) -> None:
@@ -47,16 +41,12 @@ def test_enabled_otlp_port_must_be_distinct_from_all_service_ports(
         )
 
 
-@mark.parametrize("port", ["8000", "8001", "9001", "9002"])
-def test_disabled_otlp_port_may_match_service_ports(
-    monkeypatch: MonkeyPatch, port: str,
-) -> None:
+def test_disabled_otlp_port_may_match_rest_port(monkeypatch: MonkeyPatch) -> None:
     settings = _config(
-        monkeypatch, UMBOD_OTLP_ENABLED="false", UMBOD_OTLP_PORT=port,
-        UMBOD_REST_PORT="8000", UMBOD_REST_METRICS_PORT="8001",
-        UMBOD_MCP_PORT="9001", UMBOD_MCP_METRICS_PORT="9002",
+        monkeypatch, UMBOD_OTLP_ENABLED="false", UMBOD_OTLP_PORT="8000", UMBOD_REST_PORT="8000",
     )
     assert not settings.otlp_receiver.enabled
+    assert settings.otlp_receiver.port == settings.rest.port
 
 
 def test_mcp_metrics_port_must_be_positive(monkeypatch: MonkeyPatch) -> None:

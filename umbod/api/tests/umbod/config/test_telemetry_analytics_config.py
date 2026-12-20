@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 import pytest
@@ -13,12 +12,7 @@ from umbod.config import (
     safe_app_config_dump,
 )
 
-
-@pytest.fixture(autouse=True)
-def isolated_operator_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in os.environ:
-        if name.startswith("UMBOD_"):
-            monkeypatch.delenv(name)
+pytestmark = pytest.mark.usefixtures("isolated_operator_environment")
 
 
 def test_analytics_defaults_are_disabled_with_independent_disk_path() -> None:
@@ -129,8 +123,7 @@ def test_enabled_analytics_rejects_canonical_application_paths(
         )
 
 
-@pytest.mark.parametrize("suffix", ["", "-wal", "-shm", "-journal"])
-@pytest.mark.parametrize("link_kind", ["symlink", "hardlink"])
+@pytest.mark.parametrize("suffix,link_kind", [("", "symlink"), ("-wal", "hardlink")])
 def test_enabled_analytics_rejects_existing_application_file_aliases(
     tmp_path: Path, suffix: str, link_kind: str
 ) -> None:

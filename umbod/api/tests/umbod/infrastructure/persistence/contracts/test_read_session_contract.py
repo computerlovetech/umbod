@@ -45,10 +45,10 @@ async def test_read_snapshot_survives_interleaved_committed_writer_without_lost_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ("insert", "insert_generated_integer_key", "upsert", "delete", "ensure_schema"))
-async def test_read_facade_exposes_no_mutations(database: Database, name: str) -> None:
+async def test_read_facade_exposes_no_mutations(database: Database) -> None:
     async with database.read_session() as reader:
-        assert not hasattr(reader, name)
+        for name in ("insert", "insert_generated_integer_key", "upsert", "delete", "ensure_schema"):
+            assert not hasattr(reader, name)
 
 
 @pytest.mark.asyncio

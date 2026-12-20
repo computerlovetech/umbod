@@ -27,10 +27,6 @@ def test_operator_personal_modes_default_to_automatic() -> None:
     operator = OperatorSettings(_env_file=None)
     assert operator.personal_connections_enabled == "auto"
     assert operator.personal_connections_oauth_enabled == "auto"
-    config = build_app_config(operator)
-    assert config.personal_connections.enabled is True
-    assert config.personal_connections.identity_namespace == "test:umbod-local"
-    assert config.personal_connections.oauth_enabled is False
 
 
 @pytest.mark.parametrize(
@@ -198,4 +194,5 @@ def test_complete_production_authentication_automatically_enables_personal_featu
         )
     )
     assert config.personal_connections.enabled is True
+    assert config.personal_connections.identity_namespace == "deployment-authority"
     assert config.personal_connections.oauth_enabled is True

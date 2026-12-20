@@ -1,20 +1,9 @@
 import jwt
 from pytest import MonkeyPatch, mark, raises
 
-from umbod.config import AppConfig, OperatorSettings, build_app_config, redact_app_config
+from tests.umbod.config.operator_config import build_config_from_env as _config
+from umbod.config import redact_app_config
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
-
-def _config(monkeypatch: MonkeyPatch, **env: str) -> AppConfig:
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    return build_app_config(OperatorSettings(_env_file=None))
-
-
-def test_build_app_config_returns_config_for_local_defaults(monkeypatch: MonkeyPatch) -> None:
-    config = _config(monkeypatch)
-
-    assert config.mcp.auth_mode == "single_test_user"
-    assert config.admin_authentication.mode == "simulation"
 
 
 def test_mcp_ignores_exposure_environment_variables(monkeypatch: MonkeyPatch) -> None:
@@ -24,8 +13,9 @@ def test_mcp_ignores_exposure_environment_variables(monkeypatch: MonkeyPatch) ->
         UMBOD_MCP_TOOL_EXPOSURE="codemode",
     )
 
-    assert "provider_exposure" not in config.mcp.model_dump()
-    assert "connector_tool_exposure_mode" not in config.mcp.model_dump()
+    mcp = config.mcp.model_dump()
+    assert "provider_exposure" not in mcp
+    assert "connector_tool_exposure_mode" not in mcp
 
 
 def test_access_logging_is_disabled_by_default(monkeypatch: MonkeyPatch) -> None:

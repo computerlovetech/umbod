@@ -291,7 +291,7 @@ async def _check_local_portable_authoring(mcp: Client, rest: httpx2.AsyncClient)
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("authentication_type", ["none", "bearer"])
 async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confirm_the_binding(
-    tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int, authentication_type: str,
+    tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int, authentication_type: str, subtests: pytest.Subtests,
 ) -> None:
     async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
         origin = settings.endpoints.site_base_url
@@ -325,18 +325,21 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 initial = (await rest.get(configuration_url)).raise_for_status().json()
                 assert initial["http_authentication"]["targets"][0]["authentication"] is None
                 approved = {"origin": "https://reviewed.example", "authentication_type": authentication_type}
-                secret = token_urlsafe(32)
-                authentication = {**approved, "bearer_token": secret} if authentication_type == "bearer" else approved
+                authentication = approved.copy()
+                if authentication_type == "bearer":
+                    authentication["bearer_token"] = token_urlsafe(32)
                 body = {"http_targets": {"listings": authentication}}
                 values = {"workspace": "corrected-team", "region": "Americas", "category": "Apartments"}
-                for invalid in (
-                    {"region": "Europe"}, {**values, "region": "unknown"}, {**values, "workspace": "reserved"},
-                    {**values, "api_token": "never-echo"}, {**values, "workspace": "x"},
-                ):
-                    rejected = await rest.post(f"{path}/approve", json={**body, "configuration": invalid})
-                    assert rejected.status_code == 422 and rejected.json() == {"detail": [{"loc": ["body", "configuration"]}]}
-                assert (await rest.get(path)).json() == review
-                assert (await rest.get(configuration_url)).raise_for_status().json() == initial
+                if authentication_type == "bearer":
+                    for invalid in (
+                        {"region": "Europe"}, {**values, "region": "unknown"}, {**values, "workspace": "reserved"},
+                        {**values, "api_token": "never-echo"}, {**values, "workspace": "x"},
+                    ):
+                        with subtests.test(configuration=invalid):
+                            rejected = await rest.post(f"{path}/approve", json={**body, "configuration": invalid})
+                            assert rejected.status_code == 422 and rejected.json() == {"detail": [{"loc": ["body", "configuration"]}]}
+                    assert (await rest.get(path)).json() == review
+                    assert (await rest.get(configuration_url)).raise_for_status().json() == initial
                 saved = (await rest.post(f"{path}/approve", json={**body, "configuration": values})).raise_for_status()
                 assert saved.json() == {"status": "ready", "connector_id": review["connector_id"]}
                 assert (await rest.get(path)).raise_for_status().json() == saved.json()
@@ -345,7 +348,7 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 })
                 assert status.structured_content["result"]["operation"] == "read_setup"
                 assert status.structured_content["result"]["result"]["status"] == "ready"
-                assert secret not in repr(status) and approved["origin"] not in repr(status)
+                assert approved["origin"] not in repr(status)
                 configuration = (await rest.get(configuration_url)).raise_for_status().json()
                 assert configuration["http_authentication"]["targets"][0]["authentication"] == approved
                 assert configuration["values"] == values and configuration["configured"]
@@ -353,7 +356,10 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 runtime = (await rest.get(f"{connector}/runtime")).raise_for_status().json()
                 assert runtime["ready"] and runtime["can_publish"] and not runtime["published"]
                 assert not any(tool["enabled"] for tool in runtime["tools"])
-                assert all(secret.encode() not in file.read_bytes() for file in (tmp_path / "state").rglob("*") if file.is_file())
+                if authentication_type == "bearer":
+                    secret = authentication["bearer_token"]
+                    assert secret not in repr(status)
+                    assert all(secret.encode() not in file.read_bytes() for file in (tmp_path / "state").rglob("*") if file.is_file())
 
 
 async def _admin(agent: Client[Any], tool: str, operation: str, **fields: object) -> Any:
@@ -729,7 +735,7 @@ async def _prepare_listings_review(agent: Client, authentication_type: str) -> d
     return prepared.structured_content["result"]["result"]
 
 
-async def _check_local_diagnostics(mcp: Client, rest: httpx2.AsyncClient) -> None:
+async def _check_local_diagnostics(mcp: Client, rest: httpx2.AsyncClient) -> list[str]:
     settings = "/api/admin/agent-behaviour"
     defaults = (await rest.get(f"{settings}/defaults")).raise_for_status().json()
     assert defaults["reporting_enabled"] is True
@@ -744,7 +750,9 @@ async def _check_local_diagnostics(mcp: Client, rest: httpx2.AsyncClient) -> Non
     })
     assert saved.raise_for_status().json()["reporting_enabled"] is False
     assert (await rest.get(configuration_url)).raise_for_status().json()["reporting_enabled"] is False
-    assert "report_diagnostic" not in {tool.name for tool in await mcp.list_tools()}
+    names = [tool.name for tool in await mcp.list_tools()]
+    assert "report_diagnostic" not in names
+    return names
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -773,8 +781,8 @@ async def test_packaged_local_mcp_oauth_and_files_rest_share_the_same_private_ho
             )
             async with Client(transport) as mcp:
                 await _check_local_portable_authoring(mcp, rest)
-                await _check_local_diagnostics(mcp, rest)
-                discovered = [tool.name for tool in await mcp.list_tools() if tool.name in FILESYSTEM_TOOL_NAMES]
+                names = await _check_local_diagnostics(mcp, rest)
+                discovered = [name for name in names if name in FILESYSTEM_TOOL_NAMES]
                 assert sorted(discovered) == sorted(FILESYSTEM_TOOL_NAMES)
                 templates = [template.uri_template for template in await mcp.list_resource_templates()]
                 assert templates.count(FILE_RESOURCE_TEMPLATE) == 1

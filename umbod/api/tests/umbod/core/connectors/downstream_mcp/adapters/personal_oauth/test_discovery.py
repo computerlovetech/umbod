@@ -165,8 +165,10 @@ async def test_invalid_metadata_body_never_triggers_fallback(provider_case: Prov
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fallback_count", [0, 1])
-@pytest.mark.parametrize("status", [301, 302, 307, 308, 401, 403, 429, 500, 503])
+@pytest.mark.parametrize("fallback_count,status", [
+    *((0, status) for status in (301, 302, 307, 308, 401, 403, 429, 500, 503)),
+    (1, 307), (1, 401), (1, 503),
+])
 async def test_non404_metadata_rejection_stops_discovery(provider_case: ProviderCase, fallback_count: int, status: int) -> None:
     transport = InMemoryOAuthHttpTransport([
         response(provider_case.resource_metadata), *[_not_found() for _ in range(fallback_count)], OAuthHttpResponse(status=status, body=SENTINEL.encode()),

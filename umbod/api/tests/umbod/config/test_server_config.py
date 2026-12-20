@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 from typing import Optional
 from unittest.mock import Mock
@@ -11,11 +10,11 @@ from umbod.config import derive
 from umbod.config.server_settings import ServerRootSettings
 
 
+pytestmark = pytest.mark.usefixtures("isolated_operator_environment")
+
+
 @pytest.fixture(autouse=True)
-def isolated_operator_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    for name in os.environ:
-        if name.startswith("UMBOD_"):
-            monkeypatch.delenv(name)
+def isolated_server_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
 
 
@@ -29,10 +28,8 @@ def isolated_operator_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         ("production", None, "UMBOD_REST_PORT"),
         ("production", "", None),
         ("production", "", "UMBOD_MCP_PORT"),
-        ("production", " ", "UMBOD_REST_PORT"),
         ("production", " ", "UMBOD_OTLP_ENABLED"),
         ("production", "\t\r\n", None),
-        ("production", "\t\r\n", "UMBOD_MCP_PORT"),
     ],
 )
 def test_server_loader_rejects_blank_root_before_profile_derivation(

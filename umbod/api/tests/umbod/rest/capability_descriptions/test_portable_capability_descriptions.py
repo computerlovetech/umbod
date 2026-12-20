@@ -31,10 +31,11 @@ def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_wri
     base = client.get(url, headers=headers)
     assert base.status_code == 200
     assert base.headers["cache-control"] == "no-store"
-    assert set(base.json()) == {"connector_kind", "connector_id", "description"}
-    assert base.json()["connector_kind"] == "portable"
-    assert base.json()["connector_id"] == namespace
-    assert base.json()["description"] == {
+    base_body = base.json()
+    assert set(base_body) == {"connector_kind", "connector_id", "description"}
+    assert base_body["connector_kind"] == "portable"
+    assert base_body["connector_id"] == namespace
+    assert base_body["description"] == {
         "connector_kind": "portable",
         "connector_id": namespace,
         "base_description": "Provides a probe operation that must remain inactive.",
@@ -47,7 +48,7 @@ def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_wri
     }]})
     assert saved.status_code == 200
     assert saved.json()["description"] == {
-        **base.json()["description"], "effective_description": "Curated greeting",
+        **base_body["description"], "effective_description": "Curated greeting",
         "override": {"state": "overridden", "description": "Curated greeting", "revision": 1},
     }
     for command in ({"operation": "set_capability_description", "description": "Stale greeting"}, {"operation": "use_system_capability_description"}):
@@ -59,7 +60,7 @@ def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_wri
 
     reset = client.patch(url, headers=headers, json={"operations": [{"operation": "use_system_capability_description", "expected_revision": 1}]})
     assert reset.status_code == 200
-    assert reset.json()["description"] == {**base.json()["description"], "override": {"state": "system", "revision": 2}}
+    assert reset.json()["description"] == {**base_body["description"], "override": {"state": "system", "revision": 2}}
     assert client.get(url, headers=headers).json() == reset.json()
 
     assert client.portal is not None

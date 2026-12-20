@@ -262,9 +262,8 @@ async def test_absent_principal_denied_before_any_storage_access(
 
 
 @pytest.mark.asyncio
-async def test_service_uses_only_validated_principal(
-    store: PersonalConnectionStore,
-) -> None:
+async def test_service_uses_only_validated_principal() -> None:
+    store = InMemoryPersonalConnectionStore()
     key = _key()
     service = PersonalConnectionService(captured_personal_caller(key.principal, ()), store)
     state = await service.set_enabled("alpha", True)

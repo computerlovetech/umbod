@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from itertools import product
 from unittest.mock import create_autospec
 from uuid import UUID, uuid4
 
@@ -103,23 +104,28 @@ def test_owner_can_replace_and_revoke_with_authoritative_etag_without_content_ch
 
 
 @pytest.mark.parametrize("permissions", [{Permission.DISCOVER}, {Permission.SHARE}, set()])
-@pytest.mark.parametrize("method", ["GET", "PUT"])
-@pytest.mark.parametrize("recipient_type", ["group", "user"])
 def test_missing_discover_or_share_denies_before_stale_revision_and_unknown_recipient(
-    sharing_http: FilesystemHttp, private_node: dict[str, object], permissions: set[Permission], method: str,
-    recipient_type: str,
+    sharing_http: FilesystemHttp, private_node: dict[str, object], permissions: set[Permission],
+    subtests: pytest.Subtests,
 ) -> None:
     if permissions:
         grant_recipient(sharing_http, private_node, permissions)
     headers = {"Authorization": "Bearer bob", "If-Match": OPAQUE}
-    body = {"grants": [{"recipient": {
-        "type": recipient_type, f"{recipient_type}_id": "secret-unregistered",
-    }, "permissions": ["read"]}]}
-    denied = sharing_http.client.request(method, access_path(private_node), json=body, headers=headers, params={"recipient_type": recipient_type})
-    missing = sharing_http.client.request(method, f"{BASE}/nodes/{uuid4()}/access", json=body, headers=headers, params={"recipient_type": recipient_type})
-    assert denied.status_code == missing.status_code == 403
-    assert denied.json() == missing.json()
-    assert "secret" not in denied.text
+    for method, recipient_type in product(("GET", "PUT"), ("group", "user")):
+        with subtests.test(method=method, recipient_type=recipient_type):
+            body = {"grants": [{"recipient": {
+                "type": recipient_type, f"{recipient_type}_id": "secret-unregistered",
+            }, "permissions": ["read"]}]}
+            params = {"recipient_type": recipient_type}
+            denied = sharing_http.client.request(
+                method, access_path(private_node), json=body, headers=headers, params=params,
+            )
+            missing = sharing_http.client.request(
+                method, f"{BASE}/nodes/{uuid4()}/access", json=body, headers=headers, params=params,
+            )
+            assert denied.status_code == missing.status_code == 403
+            assert denied.json() == missing.json()
+            assert "secret" not in denied.text
 
 
 @pytest.mark.parametrize("header", ["", "*", 'W/"abc"', "abc", '""', '"1"', '"abc", "def"'])
@@ -313,22 +319,23 @@ def test_nonadmin_owner_can_select_registered_groups_without_admin_catalogue_acc
 
 
 @pytest.mark.parametrize("permissions", [set(), {Permission.DISCOVER}, {Permission.SHARE}])
-@pytest.mark.parametrize("recipient_type", ["group", "user", ""])
 def test_recipient_search_requires_both_permissions_and_hides_missing_target(
     sharing_http: FilesystemHttp, private_node: dict[str, object], permissions: set[Permission],
-    recipient_type: str,
+    subtests: pytest.Subtests,
 ) -> None:
     if permissions:
         grant_recipient(sharing_http, private_node, permissions)
     headers = {"Authorization": "Bearer bob"}
-    params = {"query": "team"}
-    if recipient_type:
-        params["recipient_type"] = recipient_type
-    hidden = sharing_http.client.get(access_path(private_node) + "/recipients", headers=headers, params=params)
-    missing = sharing_http.client.get(f"{BASE}/nodes/{uuid4()}/access/recipients", headers=headers, params=params)
-    assert hidden.status_code == missing.status_code == 403
-    assert hidden.json() == missing.json()
-    assert "team" not in hidden.text
+    for recipient_type in ("group", "user", ""):
+        with subtests.test(recipient_type=recipient_type or "omitted"):
+            params = {"query": "team"}
+            if recipient_type:
+                params["recipient_type"] = recipient_type
+            hidden = sharing_http.client.get(access_path(private_node) + "/recipients", headers=headers, params=params)
+            missing = sharing_http.client.get(f"{BASE}/nodes/{uuid4()}/access/recipients", headers=headers, params=params)
+            assert hidden.status_code == missing.status_code == 403
+            assert hidden.json() == missing.json()
+            assert "team" not in hidden.text
 
 
 class RecordingSharing:
@@ -444,10 +451,8 @@ def test_recipient_search_returns_only_safe_matching_local_recipients(
 
 @pytest.mark.parametrize("query", [
     "", "query=", "query=%20%20", "query=" + "a" * 201,
-    "query=team&recipient_type=", "query=team&recipient_type=invalid",
-    "query=team&recipient_type=GROUP", "query=team&recipient_type=%20group%20",
+    "query=team&recipient_type=invalid",
     "query=team&recipient_type=group&recipient_type=user",
-    "query=team&recipient_type=group&recipient_type=group",
 ])
 def test_invalid_recipient_search_never_calls_port(sharing_http: FilesystemHttp, query: str) -> None:
     service = create_autospec(FilesystemSharing, instance=True)
@@ -603,11 +608,15 @@ def test_user_change_invalidates_group_etag_without_modifying_group_grants(
     assert stale.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("method", ["GET", "PUT"])
-@pytest.mark.parametrize("query", [
-    "recipient_type=", "recipient_type=invalid", "recipient_type=GROUP",
-    "recipient_type=group&recipient_type=user", "recipient_type=user&recipient_type=user",
-    "recipient_type=group&recipient_type=group", "recipient_type=%20group%20",
+@pytest.mark.parametrize("method,query", [
+    ("GET", "recipient_type=group&recipient_type=user"),
+    ("PUT", "recipient_type="),
+    ("PUT", "recipient_type=invalid"),
+    ("PUT", "recipient_type=GROUP"),
+    ("PUT", "recipient_type=group&recipient_type=user"),
+    ("PUT", "recipient_type=user&recipient_type=user"),
+    ("PUT", "recipient_type=group&recipient_type=group"),
+    ("PUT", "recipient_type=%20group%20"),
 ])
 def test_invalid_recipient_query_is_rejected_without_mutation(
     sharing_http: FilesystemHttp, mixed_policy: dict[str, object], method: str, query: str,

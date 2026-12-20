@@ -1,6 +1,5 @@
 import asyncio
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -54,7 +53,7 @@ async def database() -> AsyncIterator[Database]:
 @pytest_asyncio.fixture(params=("detached", "database"))
 async def aggregate(request: pytest.FixtureRequest) -> AsyncIterator[AggregateHarness]:
     if request.param == "detached":
-        yield await _inmemory(Path(), lambda phase: None)
+        yield await _inmemory(lambda phase: None)
     else:
         runtime = await prepared_inmemory_runtime()
         try:

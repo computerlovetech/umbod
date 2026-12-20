@@ -11,6 +11,7 @@ import pytest
 from fastmcp.tools import ToolResult
 from fastmcp.exceptions import ValidationError
 
+from tests.mcp_telemetry_fixtures import RecordingAuditSink
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.connectors.native.tools.definition.registrar import build_connector_tool_definition
 
@@ -43,7 +44,6 @@ from umbod.mcp.metrics import (
 )
 from umbod.mcp.logging import (
     McpAuditActivityType,
-    McpAuditEvent,
     McpAuditOutcome,
     McpAuditRecorder,
 )
@@ -62,14 +62,6 @@ class ConnectorToolMapping:
     operation_name: str
     description: str
     operation: Callable[..., dict[str, Any]]
-
-
-class RecordingAuditSink:
-    def __init__(self) -> None:
-        self.events: list[McpAuditEvent] = []
-
-    def record_mcp_activity(self, event: McpAuditEvent) -> None:
-        self.events.append(event)
 
 
 class RecordingMetricsRecorder:

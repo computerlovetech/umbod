@@ -66,8 +66,7 @@ class SpecializedStorageFailure(StorageFailure):
     pass
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("error_type,expected", [
+DOMAIN_FAILURES = (
     (InvalidSharingPolicy, "filesystem_invalid_sharing_policy: Invalid filesystem sharing policy. Select valid recipients and permissions, then retry."),
     (SharingPolicyUnavailable, "filesystem_policy_unavailable: Filesystem sharing configuration unavailable. Ask an administrator to check the sharing configuration."),
     (UploadTooLarge, "filesystem_upload_too_large: Filesystem upload too large. Use filesystem_begin_upload for files above the 10 MiB inline limit; the configured server limit still applies."),
@@ -83,14 +82,17 @@ class SpecializedStorageFailure(StorageFailure):
     (WrongNodeKind, "filesystem_wrong_node_kind: Invalid filesystem node kind. Inspect the node and select the file or directory required by this operation."),
     (StorageFailure, "filesystem_storage_failure: Filesystem storage unavailable."),
     (SpecializedStorageFailure, "filesystem_storage_failure: Filesystem storage unavailable."),
-])
+)
+
+
+@pytest.mark.asyncio
 async def test_expected_domain_failures_do_not_leak_details(
-    filesystem_error_context: FilesystemErrorContext, error_type: type[Exception], expected: str,
+    filesystem_error_context: FilesystemErrorContext, subtests: pytest.Subtests,
 ) -> None:
     application_failures = create_application_failure_signal()
     server = FastMCP()
     browsing = Mock(spec=FilesystemBrowsing)
-    browsing.get_node = AsyncMock(side_effect=error_type("SECRET backend /private/path"))
+    browsing.get_node = AsyncMock()
     factory = Mock(spec=FilesystemServiceFactory)
     factory.browsing.return_value = browsing
     register_filesystem_tools(
@@ -98,16 +100,26 @@ async def test_expected_domain_failures_do_not_leak_details(
         filesystem_error_context.callers, factory, filesystem_error_context.visibility, filesystem_error_context.approval,
     )
     async with Client(server) as client:
-        result = await client.call_tool("get_filesystem_node", {"node_id": "00000000-0000-0000-0000-000000000001"}, raise_on_error=False)
-    assert result.is_error
-    assert result.content[0].text == expected
-    assert "SECRET" not in repr(result)
-    assert "/private/path" not in repr(result)
-    guidance = result.meta["computerlove.tech/umbod"]["guidance"]
-    assert guidance["recovery"]["instructions"]
-    for instruction in guidance["recovery"]["instructions"]:
-        assert instruction in result.content[1].text
-    assert any(sample.labels["outcome"] == "failure" for sample in filesystem_error_context.metrics.metric_samples())
+        for error_type, expected in DOMAIN_FAILURES:
+            with subtests.test(error=error_type.__name__):
+                filesystem_error_context.metrics.reset()
+                browsing.get_node.side_effect = error_type("SECRET backend /private/path")
+                result = await client.call_tool(
+                    "get_filesystem_node", {"node_id": "00000000-0000-0000-0000-000000000001"}, raise_on_error=False,
+                )
+                assert result.is_error
+                assert result.content[0].text == expected
+                assert "SECRET" not in repr(result)
+                assert "/private/path" not in repr(result)
+                guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+                assert guidance["recovery"]["instructions"]
+                for instruction in guidance["recovery"]["instructions"]:
+                    assert instruction in result.content[1].text
+                assert [
+                    sample.value for sample in filesystem_error_context.metrics.metric_samples()
+                    if sample.name == "umbod_mcp_tool_requests_total"
+                    and sample.labels == {"tool_name": "get_filesystem_node", "outcome": "failure"}
+                ] == [1]
 
 
 @pytest.mark.asyncio

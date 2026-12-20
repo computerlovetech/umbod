@@ -175,55 +175,43 @@ def test_unknown_targets_are_reported_by_index_without_replacing_override(
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        b"{",
-        b'{"operation":"set","mappings":"\xff"}',
-        b"null",
-        b'{"operation":"reset","mappings":[]}',
-        b'{"operation":"set"}',
-        b'{"operation":"set","mappings":{}}',
-        b'{"operation":"set","mappings":null}',
-        json.dumps({"operation": "set", "mappings": [_RULE, _RULE]}),
-        json.dumps({"operation": "set", "mappings": [{**_RULE, "group_id": " \t "}]}),
-        json.dumps({"operation": "set", "mappings": [{**_RULE, "group_id": 1}]}),
-        json.dumps(
-            {"operation": "set", "mappings": [{key: value for key, value in _RULE.items() if key != "group_id"}]}
-        ),
-        json.dumps({"operation": "set", "mappings": [{**_RULE, "claim": "groups"}]}),
-        json.dumps({"operation": "set", "mappings": [{**_RULE, "issuer": "https://issuer.example/"}]}),
-        json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": " \t "}]}),
-        json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": 1}]}),
-        json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": "\ud800"}]}),
-        json.dumps(
-            {
-                "operation": "set",
-                "mappings": [{**_RULE, "private-input": "private-input"}],
-            }
-        ),
-        json.dumps(
-            {
-                "operation": "set",
-                "mappings": [{"group_id": "g"}],
-            }
-        ),
-    ],
-)
 def test_invalid_patches_are_sanitized_and_preserve_override(
-    validation_client: TestClient, body: str | bytes
+    validation_client: TestClient, subtests: pytest.Subtests,
 ) -> None:
     _register(validation_client, _RULE["group_id"])
     saved = _set(validation_client, _RULE)
-    response = validation_client.patch(
-        _PATH, content=body, headers={**_ADMIN, "Content-Type": "application/json"}
-    )
+    without_group = {key: value for key, value in _RULE.items() if key != "group_id"}
+    cases = [
+        ("truncated", b"{"),
+        ("invalid-utf8", b'{"operation":"set","mappings":"\xff"}'),
+        ("null", b"null"),
+        ("reset-with-mappings", b'{"operation":"reset","mappings":[]}'),
+        ("missing-mappings", b'{"operation":"set"}'),
+        ("object-mappings", b'{"operation":"set","mappings":{}}'),
+        ("null-mappings", b'{"operation":"set","mappings":null}'),
+        ("duplicate-rule", json.dumps({"operation": "set", "mappings": [_RULE, _RULE]})),
+        ("blank-group", json.dumps({"operation": "set", "mappings": [{**_RULE, "group_id": " \t "}]})),
+        ("numeric-group", json.dumps({"operation": "set", "mappings": [{**_RULE, "group_id": 1}]})),
+        ("missing-group", json.dumps({"operation": "set", "mappings": [without_group]})),
+        ("claim", json.dumps({"operation": "set", "mappings": [{**_RULE, "claim": "groups"}]})),
+        ("issuer", json.dumps({"operation": "set", "mappings": [{**_RULE, "issuer": "https://issuer.example/"}]})),
+        ("blank-external", json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": " \t "}]})),
+        ("numeric-external", json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": 1}]})),
+        ("invalid-unicode", json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": "\ud800"}]})),
+        ("private-field", json.dumps({"operation": "set", "mappings": [{**_RULE, "private-input": "private-input"}]})),
+        ("missing-external", json.dumps({"operation": "set", "mappings": [{"group_id": "g"}]})),
+    ]
+    for case, body in cases:
+        with subtests.test(case=case):
+            response = validation_client.patch(
+                _PATH, content=body, headers={**_ADMIN, "Content-Type": "application/json"}
+            )
 
-    assert response.status_code == 422
-    assert response.headers["Cache-Control"] == "no-store"
-    assert "private-input" not in response.text
-    assert all("input" not in issue for issue in response.json()["detail"])
-    assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
+            assert response.status_code == 422
+            assert response.headers["Cache-Control"] == "no-store"
+            assert "private-input" not in response.text
+            assert all("input" not in issue for issue in response.json()["detail"])
+            assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
 
 
 def test_mounted_mapping_patch_redacts_private_fields(client: TestClient) -> None:

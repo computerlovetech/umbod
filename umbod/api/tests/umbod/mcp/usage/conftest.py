@@ -6,19 +6,11 @@ from uuid import UUID
 import pytest
 
 from umbod.core.usage.config import PersonalUsageConfig
-from umbod.core.diagnostics import ApplicationFailure
+from tests.support.application_failures import CapturingApplicationFailures as FailureCollector
 from umbod.core.usage.models import UnavailableUsageTool
 from umbod.core.usage.models import UsageBatch, UsageKind, UsageOutcome, UsageRecord
 from umbod.mcp.usage.statistics import UsageObservations
 from umbod.mcp.usage.writer import UsageWriteBehind
-
-
-class FailureCollector:
-    def __init__(self) -> None:
-        self.events: list[ApplicationFailure] = []
-
-    def send(self, event: ApplicationFailure) -> None:
-        self.events.append(event)
 
 
 class MemoryUsageWriter:

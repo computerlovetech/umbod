@@ -2,7 +2,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
-import pytest_asyncio
 
 from umbod.core.filesystem.authorization import FILESYSTEM_DISCOVERY_CHANGED
 from umbod.core.filesystem.models import (
@@ -19,16 +18,6 @@ from umbod.core.filesystem.stores.namespaces import persist_policy
 from tests.umbod.core.filesystem.test_effective_permissions import policy
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import Database, PersistenceRuntime, ReadSession, TransactionMode
-from tests.persistence_runtime import prepared_inmemory_runtime
-
-
-@pytest_asyncio.fixture
-async def event_runtime() -> AsyncIterator[PersistenceRuntime]:
-    runtime = await prepared_inmemory_runtime()
-    try:
-        yield runtime
-    finally:
-        await runtime.shutdown()
 
 
 def subject() -> Principal:
@@ -41,10 +30,10 @@ def metadata() -> NodeMetadata:
 
 @pytest.mark.asyncio
 async def test_namespace_creation_and_deletion_emit_sanitized_events_but_content_does_not(
-    event_runtime: PersistenceRuntime,
+    filesystem_runtime: PersistenceRuntime,
 ) -> None:
-    namespace = DatabaseNamespace(event_runtime.database)
-    events = DatabaseEventStream(event_runtime.database)
+    namespace = DatabaseNamespace(filesystem_runtime.database)
+    events = DatabaseEventStream(filesystem_runtime.database)
     node = await namespace.create_node(ROOT_ID, "private-filename", NodeKind.FILE, metadata())
     created = await events.list_after(0, 100)
     assert len(created) == 2
@@ -61,10 +50,10 @@ async def test_namespace_creation_and_deletion_emit_sanitized_events_but_content
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mutation", ["owner", "grant", "remove", "clear"])
 async def test_policy_mutations_emit_sanitized_events(
-    event_runtime: PersistenceRuntime, mutation: str,
+    filesystem_runtime: PersistenceRuntime, mutation: str,
 ) -> None:
-    policies = DatabaseAccessControl(event_runtime.database)
-    events = DatabaseEventStream(event_runtime.database)
+    policies = DatabaseAccessControl(filesystem_runtime.database)
+    events = DatabaseEventStream(filesystem_runtime.database)
     grant = AccessGrant(
         node_id=ROOT_ID, principal=subject(), permissions={Permission.DISCOVER}, recursive=False,
     )
@@ -85,12 +74,12 @@ async def test_policy_mutations_emit_sanitized_events(
 
 @pytest.mark.asyncio
 async def test_namespace_policy_and_events_rollback_together(
-    event_runtime: PersistenceRuntime,
+    filesystem_runtime: PersistenceRuntime,
 ) -> None:
     abort = ValueError("abort")
 
     async def write_and_abort() -> None:
-        async with event_runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        async with filesystem_runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             namespace = SessionNamespace(session)
             await namespace.initialize_root()
             node = await namespace.create_node(ROOT_ID, "rollback-file", NodeKind.FILE, metadata())
@@ -99,10 +88,10 @@ async def test_namespace_policy_and_events_rollback_together(
 
     with pytest.raises(ValueError, check=lambda failure: failure is abort):
         await write_and_abort()
-    snapshot = await DatabaseFilesystemAuthorizationReader(event_runtime.database).read()
+    snapshot = await DatabaseFilesystemAuthorizationReader(filesystem_runtime.database).read()
     assert snapshot.nodes == ()
     assert snapshot.namespaces == ()
-    assert await DatabaseEventStream(event_runtime.database).list_after(0, 100) == []
+    assert await DatabaseEventStream(filesystem_runtime.database).list_after(0, 100) == []
 
 
 class ConcurrentPolicyChangeDatabase:
@@ -120,9 +109,9 @@ class ConcurrentPolicyChangeDatabase:
 
 @pytest.mark.asyncio
 async def test_reader_captures_coherent_owner_and_grant_facts_without_writer_reservation(
-    event_runtime: PersistenceRuntime,
+    filesystem_runtime: PersistenceRuntime,
 ) -> None:
-    async with event_runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+    async with filesystem_runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         namespace = SessionNamespace(session)
         await namespace.initialize_root()
         namespace_root = await namespace.create_node(ROOT_ID, "Namespace", NodeKind.DIRECTORY, metadata())
@@ -132,7 +121,7 @@ async def test_reader_captures_coherent_owner_and_grant_facts_without_writer_res
         await SessionAccessControl(session).add_grant(AccessGrant(
             node_id=node.id, principal=subject(), permissions={Permission.DISCOVER}, recursive=True,
         ))
-    reader = DatabaseFilesystemAuthorizationReader(ConcurrentPolicyChangeDatabase(event_runtime.database, node.id))
+    reader = DatabaseFilesystemAuthorizationReader(ConcurrentPolicyChangeDatabase(filesystem_runtime.database, node.id))
     snapshot = await reader.read()
     assert len(snapshot.nodes) == 3
     assert len(snapshot.ownerships) == len(snapshot.grants) == 1

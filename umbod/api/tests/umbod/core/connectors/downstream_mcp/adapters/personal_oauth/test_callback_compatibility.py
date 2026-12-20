@@ -52,10 +52,10 @@ def test_http_callback_requires_local_policy_and_never_becomes_outbound_destinat
     "http://localhost/é", "http://localhost/%C3%A9", " http://localhost/callback",
     "http://10.0.0.1/callback", "http://public.example/callback",
 ))
-@pytest.mark.parametrize("policy", tuple(CallbackURLPolicy))
-def test_callback_policy_rejects_nonliteral_or_unsafe_http_urls(uri: str, policy: CallbackURLPolicy) -> None:
-    with pytest.raises(ValueError, match=r"^(?:Invalid callback URL|Invalid callback URI|Invalid URL)$"):
-        validate_callback_url(uri, policy)
+def test_callback_policy_rejects_nonliteral_or_unsafe_http_urls(uri: str, subtests: pytest.Subtests) -> None:
+    for policy in CallbackURLPolicy:
+        with subtests.test(policy=policy), pytest.raises(ValueError, match=r"^(?:Invalid callback URL|Invalid callback URI|Invalid URL)$"):
+            validate_callback_url(uri, policy)
 
 
 @pytest.mark.parametrize("policy", tuple(CallbackURLPolicy))
@@ -78,19 +78,17 @@ def client_preparation(preparation: PreparePersonalOAuth, method: str) -> Prepar
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", [
-    (method, uri)
-    for uri in LOOPBACK_CALLBACKS
-    for method in ("dynamic", "none", "client_secret_basic", "client_secret_post")
+@pytest.mark.parametrize("method,uri", [
+    *(("dynamic", uri) for uri in LOOPBACK_CALLBACKS),
+    *((method, LOOPBACK_CALLBACKS[0]) for method in ("none", "client_secret_basic", "client_secret_post")),
 ])
 async def test_local_http_callback_prepares_and_exchanges_with_exact_saved_binding(
-    provider_case: ProviderCase, case: tuple[str, str],
+    provider_case: ProviderCase, method: str, uri: str,
 ) -> None:
     preparation = provider_case.preparation
     resource_metadata = provider_case.resource_metadata
     server_metadata = provider_case.server_metadata
     client_metadata = provider_case.client_metadata
-    method, uri = case
     preparation = client_preparation(preparation.model_copy(update={"redirect_uri": uri}), method)
     server_metadata.pop("authorization_response_iss_parameter_supported")
     server_metadata["token_endpoint_auth_methods_supported"] = ["none" if method == "dynamic" else method]

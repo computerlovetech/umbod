@@ -1,6 +1,6 @@
 import pytest
 
-from tests.deployment.test_proxy_compose import authentication_compose_configuration
+from tests.deployment.compose import authentication_compose_configuration
 
 
 @pytest.mark.parametrize(("configured", "expected"), [("", "false"), ("true", "true")])

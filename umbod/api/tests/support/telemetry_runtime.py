@@ -22,6 +22,7 @@ from umbod.core.persistence import (
     TableIdentity,
     TransactionMode,
 )
+from umbod.core.telemetry import TelemetryExport
 from umbod.core.telemetry.analytics import (
     AnalyticsLogRecord,
     ArchivedLogWriteBatch,
@@ -41,6 +42,14 @@ from tests.support.telemetry_analytics import (
     InMemoryTelemetryAnalyticsReader,
     NormalizedLog,
 )
+
+
+class RecordingTelemetrySink:
+    def __init__(self) -> None:
+        self.batches: list[TelemetryExport] = []
+
+    def export(self, batch: TelemetryExport) -> None:
+        self.batches.append(batch)
 
 
 class _LogRow(BaseModel):

@@ -112,8 +112,9 @@ def test_detail_maps_only_safe_fields_and_scoped_relationships() -> None:
         "agent",
     )
     assert detail.duration_ms == 1.5
-    assert "private" not in detail.model_dump_json()
-    assert "secret" not in detail.model_dump_json()
+    serialized = detail.model_dump_json()
+    assert "private" not in serialized
+    assert "secret" not in serialized
 
 
 def test_selection_counts_canonical_operations_and_separates_extensions() -> None:

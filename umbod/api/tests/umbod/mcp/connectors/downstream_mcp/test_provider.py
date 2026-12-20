@@ -1,3 +1,4 @@
+from tests.mcp_telemetry_fixtures import RecordingAuditSink
 from tests.support.application_failures import CapturingApplicationFailures
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import personal_discovery_with_policy, personal_policies
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import CapturedCapabilityPermissions
@@ -35,7 +36,7 @@ from umbod.core.permissions import ConnectorCapabilityPermission, ConnectorToolP
 from umbod.mcp.connectors.native import ModernConnectorApprovalRequired
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolRuntime
 from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, DownstreamToolPermissionPolicySource, GroupDownstreamToolPermissionPolicy, UnrestrictedDownstreamToolPermissionPolicy
-from umbod.mcp.logging import McpAuditEvent, McpAuditRecorder
+from umbod.mcp.logging import McpAuditRecorder
 from umbod.mcp.logging.audit.formatting import StructuredMcpAuditFormatter
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
@@ -68,14 +69,6 @@ class RecordingInvocationPolicy:
 class ProviderOptions:
     display_names: dict[str, str] | None
     signals: McpSignals | None
-
-class RecordingAuditSink:
-
-    def __init__(self) -> None:
-        self.events: list[McpAuditEvent] = []
-
-    def record_mcp_activity(self, event: McpAuditEvent) -> None:
-        self.events.append(event)
 
 class InMemoryServerClientFactory:
 

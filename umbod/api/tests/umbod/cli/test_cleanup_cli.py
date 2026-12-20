@@ -1,5 +1,3 @@
-import os
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -18,12 +16,8 @@ from umbod.config import AppConfig, InMemoryConnectorStoreConfig
     ],
 )
 def test_cleanup_distinguishes_storage_eligibility_from_configuration_failure(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: str, exit_code: int, message: str,
+    monkeypatch: pytest.MonkeyPatch, _isolated_cli_environment: None, store: str, exit_code: int, message: str,
 ) -> None:
-    for name in tuple(os.environ):
-        if name.upper().startswith("UMBOD_"):
-            monkeypatch.delenv(name)
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UMBOD_ROOT_SECRET", "cleanup-test-root")
     if store == "inmemory":
         settings = AppConfig(connector_store=InMemoryConnectorStoreConfig())

@@ -29,7 +29,6 @@ def empty_connector_plugins(_include_diagnostics: bool = False) -> list[object]:
 
 
 def runtime_options_from_kwargs(kwargs: dict[str, object]) -> ConnectorRuntimeOptions:
-    kwargs.pop('connector_tool_runtime_state_store', None)
     if 'runtime_options' in kwargs:
         runtime_options = kwargs.pop('runtime_options')
         if not isinstance(runtime_options, ConnectorRuntimeOptions):

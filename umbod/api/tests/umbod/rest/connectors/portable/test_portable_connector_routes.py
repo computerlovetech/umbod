@@ -9,6 +9,7 @@ from typing import Never
 from uuid import UUID, uuid4
 
 import pytest
+from httpx2 import Response
 from pydantic import JsonValue
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from fastapi.testclient import TestClient
@@ -347,7 +348,12 @@ def test_runtime_dependency_does_not_translate_unexpected_composition_failure(
 
 
 def _changes(admin: PortableAdmin, **targets: object) -> dict[str, object]:
-    form = admin.client.get(admin.url, headers=_headers("umbod-admins")).raise_for_status().json()
+    response = admin.client.get(admin.url, headers=_headers("umbod-admins"))
+    return _changes_from_form(response, **targets)
+
+
+def _changes_from_form(response: Response, **targets: object) -> dict[str, object]:
+    form = response.raise_for_status().json()
     auth = form["http_authentication"]
     return {
         "expected_http_versions": {
@@ -369,8 +375,9 @@ def test_configuration_changes_save_and_remove_only_selected_bindings(settings: 
         initial = admin.client.put(url, headers=headers, json=_changes(admin, issues=_BEARER, kept=_BEARER))
         assert initial.status_code == 200
         assert _HTTP_TOKEN not in initial.text
-        assert initial.json() == admin.client.get(admin.url, headers=headers).json()
-        update = _changes(admin, issues=None, other=_BEARER)
+        current = admin.client.get(admin.url, headers=headers)
+        assert initial.json() == current.json()
+        update = _changes_from_form(current, issues=None, other=_BEARER)
         update["configuration"] = {**_VALID, "workspace": "new"}
 
         saved = admin.client.put(url, headers=headers, json=update)
@@ -476,12 +483,12 @@ def test_http_authentication_roundtrip_exposes_only_canonical_metadata(portable_
 
     initial = admin.client.get(url, headers=headers)
     canonicalized = {**_BEARER, "origin": "HTTPS://Tracker.Example/"}
-    saved = admin.client.put(url, json=_changes(admin, issues=canonicalized), headers=headers)
+    saved = admin.client.put(url, json=_changes_from_form(initial, issues=canonicalized), headers=headers)
     bearer = admin.client.get(url, headers=headers)
     none_body = {**metadata, "authentication_type": "none"}
-    updated = admin.client.put(url, json=_changes(admin, issues=none_body), headers=headers)
+    updated = admin.client.put(url, json=_changes_from_form(bearer, issues=none_body), headers=headers)
     unauthenticated = admin.client.get(url, headers=headers)
-    deleted = admin.client.put(url, json=_changes(admin, issues=None), headers=headers)
+    deleted = admin.client.put(url, json=_changes_from_form(unauthenticated, issues=None), headers=headers)
 
     assert saved.status_code == updated.status_code == deleted.status_code == 200
     assert initial.status_code == bearer.status_code == unauthenticated.status_code == 200
@@ -630,8 +637,8 @@ def test_bearer_update_requires_replacement_token_and_keeps_saved_configuration(
     }
 
 
-def test_openapi_documents_one_portable_configuration_resource(portable_admin: PortableAdmin) -> None:
-    document = portable_admin.client.get("/api/admin/openapi.json", headers=_headers("umbod-admins")).raise_for_status().json()
+def test_openapi_documents_one_portable_configuration_resource(unseeded_admin: PortableAdminTarget) -> None:
+    document = unseeded_admin.client.get("/api/admin/openapi.json", headers=_headers("umbod-admins")).raise_for_status().json()
     paths = document["paths"]
     member = "/connectors/portable/{connector_id}"
     resource = paths[f"{member}/configuration"]
@@ -742,8 +749,8 @@ def test_inventory_combines_exactly_the_three_scoped_sections(portable_admin: Po
 
 
 @pytest.mark.parametrize("query", ["kind=unknown", "kind=native&kind=portable", "kind=native&kind=native"])
-def test_inventory_rejects_unknown_or_repeated_filter(portable_admin: PortableAdmin, query: str) -> None:
-    response = portable_admin.client.get(f"{_INVENTORY}?{query}", headers=_headers("umbod-admins"))
+def test_inventory_rejects_unknown_or_repeated_filter(unseeded_admin: PortableAdminTarget, query: str) -> None:
+    response = unseeded_admin.client.get(f"{_INVENTORY}?{query}", headers=_headers("umbod-admins"))
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "invalid_inventory_request"}}
 

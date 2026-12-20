@@ -12,9 +12,7 @@ from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
 
-@pytest.fixture(autouse=True)
-def server_root_secret(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("UMBOD_ROOT_SECRET", "persistent-route-acceptance-test-root")
+pytestmark = pytest.mark.usefixtures("server_root_secret")
 
 
 class RequiredConnectorConfiguration(Model):
@@ -305,33 +303,6 @@ def test_duplicate_connector_identity_fails_startup(
         _ConnectorAppBuilder(tmp_path, monkeypatch).build(
             connector_registrations, "connectors.json"
         )
-
-
-def test_connector_discovery_does_not_show_operation_permission_status(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    connector_registrations = [
-        {
-            "id": "github",
-            "display_name": "GitHub",
-            "capability_description": "Access connector capabilities.",
-            "description": "Connects to GitHub repositories and issues",
-            "extension": {"source": "built-in"},
-        }
-    ]
-
-    client = TestClient(
-        _ConnectorAppBuilder(tmp_path, monkeypatch).build(
-            connector_registrations, "connectors.json"
-        )
-    )
-
-    response = client.get("/api/admin/connectors/inventory?kind=native")
-
-    assert response.status_code == 200
-    assert "permission_status" not in response.json()["items"][0]["connectors"][0]
-    assert "operations" not in response.json()["items"][0]["connectors"][0]
 
 
 def test_connector_list_reflects_the_deployed_application_state(

@@ -364,10 +364,11 @@ def test_frozen_v1_json_reads_and_replays_exact_old_shape_without_inventing_usag
     raw = path.read_text()
     restored = TypeAdapter(NormalizationEvidence).validate_json(raw)
     assert isinstance(restored, LegacyNormalizedLogRecord)
-    assert restored.model_dump(mode="json") == json.loads(raw)
+    expected = json.loads(raw)
+    assert restored.model_dump(mode="json") == expected
     replayed = normalize_log(restored.source, restored.timestamps, restored.evidence)
     assert replayed == restored
-    assert replayed.model_dump(mode="json") == json.loads(raw)
+    assert replayed.model_dump(mode="json") == expected
     assert replayed.activity.kind == "unmapped"
     assert project_analytics_log(restored, UnownedLog(kind="unowned")).normalization == restored
     upgraded = ProducerEvidence.model_validate({**restored.evidence.model_dump(), "schema_version": 2, "fields": ()})

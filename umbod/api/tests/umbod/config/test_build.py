@@ -1,14 +1,8 @@
 from pytest import MonkeyPatch
 
-from umbod.config import AppConfig, OperatorSettings, build_app_config
+from tests.umbod.config.operator_config import build_config_from_env as _config
 
 _ROOT_SECRET = "production-root-secret-with-sufficient-entropy"
-
-
-def _config(monkeypatch: MonkeyPatch, **env: str) -> AppConfig:
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
-    return build_app_config(OperatorSettings(_env_file=None))
 
 
 def test_local_dev_recipe_uses_simulation_and_single_test_user(monkeypatch: MonkeyPatch) -> None:

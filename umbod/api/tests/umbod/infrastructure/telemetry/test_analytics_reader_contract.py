@@ -361,7 +361,9 @@ async def test_epoch_floor_and_bucket_first_order_for_timezone_inputs(
         bucketing=FixedTimeBuckets(kind="fixed", width=width),
         pagination={"limit": 5, "offset": 0},
     )
-    assert await reader.count_logs(selected) == LogCountResult(has_more=False,
+    full = await reader.count_logs(selected)
+    assert full == LogCountResult(
+        has_more=False,
         rows=tuple(
             _row(1, ((LogDimension.SOURCE, value),), instant)
             for instant, value in (
@@ -375,7 +377,6 @@ async def test_epoch_floor_and_bucket_first_order_for_timezone_inputs(
     )
 
     page = await reader.count_logs(_query(selected, pagination={"limit": 4, "offset": 0}))
-    full = await reader.count_logs(selected)
     assert page.rows == full.rows[:4]
     assert page.has_more is True
 
@@ -400,6 +401,13 @@ async def test_empty_aggregation_has_only_an_unbucketed_total_row(
     )
     expected = () if grouped or bucketed else (_row(0),)
     assert await reader.count_logs(selected) == LogCountResult(has_more=False, rows=expected)
+    if not grouped and not bucketed:
+        assert await reader.count_logs(_query(
+            query, pagination={"limit": 1, "offset": 0},
+        )) == LogCountResult(rows=(_row(0),), has_more=False)
+        assert await reader.count_logs(_query(
+            query, pagination={"limit": 1, "offset": 1},
+        )) == LogCountResult(rows=(), has_more=False)
 
 
 @pytest.mark.asyncio
@@ -511,14 +519,13 @@ async def test_pages_traverse_completed_aggregates_in_bucket_and_dimension_order
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("empty", [False, True])
 async def test_ungrouped_count_is_a_single_paginated_row(
-    reader_factory: AsyncReaderFactory, query: LogCountQuery, empty: bool,
+    reader_factory: AsyncReaderFactory, query: LogCountQuery,
 ) -> None:
-    reader = await reader_factory(() if empty else (_log(None), _log(None)))
+    reader = await reader_factory((_log(None), _log(None)))
     assert await reader.count_logs(_query(
         query, pagination={"limit": 1, "offset": 0},
-    )) == LogCountResult(rows=(_row(0 if empty else 2),), has_more=False)
+    )) == LogCountResult(rows=(_row(2),), has_more=False)
     assert await reader.count_logs(_query(
         query, pagination={"limit": 1, "offset": 1},
     )) == LogCountResult(rows=(), has_more=False)

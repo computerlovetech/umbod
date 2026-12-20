@@ -12,7 +12,9 @@ def test_collector_url_is_unconfigured_by_default() -> None:
 
 def test_collector_url_environment_build_and_inspection(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UMBOD_OTLP_PUBLIC_BASE_URL", "https://collector.example.test/otlp///")
-    config = build_app_config(OperatorSettings(_env_file=None))
+    operator = OperatorSettings(_env_file=None)
+    assert operator.otlp_public_base_url == "https://collector.example.test/otlp"
+    config = build_app_config(operator)
     assert config.endpoints.collector_base_url == "https://collector.example.test/otlp"
     entries = {
         entry.variable: entry
@@ -35,7 +37,6 @@ def test_collector_url_environment_build_and_inspection(monkeypatch: pytest.Monk
 def test_collector_url_accepts_public_https_or_loopback_http(url: str) -> None:
     expected = url.rstrip("/") if url.strip() else ""
     assert EndpointsConfig(collector_base_url=url).collector_base_url == expected
-    assert OperatorSettings(_env_file=None, otlp_public_base_url=url).otlp_public_base_url == expected
 
 
 @pytest.mark.parametrize(
@@ -49,14 +50,19 @@ def test_collector_url_accepts_public_https_or_loopback_http(url: str) -> None:
         "https://collector.test:0", "https://[::1", "https://bad_host.test", "https://-bad.test",
         "https://collector.test/\npath", "https://collector.test/\tpath",
         "https://collector.test/\x00path", "https://collector.test/ path",
-        "https://collector.test\\evil", "https://[::1]evil",
+        "https://collector.test\\evil", "https://[::1]evil", "https://[invalid]",
+        "relative", "admin.example", "https://bad host", " https://admin.example",
+        "https://admin.example\n", "https://admin.example/\t", "https://example.com#fragment",
     ],
 )
 def test_collector_url_rejects_unsafe_or_malformed_values(url: str) -> None:
     with pytest.raises(ValidationError):
         EndpointsConfig(collector_base_url=url)
+
+
+def test_operator_rejects_insecure_public_collector_url() -> None:
     with pytest.raises(ValidationError):
-        OperatorSettings(_env_file=None, otlp_public_base_url=url)
+        OperatorSettings(_env_file=None, otlp_public_base_url="http://collector.test")
 
 
 def test_enabled_receiver_does_not_require_public_url() -> None:

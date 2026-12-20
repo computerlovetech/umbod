@@ -55,23 +55,25 @@ def local_client(local_settings: AppConfig) -> Iterator[TestClient]:
         yield client
 
 
-@pytest.mark.parametrize("headers", [
-    {},
-    {"Authorization": "Bearer attacker-controlled-token"},
-    {"X-Auth-Request-User": "attacker", "X-Auth-Request-Email": "attacker@example.org", "X-Auth-Request-Groups": "external", "sub": "attacker", "groups": "external"},
-])
-def test_local_personal_api_uses_configured_identity_only(local_client: TestClient, headers: dict[str, str]) -> None:
-    assert local_client.get("/api/me/connectors/mcp", headers=headers).json() == {"connectors": []}
-    response = local_client.get("/api/me/identity", headers=headers)
-    assert response.status_code == 200
-    assert response.json() == {
-        "owner": "configured-stable-owner", "namespace": "test:configured",
-        "claims": {"iss": "urn:umbod:local", "sub": "configured-stable-owner", "email": "test@example.org", "name": "Configured Test User", "custom-groups": ["configured-administrators"]},
-    }
-    profile = local_client.get("/api/me/profile", headers=headers)
-    assert profile.status_code == 200
-    assert profile.json()["user"]["id"] == "configured-stable-owner"
-    assert profile.json()["capabilities"] == {"administration": True}
+def test_local_personal_api_uses_configured_identity_only(local_client: TestClient, subtests: pytest.Subtests) -> None:
+    for headers in (
+        {},
+        {"Authorization": "Bearer attacker-controlled-token"},
+        {"X-Auth-Request-User": "attacker", "X-Auth-Request-Email": "attacker@example.org", "X-Auth-Request-Groups": "external", "sub": "attacker", "groups": "external"},
+    ):
+        with subtests.test(headers=headers):
+            local_client.cookies.clear()
+            assert local_client.get("/api/me/connectors/mcp", headers=headers).json() == {"connectors": []}
+            response = local_client.get("/api/me/identity", headers=headers)
+            assert response.status_code == 200
+            assert response.json() == {
+                "owner": "configured-stable-owner", "namespace": "test:configured",
+                "claims": {"iss": "urn:umbod:local", "sub": "configured-stable-owner", "email": "test@example.org", "name": "Configured Test User", "custom-groups": ["configured-administrators"]},
+            }
+            profile = local_client.get("/api/me/profile", headers=headers)
+            assert profile.status_code == 200
+            assert profile.json()["user"]["id"] == "configured-stable-owner"
+            assert profile.json()["capabilities"] == {"administration": True}
 
 
 def test_supplied_personal_verifier_remains_strict_for_missing_token(local_settings: AppConfig) -> None:
@@ -112,10 +114,3 @@ def test_local_identity_policy_fails_closed(local_settings: AppConfig, section: 
             else 401 if settings.personal_connections.enabled else 404
         )
         assert client.get("/api/me/connectors/mcp").status_code == expected_status
-
-
-def test_development_jwt_mode_requires_token(local_settings: AppConfig) -> None:
-    settings = local_settings.model_copy(update={"admin_authentication": local_settings.admin_authentication.model_copy(update={"mode": "jwt"})})
-    app = create_rest_app(settings, connector_registrations=[], admin_verifier=None, oauth_service=None)
-    with TestClient(app) as client:
-        assert client.get("/api/me/connectors/mcp").status_code == 401

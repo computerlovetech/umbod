@@ -639,24 +639,24 @@ def _assert_private_rejection(
     assert _SECRET not in repr(record)
 
 
-@pytest.mark.parametrize("headers", [
-    {"Origin": "http://127.0.0.1:24912"},
-    {"Origin": _ORIGIN, "Sec-Fetch-Site": "cross-site"},
-    {"Origin": _ORIGIN, "Authorization": "Bearer bundled-test-bearer"},
-    {"Origin": _ORIGIN, "Authorization": "Bearer umbod_agent_v1_untrusted"},
-    {},
-])
 @pytest.mark.parametrize("action", ["cancel", "publish"])
 def test_setup_post_denies_foreign_missing_origin_or_explicit_credentials(
-    workspace: TestClient, service: SetupService, publish_setup: AsyncMock, headers: dict[str, str], action: str,
+    workspace: TestClient, service: SetupService, publish_setup: AsyncMock, subtests: pytest.Subtests, action: str,
 ) -> None:
     path = _PUBLISH_PATH if action == "publish" else f"{_PATH}/{action}"
-    response = workspace.post(path, headers=headers, json=_PUBLICATION if action == "publish" else None)
-
-    assert response.status_code == 404
-    assert response.json() == _NOT_FOUND
-    assert service.calls == []
-    publish_setup.assert_not_awaited()
+    for reason, headers in (
+        ("foreign origin", {"Origin": "http://127.0.0.1:24912"}),
+        ("cross-site", {"Origin": _ORIGIN, "Sec-Fetch-Site": "cross-site"}),
+        ("bearer", {"Origin": _ORIGIN, "Authorization": "Bearer bundled-test-bearer"}),
+        ("agent", {"Origin": _ORIGIN, "Authorization": "Bearer umbod_agent_v1_untrusted"}),
+        ("missing origin", {}),
+    ):
+        with subtests.test(reason=reason):
+            response = workspace.post(path, headers=headers, json=_PUBLICATION if action == "publish" else None)
+            assert response.status_code == 404
+            assert response.json() == _NOT_FOUND
+            assert service.calls == []
+            publish_setup.assert_not_awaited()
 
 
 @pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel"), ("POST", "/publish")])

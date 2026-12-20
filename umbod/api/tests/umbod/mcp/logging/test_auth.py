@@ -18,29 +18,26 @@ _MIDDLEWARE = "fastmcp.server.auth.middleware"
 
 
 @pytest.mark.parametrize("profile", ["standard", "concise", "raw"])
-@pytest.mark.parametrize(
-    ("message", "expected"),
-    [
+def test_fastmcp_auth_uses_fixed_diagnostics_without_rendering_arguments(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, profile: str, subtests: pytest.Subtests,
+) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", profile)
+    configure_mcp_logging("test", "INFO", configure_server_logging)
+    for message, expected in (
         ("Authorization code not found in client codes: %s", "OAuth authorization code not found"),
         ("IdP callback error: %s - %s", "OAuth callback returned an identity provider error"),
         ("IdP token exchange failed: %s", "OAuth identity provider token exchange failed"),
         ("Unexpected FastMCP auth message: %s", "Log message omitted"),
-    ],
-)
-def test_fastmcp_auth_uses_fixed_diagnostics_without_rendering_arguments(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, profile: str, message: str, expected: str,
-) -> None:
-    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", profile)
-    configure_mcp_logging("test", "INFO", configure_server_logging)
+    ):
+        with subtests.test(message=message):
+            arguments = ("private-credential",) * message.count("%s")
+            logging.getLogger(_PROXY).error(message, *arguments)
 
-    arguments = ("private-credential",) * message.count("%s")
-    logging.getLogger(_PROXY).error(message, *arguments)
-
-    output = capsys.readouterr().out
-    assert "private-credential" not in output
-    payload = json.loads(output)
-    assert payload["body"] == expected
-    assert payload["severity_text"] == "ERROR"
+            output = capsys.readouterr().out
+            assert "private-credential" not in output
+            payload = json.loads(output)
+            assert payload["body"] == expected
+            assert payload["severity_text"] == "ERROR"
 
 
 @pytest.mark.anyio
@@ -69,49 +66,51 @@ async def test_fastmcp_missing_refresh_token_reports_reason_without_identifiers(
     assert payload["attributes"] == {"logger.name": _PROXY, "event.name": "oauth.refresh_token.not_found"}
 
 
-@pytest.mark.parametrize(("source", "message", "event"), [
-    (_PROXY, "Rotated refresh token reused for client=%s (token_hash=%s); ended its grant", "oauth.refresh_token.reused"),
-    (_PROXY, "Refresh token client_id mismatch: expected %s, got %s", "oauth.refresh_token.client_mismatch"),
-    (_PROXY, "Resource mismatch: client requested %s but server is %s", "oauth.resource.mismatch"),
-    (_PROXY, "Failed to revoke token with upstream server: %s", "oauth.token.revocation_failed"),
-    (_PROXY, "Consent binding cookie missing or invalid for transaction %s (possible confused deputy attack)",
-     "oauth.consent.binding_invalid"),
-    (_METADATA, "CIMD fetch failed for %s: %s", "oauth.client_metadata.fetch_failed"),
-])
 def test_auth_events_emit_only_fixed_fields(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, source: str, message: str, event: str,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
     monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", "raw")
     configure_mcp_logging("test", "INFO", configure_server_logging)
-    arguments = ("private-value",) * message.count("%")
-    logging.getLogger(source).warning(message, *arguments, extra={"client": "private-client"})
+    for source, message, event in (
+        (_PROXY, "Rotated refresh token reused for client=%s (token_hash=%s); ended its grant", "oauth.refresh_token.reused"),
+        (_PROXY, "Refresh token client_id mismatch: expected %s, got %s", "oauth.refresh_token.client_mismatch"),
+        (_PROXY, "Resource mismatch: client requested %s but server is %s", "oauth.resource.mismatch"),
+        (_PROXY, "Failed to revoke token with upstream server: %s", "oauth.token.revocation_failed"),
+        (_PROXY, "Consent binding cookie missing or invalid for transaction %s (possible confused deputy attack)",
+         "oauth.consent.binding_invalid"),
+        (_METADATA, "CIMD fetch failed for %s: %s", "oauth.client_metadata.fetch_failed"),
+    ):
+        with subtests.test(event=event):
+            arguments = ("private-value",) * message.count("%")
+            logging.getLogger(source).warning(message, *arguments, extra={"client": "private-client"})
 
-    output = capsys.readouterr().out
-    assert "private" not in output
-    payload = json.loads(output)
-    assert payload["attributes"] == {"logger.name": source, "event.name": event}
-    assert payload["severity_text"] == "WARNING"
+            output = capsys.readouterr().out
+            assert "private" not in output
+            payload = json.loads(output)
+            assert payload["attributes"] == {"logger.name": source, "event.name": event}
+            assert payload["severity_text"] == "WARNING"
 
 
-@pytest.mark.parametrize(("detail", "reason", "description"), [
-    ("token expired", "expired", "expired"),
-    ("token not yet valid (nbf)", "not_yet_valid", "not yet valid"),
-    ("issuer mismatch (got %r, expected %r)", "issuer_mismatch", "issuer mismatch"),
-    ("audience mismatch (got %r, expected %r)", "audience_mismatch", "audience mismatch"),
-    ("missing required scopes (has %s, requires %s)", "insufficient_scope", "missing required scopes"),
-])
 def test_jwt_rejections_keep_safe_descriptions(
-    capsys: pytest.CaptureFixture[str], detail: str, reason: str, description: str,
+    capsys: pytest.CaptureFixture[str], subtests: pytest.Subtests,
 ) -> None:
     configure_mcp_logging("test", "INFO", configure_server_logging)
-    message = f"Bearer token rejected for client %s: {detail}"
-    logging.getLogger(_JWT).warning(message, *(("private-value",) * message.count("%")))
+    for detail, reason, description in (
+        ("token expired", "expired", "expired"),
+        ("token not yet valid (nbf)", "not_yet_valid", "not yet valid"),
+        ("issuer mismatch (got %r, expected %r)", "issuer_mismatch", "issuer mismatch"),
+        ("audience mismatch (got %r, expected %r)", "audience_mismatch", "audience mismatch"),
+        ("missing required scopes (has %s, requires %s)", "insufficient_scope", "missing required scopes"),
+    ):
+        with subtests.test(reason=reason):
+            message = f"Bearer token rejected for client %s: {detail}"
+            logging.getLogger(_JWT).warning(message, *(("private-value",) * message.count("%")))
 
-    output = capsys.readouterr().out
-    assert "private" not in output
-    payload = json.loads(output)
-    assert payload["attributes"]["event.name"] == f"oauth.bearer_token.{reason}"
-    assert payload["body"] == f"OAuth access token {description}"
+            output = capsys.readouterr().out
+            assert "private" not in output
+            payload = json.loads(output)
+            assert payload["attributes"]["event.name"] == f"oauth.bearer_token.{reason}"
+            assert payload["body"] == f"OAuth access token {description}"
 
 
 def test_auth_middleware_exports_only_valid_error_status(capsys: pytest.CaptureFixture[str]) -> None:

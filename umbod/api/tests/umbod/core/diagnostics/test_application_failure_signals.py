@@ -64,8 +64,9 @@ def test_correlation_is_sanitized_before_dispatch(
 
     event = failures.events[0]
     assert event.correlation == CorrelatedFailureContext(expected_trace, expected_span)
-    assert "private" not in event.model_dump_json()
-    assert "secret" not in event.model_dump_json()
+    serialized = event.model_dump_json()
+    assert "private" not in serialized
+    assert "secret" not in serialized
 
 
 @pytest.mark.parametrize("receiver", ["application.failure.logging", "mcp.invocation.logging", "private-receiver"])
@@ -150,5 +151,6 @@ def test_custom_receiver_failure_does_not_republish_or_block_subscribers(caplog:
     payload = json.loads(OpenTelemetryJsonFormatter("test").format(caplog.records[-1]))
     assert payload["attributes"]["receiver.name"] == "unrecognized"
     assert payload["attributes"]["receiver.name_hash"] == sha256(b"private-receiver").hexdigest()
-    assert "private-receiver" not in json.dumps(payload)
-    assert "secret" not in json.dumps(payload)
+    serialized = json.dumps(payload)
+    assert "private-receiver" not in serialized
+    assert "secret" not in serialized

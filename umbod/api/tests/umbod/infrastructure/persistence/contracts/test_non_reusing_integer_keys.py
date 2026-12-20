@@ -26,80 +26,82 @@ from tests.support.persistence_contracts import (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", tuple(TransactionMode))
-@pytest.mark.parametrize("delete_all", (False, True), ids=("highest", "all"))
 async def test_generated_keys_remain_above_committed_history_after_deletion(
-    database: Database, mode: TransactionMode, delete_all: bool
+    database: Database, mode: TransactionMode, subtests: pytest.Subtests
 ) -> None:
-    table, sequence = non_reusing_generated_table()
-    await database.ensure_schema((table,))
-    async with database.session(mode=mode) as session:
-        first = await session.insert_generated_integer_key(
-            table,
-            GeneratedIntegerKeyInsertCommand(
-                GeneratedRow(sequence=0, payload="first"), sequence
-            ),
-        )
-        highest = await session.insert_generated_integer_key(
-            table,
-            GeneratedIntegerKeyInsertCommand(
-                GeneratedRow(sequence=0, payload="highest"), sequence
-            ),
-        )
-    async with database.session(mode=mode) as session:
-        deleted = await session.delete(
-            table, DeleteQuery(NoFilter() if delete_all else Equals(sequence, highest))
-        )
-    assert highest > first
-    assert deleted == (2 if delete_all else 1)
-    async with database.session(mode=mode) as session:
-        allocated = await session.insert_generated_integer_key(
-            table,
-            GeneratedIntegerKeyInsertCommand(
-                GeneratedRow(sequence=0, payload="next"), sequence
-            ),
-        )
-    assert allocated > highest
-    async with database.read_session() as session:
-        rows = await session.find_many(
-            table, Query(NoFilter(), AllFields(), OrderBy((sequence,)))
-        )
-    retained = () if delete_all else (GeneratedRow(sequence=first, payload="first"),)
-    assert tuple(rows) == (*retained, GeneratedRow(sequence=allocated, payload="next"))
+    for deletion, delete_all in (("highest", False), ("all", True)):
+        with subtests.test(deletion=deletion):
+            table, sequence = non_reusing_generated_table(f"delete_{deletion}_samples")
+            await database.ensure_schema((table,))
+            async with database.session(mode=mode) as session:
+                first = await session.insert_generated_integer_key(
+                    table,
+                    GeneratedIntegerKeyInsertCommand(
+                        GeneratedRow(sequence=0, payload="first"), sequence
+                    ),
+                )
+                highest = await session.insert_generated_integer_key(
+                    table,
+                    GeneratedIntegerKeyInsertCommand(
+                        GeneratedRow(sequence=0, payload="highest"), sequence
+                    ),
+                )
+            async with database.session(mode=mode) as session:
+                deleted = await session.delete(
+                    table, DeleteQuery(NoFilter() if delete_all else Equals(sequence, highest))
+                )
+            assert highest > first
+            assert deleted == (2 if delete_all else 1)
+            async with database.session(mode=mode) as session:
+                allocated = await session.insert_generated_integer_key(
+                    table,
+                    GeneratedIntegerKeyInsertCommand(
+                        GeneratedRow(sequence=0, payload="next"), sequence
+                    ),
+                )
+            assert allocated > highest
+            async with database.read_session() as session:
+                rows = await session.find_many(
+                    table, Query(NoFilter(), AllFields(), OrderBy((sequence,)))
+                )
+            retained = () if delete_all else (GeneratedRow(sequence=first, payload="first"),)
+            assert tuple(rows) == (*retained, GeneratedRow(sequence=allocated, payload="next"))
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", tuple(TransactionMode))
-@pytest.mark.parametrize("operation", ("insert", "upsert"))
 async def test_explicit_keys_advance_history_even_after_deletion(
-    database: Database, mode: TransactionMode, operation: str
+    database: Database, mode: TransactionMode, subtests: pytest.Subtests
 ) -> None:
-    table, sequence = non_reusing_generated_table()
-    await database.ensure_schema((table,))
-    high = 1000
-    async with database.session(mode=mode) as session:
-        row = GeneratedRow(sequence=high, payload="explicit")
-        if operation == "insert":
-            assert await session.insert(table, InsertCommand(row=row)) is True
-            assert await session.insert(table, InsertCommand(row=row)) is False
-        else:
-            await session.upsert(
-                table, UpsertCommand(key=GeneratedKey(sequence=high), row=row)
-            )
-    async with database.session(mode=mode) as session:
-        assert await session.delete(table, DeleteQuery(NoFilter())) == 1
-    async with database.session(mode=mode) as session:
-        allocated = await session.insert_generated_integer_key(
-            table,
-            GeneratedIntegerKeyInsertCommand(
-                GeneratedRow(sequence=0, payload="next"), sequence
-            ),
-        )
-    assert allocated > high
-    async with database.read_session() as session:
-        rows = await session.find_many(
-            table, Query(NoFilter(), AllFields(), OrderBy((sequence,)))
-        )
-    assert tuple(rows) == (GeneratedRow(sequence=allocated, payload="next"),)
+    for operation in ("insert", "upsert"):
+        with subtests.test(operation=operation):
+            table, sequence = non_reusing_generated_table(f"explicit_{operation}_samples")
+            await database.ensure_schema((table,))
+            high = 1000
+            async with database.session(mode=mode) as session:
+                row = GeneratedRow(sequence=high, payload="explicit")
+                if operation == "insert":
+                    assert await session.insert(table, InsertCommand(row=row)) is True
+                    assert await session.insert(table, InsertCommand(row=row)) is False
+                else:
+                    await session.upsert(
+                        table, UpsertCommand(key=GeneratedKey(sequence=high), row=row)
+                    )
+            async with database.session(mode=mode) as session:
+                assert await session.delete(table, DeleteQuery(NoFilter())) == 1
+            async with database.session(mode=mode) as session:
+                allocated = await session.insert_generated_integer_key(
+                    table,
+                    GeneratedIntegerKeyInsertCommand(
+                        GeneratedRow(sequence=0, payload="next"), sequence
+                    ),
+                )
+            assert allocated > high
+            async with database.read_session() as session:
+                rows = await session.find_many(
+                    table, Query(NoFilter(), AllFields(), OrderBy((sequence,)))
+                )
+            assert tuple(rows) == (GeneratedRow(sequence=allocated, payload="next"),)
 
 
 @pytest.mark.asyncio
@@ -190,38 +192,39 @@ async def test_non_reusing_key_history_is_independent_per_table(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", tuple(TransactionMode))
-@pytest.mark.parametrize("operation", ("insert", "upsert"))
 async def test_registered_non_reuse_policy_covers_ordinary_descriptors(
-    database: Database, mode: TransactionMode, operation: str
+    database: Database, mode: TransactionMode, subtests: pytest.Subtests
 ) -> None:
-    opted_in, sequence = non_reusing_generated_table("registered_samples")
-    ordinary, _ = generated_table("registered_samples")
-    await database.ensure_schema((opted_in,))
-    await database.ensure_schema((ordinary,))
-    async with database.session(mode=mode) as session:
-        explicit = GeneratedRow(sequence=1000, payload="explicit")
-        if operation == "insert":
-            assert await session.insert(ordinary, InsertCommand(row=explicit)) is True
-        else:
-            await session.upsert(
-                ordinary,
-                UpsertCommand(key=GeneratedKey(sequence=1000), row=explicit),
-            )
-    async with database.session(mode=mode) as session:
-        assert await session.delete(ordinary, DeleteQuery(NoFilter())) == 1
-    async with database.session(mode=mode) as session:
-        allocated = await session.insert_generated_integer_key(
-            opted_in,
-            GeneratedIntegerKeyInsertCommand(
-                GeneratedRow(sequence=0, payload="next"), sequence
-            ),
-        )
-    assert allocated > 1000
-    async with database.read_session() as session:
-        rows = await session.find_many(
-            opted_in, Query(NoFilter(), AllFields(), OrderBy((sequence,)))
-        )
-    assert tuple(rows) == (GeneratedRow(sequence=allocated, payload="next"),)
+    for operation in ("insert", "upsert"):
+        with subtests.test(operation=operation):
+            opted_in, sequence = non_reusing_generated_table(f"registered_{operation}_samples")
+            ordinary, _ = generated_table(f"registered_{operation}_samples")
+            await database.ensure_schema((opted_in,))
+            await database.ensure_schema((ordinary,))
+            async with database.session(mode=mode) as session:
+                explicit = GeneratedRow(sequence=1000, payload="explicit")
+                if operation == "insert":
+                    assert await session.insert(ordinary, InsertCommand(row=explicit)) is True
+                else:
+                    await session.upsert(
+                        ordinary,
+                        UpsertCommand(key=GeneratedKey(sequence=1000), row=explicit),
+                    )
+            async with database.session(mode=mode) as session:
+                assert await session.delete(ordinary, DeleteQuery(NoFilter())) == 1
+            async with database.session(mode=mode) as session:
+                allocated = await session.insert_generated_integer_key(
+                    opted_in,
+                    GeneratedIntegerKeyInsertCommand(
+                        GeneratedRow(sequence=0, payload="next"), sequence
+                    ),
+                )
+            assert allocated > 1000
+            async with database.read_session() as session:
+                rows = await session.find_many(
+                    opted_in, Query(NoFilter(), AllFields(), OrderBy((sequence,)))
+                )
+            assert tuple(rows) == (GeneratedRow(sequence=allocated, payload="next"),)
 
 
 @pytest.mark.asyncio

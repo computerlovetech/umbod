@@ -16,8 +16,11 @@ from .conftest import exchange_command, response
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("method", ("none", "client_secret_basic", "client_secret_post"))
-@pytest.mark.parametrize("scope_mode", ("omitted", "empty", "narrow", "full", "excess", "malformed"))
+@pytest.mark.parametrize("method,scope_mode", [
+    *(("client_secret_basic", mode) for mode in ("omitted", "empty", "narrow", "full", "excess", "malformed")),
+    ("none", "full"),
+    ("client_secret_post", "full"),
+])
 async def test_static_clients_resume_without_registration_and_enforce_granted_scopes(
     preparation: PreparePersonalOAuth, resource_metadata: dict[str, object],
     server_metadata: dict[str, object], method: str, scope_mode: str,

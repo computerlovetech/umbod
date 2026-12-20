@@ -257,8 +257,9 @@ def test_contract_rejects_external_schema_resolution(schema: dict[str, object]) 
 
 def test_fingerprint_ignores_private_labels_but_tracks_execution_and_schema() -> None:
     tool = approved_tool("read")
-    assert contract_fingerprint(tool) == contract_fingerprint(tool.model_copy(update={"title": "Private", "description": "Private"}))
-    assert contract_fingerprint(tool) != contract_fingerprint(tool.model_copy(update={"execution": {"taskSupport": "required"}}))
+    baseline = contract_fingerprint(tool)
+    assert baseline == contract_fingerprint(tool.model_copy(update={"title": "Private", "description": "Private"}))
+    assert baseline != contract_fingerprint(tool.model_copy(update={"execution": {"taskSupport": "required"}}))
     validate_arguments(tool, {"value": "ok"})
     with pytest.raises(ValidationError):
         validate_arguments(tool, {"value": 1})

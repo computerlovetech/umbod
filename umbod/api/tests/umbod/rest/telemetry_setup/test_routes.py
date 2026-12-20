@@ -84,11 +84,6 @@ def test_setup_rejects_simulation_outside_strict_local_gate(
     assert response.headers["cache-control"] == "no-store"
 
 
-@pytest.fixture(scope="module")
-def signing_key() -> rsa.RSAPrivateKey:
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
-
 def test_setup_accepts_verified_nonadministrator_and_denies_missing_or_forged_login(
     settings: AppConfig,
     signing_key: rsa.RSAPrivateKey,

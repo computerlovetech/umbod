@@ -30,6 +30,22 @@ OPERATIONS = [
 ]
 
 
+def override_filesystem_service(http: FilesystemHttp, operation: str) -> Mock:
+    services = {
+        "browse_node": (deps.get_filesystem_explorer, FilesystemBrowser),
+        "begin_transfer": (deps.get_filesystem_uploads, UploadService),
+        "create_directory": (deps.get_filesystem_creation, FilesystemCreation),
+    }
+    dependency, interface = services.get(operation, (deps.get_filesystem_browsing, FilesystemBrowsing))
+    service = create_autospec(interface, instance=True)
+
+    def provide_service() -> Mock:
+        return service
+
+    http.app.dependency_overrides[dependency] = provide_service
+    return service
+
+
 @pytest.mark.parametrize("method,path,operation,error,status,code,message", [
     *[
         (*operation, PermissionDenied, 403, "filesystem_permission_denied", "Filesystem access denied.")
@@ -44,29 +60,8 @@ def test_port_delegation_and_fixed_error_translation(
     filesystem_http: FilesystemHttp, method: str, path: str, operation: str,
     error: type[Exception], status: int, code: str, message: str,
 ) -> None:
-    browsing = create_autospec(FilesystemBrowsing, instance=True)
-    explorer = create_autospec(FilesystemBrowser, instance=True)
-    creation = create_autospec(FilesystemCreation, instance=True)
-    content = create_autospec(UploadService, instance=True)
-    service = explorer if operation == "browse_node" else content if operation == "begin_transfer" else creation if method == "POST" else browsing
+    service = override_filesystem_service(filesystem_http, operation)
     getattr(service, operation).side_effect = error("secret storage/key owner credential")
-
-    def provide_explorer() -> FilesystemBrowser:
-        return explorer
-
-    def provide_browsing() -> FilesystemBrowsing:
-        return browsing
-
-    def provide_creation() -> FilesystemCreation:
-        return creation
-
-    def provide_content() -> UploadService:
-        return content
-
-    filesystem_http.app.dependency_overrides[deps.get_filesystem_explorer] = provide_explorer
-    filesystem_http.app.dependency_overrides[deps.get_filesystem_uploads] = provide_content
-    filesystem_http.app.dependency_overrides[deps.get_filesystem_browsing] = provide_browsing
-    filesystem_http.app.dependency_overrides[deps.get_filesystem_creation] = provide_creation
     identifier = uuid4()
     response = filesystem_http.client.request(
         method, BASE + path.format(id=identifier),

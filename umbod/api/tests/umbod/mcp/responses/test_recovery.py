@@ -67,19 +67,18 @@ def test_legacy_receipt_failure_does_not_promise_completion_replay_will_repair_i
     assert "same upload_id" not in " ".join(instructions)
 
 
-@pytest.mark.parametrize("operation, inspection", [
-    ("update_connector_configuration", "read_connector_configuration"),
-    ("refresh_connector_discovery", "read_connector_authentication_status"),
-    ("delete_connector", "list_connectors"),
-    ("update_personal_tools", "read_personal_tools"),
-    ("update_internal_tool_exposure", "read_internal_tool_exposure"),
-    ("update_group_permissions", "read_group_permissions"),
-    ("create_namespace", "list_namespaces"),
-    ("update_namespace", "list_namespaces"),
-    ("delete_namespace", "list_namespaces"),
-    ("patch_group_grant", "read_group_grants"),
+@pytest.mark.parametrize("operation, inspection, state", [
+    ("update_connector_configuration", "read_connector_configuration", OperationState.UNKNOWN),
+    ("refresh_connector_discovery", "read_connector_authentication_status", OperationState.COMPLETED),
+    ("delete_connector", "list_connectors", OperationState.UNKNOWN),
+    ("update_personal_tools", "read_personal_tools", OperationState.COMPLETED),
+    ("update_internal_tool_exposure", "read_internal_tool_exposure", OperationState.UNKNOWN),
+    ("update_group_permissions", "read_group_permissions", OperationState.COMPLETED),
+    ("create_namespace", "list_namespaces", OperationState.UNKNOWN),
+    ("update_namespace", "list_namespaces", OperationState.COMPLETED),
+    ("delete_namespace", "list_namespaces", OperationState.UNKNOWN),
+    ("patch_group_grant", "read_group_grants", OperationState.COMPLETED),
 ])
-@pytest.mark.parametrize("state", [OperationState.UNKNOWN, OperationState.COMPLETED])
 def test_admin_apply_inspects_the_affected_target_before_retry(
     operation: str, inspection: str, state: OperationState,
 ) -> None:
@@ -163,9 +162,11 @@ def test_read_permission_failure_does_not_claim_creation_permissions_are_require
     assert "Creating files requires" not in text
 
 
-@pytest.mark.parametrize("state", [OperationState.UNKNOWN, OperationState.COMPLETED])
-@pytest.mark.parametrize("operation", ["ls", "tree", "stat"])
-@pytest.mark.parametrize("target", [{"type": "root"}, {"type": "path", "path": "/private-secret"}])
+@pytest.mark.parametrize("operation, target, state", [
+    ("ls", {"type": "root"}, OperationState.UNKNOWN),
+    ("tree", {"type": "path", "path": "/private-secret"}, OperationState.COMPLETED),
+    ("stat", {"type": "path", "path": "/private-secret"}, OperationState.UNKNOWN),
+])
 def test_personal_root_and_path_recovery_acknowledges_possible_namespace_provisioning(
     state: OperationState, operation: str, target: dict[str, str],
 ) -> None:

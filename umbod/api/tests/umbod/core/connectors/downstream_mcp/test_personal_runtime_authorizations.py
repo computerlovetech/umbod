@@ -1,19 +1,15 @@
 import asyncio
 import json
-from collections.abc import AsyncIterator
 from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-import pytest_asyncio
 from pydantic import SecretStr, ValidationError
 
-from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.personal_runtime_cases import (
     RuntimeCase as RuntimeCase,
     SavedGrantRuntime,
     install_authorization as install_authorization,
-    _create_runtime_case,
 )
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
@@ -80,15 +76,9 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
+from .conftest import discovery_runtime_case
 
-
-@pytest_asyncio.fixture
-async def runtime_case() -> AsyncIterator[RuntimeCase]:
-    runtime = await prepared_inmemory_runtime()
-    try:
-        yield await _create_runtime_case(runtime.database)
-    finally:
-        await runtime.shutdown()
+runtime_case = discovery_runtime_case
 
 
 @pytest.mark.asyncio

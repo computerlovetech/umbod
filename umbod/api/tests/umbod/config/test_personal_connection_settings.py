@@ -16,12 +16,14 @@ from umbod.config.operator import OperatorSettings, PersonalConnectionsMode
 
 def test_unconfigured_local_development_enables_personal_connections() -> None:
     settings = build_app_config(OperatorSettings(_env_file=None))
-    assert settings.personal_connections.enabled
+    assert settings.personal_connections.enabled is True
     assert settings.personal_connections.identity_namespace == "test:umbod-local"
-    assert not settings.personal_connections.oauth_enabled
+    assert settings.personal_connections.oauth_enabled is False
     assert settings.connector_security.configuration_secret == ""
-    assert not AppConfig().personal_connections.enabled
-    assert AppConfig().personal_connections.identity_namespace == ""
+
+    embedded = AppConfig().personal_connections
+    assert not embedded.enabled
+    assert embedded.identity_namespace == ""
 
 
 @pytest.mark.parametrize(
@@ -96,16 +98,6 @@ def test_production_has_no_personal_namespace_fallback(auth: str) -> None:
     config = build_app_config(_identity_operator("production", auth))
     assert not config.personal_connections.enabled
     assert config.personal_connections.identity_namespace == ""
-
-
-@pytest.mark.parametrize("auth", ["auth0", "entra", "google"])
-def test_production_preserves_explicit_personal_identity_authority(auth: str) -> None:
-    operator = _identity_operator("production", auth).model_copy(
-        update={"personal_connections_identity_namespace": "production-authority"}
-    )
-    config = build_app_config(operator)
-    assert config.personal_connections.enabled
-    assert config.personal_connections.identity_namespace == "production-authority"
 
 
 def _identity_operator(profile: str, auth: str) -> OperatorSettings:

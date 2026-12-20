@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,15 +24,7 @@ from tests.mcp_fixtures import create_test_mcp_http_app
 _TEST_OAUTH_STORAGE_ENCRYPTION_KEY = "uVIB4LyODL50BmxXDtJUL-QI1Mdue8HUZbk92i0X8Qc="
 
 
-@pytest.fixture(autouse=True)
-def UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    availability_path = tmp_path / "connectors.json"
-    availability_path.write_text(
-        json.dumps({"connectors": [{"id": "slack"}, {"id": "test"}]}), encoding="utf-8"
-    )
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
+pytestmark = pytest.mark.usefixtures("mcp_connector_deployment")
 
 
 @pytest.mark.parametrize(
@@ -169,13 +160,15 @@ def test_single_test_user_oauth_endpoints_are_available_for_local_mcp_clients() 
     assert authorization_metadata_response.status_code == 200
 
 
-def test_mcp_tool_request_without_bearer_token_is_rejected_before_tool_execution() -> None:
+def test_mcp_tool_and_resource_requests_without_bearer_token_are_rejected() -> None:
     settings = MCPAppSettings(_env_file=None)
 
     with TestClient(create_test_mcp_http_app(settings)) as client:
-        response = _request_mcp_tool_list_without_token(client)
+        tools = _request_mcp_tool_list_without_token(client)
+        resource = client.get("/mcp", headers={"accept": "application/json, text/event-stream"})
 
-    assert response.status_code == 401
+    assert tools.status_code == 401
+    assert resource.status_code == 401
 
 
 def test_none_auth_mode_accepts_mcp_client_without_bearer_token() -> None:
@@ -190,18 +183,6 @@ def test_none_auth_mode_accepts_mcp_client_without_bearer_token() -> None:
     assert response.status_code not in (401, 403)
 
 
-def test_mcp_resource_request_without_bearer_token_is_rejected() -> None:
-    settings = MCPAppSettings(_env_file=None)
-
-    with TestClient(create_test_mcp_http_app(settings)) as client:
-        response = client.get(
-            "/mcp",
-            headers={"accept": "application/json, text/event-stream"},
-        )
-
-    assert response.status_code == 401
-
-
 def test_mcp_tool_request_with_invalid_bearer_token_is_rejected_before_tool_execution() -> None:
     settings = MCPAppSettings(oidc=OIDCSettings(provider="google", _env_file=None), _env_file=None)
     auth_provider = _auth_provider_for_tokens(settings, {})
@@ -212,8 +193,8 @@ def test_mcp_tool_request_with_invalid_bearer_token_is_rejected_before_tool_exec
     assert response.status_code == 401
 
 
-def test_single_test_user_mode_accepts_configured_bearer_token_for_mcp_tools() -> None:
-    settings = MCPAppSettings(
+def _single_test_user_settings() -> MCPAppSettings:
+    return MCPAppSettings(
         mcp=MCPSettings(
             auth_mode="single_test_user",
             test_bearer_token=_test_jwt({"email": "alex@example.com", "groups": ["test"]}),
@@ -221,6 +202,10 @@ def test_single_test_user_mode_accepts_configured_bearer_token_for_mcp_tools() -
         ),
         _env_file=None,
     )
+
+
+def test_single_test_user_mode_accepts_configured_bearer_token_for_mcp_tools() -> None:
+    settings = _single_test_user_settings()
 
     with TestClient(create_test_mcp_http_app(settings)) as client:
         response = _request_mcp_tool_list(client, settings.mcp.test_bearer_token)
@@ -230,14 +215,7 @@ def test_single_test_user_mode_accepts_configured_bearer_token_for_mcp_tools() -
 
 
 def test_single_test_user_mode_rejects_incorrect_bearer_token() -> None:
-    settings = MCPAppSettings(
-        mcp=MCPSettings(
-            auth_mode="single_test_user",
-            test_bearer_token=_test_jwt({"email": "alex@example.com", "groups": ["test"]}),
-            _env_file=None,
-        ),
-        _env_file=None,
-    )
+    settings = _single_test_user_settings()
 
     with TestClient(create_test_mcp_http_app(settings)) as client:
         response = _request_mcp_tool_list(client, "incorrect-test-token")
@@ -246,14 +224,7 @@ def test_single_test_user_mode_rejects_incorrect_bearer_token() -> None:
 
 
 def test_injected_auth_provider_takes_precedence_over_single_test_user_settings() -> None:
-    settings = MCPAppSettings(
-        mcp=MCPSettings(
-            auth_mode="single_test_user",
-            test_bearer_token=_test_jwt({"email": "alex@example.com", "groups": ["test"]}),
-            _env_file=None,
-        ),
-        _env_file=None,
-    )
+    settings = _single_test_user_settings()
     auth_provider = _auth_provider_for_tokens(settings, {"injected-token": "casey@example.com"})
 
     with TestClient(create_test_mcp_http_app(settings, auth_provider=auth_provider)) as client:

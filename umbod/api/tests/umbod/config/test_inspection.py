@@ -53,13 +53,6 @@ _DERIVED_SECRET_VARIABLES = {
 }
 
 
-def test_inspection_omits_mcp_exposure_settings() -> None:
-    variables = {entry.variable for entry in _entries(AppConfig())}
-
-    assert "UMBOD_MCP_PROVIDER_EXPOSURE" not in variables
-    assert "UMBOD_MCP_TOOL_EXPOSURE" not in variables
-
-
 def _entries(config: AppConfig) -> list[ConfigurationEntry]:
     return [
         entry
@@ -137,16 +130,7 @@ def test_catalog_order_is_deterministic_and_canonical_variables_are_unique() -> 
     ]
 
 
-def test_inspector_omits_development_and_deployment_plumbing() -> None:
-    variables = {entry.variable for entry in _entries(AppConfig())}
-
-    assert variables.isdisjoint(_NON_PRODUCTION_USER_VARIABLES)
-    assert variables.isdisjoint(_DERIVED_SECRET_VARIABLES)
-
-
-def test_catalog_variables_use_operator_canonical_names_or_documented_derived_sources() -> (
-    None
-):
+def test_default_catalog_exposes_only_public_operator_variables_with_metadata() -> None:
     operator_names = {
         alias
         for field_name, field in OperatorSettings.model_fields.items()
@@ -156,9 +140,17 @@ def test_catalog_variables_use_operator_canonical_names_or_documented_derived_so
         )
         if isinstance(alias, str) and alias.startswith("UMBOD_")
     }
-    variables = {entry.variable for entry in _entries(AppConfig())}
+    entries = _entries(AppConfig())
+    variables = {entry.variable for entry in entries}
 
+    assert "UMBOD_MCP_PROVIDER_EXPOSURE" not in variables
+    assert "UMBOD_MCP_TOOL_EXPOSURE" not in variables
+    assert variables.isdisjoint(_NON_PRODUCTION_USER_VARIABLES)
+    assert variables.isdisjoint(_DERIVED_SECRET_VARIABLES)
     assert variables <= operator_names
+    for entry in entries:
+        assert entry.label.strip()
+        assert entry.description.strip()
 
 
 @pytest.mark.parametrize("secret_value", ["", "distinct-secret-value"])
@@ -172,9 +164,10 @@ def test_public_serializers_omit_every_known_secret_field_name_and_value(
         connector_security={"configuration_secret": secret_value},
     )
 
+    safe_dump = safe_app_config_dump(config)
     public_documents: Sequence[dict[str, Any]] = [
         inspect_app_config(config).model_dump(),
-        safe_app_config_dump(config),
+        safe_dump,
     ]
 
     for document in public_documents:
@@ -184,15 +177,8 @@ def test_public_serializers_omit_every_known_secret_field_name_and_value(
         assert "***" not in serialized
         if secret_value:
             assert secret_value not in serialized
-    safe_dump = safe_app_config_dump(config)
     assert all(
         secret_field not in safe_dump.get(section, {})
         for section in safe_dump
         for secret_field in _SECRET_FIELDS
     )
-
-
-def test_every_public_entry_has_operator_metadata() -> None:
-    for entry in _entries(AppConfig()):
-        assert entry.label.strip()
-        assert entry.description.strip()

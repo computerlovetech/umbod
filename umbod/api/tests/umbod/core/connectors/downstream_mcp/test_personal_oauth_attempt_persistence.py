@@ -7,18 +7,15 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
-import pytest_asyncio
 from umbod.core.connectors.downstream_mcp.personal.oauth.callback import GenericRoute, PresentCallbackIssuer
 
 from pydantic import BaseModel
 
-from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.personal_oauth_cases import (
     AttemptCase as AttemptCase,
     publication as publication,
     claim_command as claim_command,
     ControlledClock,
-    initialized_attempt_case,
     completion,
     pending,
 )
@@ -90,15 +87,9 @@ from umbod.core.persistence import (
     Unordered,
     UpsertCommand,
 )
+from .conftest import oauth_completion_case
 
-
-@pytest_asyncio.fixture
-async def case() -> AsyncIterator[AttemptCase]:
-    runtime = await prepared_inmemory_runtime()
-    try:
-        yield await initialized_attempt_case(runtime.database)
-    finally:
-        await runtime.shutdown()
+case = oauth_completion_case
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,6 @@ import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import create_inmemory_runtime
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
 from umbod.core.persistence import Database, InsertCommand, ReadSession, TransactionMode
 
@@ -39,25 +38,6 @@ async def managed_connector(catalog_database: Database) -> ManagedConnectorRow:
     async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=connector))
     return connector
-
-
-@pytest.fixture(params=("lookup", "exit"))
-def failing_catalog_read(
-    catalog_database: Database, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
-) -> None:
-    read_session = catalog_database.read_session
-    failure = ManagedConnectorNotFound("Private persistence failure")
-
-    @asynccontextmanager
-    async def failing_read_session() -> AsyncIterator[ReadSession]:
-        async with read_session() as session:
-            if request.param == "lookup":
-                monkeypatch.setattr(session, "find_one", AsyncMock(side_effect=failure))
-            yield session
-            if request.param == "exit":
-                raise failure
-
-    monkeypatch.setattr(catalog_database, "read_session", failing_read_session)
 
 
 @pytest.fixture(params=("lookup", "exit"))

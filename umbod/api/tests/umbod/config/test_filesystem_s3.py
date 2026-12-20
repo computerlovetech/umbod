@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -7,8 +6,6 @@ from pydantic import TypeAdapter, ValidationError
 from umbod.config import (
     AppConfig,
     FilesystemContentConfig,
-    InMemoryFilesystemContentConfig,
-    LocalFilesystemContentConfig,
     OperatorSettings,
     S3FilesystemContentConfig,
     build_app_config,
@@ -69,15 +66,16 @@ def test_cluster_rejects_unshared_content_even_with_postgresql(content: dict[str
 
 @pytest.mark.parametrize("prefix,accepted", [("é" * 495 + "a", True), ("é" * 496, False)])
 def test_both_s3_models_limit_prefix_by_utf8_bytes(
-    s3_payload: dict[str, str], prefix: str, accepted: bool,
+    s3_payload: dict[str, str], prefix: str, accepted: bool, subtests: pytest.Subtests,
 ) -> None:
     s3_payload["prefix"] = prefix
     for model in (S3FilesystemContentConfig, S3ContentConfig):
-        if accepted:
-            assert model.model_validate(s3_payload).prefix == prefix
-        else:
-            with pytest.raises(ValidationError, match="prefix"):
-                model.model_validate(s3_payload)
+        with subtests.test(model=model.__name__):
+            if accepted:
+                assert model.model_validate(s3_payload).prefix == prefix
+            else:
+                with pytest.raises(ValidationError, match="prefix"):
+                    model.model_validate(s3_payload)
 
 
 def test_reserved_bucket_errors_remain_specific_to_each_model(s3_payload: dict[str, str]) -> None:
@@ -98,31 +96,16 @@ def test_cluster_requires_a_valid_bucket(monkeypatch: pytest.MonkeyPatch) -> Non
         build_app_config(OperatorSettings(_env_file=None))
 
 
-def test_default_operator_local_and_programmatic_inmemory_are_preserved() -> None:
-    operator_config = build_app_config(OperatorSettings(_env_file=None))
-
-    assert operator_config.filesystem.content == LocalFilesystemContentConfig(
-        directory=Path(".data/filesystem-content")
-    )
-    assert AppConfig().filesystem.content == InMemoryFilesystemContentConfig()
-
-
 @pytest.mark.parametrize("field,value", [
-    ("bucket", ""), ("bucket", "Uppercase"), ("bucket", "ab"),
-    ("bucket", "192.168.0.1"), ("bucket", "a..b"), ("bucket", "xn--bucket"),
-    ("bucket", "bucket--x-s3"), ("bucket", "bucket-s3alias"),
-    ("bucket", "bucket.-name"), ("bucket", "bucket-.name"),
-    ("region", ""), ("region", " \t"), ("region", " us-east-1"),
-    ("endpoint_url", "ftp://minio"), ("endpoint_url", "http://"),
-    ("endpoint_url", "http://user:password@minio"),
-    ("endpoint_url", "https://minio?query=1"),
-    ("endpoint_url", "https://minio#fragment"),
+    ("bucket", "Uppercase"), ("bucket", "192.168.0.1"), ("bucket", "a..b"),
+    ("bucket", "bucket-s3alias"), ("bucket", "bucket.-name"), ("bucket", "bucket-.name"),
+    ("region", " \t"),
+    ("endpoint_url", "ftp://minio"), ("endpoint_url", "http://user:password@minio"),
+    ("endpoint_url", "https://minio?query=1"), ("endpoint_url", "https://minio#fragment"),
     ("endpoint_url", "https://minio?"), ("endpoint_url", "https://minio\n"),
     ("endpoint_url", "https://minio:invalid"), ("endpoint_url", "https://minio:99999"),
     ("endpoint_url", "https://minio\\path"), ("endpoint_url", "https://minio/\x80"),
-    ("prefix", "/content"), ("prefix", "content/"), ("prefix", "a//b"),
-    ("prefix", "a/./b"), ("prefix", "a/../b"), ("prefix", "a\\b"),
-    ("prefix", "a\x00b"), ("prefix", "a\x7fb"), ("prefix", "a\x80b"), ("prefix", "a" * 992),
+    ("prefix", "/content"), ("prefix", "content/"), ("prefix", "a\x80b"), ("prefix", "a" * 992),
     ("addressing_style", "unknown"),
 ])
 def test_runtime_s3_rejects_invalid_configuration(

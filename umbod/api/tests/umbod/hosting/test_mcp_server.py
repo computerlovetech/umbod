@@ -55,7 +55,6 @@ async def configured_runtime(
         config, persistence_runtime=persistence,
         api_base_url=None,
     )
-    monkeypatch.setattr(mcp_server, "load_configured_public_app_config", AsyncMock(return_value=config))
     try:
         yield config, persistence
     finally:

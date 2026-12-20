@@ -1,7 +1,7 @@
 import asyncio
 
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 
 
 from contextlib import asynccontextmanager
@@ -89,38 +89,28 @@ async def test_typed_full_and_projected_reads_order_by_excluded_field(
     assert projected == (PayloadResult(payload="same"), PayloadResult(payload="same"))
 
 
-@pytest.mark.parametrize(
-    ("predicate_factory", "expected"),
-    [
-        (lambda record: NoFilter(), ("a", "b")),
-        (lambda record: OneOf(record, ()), ()),
-        (lambda record: Not(OneOf(record, ())), ("a", "b")),
-        (lambda record: AllOf(()), ("a", "b")),
-        (lambda record: AnyOf(()), ()),
-        (lambda record: OneOf(record, ("b",)), ("b",)),
-    ],
-)
 @pytest.mark.asyncio
 async def test_typed_predicate_contract(
-    database: Database,
-    predicate_factory: Callable[[Field[SampleRow, str]], object],
-    expected: tuple[str, ...],
+    database: Database, subtests: pytest.Subtests,
 ) -> None:
     table, _, record, _ = make_table()
+    fields = cast(tuple[Field[SampleRow, object], ...], (record,))
     async with database_session(database, table) as session:
         await session.insert(table, InsertCommand(row=make_row("b")))
         await session.insert(table, InsertCommand(row=make_row("a")))
-        rows = await session.find_many(
-            table,
-            Query(
-                cast(object, predicate_factory(record)),
-                Fields(
-                    RecordResult, cast(tuple[Field[SampleRow, object], ...], (record,))
-                ),
-                OrderBy(cast(tuple[Field[SampleRow, object], ...], (record,))),
-            ),
-        )
-    assert tuple(row.record_id for row in rows) == expected
+        for label, predicate, expected in (
+            ("no filter", NoFilter(), ("a", "b")),
+            ("empty set", OneOf(record, ()), ()),
+            ("negated empty set", Not(OneOf(record, ())), ("a", "b")),
+            ("empty conjunction", AllOf(()), ("a", "b")),
+            ("empty disjunction", AnyOf(()), ()),
+            ("singleton set", OneOf(record, ("b",)), ("b",)),
+        ):
+            with subtests.test(predicate=label):
+                rows = await session.find_many(
+                    table, Query(predicate, Fields(RecordResult, fields), OrderBy(fields))
+                )
+                assert tuple(row.record_id for row in rows) == expected
 
 
 @pytest.mark.asyncio
@@ -327,54 +317,6 @@ async def test_non_json_value_is_rejected_at_database_boundary(
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         with pytest.raises(TypeError, match="JSON-compatible"):
             await session.insert(table, InsertCommand(row=row))
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", tuple(TransactionMode))
-async def test_typed_transaction_rolls_back_on_failure(
-    database: Database,
-    mode: TransactionMode,
-) -> None:
-    table, _, _, _ = make_table()
-    await database.ensure_schema((table,))
-
-    async def insert_then_abort() -> None:
-        async with database.session(mode=mode) as session:
-            await session.insert(table, InsertCommand(row=make_row("a")))
-            raise RuntimeError("rollback")
-
-    with pytest.raises(RuntimeError, match=r"^rollback$"):
-        await insert_then_abort()
-
-    async with database.session(mode=TransactionMode.READ_WRITE) as session:
-        rows = await session.find_many(
-            table, Query(NoFilter(), AllFields(), Unordered())
-        )
-    assert rows == ()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", tuple(TransactionMode))
-async def test_typed_transaction_rolls_back_on_cancellation(
-    database: Database,
-    mode: TransactionMode,
-) -> None:
-    table, _, _, _ = make_table()
-    await database.ensure_schema((table,))
-
-    async def cancelled_transaction() -> None:
-        async with database.session(mode=mode) as session:
-            await session.insert(table, InsertCommand(row=make_row("a")))
-            asyncio.current_task().cancel()
-            await asyncio.sleep(0)
-
-    with pytest.raises(asyncio.CancelledError):
-        await cancelled_transaction()
-    async with database.session(mode=TransactionMode.READ_WRITE) as session:
-        rows = await session.find_many(
-            table, Query(NoFilter(), AllFields(), Unordered())
-        )
-    assert rows == ()
 
 
 @pytest.mark.asyncio

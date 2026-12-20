@@ -68,17 +68,18 @@ async def test_mixed_mutations_across_tables_roll_back_together(
             )
             mutations_ready.set()
             await release.wait()
-            raise RuntimeError("interrupted after mixed mutations")
+            raise RuntimeError("rollback")
 
     task = asyncio.create_task(interrupted_transaction())
     try:
         await asyncio.wait_for(mutations_ready.wait(), timeout=10)
         if interruption == "cancellation":
             task.cancel()
+            expected_error = pytest.raises(asyncio.CancelledError)
         else:
             release.set()
-        expected_error = asyncio.CancelledError if interruption == "cancellation" else RuntimeError
-        with pytest.raises(expected_error):
+            expected_error = pytest.raises(RuntimeError, match=r"^rollback$")
+        with expected_error:
             await asyncio.wait_for(task, timeout=10)
     finally:
         if not task.done():

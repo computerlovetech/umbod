@@ -28,6 +28,15 @@ _WINDOW = TimeRange(start=_EPOCH - timedelta(microseconds=1), end=_EPOCH + timed
 async def test_count_paginates_missing_before_empty_within_pre_epoch_bucket(
     pg_runtime: PostgreSQLAnalyticsRuntime,
 ) -> None:
+    reader = PostgreSQLAnalyticsReader(pg_runtime)
+    result = await reader.count_logs(LogCountQuery(
+        scope=InstanceScope(kind='instance'), time_range=_WINDOW, filters=(), group_by=(),
+        bucketing=NoTimeBuckets(kind='none'), pagination={'limit': 1, 'offset': 0},
+    ))
+
+    assert [row.count for row in result.rows] == [0]
+    assert not result.has_more
+
     async with pg_runtime.connection() as connection:
         await connection.execute("""
             INSERT INTO analytics_logs (occurred_at_us, owner_id, source, tool_name) VALUES
@@ -36,7 +45,6 @@ async def test_count_paginates_missing_before_empty_within_pre_epoch_bucket(
             (-1, 'Owner', 'codex', NULL), (-1, NULL, 'codex', NULL),
             (-1, 'owner', 'Codex', NULL), (1, 'owner', 'cli', NULL)
         """)
-    reader = PostgreSQLAnalyticsReader(pg_runtime)
     query = LogCountQuery(
         scope=OwnersScope(kind='owners', owner_ids=('owner',)),
         time_range=_WINDOW,
@@ -57,13 +65,3 @@ async def test_count_paginates_missing_before_empty_within_pre_epoch_bucket(
     assert first.rows[1].groups[0].value == PresentDimensionValue(kind='present', value='')
     assert first.rows[0].bucket == TimeBucket(kind='bucket', start=_EPOCH - timedelta(minutes=1))
     assert second.rows[0].bucket == TimeBucket(kind='bucket', start=_EPOCH)
-
-
-async def test_empty_instance_has_one_zero_total(pg_runtime: PostgreSQLAnalyticsRuntime) -> None:
-    result = await PostgreSQLAnalyticsReader(pg_runtime).count_logs(LogCountQuery(
-        scope=InstanceScope(kind='instance'), time_range=_WINDOW, filters=(), group_by=(),
-        bucketing=NoTimeBuckets(kind='none'), pagination={'limit': 1, 'offset': 0},
-    ))
-
-    assert [row.count for row in result.rows] == [0]
-    assert not result.has_more

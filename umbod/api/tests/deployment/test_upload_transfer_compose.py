@@ -1,3 +1,4 @@
+import json
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -5,12 +6,10 @@ from uuid import uuid4
 
 import pytest
 
-from tests.deployment.test_proxy_compose import authentication_compose_configuration
-
 
 @pytest.fixture(scope="module")
-def upload_transfer_labels() -> Mapping[str, str]:
-    configuration = authentication_compose_configuration()
+def upload_transfer_labels(default_compose_json: str) -> Mapping[str, str]:
+    configuration = json.loads(default_compose_json)
     return MappingProxyType(configuration["services"]["api"]["labels"])
 
 

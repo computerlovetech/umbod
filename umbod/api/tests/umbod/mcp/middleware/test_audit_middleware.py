@@ -21,12 +21,12 @@ from umbod.mcp.logging import (
     McpAuditActivityType,
     McpAuthenticatedAuditActor,
     McpAuditClientMetadata,
-    McpAuditEvent,
     McpAuditFailureCategory,
     McpAuditIdentity,
     McpAuditOutcome,
     McpAuditRecorder,
 )
+from tests.mcp_telemetry_fixtures import RecordingAuditSink as RecordingSink
 from tests.support.signals import InMemorySignalFailureHandler
 from umbod.mcp.listeners.invocation_audit import InvocationAuditReceiver
 from umbod.core.invocation.diagnostics import NoInvocationFailureDiagnostic
@@ -40,14 +40,6 @@ from umbod.mcp.signals import (
 )
 from umbod.mcp.middleware import McpAuditMiddleware
 from umbod.mcp.logging.audit.formatting import StructuredMcpAuditFormatter
-
-
-class RecordingSink:
-    def __init__(self) -> None:
-        self.events: list[McpAuditEvent] = []
-
-    def record_mcp_activity(self, event: McpAuditEvent) -> None:
-        self.events.append(event)
 
 
 class FakeIdentitySource:

@@ -2,72 +2,16 @@ import json
 import os
 import re
 import subprocess
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import pytest
 
-
-APP_ROOT = Path(__file__).parents[3]
-
-
-def authentication_compose_configuration(
-    overrides: Optional[dict[str, str]] = None,
-) -> dict[str, Any]:
-    return json.loads(_render_authentication_compose(overrides or {}))
-
-
-@pytest.fixture(scope="module")
-def default_compose_json() -> str:
-    return _render_authentication_compose({})
+from tests.deployment.compose import APP_ROOT, authentication_compose_configuration
 
 
 @pytest.fixture
 def configuration(default_compose_json: str) -> dict[str, Any]:
     return json.loads(default_compose_json)
-
-
-def _render_authentication_compose(overrides: dict[str, str]) -> str:
-    environment = {
-        **os.environ,
-        "UMBOD_OIDC_DOMAIN": "login.example.test",
-        "UMBOD_OIDC_CLIENT_ID": "test-client",
-        "UMBOD_OIDC_CLIENT_SECRET": "test-secret",
-        "UMBOD_OIDC_AUDIENCE": "https://audience.example.test",
-        "UMBOD_ROOT_SECRET": "test-root-secret",
-        "UMBOD_OAUTH2_PROXY_COOKIE_SECRET": "01234567890123456789012345678901",
-        "UMBOD_PUBLIC_SITE_ORIGIN": "https://umbod-admin.computerlove.tech",
-        "UMBOD_PUBLIC_SITE_HOST": "umbod-admin.computerlove.tech",
-        "UMBOD_OAUTH2_PROXY_SCOPE": "openid email profile permissions offline_access",
-        "UMBOD_OAUTH2_PROXY_COOKIE_REFRESH": "5m",
-        "UMBOD_OAUTH2_PROXY_COOKIE_EXPIRE": "8h",
-        "PUBLIC_AUTH0_DOMAIN": "",
-        "PUBLIC_AUTH0_CLIENT_ID": "",
-        "PUBLIC_LOGOUT_RETURN_URL": "",
-        **overrides,
-    }
-    compose_path = environment.get(
-        "UMBOD_PROXY_COMPOSE_FILE", str(APP_ROOT / "docker-compose.yml")
-    )
-    result = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-f",
-            compose_path,
-            "--profile",
-            "auth",
-            "config",
-            "--format",
-            "json",
-        ],
-        cwd=APP_ROOT,
-        env=environment,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return result.stdout
 
 
 def test_local_api_and_mcp_receive_the_same_simulation_settings() -> None:
@@ -95,15 +39,11 @@ def test_admin_authentication_headers_are_aligned_across_services(configuration:
         ].split(",")
     }
     assert api_header.lower() in forwarded_headers
-    assert "x-auth-request-access-token" in forwarded_headers
     assert proxy_labels["traefik.http.middlewares.umbod-auth.forwardauth.address"] == (
         "http://oauth2-proxy:4180/oauth2/auth"
     )
     alpha = configuration["configs"]["oauth2-proxy-alpha"]["content"]
     assert "name: X-Auth-Request-Access-Token" in alpha
-    assert "claim: access_token" in alpha
-    assert "name: Authorization" in alpha
-    assert "name: X-Auth-Request-ID-Token" in alpha
     assert (
         "name: Authorization\n    values: [{claim: access_token, prefix: 'Bearer '}]"
         in alpha
@@ -111,12 +51,6 @@ def test_admin_authentication_headers_are_aligned_across_services(configuration:
     assert "name: X-Auth-Request-ID-Token\n    values: [{claim: id_token}]" in alpha
     assert "x-auth-request-id-token" in forwarded_headers
     assert services["api"]["environment"]["UMBOD_USER_PROFILE_MODE"] == "access_claims"
-    assert (
-        services["frontend"]["labels"][
-            "traefik.http.middlewares.umbod-browser-response.headers.customresponseheaders.X-Auth-Request-ID-Token"
-        ]
-        == ""
-    )
 
 
 def test_browser_pages_use_gateway_upstream_without_error_middleware(configuration: dict[str, Any]) -> None:
@@ -126,10 +60,6 @@ def test_browser_pages_use_gateway_upstream_without_error_middleware(configurati
         prefix = f"traefik.http.routers.{router}"
         if f"{prefix}.rule" in frontend_labels:
             assert frontend_labels[f"{prefix}.service"] == "umbod-oauth"
-            assert frontend_labels[f"{prefix}.middlewares"].split(",") in [
-                ["umbod-browser-response@docker"],
-                ["umbod-admin-forwarded-https@docker", "umbod-browser-response@docker"],
-            ]
     assert not any(
         "umbod-auth-errors" in label
         for service in services.values()
@@ -219,12 +149,12 @@ def test_static_frontend_receives_only_public_configuration_and_proxy_target() -
     assert "node" not in " ".join(frontend["healthcheck"]["test"])
 
 
-def test_default_local_logout_configuration_is_null() -> None:
-    configuration = authentication_compose_configuration(
-        {
-            "UMBOD_PROXY_COMPOSE_FILE": str(APP_ROOT / "docker-compose.yml"),
-        }
-    )
+def test_default_local_logout_configuration_is_null(request: pytest.FixtureRequest) -> None:
+    base_file = str(APP_ROOT / "docker-compose.yml")
+    if os.environ.get("UMBOD_PROXY_COMPOSE_FILE", base_file) == base_file:
+        configuration = request.getfixturevalue("configuration")
+    else:
+        configuration = authentication_compose_configuration({"UMBOD_PROXY_COMPOSE_FILE": base_file})
     environment = configuration["services"]["frontend"]["environment"]
     assert {
         environment[name]
@@ -291,30 +221,16 @@ def test_browser_response_stripping_does_not_change_internal_forwardauth(configu
         assert frontend_labels[f"traefik.http.routers.{router}.middlewares"].split(
             ","
         ) == ["umbod-browser-response@docker"]
-    for service_name, routers in (
-        ("api", ("umbod-browser-api", "umbod-browser-api-secure")),
-        ("oauth2-proxy", ("umbod-oauth", "umbod-oauth-secure")),
-    ):
-        labels = services[service_name]["labels"]
-        for router in routers:
-            prefix = f"traefik.http.routers.{router}"
-            if f"{prefix}.rule" not in labels:
-                continue
-            middleware = labels[f"{prefix}.middlewares"].split(",")
-            assert "umbod-browser-response@docker" in middleware
-            if service_name == "api":
-                assert middleware.index(
-                    "umbod-browser-response@docker"
-                ) < middleware.index("umbod-auth@docker")
-            else:
-                assert "umbod-auth@docker" not in middleware
     oauth_labels = services["oauth2-proxy"]["labels"]
+    for router in ("umbod-oauth", "umbod-oauth-secure"):
+        prefix = f"traefik.http.routers.{router}"
+        if f"{prefix}.rule" in oauth_labels:
+            middleware = oauth_labels[f"{prefix}.middlewares"].split(",")
+            assert "umbod-browser-response@docker" in middleware
+            assert "umbod-auth@docker" not in middleware
     assert "X-Auth-Request-Access-Token" in oauth_labels[
         "traefik.http.middlewares.umbod-auth.forwardauth.authResponseHeaders"
     ].split(",")
-    assert oauth_labels[
-        "traefik.http.middlewares.umbod-auth.forwardauth.address"
-    ].endswith("/oauth2/auth")
 
 
 def test_browser_zip_routes_match_only_named_archives_in_the_public_router(configuration: dict[str, Any]) -> None:

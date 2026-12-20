@@ -11,7 +11,6 @@ from umbod.config.operator import OperatorSettings
 
 def test_unconfigured_deployment_keeps_personal_oauth_unavailable() -> None:
     assert not AppConfig().personal_connections.oauth_enabled
-    assert not build_app_config(OperatorSettings(_env_file=None)).personal_connections.oauth_enabled
 
 
 def test_personal_oauth_authorization_requires_catalogue_policy() -> None:

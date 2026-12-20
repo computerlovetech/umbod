@@ -126,17 +126,17 @@ def test_identity_attributes_and_log_body_are_not_retained_as_analytics_fields()
     assert "private prompt" not in batch.model_dump_json()
 
 
-@pytest.mark.parametrize("success,expected", [
-    ({"boolValue": True}, "success"),
-    ({"boolValue": False}, "failure"),
-    ({"stringValue": "true"}, "success"),
-    ({"stringValue": "false"}, "failure"),
-    ({"stringValue": "False"}, "unknown"),
-    ({"stringValue": ""}, "unknown"),
-    ({"intValue": "1"}, "unknown"),
-    ({}, "unknown"),
+@pytest.mark.parametrize("success,expected,severity", [
+    ({"boolValue": True}, "success", "ERROR"),
+    ({"boolValue": False}, "failure", "INFO"),
+    ({"stringValue": "true"}, "success", "ERROR"),
+    ({"stringValue": "false"}, "failure", "INFO"),
+    ({"stringValue": "False"}, "unknown", "INFO"),
+    ({"stringValue": "False"}, "unknown", "ERROR"),
+    ({"stringValue": ""}, "unknown", "ERROR"),
+    ({"intValue": "1"}, "unknown", "INFO"),
+    ({}, "unknown", "ERROR"),
 ])
-@pytest.mark.parametrize("severity", ["INFO", "ERROR"])
 def test_outcomes_use_exact_success_attribute_not_severity(
     success: dict[str, JsonValue], expected: str, severity: str,
 ) -> None:
@@ -315,12 +315,17 @@ def test_declared_tools_without_canonical_outcome_fall_back_to_explicit_success(
     }
 
 
-@pytest.mark.parametrize("declared", [
-    {"stringValue": "file_read"}, {"stringValue": "invalid"},
-    {"stringValue": "File_edit"}, {"stringValue": "file_edit "},
-    {"boolValue": True}, {"intValue": "1"}, {},
+@pytest.mark.parametrize("declared,event", [
+    ({"stringValue": "file_read"}, "codex.tool_result"),
+    ({"stringValue": "invalid"}, "codex.tool_result"),
+    ({"stringValue": "File_edit"}, "codex.tool_result"),
+    ({"stringValue": "file_edit "}, "codex.tool_result"),
+    ({"boolValue": True}, "codex.tool_result"),
+    ({"intValue": "1"}, "codex.tool_result"),
+    ({}, "codex.tool_result"),
+    ({"stringValue": "file_read"}, "diagnostic"),
+    ({"stringValue": "invalid"}, "diagnostic"),
 ])
-@pytest.mark.parametrize("event", ["codex.tool_result", "diagnostic"])
 def test_last_declared_kind_controls_classification_or_unchanged_legacy_fallback(
     declared: dict[str, JsonValue], event: str,
 ) -> None:

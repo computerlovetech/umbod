@@ -163,26 +163,30 @@ async def test_mcp_construction_failure_closes_persistence(
 ) -> None:
     persistence = AsyncMock()
     config = ConfigDouble(settings, persistence, None, None, create_configured_mcp_telemetry(settings))
-    monkeypatch.setattr(applications, "create_configured_downstream_client_factory", AsyncMock(side_effect=failure() if stage == "downstream" else None))
+    downstream, context, build = AsyncMock(), AsyncMock(), AsyncMock()
+    stages = {"downstream": downstream, "context": context, "app": build}
+    stages[stage].side_effect = failure(stage)
     monkeypatch.setattr(applications, "load_configured_public_app_config", AsyncMock(return_value=config))
-    monkeypatch.setattr(applications, "create_runtime_context", AsyncMock(side_effect=failure() if stage == "context" else None))
-    monkeypatch.setattr(applications, "build_starlette_app", AsyncMock(side_effect=failure()))
-    with pytest.raises(failure):
+    monkeypatch.setattr(applications, "create_configured_downstream_client_factory", downstream)
+    monkeypatch.setattr(applications, "create_runtime_context", context)
+    monkeypatch.setattr(applications, "build_starlette_app", build)
+    with pytest.raises(failure, match=stage):
         await create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
     persistence.shutdown.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["readiness", "runtime"])
-@pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
 async def test_configuration_acquisition_failure_closes_persistence(
-    settings: AppConfig, monkeypatch: pytest.MonkeyPatch, stage: str, failure: type[BaseException]
+    settings: AppConfig, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     persistence = AsyncMock()
-    persistence.readiness.ensure_ready.side_effect = failure() if stage == "readiness" else None
+    runtime = AsyncMock()
+    stages = {"readiness": persistence.readiness.ensure_ready, "runtime": runtime}
+    stages[stage].side_effect = RuntimeError(stage)
     monkeypatch.setattr(public_app.ConfiguredPersistenceRuntimeProvider, "create", lambda self: persistence)
-    monkeypatch.setattr(public_app.DefaultConnectorRuntimeFactory, "create", AsyncMock(side_effect=failure()))
-    with pytest.raises(failure):
+    monkeypatch.setattr(public_app.DefaultConnectorRuntimeFactory, "create", runtime)
+    with pytest.raises(RuntimeError, match=stage):
         await create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
     persistence.shutdown.assert_awaited_once()
 

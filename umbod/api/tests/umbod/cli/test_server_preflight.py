@@ -110,6 +110,7 @@ def test_serve_reports_safe_persistence_startup_diagnosis(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UMBOD_ROOT_SECRET", "private-cli-validation-test-root")
+    monkeypatch.setattr(f"umbod.cli.{service}.configure_server_logging", Mock())
     monkeypatch.setattr(
         f"umbod.cli.{service}.run_{service}_server",
         Mock(side_effect=PersistenceStartupError("PostgreSQL application schema is incompatible")),
@@ -145,13 +146,12 @@ def test_serve_reports_binding_failure_for_the_affected_listener(
     assert isinstance(result.exception, SystemExit)
 
 
-@pytest.mark.parametrize("command", ["show", "validate"])
-def test_configuration_utility_remains_available_without_local_root(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str
+def test_config_validate_remains_available_without_local_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("UMBOD_ROOT_SECRET", raising=False)
     monkeypatch.setenv("UMBOD_PROFILE", "local")
     monkeypatch.setenv("UMBOD_AUTH", "dev")
-    result = CliRunner().invoke(app, ["config", command])
+    result = CliRunner().invoke(app, ["config", "validate"])
     assert result.exit_code == 0, result.output

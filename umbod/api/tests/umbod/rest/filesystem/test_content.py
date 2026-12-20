@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from datetime import timedelta
+from itertools import product
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -122,23 +123,28 @@ def test_session_wire_contract_and_idempotent_completion(filesystem_http: Filesy
     assert client.get(content_path(completed.json()["id"])).content == b"abc"
 
 
-@pytest.mark.parametrize("field", ["owner", "caller", "content", "grants", "unexpected"])
-@pytest.mark.parametrize("nested", [False, True])
-def test_begin_rejects_authority_and_unknown_fields(filesystem_unseeded_http: FilesystemHttp, field: str, nested: bool) -> None:
-    body = {"name": "file", "metadata": {"content_type": {}, "attributes": {}}, "size_bytes": 0}
-    if nested:
-        body["metadata"][field] = "injected"
-    else:
-        body[field] = "injected"
-    assert filesystem_unseeded_http.client.post(f"{BASE}/nodes/{uuid4()}/uploads", json=body).status_code == 422
+def test_begin_rejects_authority_and_unknown_fields(
+    filesystem_unseeded_http: FilesystemHttp, subtests: pytest.Subtests,
+) -> None:
+    fields = ("owner", "caller", "content", "grants", "unexpected")
+    for location, field in product(("root", "metadata"), fields):
+        with subtests.test(location=location, field=field):
+            metadata: dict[str, object] = {"content_type": {}, "attributes": {}}
+            body: dict[str, object] = {"name": "file", "metadata": metadata, "size_bytes": 0}
+            target = body if location == "root" else metadata
+            target[field] = "injected"
+            assert filesystem_unseeded_http.client.post(f"{BASE}/nodes/{uuid4()}/uploads", json=body).status_code == 422
 
 
-@pytest.mark.parametrize("size", [-1, True, 1.0, "1", None])
-def test_declared_size_is_strict_nonnegative_integer(filesystem_unseeded_http: FilesystemHttp, size: object) -> None:
-    response = filesystem_unseeded_http.client.post(f"{BASE}/nodes/{uuid4()}/uploads", json={
-        "name": "file", "metadata": {"content_type": {}, "attributes": {}}, "size_bytes": size,
-    })
-    assert response.status_code == 422
+def test_declared_size_is_strict_nonnegative_integer(
+    filesystem_unseeded_http: FilesystemHttp, subtests: pytest.Subtests,
+) -> None:
+    for size in (-1, True, 1.0, "1", None):
+        with subtests.test(size=size):
+            response = filesystem_unseeded_http.client.post(f"{BASE}/nodes/{uuid4()}/uploads", json={
+                "name": "file", "metadata": {"content_type": {}, "attributes": {}}, "size_bytes": size,
+            })
+            assert response.status_code == 422
 
 
 @pytest.mark.parametrize("filesystem_upload_max_bytes", [8], indirect=True)

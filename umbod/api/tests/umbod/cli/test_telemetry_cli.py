@@ -23,12 +23,8 @@ from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 
 @pytest.fixture(autouse=True)
 def isolated_telemetry_environment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, _isolated_cli_environment: None
 ) -> None:
-    for name in tuple(os.environ):
-        if name.upper().startswith("UMBOD_"):
-            monkeypatch.delenv(name)
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UMBOD_ROOT_SECRET", "secret token")
 
 
@@ -98,7 +94,6 @@ def test_telemetry_serve_requires_server_authentication_and_storage(
     "name,value",
     [
         ("UMBOD_OTLP_PORT", "0"),
-        ("UMBOD_OTLP_PORT", "65536"),
         ("UMBOD_OTLP_ENABLED", "invalid"),
         ("UMBOD_PROFILE", "staging"),
     ],
@@ -187,11 +182,7 @@ async def _issue_export_credential() -> str:
 def test_telemetry_cli_serves_authenticated_production_receiver_in_subprocess(
     unused_tcp_port: int, tmp_path: Path
 ) -> None:
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if not name.upper().startswith("UMBOD_")
-    }
+    environment = os.environ.copy()
     environment.update(
         {
             "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "src"),

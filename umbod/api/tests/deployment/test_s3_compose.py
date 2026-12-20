@@ -1,10 +1,12 @@
 import pytest
 
-from tests.deployment.test_proxy_compose import authentication_compose_configuration
+from tests.deployment.compose import authentication_compose_configuration
 
 
 @pytest.mark.parametrize("backend", ["local", "s3"])
-def test_compose_workers_share_content_configuration_and_provider_credentials(backend: str) -> None:
+def test_compose_workers_share_content_configuration_and_provider_credentials(
+    backend: str, subtests: pytest.Subtests,
+) -> None:
     settings = {
         "UMBOD_FILESYSTEM_CONTENT_BACKEND": backend,
         "UMBOD_FILESYSTEM_UPLOAD_MAX_BYTES": "20971520",
@@ -17,16 +19,11 @@ def test_compose_workers_share_content_configuration_and_provider_credentials(ba
         "AWS_SECRET_ACCESS_KEY": "compose-secret-key",
         "AWS_SESSION_TOKEN": "compose-session-token",
     }
+    if backend == "local":
+        settings["UMBOD_FILESYSTEM_CONTENT_DIRECTORY"] = "/app/data/custom-content"
     configuration = authentication_compose_configuration(settings)
 
     for service in ("api", "mcp"):
-        environment = configuration["services"][service]["environment"]
-        assert {name: environment[name] for name in settings} == settings
-
-
-def test_compose_local_content_directory_remains_explicitly_configurable() -> None:
-    settings = {"UMBOD_FILESYSTEM_CONTENT_DIRECTORY": "/app/data/custom-content"}
-    configuration = authentication_compose_configuration(settings)
-
-    for service in ("api", "mcp"):
-        assert configuration["services"][service]["environment"]["UMBOD_FILESYSTEM_CONTENT_DIRECTORY"] == settings["UMBOD_FILESYSTEM_CONTENT_DIRECTORY"]
+        with subtests.test(service=service):
+            environment = configuration["services"][service]["environment"]
+            assert {name: environment[name] for name in settings} == settings
