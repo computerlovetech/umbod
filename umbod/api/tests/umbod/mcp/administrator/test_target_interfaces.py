@@ -39,8 +39,8 @@ _INVENTORY = InventoryRegistry((HTTP_INVENTORY, _LOOKUP))
 _ADAPTER = McpTarget(
     key=_LOOKUP, field="lookups", review=_Lookup, label="lookup", proposals=lambda configuration: (),
     inspect=lambda snapshot: _LookupFields(eligible_lookups=snapshot.for_kind(_LOOKUP).eligible_target_ids),
-    compare=lambda report: Model(), submission=lambda result, output: "", configurable=lambda result: False,
-    prepare="", guidance="", submission_fields=(),
+    compare=lambda report: Model(), submission=lambda result, output: "",
+    prepare="", submission_fields=(),
 )
 
 

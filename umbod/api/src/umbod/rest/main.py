@@ -84,7 +84,7 @@ from umbod.rest.connectors.portable.diagnostics import install_portable_diagnost
 from umbod.portable_runtime import open_admin_portable_runtime
 from umbod.rest.connectors.proposals import router as proposals_router
 from umbod.rest.connectors.portable.setup_privacy import SetupPrivacyMiddleware
-from umbod.rest.connectors.portable.setup_routes import router as http_setup_router
+from umbod.rest.connectors.portable.setup_routes import router as portable_setup_router
 from umbod.rest.system.routes import health
 from umbod.rest.system.schemas import HealthResponse
 from umbod.rest.telemetry_analytics import personal_router as personal_telemetry_analytics_router
@@ -214,7 +214,7 @@ def _mount_admin_app(
     admin_router.include_router(telemetry_analytics_router)
     admin_router.include_router(oauth_router)
     admin_router.include_router(proposals_router)
-    admin_router.include_router(http_setup_router)
+    admin_router.include_router(portable_setup_router)
     admin_router.include_router(downstream_mcp_connector_router)
     admin_router.include_router(instance_configuration_router)
     admin_router.include_router(system_settings_router)

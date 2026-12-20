@@ -10,6 +10,7 @@ from pydantic import SecretStr, ValidationError
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher, UnavailableConfigurationCipher
 from tests.support.portable_inventory import http_inventory
+from tests.umbod.core.filesystem.test_database_persistence import FailingCommitDatabase
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import (
@@ -17,6 +18,8 @@ from umbod.core.connectors.portable.drafts import (
 )
 from umbod.core.connectors.portable.drafts.queries import revision_filter
 from umbod.core.connectors.portable.drafts.schema import REVISION_TABLE
+from umbod.core.connectors.portable.managed.catalog_store import ConfigurationSnapshot, DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.target_binding_store import RemoveBinding
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.factory import create_target_readiness
 from umbod.core.connectors.portable.managed.http_authentication import (
@@ -36,6 +39,7 @@ from umbod.core.connectors.portable.managed.schema import (
     ManagedActiveRevision, ManagedHttpAuthenticationRow, ManagedTargetKey, ManagedTargetRow,
 )
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
+from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import (
     AllFields, Database, DeleteQuery, InsertCommand, NoFilter, PersistenceDecodingError, PersistenceOperationError,
     Query, ReadSession, TransactionMode, Unordered, UpsertCommand,
@@ -341,6 +345,97 @@ async def test_header_token_is_unavailable_after_stored_origin_changes() -> None
 
 
 @pytest.mark.asyncio
+async def test_failed_configuration_commit_preserves_settings_binding_version_and_events(catalog_database: Database) -> None:
+    fixture = await _prepare(catalog_database)
+    catalog = DatabaseManagedConnectorCatalogStore(catalog_database)
+    store = DatabasePortableHttpAuthenticationStore(catalog_database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+    targets = create_target_readiness(catalog_database, store)
+    saved = await catalog.replace_with_targets(
+        targets=targets,
+        connector_id=fixture.connector_id, values={}, expected_revision=(await catalog.read_configuration(fixture.connector_id)).revision,
+        expected_active_revision_id=fixture.receipt.revision_id, changes=(store.changes({_TARGET: _AUTHENTICATION}, {}),),
+    )
+    assert isinstance(saved, ConfigurationSnapshot)
+    binding = (await store.read(fixture.connector_id)).configured[_TARGET]
+    events = DatabaseEventStream(catalog_database)
+    before = await events.list_after(0, 100)
+    assert before[-1].event.metadata[f"http_provider.{_TARGET}"] == "bearer"
+    failing = DatabaseManagedConnectorCatalogStore(FailingCommitDatabase(catalog_database, cancelled=False))
+
+    with pytest.raises(RuntimeError, match="injected transaction failure"):
+        await failing.replace_with_targets(
+            fixture.connector_id, {}, targets=targets, expected_revision=saved.settings.revision, expected_active_revision_id=fixture.receipt.revision_id,
+            changes=(store.changes({_TARGET: RemoveBinding.REMOVE}, {_TARGET: binding.version}),),
+        )
+
+    assert await catalog.read_configuration(fixture.connector_id) == saved.settings
+    assert await store.bearer_token_for(fixture.key, binding.version) == _AUTHENTICATION.bearer_token
+    assert await events.list_after(0, 100) == before
+
+
+@pytest.mark.asyncio
+class TestDeleteVersion:
+    @pytest.fixture
+    def store(self, catalog_database: Database) -> DatabasePortableHttpAuthenticationStore:
+        return DatabasePortableHttpAuthenticationStore(catalog_database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+
+    async def test_stale_delete_preserves_replacement_without_revocation(
+        self, catalog_database: Database, store: DatabasePortableHttpAuthenticationStore,
+    ) -> None:
+        fixture = await _prepare(catalog_database)
+        await store.put(fixture.key, _AUTHENTICATION)
+        previous = (await store.read(fixture.connector_id)).configured[_TARGET]
+        await store.put(fixture.key, _AUTHENTICATION)
+        replacement = (await store.read(fixture.connector_id)).configured[_TARGET]
+        events = DatabaseEventStream(catalog_database)
+        before = await events.list_after(0, 100)
+
+        with pytest.raises(PortableHttpAuthenticationError) as rejected:
+            await store.delete_version(fixture.key, previous.version)
+
+        assert rejected.value.code == PortableHttpAuthenticationErrorCode.STALE
+        assert await store.bearer_token_for(fixture.key, replacement.version) == _AUTHENTICATION.bearer_token
+        assert await events.list_after(0, 100) == before
+
+    async def test_matching_delete_revokes_once_and_missing_version_is_stale(
+        self, catalog_database: Database, store: DatabasePortableHttpAuthenticationStore,
+    ) -> None:
+        fixture = await _prepare(catalog_database)
+        await store.put(fixture.key, _AUTHENTICATION)
+        current = (await store.read(fixture.connector_id)).configured[_TARGET]
+        events = DatabaseEventStream(catalog_database)
+        before = await events.list_after(0, 100)
+
+        await store.delete_version(fixture.key, current.version)
+
+        assert not (await store.read(fixture.connector_id)).configured
+        with pytest.raises(PortableHttpAuthenticationError) as rejected:
+            await store.delete_version(fixture.key, current.version)
+        assert rejected.value.code == PortableHttpAuthenticationErrorCode.STALE
+        revoked, = await events.list_after(before[-1].sequence, 100)
+        assert revoked.event.metadata[f"http_provider.{_TARGET}"] == "removed"
+
+    async def test_failed_commit_rolls_back_removal_and_revocation(
+        self, catalog_database: Database, store: DatabasePortableHttpAuthenticationStore,
+    ) -> None:
+        fixture = await _prepare(catalog_database)
+        await store.put(fixture.key, _AUTHENTICATION)
+        current = (await store.read(fixture.connector_id)).configured[_TARGET]
+        events = DatabaseEventStream(catalog_database)
+        before = await events.list_after(0, 100)
+        failing = DatabasePortableHttpAuthenticationStore(
+            FailingCommitDatabase(catalog_database, cancelled=False), AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True,
+        )
+
+        with pytest.raises(PortableHttpAuthenticationError) as rejected:
+            await failing.delete_version(fixture.key, current.version)
+
+        assert rejected.value.code == PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED
+        assert await store.bearer_token_for(fixture.key, current.version) == _AUTHENTICATION.bearer_token
+        assert await events.list_after(0, 100) == before
+
+
+@pytest.mark.asyncio
 async def test_target_readiness_tracks_replacement_and_removal_without_reusing_stale_credentials() -> None:
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
@@ -362,7 +457,7 @@ async def test_target_readiness_tracks_replacement_and_removal_without_reusing_s
     await check(True)
     with pytest.raises(PortableHttpAuthorizationUnavailable):
         await store.bearer_token_for(fixture.key, previous.version)
-    await store.delete(fixture.key)
+    await store.delete_version(fixture.key, (await store.read(fixture.connector_id)).configured[_TARGET].version)
     await check(False)
 
 
@@ -394,7 +489,7 @@ async def test_identical_authentication_put_and_reapproval_each_get_a_new_versio
     first = (await authentication.read(fixture.connector_id)).configured[_TARGET]
     await authentication.put(fixture.key, _AUTHENTICATION)
     replaced = (await authentication.read(fixture.connector_id)).configured[_TARGET]
-    await authentication.delete(fixture.key)
+    await authentication.delete_version(fixture.key, replaced.version)
     with pytest.raises(PortableHttpAuthorizationUnavailable):
         await authentication.bearer_token_for(fixture.key, replaced.version)
     assert not (await authentication.read(fixture.connector_id)).configured
@@ -442,7 +537,7 @@ async def test_authentication_settings_do_not_follow_revision_switch_and_waiting
     with pytest.raises(PortableHttpAuthenticationError) as rejected_write:
         await queued
     with pytest.raises(PortableHttpAuthenticationError) as rejected_delete:
-        await authentication.delete(fixture.key)
+        await authentication.delete_version(fixture.key, uuid4())
 
     assert snapshot.active_revision_id == next_revision.revision_id
     assert [target.target_id for target in snapshot.targets] == [_TARGET]
@@ -461,7 +556,7 @@ async def test_authentication_store_rejects_undeclared_target_mutations() -> Non
     with pytest.raises(PortableHttpAuthenticationError) as rejected_write:
         await authentication.put(undeclared, _AUTHENTICATION)
     with pytest.raises(PortableHttpAuthenticationError) as rejected_delete:
-        await authentication.delete(undeclared)
+        await authentication.delete_version(undeclared, uuid4())
 
     assert rejected_write.value.code == rejected_delete.value.code == PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED
     assert not (await authentication.read(fixture.connector_id)).configured

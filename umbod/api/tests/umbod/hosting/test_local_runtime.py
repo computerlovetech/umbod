@@ -321,7 +321,9 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 assert not fields["category"]["required"]
                 assert "bearer_token" not in review
                 connector = f"/api/admin/connectors/portable/{review['connector_id']}"
-                assert (await rest.get(f"{connector}/http-authentication")).json()["targets"][0]["authentication"] is None
+                configuration_url = f"{connector}/configuration"
+                initial = (await rest.get(configuration_url)).raise_for_status().json()
+                assert initial["http_authentication"]["targets"][0]["authentication"] is None
                 approved = {"origin": "https://reviewed.example", "authentication_type": authentication_type}
                 secret = token_urlsafe(32)
                 authentication = {**approved, "bearer_token": secret} if authentication_type == "bearer" else approved
@@ -334,7 +336,7 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                     rejected = await rest.post(f"{path}/approve", json={**body, "configuration": invalid})
                     assert rejected.status_code == 422 and rejected.json() == {"detail": [{"loc": ["body", "configuration"]}]}
                 assert (await rest.get(path)).json() == review
-                assert (await rest.get(f"{connector}/http-authentication")).json()["targets"][0]["authentication"] is None
+                assert (await rest.get(configuration_url)).raise_for_status().json() == initial
                 saved = (await rest.post(f"{path}/approve", json={**body, "configuration": values})).raise_for_status()
                 assert saved.json() == {"status": "ready", "connector_id": review["connector_id"]}
                 assert (await rest.get(path)).raise_for_status().json() == saved.json()
@@ -344,9 +346,8 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 assert status.structured_content["result"]["operation"] == "read_setup"
                 assert status.structured_content["result"]["result"]["status"] == "ready"
                 assert secret not in repr(status) and approved["origin"] not in repr(status)
-                bindings = (await rest.get(f"{connector}/http-authentication")).raise_for_status().json()
-                assert bindings["targets"][0]["authentication"] == approved
-                configuration = (await rest.get(f"{connector}/configuration")).raise_for_status().json()
+                configuration = (await rest.get(configuration_url)).raise_for_status().json()
+                assert configuration["http_authentication"]["targets"][0]["authentication"] == approved
                 assert configuration["values"] == values and configuration["configured"]
                 assert "corrected-team" not in repr(status)
                 runtime = (await rest.get(f"{connector}/runtime")).raise_for_status().json()
@@ -560,7 +561,10 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 })).raise_for_status()
                 await _disable_portable_authoring(rest)
                 initial = await agent.call_tool("admin_inspect", inspect)
-                state = initial.structured_content["result"]["result"]
+                inspected = initial.structured_content["result"]["result"]
+                details = {key: inspected[key] for key in ("setup", "targets", "bindings_ready", "active_revision_id")}
+                assert details["setup"] == "not_available" and details["bindings_ready"]
+                state = {key: value for key, value in inspected.items() if key not in details}
                 assert state["ready"] and state["can_publish"] and state["can_enable"]
                 assert state["publication_state"] == "unpublished"
                 assert state["capabilities"][0]["activation_status"] == "disabled"
@@ -580,7 +584,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                     "revision": 1, "policy": {"mode": "code_mode", "groups": {}},
                 }}
                 assert exposed.structured_content["result"]["result"] == state
-                assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == state
+                assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == {**state, **details}
                 direct = {"mode": "direct", "groups": {}}
                 reset = await agent.call_tool("admin_apply", {"request": {
                     **update, "desired_state": {"operations": [{**exposure, "expected_revision": 1, "policy": direct}]},
@@ -589,10 +593,10 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 assert reset.structured_content["result"]["result"] == state
                 published = (await agent.call_tool("admin_apply", publish)).structured_content["result"]["result"]
                 assert published == {**state, "publication_state": "published"}
-                assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == published
+                assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == {**published, **details}
                 enabled = (await agent.call_tool("admin_apply", enable)).structured_content["result"]["result"]
                 assert enabled["capabilities"] == [{**state["capabilities"][0], "activation_status": "enabled"}]
-                assert enabled == (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
+                assert {**enabled, **details} == (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
                 name = f"portable.{review['connector_id'].replace('-', '')}.search"
                 assert name not in {tool.name for tool in await agent.list_tools()}
                 await agent.call_tool("admin_apply", {"request": {
@@ -613,7 +617,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 assert connector["connector_id"] in repr(before.structured_content)
                 unpublished = await agent.call_tool("admin_apply", {"request": {**publication, "publication_state": "unpublished"}})
                 assert unpublished.structured_content["result"]["result"] == {**enabled, "publication_state": "unpublished"}
-                assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == unpublished.structured_content["result"]["result"]
+                assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == {**unpublished.structured_content["result"]["result"], **details}
                 async with asyncio.timeout(8):
                     while name in {tool.name for tool in await agent.list_tools()}:
                         await asyncio.sleep(0.1)
@@ -652,7 +656,7 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
 
     async def prepare(configuration: dict[str, object]) -> str:
         result = await agent.call_tool("admin_apply", {"request": {
-            "operation": "prepare_connector_setup",
+            "operation": "update_connector_configuration",
             "proposal": {
                 **request, "configuration": configuration, "idempotency_key": str(uuid4()),
             },
@@ -688,13 +692,13 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
         "configuration": {}, "http_targets": {"calendar": targets["calendar"]},
     })).raise_for_status()
     endpoint = f"/api/admin/connectors/portable/{review['connector_id']}"
-    bindings = (await rest.get(f"{endpoint}/http-authentication")).raise_for_status().json()
-    assert {item["target_id"]: item["authentication"] for item in bindings["targets"]} == targets
     configuration = (await rest.get(f"{endpoint}/configuration")).raise_for_status().json()
+    bindings = configuration["http_authentication"]["targets"]
+    assert {item["target_id"]: item["authentication"] for item in bindings} == targets
     assert configuration["values"] == {**values, "region": "Americas"}
-    inspected = await agent.call_tool("admin_inspect", {"request": {"operation": "inspect_existing", "connector": connector}})
+    inspected = await agent.call_tool("admin_inspect", {"request": {"operation": "read_connector_configuration", "connector": connector}})
     assert "from-browser" not in repr(inspected)
-    assert inspected.structured_content["result"]["result"]["replaceable_target_ids"] == ["calendar", "listings"]
+    assert inspected.structured_content["result"]["result"]["setup"]["replaceable_target_ids"] == ["calendar", "listings"]
     (await rest.post(f"{endpoint}/publish")).raise_for_status()
     assert (await rest.get(replacement)).raise_for_status().json()["status"] == "ready"
 
@@ -709,7 +713,7 @@ async def _prepare_listings_review(agent: Client, authentication_type: str) -> d
     assert managed_id_from_permission_id(submitted["connector_id"]).version == 4
     assert submitted["eligible_target_ids"] == ["listings"]
     prepared = await agent.call_tool("admin_apply", {"request": {
-        "operation": "prepare_connector_setup",
+        "operation": "update_connector_configuration",
         "proposal": {
             "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": submitted["connector_id"]},
             "expected_revision": submitted["active_revision_id"],
@@ -720,7 +724,7 @@ async def _prepare_listings_review(agent: Client, authentication_type: str) -> d
             "idempotency_key": str(uuid4()),
         },
     }})
-    assert prepared.structured_content["result"]["operation"] == "prepare_connector_setup"
+    assert prepared.structured_content["result"]["operation"] == "update_connector_configuration"
     assert prepared.structured_content["result"]["result"]["status"] == "waiting_for_user"
     return prepared.structured_content["result"]["result"]
 

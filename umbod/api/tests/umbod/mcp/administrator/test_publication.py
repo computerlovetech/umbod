@@ -94,7 +94,9 @@ async def test_publication_without_elicitation_changes_only_publication(
         for desired in ("published", "published", "unpublished", "unpublished"):
             result = await client.call_tool("admin_apply", publication(connector, desired))
             expected = {**before, "publication_state": desired}
-            assert result.structured_content["result"] == {"operation": OPERATION, "result": expected}
+            assert result.structured_content["result"] == {
+                "operation": OPERATION, "result": {key: value for key, value in expected.items() if key != "setup"},
+            }
             assert await inspect(client, connector) == expected
 
 

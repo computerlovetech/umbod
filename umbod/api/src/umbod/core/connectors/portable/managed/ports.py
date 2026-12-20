@@ -1,10 +1,8 @@
-from collections.abc import Mapping
 from enum import Enum, auto
 from typing import Protocol
 from uuid import UUID
 
 from .catalog_models import (
-    ConfigurationReplacementResult,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
     ManagedPermissionTarget,
@@ -70,14 +68,6 @@ class ManagedConnectorCatalogStore(Protocol):
     async def read_configuration(self, connector_id: UUID) -> ManagedConnectorConfiguration: ...
 
     async def read_active_revision_id(self, connector_id: UUID) -> UUID: ...
-
-    async def replace_configuration(
-        self, connector_id: UUID, values: Mapping[str, object],
-    ) -> ConfigurationReplacementResult: ...
-
-    async def replace_if_current(
-        self, connector_id: UUID, values: Mapping[str, object], *, expected_revision: str,
-    ) -> ConfigurationReplacementResult: ...
 
     async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory: ...
 

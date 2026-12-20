@@ -128,7 +128,7 @@ def test_unknown_proposal_is_hidden_before_body_validation(app: FastAPI, method:
         )
 
     assert response.status_code == 404
-    assert response.json() == {"detail": {"code": "http_setup_not_found"}}
+    assert response.json() == {"detail": {"code": "connector_setup_not_found"}}
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["Referrer-Policy"] == "no-referrer"
 

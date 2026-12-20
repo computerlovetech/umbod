@@ -46,7 +46,7 @@ test('publishes the reviewed revision only on a separate protected POST confirme
   const setup = adapter(fetch);
 
   await expect(setup.publish(id, ready.connector_id, revisionId, signal)).resolves.toBe('published');
-  expect(fetch.mock.calls).toEqual([[`/api/admin/connectors/portable/http-setup/${id}/publish`, {
+  expect(fetch.mock.calls).toEqual([[`/api/admin/connectors/portable/setup/${id}/publish`, {
     method: 'POST', signal, mode: 'same-origin', cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'strict-origin', redirect: 'error',
     headers: { 'X-Umbod-Web-Request': '1', 'content-type': 'application/json' },
     body: JSON.stringify({ connector_id: ready.connector_id, active_revision_id: revisionId })

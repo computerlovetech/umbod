@@ -35,6 +35,13 @@ vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({
 
 const selected = portableRow(submittedConnector);
 const activeRevision = revisionPair.expected_active_revision_id;
+const targetVersion = 'cefefcc1-c77e-4623-a5ea-5175d56fafc5';
+const guards = { expected_active_revision_id: activeRevision, expected_revision: unconfiguredConnector.revision };
+
+function emptySettings(http_authentication: PortableHttpAuthentication): typeof unconfiguredConnector {
+  return { ...unconfiguredConnector, fields: [], configuration: {}, http_authentication };
+}
+
 const second = { ...selected, id: 'second', name: 'Second portable connector' };
 type PortableConnectorTools =
   | { status: 'available'; tools: { operation_name: string; description: string; input_schema: Capabilities<'tools'>['tools'][number]['input_schema'] }[] }
@@ -96,7 +103,7 @@ function show(
   if (capability !== 'configuration') url.searchParams.set('capability', capability);
   navigation.url = url;
   const getConfiguration = vi.fn<PortableConnectors['configuration']['get']>().mockResolvedValue(unconfiguredConnector);
-  const replaceConfiguration: PortableConnectors['configuration']['replace'] = async (_id, { configuration }) => ({
+  const replaceConfiguration: PortableConnectors['configuration']['replace'] = async (_id, { configuration = {} }) => ({
     ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration
   });
   const navigate = vi.fn<(href: string, options?: { invalidateAll: true; replaceState: true }) => Promise<void>>().mockResolvedValue(undefined);
@@ -127,9 +134,6 @@ function show(
           validate: apiOverrides.checkConfiguration ?? (async () => { throw new Error('Unexpected configuration check'); })
         },
         getRuntime: async () => inactiveRuntime,
-        getHttpAuthentication: async () => ({ active_revision_id: activeRevision, targets: [] }),
-        saveHttpAuthentication: async () => { throw new Error('Unexpected HTTP authentication write'); },
-        removeHttpAuthentication: async () => { throw new Error('Unexpected HTTP authentication removal'); },
         getActiveRevision: async () => ({ active_revision_id: activeRevision }),
         getRevisionStatus: async () => ({ active_revision_id: activeRevision, candidate_revision_id: null, published: false, authoring_enabled: true }),
         inspectRevision: async () => { throw new Error('Unexpected revision inspection'); },
@@ -163,7 +167,7 @@ const httpAuthentication: PortableHttpAuthentication = {
 function withAuthentication(authentication_type: 'bearer' | 'none'): PortableHttpAuthentication {
   return {
     ...httpAuthentication,
-    targets: [{ ...httpAuthentication.targets[0], authentication: { origin: httpOrigin, authentication_type } }]
+    targets: [{ ...httpAuthentication.targets[0], version: targetVersion, authentication: { origin: httpOrigin, authentication_type } }]
   };
 }
 
@@ -191,11 +195,8 @@ test('stages both steps and saves configuration and authentication together', as
   };
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>()
     .mockResolvedValueOnce(missing).mockResolvedValue(stagedRuntime);
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
-    .mockResolvedValueOnce(httpAuthentication).mockResolvedValue(withAuthentication('bearer'));
-  const pendingAuthentication = Promise.withResolvers<void>();
-  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockReturnValue(pendingAuthentication.promise);
-  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const pendingAuthentication = Promise.withResolvers<typeof unconfiguredConnector>();
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockReturnValue(pendingAuthentication.promise);
   const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>()
     .mockResolvedValueOnce({
       valid: false,
@@ -203,14 +204,14 @@ test('stages both steps and saves configuration and authentication together', as
       field_messages: { workspace: 'Choose a workspace that exists.', mode: 'Use review mode for this workspace.' }
     }).mockResolvedValue({ valid: true });
   const { getConfiguration, navigate } = show(async () => toolsResponse, 'tools', {
-    getRuntime, getHttpAuthentication, saveHttpAuthentication, replaceConfiguration, checkConfiguration
+    getRuntime, replaceConfiguration, checkConfiguration
   });
 
   await afterPendingUpdates(() => expect(document.body.textContent).toContain('HTTP authentication needs configuration'));
   expect(document.body.textContent).not.toContain('Read tracker items.');
-  expect(getHttpAuthentication).not.toHaveBeenCalled();
+  expect(getConfiguration).not.toHaveBeenCalled();
   const configuration = { workspace: 'A', mode: 'preview' };
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration });
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration, http_authentication: httpAuthentication });
   await openConfiguration();
   const dialog = element('dialog[open]');
   expect([...dialog.querySelectorAll('li')].map((step) => step.textContent?.trim())).toEqual(['1 Configuration', '2 HTTP authentication']);
@@ -265,7 +266,6 @@ test('stages both steps and saves configuration and authentication together', as
   expect(document.getElementById(workspace.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Choose a workspace that exists.');
   expect(document.getElementById(mode.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Use review mode for this workspace.');
   expect(replaceConfiguration).not.toHaveBeenCalled();
-  expect(saveHttpAuthentication).not.toHaveBeenCalled();
 
   fill('dialog input[name="workspace"]', 'Corrected workspace');
   await tick();
@@ -275,7 +275,7 @@ test('stages both steps and saves configuration and authentication together', as
   press('Next');
   await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe('fresh-token'));
   press('Save configuration');
-  await afterPendingUpdates(() => expect(saveHttpAuthentication).toHaveBeenCalledTimes(1));
+  await afterPendingUpdates(() => expect(replaceConfiguration).toHaveBeenCalledTimes(1));
   expect(button('Back')?.disabled).toBe(true);
   expect(button('Close')?.disabled).toBe(true);
   expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe('');
@@ -289,15 +289,14 @@ test('stages both steps and saves configuration and authentication together', as
     { ...configuration, workspace: 'Changed workspace' }, { ...configuration, workspace: 'Corrected workspace' }
   ]);
   expect(checkConfiguration.mock.invocationCallOrder[1]).toBeLessThan(replaceConfiguration.mock.invocationCallOrder[0]);
+  const corrected = { ...configuration, workspace: 'Corrected workspace' };
   expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, {
-    configuration: { ...configuration, workspace: 'Corrected workspace' }
+    ...guards, configuration: corrected,
+    http_targets: { tracker: { origin: httpOrigin, authentication_type: 'bearer', bearer_token: 'fresh-token' } }
   }, expect.any(AbortSignal));
-  expect(replaceConfiguration.mock.invocationCallOrder[0]).toBeLessThan(saveHttpAuthentication.mock.invocationCallOrder[0]);
-  pendingAuthentication.resolve();
+  pendingAuthentication.resolve({ ...unconfiguredConnector, configuration: corrected, http_authentication: withAuthentication('bearer') });
+  expect(getConfiguration).toHaveBeenCalledOnce();
   await afterPendingUpdates(() => expect(dialog.textContent).toContain('HTTP authentication saved.'));
-  expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
-    expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'bearer', bearer_token: 'fresh-token'
-  }, expect.any(AbortSignal));
   expect(dialog.textContent).toContain('Bearer token stored');
   expect(dialog.textContent).not.toContain('fresh-token');
   fill('dialog input[name="origin"]', 'https://new.example');
@@ -315,34 +314,32 @@ test('stages both steps and saves configuration and authentication together', as
 test('removes unavailable OAuth2 credentials without first replacing them', async (): Promise<void> => {
   const target = {
     ...httpAuthentication.targets[0], authentication_requirement: 'oauth2' as const, authentication: null,
-    credentials_unavailable: true as const
+    credentials_unavailable: true as const, version: targetVersion
   };
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
-    .mockResolvedValueOnce({ ...httpAuthentication, targets: [target] }).mockResolvedValue(httpAuthentication);
-  const removeHttpAuthentication = vi.fn<PortableConnectors['removeHttpAuthentication']>().mockResolvedValue(undefined);
-  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'tools', { getHttpAuthentication, removeHttpAuthentication });
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>()
+    .mockResolvedValue(emptySettings(httpAuthentication));
+  const { getConfiguration } = show(async () => toolsResponse, 'tools', { replaceConfiguration });
+  getConfiguration.mockResolvedValue(emptySettings({ ...httpAuthentication, targets: [target] }));
   await openConfiguration();
   expect(element('dialog').textContent).toContain('Stored credentials unavailable');
   press('Remove');
   await tick();
   press('Save configuration');
-  await afterPendingUpdates(() => expect(removeHttpAuthentication).toHaveBeenCalledExactlyOnceWith(
-    selected.id, 'tracker', activeRevision, expect.any(AbortSignal)
+  await afterPendingUpdates(() => expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(
+    selected.id, { ...guards, expected_http_versions: { tracker: targetVersion }, http_targets: { tracker: null } }, expect.any(AbortSignal)
   ));
 });
 
 test('reviews stored OAuth2 metadata and requires fresh credentials after a provider change', async (): Promise<void> => {
   const target = {
     ...httpAuthentication.targets[0], authentication_requirement: 'oauth2' as const, scopes: ['read'],
-    authentication: { origin: httpOrigin, authentication_type: 'oauth2' as const,
+    version: targetVersion, authentication: { origin: httpOrigin, authentication_type: 'oauth2' as const,
       token_endpoint: 'https://old.example/token', scopes: ['read', 'write'] }
   };
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
-    .mockResolvedValue({ ...httpAuthentication, targets: [target] });
-  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockResolvedValue(undefined);
-  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'tools', { getHttpAuthentication, saveHttpAuthentication });
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>()
+    .mockResolvedValue(emptySettings({ ...httpAuthentication, targets: [target] }));
+  const { getConfiguration } = show(async () => toolsResponse, 'tools', { replaceConfiguration });
+  getConfiguration.mockResolvedValue(emptySettings({ ...httpAuthentication, targets: [target] }));
   await openConfiguration();
   const endpoint = 'dialog input[name="token_endpoint"]';
   const client = 'dialog input[name="client_id"]';
@@ -365,9 +362,11 @@ test('reviews stored OAuth2 metadata and requires fresh credentials after a prov
   await tick();
   press('Save configuration');
   await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('HTTP authentication saved.'));
-  expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
-    expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'oauth2',
-    scopes: ['read', 'write'], token_endpoint: 'https://new.example/token', client_id: 'fresh', client_secret: 'replacement'
+  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, {
+    ...guards, expected_http_versions: { tracker: targetVersion }, http_targets: { tracker: {
+      origin: httpOrigin, authentication_type: 'oauth2',
+      scopes: ['read', 'write'], token_endpoint: 'https://new.example/token', client_id: 'fresh', client_secret: 'replacement'
+    } }
   }, expect.any(AbortSignal));
   expect(element<HTMLInputElement>(secret).value).toBe('');
 });
@@ -375,16 +374,14 @@ test('reviews stored OAuth2 metadata and requires fresh credentials after a prov
 test('rotates all mapped tokens together without reusing drafts after origin changes or removal', async (): Promise<void> => {
   const target = { ...httpAuthentication.targets[0], token_headers: { default: 'X-Api-Key', client_id: 'X-Client' } };
   const stored: PortableHttpAuthentication = {
-    ...httpAuthentication, targets: [{ ...target, authentication: { origin: httpOrigin, authentication_type: 'header_token' } }]
+    ...httpAuthentication, targets: [{ ...target, version: targetVersion, authentication: { origin: httpOrigin, authentication_type: 'header_token' } }]
   };
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
-    .mockResolvedValueOnce(stored).mockResolvedValueOnce(stored).mockResolvedValue({ ...httpAuthentication, targets: [target] });
-  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockResolvedValue(undefined);
-  const removeHttpAuthentication = vi.fn<PortableConnectors['removeHttpAuthentication']>().mockResolvedValue(undefined);
-  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'tools', {
-    getHttpAuthentication, saveHttpAuthentication, removeHttpAuthentication
-  });
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
+  const rotatedVersion = '6ac57342-7d6a-4b3b-bfbf-1fed699621b7';
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>()
+    .mockResolvedValueOnce(emptySettings({ ...stored, targets: [{ ...stored.targets[0], version: rotatedVersion }] }))
+    .mockResolvedValue(emptySettings({ ...httpAuthentication, targets: [target] }));
+  const { getConfiguration } = show(async () => toolsResponse, 'tools', { replaceConfiguration });
+  getConfiguration.mockResolvedValue(emptySettings(stored));
   await openConfiguration();
   const header = element<HTMLInputElement>('dialog input[name="token_headers.default"]');
   expect(header.value).toBe('X-Api-Key');
@@ -424,8 +421,10 @@ test('rotates all mapped tokens together without reusing drafts after origin cha
   await tick();
   press('Save configuration');
   await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('HTTP authentication saved.'));
-  expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
-    expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'header_token', header_tokens: { default: 'key:1!', client_id: 'second' }
+  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, {
+    ...guards, expected_http_versions: { tracker: targetVersion }, http_targets: { tracker: {
+      origin: httpOrigin, authentication_type: 'header_token', header_tokens: { default: 'key:1!', client_id: 'second' }
+    } }
   }, expect.any(AbortSignal));
   expect(element<HTMLInputElement>(selector).value).toBe('');
   expect(element('dialog').textContent).toContain('Header token stored');
@@ -433,7 +432,9 @@ test('rotates all mapped tokens together without reusing drafts after origin cha
   await tick();
   press('Save configuration');
   await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('Not configured'));
-  expect(removeHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', activeRevision, expect.any(AbortSignal));
+  expect(replaceConfiguration).toHaveBeenNthCalledWith(2, selected.id, {
+    ...guards, expected_http_versions: { tracker: rotatedVersion }, http_targets: { tracker: null }
+  }, expect.any(AbortSignal));
   fill('dialog input[name="origin"]', httpOrigin);
   await tick();
   expect(element<HTMLInputElement>(selector).required).toBe(true);
@@ -441,15 +442,11 @@ test('rotates all mapped tokens together without reusing drafts after origin cha
 });
 
 test('sets and removes explicit no authentication even without ordinary configuration fields', async (): Promise<void> => {
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
-    .mockResolvedValueOnce(httpAuthentication).mockResolvedValueOnce(withAuthentication('none')).mockResolvedValue(httpAuthentication);
-  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockResolvedValue(undefined);
-  const removeHttpAuthentication = vi.fn<PortableConnectors['removeHttpAuthentication']>().mockResolvedValue(undefined);
-  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
-  const { getConfiguration } = show(async () => toolsResponse, 'tools', {
-    getHttpAuthentication, saveHttpAuthentication, removeHttpAuthentication, replaceConfiguration
-  });
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [] });
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>()
+    .mockResolvedValueOnce(emptySettings(withAuthentication('none')))
+    .mockResolvedValue(emptySettings(httpAuthentication));
+  const { getConfiguration } = show(async () => toolsResponse, 'tools', { replaceConfiguration });
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, http_authentication: httpAuthentication, fields: [] });
   await openConfiguration();
   const dialog = element('dialog[open]');
   expect(dialog.textContent).not.toContain('No configuration fields.');
@@ -461,9 +458,10 @@ test('sets and removes explicit no authentication even without ordinary configur
   await tick();
   press('Save configuration');
   await afterPendingUpdates(() => expect(dialog.textContent).toContain('HTTP authentication saved.'));
-  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, { configuration: {} }, expect.any(AbortSignal));
-  expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
-    expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'none'
+  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, {
+    ...guards, configuration: {}, http_targets: { tracker: {
+      origin: httpOrigin, authentication_type: 'none'
+    } }
   }, expect.any(AbortSignal));
   expect(dialog.textContent).not.toContain('Not configured');
   expect(dialog.textContent).toContain('No authentication');
@@ -472,7 +470,7 @@ test('sets and removes explicit no authentication even without ordinary configur
   press('Remove');
   await tick();
   expect(dialog.textContent).toContain('Will be removed');
-  expect(removeHttpAuthentication).not.toHaveBeenCalled();
+  expect(replaceConfiguration).toHaveBeenCalledOnce();
   press('Undo removal');
   await tick();
   expect(button('Save configuration')?.disabled).toBe(true);
@@ -480,33 +478,83 @@ test('sets and removes explicit no authentication even without ordinary configur
   await tick();
   press('Save configuration');
   await afterPendingUpdates(() => expect(dialog.textContent).toContain('Not configured'));
-  expect(replaceConfiguration).toHaveBeenCalledTimes(1);
-  expect(removeHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', activeRevision, expect.any(AbortSignal));
+  expect(replaceConfiguration).toHaveBeenCalledTimes(2);
+  expect(replaceConfiguration).toHaveBeenNthCalledWith(2, selected.id, {
+    ...guards, expected_http_versions: { tracker: targetVersion }, http_targets: { tracker: null }
+  }, expect.any(AbortSignal));
   expect(dialog.textContent).toContain('Not configured');
   expect(button('Remove')).toBeUndefined();
 });
 
+test('adopts returned settings and binding versions even when only settings changed', async (): Promise<void> => {
+  const snapshot = { ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' }, http_authentication: httpAuthentication };
+  const saved = { ...snapshot, revision: 'b'.repeat(64), configuration: { ...snapshot.configuration, workspace: 'Changed' },
+    http_authentication: withAuthentication('bearer') };
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>()
+    .mockResolvedValueOnce(saved).mockResolvedValue({ ...saved, http_authentication: httpAuthentication });
+  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'tools', { replaceConfiguration });
+  getConfiguration.mockResolvedValue(snapshot);
+  await openConfiguration();
+  fill('dialog input[name="workspace"]', 'Changed');
+  await tick();
+  press('Next');
+  await tick();
+  press('Save configuration');
+  await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('Bearer token stored'));
+  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, {
+    ...guards, configuration: saved.configuration, http_targets: {}
+  }, expect.any(AbortSignal));
+  press('Remove');
+  await tick();
+  press('Save configuration');
+  await afterPendingUpdates(() => expect(replaceConfiguration).toHaveBeenNthCalledWith(2, selected.id, {
+    ...guards, expected_revision: saved.revision, expected_http_versions: { tracker: targetVersion }, http_targets: { tracker: null }
+  }, expect.any(AbortSignal)));
+  expect(getConfiguration).toHaveBeenCalledOnce();
+});
+
+test('requires a fresh replacement token before retrying rejected settings and credential changes', async (): Promise<void> => {
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockRejectedValue(new HttpError(422, 'Invalid', {}));
+  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'tools', { replaceConfiguration });
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, http_authentication: withAuthentication('bearer'), configuration: { workspace: 'Stored', mode: 'review' } });
+  await openConfiguration();
+  fill('dialog input[name="workspace"]', 'Changed');
+  await tick();
+  press('Next');
+  await tick();
+  const token = 'dialog input[name="bearer_token"]';
+  fill(token, 'replacement');
+  await tick();
+  press('Save configuration');
+  await afterPendingUpdates(() => expect(button('Next')).toBeDefined());
+  press('Next');
+  await tick();
+  expect(element<HTMLInputElement>(token).value).toBe('');
+  expect(button('Save configuration')?.disabled).toBe(true);
+  fill(token, 'fresh');
+  await tick();
+  expect(button('Save configuration')?.disabled).toBe(false);
+  expect(replaceConfiguration).toHaveBeenCalledOnce();
+});
+
 test.each(['reload', 'reopen'] as const)('reconciles the configuration and targets after a stale authentication write: %s', async (recovery): Promise<void> => {
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
-    .mockResolvedValueOnce(withAuthentication('bearer'))
-    .mockResolvedValue({ active_revision_id: appliedRevision.active_revision_id, targets: [] });
-  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockRejectedValue(new HttpError(409, 'Conflict', {
-    detail: { code: 'portable_http_authentication_revision_stale' }
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockRejectedValue(new HttpError(409, 'Conflict', {
+    detail: { code: 'configuration_changed' }
   }));
-  const { getConfiguration } = show(async () => toolsResponse, 'tools', { getHttpAuthentication, saveHttpAuthentication });
+  const { getConfiguration } = show(async () => toolsResponse, 'tools', { replaceConfiguration });
   getConfiguration
-    .mockResolvedValueOnce({ ...unconfiguredConnector, configuration: { workspace: 'Old revision', mode: 'review' } })
-    .mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'New revision', mode: 'review' } });
+    .mockResolvedValueOnce({ ...unconfiguredConnector, http_authentication: withAuthentication('bearer'), configuration: { workspace: 'Old revision', mode: 'review' } })
+    .mockResolvedValue({ ...unconfiguredConnector, http_authentication: { active_revision_id: appliedRevision.active_revision_id, targets: [] }, configuration: { workspace: 'New revision', mode: 'review' } });
   await openConfiguration();
   press('Next');
   await tick();
   fill('dialog input[name="bearer_token"]', 'replacement');
   await tick();
   press('Save configuration');
-  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('The effective revision changed.'));
+  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('The configuration or effective revision changed.'));
   expect(document.querySelector('dialog input[type="password"]')).toBeNull();
   if (recovery === 'reload') {
-    press('Reload HTTP authentication');
+    press('Reload configuration');
   } else {
     press('Close');
     await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
@@ -514,50 +562,50 @@ test.each(['reload', 'reopen'] as const)('reconciles the configuration and targe
   }
   await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[name="workspace"]').value).toBe('New revision'));
   expect(getConfiguration).toHaveBeenCalledTimes(2);
-  expect(saveHttpAuthentication).toHaveBeenCalledTimes(1);
+  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, {
+    ...guards, expected_http_versions: { tracker: targetVersion },
+    http_targets: { tracker: { origin: httpOrigin, authentication_type: 'bearer', bearer_token: 'replacement' } }
+  }, expect.any(AbortSignal));
 });
 
-test('reports partial authentication saves and reloads without replaying confirmed targets', async (): Promise<void> => {
+test('submits only changed targets together and reloads all settings after an unconfirmed save', async (): Promise<void> => {
   const tracker = httpAuthentication.targets[0];
-  const targets = [tracker, { ...tracker, target_id: 'notifications' }, { ...tracker, target_id: 'reporting' }];
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
-    .mockResolvedValueOnce({ ...httpAuthentication, targets })
-    .mockResolvedValue({ ...httpAuthentication, targets: [withAuthentication('none').targets[0], ...targets.slice(1)] });
-  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>()
-    .mockResolvedValueOnce(undefined)
-    .mockRejectedValueOnce(new HttpError(503, 'Unavailable', null));
-  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
-  const { getConfiguration } = show(async () => toolsResponse, 'tools', { getHttpAuthentication, saveHttpAuthentication, replaceConfiguration });
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Saved', mode: 'review' } });
+  const targets = [
+    tracker, { ...withAuthentication('none').targets[0], target_id: 'notifications' },
+    { ...withAuthentication('bearer').targets[0], target_id: 'reporting' }
+  ];
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>()
+    .mockRejectedValue(new HttpError(503, 'Unavailable', null));
+  const { getConfiguration } = show(async () => toolsResponse, 'tools', { replaceConfiguration });
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, http_authentication: { ...httpAuthentication, targets }, configuration: { workspace: 'Saved', mode: 'review' } });
   await openConfiguration();
   fill('dialog input[name="workspace"]', 'Changed workspace');
   press('Next');
   await tick();
   fill('dialog input[id$="-tracker-origin"]', httpOrigin);
-  fill('dialog input[id$="-notifications-origin"]', 'https://notifications.example');
-  fill('dialog input[id$="-reporting-origin"]', 'https://reporting.example');
+  press('Remove');
   await tick();
   press('Save configuration');
-  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('HTTP authentication saved for: tracker. Could not confirm the save of HTTP authentication for notifications.'));
-  expect(element('dialog').textContent).toContain('Configuration saved.');
+  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('Could not confirm the save.'));
+  expect(element('dialog').textContent).not.toContain('Configuration saved.');
+  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, {
+    ...guards, configuration: { workspace: 'Changed workspace', mode: 'review' },
+    expected_http_versions: { notifications: targetVersion },
+    http_targets: { tracker: { origin: httpOrigin, authentication_type: 'none' }, notifications: null }
+  }, expect.any(AbortSignal));
+  press('Reload configuration');
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[name="workspace"]').value).toBe('Saved'));
+  press('Next');
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[id$="-tracker-origin"]').value).toBe(''));
   expect(dialogButton('Save configuration')?.disabled).toBe(true);
-  expect(saveHttpAuthentication.mock.calls.map(([, target]) => target)).toEqual(['tracker', 'notifications']);
-
-  press('Reload HTTP authentication');
-  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[id$="-tracker-origin"]').value).toBe(httpOrigin));
-  expect(element<HTMLInputElement>('dialog input[id$="-notifications-origin"]').value).toBe('');
-  expect(element<HTMLInputElement>('dialog input[id$="-reporting-origin"]').value).toBe('https://reporting.example');
-  await afterPendingUpdates(() => expect(dialogButton('Save configuration')?.disabled).toBe(false));
-  expect(replaceConfiguration).toHaveBeenCalledTimes(1);
-  expect(saveHttpAuthentication).toHaveBeenCalledTimes(2);
+  expect(getConfiguration).toHaveBeenCalledTimes(2);
+  expect(replaceConfiguration).toHaveBeenCalledOnce();
 });
 
 test('clears staged authentication when permission to write configuration is lost', async (): Promise<void> => {
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>().mockResolvedValue(withAuthentication('bearer'));
   const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockRejectedValue(new HttpError(403, 'Denied', null));
-  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>();
-  const { getConfiguration } = show(async () => toolsResponse, 'tools', { getHttpAuthentication, replaceConfiguration, saveHttpAuthentication });
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Saved', mode: 'review' } });
+  const { getConfiguration } = show(async () => toolsResponse, 'tools', { replaceConfiguration });
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, http_authentication: withAuthentication('bearer'), configuration: { workspace: 'Saved', mode: 'review' } });
   await openConfiguration();
   fill('dialog input[name="workspace"]', 'Changed workspace');
   press('Next');
@@ -566,7 +614,6 @@ test('clears staged authentication when permission to write configuration is los
   await tick();
   press('Save configuration');
   await afterPendingUpdates(() => expect(dialogButton('Reload configuration')).toBeDefined());
-  expect(saveHttpAuthentication).not.toHaveBeenCalled();
   press('Reload configuration');
   await afterPendingUpdates(() => expect(dialogButton('Next')).toBeDefined());
   press('Next');
@@ -578,7 +625,7 @@ test('does not bypass validation after the runtime lookup fails', async (): Prom
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockRejectedValue(new HttpError(503, 'Unavailable', null));
   const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>()
     .mockRejectedValueOnce(new HttpError(503, 'Unavailable', null)).mockResolvedValue({ valid: true });
-  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration = {} }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'tools', { getRuntime, checkConfiguration, replaceConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } });
   await openConfiguration();
@@ -595,18 +642,18 @@ test('does not bypass validation after the runtime lookup fails', async (): Prom
 
 test('explains a rejected default configuration without adding an empty fields step', async (): Promise<void> => {
   const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>().mockResolvedValue({ valid: false });
-  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>();
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>();
   const { getConfiguration } = show(async () => toolsResponse, 'tools', {
-    getRuntime: async () => stagedRuntime, getHttpAuthentication: async () => httpAuthentication, checkConfiguration, saveHttpAuthentication
+    getRuntime: async () => stagedRuntime, checkConfiguration, replaceConfiguration
   });
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
+  getConfiguration.mockResolvedValue(emptySettings(httpAuthentication));
   await openConfiguration();
   fill('dialog input[name="origin"]', httpOrigin);
   await tick();
   press('Save configuration');
   await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('The connector rejected its default configuration. Contact the connector author.'));
-  expect(checkConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, { configuration: {} }, expect.any(AbortSignal));
-  expect(saveHttpAuthentication).not.toHaveBeenCalled();
+  expect(checkConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, { configuration: {}, expected_revision: unconfiguredConnector.revision }, expect.any(AbortSignal));
+  expect(replaceConfiguration).not.toHaveBeenCalled();
   expect(element('dialog h4').textContent).toBe('HTTP authentication');
   expect(document.activeElement).toBe(element('dialog h4'));
   expect(element<HTMLInputElement>('dialog input[name="origin"]').value).toBe(httpOrigin);
@@ -615,7 +662,7 @@ test('explains a rejected default configuration without adding an empty fields s
 test('retries a failed status refresh without resending the saved configuration', async (): Promise<void> => {
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>()
     .mockResolvedValueOnce(stagedRuntime).mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue(stagedRuntime);
-  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration = {} }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'tools', {
     getRuntime, replaceConfiguration, checkConfiguration: async () => ({ valid: true })
   });
@@ -631,9 +678,8 @@ test('retries a failed status refresh without resending the saved configuration'
 });
 
 test('clears unsaved tokens on closing and reopening Configuration', async (): Promise<void> => {
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>().mockResolvedValue(withAuthentication('bearer'));
-  const { getConfiguration } = show(async () => toolsResponse, 'tools', { getHttpAuthentication });
-  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Saved', mode: 'review' } });
+  const { getConfiguration } = show(async () => toolsResponse);
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, http_authentication: withAuthentication('bearer'), configuration: { workspace: 'Saved', mode: 'review' } });
   await openConfiguration();
   press('Next');
   await tick();
@@ -650,37 +696,34 @@ test('clears unsaved tokens on closing and reopening Configuration', async (): P
   expect(button('Save configuration')?.disabled).toBe(true);
 });
 
-test.each([
-  { status: 403, message: 'You do not have permission to manage HTTP authentication.', canRetry: false },
-  { status: 503, message: 'Could not load HTTP authentication.', canRetry: true }
-])('does not present an incomplete wizard when HTTP settings return $status', async ({ status, message, canRetry }): Promise<void> => {
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>().mockRejectedValue(new HttpError(status, 'Unavailable', null));
-  show(async () => toolsResponse, 'tools', { getHttpAuthentication });
+test.each([403, 503])('does not present an incomplete wizard when configuration returns %i', async (status): Promise<void> => {
+  const { getConfiguration } = show(async () => toolsResponse);
+  getConfiguration.mockRejectedValue(new HttpError(status, 'Unavailable', null));
   await openActions();
   press('Configure');
-  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toBe(message));
+  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('Could not load'));
   expect(dialogButton('Save configuration')).toBeUndefined();
   expect(dialogButton('Next')).toBeUndefined();
   expect(document.querySelector('dialog input[name="origin"]')).toBeNull();
-  expect(Boolean(button('Reload HTTP authentication'))).toBe(canRetry);
+  expect(dialogButton('Reload configuration')).toBeDefined();
 });
 
-test('cancels the HTTP authentication lookup when leaving the connector', async (): Promise<void> => {
-  const pending = Promise.withResolvers<PortableHttpAuthentication>();
-  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>().mockReturnValue(pending.promise);
-  show(async () => toolsResponse, 'tools', { getHttpAuthentication });
+test('cancels the configuration lookup when leaving the connector', async (): Promise<void> => {
+  const pending = Promise.withResolvers<typeof unconfiguredConnector>();
+  const { getConfiguration } = show(async () => toolsResponse);
+  getConfiguration.mockReturnValue(pending.promise);
   await openActions();
   press('Configure');
-  await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('Loading HTTP authentication'));
+  await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('Loading configuration'));
   if (!component) throw new Error('Expected mounted workspace');
   await unmount(component);
   component = undefined;
   const next = show(async () => toolsResponse, 'tools', {}, second);
   next.getConfiguration.mockResolvedValue({ ...unconfiguredConnector, connector: { ...submittedConnector, connector_id: second.id } });
-  pending.resolve(httpAuthentication);
+  pending.resolve(emptySettings(httpAuthentication));
   await openConfiguration(second);
   expect(element('dialog').textContent).not.toContain('Read tracker items.');
-  expect(getHttpAuthentication.mock.calls[0][1].aborted).toBe(true);
+  expect(getConfiguration.mock.calls[0][1]?.aborted).toBe(true);
 });
 
 test('runtime publication does not change the setup status in the sidebar', async (): Promise<void> => {
@@ -883,7 +926,7 @@ test('waits for runtime support, validates once, and saves only after the check 
   const pending = Promise.withResolvers<ConnectorConfigurationCheckResult>();
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockReturnValue(runtime.promise);
   const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>().mockReturnValue(pending.promise);
-  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration = {} }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'configuration', { getRuntime, checkConfiguration, replaceConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'preview' } });
   await openConfiguration();
@@ -899,12 +942,12 @@ test('waits for runtime support, validates once, and saves only after the check 
   await tick();
   expect(element<HTMLButtonElement>('dialog form button[type="submit"]').disabled).toBe(true);
   expect(element<HTMLInputElement>('dialog input[name="workspace"]').readOnly).toBe(true);
-  const draft = { configuration: { workspace: 'Unsaved', mode: 'preview' } };
+  const draft = { expected_revision: unconfiguredConnector.revision, configuration: { workspace: 'Unsaved', mode: 'preview' } };
   expect(checkConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, draft, expect.any(AbortSignal));
   expect(replaceConfiguration).not.toHaveBeenCalled();
   pending.resolve({ valid: true });
   await afterPendingUpdates(() => expect(element('dialog form [role="status"]').textContent).toBe('Configuration saved.'));
-  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, draft, expect.any(AbortSignal));
+  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, { ...guards, ...draft, http_targets: {} }, expect.any(AbortSignal));
 });
 
 test('focuses an authored choice error and lets an unchanged draft be checked again', async (): Promise<void> => {
@@ -913,7 +956,7 @@ test('focuses an authored choice error and lets an unchanged draft be checked ag
   const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>()
     .mockResolvedValueOnce({ valid: false, message: 'The connector rejected this configuration.', field_messages: fieldMessages })
     .mockResolvedValue({ valid: true });
-  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration = {} }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'configuration', { getRuntime: async () => stagedRuntime, checkConfiguration, replaceConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'preview' } });
   await openConfiguration();
@@ -937,6 +980,26 @@ test('focuses an authored choice error and lets an unchanged draft be checked ag
     { workspace: 'Draft', mode: 'preview' }, { workspace: 'Draft', mode: 'preview' }
   ]);
   expect(mode.hasAttribute('aria-invalid')).toBe(false);
+});
+
+test('reloads a stale configuration rejected during validation without saving', async (): Promise<void> => {
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>()
+    .mockRejectedValue(new HttpError(409, 'Conflict', { detail: { code: 'configuration_changed' } }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>();
+  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'configuration', {
+    getRuntime: () => Promise.resolve(stagedRuntime), checkConfiguration, replaceConfiguration
+  });
+  getConfiguration
+    .mockResolvedValueOnce({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } })
+    .mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Current', mode: 'review' } });
+  await openConfiguration();
+  fill('dialog input[name="workspace"]', 'Draft');
+  await tick();
+  press('Save configuration');
+  await afterPendingUpdates(() => expect(dialogButton('Reload configuration')).toBeDefined());
+  press('Reload configuration');
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[name="workspace"]').value).toBe('Current'));
+  expect(replaceConfiguration).not.toHaveBeenCalled();
 });
 
 test.each([

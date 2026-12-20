@@ -5,7 +5,7 @@
   import type { TargetEditor } from './target-editors.js';
   import { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
 
-  let { editor, reload, disabled }: { editor: TargetEditor; reload: () => Promise<void>; disabled: boolean } = $props();
+  let { editor, disabled }: { editor: TargetEditor; disabled: boolean } = $props();
   const state = $derived.by(() => {
     if (!(editor instanceof PortableHttpAuthenticationState)) throw new Error('Invalid HTTP editor');
     return editor;
@@ -15,12 +15,8 @@
 </script>
 
 <div class="targets">
-    {#if state.notice}
-      {@const saved = state.notice.kind === 'success'}
-      <p class={saved ? 'success' : 'error'} role={saved ? 'status' : 'alert'}>{state.notice.message}</p>
-      {#if !saved && state.reloadAllowed}
-        <div><Button variant="secondary" size="compact" {disabled} onclick={reload}>Reload HTTP authentication</Button></div>
-      {/if}
+    {#if state.saved}
+      <p class="success" role="status">HTTP authentication saved.</p>
     {/if}
     {#each state.targets as target (target.id)}
       {@const targetId = `${id}-${target.id}`}

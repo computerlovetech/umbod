@@ -101,6 +101,16 @@ Send `PATCH` to the namespace URL with the revision you edited as `expected_revi
 
 A successful write returns the updated namespace. On `409 revision_conflict`, reload and review the current settings before resubmitting. Changes to other namespaces do not invalidate your revision. The beta `/filesystem/mcp` suffix is now `/filesystem-mcp`; the old single-field request bodies are no longer accepted.
 
+## Portable connector configuration
+
+Use `GET /api/admin/connectors/portable/{connector_id}/configuration` to read the settings form and declared targets together. The `http_authentication` section includes the active revision, destination metadata and saved binding versions. Credentials are write-only.
+
+Send one `PUT` to the same URL. Use `revision` as `expected_revision` and `http_authentication.active_revision_id` as `expected_active_revision_id`. Include the full `configuration` only when replacing settings. Include `http_targets` with just the changed targets, or an empty object for settings alone. For each saved binding being replaced or removed, include its version in `expected_http_versions`. A null target removes that binding; omitted targets are unchanged.
+
+The response returns the updated form and target metadata. A stale precondition rejects the whole save with HTTP 409. Reload before retrying a conflict or an unconfirmed save. Validate without saving at `POST /api/admin/connectors/portable/{connector_id}/configuration/validations`.
+
+After browser approval, `POST /api/admin/connectors/portable/setup/{setup_id}/publish` checks the saved setup receipt against the connector and active revision. Saving configuration alone does not publish the connector.
+
 ## Connector tool exposure
 
 Use the existing administrator capability endpoint with `include=exposure`:

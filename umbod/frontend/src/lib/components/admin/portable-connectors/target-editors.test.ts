@@ -1,28 +1,32 @@
 import { expect, test, vi } from 'vitest';
 import { viewsFor } from '#lib/components/domains/connectors/portable/target-views.js';
-import { submittedConnector, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
+import { revisionPair, submittedConnector, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import { portableRow } from '#lib/admin/unified-connectors.js';
 import { PortableConfigurationState } from './portable-configuration-state.svelte.js';
 import { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
 import type { EditorStep, TargetEditor } from './target-editors.js';
 
-function step(kind: string, success: boolean): EditorStep {
+function step(kind: string): EditorStep {
   const close = vi.fn();
   const editor: TargetEditor = {
-    visible: true, loading: false, pending: false, busy: false, discoveryFailed: false, valid: true, changed: true,
-    open: () => close, close, dispose: vi.fn(), load: vi.fn(), clearDrafts: vi.fn(),
-    save: vi.fn(() => Promise.resolve(success))
+    visible: true, busy: false, valid: true, changed: true,
+    accept: vi.fn(), close, clearSecrets: vi.fn(),
+    activeRevision: revisionPair.expected_active_revision_id,
+    apply: (command) => ({
+      ...command, http_targets: { ...command.http_targets, [kind]: { origin: `https://${kind}.example`, authentication_type: 'none' } }
+    })
   };
   return { kind, label: kind, editor, View: () => ({}) };
 }
 
-test('configuration steps keep target kinds separate and stop after an unconfirmed save', async () => {
-  const lookup = step('lookup', false);
-  const search = step('search', true);
+test('configuration steps submit every target kind once without confirming any after an uncertain save', async (): Promise<void> => {
+  const lookup = step('lookup');
+  const search = step('search');
   const views = viewsFor('lookup', 'search');
+  const replace = vi.fn().mockRejectedValue(new Error('Unavailable'));
   const configuration = new PortableConfigurationState(portableRow(submittedConnector), {
     get: () => Promise.resolve({ ...unconfiguredConnector, fields: [], configuration: {} }),
-    replace: vi.fn(), validate: vi.fn()
+    replace, validate: vi.fn()
   });
   const wizard = new PortableConfigurationWizardState(configuration, views(lookup, search), () => Promise.resolve(true), () => false);
   const close = wizard.open();
@@ -35,16 +39,23 @@ test('configuration steps keep target kinds separate and stop after an unconfirm
     expect(wizard.current).toBe(lookup);
     await wizard.advance();
     await wizard.advance();
-    expect(lookup.editor.save).toHaveBeenCalledOnce();
-    expect(search.editor.save).not.toHaveBeenCalled();
-    expect(search.editor.clearDrafts).toHaveBeenCalledOnce();
+    expect(replace).toHaveBeenCalledExactlyOnceWith(submittedConnector.connector_id, {
+      expected_revision: unconfiguredConnector.revision, expected_active_revision_id: revisionPair.expected_active_revision_id,
+      http_targets: {
+        lookup: { origin: 'https://lookup.example', authentication_type: 'none' },
+        search: { origin: 'https://search.example', authentication_type: 'none' }
+      }
+    }, expect.any(AbortSignal));
+    for (const { editor } of [lookup, search]) {
+      expect(editor.accept).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ http_authentication: unconfiguredConnector.http_authentication }), false);
+      expect(editor.clearSecrets).toHaveBeenCalledOnce();
+      expect(editor.close).toHaveBeenCalledOnce();
+    }
     expect(wizard.current).toBe(lookup);
   } finally {
     close();
     configuration.dispose();
   }
-  expect(lookup.editor.close).toHaveBeenCalledOnce();
-  expect(search.editor.close).toHaveBeenCalledOnce();
 });
 
 test('registration rejects ambiguous, missing and unsupported target editors', () => {

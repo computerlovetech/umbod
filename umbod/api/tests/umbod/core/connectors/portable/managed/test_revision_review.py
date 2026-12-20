@@ -10,6 +10,7 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
+from tests.support.portable_configuration import save_settings
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.portable_revision_application import (
     AUTHOR,
@@ -324,7 +325,8 @@ async def test_configure_then_revoke_invalidates_missing_binding_review(
 
     async def revoke() -> None:
         await scenario.http.put(key, binding)
-        await scenario.http.delete(key)
+        version = (await scenario.http.read(key.connector_id)).configured[key.target_id].version
+        await scenario.http.delete_version(key, version)
 
     if during_validation:
         scenario.runtime.after_check = revoke
@@ -732,7 +734,8 @@ async def test_inspect_rechecks_mutable_snapshot_but_not_head_after_validation(
             scoped_id = portable_permission_id(command.connector_id)
             match race:
                 case "configuration":
-                    await scenario.catalog.replace_configuration(command.connector_id, SAVED_VALUES)
+                    await save_settings(scenario.database, command.connector_id, {"workspace": "intervening"})
+                    await save_settings(scenario.database, command.connector_id, SAVED_VALUES)
                     await mark_configuration_ready(scenario.readiness, command.connector_id)
                 case "policy":
                     await _set_ask(scenario, scoped_id)

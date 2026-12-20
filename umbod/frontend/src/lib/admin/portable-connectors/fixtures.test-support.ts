@@ -10,18 +10,20 @@ export const submittedConnector: PortableConnectorSummary = {
   status: 'inactive'
 };
 
+export const revisionPair: PortableRevisionPair = {
+  expected_active_revision_id: 'ab131e80-4b64-4cb5-9b32-d59dd6281d9b',
+  candidate_revision_id: 'bb231e80-4b64-4cb5-9b32-d59dd6281d9b'
+};
+
 export const unconfiguredConnector: PortableConnectorConfiguration = {
   connector: submittedConnector,
+  http_authentication: { active_revision_id: revisionPair.expected_active_revision_id, targets: [] },
+  revision: 'a'.repeat(64),
   fields: [
     { name: 'workspace', label: 'Workspace', required: true, min_length: 1, max_length: 80, choices: [] },
     { name: 'mode', label: 'Mode', required: true, min_length: 1, max_length: 10, choices: ['preview', 'review'] }
   ],
   configuration: null
-};
-
-export const revisionPair: PortableRevisionPair = {
-  expected_active_revision_id: 'ab131e80-4b64-4cb5-9b32-d59dd6281d9b',
-  candidate_revision_id: 'bb231e80-4b64-4cb5-9b32-d59dd6281d9b'
 };
 
 export const availableRevision: PortableRevisionStatus = {

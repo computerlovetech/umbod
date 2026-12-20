@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import JsonValue
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
+from tests.support.portable_configuration import save_settings
 from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
 from umbod.core.connectors.portable.contracts import PortableManifest, PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, PortableDraftValidation, ValidationChecks, ValidationOutcome
@@ -159,7 +160,7 @@ async def prepare_apply_scenario(
     receipt = await scenario.submission.submit(AUTHOR, original.draft_id, original.revision_id)
     assert isinstance(receipt, ManagedConnectorReceipt)
     connector_id = receipt.connector_id
-    await scenario.catalog.replace_configuration(connector_id, SAVED_VALUES)
+    await save_settings(scenario.database, connector_id, SAVED_VALUES)
     await mark_configuration_ready(scenario.readiness, connector_id)
     publishing = await create_connector_publishing_store(scenario.database)
     await publishing.publish_connector(portable_permission_id(connector_id))

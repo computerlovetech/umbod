@@ -489,7 +489,12 @@ async def test_administrator_can_discover_and_read_connector_configuration(
         }
     ]
     assert "acceptance-secret-token" not in str(_connector_state(result))
-    assert "credential" not in str(_connector_state(result)).lower()
+    setup = _connector_state(result)["setup"]
+    assert setup["credential_configured"] and setup["authentication_type"] == "static_bearer"
+    assert set(setup) == {
+        "connector", "revision", "credential_configured", "credential_actions",
+        "authentication_type", "authorization_mode", "header_type",
+    }
 
 
 @pytest.mark.asyncio
@@ -547,8 +552,8 @@ async def test_empty_desired_state_is_idempotent_no_op_with_complete_read_back(
     assert first_upsert.is_error is False
     assert second_upsert.is_error is False
     assert after.is_error is False
-    assert {**_connector_state(first_upsert), **READY_TO_PUBLISH} == _connector_state(before)
-    assert {**_connector_state(second_upsert), **READY_TO_PUBLISH} == _connector_state(before)
+    assert {**_connector_state(first_upsert), **READY_TO_PUBLISH, "setup": _connector_state(before)["setup"]} == _connector_state(before)
+    assert {**_connector_state(second_upsert), **READY_TO_PUBLISH, "setup": _connector_state(before)["setup"]} == _connector_state(before)
     assert _connector_state(after) == _connector_state(before)
 
 
@@ -813,7 +818,7 @@ async def test_partial_group_permission_upsert_supports_connector_and_capability
             }
         ],
     }
-    assert {**_connector_state(connector_granted), **READY_TO_PUBLISH} == _connector_state(before)
+    assert {**_connector_state(connector_granted), **READY_TO_PUBLISH, "setup": _connector_state(before)["setup"]} == _connector_state(before)
     assert _connector_state(after) == _connector_state(before)
 
 
@@ -1000,7 +1005,9 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
     assert unchanged.is_error is False
     assert _connector_state(unchanged) == expected
     assert read_back.is_error is False
-    assert _connector_state(read_back) == {**expected, **READY_TO_PUBLISH}
+    snapshot = _connector_state(read_back)
+    assert snapshot["setup"]["connector"] == expected["connector"]
+    assert snapshot == {**expected, **READY_TO_PUBLISH, "setup": snapshot["setup"]}
 
 
 @pytest.mark.asyncio

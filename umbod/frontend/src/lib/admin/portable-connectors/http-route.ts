@@ -1,13 +1,9 @@
 import { ConnectorInventoryRoute } from '../connector-inventory-api';
-import { z } from 'zod';
-import { HttpError, SchemaValidationError, type Transport } from '../infrastructure/transport.js';
-import {
-  portableHttpAuthenticationSchema, portableHttpAuthenticationRemoveSchema, portableHttpAuthenticationUpdateSchema,
-  type PortableHttpAuthentication, type PortableHttpAuthenticationUpdate
-} from './domain/http-authentication.js';
+import type { Transport } from '../infrastructure/transport.js';
+import { credentialFailure } from './credential-failure.js';
 import { portableConnectorRuntimeSchema, type PortableConnectorRuntime } from './domain/schemas.js';
 import {
-  portableActiveRevisionSchema, portableRevisionApplySchema, portableRevisionConflictSchema, portableRevisionPairSchema, portableRevisionReceiptSchema,
+  portableActiveRevisionSchema, portableRevisionApplySchema, portableRevisionPairSchema, portableRevisionReceiptSchema,
   portableRevisionReportSchema, portableRevisionStatusSchema,
   type PortableActiveRevision, type PortableRevisionApply, type PortableRevisionPair, type PortableRevisionReceipt,
   type PortableRevisionReport, type PortableRevisionStatus
@@ -23,25 +19,6 @@ function connectorPath(id: string): string {
   return `${path}/${encodeURIComponent(id)}`;
 }
 
-function httpAuthenticationPath(id: string, targetId: string): string {
-  return `${connectorPath(id)}/http-authentication/${encodeURIComponent(targetId)}`;
-}
-
-const credentialConflict = z.union([
-  portableRevisionConflictSchema,
-  z.object({ detail: z.object({ code: z.literal('portable_http_authentication_revision_stale') }) })
-]);
-
-function credentialFailure(error: unknown): never {
-  if (error instanceof HttpError) {
-    const safe = error.status === 409 ? credentialConflict.safeParse(error.body).data : undefined;
-    throw new HttpError(error.status, '', safe);
-  }
-  if (error instanceof SchemaValidationError) throw new SchemaValidationError(error.direction, []);
-  if (error instanceof DOMException && error.name === 'AbortError') throw new DOMException('Aborted', 'AbortError');
-  throw new Error('Credential request failed');
-}
-
 export class PortableConnectorsRoute implements PortableConnectors {
   constructor(
     private readonly transport: Transport,
@@ -53,27 +30,6 @@ export class PortableConnectorsRoute implements PortableConnectors {
 
   delete(id: string, signal: AbortSignal): Promise<void> {
     return this.transport.request({ method: 'DELETE', path: connectorPath(id), signal, expectedStatus: 204 });
-  }
-
-  getHttpAuthentication(id: string, signal: AbortSignal): Promise<PortableHttpAuthentication> {
-    return this.transport.request({
-      method: 'GET', path: `${connectorPath(id)}/http-authentication`, signal, outputSchema: portableHttpAuthenticationSchema
-    });
-  }
-
-  saveHttpAuthentication(id: string, targetId: string, value: PortableHttpAuthenticationUpdate, signal: AbortSignal): Promise<void> {
-    return this.transport.request<void>({
-      method: 'PUT', path: httpAuthenticationPath(id, targetId), signal, redirect: 'error', expectedStatus: 204,
-      requestBody: { kind: 'json', value, schema: portableHttpAuthenticationUpdateSchema }
-    }).catch(credentialFailure);
-  }
-
-  async removeHttpAuthentication(id: string, targetId: string, expectedActiveRevisionId: string, signal: AbortSignal): Promise<void> {
-    const query = portableHttpAuthenticationRemoveSchema.safeParse({ expected_active_revision_id: expectedActiveRevisionId });
-    if (!query.success) throw new SchemaValidationError('outbound', query.error.issues);
-    return this.transport.request({
-      method: 'DELETE', path: `${httpAuthenticationPath(id, targetId)}?${new URLSearchParams(query.data)}`, signal, expectedStatus: 204
-    });
   }
 
   getActiveRevision(id: string, signal: AbortSignal): Promise<PortableActiveRevision> {

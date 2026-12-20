@@ -33,9 +33,9 @@ def submission_presentation(database: Database) -> SubmissionPresentation:
         )
         snapshot = await inspect_portable_setup(database, receipt.connector_id)
         if isinstance(snapshot, SetupFailure):
-            guidance = "The submission receipt is confirmed, but current setup candidates could not be read. Use admin_inspect with inspect_existing before preparing setup."
+            guidance = "The submission receipt is confirmed, but current setup candidates could not be read. Use admin_inspect with read_connector_configuration before preparing setup."
         elif not snapshot.targets.references:
-            guidance = "Use admin_inspect with inspect_existing for the current active_revision_id and settings before preparing a settings-only review."
+            guidance = "Use admin_inspect with read_connector_configuration for the current active_revision_id and settings before preparing a settings-only review."
         else:
             inspection = inspect_targets(snapshot)
             projection["active_revision_id"] = snapshot.active_revision_id
@@ -53,10 +53,10 @@ def submission_presentation(database: Database) -> SubmissionPresentation:
     return SubmissionPresentation(
         render=render, output_schema=_OUTPUT.json_schema(),
         description_suffix=(
-            " Use admin_inspect with inspect_existing for current fields and revision. "
+            " Use admin_inspect with read_connector_configuration for current fields and revision. "
             f"For connectors with {TARGET_LABELS} targets the response also reads the current active_revision_id, "
             + " and ".join(name for entry in TARGETS.entries for name in entry.submission_fields)
-            + " for admin_apply operation prepare_connector_setup with proposal.operation configure, when available. "
+            + " for admin_apply operation update_connector_configuration with proposal.operation configure, when available. "
             "Do not substitute the historical revision_id or the draft head."
         ),
     )

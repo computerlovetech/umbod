@@ -118,7 +118,7 @@ class ReadinessScenario:
         assert connector_id == self.connector_id
         self.rejected_generations.append(checked_generation)
 
-    def replace_configuration(self) -> None:
+    def simulate_configuration_change(self) -> None:
         self.saved = SavedConfigurationGeneration(uuid4(), {"workspace": "new"})
         self.ready = PortableReadinessMissing.NOT_READY
 
@@ -270,7 +270,7 @@ async def test_managed_check_rejects_unbounded_regex_schema(direction: str) -> N
 @pytest.mark.asyncio
 async def test_check_result_cannot_mark_a_replacement_generation_ready() -> None:
     scenario = ReadinessScenario()
-    scenario.on_check = scenario.replace_configuration
+    scenario.on_check = scenario.simulate_configuration_change
 
     assert await scenario.service().recheck(scenario.connector_id) == "not_ready"
     assert scenario.ready is PortableReadinessMissing.NOT_READY

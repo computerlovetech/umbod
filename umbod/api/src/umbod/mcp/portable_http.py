@@ -17,7 +17,6 @@ PREPARE = (
     "Use action configure for eligible_target_ids (default), or replace only for explicitly requested changes to replaceable_target_ids. "
     "Omitted settings and bindings are preserved. Omit http_targets for settings-only setup. "
 )
-GUIDANCE = "Use http_targets for authentication requirements and scopes. Use header_token for mapped headers. Leave OAuth endpoints and credentials for browser review. "
 
 
 class HttpSubmission(TypedDict):

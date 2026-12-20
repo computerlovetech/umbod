@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -276,7 +276,11 @@ def test_same_schema_implementation_switch_invalidates_configuration_revision(
     assert after["values"] == before["values"]
     assert after["revision"] != before["revision"]
     stale = {"configuration": {"workspace": "stale"}, "expected_revision": before["revision"]}
-    assert client.put(url, json=stale).status_code == 409
+    save = {
+        **stale, "expected_active_revision_id": after["http_authentication"]["active_revision_id"],
+        "http_targets": {}, "expected_http_versions": {},
+    }
+    assert client.put(url, json=save).status_code == 409
     assert client.post(f"{url}/validations", json=stale).status_code == 409
     assert client.get(url).json() == after
 
@@ -365,10 +369,14 @@ def test_inspect_then_apply_configures_new_http_target_without_returning_credent
 
     assert applied.status_code == 200
     assert all(value not in applied.text for value in credentials.values())
-    authentication = client.get(f"/api/admin/connectors/portable/{command.connector_id}/http-authentication")
-    assert authentication.json() == {
+    form = client.get(f"/api/admin/connectors/portable/{command.connector_id}/configuration").raise_for_status()
+    authentication = form.json()["http_authentication"]
+    assert authentication == {
         "active_revision_id": str(command.candidate_revision_id),
-        "targets": [{**target, "authentication_requirement": requirement, "authentication": metadata}],
+        "targets": [{
+            **target, "authentication_requirement": requirement, "authentication": metadata,
+            "version": str(UUID(authentication["targets"][0]["version"])),
+        }],
     }
 
 

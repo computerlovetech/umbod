@@ -6,7 +6,7 @@ from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.umbod.rest.connectors.portable.test_portable_connector_routes import (
     PortableAdmin,
-    _VALID,
+    _changes,
     _headers,
     _portable_admin,
     settings as settings,
@@ -21,7 +21,7 @@ def published_portable(settings: APISettings) -> Iterator[PortableAdmin]:
     with _portable_admin(settings, additional_operation="secondary") as admin:
         client = admin.client
         headers = _headers("umbod-admins")
-        client.put(admin.url, headers=headers, json={"configuration": _VALID}).raise_for_status()
+        client.put(admin.url, headers=headers, json=_changes(admin)).raise_for_status()
         client.post(f"{admin.connector_url}/publish", headers=headers).raise_for_status()
         client.patch(admin.tools_url, headers=headers, json={"operations": [
             activate("tool", "probe", "enabled"),

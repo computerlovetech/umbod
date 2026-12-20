@@ -3,10 +3,12 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.portable_configuration import save_settings
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.portable_inventory import http_inventory
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts
+from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAFT_TABLES
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
 from umbod.core.connectors.portable.managed.catalog_models import (
@@ -38,8 +40,13 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
     previous_database = SQLiteDatabase(
         UnpooledConnectionProvider(driver.connect, driver.close)
     )
+    await previous_database.ensure_schema((*PORTABLE_CONNECTOR_DRAFT_TABLES, MANAGED_CONNECTOR_TABLE))
+    drafts = PortableConnectorDrafts(DatabaseDraftStore(previous_database))
+    author = DraftAuthor("https://issuer.example", "repair-admin")
+    revision = await drafts.create(AdministratorDraftAuthor(author), "probe")
+    assert isinstance(revision, DraftReceipt)
     submission = PortableConnectorSubmission(
-        revision=DraftReceipt(uuid4(), uuid4(), "a" * 64),
+        revision=revision,
         profile_id="validation-profile",
         snapshot=InactiveConnectorSnapshot(
             declared_connector_id="probe",
@@ -53,9 +60,8 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
             ),
             targets=http_inventory(),
         ),
-        submitted_by=DraftAuthor("https://issuer.example", "repair-admin"),
+        submitted_by=author,
     )
-    await previous_database.ensure_schema((MANAGED_CONNECTOR_TABLE,))
     receipt = ManagedConnectorReceipt(uuid4(), submission.revision.revision_id, "inactive")
     row = ManagedConnectorRow(
         draft_id=str(submission.revision.draft_id), connector_id=str(receipt.connector_id),
@@ -78,8 +84,8 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
         assert original.configuration is UnsavedConfiguration.NOT_SAVED
         assert await catalog.list_connectors() == (original.connector,)
 
-        await catalog.replace_configuration(receipt.connector_id, {"workspace": "demo", "alias": "old"})
-        latest = await catalog.replace_configuration(receipt.connector_id, {"workspace": "reviewed"})
+        await save_settings(upgraded.database, receipt.connector_id, {"workspace": "demo", "alias": "old"})
+        latest = await save_settings(upgraded.database, receipt.connector_id, {"workspace": "reviewed"})
         resubmitted = await DatabaseManagedConnectorStore(upgraded.database).submit(
             submission
         )
@@ -134,7 +140,7 @@ async def test_empty_configuration_is_configured_when_schema_has_no_required_fie
             DatabaseManagedConnectorCatalogStore(runtime.database)
         )
         assert isinstance(receipt, ManagedConnectorReceipt)
-        await catalog.replace_configuration(receipt.connector_id, {})
+        await save_settings(runtime.database, receipt.connector_id, {})
 
         configured = await catalog.read_configuration(receipt.connector_id)
         assert configured.configuration == SavedConfiguration({})

@@ -116,7 +116,7 @@
   },
   "src/lib/admin/portable-connectors/http-route.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 7
+      "count": 6
     }
   },
   "src/lib/admin/selected-detail-facade.test.ts": {
@@ -426,11 +426,6 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/portable-connectors/portable-connector-configuration.dom.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 5
-    }
-  },
   "src/lib/components/admin/portable-connectors/portable-connector-workspace-state.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 1
@@ -438,12 +433,12 @@
   },
   "src/lib/components/admin/portable-connectors/portable-connector-workspace.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 97
+      "count": 94
     }
   },
   "src/lib/components/admin/portable-connectors/portable-revision-state.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 4
+      "count": 3
     },
     "@typescript-eslint/unbound-method": {
       "count": 4

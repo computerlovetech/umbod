@@ -165,12 +165,6 @@ async def _has_runtime_evidence(session: ReadSession, connector_id: UUID) -> boo
     )
 
 
-async def replace_configuration_generation(session: DatabaseSession, connector_id: UUID) -> str:
-    state = await _new_generation(session, connector_id)
-    await _record_configuration_write(session, connector_id, state.generation)
-    return state.generation
-
-
 async def configuration_generation(session: ReadSession, connector_id: UUID) -> str:
     row = await session.find_one(CONFIGURATION_GENERATIONS, Query(
         Equals(CONFIGURATION_GENERATION_CONNECTOR, str(connector_id)), AllFields(), Unordered(),
@@ -191,14 +185,16 @@ async def configuration_values(session: ReadSession, connector_id: UUID) -> dict
     return dict(row.configuration.root) if row else {}
 
 
-async def install_checked_configuration(session: DatabaseSession, connector_id: UUID, values: dict[str, str]) -> UUID:
+async def install_configuration(
+    session: DatabaseSession, connector_id: UUID, values: dict[str, str], *, ready: bool,
+) -> str:
     await session.upsert(MANAGED_CONFIGURATION_TABLE, UpsertCommand(
         key=ManagedConfigurationKey(connector_id=str(connector_id)),
         row=ManagedConfigurationRow(connector_id=str(connector_id), configuration=ManagedValues(values)),
     ))
-    generation = await install_ready_generation(session, connector_id)
-    await _record_configuration_write(session, connector_id, str(generation))
-    return generation
+    state = await _write_state(session, connector_id, uuid4(), ready=ready)
+    await _record_configuration_write(session, connector_id, state.generation)
+    return state.generation
 
 
 async def install_ready_generation(session: DatabaseSession, connector_id: UUID) -> UUID:

@@ -4,12 +4,13 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from json import loads
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
+from tests.support.portable_configuration import save_settings
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.portable_revision_application import (
     AUTHOR,
@@ -144,13 +145,16 @@ async def test_catalog_commit_requires_current_pin_and_write_generation(
         scenario.runtime.manifests[CANDIDATE_SOURCE] = scenario.runtime.manifests[BASELINE_SOURCE]
         await scenario.application.apply(EDITOR, command)
     else:
-        await scenario.catalog.replace_configuration(command.connector_id, SAVED_VALUES)
+        await save_settings(scenario.database, command.connector_id, {"workspace": "intervening"})
+        await save_settings(scenario.database, command.connector_id, SAVED_VALUES)
     current = await scenario.catalog.read_configuration(command.connector_id)
     assert original.configuration == current.configuration
     assert original.fields == current.fields
     with pytest.raises(StaleConfiguration):
-        await scenario.catalog.replace_if_current(
+        await scenario.catalog.replace_with_targets(
             command.connector_id, {"workspace": "stale"}, expected_revision=original.revision,
+            expected_active_revision_id=UUID(current.active_revision_id), changes=(),
+            targets=create_target_readiness(scenario.database, scenario.http),
         )
     assert await scenario.catalog.read_configuration(command.connector_id) == current
 
@@ -393,7 +397,8 @@ async def test_apply_checks_current_commit_preconditions_after_offline_validatio
                     ConnectorInvocationPolicyKey("portable", scoped_id, "disabled"), "ask", 0,
                 ),))
             case "configuration":
-                await scenario.catalog.replace_configuration(command.connector_id, SAVED_VALUES)
+                await save_settings(scenario.database, command.connector_id, {"workspace": "intervening"})
+                await save_settings(scenario.database, command.connector_id, SAVED_VALUES)
                 await mark_configuration_ready(scenario.readiness, command.connector_id)
             case "publication":
                 publishing = await create_connector_publishing_store(scenario.database)
@@ -492,7 +497,7 @@ async def test_two_applications_from_the_same_pin_emit_one_event(scenario: Revis
     assert len(await stream.list_after(checkpoint, 20)) == 1
 
 
-async def test_configuration_write_returns_metadata_from_the_revision_at_commit(
+async def test_configuration_write_rejects_revision_switch_and_returns_current_metadata_after_reload(
     scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, command = await prepare_apply_scenario(scenario)
@@ -508,7 +513,12 @@ async def test_configuration_write_returns_metadata_from_the_revision_at_commit(
             yield session
 
     monkeypatch.setattr(scenario.database, "session", switch_before_write)
-    updated = await catalog.replace_configuration(command.connector_id, {"workspace": "reviewed"})
+    with pytest.raises(StaleConfiguration):
+        await save_settings(scenario.database, command.connector_id, {"workspace": "reviewed"})
+    switched = await catalog.read_configuration(command.connector_id)
+    assert switched.configuration == before.configuration
+    assert switched.active_revision_id != before.active_revision_id
+    updated = await save_settings(scenario.database, command.connector_id, {"workspace": "reviewed"})
 
     assert before.connector.name == "Original"
     assert isinstance(updated, ManagedConnectorConfiguration)
@@ -530,7 +540,7 @@ async def test_configuration_write_rejects_values_validated_against_obsolete_fie
     })
     await scenario.application.apply(EDITOR, command)
 
-    result = await catalog.replace_configuration(command.connector_id, {"workspace": "valid only under the old schema"})
+    result = await save_settings(scenario.database, command.connector_id, {"workspace": "valid only under the old schema"})
 
     assert result == ConfigurationFieldRejection("invalid_choice", "workspace")
     assert await scenario.readiness.is_ready(command.connector_id)

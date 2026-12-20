@@ -165,7 +165,7 @@ async def test_native_exposure_respects_uploaded_file_constraints(
             assert after == before
         else:
             assert after == {
-                **updated.structured_content["result"]["result"],
+                **updated.structured_content["result"]["result"], "setup": before["setup"],
                 "publication_state": "unpublished", "can_publish": False, "diagnostic": "not_configured",
             } == {
                 **before, "exposure": {"revision": 1, "policy": {"mode": "code_mode", "groups": {}}},
@@ -359,13 +359,13 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
         )),
         ("admin_inspect", (
             {"operation": "inspect_new", "connector_kind": "downstream_mcp"},
-            {"operation": "inspect_existing", "connector": CONNECTOR},
             {"operation": "check_connector_connectivity", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "read_connector_authentication_status", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "read_setup", "setup_id": NAMESPACE_ID},
             {"operation": "recover_setup", "idempotency_key": NAMESPACE_ID},
             {"operation": "read_connector_configuration", "connector": CONNECTOR},
             {"operation": "read_internal_tool_exposure", "provider": "filesystem"},
+            {"operation": "read_connector_configuration", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
             {"operation": "read_portable_revision_status", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
             {"operation": "read_personal_tools", "connector_id": "personal"},
             {"operation": "read_group_permissions", "group_id": " Team "},
@@ -401,6 +401,10 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "delete_group", "group_id": "ops", "expected_revision": 1},
             {"operation": "patch_group_grant", "group_id": "ops", "instance_id": "a" * 32,
              "patch": {"operation": "grant", "resource": {"kind": "connector", "connector_id": "operations"}, "action": "access"}},
+            {"operation": "update_connector_configuration", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"},
+             "delete_portable_target_binding": {
+                 "target": {"kind": "http", "target_id": "api"}, "expected_active_revision_id": NAMESPACE_ID, "expected_binding_version": NAMESPACE_ID,
+             }},
             {"operation": "delete_namespace", "namespace_id": NAMESPACE_ID, "expected_revision": 1, "expected_root_revision": 2},
             {"operation": "delete_connector", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "delete_connector", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
@@ -417,13 +421,10 @@ def test_tools_list_publishes_independently_usable_operation_branches(
     schema = descriptor.input_schema
     validator = Draft202012Validator(schema)
     assert "request" in schema["required"]
-    branches = {
-        branch["properties"]["operation"]["const"]: branch
-        for branch in schema["properties"]["request"]["oneOf"]
-    }
-    assert set(branches) == {request["operation"] for request in valid_requests}
+    branches = _request_branches(schema)
+    assert {branch["properties"]["operation"]["const"] for branch in branches} == {request["operation"] for request in valid_requests}
     for request in valid_requests:
-        branch = branches[request["operation"]]
+        [branch] = [candidate for candidate in branches if Draft202012Validator(candidate).is_valid(request)]
         assert branch["type"] == "object"
         assert "operation" in branch["required"]
         Draft202012Validator(branch).validate(request)
@@ -456,10 +457,17 @@ def test_downstream_operations_accept_only_saved_downstream_references(
         assert not validator.is_valid({"request": {**request, **invalid}})
 
 
+def _request_branches(schema: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        branch for operation in schema["properties"]["request"]["oneOf"]
+        for branch in operation.get("oneOf", [operation])
+    ]
+
+
 def test_permission_patch_schema_keeps_grant_fields_visible_to_clients(descriptors: dict[str, Tool]) -> None:
     schema = descriptors["admin_apply"].input_schema
     patch = next(
-        branch for branch in schema["properties"]["request"]["oneOf"]
+        branch for branch in _request_branches(schema)
         if branch["properties"]["operation"]["const"] == "update_group_permissions"
     )
     assert "anyOf" not in patch
@@ -472,7 +480,7 @@ def test_permission_patch_schema_keeps_grant_fields_visible_to_clients(descripto
 
 def test_group_metadata_schema_describes_label_and_description_rules(descriptors: dict[str, Tool]) -> None:
     schema = descriptors["admin_apply"].input_schema
-    for branch in schema["properties"]["request"]["oneOf"]:
+    for branch in _request_branches(schema):
         properties = branch["properties"]
         if properties["operation"]["const"] in {"create_group", "update_group"}:
             assert properties["label"]["pattern"] == r"\S"

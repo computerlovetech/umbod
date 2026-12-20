@@ -2,10 +2,11 @@ from dataclasses import replace
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, TypeAdapter, WithJsonSchema
+from pydantic import Field, WithJsonSchema
 from pydantic_core import ErrorDetails
 
 from umbod.proxies import Model
+from umbod.core.connectors.portable.managed.target_binding_store import RemoveBinding
 from umbod.core.connectors.portable.managed.http_inventory import MAX_HTTP_TARGETS
 from umbod.core.connectors.portable.managed.http_authentication import (
     PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode, BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication,
@@ -15,6 +16,9 @@ from umbod.core.connectors.portable.managed.http_authentication import (
 from umbod.core.connectors.portable.managed.http_revision import ApplyPortableRevision, RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReviewReport
 from umbod.core.connectors.portable.setup.models import HttpTargetReview
+
+from umbod.core.connectors.portable.managed.readiness_ports import TargetSnapshot
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 
 from .request_body import MAX_AUTHENTICATION_BYTES
 
@@ -43,6 +47,22 @@ TargetAuthentication = Annotated[
         OAuth2PortableHttp.model_json_schema(),
     ]}),
 ]
+
+
+class HttpChanges(Model):
+    http_targets: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], TargetAuthentication | Literal[None],
+    ] = Field(max_length=MAX_HTTP_TARGETS, repr=False)
+
+    expected_http_versions: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], Annotated[UUID, Field(strict=False)],
+    ] = Field(default_factory=dict, max_length=MAX_HTTP_TARGETS)
+
+    def http_changes(self) -> dict[str, PortableHttpAuthentication | RemoveBinding]:
+        return {
+            name: value if value is not None else RemoveBinding.REMOVE
+            for name, value in self.http_targets.items()
+        }
 
 
 class HttpApproval(Model):
@@ -90,28 +110,6 @@ def error_locations(issues: list[ErrorDetails], known_targets: set[str]) -> set[
     return fields
 
 
-class PutUnauthenticatedPortableHttpInput(UnauthenticatedPortableHttp):
-    expected_active_revision_id: UUID = Field(strict=False)
-
-
-class PutBearerPortableHttpInput(BearerPortableHttp):
-    expected_active_revision_id: UUID = Field(strict=False)
-
-
-class PutHeaderTokenPortableHttpInput(HeaderTokenPortableHttp):
-    expected_active_revision_id: UUID = Field(strict=False)
-
-
-class PutOAuth2PortableHttpInput(OAuth2PortableHttp):
-    expected_active_revision_id: UUID = Field(strict=False)
-
-
-PORTABLE_HTTP_AUTHENTICATION_INPUT = TypeAdapter(Annotated[
-    PutUnauthenticatedPortableHttpInput | PutBearerPortableHttpInput | PutHeaderTokenPortableHttpInput | PutOAuth2PortableHttpInput,
-    Field(discriminator="authentication_type"),
-])
-
-
 class StaticAuthenticationMetadata(Model):
     origin: PortableHttpOrigin
     authentication_type: Literal["none", "bearer", "header_token"]
@@ -139,12 +137,23 @@ class PortableHttpAuthenticationTargetResponse(Model):
     authentication_requirement: Literal["unspecified", "none", "bearer", "oauth2"]
     scopes: PortableOAuth2Scopes
     authentication: StaticAuthenticationMetadata | OAuth2AuthenticationMetadata | Literal[None]
+    version: UUID | Literal[None] = Field(exclude_if=lambda value: value is None)
     credentials_unavailable: bool = Field(exclude_if=lambda value: not value)
 
 
 class PortableHttpAuthenticationResponse(Model):
     active_revision_id: UUID
     targets: tuple[PortableHttpAuthenticationTargetResponse, ...]
+
+
+class HttpInspection(Model):
+    http_authentication: PortableHttpAuthenticationResponse
+
+
+def inspection(snapshot: TargetSnapshot) -> HttpInspection:
+    if not isinstance(snapshot, PortableHttpAuthenticationSnapshot):
+        raise ManagedCatalogUnavailable()
+    return HttpInspection(http_authentication=http_authentication_response(snapshot))
 
 
 def http_authentication_response(snapshot: PortableHttpAuthenticationSnapshot) -> PortableHttpAuthenticationResponse:
@@ -158,6 +167,7 @@ def http_authentication_response(snapshot: PortableHttpAuthenticationSnapshot) -
                     _metadata_response(snapshot.configured[target.target_id].authentication)
                     if target.target_id in snapshot.configured and snapshot.configured[target.target_id].available else None
                 ),
+                version=snapshot.configured[target.target_id].version if target.target_id in snapshot.configured else None,
                 credentials_unavailable=target.target_id in snapshot.configured and not snapshot.configured[target.target_id].available,
             )
             for target in snapshot.targets

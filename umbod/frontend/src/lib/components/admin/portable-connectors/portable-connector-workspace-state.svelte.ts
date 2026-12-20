@@ -40,8 +40,6 @@ export class PortableConnectorWorkspaceState {
   readonly revision: PortableRevisionState | undefined;
   readonly editors: readonly EditorStep[] = [];
 
-  get #targetPending(): boolean { return this.editors.some(({ editor }) => editor.pending); }
-
   get actionMenuConnectorId(): string | undefined { return this.#actionMenuConnectorId; }
   get pendingPublication(): PendingPublication | undefined { return this.#pendingPublication; }
   get pendingDeletion(): PortableConnectorRow | undefined { return this.#pendingDeletion; }
@@ -49,7 +47,7 @@ export class PortableConnectorWorkspaceState {
   get deletionError(): string | undefined { return this.#deletionError; }
   get canDelete(): boolean {
     return this.selectedId !== undefined && !this.deleting && !this.#pendingPublication &&
-      !this.configurationWizard?.saving && !this.#configurationBusy && !this.runtime?.writing && !this.revision?.busy && !this.#targetPending;
+      !this.configurationWizard?.saving && !this.#configurationBusy && !this.runtime?.writing && !this.revision?.busy;
   }
   get selectedId(): string | undefined {
     return this.configuration?.connector.id === this.#deletedId ? undefined : this.configuration?.connector.id;
@@ -73,7 +71,7 @@ export class PortableConnectorWorkspaceState {
     if (!data.selected) return;
     const id = data.selected.id;
     const runtime = new PortableRuntimeState(
-      id, api, () => this.configurationWizard?.saving === true || this.#configurationBusy || this.revision?.busy === true || this.#pendingDeletion !== undefined || this.#targetPending,
+      id, api, () => this.configurationWizard?.saving === true || this.#configurationBusy || this.revision?.busy === true || this.#pendingDeletion !== undefined,
       () => this.revision?.invalidate(),
       () => { void this.revision?.reload(); }
     );
@@ -81,20 +79,18 @@ export class PortableConnectorWorkspaceState {
     this.configuration = new PortableConfigurationState(
       data.selected,
       api.configuration,
-      () => runtime.writing || this.revision?.busy === true || this.#pendingDeletion !== undefined || this.#targetPending,
+      () => runtime.writing || this.revision?.busy === true || this.#pendingDeletion !== undefined,
       () => runtime.requiresConfigurationCheck
     );
     this.tools = new PortableToolsState(id, api, (name) => runtime.toolSettings.activationEnabled(name));
     this.revision = new PortableRevisionState(
       id, api,
       () => this.configurationWizard?.saving === true || this.#configurationBusy || runtime.writing || this.#pendingPublication !== undefined ||
-        this.#pendingDeletion !== undefined || this.#targetPending,
+        this.#pendingDeletion !== undefined,
       (signal) => this.#refreshDetail(signal)
     );
     this.editors = targetEditors(
-      id, api,
-      () => this.#configurationBusy || runtime.writing || this.revision?.busy === true || this.#pendingPublication !== undefined || this.#pendingDeletion !== undefined,
-      () => this.configurationWizard?.revisionChanged()
+      () => this.#configurationBusy || runtime.writing || this.revision?.busy === true || this.#pendingPublication !== undefined || this.#pendingDeletion !== undefined
     );
     this.configurationWizard = new PortableConfigurationWizardState(this.configuration, this.editors, async () => {
       const revision = this.revision;
@@ -110,7 +106,7 @@ export class PortableConnectorWorkspaceState {
 
   async #refreshDetail(signal: AbortSignal): Promise<boolean> {
     this.configuration?.invalidate();
-    for (const { editor } of this.editors) void editor.load();
+    for (const { editor } of this.editors) editor.close();
     const results = await Promise.allSettled([
       this.runtime?.refresh(), this.tools?.refresh(), this.#refreshSummary(signal)
     ]);
@@ -195,7 +191,7 @@ export class PortableConnectorWorkspaceState {
     }
     if (request.signal.aborted) return undefined;
     this.cancelDeletion();
-    for (const { editor } of this.editors) editor.dispose();
+    for (const { editor } of this.editors) editor.close();
     this.#deletedId = pending.id;
     const next = this.items[0] ?? this.data.unifiedRows.find((row) => row.kind !== 'portable');
     return next ? connectorWorkspaceHref(next, this.requestedCapability) : resolve(connectorWorkspaceRoutes.portable);
@@ -215,7 +211,7 @@ export class PortableConnectorWorkspaceState {
     this.configuration?.dispose();
     this.runtime?.dispose();
     this.tools?.dispose();
-    for (const { editor } of this.editors) editor.dispose();
+    for (const { editor } of this.editors) editor.close();
   };
 }
 

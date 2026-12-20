@@ -5,7 +5,6 @@ import type { PortableConnectorSummary, PortableConnectorRuntime } from './domai
 
 import type { PortableActiveRevision, PortableRevisionApply, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from './domain/revision.js';
 
-import type { PortableHttpAuthentication, PortableHttpAuthenticationUpdate } from './domain/http-authentication.js';
 
 export interface PortableCapabilities {
   get(kind: 'portable', id: string, include: readonly ['tools'], signal: AbortSignal): Promise<Capabilities<'tools'>>;
@@ -15,9 +14,6 @@ export interface PortableCapabilities {
 export interface PortableConnectors {
   readonly publication: ConnectorPublication;
   readonly capabilities: PortableCapabilities;
-  getHttpAuthentication(id: string, signal: AbortSignal): Promise<PortableHttpAuthentication>;
-  saveHttpAuthentication(id: string, targetId: string, value: PortableHttpAuthenticationUpdate, signal: AbortSignal): Promise<void>;
-  removeHttpAuthentication(id: string, targetId: string, expectedActiveRevisionId: string, signal: AbortSignal): Promise<void>;
   readonly inventory: { get(kind: 'portable', id: string, signal: AbortSignal): Promise<PortableConnectorSummary> };
   delete(id: string, signal: AbortSignal): Promise<void>;
   getActiveRevision(id: string, signal: AbortSignal): Promise<PortableActiveRevision>;

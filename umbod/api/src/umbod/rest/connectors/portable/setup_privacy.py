@@ -7,7 +7,10 @@ from umbod.rest.authentication.rest_paths import within_namespace
 from umbod.rest.connectors.proposals import PROPOSALS_PREFIX
 
 from .setup_errors import setup_not_found
-from .setup_routes import HTTP_SETUP_PREFIX
+from .setup_routes import PORTABLE_SETUP_PREFIX
+
+
+_PRIVATE_SETUP_PREFIXES = (PORTABLE_SETUP_PREFIX, PROPOSALS_PREFIX, "/connectors/portable/http-setup")
 
 
 class SetupPrivacyMiddleware:
@@ -17,7 +20,7 @@ class SetupPrivacyMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not any(
             within_namespace(get_route_path(scope), f"/api/admin{prefix}")
-            for prefix in (HTTP_SETUP_PREFIX, PROPOSALS_PREFIX)
+            for prefix in _PRIVATE_SETUP_PREFIXES
         ):
             await self._app(scope, receive, send)
             return

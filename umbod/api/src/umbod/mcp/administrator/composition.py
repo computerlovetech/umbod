@@ -53,6 +53,10 @@ from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, Data
 from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration
 from umbod.core.connectors.portable.managed.factory import create_managed_portable_administration
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.binding_management import BindingManagement
+from umbod.core.connectors.portable.managed.http_binding_management import http_binding_management
+from umbod.core.connectors.portable.managed.inventory_registry import MANAGED_TARGETS
+from umbod.core.connectors.portable.managed.pinned_source import find_pinned_targets
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.setup import create_portable_setup, utc_now
 from umbod.core.diagnostics import ApplicationFailure
@@ -249,7 +253,7 @@ async def register_administrator_tools(
         downstream=DownstreamSetupService(database, clock=utc_now),
         portable_access=access.check_access,
     )
-    inspector = ConnectorSetupInspector(database, native_setup, access.check_access)
+    inspector = ConnectorSetupInspector(database, native_setup)
     visibility = await _register_administrator_operations(
         registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
         personal_connections=personal_connections,
@@ -383,6 +387,8 @@ async def _register_administrator_operations(
         InternalExposureOperations(access, InternalExposureSettings(database)),
         publication=PublicationOperations(publishers, publishing),
         deletion=ConnectorDeletion(database),
+        setup=setup,
+        bindings=BindingManagement(database, MANAGED_TARGETS, find_pinned_targets, http_binding_management(http_store)),
         confirmation=administrator_confirmation,
         grants=grants,
         namespace_deletion=AdministratorNamespaceDeletion(access, namespaces, administrator_confirmation),

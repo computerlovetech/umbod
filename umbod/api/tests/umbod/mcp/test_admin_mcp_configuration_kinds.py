@@ -157,7 +157,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         Mock(),
         Mock(),
         Mock(),
-        downstream=Mock(), deletion=Mock(), confirmation=Mock(), grants=Mock(), namespace_deletion=Mock(),
+        downstream=Mock(), setup=Mock(access=Mock(has_author=Mock(return_value=False))), bindings=Mock(), deletion=Mock(), confirmation=Mock(), grants=Mock(), namespace_deletion=Mock(),
         publication=PublicationOperations(ConnectorPublishers(publisher, publisher), publishing),
     )
     facade = AdministratorOperationFacade(services)
@@ -212,7 +212,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
                 apply_arguments(target, {"operations": operations}),
             )
             updated = result.structured_content["result"]["result"]
-            state = {**updated, "can_publish": True, "diagnostic": "ready", "publication_state": "unpublished"}
+            state = {**updated, "setup": "not_available", "can_publish": True, "diagnostic": "ready", "publication_state": "unpublished"}
             events = await event_stream.list_after(0, 100)
             assert [event.event.event_type for event in events] == [
                 "connector.invocation_policy.changed",

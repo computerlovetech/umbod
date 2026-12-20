@@ -6,11 +6,11 @@ description: Administrator configuration checks, revision review and application
 
 # REST interface
 
-- [Canonical routes](./routes.py) — Registers target routes and manages runtime state, revision review and application.
+- [Canonical routes](./routes.py) — Manages runtime state, revision review and application.
+- [configuration.py](./configuration.py) — Reads settings and target metadata together. Saves check the configuration revision, active pin and binding versions in one transaction.
 - [target_interfaces.py](./target_interfaces.py) — Composes typed target adapters, request limits, approval mappings and revision inputs.
-- [http_routes.py](./http_routes.py) — Registers the HTTP authentication read, replacement and removal endpoints.
 - [http_models.py](./http_models.py) — HTTP authentication metadata, write-only credentials, safe error locations and revision dependencies.
-- [Setup handoff routes](./setup_routes.py) — Maps portable reviews, validates approvals and handles explicit publication against the reviewed revision.
+- [Setup handoff routes](./setup_routes.py) — Maps reviews and validates approvals. The setup publication route checks the reviewed revision and saved receipt.
 
 # Files
 - [dependencies.py](./dependencies.py) — Resolves administrator identity and injects request-scoped stores into shared portable administration.

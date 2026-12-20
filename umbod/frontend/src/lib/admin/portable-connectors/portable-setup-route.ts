@@ -41,7 +41,7 @@ export class PortableSetupRoute implements PortableSetup {
     if (!portableSetupIdSchema.safeParse(setupId).success) return 'rejected';
     try {
       await this.transport.request({
-        method: 'POST', path: `/admin/connectors/portable/http-setup/${encodeURIComponent(setupId)}/publish`, signal, privateSameOrigin: true, expectedStatus: 204,
+        method: 'POST', path: `/admin/connectors/portable/setup/${encodeURIComponent(setupId)}/publish`, signal, privateSameOrigin: true, expectedStatus: 204,
         requestBody: {
           kind: 'json', schema: publicationSchema,
           value: { connector_id: connectorId, active_revision_id: activeRevisionId }

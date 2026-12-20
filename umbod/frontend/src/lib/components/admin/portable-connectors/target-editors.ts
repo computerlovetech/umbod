@@ -1,35 +1,34 @@
 import type { Component } from 'svelte';
-import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
+import { emptyTargetChanges, type PortableConfigurationChanges } from '#lib/admin/portable-connectors/domain/schemas.js';
+import type { PortableConnectorConfiguration } from '#lib/admin/portable-connectors/domain/schemas.js';
 import { targetViews } from '#lib/components/domains/connectors/portable/target-views.js';
 import PortableConnectorHttpAuthentication from './PortableConnectorHttpAuthentication.svelte';
 import { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
 
+export type TargetChanges = Omit<PortableConfigurationChanges, 'configuration' | 'expected_revision'>;
+
 export interface TargetEditor {
   readonly visible: boolean;
-  readonly loading: boolean;
-  readonly discoveryFailed: boolean;
-  readonly pending: boolean;
   readonly busy: boolean;
   readonly valid: boolean;
   readonly changed: boolean;
-  readonly open: () => () => void;
+  readonly accept: (snapshot: PortableConnectorConfiguration, saved: boolean) => void;
   readonly close: () => void;
-  readonly dispose: () => void;
-  readonly clearDrafts: () => void;
-  readonly load: () => Promise<void>;
-  readonly save: () => Promise<boolean>;
+  readonly clearSecrets: () => void;
+  readonly activeRevision: string | undefined;
+  readonly apply: (command: TargetChanges) => TargetChanges;
 }
 
 type Registration = {
   kind: string;
   label: string;
-  View: Component<{ editor: TargetEditor; reload: () => Promise<void>; disabled: boolean }>;
-  create: (id: string, api: PortableConnectors, blocked: () => boolean, revisionChanged: () => void) => TargetEditor;
+  View: Component<{ editor: TargetEditor; disabled: boolean }>;
+  create: (blocked: () => boolean) => TargetEditor;
 };
 
 const editors = targetViews<Registration>({
   kind: 'http', label: 'HTTP authentication', View: PortableConnectorHttpAuthentication,
-  create: (id, api, blocked, revisionChanged) => new PortableHttpAuthenticationState(id, api, blocked, revisionChanged)
+  create: (blocked) => new PortableHttpAuthenticationState(blocked)
 });
 
 export type EditorStep = Readonly<{
@@ -38,6 +37,12 @@ export type EditorStep = Readonly<{
   View: Registration['View'];
   editor: TargetEditor;
 }>;
+
+export function targetChanges(steps: readonly EditorStep[]): TargetChanges | undefined {
+  const revision = steps[0]?.editor.activeRevision;
+  if (!revision || steps.some(({ editor }) => !editor.valid || editor.busy || editor.activeRevision !== revision)) return undefined;
+  return steps.reduce<TargetChanges>((command, { editor }) => editor.apply(command), emptyTargetChanges(revision));
+}
 
 export function targetEditors(...args: Parameters<Registration['create']>): readonly EditorStep[] {
   return editors.map(({ kind, label, View, create }) => ({ kind, label, View, editor: create(...args) }));

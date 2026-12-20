@@ -10,26 +10,18 @@ from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorU
 from umbod.core.connectors.downstream_mcp.probe import DownstreamConnectorValidationError
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.core.connectors.portable.managed.catalog_models import (
-    ConfigurationFieldRejection,
-    ConfigurationRejection,
-    ManagedConnectorConfiguration,
     SavedConfiguration,
-    StaleConfiguration,
-)
-from umbod.core.connectors.portable.managed.configuration_schema import (
-    MAX_CONFIGURATION_FIELDS,
-    MAX_CONFIGURATION_VALUE_LENGTH,
 )
 
 from .configuration_contract import (
     ConfigurationConflictResponse, ConfigurationInput, ConfigurationResponse, ConfigurationValidationResponse,
-    downstream_response, native_response, native_schema, portable_response,
+    downstream_response, native_response, native_schema,
 )
-from .configuration_dependencies import Factories, Form, get_configuration_form, get_configuration_writer
+from .configuration_dependencies import Factories, Form, get_configuration_form, get_configuration_writer, get_native_form
 from .downstream_mcp.errors import present_downstream_mcp_error
 from .downstream_mcp.schemas import BearerConfigurationRequest, ConnectorConfigurationRequest
+from .portable.configuration import CHANGES_BODY, MAX_PORTABLE_BYTES, read_portable_configuration, rejection, save_portable_changes
 from .portable.dependencies import PortableTarget, portable_administration
-from .portable.diagnostics import PortableRecheckDiagnostics
 from .portable.request_body import decode_json_object, json_object
 from .portable.routes import PortableCatalogRoute
 
@@ -38,7 +30,12 @@ class ConfigurationRoute(PortableCatalogRoute):
     validation_error_code = "invalid_configuration_request"
 
 
-router = APIRouter(
+router = APIRouter(tags=["connector configuration"], route_class=PortableCatalogRoute)
+_PORTABLE = "/connectors/portable/{connector_id}/configuration"
+router.add_api_route(_PORTABLE, read_portable_configuration, methods=["GET"])
+router.add_api_route(_PORTABLE, save_portable_changes, methods=["PUT"], openapi_extra=CHANGES_BODY)
+
+forms = APIRouter(
     prefix="/connectors/{connector_kind}/{connector_id}/configuration",
     tags=["connector configuration"], route_class=ConfigurationRoute,
     responses={
@@ -47,9 +44,8 @@ router = APIRouter(
     },
 )
 FormAccess = Annotated[Form, Depends(get_configuration_form)]
-Writer = Annotated[Form | DownstreamConnectorUpdater, Depends(get_configuration_writer)]
+Writer = Annotated[NativeConfiguration | DownstreamConnectorUpdater, Depends(get_configuration_writer)]
 _DOWNSTREAM = TypeAdapter(ConnectorConfigurationRequest)
-_MAX_PORTABLE_BYTES = MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 320) + 1024
 _BODY = {"requestBody": {"required": True, "content": {
     "application/json": {"schema": ConfigurationInput.model_json_schema()},
 }}}
@@ -63,17 +59,15 @@ def _conflict() -> HTTPException:
     return HTTPException(409, detail={"code": "configuration_changed"})
 
 
-@router.get("")
-async def read_configuration(target: FormAccess) -> ConfigurationResponse:
-    if isinstance(target, PortableTarget):
-        return portable_response(await target.catalog.read_configuration(target.identifier))
+@forms.get("")
+async def read_configuration(target: Annotated[NativeConfiguration, Depends(get_native_form)]) -> ConfigurationResponse:
     try:
         return native_response(target, native_schema(target.definition.configuration_schema), await target.read())
     except ConfigurationConflict:
         raise _conflict() from None
 
 
-@router.post("/validations", openapi_extra=_BODY)
+@forms.post("/validations", openapi_extra=_BODY)
 async def check_configuration(
     target: FormAccess, request: Request, factories: Factories,
 ) -> ConnectorConfigurationCheckResult:
@@ -87,16 +81,16 @@ async def check_configuration(
         except ValidationError as error:
             raise _field_errors(error) from None
     administration = await portable_administration(target.catalog, factories, request)
-    await _portable_revision(target, body)
+    await _check_portable_revision(target, body)
     checked = await administration.check_configuration(target.identifier, body.configuration)
     if not isinstance(checked, PortableCheck):
-        raise _rejection(checked)
+        raise rejection(checked)
     return ConnectorConfigurationCheckResult.model_validate(checked.model_dump())
 
 
-@router.put("", openapi_extra=_BODY)
+@forms.put("", openapi_extra=_BODY)
 async def save_configuration(
-    connector_id: str, target: Writer, request: Request, factories: Factories, diagnostics: PortableRecheckDiagnostics,
+    connector_id: str, target: Writer, request: Request,
 ) -> ConfigurationResponse:
     body = await _input(request, target)
     if isinstance(target, NativeConfiguration):
@@ -108,20 +102,6 @@ async def save_configuration(
         except ValidationError as error:
             raise _field_errors(error) from None
         return native_response(target, native_schema(target.definition.configuration_schema), saved)
-    if isinstance(target, PortableTarget):
-        administration = await portable_administration(target.catalog, factories, request)
-        revision = await _portable_revision(target, body)
-        try:
-            updated = await target.catalog.replace_if_current(
-                target.identifier, body.configuration, expected_revision=revision,
-            )
-        except StaleConfiguration:
-            raise _conflict() from None
-        if not isinstance(updated, ManagedConnectorConfiguration):
-            raise _rejection(updated)
-        if await administration.recheck_published_configuration(target.identifier) == "unavailable":
-            diagnostics.report_unavailable()
-        return portable_response(updated)
     return await _save_downstream(target, connector_id, body)
 
 
@@ -164,7 +144,7 @@ def _validate_native(target: NativeConfiguration, body: ConfigurationInput) -> N
             _require_replacement(value)
 
 
-async def _portable_revision(target: PortableTarget, body: ConfigurationInput) -> str:
+async def _check_portable_revision(target: PortableTarget, body: ConfigurationInput) -> None:
     current = await target.catalog.read_configuration(target.identifier)
     if body.expected_revision and body.expected_revision != current.revision:
         raise _conflict()
@@ -172,7 +152,6 @@ async def _portable_revision(target: PortableTarget, body: ConfigurationInput) -
         omitted = current.configuration.values.keys() - body.configuration.keys()
         if any(not field.required and field.name in omitted for field in current.fields):
             raise _conflict()
-    return current.revision
 
 
 async def _input(request: Request, target: Form | DownstreamConnectorUpdater) -> ConfigurationInput:
@@ -181,7 +160,7 @@ async def _input(request: Request, target: Form | DownstreamConnectorUpdater) ->
         raise _invalid()
     try:
         if isinstance(target, PortableTarget):
-            data = await json_object(request, _MAX_PORTABLE_BYTES, too_large_code="configuration_too_large")
+            data = await json_object(request, MAX_PORTABLE_BYTES, too_large_code="configuration_too_large")
         else:
             data = decode_json_object(await request.body())
         candidate = ConfigurationInput.model_validate(data)
@@ -192,15 +171,12 @@ async def _input(request: Request, target: Form | DownstreamConnectorUpdater) ->
         raise _invalid() from None
 
 
-def _rejection(rejection: ConfigurationRejection) -> HTTPException:
-    if isinstance(rejection, ConfigurationFieldRejection):
-        return HTTPException(422, detail={"code": rejection.code, "field": rejection.field_name})
-    return HTTPException(422, detail={"code": "unknown_field"})
-
-
 def _field_errors(error: ValidationError) -> HTTPException:
     details = error.errors(include_input=False, include_context=False, include_url=False)
     for detail in details:
         if detail["type"] not in {"missing", "string_type", "string_too_short", "string_too_long", "literal_error"}:
             detail["msg"] = "Invalid configuration value"
     return HTTPException(422, detail=details)
+
+
+router.include_router(forms)

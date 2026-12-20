@@ -1,4 +1,5 @@
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastmcp import Client
@@ -150,11 +151,24 @@ async def test_deletion_rejects_unauthorized_or_forged_requests_without_promptin
         application(settings, telemetry, provision=register_downstream) as app,
         Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=unexpected) as client,
     ):
+        binding = {
+            "operation": "update_connector_configuration",
+            "connector": {"connector_kind": "portable", "connector_id": f"portable:{uuid4()}"},
+            "delete_portable_target_binding": {
+                "expected_active_revision_id": str(uuid4()), "expected_binding_version": str(uuid4()),
+                "target": {"kind": "http", "target_id": "api"},
+            },
+        }
         requests = [
+            {**binding, "approved": True},
+            {**binding, "delete_portable_target_binding": {
+                **binding["delete_portable_target_binding"], "target": {"kind": "http", "target_id": "api", "bearer_token": "invalid"},
+            }},
+            {**binding, "desired_state": {}},
             {**DELETE, "approved": True},
             {**DELETE, "connector": {**DOWNSTREAM, "connector_kind": "native"}},
             {**DELETE, "connector": {**DOWNSTREAM, "endpoint_url": "https://invalid.example"}},
-        ] if administrator else [DELETE]
+        ] if administrator else [DELETE, binding]
         for request in requests:
             assert (await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)).is_error
         if administrator:

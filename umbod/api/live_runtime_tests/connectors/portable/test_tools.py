@@ -20,7 +20,8 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.exposure import Exposure, change_exposure
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
-    _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SUBMIT, _VALIDATE, failure_code, set_portable_authoring,
+    _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SUBMIT, _VALIDATE,
+    configuration_changes, failure_code, set_portable_authoring,
 )
 
 pytestmark = pytest.mark.parametrize("exposure", [
@@ -297,7 +298,9 @@ async def _exercise_live_apply(
     endpoint = f"{_CATALOG}/{connector_id}"
     tool_name = f"portable.{UUID(connector_id).hex}.{_OPERATION}"
     configuration = {"mode": "ready"}
-    checked(api.put(f"{endpoint}/configuration", json={"configuration": configuration}))
+    configuration_url = f"{endpoint}/configuration"
+    form = checked(api.get(configuration_url))
+    checked(api.put(configuration_url, json={**configuration_changes(form), "configuration": configuration}))
     checked(api.post(f"{endpoint}/publish"))
     activation = checked(api.patch(f"{endpoint}/capabilities?include=tools", json={"operations": [{
         "operation": "set_capability_activation", "capability_kind": "tool", "capability_key": _OPERATION, "activation_status": "enabled",
@@ -458,10 +461,12 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
             assert initial["tools"][0]["enabled"] is False
             assert initial["diagnostic"] == "not_configured"
             assert checked(api.post(f"{endpoint}/configuration/validations", json={"configuration": {}}))["valid"] is True
-            assert checked(second_api.get(f"{endpoint}/configuration"))["configured"] is False
+            configuration_url = f"{endpoint}/configuration"
+            form = checked(second_api.get(configuration_url))
+            assert form["configured"] is False
             assert checked(second_api.get(f"{endpoint}/runtime")) == initial
             try:
-                checked(api.put(f"{endpoint}/configuration", json={"configuration": {}}))
+                saved = checked(api.put(configuration_url, json={**configuration_changes(form), "configuration": {}}))
                 set_grant(api, connector_id, "enabled")
                 direct = PortableToolAccess(public_admin, "direct", connector_id)
                 await direct.wait_for_tool(tool_name, visible=False)
@@ -556,13 +561,13 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
                 await second_worker_tools.assert_pinned_result(tool_name)
 
-                offline = checked(api.put(f"{endpoint}/configuration", json=proposal))
+                offline = checked(api.put(configuration_url, json={**configuration_changes(saved), **proposal}))
                 not_ready = checked(second_api.get(f"{endpoint}/runtime"))
                 assert not_ready["published"] and not not_ready["ready"]
                 assert not_ready["diagnostic"] == "rejected"
                 await second_worker_tools.assert_denied(tool_name)
                 await wait_on_both_workers(visible=False)
-                checked(api.put(f"{endpoint}/configuration", json={"configuration": {}, "expected_revision": offline["revision"]}))
+                checked(api.put(configuration_url, json={**configuration_changes(offline), "configuration": {}}))
                 await second_worker_tools.wait_for_tool(tool_name, visible=True)
 
                 set_activation("disabled")

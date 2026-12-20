@@ -34,15 +34,15 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
         token = proxy_token(url, runtime_endpoints.bearer_token, identity)
         async with mcp_client(url, token) as author:
             inspection = await author.call_tool("admin_inspect", {"request": {
-                "operation": "inspect_existing", "connector": CONNECTOR,
+                "operation": "read_connector_configuration", "connector": CONNECTOR,
             }})
             assert inspection.structured_content is not None
-            snapshot = inspection.structured_content["result"]["result"]
+            snapshot = inspection.structured_content["result"]["result"]["setup"]
             assert snapshot["configuration_saved"]
             assert snapshot["fields"] == [{"name": "instance_name", "type": "string", "required": True, "secret": False}]
             key = str(uuid4())
             prepared = await author.call_tool("admin_apply", {"request": {
-                "operation": "prepare_connector_setup",
+                "operation": "update_connector_configuration",
                 "proposal": {
                     "operation": "configure", "connector": CONNECTOR, "expected_revision": snapshot["revision"],
                     "configuration": {"settings": {"instance_name": "Suggested"}}, "idempotency_key": key,

@@ -21,9 +21,9 @@ from .setup_errors import invalid_setup_request, setup_not_found, setup_unavaila
 from .setup_models import SetupApproval, SetupPublication, SetupResponse, approval_error_details, setup_response
 
 
-HTTP_SETUP_PREFIX = "/connectors/portable/http-setup"
+PORTABLE_SETUP_PREFIX = "/connectors/portable/setup"
 router = APIRouter(
-    prefix=HTTP_SETUP_PREFIX,
+    prefix=PORTABLE_SETUP_PREFIX,
     route_class=PortableCatalogRoute,
     tags=["portable connector setup"],
     dependencies=[Depends(require_setup_access), Depends(require_portable_setup_access)],
@@ -55,7 +55,7 @@ async def _setup_body(request: Request, limit: int) -> object:
     if len(content_types) != 1 or content_types[0].partition(";")[0].strip().lower() != "application/json":
         raise invalid_setup_request()
     try:
-        return await json_object(request, limit, too_large_code="invalid_http_setup_request")
+        return await json_object(request, limit, too_large_code="invalid_connector_setup_request")
     except (ValueError, RecursionError, ClientDisconnect):
         raise invalid_setup_request() from None
 
@@ -108,7 +108,7 @@ async def approve_portable_setup(
     "/{setup_id}/publish", status_code=204, openapi_extra=_json_request(SetupPublication),
     responses={409: {"description": "Connector not eligible for publication"}},
 )
-async def publish_http_setup(
+async def publish_portable_setup(
     setup_id: str, request: Request, administration: PortableAdministrationAccess,
 ) -> None:
     identifier = parse_setup_id(setup_id)

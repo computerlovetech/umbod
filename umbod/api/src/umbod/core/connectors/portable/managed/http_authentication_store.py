@@ -32,7 +32,9 @@ from .pinned_source import (
     find_pinned_targets, require_pinned_read,
 )
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
-from .target_binding_store import StaleBindingRevision, UndeclaredBindingTarget, locked_binding
+from .target_binding_store import (
+    BindingChange, RemoveBinding, StaleBindingRevision, UndeclaredBindingTarget, binding_changes, locked_binding,
+)
 from .target_readiness import bindings_ready
 from .schema import (
     HTTP_AUTHENTICATION_CONNECTOR_ID,
@@ -183,10 +185,25 @@ class DatabasePortableHttpAuthenticationStore:
                 raise PortableHttpAuthorizationUnavailable()
         await self._install_binding(session, target, authentication, declaration)
 
-    async def delete(self, key: PortableHttpAuthenticationKey) -> None:
+    async def delete_version(self, key: PortableHttpAuthenticationKey, expected_version: UUID) -> None:
         async with self._locked_target(key) as (session, target, _):
-            await HTTP_BINDINGS.remove(session, target)
-            await emit_provider_change(session, key.connector_id, providers=(), revoked=(key.target_id,))
+            row = await HTTP_BINDINGS.credentials.find(session, target)
+            if row is None or row.version != str(expected_version):
+                raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.STALE)
+            await self._remove_in_session(session, target)
+
+    async def _remove_in_session(self, session: DatabaseSession, target: ManagedTargetKey) -> None:
+        await HTTP_BINDINGS.remove(session, target)
+        await emit_provider_change(session, UUID(target.connector_id), providers=(), revoked=(target.target_id,))
+
+    def changes(
+        self, edits: Mapping[str, PortableHttpAuthentication | RemoveBinding], expected_versions: Mapping[str, UUID],
+    ) -> BindingChange:
+        return binding_changes(
+            HTTP_INVENTORY, edits, self.save_in_session, self._remove_in_session,
+            lambda: PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED),
+            expected_versions, _binding_versions,
+        )
 
     async def bearer_token_for(self, key: PortableHttpAuthenticationKey, version: UUID) -> SecretStr:
         row = await self._credential_row(key, version, "bearer")
@@ -315,6 +332,11 @@ class DatabasePortableHttpAuthenticationStore:
             raise ManagedCatalogUnavailable() from None
         except Exception:
             raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED) from None
+
+
+async def _binding_versions(session: ReadSession, connector_id: UUID, revision_id: UUID) -> dict[str, UUID]:
+    rows = await HTTP_BINDINGS.credentials.for_revision(session, connector_id, revision_id)
+    return {row.target_id: _decode_metadata(row)[1] for row in rows}
 
 
 async def _read_credential(

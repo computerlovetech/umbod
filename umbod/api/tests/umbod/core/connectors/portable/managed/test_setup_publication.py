@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 
+from tests.support.portable_configuration import save_settings
 from tests.support.portable_revision_application import (
     AUTHOR, CANDIDATE_SOURCE, SAVED_VALUES, RevisionApplyScenario, RevisionTestRuntime,
 )
@@ -77,7 +78,7 @@ async def test_publish_setup_rechecks_configuration_and_requires_the_expected_pi
 async def test_pending_setup_cannot_publish_an_independently_configured_connector(
     administration: ManagedPortableAdministration, scenario: RevisionApplyScenario, review: WaitingForUser,
 ) -> None:
-    await scenario.catalog.replace_configuration(review.connector_id, SAVED_VALUES)
+    await save_settings(scenario.database, review.connector_id, SAVED_VALUES)
     await scenario.http.put(PortableHttpAuthenticationKey(review.connector_id, review.active_revision_id, "tracker"), _PUBLIC)
     with pytest.raises(PortableRuntimeConflict) as conflict:
         await administration.publish_setup(review.connector_id, review.setup_id, review.active_revision_id)
@@ -87,10 +88,11 @@ async def test_pending_setup_cannot_publish_an_independently_configured_connecto
     assert (await administration.runtime_state(review.connector_id)).published
 
 
-async def test_replacing_identical_settings_invalidates_publication_before_runtime_check(
+async def test_changing_and_restoring_settings_invalidates_publication_before_runtime_check(
     administration: ManagedPortableAdministration, scenario: RevisionApplyScenario, approved: WaitingForUser,
 ) -> None:
-    await scenario.catalog.replace_configuration(approved.connector_id, SAVED_VALUES)
+    await save_settings(scenario.database, approved.connector_id, {"workspace": "intervening"})
+    await save_settings(scenario.database, approved.connector_id, SAVED_VALUES)
     with pytest.raises(PortableRuntimeConflict) as conflict:
         await administration.publish_setup(approved.connector_id, approved.setup_id, approved.active_revision_id)
     assert conflict.value.reason == "unchecked"

@@ -4,6 +4,11 @@ from umbod.core.administrator import AdministratorChanges, AdministratorDiscover
 
 from umbod.core.administrator.connector_deletion import ConnectorDeletion
 
+from umbod.core.connectors.portable.managed.binding_management import BindingManagement
+from umbod.core.connectors.portable.managed.http_binding_management import HttpBindingMetadata as BindingMetadata
+
+from umbod.mcp.connector_setup import ConnectorSetup
+
 from .confirmation import AdministratorConfirmation
 from .downstream import DownstreamOperations
 from .grants import AdministratorGrantOperations
@@ -28,6 +33,8 @@ class AdministratorServices:
     publication: PublicationOperations
     downstream: DownstreamOperations
     deletion: ConnectorDeletion
+    setup: ConnectorSetup
+    bindings: BindingManagement[BindingMetadata]
     confirmation: AdministratorConfirmation
     grants: AdministratorGrantOperations
     namespace_deletion: AdministratorNamespaceDeletion

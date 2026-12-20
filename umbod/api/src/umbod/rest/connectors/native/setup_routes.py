@@ -84,7 +84,7 @@ async def _approval(request: Request) -> NativeApproval:
     if len(types) != 1 or types[0].partition(";")[0].strip().lower() != "application/json":
         raise invalid_setup_request()
     try:
-        body = await json_object(request, _APPROVAL_LIMIT, too_large_code="invalid_http_setup_request")
+        body = await json_object(request, _APPROVAL_LIMIT, too_large_code="invalid_connector_setup_request")
         return NativeApproval.model_validate(body)
     except (ValueError, RecursionError, ClientDisconnect):
         raise invalid_setup_request() from None

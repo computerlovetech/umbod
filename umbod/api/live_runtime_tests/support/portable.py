@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastmcp.client.client import CallToolResult
@@ -23,6 +24,19 @@ _FIXTURE_DIRECTORY = (
 )
 _SOURCE_FIXTURE = _FIXTURE_DIRECTORY / "issue_tracker.py"
 _CONFIGURATION_PROBE = _FIXTURE_DIRECTORY / "configuration_probe.py"
+
+
+def configuration_changes(form: dict[str, Any], **http_targets: object) -> dict[str, object]:
+    authentication = form["http_authentication"]
+    return {
+        "expected_revision": form["revision"],
+        "expected_active_revision_id": authentication["active_revision_id"],
+        "http_targets": http_targets,
+        "expected_http_versions": {
+            target["target_id"]: target["version"] for target in authentication["targets"]
+            if target["target_id"] in http_targets and "version" in target
+        },
+    }
 
 
 def portable_authoring_enabled(api: httpx.Client) -> bool:

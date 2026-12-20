@@ -10,6 +10,7 @@ description: Domain handlers and registration for discovery, inspection and chan
 - [__init__.py](./__init__.py) — Combines domain registrations into the three tool registries. Add new domains here, not in the dispatcher.
 - [discovery.py](./discovery.py) — Connector and group inventory, permission targets, published skills, registry search, observed users and namespaces.
 - [connectors.py](./connectors.py) — Configuration and publication handlers with readiness checks for native, downstream and portable connectors.
+- [bindings.py](./bindings.py) — Adds pinned binding readiness and setup requirements to configuration reads. Registers version-bound removal as a direct, human-confirmed configuration change.
 - [deletion.py](./deletion.py) — Direct, human-confirmed removal of downstream MCP and managed portable connectors.
 - [downstream.py](./downstream.py) — Downstream connectivity, authentication and shared discovery.
 - [exposure.py](./exposure.py) — Internal provider exposure and personal tool activation.

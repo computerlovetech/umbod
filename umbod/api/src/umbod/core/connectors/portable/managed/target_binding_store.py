@@ -1,6 +1,7 @@
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import cast
 from uuid import UUID, uuid4
 
@@ -12,6 +13,7 @@ from umbod.core.persistence import (
 from umbod.proxies import Model
 
 from ..queries import matches_text
+from .catalog_models import StaleConfiguration
 from .inventory_store import InventoryRows
 from .pinned_source import PinnedRead, PinnedTargets, require_pinned_read
 from .target_inventory import InventoryKind, TargetDeclaration
@@ -24,6 +26,44 @@ class StaleBindingRevision(Exception):
 
 class UndeclaredBindingTarget(Exception):
     pass
+
+
+class RemoveBinding(Enum):
+    REMOVE = auto()
+
+
+type BindingChange = Callable[[DatabaseSession, UUID, PinnedTargets], Awaitable[None]]
+
+
+def binding_changes[D: TargetDeclaration, C](
+    kind: InventoryKind[D], changes: Mapping[str, C | RemoveBinding],
+    save: Callable[[DatabaseSession, ManagedTargetKey, C, D], Awaitable[UUID]],
+    remove: Callable[[DatabaseSession, ManagedTargetKey], Awaitable[None]],
+    undeclared: Callable[[], Exception], expected_versions: Mapping[str, UUID],
+    versions: Callable[[ReadSession, UUID, UUID], Awaitable[Mapping[str, UUID]]],
+) -> BindingChange:
+    selected = dict(changes)
+    expected = dict(expected_versions)
+
+    async def apply(session: DatabaseSession, connector_id: UUID, scope: PinnedTargets) -> None:
+        declarations = {target.target_id: target for target in scope.targets.for_kind(kind).declarations}
+        if selected.keys() - declarations.keys():
+            raise undeclared()
+        if not selected and not expected:
+            return
+        if any(name not in expected and change is RemoveBinding.REMOVE for name, change in selected.items()):
+            raise StaleConfiguration()
+        current = await versions(session, connector_id, scope.pin.revision.revision_id)
+        if expected != {name: current[name] for name in selected if name in current}:
+            raise StaleConfiguration()
+        for name, change in selected.items():
+            key = ManagedTargetKey.for_revision(connector_id, scope.pin.revision.revision_id, name)
+            if change is RemoveBinding.REMOVE:
+                await remove(session, key)
+            else:
+                await save(session, key, change, declarations[name])
+
+    return apply
 
 
 @asynccontextmanager

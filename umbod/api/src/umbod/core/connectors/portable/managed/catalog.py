@@ -4,7 +4,6 @@ from uuid import UUID
 from .catalog_models import (
     ConfigurationCheckResult,
     ConfigurationFieldRejection,
-    ConfigurationReplacementResult,
     ManagedConfigurationField,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
@@ -38,16 +37,6 @@ class PortableConnectorCatalog:
 
     async def read_active_revision_id(self, connector_id: UUID) -> UUID:
         return await self._store.read_active_revision_id(connector_id)
-
-    async def replace_configuration(
-        self, connector_id: UUID, values: Mapping[str, object],
-    ) -> ConfigurationReplacementResult:
-        return await self._store.replace_configuration(connector_id, values)
-
-    async def replace_if_current(
-        self, connector_id: UUID, values: Mapping[str, object], *, expected_revision: str,
-    ) -> ConfigurationReplacementResult:
-        return await self._store.replace_if_current(connector_id, values, expected_revision=expected_revision)
 
 
 def check_configuration(

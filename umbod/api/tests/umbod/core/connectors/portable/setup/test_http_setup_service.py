@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
+from tests.support.portable_configuration import save_settings
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher
 from tests.support.portable_inventory import http_inventory
@@ -19,7 +20,8 @@ from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts,
 )
 from umbod.core.connectors.portable.managed.catalog_models import SavedConfiguration
-from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.catalog_store import ConfigurationSnapshot, DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.factory import create_target_readiness
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication, PortableHttpAuthenticationKey, UnauthenticatedPortableHttp,
@@ -146,6 +148,27 @@ _SETTINGS = (
 )
 
 
+async def test_editing_an_unrelated_target_preserves_checked_settings_and_setup_receipt(
+    setup: Setup, service: PortableSetupService, review: WaitingForUser,
+) -> None:
+    ready = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {}, valid_defaults)
+    assert isinstance(ready, Ready)
+    catalog = DatabaseManagedConnectorCatalogStore(setup.database)
+    current = await catalog.read_configuration(review.connector_id)
+    readiness = DatabaseManagedPortableReadinessStore(setup.database)
+    before = await readiness.read_ready_configuration(review.connector_id)
+
+    saved = await catalog.replace_with_targets(
+        review.connector_id, {}, expected_revision=current.revision, expected_active_revision_id=review.active_revision_id,
+        targets=create_target_readiness(setup.database, setup.store), changes=(setup.store.changes({"photos": _PUBLIC}, {}),),
+    )
+
+    assert isinstance(saved, ConfigurationSnapshot) and saved.settings == current
+    assert await readiness.read_ready_configuration(review.connector_id) == before
+    assert await service.receipt_by_id(review.setup_id) == ready
+    assert (await setup.store.read(review.connector_id)).ready
+
+
 async def test_header_target_requires_header_authentication_at_proposal_and_approval() -> None:
     headers = {"key": "X-API-Key", "account": "X-Account"}
     setup = await _setup('{"type":"object","properties":{},"additionalProperties":false}', ("listings",), **headers)
@@ -208,7 +231,9 @@ async def test_settings_only_with_empty_suggestions_validates_and_tracks_saved_g
     assert (await catalog.read_configuration(review.connector_id)).configuration == SavedConfiguration(values)
     await DatabaseManagedPortableReadinessStore(setup.database).begin_configuration_check(review.connector_id)
     assert await service.status_by_id(review.setup_id) == ready
-    await catalog.replace_configuration(review.connector_id, values)
+    await save_settings(setup.database, review.connector_id, values)
+    assert await service.status_by_id(review.setup_id) == ready
+    await save_settings(setup.database, review.connector_id, {**values, "team": "red"})
     changed = await service.status_by_id(review.setup_id)
     assert isinstance(changed, NeedsAttention) and changed.reason == "configuration_changed"
 
@@ -218,7 +243,7 @@ async def test_review_cannot_silently_remove_a_saved_optional_setting() -> None:
     service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     values = {"team": "red", "region": "west"}
-    await catalog.replace_configuration(setup.command.connector_id, values)
+    await save_settings(setup.database, setup.command.connector_id, values)
     proposal = await service.prepare(replace(setup.command, targets=(), configuration={"team": "blue"}))
     assert isinstance(proposal, WaitingForUser)
     review = await service.status_by_id(proposal.setup_id)
@@ -233,7 +258,7 @@ async def test_only_browser_review_merges_saved_settings_with_suggestions() -> N
     setup = await _setup(_SETTINGS)
     service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
-    await catalog.replace_configuration(setup.command.connector_id, {"team": "red", "region": "west"})
+    await save_settings(setup.database, setup.command.connector_id, {"team": "red", "region": "west"})
     command = replace(setup.command, configuration={"team": "blue"})
     proposal = await service.prepare(command)
     assert isinstance(proposal, WaitingForUser) and proposal.configuration == command.configuration
@@ -252,14 +277,15 @@ async def test_empty_settings_only_request_reviews_saved_values_and_detects_conc
     service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     values = {"team": "red", "region": "west"}
-    await catalog.replace_configuration(setup.command.connector_id, values)
+    await save_settings(setup.database, setup.command.connector_id, values)
     proposal = await service.prepare(replace(setup.command, targets=()))
     assert isinstance(proposal, WaitingForUser) and proposal.needs_configuration and not proposal.configuration
     assert await service.receipt_by_id(proposal.setup_id) == proposal
     assert await service.status_by_id(proposal.setup_id) == replace(proposal, configuration=values)
 
     async def concurrent(connector_id: UUID, _values: dict[str, str]) -> bool:
-        await catalog.replace_configuration(connector_id, values)
+        await save_settings(setup.database, connector_id, {**values, "team": "green"})
+        await save_settings(setup.database, connector_id, values)
         return True
 
     result = await service.approve(proposal.setup_id, {}, {**values, "team": "blue"}, concurrent)
@@ -272,7 +298,7 @@ async def test_target_only_replacement_preserves_saved_configuration_and_require
     service = create_portable_setup(setup.database, setup.store, clock=lambda: setup.now)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     values = {"team": "red", "region": "west"}
-    await catalog.replace_configuration(setup.command.connector_id, values)
+    await save_settings(setup.database, setup.command.connector_id, values)
     await setup.store.put(setup.key, _PRIVATE)
     command = replace(setup.command, targets=(replace(setup.command.targets[0], action="replace"), _PHOTOS))
     review = await service.prepare(command)
@@ -338,7 +364,8 @@ async def test_second_target_change_during_runtime_check_invalidates_entire_revi
     async def concurrent(_connector_id: UUID, _values: dict[str, str]) -> bool:
         key = replace(setup.key, target_id="photos")
         await setup.store.put(key, _PRIVATE)
-        await setup.store.delete(key)
+        version = (await setup.store.read(key.connector_id)).configured[key.target_id].version
+        await setup.store.delete_version(key, version)
         return True
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC, "photos": _PRIVATE}), {}, concurrent)
@@ -374,7 +401,7 @@ async def test_concurrent_settings_win_without_leaking_or_binding_unreviewed_con
 
     async def concurrent(connector_id: UUID, values: dict[str, str]) -> bool:
         assert values == {"team": "corrected"}
-        await catalog.replace_configuration(connector_id, {"team": "existing"})
+        await save_settings(setup.database, connector_id, {"team": "existing"})
         return True
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PRIVATE}), {"team": "corrected"}, concurrent)
@@ -402,7 +429,7 @@ async def test_concurrent_admin_save_is_not_replaced_or_marked_ready_by_the_defa
     service: PortableSetupService, setup: Setup, review: WaitingForUser,
 ) -> None:
     async def concurrent_save(connector_id: UUID, _values: dict[str, str]) -> bool:
-        await DatabaseManagedConnectorCatalogStore(setup.database).replace_configuration(connector_id, {})
+        await save_settings(setup.database, connector_id, {})
         return True
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, concurrent_save)
@@ -470,7 +497,8 @@ async def test_administration_add_then_remove_invalidates_pending_link(
 ) -> None:
     await setup.store.put(setup.key, _PRIVATE)
     assert await service.prepare(replace(setup.command, idempotency_key=uuid4())) == SetupFailure("ineligible")
-    await setup.store.delete(setup.key)
+    version = (await setup.store.read(setup.key.connector_id)).configured[setup.key.target_id].version
+    await setup.store.delete_version(setup.key, version)
     result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, valid_defaults)
     assert isinstance(result, NeedsAttention) and result.reason == "binding_changed"
     assert not (await setup.store.read(setup.command.connector_id)).configured

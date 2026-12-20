@@ -6,7 +6,8 @@ import { configurationFor, configurationInputSchema, nativeConfigurationInputSch
 import { connectorConfigurationCheckResultSchema, type ConnectorConfigurationCheckResult } from './connectors';
 import { downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorConfigurationSchema } from './downstream-mcp-connectors';
 import { SchemaValidationError, type Transport } from './infrastructure/transport';
-import { portableConfigurationFor } from './portable-connectors/domain/schemas';
+import { credentialFailure } from './portable-connectors/credential-failure';
+import { portableConfigurationChangesSchema, portableConfigurationFor } from './portable-connectors/domain/schemas';
 
 function configurationPath(kind: ConnectorKind, id: string): string {
   const request = connectorTargetSchema.safeParse({ kind, id });
@@ -14,13 +15,13 @@ function configurationPath(kind: ConnectorKind, id: string): string {
   return `/admin/connectors/${kind}/${encodeURIComponent(id)}/configuration`;
 }
 
-class CheckedConfigurationRoute<Input, Detail, Result> {
+class CheckedConfigurationRoute<Input, Detail, Changes, Result> {
   constructor(
     private readonly transport: Transport,
     private readonly kind: 'native' | 'portable',
     private readonly input: z.ZodType<Input>,
     private readonly detail: (id: string) => z.ZodType<Detail>,
-    private readonly result: (id: string) => z.ZodType<Result>
+    readonly replace: (id: string, value: Changes, signal?: AbortSignal) => Promise<Result>
   ) {}
 
   async get(id: string, signal?: AbortSignal): Promise<Detail> {
@@ -31,13 +32,6 @@ class CheckedConfigurationRoute<Input, Detail, Result> {
     return this.transport.request({
       method: 'POST', path: `${configurationPath(this.kind, id)}/validations`, signal,
       requestBody: { kind: 'json', value, schema: this.input }, outputSchema: connectorConfigurationCheckResultSchema
-    });
-  }
-
-  async replace(id: string, value: Input, signal?: AbortSignal): Promise<Result> {
-    return this.transport.request<Result>({
-      method: 'PUT', path: configurationPath(this.kind, id), signal,
-      requestBody: { kind: 'json', value, schema: this.input }, outputSchema: this.result(id)
     });
   }
 }
@@ -51,11 +45,20 @@ export class ConnectorConfigurationRoute implements ConnectorConfiguration {
     this.native = new CheckedConfigurationRoute(
       transport, 'native', nativeConfigurationInputSchema,
       (id) => configurationFor('native', id, false),
-      (id) => configurationFor('native', id, true).transform(() => undefined)
+      (id, value, signal) => transport.request<void>({
+        method: 'PUT', path: configurationPath('native', id), signal,
+        requestBody: { kind: 'json', value, schema: nativeConfigurationInputSchema },
+        outputSchema: configurationFor('native', id, true).transform(() => undefined)
+      })
     );
     this.portable = new CheckedConfigurationRoute(
       transport, 'portable', configurationInputSchema,
-      (id) => portableConfigurationFor(id, false), (id) => portableConfigurationFor(id, true)
+      (id) => portableConfigurationFor(id, false),
+      (id, value, signal) => transport.request({
+        method: 'PUT', path: configurationPath('portable', id), signal, redirect: 'error', expectedStatus: 200,
+        requestBody: { kind: 'json', value, schema: portableConfigurationChangesSchema },
+        outputSchema: portableConfigurationFor(id, value.configuration !== undefined)
+      }).catch(credentialFailure)
     );
     this.downstream_mcp = {
       async replace(id, value, signal) {

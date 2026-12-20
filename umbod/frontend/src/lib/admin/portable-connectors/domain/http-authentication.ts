@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nullishOptional } from '../../infrastructure/schema.js';
 
 import {
   allowedAuthentication, bearerTokenSchema, headerTokensSchema, httpAuthenticationTypeSchema, httpsOriginSchema,
@@ -14,15 +15,18 @@ const metadata = z.discriminatedUnion('authentication_type', [
     token_endpoint: tokenEndpointSchema, scopes: scopesSchema
   })
 ]);
+const targetId = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 const target = z.strictObject({
-  target_id: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+  target_id: targetId,
   description: z.string().trim().min(1).max(256),
   token_headers: tokenHeadersSchema,
   authentication_requirement: requirementSchema.optional(),
   scopes: scopesSchema.optional(),
   authentication: metadata.nullable(),
+  version: nullishOptional(z.uuid()),
   credentials_unavailable: z.literal(true).optional()
-}).refine(({ token_headers, authentication_requirement, scopes, authentication, credentials_unavailable }) => {
+}).refine(({ token_headers, authentication_requirement, scopes, authentication, version, credentials_unavailable }) => {
+  if (Boolean(authentication || credentials_unavailable) !== Boolean(version)) return false;
   if (credentials_unavailable && authentication) return false;
   const declaration = { token_headers, authentication: authentication_requirement, scopes };
   const allowed = allowedAuthentication(declaration);
@@ -41,10 +45,9 @@ const headerInput = z.strictObject({ origin: httpsOriginSchema, authentication_t
 const oauthInput = z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('oauth2'), ...oauthFields });
 export const approvedHttpTargetSchema = z.discriminatedUnion('authentication_type', [noAuthInput, bearerInput, headerInput, oauthInput]);
 
-const revisionScope = { expected_active_revision_id: revisionId };
-export const portableHttpAuthenticationUpdateSchema = z.discriminatedUnion('authentication_type', [
-  noAuthInput.extend(revisionScope), bearerInput.extend(revisionScope), headerInput.extend(revisionScope), oauthInput.extend(revisionScope)
-]);
+export const httpTargetVersionsSchema = z.record(targetId, z.uuid());
+export const httpTargetChangesSchema = z.record(targetId, approvedHttpTargetSchema.nullable())
+  .refine((changes) => Object.keys(changes).length <= 16);
 
 export function httpTargetInput(draft: {
   destination: string | undefined; authenticationType: HttpAuthenticationType; fields: readonly TokenField[]; oauth: OAuthCredentials;
@@ -59,7 +62,4 @@ export function httpTargetInput(draft: {
   }
 }
 
-export const portableHttpAuthenticationRemoveSchema = z.strictObject({ expected_active_revision_id: revisionId });
-
 export type PortableHttpAuthentication = z.infer<typeof portableHttpAuthenticationSchema>;
-export type PortableHttpAuthenticationUpdate = z.infer<typeof portableHttpAuthenticationUpdateSchema>;

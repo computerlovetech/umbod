@@ -2,7 +2,7 @@ from collections.abc import Callable
 from typing import Any
 
 from umbod.core.responses import OperationState
-from umbod.mcp.connector_setup_contracts import RECOVER_PREPARE
+from umbod.mcp.connector_setup_contracts import RECOVER_PREPARE, is_setup_operation
 
 
 _CREATE_INSPECTION = (
@@ -91,11 +91,11 @@ def _admin_apply(arguments: dict[str, Any], _error_code: str, _state: OperationS
         desired_state = request.get("desired_state")
         if isinstance(desired_state, dict) and desired_state.get("operations", []) == []:
             return ("No configuration write was requested. Use admin_inspect with request.operation read_connector_configuration and the same connector reference to read current state.",)
-    if key == "prepare_connector_setup":
+    if is_setup_operation("admin_apply", arguments):
         return (RECOVER_PREPARE,)
     from umbod.mcp.administrator.operations import APPLY
 
-    entry = APPLY.entries.get(key)
+    entry = APPLY.resolve(request) if isinstance(request, dict) else None
     return (entry.recovery if entry else "Inspect the target before repeating any administrator write.",)
 
 

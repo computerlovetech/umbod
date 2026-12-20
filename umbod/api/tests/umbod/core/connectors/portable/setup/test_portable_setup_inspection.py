@@ -6,20 +6,21 @@ import pytest
 from umbod_sdk.connectors.api.targets import TargetRef
 import pytest_asyncio
 
+from tests.support.portable_configuration import save_settings
 from tests.support.portable_inventory import http_inventory
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts,
 )
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
-from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY, ManagedHttpTargetDeclaration
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_CONNECTOR_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE,
     MANAGED_HTTP_TARGET_TABLE, ManagedActiveRevision, ManagedConnectorRow, ManagedHttpAuthenticationRow,
     MANAGED_TOOL_CATALOG_TABLE, ManagedTargetRow, ManagedToolCatalogRow, ManagedToolDescriptions,
 )
-from umbod.core.connectors.portable.setup.inspection import PortableSetupSnapshot, inspect_portable_setup
+from umbod.core.connectors.portable.setup.inspection import PortableSetupSnapshot, inspect_portable_setup, stable_configuration
 from umbod.core.connectors.setup import SetupFailure
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import Database, InsertCommand, PersistenceOperationError, TransactionMode
@@ -70,7 +71,7 @@ async def test_only_current_connector_and_revision_bindings_exclude_targets(
     database: Database, connector: tuple[UUID, DraftReceipt],
 ) -> None:
     connector_id, receipt = connector
-    await DatabaseManagedConnectorCatalogStore(database).replace_configuration(connector_id, {"team": "private"})
+    await save_settings(database, connector_id, {"team": "private"})
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         for owner, revision, target in (
             (connector_id, receipt.revision_id, "listings"),
@@ -109,6 +110,14 @@ async def test_publication_excludes_all_targets(database: Database, connector: t
     assert result.published and not result.configuration_saved
     assert result.targets.references and not result.bound
     assert result.for_kind(HTTP_INVENTORY).eligible_target_ids == ()
+
+
+async def test_configuration_read_rejects_concurrent_publication(database: Database, connector: tuple[UUID, DraftReceipt]) -> None:
+    connector_id, _ = connector
+    publisher = ConnectorPublishingStoreService(database, PUBLICATION_STATE_TABLE)
+    with pytest.raises(ManagedCatalogUnavailable):
+        async with stable_configuration(database, connector_id):
+            await publisher.publish_connector(portable_permission_id(connector_id))
 
 
 async def test_missing_connector_is_not_found(database: Database) -> None:

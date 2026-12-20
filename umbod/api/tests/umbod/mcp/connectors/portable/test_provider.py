@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import httpx2
 import mcp.types as mt
 import pytest
+from tests.support.portable_configuration import save_settings
 from tests.support.mcp_http import streaming_transport
 from fastmcp import Client, FastMCP
 from fastmcp.client.elicitation import ElicitationHandler, ElicitResult
@@ -74,9 +75,6 @@ from umbod.core.connectors.portable.drafts import (
     DraftReceipt,
     DraftRevision,
     PortableConnectorDrafts,
-)
-from umbod.core.connectors.portable.managed.catalog_store import (
-    DatabaseManagedConnectorCatalogStore,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp,
@@ -288,8 +286,7 @@ async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
         await DatabasePortableHttpAuthenticationStore(database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True).put(
             PortableHttpAuthenticationKey(connector_id, revision.receipt.revision_id, _HTTP_TARGET.target_id), _HTTP_AUTHENTICATION,
         )
-    catalog = DatabaseManagedConnectorCatalogStore(database)
-    await catalog.replace_configuration(connector_id, {})
+    await save_settings(database, connector_id, {})
     assert await ManagedPortableReadiness(
         DatabasePinnedPortableSourceReader(database),
         guest,
@@ -654,9 +651,7 @@ async def _withdraw_invocation(session: _Session, operation: str, revision: int,
         publication = await create_connector_publishing_store(session.database)
         await publication.unpublish_connector(session.permission_id)
     elif withdrawal == "configuration":
-        await DatabaseManagedConnectorCatalogStore(session.database).replace_configuration(
-            session.connector_id, {},
-        )
+        await DatabaseManagedPortableReadinessStore(session.database).begin_configuration_check(session.connector_id)
     elif withdrawal == "grant":
         await _revoke_exact_tool_grant(session, operation)
     else:
@@ -782,7 +777,9 @@ async def test_portable_http_post_rechecks_revoked_authentication_before_sending
             async def revoke_then_authorize() -> TrustedAuthorization:
                 nonlocal entered_authorization
                 entered_authorization = True
-                await authentication.delete(PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, target))
+                key = PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, target)
+                version = (await authentication.read(key.connector_id)).configured[key.target_id].version
+                await authentication.delete_version(key, version)
                 return await authorize()
 
             return create_transport(target, host, revoke_then_authorize)
@@ -838,7 +835,8 @@ async def test_portable_http_only_sends_anonymous_requests_for_explicitly_config
         assert result.structured_content == {"result": 200}
         assert requests == [_HTTP_REQUEST]
 
-        await authentication.delete(key)
+        version = (await authentication.read(key.connector_id)).configured[key.target_id].version
+        await authentication.delete_version(key, version)
         assert (await session.client.call_tool(name, {}, raise_on_error=False)).is_error
         assert requests == [_HTTP_REQUEST]
 
@@ -1486,9 +1484,7 @@ async def test_stale_discovery_cannot_admit_tools_after_runtime_state_is_withdra
                 ActivationStatus.DISABLED,
             )
         else:
-            await DatabaseManagedConnectorCatalogStore(
-                session.database
-            ).replace_configuration(session.connector_id, {})
+            await DatabaseManagedPortableReadinessStore(session.database).begin_configuration_check(session.connector_id)
 
         names = {tool.name for tool in await session.client.list_tools()} if exposure == "direct" else await _search_matches(session)
         assert name in names

@@ -14,7 +14,8 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
     _CATALOG, _INVENTORY, _CREATE, _LIST, _READ, _SAVE, _VALIDATE, _SUBMIT, _DRAFT_TOOLS,
-    _ADMIN_ISSUER, _SOURCE_FIXTURE, _CONFIGURATION_PROBE, failure_code, portable_authoring_enabled, set_portable_authoring,
+    _ADMIN_ISSUER, _SOURCE_FIXTURE, _CONFIGURATION_PROBE,
+    configuration_changes, failure_code, portable_authoring_enabled, set_portable_authoring,
 )
 
 pytestmark = pytest.mark.live_unmapped_identity
@@ -171,24 +172,26 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                 receipt = submitted.structured_content
                 assert receipt is not None and receipt["status"] == "inactive"
                 connector = f"{_CATALOG}/{managed_id_from_permission_id(receipt['connector_id'])}"
-                checked(admin.put(f"{connector}/configuration", json={"configuration": {}}))
-                authentication = f"{connector}/http-authentication"
+                configuration_url = f"{connector}/configuration"
+                form = checked(admin.get(configuration_url))
+                saved_form = checked(admin.put(configuration_url, json={**configuration_changes(form), "configuration": {}}))
                 slots = {"key": "X-API-Key", "secret": "X-API-Secret"}
-                assert checked(admin.get(authentication))["targets"][0]["token_headers"] == slots
+                assert saved_form["http_authentication"]["targets"][0]["token_headers"] == slots
                 inspected = await author.call_tool("admin_inspect", {"request": {
-                    "operation": "inspect_existing",
+                    "operation": "read_connector_configuration",
                     "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
                 }})
                 assert inspected.structured_content is not None
-                assert inspected.structured_content["result"]["result"]["token_headers"] == {"api": slots}
+                assert inspected.structured_content["result"]["result"]["setup"]["token_headers"] == {"api": slots}
                 await _review_http_setup(author, receipt, {"origin": "https://items.example", "authentication_type": "header_token"}, "api", slots)
                 tokens = {slot: f"kind-{slot}-not-for-egress" for slot in slots}
-                assert admin.put(f"{authentication}/api", json={
-                    "expected_active_revision_id": receipt["revision_id"],
+                approved = checked(admin.get(configuration_url))
+                replacement = configuration_changes(approved, api={
                     "origin": "https://items.example", "authentication_type": "header_token", "header_tokens": tokens,
-                }).status_code == 204
-                metadata = admin.get(authentication).text
-                assert all(value not in metadata for value in tokens.values())
+                })
+                rotated = checked(admin.put(configuration_url, json=replacement))
+                assert checked(admin.get(configuration_url)) == rotated
+                assert all(value not in str(rotated) for value in tokens.values())
                 assert admin.post(f"{connector}/publish").status_code == 200
                 try:
                     assert checked(admin.get(f"{connector}/runtime"))["ready"]
@@ -216,7 +219,7 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                         **pair, "review_id": dependencies["review_id"], "http_authentication": {},
                     }))
                     assert applied["active_revision_id"] == pair["candidate_revision_id"]
-                    updated = checked(admin.get(authentication))
+                    updated = checked(admin.get(configuration_url))["http_authentication"]
                     assert updated["active_revision_id"] == pair["candidate_revision_id"]
                     assert updated["targets"][0]["token_headers"] == slots
                     assert checked(admin.get(f"{connector}/runtime"))["ready"]
@@ -263,16 +266,18 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 connector_id = managed_id_from_permission_id(receipt.structured_content["connector_id"])
                 connector = f"{_CATALOG}/{connector_id}"
                 revision_id = receipt.structured_content["revision_id"]
-                authentication_url = f"{connector}/http-authentication"
-                target_url = f"{authentication_url}/tracker"
-                assert checked(admin.get(authentication_url)) == {
+                configuration_url = f"{connector}/configuration"
+                form = checked(admin.get(configuration_url))
+                assert form["http_authentication"] == {
                     "active_revision_id": revision_id,
                     "targets": [{
                         "target_id": "tracker", "description": "Read and create project issues",
                         "token_headers": {}, "authentication_requirement": "bearer", "scopes": [], "authentication": None,
                     }],
                 }
-                saved = checked(admin.put(f"{connector}/configuration", json={"configuration": {"project": "kind"}}))
+                saved = checked(admin.put(configuration_url, json={
+                    **configuration_changes(form), "configuration": {"project": "kind"},
+                }))
                 assert saved["configured"]
                 assert admin.post(f"{connector}/publish").status_code == 409
                 runtime = checked(admin.get(f"{connector}/runtime"))
@@ -280,38 +285,54 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert runtime["diagnostic"] == "missing_http_authentication"
 
                 metadata = {"origin": "https://tracker.example", "authentication_type": "bearer"}
-                payload = {
-                    "expected_active_revision_id": revision_id, **metadata,
-                    "bearer_token": "kind-portable-bearer-not-for-egress",
-                }
-                invalid = admin.put(target_url, json={**payload, "origin": "http://tracker.example"})
+                payload = {**metadata, "bearer_token": "kind-portable-bearer-not-for-egress"}
+                invalid = admin.put(configuration_url, json=configuration_changes(
+                    saved, tracker={**payload, "origin": "http://tracker.example"},
+                ))
                 assert invalid.status_code == 422
                 assert invalid.json() == {"detail": {"code": "invalid_portable_request"}}
-                assert admin.put(target_url, json=payload).status_code == 204
-                assert checked(admin.get(authentication_url))["targets"][0]["authentication"] == metadata
-                assert checked(admin.get(f"{connector}/configuration"))["values"] == {"project": "kind"}
+                bound = checked(admin.put(configuration_url, json=configuration_changes(saved, tracker=payload)))
+                assert checked(admin.get(configuration_url)) == bound
+                assert bound["http_authentication"]["targets"][0]["authentication"] == metadata
+                assert bound["values"] == {"project": "kind"}
                 assert admin.post(f"{connector}/publish").status_code == 200
                 assert checked(admin.get(f"{connector}/runtime"))["ready"]
 
-                assert admin.put(target_url, json={
-                    "expected_active_revision_id": revision_id, **metadata, "authentication_type": "none",
-                }).status_code == 422
-                assert checked(admin.get(authentication_url))["targets"][0]["authentication"] == metadata
+                mismatch = configuration_changes(bound, tracker={**metadata, "authentication_type": "none"})
+                assert admin.put(configuration_url, json=mismatch).status_code == 422
+                assert checked(admin.get(configuration_url)) == bound
                 provider = {
                     "origin": metadata["origin"], "authentication_type": "oauth2",
                     "token_endpoint": "https://login.example/oauth/token", "scopes": ["issues.read"],
                 }
                 client = {"client_id": "kind-private-client", "client_secret": "kind-private-secret"}
-                assert admin.put(target_url, json={
-                    "expected_active_revision_id": revision_id, **provider, **client,
-                }).status_code == 204
-                updated = checked(admin.get(authentication_url))
+                replacement = configuration_changes(bound, tracker={**provider, **client})
+                rotated = checked(admin.put(configuration_url, json=replacement))
+                assert checked(admin.get(configuration_url)) == rotated
+                updated = rotated["http_authentication"]
                 assert updated["active_revision_id"] == revision_id and updated["targets"][0]["authentication"] == provider
-                assert all(value not in str(updated) for value in client.values())
+                assert all(value not in str(rotated) for value in client.values())
+                inspect_bindings = {"request": {
+                    "operation": "read_connector_configuration",
+                    "connector": {"connector_kind": "portable", "connector_id": receipt.structured_content["connector_id"]},
+                }}
+                inspected = await author.call_tool("admin_inspect", inspect_bindings)
+                assert inspected.structured_content is not None
+                report = inspected.structured_content["result"]["result"]
+                assert report["active_revision_id"] == revision_id and report["bindings_ready"]
+                binding, = report["targets"]
+                assert binding["target"] == {"kind": "http", "target_id": "tracker"}
+                assert binding["binding"]["metadata"] == {"authentication_type": "oauth2"}
+                assert all(value not in repr(inspected) for value in (*client.values(), provider["origin"], provider["token_endpoint"]))
                 assert checked(admin.get(f"{connector}/runtime"))["ready"]
-                assert admin.delete(target_url, params={"expected_active_revision_id": revision_id}).status_code == 204
+                cleared = checked(admin.put(configuration_url, json=configuration_changes(rotated, tracker=None)))
+                assert cleared["http_authentication"]["targets"][0]["authentication"] is None
+                assert cleared["values"] == {"project": "kind"}
                 revoked = checked(admin.get(f"{connector}/runtime"))
                 assert revoked["published"] and not revoked["ready"]
+                removed = await author.call_tool("admin_inspect", inspect_bindings)
+                assert removed.structured_content is not None
+                assert removed.structured_content["result"]["result"]["targets"][0]["binding"] == {"status": "missing"}
                 assert revoked["diagnostic"] == "missing_http_authentication"
                 assert admin.post(f"{connector}/unpublish").status_code == 200
                 await _review_http_setup(author, receipt.structured_content, metadata, "tracker", {})
@@ -323,7 +344,7 @@ async def _review_http_setup(
     author: Client[Any], receipt: dict[str, Any], metadata: dict[str, str], target: str, token_headers: dict[str, str],
 ) -> None:
     prepared = await author.call_tool("admin_apply", {"request": {
-        "operation": "prepare_connector_setup",
+        "operation": "update_connector_configuration",
         "proposal": {
             "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
             "expected_revision": receipt["active_revision_id"],
@@ -332,7 +353,7 @@ async def _review_http_setup(
         },
     }})
     assert prepared.structured_content is not None
-    assert prepared.structured_content["result"]["operation"] == "prepare_connector_setup"
+    assert prepared.structured_content["result"]["operation"] == "update_connector_configuration"
     proposal = prepared.structured_content["result"]["result"]
     setup_id = proposal["setup_id"]
     origin = proposal["review_url"].removesuffix(f"/setup/{setup_id}")
@@ -501,7 +522,7 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
             assert fields["mode"]["enum"] == ["preview", "review"]
 
             configuration = {"workspace": "kind-probe", "mode": "preview"}
-            saved = checked(admin_api.put(configuration_url, json={"configuration": configuration}))
+            saved = checked(admin_api.put(configuration_url, json={**configuration_changes(detail), "configuration": configuration}))
             assert saved["values"] == configuration
             assert saved["configured"] is True
             assert saved["revision"] != detail["revision"]

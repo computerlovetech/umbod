@@ -34,17 +34,14 @@ class McpTarget:
     submission_fields: tuple[str, ...]
     submission: Callable[[TargetInspection, TargetSubmission], str]
     label: str
-    configurable: Callable[[TargetInspection], bool]
     prepare: str
-    guidance: str
 
 
 TARGETS = TargetInterfaces(MANAGED_TARGETS, (
     McpTarget(
         key=HTTP_INVENTORY, review=HttpTargetReview, field="http_targets", proposals=http.proposals,
         inspect=http.inspect_targets, compare=http.compare, submission=http.submission, submission_fields=("http_targets", "eligible_target_ids"), label="HTTP",
-        configurable=lambda result: bool(result.eligible_target_ids or result.replaceable_target_ids),
-        prepare=http.PREPARE, guidance=http.GUIDANCE,
+        prepare=http.PREPARE,
     ),
 ))
 

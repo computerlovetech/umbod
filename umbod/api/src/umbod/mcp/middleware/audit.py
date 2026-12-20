@@ -13,7 +13,7 @@ from fastmcp.server.middleware.middleware import CallNext, Middleware, Middlewar
 from fastmcp.tools.base import Tool, ToolResult
 
 from umbod.tracing import operation_span
-from umbod.mcp.connector_setup_contracts import is_setup_operation
+from umbod.mcp.connector_setup_contracts import private_configuration_call
 from umbod.mcp.signals.context import capture_mcp_correlation
 from umbod.mcp.logging import McpAuditIdentitySource
 from umbod.mcp.signals import (
@@ -98,7 +98,7 @@ class McpAuditMiddleware(Middleware):
     ) -> ToolResult:
         correlation = capture_mcp_correlation()
         private = context.message.name in self._sensitive_tool_names or (
-            self._administrator_tools_enabled and is_setup_operation(context.message.name, context.message.arguments or {})
+            self._administrator_tools_enabled and private_configuration_call(context.message.name, context.message.arguments or {})
         )
         token = set_mcp_invocation_context(
             McpInvocationContext(

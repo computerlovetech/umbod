@@ -90,8 +90,15 @@ async def get_portable_catalog_database(
 PortableCatalogDatabase = Annotated[Database, Depends(get_portable_catalog_database)]
 
 
+def get_catalog_store(database: PortableCatalogDatabase) -> DatabaseManagedConnectorCatalogStore:
+    return DatabaseManagedConnectorCatalogStore(database)
+
+
+PortableCatalogStore = Annotated[DatabaseManagedConnectorCatalogStore, Depends(get_catalog_store)]
+
+
 def get_portable_connector_catalog(database: PortableCatalogDatabase) -> PortableConnectorCatalog:
-    return PortableConnectorCatalog(DatabaseManagedConnectorCatalogStore(database))
+    return PortableConnectorCatalog(get_catalog_store(database))
 
 
 PortableCatalogAccess = Annotated[

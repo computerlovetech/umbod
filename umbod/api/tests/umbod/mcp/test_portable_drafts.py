@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import httpx2
 import jwt
 import pytest
+from tests.support.portable_configuration import save_settings
 from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
@@ -65,7 +66,6 @@ from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.core.groups.models import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from tests.support.portable_revision_application import mark_configuration_ready
-from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.revision_application import PreparedRevisionSwitch, RevisionApplyError, RevisionApplyErrorCode
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
@@ -109,7 +109,7 @@ _READ = "portable_connector_read_draft"
 _APPLY = "admin_apply"
 _INSPECT = "admin_inspect"
 _ADMIN_TOOLS = {"admin_discover", _INSPECT, _APPLY}
-_SETUP_INSPECTIONS = {"inspect_new", "inspect_existing", "read_setup", "recover_setup"}
+_SETUP_INSPECTIONS = {"inspect_new", "read_setup", "recover_setup"}
 _LOCAL_OAUTH_TOKEN = "test-issued-local-oauth-token"
 _NAMES = {_CREATE, _SAVE, _VALIDATE, _SUBMIT, _LIST, _READ}
 _AUTHORING_BASE = "umbod://admin/portable-connectors"
@@ -378,6 +378,7 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         assert "delete_group" not in repr(apply)
         assert "delete_connector" not in repr(apply)
         assert "delete_namespace" not in repr(apply)
+        assert "delete_portable_target_binding" not in repr(apply)
         assert "apply_portable_revision" not in repr(apply)
         blocked = await client.call_tool("execute_tool", {
             "tool_name": _APPLY, "arguments": {"request": {
@@ -385,6 +386,17 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
             }},
         }, raise_on_error=False)
         assert blocked.is_error
+        indirect = await client.call_tool("execute_tool", {
+            "tool_name": _APPLY, "arguments": {"request": {
+                "operation": "update_connector_configuration",
+                "connector": {"connector_kind": "portable", "connector_id": f"portable:{uuid4()}"},
+                "delete_portable_target_binding": {
+                    "expected_active_revision_id": str(uuid4()), "expected_binding_version": str(uuid4()),
+                    "target": {"kind": "http", "target_id": "api"},
+                },
+            }},
+        }, raise_on_error=False)
+        assert indirect.is_error
         denied = await client.call_tool("execute_tool", {
             "tool_name": _APPLY, "arguments": {"request": {
                 "operation": "delete_group", "group_id": "ops", "expected_revision": 1,
@@ -463,8 +475,11 @@ async def test_administrator_gateway_keeps_setup_proposals_and_caller_private(
         invalid = _setup_request({**proposal, "unexpected": _PRIVATE_SOURCE})
         denied = await admin.call_tool("execute_tool", {"tool_name": _APPLY, "arguments": invalid}, raise_on_error=False)
         assert denied.is_error
+        configure = _setup_request(_prepare_arguments(portable_permission_id(uuid4()), str(uuid4())))
+        rejected = await admin.call_tool("execute_tool", {"tool_name": _APPLY, "arguments": configure}, raise_on_error=False)
+        assert rejected.is_error
         records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _APPLY]
-        assert len(records) == 2
+        assert len(records) == 3
         for private in (
             _ISSUER, _AUTHOR, _CLIENT_ID, admin.transport.get_session_id(), setup_id, _PRIVATE_SOURCE,
             proposal["idempotency_key"], *proposal["configuration"].values(),
@@ -1132,7 +1147,7 @@ async def _published_revision_pair(
     assert _payload(await client.call_tool(_INSPECT, query))["result"]["result"]["candidate_revision_id"] == "no_candidate"
     publishing = await create_connector_publishing_store(harness.database)
     managed_id = managed_id_from_permission_id(submitted["connector_id"])
-    await DatabaseManagedConnectorCatalogStore(harness.database).replace_configuration(managed_id, {"workspace": "private-value", "mode": "preview"})
+    await save_settings(harness.database, managed_id, {"workspace": "private-value", "mode": "preview"})
     await mark_configuration_ready(DatabaseManagedPortableReadinessStore(harness.database), managed_id)
     await publishing.publish_connector(submitted["connector_id"])
     status = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
@@ -1178,6 +1193,66 @@ async def test_apply_portable_revision_checks_runtime_and_http_dependencies(monk
             assert status["active_revision_id"] == pair["expected_active_revision_id"]
             expected = "portable_revision_apply_state_changed" if outcome == "http" else "portable_candidate_configuration_rejected"
             assert _failure(result)["error"]["code"] == expected
+
+
+@pytest.mark.parametrize("decision", ["approve", "deny", "replace"])
+async def test_portable_binding_administration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, decision: str) -> None:
+    prompts: list[str] = []
+    candidate = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    source = candidate.replace("http_targets={}", 'http_targets={"api": "Manage items", "other": "Other"}')
+    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
+        pair = await _published_revision_pair(harness, client, source, candidate)
+        connector = pair["connector"]
+        managed = managed_id_from_permission_id(connector["connector_id"])
+        revision = pair["expected_active_revision_id"]
+        key = PortableHttpAuthenticationKey(managed, UUID(revision), "api")
+        ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+        store = DatabasePortableHttpAuthenticationStore(harness.database, ciphers.portable_http, bearer_encryption_available=True)
+        credential = BearerPortableHttp(origin="https://private.example", authentication_type="bearer", bearer_token=_PRIVATE_SOURCE)
+        await store.put(key, credential)
+        await store.put(PortableHttpAuthenticationKey(managed, UUID(revision), "other"), credential)
+        await harness.set_enabled(False)
+        inspection = {"request": {"operation": "read_connector_configuration", "connector": connector}}
+        report = _payload(await client.call_tool(_INSPECT, inspection))["result"]["result"]
+        assert report["bindings_ready"] and report["active_revision_id"] == revision
+        target = {"kind": "http", "target_id": "api"}
+        version = str((await store.read(managed)).configured["api"].version)
+        assert report["targets"][0] == {"target": target, "binding": {
+            "status": "available", "version": version, "metadata": {"authentication_type": "bearer"},
+        }}
+        removal = {"target": target, "expected_binding_version": version, "expected_active_revision_id": revision}
+        request = {
+            "operation": "update_connector_configuration", "connector": connector, "delete_portable_target_binding": removal,
+        }
+
+        async def elicit(message: str, *args: object) -> dict[str, bool]:
+            prompts.append(message)
+            if decision == "replace":
+                await store.put(key, credential)
+            return {"value": decision != "deny"}
+
+        async with Client(harness.connect(_LOCAL_OAUTH_TOKEN).transport, elicitation_handler=elicit, timeout=10) as admin:
+            for patch in (
+                {"expected_binding_version": str(uuid4())}, {"expected_active_revision_id": str(uuid4())},
+                {"target": {**target, "kind": "lookup"}}, {"target": {**target, "target_id": "other"}},
+            ):
+                stale_request = {**request, "delete_portable_target_binding": {**removal, **patch}}
+                stale = await admin.call_tool(_APPLY, {"request": stale_request}, raise_on_error=False)
+                assert _failure(stale)["error"]["code"] == "portable_binding_changed"
+            assert not prompts
+            response = await admin.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+        assert len(prompts) == 1 and all(value in prompts[0] for value in (version, revision, connector["connector_id"], '"api"'))
+        after = _payload(await client.call_tool(_INSPECT, inspection))["result"]["result"]
+        assert after["targets"][1] == report["targets"][1]
+        assert all(secret not in repr((report, after, prompts, response)) for secret in (_PRIVATE_SOURCE, "private.example"))
+        if decision == "approve":
+            assert _payload(response)["result"]["operation"] == "update_connector_configuration"
+            assert _payload(response)["result"]["result"] == {"connector": connector, "target": target, "deleted": True}
+            assert not after["bindings_ready"] and after["targets"][0]["binding"] == {"status": "missing"}
+        elif decision == "replace":
+            assert response.is_error and after["targets"][0]["binding"]["version"] != version
+        else:
+            assert response.is_error and after == report
 
 
 async def test_revision_removing_http_target_preserves_existing_binding(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1474,25 +1549,32 @@ def _resolve_schema(schema: dict[str, Any], node: dict[str, Any]) -> dict[str, A
 
 
 def _setup_request(proposal: dict[str, Any]) -> dict[str, Any]:
-    return {"request": {"operation": "prepare_connector_setup", "proposal": proposal}}
+    operation = "prepare_connector_setup" if proposal.get("operation") == "create" else "update_connector_configuration"
+    return {"request": {"operation": operation, "proposal": proposal}}
 
 
 def _request_operations(schema: dict[str, Any]) -> dict[str, Any]:
     request = _resolve_schema(schema, schema["properties"]["request"])
     assert "oneOf" in request
     branches = [_resolve_schema(schema, branch) for branch in request["oneOf"]]
-    return {branch["properties"]["operation"]["const"]: branch for branch in branches}
+    return {
+        _resolve_schema(schema, branch.get("oneOf", [branch])[0])["properties"]["operation"]["const"]: branch
+        for branch in branches
+    }
 
 
 def _proposal_operations(schema: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    prepare = _request_operations(schema)["prepare_connector_setup"]
+    requests = _request_operations(schema)
+    prepare = requests["prepare_connector_setup"]
     assert set(prepare["required"]) == set(prepare["properties"]) == {"operation", "proposal"}
-    proposal = _resolve_schema(schema, prepare["properties"]["proposal"])
+    create = _resolve_schema(schema, prepare["properties"]["proposal"])
+    assert create["properties"]["operation"]["const"] == "create"
+    updates = [_resolve_schema(schema, branch) for branch in requests["update_connector_configuration"]["oneOf"]]
+    [configure] = [branch for branch in updates if "proposal" in branch["properties"]]
+    proposal = _resolve_schema(schema, configure["properties"]["proposal"])
     branches = [_resolve_schema(schema, branch) for branch in proposal["anyOf"]]
-    operations: dict[str, list[dict[str, Any]]] = {}
-    for branch in branches:
-        operations.setdefault(branch["properties"]["operation"]["const"], []).append(branch)
-    return operations
+    assert all(branch["properties"]["operation"]["const"] == "configure" for branch in branches)
+    return {"create": [create], "configure": branches}
 
 
 async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -1531,6 +1613,12 @@ async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.Mon
         assert "configure" in prepare.description
         assert "read_setup" in status.description and "recover_setup" in status.description
         assert prepare_validator.is_valid(_setup_request(arguments))
+        for operation, proposal in (
+            ("prepare_connector_setup", arguments), ("update_connector_configuration", _downstream_arguments()),
+        ):
+            invalid = {"request": {"operation": operation, "proposal": proposal}}
+            assert not prepare_validator.is_valid(invalid)
+            assert (await client.call_tool(_APPLY, invalid, raise_on_error=False)).is_error
         assert not prepare_validator.is_valid(arguments)
         assert not prepare_validator.is_valid({"request": arguments})
         assert not prepare_validator.is_valid({**_setup_request(arguments), "extra": True})
@@ -1609,8 +1697,8 @@ async def test_setup_inspection_reports_downstream_requirements_and_only_safe_sa
         await harness.set_enabled(False)
         descriptor = next(tool for tool in await client.list_tools() if tool.name == _INSPECT)
         validator = Draft202012Validator(descriptor.input_schema)
-        assert not validator.is_valid({"request": {
-            "operation": "inspect_existing", "connector": {"connector_kind": "portable", "connector_id": portable_permission_id(uuid4())},
+        assert validator.is_valid({"request": {
+            "operation": "read_connector_configuration", "connector": {"connector_kind": "portable", "connector_id": portable_permission_id(uuid4())},
         }})
         new = {"request": {"operation": "inspect_new", "connector_kind": "downstream_mcp"}}
         assert validator.is_valid(new)
@@ -1622,7 +1710,7 @@ async def test_setup_inspection_reports_downstream_requirements_and_only_safe_sa
         assert requirements["header_types"] == ["bearer", "basic", "custom"]
         assert requirements["oauth_modes"] == ["personal"]
         connector = {"connector_kind": "downstream_mcp", "connector_id": "scope-test"}
-        existing = {"request": {"operation": "inspect_existing", "connector": connector}}
+        existing = {"request": {"operation": "read_connector_configuration", "connector": connector}}
         assert (await client.call_tool(_INSPECT, existing, raise_on_error=False)).is_error
         await ConnectorDefinitionStoreService(harness.database, CONNECTOR_DEFINITION_TABLE).save(
             SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
@@ -1632,9 +1720,9 @@ async def test_setup_inspection_reports_downstream_requirements_and_only_safe_sa
         )
         result = _payload(await client.call_tool(_INSPECT, existing))
         assert Draft202012Validator(descriptor.output_schema).is_valid(result)
-        assert result["result"]["result"] == {
+        assert result["result"]["result"]["setup"] == {
             "connector": connector, "authentication_type": "none", "authorization_mode": "shared",
-            "revision": result["result"]["result"]["revision"], "credential_configured": False,
+            "revision": result["result"]["result"]["setup"]["revision"], "credential_configured": False,
             "credential_actions": ["preserve", "replace"], "header_type": "not_applicable",
         }
 
@@ -1655,11 +1743,11 @@ async def test_installed_native_setup_handoff_and_recovery_keep_values_private(
         await harness.set_enabled(enabled)
         tools = {tool.name: tool for tool in await client.list_tools()}
         reference = {"connector_kind": "native", "connector_id": "slack"}
-        inspect = {"request": {"operation": "inspect_existing", "connector": reference}}
+        inspect = {"request": {"operation": "read_connector_configuration", "connector": reference}}
         assert Draft202012Validator(tools[_INSPECT].input_schema).is_valid(inspect)
         inspected = _payload(await client.call_tool(_INSPECT, inspect))
         assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(inspected)
-        metadata = inspected["result"]["result"]
+        metadata = inspected["result"]["result"]["setup"]
         assert metadata["connector"] == reference
         assert metadata["configuration_saved"] is False
         assert {field["name"]: field["secret"] for field in metadata["fields"]} == {
@@ -1688,7 +1776,7 @@ async def test_installed_native_setup_handoff_and_recovery_keep_values_private(
         assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(_payload(read))
         assert _payload(read)["result"]["result"]["status"] == "ready"
         updated = await client.call_tool(_INSPECT, inspect)
-        assert _payload(updated)["result"]["result"]["configuration_saved"] is True
+        assert _payload(updated)["result"]["result"]["setup"]["configuration_saved"] is True
         for value in ("suggested-workspace", "approved-workspace", _PRIVATE_SOURCE, "private-channel"):
             assert value not in repr((prepared, recovered, read, updated, harness.logs.invocation_records()))
 
@@ -1699,9 +1787,9 @@ async def test_native_setup_allows_browser_entry_but_rejects_secrets_and_invalid
     async with _packaged_setup_harness(monkeypatch, tmp_path, registrations=(_native_registration(),)) as (harness, client, _):
         await harness.set_enabled(False)
         connector = {"connector_kind": "native", "connector_id": "slack"}
-        inspected = await client.call_tool(_INSPECT, {"request": {"operation": "inspect_existing", "connector": connector}})
+        inspected = await client.call_tool(_INSPECT, {"request": {"operation": "read_connector_configuration", "connector": connector}})
         request = {
-            "operation": "configure", "connector": connector, "expected_revision": _payload(inspected)["result"]["result"]["revision"],
+            "operation": "configure", "connector": connector, "expected_revision": _payload(inspected)["result"]["result"]["setup"]["revision"],
             "configuration": {"settings": {}}, "idempotency_key": str(uuid4()),
         }
         assert _payload(await client.call_tool(_APPLY, _setup_request(request)))["result"]["result"]["status"] == "waiting_for_user"
@@ -1726,8 +1814,8 @@ async def test_settings_only_setup_uses_inspected_revision_without_exposing_sugg
         submitted = _payload(await client.call_tool(_SUBMIT, {key: draft[key] for key in ("draft_id", "revision_id")}))
         reference = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
         inspected = _payload(await client.call_tool(_INSPECT, {"request": {
-            "operation": "inspect_existing", "connector": reference,
-        }}))["result"]["result"]
+            "operation": "read_connector_configuration", "connector": reference,
+        }}))["result"]["result"]["setup"]
         assert set(inspected["missing_required_settings"]) == {"workspace", "mode"}
         assert inspected["eligible_target_ids"] == inspected["replaceable_target_ids"] == []
         proposal = await client.call_tool(_APPLY, _setup_request({
@@ -1750,8 +1838,8 @@ async def test_packaged_setup_proposes_oauth2_from_declarations_without_acceptin
         submitted = _payload(await client.call_tool(_SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
         arguments = _prepare_arguments(submitted["connector_id"], submitted["active_revision_id"])
         inspected = _payload(await client.call_tool(_INSPECT, {"request": {
-            "operation": "inspect_existing", "connector": arguments["connector"],
-        }}))["result"]["result"]
+            "operation": "read_connector_configuration", "connector": arguments["connector"],
+        }}))["result"]["result"]["setup"]
         assert inspected["http_targets"] == submitted["http_targets"] == [{**target, "target_id": "tracker", "token_headers": {}}]
         rejected = await client.call_tool(_APPLY, _setup_request(arguments), raise_on_error=False)
         assert _failure(rejected)["operation_state"] == "not_started"
@@ -1776,8 +1864,8 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         assert submitted["eligible_target_ids"] == ["tracker"]
         text = next(block.text for block in submission.content if isinstance(block, TextContent))
         reference = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
-        inspect = {"request": {"operation": "inspect_existing", "connector": reference}}
-        current = _payload(await client.call_tool(_INSPECT, inspect))["result"]["result"]
+        inspect = {"request": {"operation": "read_connector_configuration", "connector": reference}}
+        current = _payload(await client.call_tool(_INSPECT, inspect))["result"]["result"]["setup"]
         assert current["connector"] == reference
         assert current["active_revision_id"] == submitted["active_revision_id"]
         assert current["missing_target_ids"] == current["eligible_target_ids"] == ["tracker"]
@@ -1793,7 +1881,7 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         arguments = _prepare_arguments(submitted["connector_id"], submitted["active_revision_id"])
         arguments["configuration"]["settings"] = {"project": "suggested-project"}
         prepared = await client.call_tool(_APPLY, _setup_request(arguments))
-        assert _payload(prepared)["result"]["operation"] == "prepare_connector_setup"
+        assert _payload(prepared)["result"]["operation"] == "update_connector_configuration"
         pending = _payload(prepared)["result"]["result"]
         assert pending["status"] == "waiting_for_user"
         assert pending["review_url"] == f"http://127.0.0.1:3197/setup/{pending['setup_id']}"
@@ -1848,21 +1936,19 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
 
         with monkeypatch.context() as patch:
             patch.setattr(AuthenticatedTextCipher, "decrypt", reject_decryption)
-            inspected = await client.call_tool(_INSPECT, inspect)
             reread_submission = _payload(await client.call_tool(_SUBMIT, revision))
-        saved_setup = _payload(inspected)["result"]["result"]
+        inspected = await client.call_tool(_INSPECT, inspect)
+        saved_setup = _payload(inspected)["result"]["result"]["setup"]
         assert saved_setup["configuration_saved"]
         assert saved_setup["bound_target_ids"] == saved_setup["replaceable_target_ids"] == ["tracker"]
         assert saved_setup["missing_target_ids"] == saved_setup["eligible_target_ids"] == []
         assert all(value not in repr(inspected) for value in (corrected_origin, "corrected-project", _PRIVATE_SOURCE))
         await harness.set_enabled(False)
-        assert (await client.call_tool(_INSPECT, inspect, raise_on_error=False)).is_error
+        assert _payload(await client.call_tool(_INSPECT, inspect))["result"]["result"]["setup"] == "not_available"
         await harness.set_enabled(True)
         assert reread_submission == {**submitted, "eligible_target_ids": []}
-        await bindings.delete(PortableHttpAuthenticationKey(
-            connector_id=managed_id, expected_active_revision_id=UUID(submitted["active_revision_id"]),
-            target_id="tracker",
-        ))
+        key = PortableHttpAuthenticationKey(managed_id, UUID(submitted["active_revision_id"]), "tracker")
+        await bindings.delete_version(key, (await bindings.read(managed_id)).configured["tracker"].version)
         attention = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}})
         assert _payload(attention)["result"]["result"]["status"] == "needs_attention"
         assert _payload(attention)["result"]["result"]["reason"] == "binding_changed"
@@ -1902,6 +1988,7 @@ async def _assert_admin_without_setup(client: Client) -> None:
     assert "update_group_permissions" in changes
     assert _SETUP_INSPECTIONS.isdisjoint(inspections)
     assert "prepare_connector_setup" not in changes
+    assert "proposal" not in repr(changes["update_connector_configuration"])
 
 
 async def test_packaged_setup_hides_portable_operations_and_returns_same_denial_as_missing(
@@ -2027,9 +2114,9 @@ async def test_downstream_configure_reviews_explicit_changes_and_closes_on_concu
         )
         await definitions.save(SaveConnectorDefinition(definition=definition))
         reference = {"connector_kind": "downstream_mcp", "connector_id": "tracker"}
-        inspected = await client.call_tool(_INSPECT, {"request": {"operation": "inspect_existing", "connector": reference}})
+        inspected = await client.call_tool(_INSPECT, {"request": {"operation": "read_connector_configuration", "connector": reference}})
         assert "private" not in repr(inspected).lower()
-        metadata = _payload(inspected)["result"]["result"]
+        metadata = _payload(inspected)["result"]["result"]["setup"]
         assert metadata["header_type"] == "custom"
         assert metadata["credential_actions"] == ["preserve", "replace", "remove"]
         service = DownstreamSetupService(harness.database, clock=utc_now)
@@ -2068,8 +2155,8 @@ async def test_downstream_oauth_restricts_configuration(
         )
         reference = {"connector_kind": "downstream_mcp", "connector_id": "tracker"}
         inspected = _payload(await client.call_tool(_INSPECT, {"request": {
-            "operation": "inspect_existing", "connector": reference,
-        }}))["result"]["result"]
+            "operation": "read_connector_configuration", "connector": reference,
+        }}))["result"]["result"]["setup"]
         assert inspected["credential_actions"] == (["preserve"] if mode == "shared" else [])
         for configuration in ({"display_name": "Renamed"}, {"credential_action": "remove", "authentication": {"auth_type": "none"}}):
             result = await client.call_tool(_APPLY, _setup_request({

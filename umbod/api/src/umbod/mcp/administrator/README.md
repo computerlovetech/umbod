@@ -30,7 +30,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [gateway.py](./gateway.py) — Independent administrator and portable authoring providers with caller-specific setup schemas and private invocation handling.
 - [setup_app.py](./setup_app.py) — MCP Apps client negotiation and access to the bundled connector setup resource.
 - [setup_actions.py](./setup_actions.py) — App-only portable settings review, approval and publication of the approved revision.
-- [setup_tools.py](./setup_tools.py) — Connector setup routing and access-specific schemas for administrator inspection and changes.
+- [setup_tools.py](./setup_tools.py) — Merges creation, status and browser-reviewed configuration proposals into access-specific administrator schemas.
 - [operation_registration.py](./operation_registration.py) — Observed registration, authorization and agent-visible operation guidance.
 
 # Related decisions

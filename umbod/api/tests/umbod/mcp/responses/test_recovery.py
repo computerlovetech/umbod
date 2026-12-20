@@ -91,6 +91,18 @@ def test_admin_apply_inspects_the_affected_target_before_retry(
     assert "private-id" not in " ".join(instructions)
 
 
+@pytest.mark.parametrize("field, guidance", [
+    ("delete_portable_target_binding", "Never retry deletion automatically"),
+    ("proposal", "recover_setup"),
+])
+@pytest.mark.parametrize("state", [OperationState.UNKNOWN, OperationState.COMPLETED])
+def test_configuration_variant_recovery(field: str, guidance: str, state: OperationState) -> None:
+    instructions = recovery_instructions(
+        "admin_apply", {"request": {"operation": "update_connector_configuration", field: {}}}, "operation_failed", state,
+    )
+    assert guidance in " ".join(instructions)
+
+
 @pytest.mark.parametrize("desired_state", [{}, {"operations": []}])
 def test_empty_connector_patch_is_described_as_read_only(desired_state: dict[str, Any]) -> None:
     instructions = recovery_instructions(

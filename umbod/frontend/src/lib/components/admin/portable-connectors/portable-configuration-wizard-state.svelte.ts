@@ -1,5 +1,5 @@
 import type { PortableConfigurationState } from './portable-configuration-state.svelte.js';
-import type { EditorStep } from './target-editors.js';
+import { targetChanges, type EditorStep } from './target-editors.js';
 
 const configurationStep = { kind: 'configuration', label: 'Configuration' } as const;
 const summaryStep = { kind: 'configuration', label: 'Setup summary' } as const;
@@ -24,8 +24,6 @@ export class PortableConfigurationWizardState {
     return visible.length ? visible : [summaryStep];
   }
 
-  get loading(): EditorStep | undefined { return this.editors.find(({ editor }) => editor.loading); }
-  get failed(): EditorStep | undefined { return this.editors.find(({ editor }) => editor.discoveryFailed); }
   get current(): EditorStep | undefined { return this.editors.find(({ kind }) => kind === this.step.kind); }
 
   get step(): Step { return this.steps.find(({ kind }) => kind === this.#requested) ?? this.steps[0]; }
@@ -35,18 +33,18 @@ export class PortableConfigurationWizardState {
   get busy(): boolean { return this.#saving || this.#refreshing || this.configuration.savingDisabled || this.editors.some(({ editor }) => editor.busy); }
   get refreshFailed(): boolean { return this.#refreshFailed; }
   get canSave(): boolean {
-    return !this.busy && !this.runtimeLoading() && !this.loading && this.editors.every(({ editor }) => editor.valid) &&
+    return !this.busy && !this.runtimeLoading() && this.editors.every(({ editor }) => editor.valid) &&
       (this.configuration.changed || this.editors.some(({ editor }) => editor.changed));
   }
 
   open = (): (() => void) => {
     this.#requested = 'configuration';
     this.#refreshFailed = false;
-    this.configuration.initialize();
-    const cleanup = this.editors.map(({ editor }) => editor.open());
+    if (this.configuration.snapshot && !this.configuration.editingDisabled) this.#acceptSnapshot([]);
+    else void this.reloadConfiguration();
     return () => {
-      this.configuration.resetCheck();
-      for (const close of cleanup) close();
+      this.configuration.dispose();
+      for (const { editor } of this.editors) editor.close();
     };
   };
 
@@ -54,16 +52,17 @@ export class PortableConfigurationWizardState {
     if (!this.busy && this.canGoBack) this.#requested = this.steps[this.steps.indexOf(this.step) - 1].kind;
   };
 
-  reload = async (step: EditorStep): Promise<void> => {
-    if (this.busy || !this.editors.includes(step)) return;
-    await Promise.all([step.editor.load(), this.refreshStatus()]);
+  reloadConfiguration = async (): Promise<void> => {
+    this.#requested = 'configuration';
+    await this.configuration.load();
+    this.#acceptSnapshot([]);
   };
 
-  revisionChanged = (): void => {
-    this.#requested = 'configuration';
-    this.configuration.invalidate();
-    this.configuration.initialize();
-  };
+  #acceptSnapshot(changed: readonly EditorStep[]): void {
+    const snapshot = this.configuration.snapshot;
+    if (!snapshot) return;
+    for (const step of this.editors) step.editor.accept(snapshot, changed.includes(step));
+  }
 
   refreshStatus = async (): Promise<void> => {
     if (this.#refreshing) return;
@@ -78,7 +77,7 @@ export class PortableConfigurationWizardState {
   };
 
   advance = async (): Promise<void> => {
-    if (this.busy || this.configuration.status !== 'ready' || this.loading) return;
+    if (this.busy || this.configuration.status !== 'ready') return;
     if (this.hasNext) {
       if (this.configuration.validate() && (!this.current || this.current.editor.valid)) {
         this.#requested = this.steps[this.steps.indexOf(this.step) + 1].kind;
@@ -93,7 +92,7 @@ export class PortableConfigurationWizardState {
     this.#saving = true;
     try {
       if (!await this.configuration.check()) {
-        this.#requested = 'configuration';
+        this.#recover();
         return;
       }
       await this.#persist();
@@ -102,29 +101,26 @@ export class PortableConfigurationWizardState {
     }
   };
 
+  #recover(): void {
+    if (this.configuration.status !== 'ready' || this.configuration.editingDisabled) {
+      for (const { editor } of this.editors) editor.close();
+    }
+    this.#requested = 'configuration';
+  }
+
   async #persist(): Promise<void> {
+    const targets = targetChanges(this.editors);
+    if (!targets) return;
+    const changed = this.editors.filter(({ editor }) => editor.changed);
+    for (const { editor } of changed) editor.clearSecrets();
     try {
-      if (await this.#saveConfiguration()) {
-        for (const { kind, editor } of this.editors) {
-          if (editor.changed && !await editor.save()) {
-            this.#requested = kind;
-            for (const other of this.editors) if (other.editor !== editor) other.editor.clearDrafts();
-            break;
-          }
-        }
+      if (await this.configuration.save(targets)) {
+        this.#acceptSnapshot(changed);
       } else {
-        this.#requested = 'configuration';
+        this.#recover();
       }
     } finally {
       await this.refreshStatus();
     }
-  }
-
-  async #saveConfiguration(): Promise<boolean> {
-    if (!this.configuration.changed || await this.configuration.save()) return true;
-    if (this.configuration.status === 'load-error') {
-      for (const { editor } of this.editors) editor.clearDrafts();
-    }
-    return false;
   }
 }

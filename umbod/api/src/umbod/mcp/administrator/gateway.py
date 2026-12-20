@@ -8,7 +8,7 @@ from fastmcp.tools import ToolResult
 from umbod.core.persistence import Database
 from umbod.core.system_settings.provider_exposure import read_provider_exposure
 from umbod.core.tool_exposure import BuiltinProvider, ProviderExposureMap
-from umbod.mcp.connector_setup_contracts import is_setup_operation
+from umbod.mcp.connector_setup_contracts import private_configuration_call
 from umbod.mcp.signals.context import (
     current_mcp_invocation_context, reset_mcp_invocation_context, set_mcp_invocation_context,
 )
@@ -19,7 +19,7 @@ from umbod.mcp.tools.internal import InternalToolProvider
 from umbod.mcp.tools.registry import McpToolRegistry
 
 from .operations import APPLY
-from .setup_tools import ConnectorAuthoringVisibility
+from .setup_tools import ConnectorAuthoringVisibility, gateway_parameters
 
 
 ADMINISTRATOR_PROVIDERS = (BuiltinProvider.ADMINISTRATOR, BuiltinProvider.PORTABLE_AUTHORING)
@@ -34,27 +34,15 @@ async def administrator_exposure(database: Database) -> ProviderExposureMap:
 def _gateway_candidate(candidate: ConnectorToolSearchCandidate) -> ConnectorToolSearchCandidate:
     if candidate.tool_name != APPLY.tool:
         return candidate
-    schema = candidate.input_schema
-    properties = schema["properties"]
-    request = properties["request"]
-    discriminator = request["discriminator"]
-    operations = dict(discriminator["mapping"])
-    hidden = {operations.pop(entry.name) for entry in APPLY.direct_only}
+    operations = candidate.input_schema["properties"]["request"]["discriminator"]["mapping"]
     description = candidate.description
     for entry in APPLY.direct_only:
         description = description.replace(entry.description, "")
-    gateway_request = {
-        **request,
-        "discriminator": {**discriminator, "mapping": operations},
-        "oneOf": [branch for branch in request["oneOf"] if branch.get("$ref") not in hidden],
-    }
     return candidate.model_copy(update={
         "description": description,
-        "input_schema": {
-            **schema,
-            "properties": {**properties, "request": gateway_request},
-            "$defs": {name: value for name, value in schema["$defs"].items() if f"#/$defs/{name}" not in hidden},
-        },
+        "input_schema": gateway_parameters(
+            author="prepare_connector_setup" in operations, portable="apply_portable_revision" in operations,
+        ),
     })
 
 
@@ -65,10 +53,10 @@ class AdministratorGatewayProvider(InternalToolProvider):
     async def execute_tool(self, tool_name: str, arguments: Mapping[str, Any]) -> ToolResult:
         request = arguments.get("request")
         if tool_name == APPLY.tool and isinstance(request, Mapping):
-            if any(request.get("operation") == entry.name for entry in APPLY.direct_only):
+            if APPLY.resolve(request) in APPLY.direct_only:
                 raise ToolError("Operation requires a direct administrator call")
         context = current_mcp_invocation_context()
-        private = self._owner is BuiltinProvider.PORTABLE_AUTHORING or is_setup_operation(tool_name, dict(arguments))
+        private = self._owner is BuiltinProvider.PORTABLE_AUTHORING or private_configuration_call(tool_name, dict(arguments))
         if context is None or not private:
             return await super().execute_tool(tool_name, arguments)
         token = set_mcp_invocation_context(replace(context, actor=McpInvocationActor()))

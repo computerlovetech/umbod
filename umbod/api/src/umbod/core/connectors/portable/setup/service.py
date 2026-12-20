@@ -28,7 +28,7 @@ from ..managed.configuration_schema import UnsupportedManagedConfiguration, pinn
 from ..managed.pinned_source import PinnedPortableSourceUnavailable, read_managed_connector
 from ..managed.ports import ManagedConnectorNotFound
 from ..managed.readiness_store import (
-    configuration_exists, configuration_generation, configuration_values, install_checked_configuration,
+    configuration_exists, configuration_generation, configuration_values, install_configuration,
 )
 from ..managed.target_readiness import TargetReport
 from .models import AttentionReason, BindingInput, NeedsAttention, PrepareSetup, Ready, SetupFailure, SetupResult, TargetProposal, TargetReview, WaitingForUser
@@ -208,7 +208,7 @@ class PortableSetupService:
         if isinstance(snapshot, str):
             return NeedsAttention(current.setup_id, current.expires_at, snapshot)
         if isinstance(approval.checked, SavedConfiguration):
-            generation = str(await install_checked_configuration(session, current.connector_id, approval.checked.values))
+            generation = await install_configuration(session, current.connector_id, approval.checked.values, ready=True)
         else:
             generation = await configuration_generation(session, current.connector_id)
         versions = await self._targets.install(session, current.connector_id, snapshot, current.targets, approval.bindings)

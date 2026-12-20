@@ -36,7 +36,7 @@
 </script>
 
 {#snippet panel(step: EditorStep)}
-  <step.View editor={step.editor} reload={() => wizard.reload(step)} disabled={wizard.busy} />
+  <step.View editor={step.editor} disabled={wizard.busy} />
 {/snippet}
 
 <section aria-labelledby={`${id}-connector`}>
@@ -45,11 +45,7 @@
     <p role="status">Loading configuration…</p>
   {:else if state.status === 'load-error'}
     <p role="alert">Could not load the portable connector configuration.</p>
-    <Button variant="secondary" onclick={state.load}>Reload configuration</Button>
-  {:else if wizard.loading}
-    <p role="status">Loading {wizard.loading.label}…</p>
-  {:else if wizard.failed}
-    {@render panel(wizard.failed)}
+    <Button variant="secondary" onclick={wizard.reloadConfiguration}>Reload configuration</Button>
   {:else}
     {#if wizard.steps.length > 1}
       <ol aria-label="Configuration steps" role="list">
@@ -78,9 +74,9 @@
 
       {#if state.saveStatus === 'saved'}
         <span role="status">Configuration saved.</span>
-      {:else if state.saveStatus === 'write-unconfirmed'}
-        <span class="error" role="alert">Could not confirm the save. Reload the saved configuration before trying again.</span>
-        <div><Button variant="secondary" onclick={state.load}>Reload configuration</Button></div>
+      {:else if state.saveStatus === 'write-unconfirmed' || state.saveStatus === 'stale'}
+        <span class="error" role="alert">{state.saveStatus === 'stale' ? 'The configuration or effective revision changed.' : 'Could not confirm the save.'} Reload the saved configuration before trying again.</span>
+        <div><Button variant="secondary" disabled={wizard.saving} onclick={wizard.reloadConfiguration}>Reload configuration</Button></div>
       {:else if state.saveStatus === 'save-error'}
         <span class="error" role="alert">Could not save the configuration. Try again.</span>
       {/if}

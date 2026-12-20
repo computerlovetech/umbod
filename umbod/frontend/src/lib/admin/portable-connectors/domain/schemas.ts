@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { configurationFor, type configurationInputSchema } from '../../configuration-contract';
+import { configurationFor, configurationInputSchema } from '../../configuration-contract';
+import { httpTargetChangesSchema, httpTargetVersionsSchema, portableHttpAuthenticationSchema } from './http-authentication.js';
 import { invocationPolicyModeSchema } from '../../invocation-policy.js';
 
 export const portableConnectorSummarySchema = z.object({
@@ -19,15 +20,34 @@ export const portableConnectorFieldSchema = z.object({
   choices: z.array(z.string())
 });
 
+export const portableConfigurationChangesSchema = configurationInputSchema.required().partial({ configuration: true }).extend({
+  expected_active_revision_id: z.uuidv4(),
+  http_targets: httpTargetChangesSchema,
+  expected_http_versions: httpTargetVersionsSchema.optional()
+}).refine(({ http_targets, expected_http_versions: versions = {} }) =>
+  Object.keys(versions).every((id) => Object.hasOwn(http_targets, id)) &&
+  Object.entries(http_targets).every(([id, change]) => change !== null || Object.hasOwn(versions, id))
+);
+
+export type PortableConfigurationChanges = z.infer<typeof portableConfigurationChangesSchema>;
+
+export function emptyTargetChanges(revision: string): Omit<PortableConfigurationChanges, 'configuration' | 'expected_revision'> {
+  return { expected_active_revision_id: revision, http_targets: {} };
+}
+
 const portableForm = z.object({
+  http_authentication: portableHttpAuthenticationSchema,
   connector: portableConnectorSummarySchema,
   fields: z.array(portableConnectorFieldSchema),
   configuration: z.record(z.string(), z.string()).nullable(),
-  revision: z.string().optional()
+  revision: z.string()
 });
 
 export function portableConfigurationFor(id: string, saved: boolean): z.ZodType<PortableConnectorConfiguration> {
-  return configurationFor('portable', id, saved).transform((form): unknown => ({
+  return configurationFor('portable', id, saved).safeExtend({
+    http_authentication: portableHttpAuthenticationSchema
+  }).transform((form): unknown => ({
+    http_authentication: form.http_authentication,
     connector: {
       connector_id: form.resource.id, name: form.display_name, description: form.description,
       status: 'inactive', configured: form.configured

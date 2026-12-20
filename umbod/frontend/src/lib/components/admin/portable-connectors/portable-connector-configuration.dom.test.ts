@@ -1,6 +1,7 @@
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, expect, test, vi } from 'vitest';
-import { submittedConnector, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
+import { targetEditors } from './target-editors.js';
+import { revisionPair, submittedConnector, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import type { PortableConnectorConfiguration as Configuration } from '#lib/admin/portable-connectors/domain/schemas.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
@@ -20,13 +21,14 @@ afterEach(async (): Promise<void> => {
 type ConfigurationApi = PortableConnectors['configuration'];
 
 function show(api: Pick<ConfigurationApi, 'get' | 'replace'> & Partial<Pick<ConfigurationApi, 'validate'>>): void {
+  const editors = targetEditors(() => false);
   component = mount(PortableConnectorConfiguration, {
     target: document.body,
     props: {
       wizard: new PortableConfigurationWizardState(new PortableConfigurationState(portableRow(submittedConnector), {
         ...api,
-        validate: api.validate ?? (async () => { throw new Error('Unexpected configuration check'); })
-      }, undefined, () => api.validate !== undefined), [], async () => true, () => false)
+        validate: api.validate ?? (() => Promise.reject(new Error('Unexpected configuration check')))
+      }, undefined, () => api.validate !== undefined), editors, () => Promise.resolve(true), () => false)
     }
   });
 }
@@ -44,8 +46,8 @@ function submit(): void {
 test('validates the submitted fields, saves only configuration and reloads the saved values', async (): Promise<void> => {
   let persisted = unconfiguredConnector;
   const pending = Promise.withResolvers<Configuration>();
-  const get = vi.fn<PortableConnectors['configuration']['get']>(async () => persisted);
-  const replace = vi.fn<PortableConnectors['configuration']['replace']>(async (_id, { configuration }) => {
+  const get = vi.fn<PortableConnectors['configuration']['get']>(() => Promise.resolve(persisted));
+  const replace = vi.fn<PortableConnectors['configuration']['replace']>(async (_id, { configuration = {} }) => {
     await pending.promise;
     persisted = { ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration };
     return persisted;
@@ -74,7 +76,10 @@ test('validates the submitted fields, saves only configuration and reloads the s
   await tick();
   expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
   expect(replace).toHaveBeenCalledExactlyOnceWith(
-    submittedConnector.connector_id, { configuration: { workspace: 'Test workspace', mode: 'preview' } }, expect.any(AbortSignal)
+    submittedConnector.connector_id, {
+      configuration: { workspace: 'Test workspace', mode: 'preview' }, expected_revision: unconfiguredConnector.revision,
+      expected_active_revision_id: revisionPair.expected_active_revision_id, http_targets: {}
+    }, expect.any(AbortSignal)
   );
   pending.resolve(unconfiguredConnector);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Configuration saved.'));
@@ -95,7 +100,7 @@ test.each([
 ])('shows safe, actionable check feedback without persisting the draft', async (error, message): Promise<void> => {
   const detail = { ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } };
   const replace = vi.fn<PortableConnectors['configuration']['replace']>();
-  show({ get: async () => detail, replace, validate: async () => { throw error; } });
+  show({ get: () => Promise.resolve(detail), replace, validate: () => Promise.reject(error) });
   await vi.waitFor(() => expect(document.querySelector('form')).not.toBeNull());
   const workspace = control<HTMLInputElement>('input[type="text"]');
   workspace.value = 'Draft';

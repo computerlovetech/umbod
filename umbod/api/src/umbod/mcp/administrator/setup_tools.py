@@ -13,12 +13,12 @@ from umbod.mcp.connector_setup import (
     PREPARE_DESCRIPTION, STATUS_DESCRIPTION, ConnectorSetup, SetupAccess,
 )
 from umbod.mcp.connector_setup_contracts import (
-    NON_PORTABLE_OUTPUT, NON_PORTABLE_STATUS_OUTPUT, PREPARE_OUTPUT, STATUS_OUTPUT,
-    PrepareConnectorSetup, PrepareNonPortableInput, PrepareSetupInput,
+    CONFIGURE_OUTPUT, NON_PORTABLE_OUTPUT, NON_PORTABLE_STATUS_OUTPUT, PREPARE_OUTPUT, STATUS_OUTPUT,
+    ConfigureConnector, ConfigureInput, ConfigureNonPortableInput, PrepareConnectorSetup, SetupWrite,
     SetupRequest, SetupStatusInput, is_setup_operation,
 )
 from umbod.mcp.connector_setup_inspection import (
-    INSPECT_OUTPUT, NON_PORTABLE_INSPECT_OUTPUT, InspectInput, NonPortableInput,
+    INSPECT_OUTPUT, InspectNew,
 )
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 
@@ -49,10 +49,10 @@ class AdminSetupTool(Tool):
         self._admin = admin
         self._setup = setup
         if admin.name == "admin_inspect":
-            self._adapter = TypeAdapter(SetupRequest[Annotated[InspectInput | SetupStatusInput, Field(discriminator="operation")]])
+            self._adapter = TypeAdapter(SetupRequest[Annotated[InspectNew | SetupStatusInput, Field(discriminator="operation")]])
             self.annotations = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
         else:
-            self._adapter = TypeAdapter(SetupRequest[PrepareConnectorSetup[PrepareSetupInput]])
+            self._adapter = TypeAdapter(SetupRequest[SetupWrite])
         self.parameters, self.output_schema, suffix = _schemas(admin.name, portable=True)
         self.description = f"{admin.description} {suffix}"
 
@@ -65,24 +65,38 @@ class AdminSetupTool(Tool):
 @cache
 def _schemas(name: str, *, portable: bool) -> tuple[dict[str, Any], dict[str, Any], str]:
     if name == "admin_inspect":
-        inspection = InspectInput if portable else NonPortableInput
         registry = INSPECT if portable else AUTHOR_INSPECT
-        request = registry.request_type | inspection | SetupStatusInput
-        result = registry.response_type | (INSPECT_OUTPUT | STATUS_OUTPUT if portable else NON_PORTABLE_INSPECT_OUTPUT | NON_PORTABLE_STATUS_OUTPUT)
+        request = registry.request_type | InspectNew | SetupStatusInput
+        result = registry.response_type | INSPECT_OUTPUT | (STATUS_OUTPUT if portable else NON_PORTABLE_STATUS_OUTPUT)
         suffix = f"{INSPECT_DESCRIPTION} {STATUS_DESCRIPTION}"
         if portable:
             suffix += f" {PORTABLE_INSPECT_DESCRIPTION}"
     else:
-        proposal = PrepareSetupInput if portable else PrepareNonPortableInput
         registry = APPLY if portable else BASE_APPLY
-        request = registry.request_type | PrepareConnectorSetup[proposal]
-        result = registry.response_type | (PREPARE_OUTPUT if portable else NON_PORTABLE_OUTPUT)
+        request = _author_requests(registry, portable=portable, gateway=False)
+        result = registry.response_type | PREPARE_OUTPUT | (CONFIGURE_OUTPUT if portable else NON_PORTABLE_OUTPUT)
         suffix = PREPARE_DESCRIPTION
         if portable:
             suffix += f" {PORTABLE_PREPARE_DESCRIPTION}"
-    parameters = SetupRequest[Annotated[request, Field(discriminator="operation")]].model_json_schema()
     output = AdminResponse[result].model_json_schema()
-    return compress_schema(parameters, prune_titles=True), output, suffix
+    return _parameters(request), output, suffix
+
+
+def _author_requests(registry: OperationRegistry, *, portable: bool, gateway: bool) -> Any:
+    proposal = ConfigureInput if portable else ConfigureNonPortableInput
+    return registry.requests(gateway=gateway, proposal=ConfigureConnector[proposal]) | PrepareConnectorSetup
+
+
+@cache
+def gateway_parameters(*, author: bool, portable: bool) -> dict[str, Any]:
+    registry = APPLY if portable else BASE_APPLY
+    request = _author_requests(registry, portable=portable, gateway=True) if author else registry.requests(gateway=True)
+    return _parameters(request)
+
+
+def _parameters(request: Any) -> dict[str, Any]:
+    parameters = SetupRequest[Annotated[request, Field(discriminator="operation")]].model_json_schema()
+    return compress_schema(parameters, prune_titles=True)
 
 
 @cache

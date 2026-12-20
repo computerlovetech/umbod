@@ -13,11 +13,24 @@ function portableApi(transport: Transport): AdminApi['portableConnectors'] {
 test('uses the portable configuration operations with validated wire bodies', async (): Promise<void> => {
   const requests: TransportRequest<unknown>[] = [];
   const configuration = { workspace: 'Team', mode: 'preview' };
-  const revision = 'a'.repeat(64);
-  const saved = { ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration, revision };
+  const revision = unconfiguredConnector.revision;
+  const changes = {
+    expected_http_versions: { old: '11adcec8-dd3d-4c8f-b22b-1e4f8e22e666' },
+    configuration, expected_revision: revision, expected_active_revision_id: revisionPair.expected_active_revision_id,
+    http_targets: { tracker: { origin: 'https://tracker.example', authentication_type: 'bearer' as const, bearer_token: 'fresh' }, old: null }
+  };
+  const saved = {
+    ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration, revision,
+    http_authentication: {
+      active_revision_id: revisionPair.expected_active_revision_id,
+      targets: [{ target_id: 'tracker', description: 'Read tracker items.', token_headers: {}, version: revisionPair.candidate_revision_id,
+        authentication: { origin: 'https://tracker.example', authentication_type: 'bearer' } }]
+    }
+  };
   const form = {
     resource: { kind: 'portable', id: submittedConnector.connector_id },
     display_name: submittedConnector.name, description: submittedConnector.description,
+    http_authentication: unconfiguredConnector.http_authentication,
     configured: false, values: {}, configured_secrets: [], available_actions: ['validate', 'save'], revision,
     schema: {
       type: 'object', additionalProperties: false, required: ['workspace', 'mode'],
@@ -31,23 +44,43 @@ test('uses the portable configuration operations with validated wire bodies', as
     request: async <T>(request: TransportRequest<T>): Promise<T> => {
       requests.push(request);
       if (!request.outputSchema) throw new Error('A response schema is required.');
-      if (!request.path.endsWith('/configuration')) throw new Error('Unexpected request');
+      const response = request.method === 'GET' ? form : { ...form, configured: true, values: configuration, http_authentication: saved.http_authentication };
+      for (const http_authentication of [undefined, null, {}, { active_revision_id: revisionPair.expected_active_revision_id, targets: [{}] }]) {
+        expect(request.outputSchema.safeParse({ ...response, http_authentication }).success).toBe(false);
+      }
       if (request.method === 'GET') return request.outputSchema.parse(form);
       if (request.requestBody?.kind !== 'json') throw new Error('A validated JSON body is required.');
       const { schema, value } = request.requestBody;
-      expect(schema.parse(value)).toEqual({ configuration, expected_revision: revision });
-      expect(schema.safeParse({ configuration, status: 'active' }).success).toBe(false);
-      expect(schema.safeParse({ configuration: { workspace: 42 } }).success).toBe(false);
-      return request.outputSchema.parse({ ...form, configured: true, values: configuration });
+      expect(request.redirect).toBe('error');
+      expect(request.expectedStatus).toBe(200);
+      const parsed = schema.parse(value);
+      if (parsed && typeof parsed === 'object' && !Object.hasOwn(parsed, 'configuration')) {
+        return request.outputSchema.parse({ ...form, http_authentication: saved.http_authentication });
+      }
+      expect(parsed).toEqual(changes);
+      for (const invalid of [
+        { expected_http_versions: {} }, { expected_http_versions: { old: 'bad' } },
+        { expected_http_versions: { ...changes.expected_http_versions, untouched: changes.expected_http_versions.old } },
+        { expected_revision: undefined }, { expected_active_revision_id: 'invalid' }, { http_targets: undefined },
+        { http_targets: { Bad: null } }, { http_targets: { tracker: { authentication_type: 'bearer' } } },
+        { configuration: { workspace: 42 } }, { status: 'active' }
+      ]) expect(schema.safeParse({ ...changes, ...invalid }).success).toBe(false);
+      expect(request.outputSchema.safeParse(form).success).toBe(false);
+      return request.outputSchema.parse(response);
     }
   };
   const api = portableApi(transport);
   const { signal } = new AbortController();
   const path = `/admin/connectors/portable/${submittedConnector.connector_id}/configuration`;
   await expect(api.configuration.get(submittedConnector.connector_id, signal)).resolves.toEqual({ ...unconfiguredConnector, revision });
-  await expect(api.configuration.replace(submittedConnector.connector_id, { configuration, expected_revision: revision }, signal)).resolves.toEqual(saved);
+  await expect(api.configuration.replace(submittedConnector.connector_id, changes, signal)).resolves.toEqual(saved);
+  await expect(api.configuration.replace(submittedConnector.connector_id, {
+    expected_revision: revision, expected_active_revision_id: changes.expected_active_revision_id,
+    http_targets: { tracker: changes.http_targets.tracker }
+  }, signal)).resolves.toEqual({ ...unconfiguredConnector, http_authentication: saved.http_authentication });
   expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
     { method: 'GET', path, signal },
+    { method: 'PUT', path, signal },
     { method: 'PUT', path, signal }
   ]);
 });
@@ -64,7 +97,7 @@ test('deletes the connector resource and expects an empty 204 response', async (
 test('validates OAuth2 metadata separately from Basic client credentials and author requirements', (): void => {
   const metadata = { origin: 'https://tracker.example', authentication_type: 'oauth2',
     token_endpoint: 'https://issuer.example/oauth2/token', scopes: ['read', 'files:write'] };
-  const target = { target_id: 'tracker', description: 'Records', authentication_requirement: 'oauth2',
+  const target = { target_id: 'tracker', version: revisionPair.candidate_revision_id, description: 'Records', authentication_requirement: 'oauth2',
     scopes: ['read'], authentication: metadata, token_headers: {} };
   const payload = { active_revision_id: revisionPair.expected_active_revision_id, targets: [target] };
   expect(portableHttpAuthenticationSchema.parse(payload)).toEqual(payload);
@@ -89,88 +122,58 @@ test('validates OAuth2 metadata separately from Basic client credentials and aut
   ]) expect(approvedHttpTargetSchema.safeParse({ ...input, ...invalid }).success).toBe(false);
 });
 
-test('reads HTTP authentication metadata and uses revision-guarded PUT and DELETE with empty acknowledgments', async (): Promise<void> => {
-  const requests: TransportRequest<unknown>[] = [];
-  const updates: unknown[] = [];
-  const { signal } = new AbortController();
-  const id = 'connector/id';
-  const root = '/admin/connectors/portable/connector%2Fid/http-authentication';
+test('validates HTTP authentication metadata without credentials', (): void => {
   const revision = revisionPair.expected_active_revision_id;
   const origin = 'https://tracker.example';
-  const scope = { expected_active_revision_id: revision, origin };
   const target = { target_id: 'tracker', description: 'Read tracker items.', token_headers: {}, authentication: null };
-  const bearer = { ...scope, authentication_type: 'bearer', bearer_token: 'abc-123=' } as const;
-  const noAuthentication = { ...scope, authentication_type: 'none' } as const;
   const metadata = { origin, authentication_type: 'bearer' };
-  const mapped = { ...target, target_id: 'mapped', token_headers: { default: 'X-Key' }, authentication: { origin, authentication_type: 'header_token' } };
-  const header = { ...scope, authentication_type: 'header_token', header_tokens: { default: '!'.repeat(4095) + '~' } } as const;
+  const mapped = { ...target, version: revisionPair.candidate_revision_id, target_id: 'mapped', token_headers: { default: 'X-Key' }, authentication: { origin, authentication_type: 'header_token' } };
   const payload = {
     active_revision_id: revision,
-    targets: [target, { ...target, target_id: 'other', authentication: metadata }, mapped]
+    targets: [target, { ...target, version: revisionPair.candidate_revision_id, target_id: 'other', authentication: metadata }, mapped]
   };
-  const transport: Transport = {
-    request: async <T>(request: TransportRequest<T>): Promise<T> => {
-      requests.push(request);
-      if (request.method === 'GET') {
-        if (!request.outputSchema) throw new Error('Expected HTTP authentication response validation');
-        expect(request.outputSchema.safeParse({ ...payload, active_revision_id: 'invalid' }).success).toBe(false);
-        expect(request.outputSchema.safeParse({
-          ...payload, targets: [{ ...target, authentication: { ...metadata, bearer_token: 'unexpected' } }]
-        }).success).toBe(false);
-        expect(request.outputSchema.safeParse({
-          ...payload, targets: [{ ...mapped, authentication: { ...mapped.authentication, header_tokens: { default: 'unexpected' } } }]
-        }).success).toBe(false);
-        const tooMany = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`key_${i}`, `X-Key-${i}`]));
-        for (const token_headers of [null, undefined, {}, { Bad: 'X-Key' }, { ['a'.repeat(65)]: 'X-Key' }, tooMany]) {
-          expect(request.outputSchema.safeParse({ ...payload, targets: [{ ...mapped, token_headers }] }).success).toBe(false);
-        }
-        return request.outputSchema.parse(payload);
-      }
-      expect(request.expectedStatus).toBe(204);
-      if (request.method === 'PUT') {
-        if (request.requestBody?.kind !== 'json') throw new Error('Expected HTTP authentication request validation');
-        const { schema, value } = request.requestBody;
-        updates.push(schema.parse(value));
-        for (const origin of ['http://tracker.example', 'https://tracker.example:443', 'https://127.0.0.1',
-          'https://tracker.example/records', 'https://tracker.example?', 'https://name@tracker.example', 'https://tracker.example#']) {
-          expect(schema.safeParse({ ...noAuthentication, origin }).success).toBe(false);
-        }
-        for (const token of [undefined, '', 'a b', 'a\n', '\t', 'é', '\x7f', 'a'.repeat(4097)]) {
-          expect(schema.safeParse({ ...header, header_tokens: { default: 'ok', other: token } }).success).toBe(false);
-        }
-        expect(schema.safeParse({ ...header, bearer_token: 'unexpected' }).success).toBe(false);
-        expect(schema.safeParse({ ...header, token_headers: { default: 'X-Other' } }).success).toBe(false);
-        const slots = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`key_${i}`, 'token']));
-        expect(schema.safeParse({ ...header, header_tokens: slots }).success).toBe(true);
-        for (const header_tokens of [{}, { ...slots, extra: 'token' }, { Bad: 'token' }, { ['a'.repeat(65)]: 'token' }]) {
-          expect(schema.safeParse({ ...header, header_tokens }).success).toBe(false);
-        }
-        expect(schema.safeParse({ ...noAuthentication, bearer_token: 'unexpected' }).success).toBe(false);
-        expect(schema.safeParse({ ...bearer, bearer_token: undefined }).success).toBe(false);
-        expect(schema.safeParse({ ...bearer, bearer_token: 'a b' }).success).toBe(false);
-        expect(schema.safeParse({ ...bearer, bearer_token: 'abc\n' }).success).toBe(false);
-        expect(schema.safeParse({ ...bearer, bearer_token: 'a'.repeat(4097) }).success).toBe(false);
-      } else {
-        expect(request.requestBody).toBeUndefined();
-      }
-      return undefined as T;
-    }
-  };
-  const api = portableApi(transport);
-  await expect(api.getHttpAuthentication(id, signal)).resolves.toStrictEqual(payload);
-  await expect(api.saveHttpAuthentication(id, 'tracker', { ...bearer, origin: 'https://TRACKER.example/' }, signal)).resolves.toBeUndefined();
-  await expect(api.saveHttpAuthentication(id, 'tracker', noAuthentication, signal)).resolves.toBeUndefined();
-  await expect(api.saveHttpAuthentication(id, 'mapped', header, signal)).resolves.toBeUndefined();
-  await expect(api.removeHttpAuthentication(id, 'tracker', revision, signal)).resolves.toBeUndefined();
-  await expect(api.removeHttpAuthentication(id, 'tracker', 'invalid', signal)).rejects.toMatchObject({ direction: 'outbound' });
-  expect(updates).toEqual([bearer, noAuthentication, header]);
-  expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
-    { method: 'GET', path: root, signal },
-    { method: 'PUT', path: `${root}/tracker`, signal },
-    { method: 'PUT', path: `${root}/tracker`, signal },
-    { method: 'PUT', path: `${root}/mapped`, signal },
-    { method: 'DELETE', path: `${root}/tracker?expected_active_revision_id=${revision}`, signal }
-  ]);
+  expect(portableHttpAuthenticationSchema.parse({ ...payload, targets: [{ ...target, version: null }] }).targets[0].version).toBeUndefined();
+  expect(portableHttpAuthenticationSchema.safeParse({ ...payload, targets: [{ ...mapped, version: undefined }] }).success).toBe(false);
+  expect(portableHttpAuthenticationSchema.safeParse({ ...payload, active_revision_id: 'invalid' }).success).toBe(false);
+  expect(portableHttpAuthenticationSchema.safeParse({
+    ...payload, targets: [{ ...target, authentication: { ...metadata, bearer_token: 'unexpected' } }]
+  }).success).toBe(false);
+  expect(portableHttpAuthenticationSchema.safeParse({
+    ...payload, targets: [{ ...mapped, authentication: { ...mapped.authentication, header_tokens: { default: 'unexpected' } } }]
+  }).success).toBe(false);
+  const tooMany = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`key_${i}`, `X-Key-${i}`]));
+  for (const token_headers of [null, undefined, {}, { Bad: 'X-Key' }, { ['a'.repeat(65)]: 'X-Key' }, tooMany]) {
+    expect(portableHttpAuthenticationSchema.safeParse({ ...payload, targets: [{ ...mapped, token_headers }] }).success).toBe(false);
+  }
+  expect(portableHttpAuthenticationSchema.parse(payload)).toStrictEqual(payload);
+});
+
+test('rejects invalid HTTP target destinations and incomplete credential sets', (): void => {
+  const origin = 'https://tracker.example';
+  const noAuthentication = { origin, authentication_type: 'none' };
+  const bearer = { origin, authentication_type: 'bearer', bearer_token: 'abc-123=' };
+  const header = { origin, authentication_type: 'header_token', header_tokens: { default: '!'.repeat(4095) + '~' } };
+  expect(approvedHttpTargetSchema.parse({ ...bearer, origin: 'https://TRACKER.example/' })).toEqual(bearer);
+  expect(approvedHttpTargetSchema.parse(header)).toEqual(header);
+  for (const origin of ['http://tracker.example', 'https://tracker.example:443', 'https://127.0.0.1',
+    'https://tracker.example/records', 'https://tracker.example?', 'https://name@tracker.example', 'https://tracker.example#']) {
+    expect(approvedHttpTargetSchema.safeParse({ ...noAuthentication, origin }).success).toBe(false);
+  }
+  for (const token of [undefined, '', 'a b', 'a\n', '\t', 'é', '\x7f', 'a'.repeat(4097)]) {
+    expect(approvedHttpTargetSchema.safeParse({ ...header, header_tokens: { default: 'ok', other: token } }).success).toBe(false);
+  }
+  expect(approvedHttpTargetSchema.safeParse({ ...header, bearer_token: 'unexpected' }).success).toBe(false);
+  expect(approvedHttpTargetSchema.safeParse({ ...header, token_headers: { default: 'X-Other' } }).success).toBe(false);
+  const slots = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`key_${i}`, 'token']));
+  expect(approvedHttpTargetSchema.safeParse({ ...header, header_tokens: slots }).success).toBe(true);
+  for (const header_tokens of [{}, { ...slots, extra: 'token' }, { Bad: 'token' }, { ['a'.repeat(65)]: 'token' }]) {
+    expect(approvedHttpTargetSchema.safeParse({ ...header, header_tokens }).success).toBe(false);
+  }
+  expect(approvedHttpTargetSchema.safeParse({ ...noAuthentication, bearer_token: 'unexpected' }).success).toBe(false);
+  expect(approvedHttpTargetSchema.safeParse({ ...bearer, bearer_token: undefined }).success).toBe(false);
+  expect(approvedHttpTargetSchema.safeParse({ ...bearer, bearer_token: 'a b' }).success).toBe(false);
+  expect(approvedHttpTargetSchema.safeParse({ ...bearer, bearer_token: 'abc\n' }).success).toBe(false);
+  expect(approvedHttpTargetSchema.safeParse({ ...bearer, bearer_token: 'a'.repeat(4097) }).success).toBe(false);
 });
 
 test('checks candidate configuration with the bounded shape and shared result schema', async (): Promise<void> => {
@@ -275,8 +278,9 @@ test('credential writes block redirects and expose only approved conflict codes'
   await expect(api.applyRevision(id, {
     ...revisionPair, review_id: revisionDependencies.review_id, http_authentication: { tracker: binding }
   }, signal)).rejects.toMatchObject(expected);
-  await expect(api.saveHttpAuthentication(id, 'tracker', {
-    ...binding, expected_active_revision_id: revisionPair.expected_active_revision_id
+  await expect(api.configuration.replace(id, {
+    configuration: {}, expected_revision: unconfiguredConnector.revision,
+    expected_active_revision_id: revisionPair.expected_active_revision_id, http_targets: { tracker: binding }
   }, signal)).rejects.toMatchObject(expected);
 });
 

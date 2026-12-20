@@ -31,7 +31,7 @@ def _services() -> AdministratorServices:
     return AdministratorServices(
         discovery=AsyncMock(), inspection=AsyncMock(), changes=AsyncMock(), groups=AsyncMock(),
         membership_claim="admin_membership", portable=AsyncMock(), personal=AsyncMock(),
-        internal=AsyncMock(), deletion=AsyncMock(), confirmation=AsyncMock(),
+        internal=AsyncMock(), setup=AsyncMock(), bindings=AsyncMock(), deletion=AsyncMock(), confirmation=AsyncMock(),
         downstream=AsyncMock(), publication=AsyncMock(), grants=AsyncMock(), namespace_deletion=AsyncMock(),
     )
 

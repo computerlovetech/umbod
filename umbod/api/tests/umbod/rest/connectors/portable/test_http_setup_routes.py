@@ -47,11 +47,11 @@ _CONNECTOR_ID = uuid4()
 _REVISION_ID = uuid4()
 _PUBLICATION = {"connector_id": str(_CONNECTOR_ID), "active_revision_id": str(_REVISION_ID)}
 _PROPOSAL_TEMPLATE = "/api/admin/connector-proposals/{setup_id}"
-_PUBLISH_TEMPLATE = "/api/admin/connectors/portable/http-setup/{setup_id}/publish"
+_PUBLISH_TEMPLATE = "/api/admin/connectors/portable/setup/{setup_id}/publish"
 _PATH = _PROPOSAL_TEMPLATE.format(setup_id=_SETUP_ID)
 _PUBLISH_PATH = _PUBLISH_TEMPLATE.format(setup_id=_SETUP_ID)
 _SECRET = "unique-token-dont-echo"
-_NOT_FOUND = {"detail": {"code": "http_setup_not_found"}}
+_NOT_FOUND = {"detail": {"code": "connector_setup_not_found"}}
 
 
 class SetupService:
@@ -502,6 +502,16 @@ def publish_setup(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     publish = AsyncMock(return_value=None)
     monkeypatch.setattr(ManagedPortableAdministration, "publish_setup", publish)
     return publish
+
+
+def test_retired_http_publication_route_is_not_mounted(workspace: TestClient, publish_setup: AsyncMock) -> None:
+    path = f"/api/admin/connectors/portable/http-setup/{_SETUP_ID}/publish"
+    response = workspace.post(path, json=_PUBLICATION, headers=_HEADERS)
+    assert response.status_code == 404
+    assert response.json() == _NOT_FOUND
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    publish_setup.assert_not_awaited()
 
 
 def test_setup_publication_confirms_only_the_requested_revision(

@@ -23,7 +23,6 @@ from umbod.core.connectors.portable.managed.revision_application import (
     AppliedPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
 )
 
-from umbod.core.connectors.portable.setup.interfaces import TargetInterfaces
 
 from .dependencies import (
     PortableAdministrationAccess, PortableApplyAuthor, PortableCatalogAccess, PortableDeletionAccess, PortableRevisionApplicationAccess,
@@ -40,7 +39,7 @@ from .models import (
     revision_status_response,
 )
 from .request_body import RequestTooLarge, decode_json_object, read_bounded_body
-from .target_interfaces import MAX_TARGET_BYTES, TARGETS, RestTarget, target_error
+from .target_interfaces import MAX_TARGET_BYTES, TARGETS, target_error
 
 _REVISION_PAIR_BYTES = 1024
 _REVISION_APPLY_BYTES = _REVISION_PAIR_BYTES + MAX_TARGET_BYTES
@@ -189,19 +188,6 @@ async def _revision_command(
     if isinstance(body, ApplyRevisionInput) and len(raw) > _REVISION_PAIR_BYTES + body.replacement_bytes():
         raise HTTPException(422, detail={"code": "invalid_portable_request"})
     return body.command(managed_id)
-
-
-def target_router(targets: TargetInterfaces[RestTarget]) -> APIRouter:
-    class RegisteredTargetRoute(PortableCatalogRoute):
-        interfaces = targets
-
-    registered = APIRouter(route_class=RegisteredTargetRoute)
-    for entry in targets.entries:
-        entry.register(registered)
-    return registered
-
-
-router.include_router(target_router(TARGETS))
 
 
 @router.get("/{connector_id}/runtime")

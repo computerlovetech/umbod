@@ -24,7 +24,7 @@ description: Exact-revision submission, review, and application, administrator-o
 
 - [target_revision.py](./target_revision.py) — Plans retention, replacement and removal by target kind and validates the exact replacement set during review and switching.
 - [http_revision.py](./http_revision.py) — Checks HTTP declarations, operations and credential compatibility and binds administrator decisions to the reviewed state.
-- [target_binding_store.py](./target_binding_store.py) — Persists credential generations and replaces or clears bindings within the caller's transaction.
+- [target_binding_store.py](./target_binding_store.py) — Applies typed edits to declared targets and records generation changes within the caller's transaction.
 - [binding_registry.py](./binding_registry.py) — Registers each inventory store for credential-free setup inspection and transactional deletion.
 - [http_binding_store.py](./http_binding_store.py) — Maps binding storage to the existing HTTP tables and publishes provider changes.
 - [revision_application.py](./revision_application.py) — Validates an exact compatible revision and the unchanged saved values before asking the store to switch.
@@ -39,15 +39,17 @@ description: Exact-revision submission, review, and application, administrator-o
 - [activation.py](./activation.py) — Checks activation eligibility and applies tool changes with durable events without editing invocation policies.
 - [administration.py](./administration.py) — Keeps publication, activation, invocation policy, and grants independent and reports host-authored runtime diagnostics.
 - [deletion_store.py](./deletion_store.py) — Removes the managed aggregate and its shared state atomically when no grants remain, without removing draft history.
-- [catalog.py](./catalog.py) — Lists submitted handoffs, reads the active revision ID, and delegates conditional configuration replacement.
+- [catalog.py](./catalog.py) — Reads submitted connectors, configuration and active revisions, and validates settings.
 - [catalog_models.py](./catalog_models.py) — Administrator summaries, form descriptors, and saved or unconfigured state.
 - [capability_descriptions.py](./capability_descriptions.py) — Reads the authored capability description without loading pinned source.
 - [catalog_evidence.py](./catalog_evidence.py) — Registers target-specific catalog readers and writers and verifies ownership of every persisted target field.
 - [evidence.py](./evidence.py) — Interprets stored tool inventories per connector and reads authored capability descriptions.
-- [catalog_store.py](./catalog_store.py) — Reads inventory and validates settings against the schema, effective pin and configuration generation in the write transaction.
+- [catalog_store.py](./catalog_store.py) — Checks the active pin and settings revision before committing configuration and selected target edits together.
 - [target_readiness.py](./target_readiness.py) — Requires every target kind to agree on the active revision and report ready bindings; intersects batch results for discovery.
 - [readiness_ports.py](./readiness_ports.py) — Contracts for binding evidence, single and batch readiness readers, configuration checks and preparation.
 - [http_authentication.py](./http_authentication.py) — Checks canonical origins, credential types and approved scopes against HTTP requirements.
+- [binding_management.py](./binding_management.py) — Reads registered bindings against one pinned inventory and routes exact, versioned removal by target kind.
+- [http_binding_management.py](./http_binding_management.py) — Projects HTTP authentication methods without destinations or secrets and delegates guarded removal to the credential store.
 - [http_authentication_store.py](./http_authentication_store.py) — Encrypts versioned credentials, rebinds compatible credentials during revision switches and records provider changes without secrets.
 - [configuration_schema.py](./configuration_schema.py) — Admits the supported noncredential schema subset and projects pinned field descriptors.
 - [ports.py](./ports.py) — Persistence contracts and safe failure states for submission and administration.

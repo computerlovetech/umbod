@@ -2,11 +2,10 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Annotated, Literal
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Path, Request
 
 from umbod.config import AppConfig
 from umbod.core.administrator.native_configuration import NativeConfiguration
-from umbod.core.capabilities.descriptions import ConnectorKind
 from umbod.core.configuration.admin import NativeSettings
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUpdater
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe
@@ -45,6 +44,12 @@ async def get_configuration_form(
 ) -> Form:
     if connector_kind == "portable":
         return await portable_target(connector_id, request, config, factories)
+    return await get_native_form(connector_kind, connector_id, factories)
+
+
+async def get_native_form(
+    _kind: Annotated[Literal["native"], Path(alias="connector_kind")], connector_id: str, factories: Factories,
+) -> NativeConfiguration:
     registry = get_connector_registry(factories)
     definition = registry.get_connector_definition(connector_id, ConnectorDefinitionFilter(availability="available"))
     if definition is None:
@@ -71,11 +76,11 @@ def get_configuration_probe_factory(
 
 
 async def get_configuration_writer(
-    connector_kind: ConnectorKind, connector_id: str, request: Request, config: Settings, factories: Factories,
+    connector_kind: Literal["native", "downstream_mcp"], connector_id: str, factories: Factories,
     open_probe: Annotated[ProbeFactory, Depends(get_configuration_probe_factory)],
-) -> AsyncIterator[Form | DownstreamConnectorUpdater]:
+) -> AsyncIterator[NativeConfiguration | DownstreamConnectorUpdater]:
     if connector_kind != "downstream_mcp":
-        yield await get_configuration_form(connector_kind, connector_id, request, config, factories)
+        yield await get_native_form(connector_kind, connector_id, factories)
         return
     stores = await get_downstream_stores(factories)
     publishing = await get_connector_publishing_store(factories)

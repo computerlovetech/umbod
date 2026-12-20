@@ -35,8 +35,17 @@ def is_setup_operation(name: str, arguments: dict[str, Any]) -> bool:
         return False
     operation = request.get("operation")
     if name == "admin_inspect":
-        return operation in ("inspect_new", "inspect_existing", "read_setup", "recover_setup")
-    return name == "admin_apply" and operation == "prepare_connector_setup"
+        return operation in ("inspect_new", "read_setup", "recover_setup")
+    return name == "admin_apply" and (
+        operation == "prepare_connector_setup" or (operation == "update_connector_configuration" and "proposal" in request)
+    )
+
+
+def private_configuration_call(name: str, arguments: dict[str, Any]) -> bool:
+    request = arguments.get("request")
+    return is_setup_operation(name, arguments) or (
+        name == "admin_inspect" and isinstance(request, dict) and request.get("operation") == "read_connector_configuration"
+    )
 
 
 class SetupContract(Model):
@@ -91,7 +100,7 @@ class NativeConfiguration(SetupContract):
 class ConfigureNative(SetupProposal):
     operation: Literal["configure"] = Field(description="Review settings for an installed native connector.")
     connector: NativeReference
-    expected_revision: SetupRevision = Field(description="Copy revision from inspect_existing.")
+    expected_revision: SetupRevision = Field(description="Copy setup.revision from read_connector_configuration.")
     configuration: NativeConfiguration
 
 
@@ -152,7 +161,7 @@ class RemoveCredentials(DownstreamMetadata):
 class ConfigureDownstreamMcp(SetupProposal):
     operation: Literal["configure"] = Field(description="Review changes to a shared downstream MCP connector. Shared OAuth permits preserve only.")
     connector: DownstreamReference
-    expected_revision: SetupRevision = Field(description="Copy revision from inspect_existing.")
+    expected_revision: SetupRevision = Field(description="Copy setup.revision from read_connector_configuration.")
     configuration: PreserveCredentials | ReplaceCredentials | RemoveCredentials = Field(
         description="Supply only changes. Omit authentication to preserve credentials. Explicit replacement requires static authentication, a header name for custom and a fresh token in the browser. Removal requires auth_type none.",
     )
@@ -174,13 +183,22 @@ class RecoverSetup(SetupContract):
     idempotency_key: Annotated[UUID, Field(description="Original preparation UUID, useful after a lost response. Omit setup_id.")]
 
 
-PrepareNonPortableInput = PrepareDownstreamMcp | ConfigureDownstreamMcp | ConfigureNative
-PrepareSetupInput = PreparePortableHttp | PrepareNonPortableInput
+ConfigureNonPortableInput = ConfigureDownstreamMcp | ConfigureNative
+ConfigureInput = PreparePortableHttp | ConfigureNonPortableInput
+PrepareSetupInput = PrepareDownstreamMcp | ConfigureInput
 
 
-class PrepareConnectorSetup[Proposal](SetupContract):
-    operation: Literal["prepare_connector_setup"] = Field(description="Prepare browser review without applying changes.")
+class PrepareConnectorSetup(SetupContract):
+    operation: Literal["prepare_connector_setup"] = Field(description="Prepare browser review for a new downstream MCP server.")
+    proposal: PrepareDownstreamMcp
+
+
+class ConfigureConnector[Proposal](SetupContract):
+    operation: Literal["update_connector_configuration"] = Field(description="Prepare browser review without applying changes.")
     proposal: Proposal
+
+
+SetupWrite = Annotated[PrepareConnectorSetup | ConfigureConnector[ConfigureInput], Field(discriminator="operation")]
 
 
 SetupStatusInput = Annotated[ReadSetup | RecoverSetup, Field(discriminator="operation")]
@@ -227,7 +245,8 @@ class NativeAttentionOutput(SetupOutput):
 SharedStatusOutput = WaitingOutput | RegisteredOutput | DownstreamAttentionOutput | ReadyOutput
 type SetupStatusOutput = SharedStatusOutput | NativeAttentionOutput | AttentionOutput
 
-NON_PORTABLE_OUTPUT = OperationResult[Literal["prepare_connector_setup"], SharedStatusOutput | NativeAttentionOutput]
+NON_PORTABLE_OUTPUT = OperationResult[Literal["update_connector_configuration"], SharedStatusOutput | NativeAttentionOutput]
 NON_PORTABLE_STATUS_OUTPUT = OperationResult[Literal["read_setup", "recover_setup"], SharedStatusOutput | NativeAttentionOutput]
-PREPARE_OUTPUT = OperationResult[Literal["prepare_connector_setup"], SetupStatusOutput]
+PREPARE_OUTPUT = OperationResult[Literal["prepare_connector_setup"], SharedStatusOutput]
+CONFIGURE_OUTPUT = OperationResult[Literal["update_connector_configuration"], SetupStatusOutput]
 STATUS_OUTPUT = OperationResult[Literal["read_setup", "recover_setup"], SetupStatusOutput]
