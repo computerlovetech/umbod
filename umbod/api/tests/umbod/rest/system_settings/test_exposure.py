@@ -51,7 +51,7 @@ def test_internal_tool_exposure_is_independent_and_revisioned(
     initial = {"exposure": {"revision": 0, "policy": _DIRECT}}
     assert client.get(url, headers=admin_headers).json() == initial
     assert client.post("/api/admin/groups", headers=admin_headers, json={"group_id": "staff"}).is_success
-    policy = {"mode": "code_mode", "groups": {"staff": {"mode": "deferred"}}}
+    policy = {"mode": "direct", "groups": {"staff": {"mode": "deferred"}}}
     body = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}
     saved = client.patch(url, headers=admin_headers, json=body)
     assert saved.status_code == 200
@@ -66,6 +66,20 @@ def test_internal_tool_exposure_is_independent_and_revisioned(
     assert repeated.json() == saved.json()
     reset = client.patch(url, headers=admin_headers, json={**body, "policy": _DIRECT, "expected_revision": 1})
     assert reset.json() == {"exposure": {"revision": 2, "policy": _DIRECT}}
+
+
+def test_stale_group_instance_cannot_write_a_builtin_override(client: TestClient, admin_headers: dict[str, str]) -> None:
+    url = f"{_PATH}/filesystem/exposure"
+    assert client.post("/api/admin/groups", headers=admin_headers, json={"group_id": "staff"}).is_success
+    policy = {"mode": "direct", "groups": {"staff": {"mode": "deferred"}}}
+    body = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}
+    rejected = client.patch(url, headers={**admin_headers, "Group-Instance": "0" * 32}, json=body)
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "group_instance_changed"
+    assert client.get(url, headers=admin_headers).json()["exposure"]["revision"] == 0
+    headers = client.get("/api/admin/permissions/group-grants?group_id=staff", headers=admin_headers).headers
+    accepted = client.patch(url, headers={**admin_headers, "Group-Instance": headers["Group-Instance"]}, json=body)
+    assert accepted.json()["exposure"]["policy"] == policy
 
 
 def test_members_cannot_read_or_change_internal_exposure(client: TestClient, member_headers: dict[str, str]) -> None:
@@ -85,6 +99,7 @@ def test_unknown_internal_providers_are_rejected(client: TestClient, admin_heade
 @pytest.mark.parametrize("policy", [
     {"mode": "direct", "groups": {"missing": {"mode": "code_mode"}}},
     {"mode": "hidden", "groups": {}},
+    {"mode": "deferred", "groups": {}},
 ])
 def test_invalid_exposure_leaves_revision_unchanged(
     client: TestClient, admin_headers: dict[str, str], policy: dict[str, object],

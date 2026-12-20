@@ -454,7 +454,7 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
             echo = await find_tool(sales, "echo_owner")
             posting = await find_tool(accounting, "post_invoice")
             await change_exposure(
-                admin, "downstream_mcp", connector_id, "direct", "deferred", (sales, echo), (accounting, posting),
+                admin, "downstream_mcp", connector_id, ("admin", group), "direct", "deferred", (sales, echo), (accounting, posting),
             )
             assert await wait_for_match(sales, "echo_owner") == echo
             assert await wait_for_match(accounting, "post_invoice") == posting
@@ -478,7 +478,9 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
             async with asyncio.timeout(10):
                 while await search(sales, "echo_owner"):
                     await asyncio.sleep(0.25)
-            await change_exposure(admin, "downstream_mcp", connector_id, "deferred", "direct", (accounting, posting))
+            await change_exposure(
+                admin, "downstream_mcp", connector_id, ("admin", group), "deferred", "direct", (accounting, posting),
+            )
 
 
 def public_callback(client: httpx2.Client, path: str, query: str) -> httpx2.Response:

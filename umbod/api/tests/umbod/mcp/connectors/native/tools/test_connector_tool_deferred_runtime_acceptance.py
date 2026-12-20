@@ -1,6 +1,5 @@
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from tests.support.tool_exposure import provider_exposure
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.core.activation import ActivationStatus, CapabilityRef
 import asyncio
@@ -108,8 +107,8 @@ async def _runtime(initially_eligible: bool, missing: str='') -> DeferredRuntime
     def operation(limit: int) -> dict[str, Any]:
         invocations.append({'limit': limit})
         return {'channels': []}
-    settings = MCPAppSettings(mcp=MCPSettings(auth_mode="none", _env_file=None), _env_file=None)
-    mcp = await build_test_mcp(settings, None, provider_exposure=provider_exposure("deferred", "slack"), connector_registrations=[{'id': 'slack', 'display_name': 'Slack', 'capability_description': 'Access connector capabilities.', 'description': 'Slack', 'configuration_schema': SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping('slack', 'list_readable_channels', 'List Slack channels readable by the configured account.', operation)], connector_tool_runtime_state_store=activations)
+    settings = MCPAppSettings(mcp=MCPSettings(auth_mode="none", tool_exposure_default_mode="deferred", _env_file=None), _env_file=None)
+    mcp = await build_test_mcp(settings, None, connector_registrations=[{'id': 'slack', 'display_name': 'Slack', 'capability_description': 'Access connector capabilities.', 'description': 'Slack', 'configuration_schema': SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping('slack', 'list_readable_channels', 'List Slack channels readable by the configured account.', operation)], connector_tool_runtime_state_store=activations)
     return DeferredRuntime(mcp, configurations, publications, activations, invocations)
 
 async def _make_eligible(runtime: DeferredRuntime, change: str) -> None:

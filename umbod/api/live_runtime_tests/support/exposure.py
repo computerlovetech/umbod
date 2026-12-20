@@ -10,8 +10,9 @@ from live_runtime_tests.support.mcp import checked
 Exposure = Literal["direct", "deferred", "code_mode"]
 
 
-def _policy(exposure: Exposure) -> dict[str, object]:
-    return {"mode": exposure, "groups": {}}
+def _policy(exposure: Exposure, granting_groups: tuple[str, ...]) -> dict[str, object]:
+    groups = {} if exposure == "direct" else {group: {"mode": exposure} for group in granting_groups}
+    return {"mode": "direct", "groups": groups}
 
 
 async def _wait_for_listing(client: Client[Any], name: str, exposure: Exposure) -> None:
@@ -28,15 +29,15 @@ async def _wait_for_listing(client: Client[Any], name: str, exposure: Exposure) 
 
 async def change_exposure(
     admin: httpx2.Client, kind: Literal["portable", "downstream_mcp"], connector_id: str,
-    previous: Exposure, target: Exposure, *workers: tuple[Client[Any], str],
+    granting_groups: tuple[str, ...], previous: Exposure, target: Exposure, *workers: tuple[Client[Any], str],
 ) -> None:
     url = f"/api/admin/connectors/{kind}/{connector_id}/capabilities?include=exposure"
     current = checked(admin.get(url))["exposure"]
-    assert current == {"revision": 0 if previous == "direct" else 1, "policy": _policy(previous)}
+    assert current == {"revision": 0 if previous == "direct" else 1, "policy": _policy(previous, granting_groups)}
     await asyncio.gather(*(_wait_for_listing(client, name, previous) for client, name in workers))
     if previous == target:
         return
-    policy = _policy(target)
+    policy = _policy(target, granting_groups)
     updated = checked(admin.patch(url, json={"operations": [{
         "operation": "set_tool_exposure", "expected_revision": current["revision"], "policy": policy,
     }]}))["exposure"]

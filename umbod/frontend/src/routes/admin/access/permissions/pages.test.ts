@@ -7,7 +7,7 @@ import PermissionsLayout from './+layout.svelte';
 
 const state = vi.hoisted(() => ({ page: { url: new URL('https://umbod.test/admin/access/permissions/connectors') } }));
 vi.mock('$app/state', () => ({ page: state.page }));
-vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn() }));
+vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('#lib/admin/infrastructure/admin-api.js', () => ({ adminApi: (): object => ({ groups: {}, namespaces: {}, skillGrants: {} }) }));
 
 const groups = [
@@ -24,7 +24,7 @@ function renderPermissions(tab: string, query: string, permissionGroups = groups
 }
 
 describe('persistent group permissions layout', () => {
-  test.each(['connectors', 'skills', 'filesystem'] as const)('restores the exact requested group on %s and links each tab to it', (activeTab): void => {
+  test.each(['connectors', 'skills', 'filesystem', 'tool-exposure'] as const)('restores the exact requested group on %s and links each tab to it', (activeTab): void => {
     const document = renderPermissions(activeTab, '?group=research%20%2F%20%2B%20team');
     expect(document.querySelector('.group-header h3')?.textContent).toBe('Research team');
     expect(document.querySelector('section[aria-labelledby="group-permissions-title"] h2#group-permissions-title')?.textContent).toBe('Permissions');
@@ -34,7 +34,8 @@ describe('persistent group permissions layout', () => {
     }))).toEqual([
       { label: 'Connectors', href: '/admin/access/permissions/connectors?group=research%20%2F%20%2B%20team', current: activeTab === 'connectors' ? 'page' : null },
       { label: 'Skills', href: '/admin/access/permissions/skills?group=research%20%2F%20%2B%20team', current: activeTab === 'skills' ? 'page' : null },
-      { label: 'Filesystem', href: '/admin/access/permissions/filesystem?group=research%20%2F%20%2B%20team', current: activeTab === 'filesystem' ? 'page' : null }
+      { label: 'Filesystem', href: '/admin/access/permissions/filesystem?group=research%20%2F%20%2B%20team', current: activeTab === 'filesystem' ? 'page' : null },
+      { label: 'Tool exposure', href: '/admin/access/permissions/tool-exposure?group=research%20%2F%20%2B%20team', current: activeTab === 'tool-exposure' ? 'page' : null }
     ]);
     expect(document.body.textContent).toContain('Active permission editor');
     expect(document.querySelector('section[aria-labelledby="group-permissions-title"] header .admin-lede')?.textContent).toBe('Choose a group to review permissions.');
@@ -45,7 +46,7 @@ describe('persistent group permissions layout', () => {
     const document = renderPermissions('filesystem', query);
     expect(document.querySelector('.group-header h3')?.textContent).toBe('Administrators');
     expect([...document.querySelectorAll('nav a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/admin/access/permissions/connectors?group=admin', '/admin/access/permissions/skills?group=admin', '/admin/access/permissions/filesystem?group=admin'
+      '/admin/access/permissions/connectors?group=admin', '/admin/access/permissions/skills?group=admin', '/admin/access/permissions/filesystem?group=admin', '/admin/access/permissions/tool-exposure?group=admin'
     ]);
   });
 
@@ -53,7 +54,7 @@ describe('persistent group permissions layout', () => {
     const document = renderPermissions('filesystem', '?group=unknown', []);
     expect(document.querySelector('.group-header')).toBeNull();
     expect([...document.querySelectorAll('nav a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/admin/access/permissions/connectors', '/admin/access/permissions/skills', '/admin/access/permissions/filesystem'
+      '/admin/access/permissions/connectors', '/admin/access/permissions/skills', '/admin/access/permissions/filesystem', '/admin/access/permissions/tool-exposure'
     ]);
   });
 });

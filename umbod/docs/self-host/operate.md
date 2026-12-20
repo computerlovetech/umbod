@@ -8,7 +8,9 @@ Day-two tasks for a self-hosted installation. Commands assume the `umbod` namesp
 
 ## Configure MCP tool discovery
 
-Configure [tool exposure](../use/connectors.md#choose-how-agents-find-tools) separately for each connector. For Filesystem and Agent diagnostics, use **Tool exposure** in the corresponding **System settings** section. Each provider starts in Direct mode and supports group overrides. These are database settings, not deployment flags. Saved changes reach running workers without a restart or redeployment.
+Set the [tool exposure](../use/connectors.md#choose-how-agents-find-tools) default with `UMBOD_TOOL_EXPOSURE_DEFAULT_MODE` for both API and MCP processes. Docker Compose reads this variable from the environment or `.env`. In Helm, set `config.toolExposure.defaultMode`. Choose `direct` (default), `deferred` or `code_mode`, then redeploy both services.
+
+This setting replaces previous per-provider defaults for built-in tools and connectors. Explicit group overrides are preserved. Edit them under **Access → Permissions → Tool exposure** without restarting. Connectors with file upload tools always use Direct.
 
 ### Keep notification streams open
 

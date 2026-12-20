@@ -15,7 +15,8 @@ from umbod.core.activation import CapabilityRef, create_capability_activation_st
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
 from umbod.core.persistence import Database
 from tests.umbod.mcp.test_http_transport import initialize_session
-from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
+from tests.support.tool_exposure import seed_provider_exposure
+from umbod.core.tool_exposure import ExposureDefaults, Exposure, ProviderExposure
 from tests.support.connector_permissions import permission_grants
 from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.factories import create_group_permission_store
@@ -69,7 +70,6 @@ class InMemoryServerClientFactory:
         return wrap_proxy_client(Client(self._server))
 
 async def _persist_catalog(database: Database) -> None:
-    await seed_provider_exposure(database, provider_exposure("direct", CONNECTOR_ID))
     await ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE).save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(connector_id=CONNECTOR_ID, display_name='Scope test', tool_name_prefix='scope_test', endpoint_url='https://scope.example.test/mcp', public_path=PUBLIC_PATH)))
     await EncryptedCredentialStoreService(database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('test-secret')).save(SaveCredential(credential=NoAuthCredentialState(connector_id=CONNECTOR_ID)))
     tools = tuple((DiscoveredToolWithOutputSchema(identity=ToolIdentity(connector_id=CONNECTOR_ID, downstream_name=name), title=name, description=f'Downstream {name}', input_schema={'type': 'object', 'properties': {}}, output_schema={'type': 'object'}) for name in DOWNSTREAM_TOOL_NAMES))
@@ -105,7 +105,11 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
     persistence_runtime = await prepared_inmemory_runtime()
     await _persist_catalog(persistence_runtime.database)
     if other_deferred:
-        await seed_provider_exposure(persistence_runtime.database, provider_exposure("deferred", "other"))
+        await seed_provider_exposure(persistence_runtime.database, {
+            "internal:agent-behaviour": ProviderExposure(groups={
+                group: Exposure(mode="deferred") for group in ("test", "umbod-admins")
+            }),
+        })
     diagnostics = create_agent_behaviour_service(persistence_runtime.database)
     defaults = diagnostics.get_defaults()
     await diagnostics.publish_configuration(PublishConfiguration(
@@ -157,6 +161,7 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
     concurrent_proxy_names = {tool['name'] for tool in concurrent_proxy_response['result']['tools']}
     expected_root_names = {f'scope_test_{name}' for name in DOWNSTREAM_TOOL_NAMES} | {"report_diagnostic"} | FILESYSTEM_TOOL_NAMES
     if other_deferred:
+        expected_root_names.remove("report_diagnostic")
         expected_root_names |= {"execute_tool", "search_tools"}
     root_names = {tool['name'] for tool in root_response['result']['tools']}
     refreshed_root_names = {tool['name'] for tool in refreshed_root_response['result']['tools']}
@@ -262,7 +267,7 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     database = persistence_runtime.database
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-    mutation = CapabilityMutation(database, descriptions)
+    mutation = CapabilityMutation(database, descriptions, ExposureDefaults())
     result = await mutation.apply(
         ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=CONNECTOR_ID),
         (SetCapabilityInvocationPolicy(

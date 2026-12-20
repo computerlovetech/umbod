@@ -1,9 +1,6 @@
 <script lang="ts">
   import { beforeNavigate } from '$app/navigation';
   import { onMount, untrack } from 'svelte';
-  import type { InternalProviders } from '#lib/admin/tool-exposure.js';
-  import { InternalProvidersState } from './internal-providers-state.svelte';
-  import ToolExposureEditor from '../tool-exposure/ToolExposureEditor.svelte';
   import type { GroupCatalogue } from '#lib/admin/groups/port.js';
   import type { ProviderGroupMappingsAdministration } from '#lib/admin/system-settings/provider-group-mappings-port.js';
   import type { BooleanSettingAdministration, FilesystemSettingsAdministration } from '#lib/admin/system-settings/boolean-setting-port.js';
@@ -17,9 +14,8 @@
   import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
   import { ProviderGroupMappingsState } from './provider-group-mappings-state.svelte';
 
-  let { query, internalProviders, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups, groupDirectory, diagnosticsConfiguration }: {
+  let { query, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups, groupDirectory, diagnosticsConfiguration }: {
     query: Pick<URLSearchParams, 'get'>;
-    internalProviders: InternalProviders;
     filesystemSettings: FilesystemSettingsAdministration;
     portableConnectorSettings: BooleanSettingAdministration;
     providerGroupMappings: ProviderGroupMappingsAdministration;
@@ -28,14 +24,13 @@
     diagnosticsConfiguration: ConfigurationPort;
   } = $props();
 
-  const exposure = new InternalProvidersState(untrack(() => internalProviders));
   const filesystem = new FilesystemSettingsState(untrack(() => filesystemSettings));
   const portableConnectors = new PortableConnectorSettingsState(untrack(() => portableConnectorSettings));
   const mappings = untrack(() => new ProviderGroupMappingsState(providerGroupMappings, groups));
   const configuration = new ConfigurationState(untrack(() => diagnosticsConfiguration));
   const section = $derived.by(() => {
     const requested = query.get('section');
-    return requested === 'tool-exposure' || requested === 'agent-diagnostics' || requested === 'provider-group-mappings' || requested === 'portable-connectors'
+    return requested === 'agent-diagnostics' || requested === 'provider-group-mappings' || requested === 'portable-connectors'
       ? requested
       : 'filesystem';
   });
@@ -53,12 +48,6 @@
       return mappings.dispose;
     }
     if (section === 'portable-connectors') untrack(() => { void portableConnectors.load(); });
-  });
-
-  $effect(() => {
-    if (section !== 'tool-exposure' || !filesystem.canNavigateToProtectedSettings) return;
-    untrack(() => { void exposure.load(); });
-    return exposure.dispose;
   });
 
   beforeNavigate(({ from, to, type, willUnload, shallow, cancel }): void => {
@@ -85,13 +74,7 @@
   });
 </script>
 
-{#if section === 'tool-exposure' && exposure.editor && filesystem.canNavigateToProtectedSettings}
-  {@const { provider, adapter } = exposure.editor}
-  <ToolExposureEditor targetName={provider.display_name} {adapter} modes={provider.modes}
-    groups={provider.group_overrides ? groups : undefined} handleAccessLoss={exposure.handleAccessLoss} close={exposure.close} />
-{/if}
-
-<SystemSettingsWorkspace {exposure} state={filesystem} {portableConnectors} {section} diagnosticsAllowed={configuration.allowed}>
+<SystemSettingsWorkspace state={filesystem} {portableConnectors} {section} diagnosticsAllowed={configuration.allowed}>
   {#snippet providerMappings(header)}
     <ProviderGroupMappingsEditor state={mappings} {groupDirectory} {header} />
   {/snippet}

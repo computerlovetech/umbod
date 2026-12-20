@@ -7,6 +7,7 @@ import pytest_asyncio
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation, SetCapabilityInvocationPolicy
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
@@ -30,7 +31,7 @@ async def database() -> AsyncIterator[Database]:
 @pytest_asyncio.fixture
 async def mutation(database: Database) -> CapabilityMutation:
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-    return CapabilityMutation(database, descriptions)
+    return CapabilityMutation(database, descriptions, ExposureDefaults())
 
 
 def _enable(name: str) -> SetCapabilityActivation:

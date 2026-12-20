@@ -2,7 +2,7 @@ from collections import Counter
 
 from umbod.core.connectors.downstream_mcp.user_catalogue import PersonalNamespace
 from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
-from umbod.core.tool_exposure import ProviderExposureMap
+from umbod.core.tool_exposure import ProviderExposure, ProviderExposureMap
 from umbod.core.user_catalogue import CatalogueConnector, CatalogueSource
 
 CapabilityNameKey = tuple[str, str, str, str]
@@ -43,21 +43,21 @@ class CollisionSafeSource:
 
 def unavailable_provider_tools(
     names: dict[CapabilityNameKey, str], policies: ProviderExposureMap, grants: tuple[GroupPermissionSet, ...],
-    *, gateway_unavailable: bool,
+    *, inherited: ProviderExposure,
 ) -> frozenset[CapabilityNameKey]:
     blocked: set[CapabilityNameKey] = set()
     for identity in names:
         source, connector_id, kind, key = identity
-        policy = policies.get(f"connector:{connector_id}")
-        if kind != "tool" or policy is None:
+        if kind != "tool":
             continue
+        policy = policies.get(f"connector:{connector_id}", inherited)
         target = ConnectorCapabilityRef(connector_id, "tool", key)
         granting_groups = frozenset(
             grant.group_id for grant in grants
             if target in grant.capabilities or (source == "portable" and connector_id in grant.connector_ids)
         )
         exposure = policy.effective(granting_groups)
-        if gateway_unavailable and exposure.searchable:
+        if exposure.searchable:
             blocked.add(identity)
     return frozenset(blocked)
 

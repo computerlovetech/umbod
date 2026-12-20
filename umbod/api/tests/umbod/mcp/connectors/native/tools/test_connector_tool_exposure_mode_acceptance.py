@@ -6,8 +6,7 @@ import jwt
 import pytest
 from fastmcp import Client, FastMCP
 from pydantic import SecretStr
-from tests.support.tool_exposure import provider_exposure
-from umbod.core.tool_exposure import ProviderExposure
+from umbod.core.tool_exposure import ExposureMode, ProviderExposure, ProviderExposureMap
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
@@ -43,7 +42,8 @@ class ConnectorToolExposureMcpBuilder:
 
     def __init__(self) -> None:
         self.persistence = create_inmemory_runtime()
-        self._provider_exposure = provider_exposure("direct", "slack")
+        self._provider_exposure: ProviderExposureMap = {}
+        self._default_mode: ExposureMode = "direct"
         self._code_execution_timeout_seconds = 30.0
         self._operation: Callable[..., dict[str, object]] = self._list_channels
         self._published = True
@@ -55,11 +55,11 @@ class ConnectorToolExposureMcpBuilder:
         return self
 
     def in_deferred_mode(self) -> 'ConnectorToolExposureMcpBuilder':
-        self._provider_exposure = provider_exposure("deferred", "slack")
+        self._default_mode = "deferred"
         return self
 
     def in_codemode(self) -> 'ConnectorToolExposureMcpBuilder':
-        self._provider_exposure = provider_exposure("codemode", "slack")
+        self._default_mode = "code_mode"
         return self
 
     def without_accessible_operations(self) -> 'ConnectorToolExposureMcpBuilder':
@@ -82,7 +82,7 @@ class ConnectorToolExposureMcpBuilder:
         return await build_test_mcp(self._settings(), None, persistence=self.persistence, provider_exposure=self._provider_exposure, connector_registrations=[self._connector_registration()], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[self._tool_mapping()], group_permission_runtime_state=self._permissions)
 
     def _settings(self) -> MCPAppSettings:
-        return MCPAppSettings(mcp=MCPSettings(connector_code_execution_timeout_seconds=self._code_execution_timeout_seconds, auth_mode='none' if self._permissions is None else 'single_test_user', test_bearer_token=self.token, _env_file=None), _env_file=None)
+        return MCPAppSettings(mcp=MCPSettings(tool_exposure_default_mode=self._default_mode, connector_code_execution_timeout_seconds=self._code_execution_timeout_seconds, auth_mode='none' if self._permissions is None else 'single_test_user', test_bearer_token=self.token, _env_file=None), _env_file=None)
 
     async def _configured_connector_store(self) -> InMemoryConnectorCurrentConfigurationStore:
         store = InMemoryConnectorCurrentConfigurationStore()

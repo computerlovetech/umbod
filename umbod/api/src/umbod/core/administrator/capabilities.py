@@ -30,7 +30,6 @@ from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import DatabaseSession
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.system_settings.ports import ExposureReader
-from umbod.core.system_settings.provider_exposure import read_exposure_state
 from umbod.core.tool_exposure import ExposureState
 from umbod.proxies import Model
 
@@ -160,7 +159,7 @@ class CapabilityManagement:
                 return await self.descriptions.get_in_session(session, key)
 
             async def exposure(key: str) -> ExposureState:
-                return await read_exposure_state(session, key)
+                return await self.mutation.read_exposure(session, key)
 
             return await self._result(selection, declarations, self.catalog.in_session(session), override, exposure)
 

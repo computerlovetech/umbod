@@ -113,7 +113,7 @@ from .downstream import DownstreamOperations
 from .grants import AdministratorGrantOperations
 from .group_operations import AdministratorGroupOperations
 from .namespace_deletion import AdministratorNamespaceDeletion
-from umbod.core.tool_exposure import BuiltinProvider
+from umbod.core.tool_exposure import BuiltinProvider, ExposureDefaults, ExposureMode
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
 from .internal_exposure import InternalExposureOperations
 from .operation_facade import AdministratorOperationFacade
@@ -206,6 +206,7 @@ async def register_administrator_tools(
     database: Database,
     *,
     identity: AdministratorIdentityPolicy,
+    tool_exposure_default_mode: ExposureMode,
     list_github_app_connections: ListGitHubAppConnections,
     open_skill_reader: OpenSkillReader,
     workspace_origin: str,
@@ -266,6 +267,7 @@ async def register_administrator_tools(
         personal_connections=personal_connections, open_skill_reader=open_skill_reader, list_github_app_connections=list_github_app_connections,
         downstream_settings=downstream_settings, require_public_ip=require_public_ip,
         personal_oauth_redirect_uri=personal_oauth_redirect_uri,
+        tool_exposure_default_mode=tool_exposure_default_mode,
         setup=ConnectorSetup(access, inspector, setup, workspace_origin),
         portable_administration=portable_administration,
         authors=access, validation=draft_validation, http_store=http_store,
@@ -288,6 +290,7 @@ async def _register_administrator_operations(
     *,
     ciphers: ConnectorCiphers,
     native: ConnectorRegistry,
+    tool_exposure_default_mode: ExposureMode,
     list_github_app_connections: ListGitHubAppConnections,
     open_skill_reader: OpenSkillReader,
     downstream: DownstreamMcpStores,
@@ -325,14 +328,15 @@ async def _register_administrator_operations(
         lambda: native, downstream.definitions, downstream.catalogs,
     )
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-    exposure = ExposureStore(database)
+    defaults = ExposureDefaults(tool_exposure_default_mode, direct_only_connectors(native))
+    exposure = ExposureStore(database, defaults)
     reader = CatalogAdministratorConnectorConfigurationReader(
         catalog, activations, DatabaseConnectorInvocationPolicyStore(database),
         descriptions, group_permissions, exposure,
     )
     configuration = AdministratorConnectorConfigurationService(
         reader, CatalogAdministratorConfigurationMutation(
-            database, catalog, reader, descriptions, group_permissions,
+            database, catalog, reader, descriptions, group_permissions, defaults,
         ),
     )
     namespaces = _DeferredNamespaceManagement(partial(
@@ -364,7 +368,7 @@ async def _register_administrator_operations(
             AdministratorGrantPolicyChanges(
                 access,
                 create_existing_group_permission_patcher(
-                    database, permission_targets, NoopPermissionChangeNotifier(), direct_only_connectors(native),
+                    database, permission_targets, NoopPermissionChangeNotifier(), defaults.direct_only,
                 ),
                 create_namespace_group_access_patcher(database=database, issuer=identity.filesystem_issuer),
             ),
@@ -384,7 +388,7 @@ async def _register_administrator_operations(
         AdministratorGroupOperations(access, groups, confirmation, identity.membership_claim),
         identity.membership_claim,
         PortableOperations(
-            access, database, portable_administration, CapabilityMutation(database, descriptions), exposure,
+            access, database, portable_administration, CapabilityMutation(database, descriptions, defaults), exposure,
             RevisionOperations(
                 access, authors, PortableConnectorDrafts(DatabaseDraftStore(database)), validation, revisions, revisions,
                 DatabaseRevisionApplicationStore(database, revision_targets(http_store)), open_admin_portable_runtime,
@@ -393,7 +397,7 @@ async def _register_administrator_operations(
         PersonalToolOperations(
             access, personal_connections, downstream.personal_tool_administration, identities,
         ),
-        InternalExposureOperations(access, InternalExposureSettings(database)),
+        InternalExposureOperations(access, InternalExposureSettings(database, tool_exposure_default_mode)),
         publication=PublicationOperations(publishers, publishing),
         deletion=ConnectorDeletion(database),
         setup=setup,

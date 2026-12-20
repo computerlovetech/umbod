@@ -14,7 +14,7 @@ from umbod.core.system_settings import (
 )
 from umbod.core.system_settings.errors import SettingsStorageUnavailable
 from umbod.core.system_settings.provider_exposure import ExposureStore, save_exposure_state
-from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
+from umbod.core.tool_exposure import Exposure, ExposureDefaults, ExposureState, ProviderExposure
 
 _ADMINISTRATOR = "administrator"
 
@@ -36,7 +36,8 @@ async def test_sqlite_preserves_exposure_revision_and_group_policy_after_restart
 
     reopened = await prepared_sqlite_runtime(database_path)
     try:
-        assert await ExposureStore(reopened.database).get(key) == state
+        assert await ExposureStore(reopened.database, ExposureDefaults(mode="code_mode")).get(key) == state
+        assert await ExposureStore(reopened.database, ExposureDefaults()).get(key) == state.for_deployment("direct", direct_only=False)
     finally:
         await reopened.shutdown()
 

@@ -5,7 +5,6 @@ import type { BooleanSettingAdministration } from '#lib/admin/system-settings/bo
 import { toggleSnapshot } from './settings.test-support';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import SystemSettingsWorkspace from './SystemSettingsWorkspace.svelte';
-import { InternalProvidersState } from './internal-providers-state.svelte';
 import { FilesystemSettingsState } from './filesystem-settings-state.svelte';
 import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
 
@@ -40,8 +39,7 @@ function mountWith(api: BooleanSettingAdministration & {
   const diagnostics = createRawSnippet(() => ({ render: (): string => '<h2>Agent diagnostics</h2>' }));
   const providerMappings = createRawSnippet(() => ({ render: (): string => '<p>Provider mappings editor</p>' }));
   const portableConnectors = new PortableConnectorSettingsState({ get: vi.fn(), update: vi.fn() });
-  const exposure = new InternalProvidersState({ list: vi.fn(), exposure: vi.fn() });
-  component = mount(SystemSettingsWorkspace, { target: document.body, props: { state, exposure, portableConnectors, section: 'filesystem', diagnosticsAllowed: true, diagnostics, providerMappings } });
+  component = mount(SystemSettingsWorkspace, { target: document.body, props: { state, portableConnectors, section: 'filesystem', diagnosticsAllowed: true, diagnostics, providerMappings } });
   return state.load();
 }
 
@@ -145,7 +143,8 @@ test('lists all settings sections and displays only Filesystem by default', asyn
   await tick();
 
   const sidebar = document.querySelector('aside[aria-label="Settings sections"]');
-  expect(sidebar?.querySelectorAll('li')).toHaveLength(5);
+  expect(sidebar?.querySelectorAll('li')).toHaveLength(4);
+  expect(sidebar?.textContent).not.toContain('Tool exposure');
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=portable-connectors"]')?.textContent).toMatch(/Portable connectors\s*1 setting/);
   expect(document.querySelector('input[aria-label="Enable portable connector authoring"]')).toBeNull();
   expect(sidebar?.querySelector('a[aria-current="page"]')?.textContent).toMatch(/Filesystem\s*2 settings/);

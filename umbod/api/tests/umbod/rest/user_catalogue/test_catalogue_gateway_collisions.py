@@ -1,8 +1,10 @@
 from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
-from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
-from umbod.core.tool_exposure import Exposure, ProviderExposure, ProviderExposureMap
+from umbod.core.persistence import TransactionMode
+from umbod.core.system_settings.models import SystemSettings
+from umbod.core.system_settings.store import save_settings_in_session
+from umbod.core.tool_exposure import Exposure, ExposureMode, ExposureState, ProviderExposure, ProviderExposureMap
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +39,8 @@ from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from tests.support.public_tools import register_public_connector_tools
+from umbod.mcp.tools import exposure
+from umbod.mcp.tools.exposure import hosted_exposure
 from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
@@ -45,9 +49,12 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app
 
 
-def _registrations() -> tuple[ConnectorRegistration, ...]:
+def _registrations(*, healthy_direct_only: bool = False) -> tuple[ConnectorRegistration, ...]:
     return tuple(
-        dict(TestConnectorPlugin.registration(), id=connector_id, tool_name_prefix=prefix)
+        dict(
+            TestConnectorPlugin.registration(), id=connector_id, tool_name_prefix=prefix,
+            requires_direct_tools=healthy_direct_only and connector_id == "healthy",
+        )
         for connector_id, prefix in (("alpha", "collision"), ("healthy", "healthy"))
     )
 
@@ -85,37 +92,46 @@ def _prepare_http(client: TestClient, publish_alpha: bool) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("policies", "healthy_visible"), [
-    ({}, True),
-    ({"connector:healthy": ProviderExposure(mode="code_mode")}, False),
-    (provider_exposure("deferred", "alpha", "beta"), True),
-    (provider_exposure("deferred", "alpha", "beta", "healthy"), False),
-    (provider_exposure("codemode", "alpha", "beta", "healthy"), False),
-    ({"connector:healthy": ProviderExposure(mode="direct", groups={"umbod-admins": Exposure(mode="deferred")})}, False),
-    ({"connector:healthy": ProviderExposure(mode="direct", groups={"other": Exposure(mode="deferred")})}, True),
+@pytest.mark.parametrize(("default_mode", "policies", "direct_only", "healthy_visible", "gateway"), [
+    ("direct", {}, False, True, False),
+    ("direct", {"connector:healthy": ProviderExposure(mode="code_mode")}, False, True, False),
+    ("deferred", {}, False, False, True),
+    ("code_mode", {}, False, False, True),
+    ("deferred", {}, True, True, True),
+    ("direct", {"connector:healthy": ProviderExposure(groups={"umbod-admins": Exposure(mode="deferred")})}, False, False, True),
+    ("direct", {"connector:healthy": ProviderExposure(mode="code_mode", groups={"other": Exposure(mode="deferred")})}, False, True, True),
+    ("code_mode", {"connector:healthy": ProviderExposure(groups={"umbod-admins": Exposure(mode="direct")})}, False, True, True),
+    ("direct", {"connector:healthy": ProviderExposure(groups={"umbod-admins": Exposure(mode="deferred")})}, True, True, False),
 ])
 @pytest.mark.parametrize("publish_alpha", [True, False])
 async def test_catalogue_gateway_collision_preserves_direct_tools_and_prompts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policies: ProviderExposureMap, healthy_visible: bool,
-    publish_alpha: bool,
+    publish_alpha: bool, default_mode: ExposureMode, direct_only: bool, gateway: bool,
 ) -> None:
     deployment = tmp_path / "deployment.json"
     deployment.write_text(json.dumps({"connectors": [{"id": identifier} for identifier in ("alpha", "healthy")]}))
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
         rest={"metrics_enabled": False},
+        mcp={"tool_exposure_default_mode": default_mode},
         connector_security={"configuration_secret": "catalogue-collision-secret"},
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
     )
     runtime = await prepared_inmemory_runtime()
-    await seed_provider_exposure(runtime.database, policies)
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, _registrations())
+    if policies:
+        legacy = SystemSettings(provider_exposure={
+            key: ExposureState(revision=1, policy=policy) for key, policy in policies.items()
+        })
+        async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await save_settings_in_session(session, legacy)
+    registrations = _registrations(healthy_direct_only=direct_only)
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, registrations)
 
     def application_factories() -> ConnectorApiDependencyFactories:
         return factories
 
-    app = create_app(settings, _registrations())
+    app = create_app(settings, registrations)
     for route in app.routes:
         if isinstance(route, Mount) and route.path in ("/api/admin", "/api/me"):
             route.app.dependency_overrides[get_connector_api_dependency_factories] = application_factories
@@ -131,16 +147,17 @@ async def test_catalogue_gateway_collision_preserves_direct_tools_and_prompts(
             healthy = next(connector for connector in response.json()["connectors"] if connector["connector_id"] == "healthy")
             assert any(capability["kind"] == "tool" for capability in healthy["capabilities"]) is healthy_visible
             beta_visible = any(connector["connector_id"] == "beta" for connector in response.json()["connectors"])
-            assert beta_visible is (not publish_alpha and not any(policy.searchable or policy.groups for policy in policies.values()))
+            assert beta_visible is (not publish_alpha and not gateway)
     finally:
         await runtime.shutdown()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode", "mixed"])
+@pytest.mark.parametrize(("mode", "mixed"), [("direct", False), ("deferred", False), ("code_mode", False), ("direct", True)])
 @pytest.mark.parametrize("publish_alpha", [True, False])
 async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrelated_direct_tool(
-    runtime_case: RuntimeCase, mode: str, publish_alpha: bool,
+    runtime_case: RuntimeCase, mode: ExposureMode, mixed: bool, publish_alpha: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     application_failures = create_application_failure_signal()
     execution = await execution_case(runtime_case)
@@ -166,6 +183,15 @@ async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrel
         ))
     public = FastMCP("catalogue-collision-parity")
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
+    def granting_groups(server: FastMCP, provider_key: str, operation: str) -> frozenset[str]:
+        return frozenset({"umbod-admins"})
+
+    monkeypatch.setattr(exposure, "granting_groups", granting_groups)
+    overrides = {
+        f"connector:{key}": ProviderExposure(groups={"umbod-admins": Exposure(mode="deferred")})
+        for key in ("alpha", "beta")
+    } if mixed else {}
+    keys = frozenset(f"connector:{key}" for key in ("alpha", "beta", "healthy"))
     await register_public_connector_tools(
         public,
         connector_code_execution_timeout_seconds=30.0,
@@ -178,17 +204,17 @@ async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrel
         **native_tool_options(enabled_native_tool_states(
             *((mapping.connector_id, mapping.operation_name) for mapping in mappings)
         )),
-        provider_exposure=provider_exposure("deferred", "alpha", "beta") if mode == "mixed" else provider_exposure(mode, "alpha", "beta", "healthy"),
+        provider_exposure=hosted_exposure(overrides, keys, mode),
     )
     public.add_provider(provider)
-    if mode == "direct":
+    if mode == "direct" and not mixed:
         async with Client(public) as client:
             assert "healthy_echo" in {tool.name for tool in await client.list_tools()}
             assert not (await client.call_tool("healthy_echo", {})).is_error
     else:
         registry = cast(ToolExposureRuntime, public.tool_exposure_runtime)
         registry.add_gateway_provider(provider)
-        if mode == "mixed":
+        if mixed:
             async with Client(public) as client:
                 names = {tool.name for tool in await client.list_tools()}
                 assert "healthy_echo" in names

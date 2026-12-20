@@ -306,7 +306,7 @@ async def _exercise_live_apply(
         "operation": "set_capability_activation", "capability_kind": "tool", "capability_key": _OPERATION, "activation_status": "enabled",
     }]}))
     set_grant(api, connector_id, "enabled")
-    await change_exposure(api, "portable", connector_id, "direct", exposure, (setup_consumer, tool_name))
+    await change_exposure(api, "portable", connector_id, ("admin",), "direct", exposure, (setup_consumer, tool_name))
     access = PortableToolAccess(setup_consumer, exposure, connector_id)
     await access.wait_for_tool(tool_name, visible=True)
     await access.assert_pinned_result(tool_name)
@@ -348,7 +348,7 @@ async def _exercise_live_apply(
     assert len(matching) == 1
     assert matching[0]["metadata"] == {"connector_kind": "portable", "connector_id": scoped_id}
     if exposure != "direct":
-        await change_exposure(api, "portable", connector_id, exposure, "direct", (setup_consumer, tool_name))
+        await change_exposure(api, "portable", connector_id, ("admin",), exposure, "direct", (setup_consumer, tool_name))
 
 
 async def _assert_direct_refresh(
@@ -491,7 +491,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                 assert armed["published"] and armed["ready"] and armed["tools"][0]["enabled"]
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
                 workers = ((public_admin, tool_name), (second_worker, tool_name))
-                await change_exposure(api, "portable", connector_id, "direct", exposure, *workers)
+                await change_exposure(api, "portable", connector_id, ("admin",), "direct", exposure, *workers)
                 await wait_on_both_workers(visible=True)
                 await second_worker_tools.assert_pinned_result(tool_name)
 
@@ -596,7 +596,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                 if exposure != "direct":
                     set_grant(api, connector_id, "enabled")
                     await wait_on_both_workers(visible=True)
-                    await change_exposure(second_api, "portable", connector_id, exposure, "direct", *workers)
+                    await change_exposure(second_api, "portable", connector_id, ("admin",), exposure, "direct", *workers)
                     await direct.assert_pinned_result(tool_name)
             finally:
                 set_grant(api, connector_id, "disabled")

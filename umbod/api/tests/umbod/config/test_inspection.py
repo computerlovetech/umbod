@@ -82,6 +82,7 @@ def test_inspector_returns_effective_typed_values() -> None:
             auth="auth0",
         ),
         mcp=McpConfig(
+            tool_exposure_default_mode="deferred",
             connector_code_execution_timeout_seconds=12.5,
             downstream_discovery_concurrency=7,
             downstream_discovery_enabled=True,
@@ -93,6 +94,7 @@ def test_inspector_returns_effective_typed_values() -> None:
     entries = {entry.variable: entry for entry in _entries(config)}
 
     assert entries["UMBOD_APP_NAME"].value == "inspected-instance"
+    assert entries["UMBOD_TOOL_EXPOSURE_DEFAULT_MODE"].value == "deferred"
     assert entries["UMBOD_MCP_CODE_EXECUTION_TIMEOUT_SECONDS"].value == 12.5
     assert entries["UMBOD_MCP_DOWNSTREAM_DISCOVERY_CONCURRENCY"].value == 7
     assert entries["UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED"].value is True

@@ -97,6 +97,10 @@ The default standalone configuration uses an ephemeral `emptyDir` volume for SQL
 
 Configure analytics through `config.telemetryAnalytics.enabled` (default `false`) and `config.telemetryAnalytics.sqlitePath` (default `/app/data/analytics.sqlite3`). Only the API container receives these settings. In standalone mode, analytics uses a separate SQLite file on the mounted data volume and is ephemeral unless persistence is enabled. Cluster mode ignores the SQLite path and shares analytics across Pods through PostgreSQL. The schema requires a canonical file beneath `/app/data` and rejects the default application database and its sidecars. With multiple replicas the chart reserves analytics enablement; use the typed setting rather than an environment override. Enabling analytics does not enable the OTLP receiver or supply credentials. See [analytics backend configuration](../../../docs/self-host/telemetry.md) for collection prerequisites and storage boundaries.
 
+## Tool exposure
+
+- [`config.toolExposure.defaultMode`](values.schema.json) — Sets `UMBOD_TOOL_EXPOSURE_DEFAULT_MODE` for API and MCP to `direct` (default), `deferred`, or `code_mode`. Per-container overrides are rejected.
+
 ## Networking
 
 - [`config.mcp.requirePublicIp`](values.schema.json) — Defaults to `false`, allowing private hosts for endpoint checks and Personal OAuth and tool calls. Set to `true` to require public IPs. Shared execution is unchanged.

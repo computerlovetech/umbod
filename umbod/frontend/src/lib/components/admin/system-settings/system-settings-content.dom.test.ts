@@ -3,7 +3,6 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import { afterEach, expect, test, vi } from 'vitest';
 import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
-import type { InternalProvider, InternalProviders, ToolExposureAdapter } from '#lib/admin/tool-exposure.js';
 import type { GroupCatalogue } from '#lib/admin/groups/port.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { BooleanSetting } from '#lib/admin/system-settings/domain/boolean-setting.js';
@@ -59,7 +58,6 @@ type MappingsDependencies = {
   providerGroupMappings: ProviderGroupMappingsAdministration;
   groups: Pick<GroupCatalogue, 'list'>;
   groupDirectory?: IdentityGroupDirectory;
-  internalProviders?: InternalProviders;
 };
 
 const builtInMappings: ProviderGroupMappings = { mappings: [], source: 'built_in_default' };
@@ -76,7 +74,7 @@ function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: Boolea
   };
   component = mount(SystemSettingsContent, {
     target: document.body,
-    props: { internalProviders: { list: () => Promise.resolve([]), exposure: vi.fn() }, get query(): URLSearchParams { return query.current; }, filesystemSettings, portableConnectorSettings, ...mappings, groupDirectory: mappings.groupDirectory ?? new InMemoryIdentityDirectory(), diagnosticsConfiguration: api.configuration }
+    props: { get query(): URLSearchParams { return query.current; }, filesystemSettings, portableConnectorSettings, ...mappings, groupDirectory: mappings.groupDirectory ?? new InMemoryIdentityDirectory(), diagnosticsConfiguration: api.configuration }
   });
   return (nextPath: string): void => current.set(new URL(nextPath, origin).searchParams);
 }
@@ -122,112 +120,11 @@ function navigation(from: string, to: string | null, type: 'link' | 'popstate' |
   return { ...details, type };
 }
 
-const provider: InternalProvider = {
-  name: 'synthetic', key: 'internal:synthetic', display_name: 'Synthetic tools',
-  modes: ['deferred', 'code_mode'], group_overrides: false
-};
-
-const editExposure = 'button[aria-label="Edit tool exposure for Synthetic tools"]';
-
-function mountExposure(list: InternalProviders['list'], get?: BooleanSettingAdministration['get']): {
-  exposure: ReturnType<typeof vi.fn<InternalProviders['exposure']>>;
-  groups: ReturnType<typeof vi.fn<GroupCatalogue['list']>>;
-  save: ReturnType<typeof vi.fn<ToolExposureAdapter['save']>>;
-} {
-  const groups = vi.fn<GroupCatalogue['list']>().mockResolvedValue([]);
-  const save = vi.fn<ToolExposureAdapter['save']>().mockImplementation(({ policy }) => Promise.resolve({ revision: 5, policy }));
-  const exposure = vi.fn<InternalProviders['exposure']>().mockReturnValue({
-    read: () => Promise.resolve({ revision: 4, policy: { mode: 'deferred', groups: {} } }), save
-  });
-  mountSettings(configuredDiagnostics(), exposurePath, get, {
-    providerGroupMappings: { get: vi.fn(), update: vi.fn() }, groups: { list: groups }, internalProviders: { list, exposure }
-  });
-  return { exposure, groups, save };
-}
-
-test('loads only advertised providers and edits a synthetic provider without group or Direct controls', async (): Promise<void> => {
-  const pending = Promise.withResolvers<InternalProvider[]>();
-  const { exposure, groups, save } = mountExposure(() => pending.promise);
-  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Loading built-in providers'));
-  expect(document.querySelector(editExposure)).toBeNull();
-  pending.resolve([provider]);
-  await afterPendingUpdates(() => expect(element(editExposure)).toBeTruthy());
-  expect(document.querySelectorAll('button[aria-label^="Edit tool exposure"]')).toHaveLength(1);
-  const records = element('ul[aria-label="Built-in providers"]');
-  expect(records.previousElementSibling?.textContent).toMatch(/Provider\s+Supported modes\s+Actions/);
-  const edit = element(editExposure);
-  expect(records.contains(edit)).toBe(true);
-  expect(edit.closest('li')?.textContent).toContain('Deferred, Code Mode');
-  expect(edit.textContent?.trim()).toBe('');
-  expect(edit.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-  edit.click();
-  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog [value="deferred"]').checked).toBe(true));
-  expect(exposure).toHaveBeenCalledExactlyOnceWith(provider);
-  expect(groups).not.toHaveBeenCalled();
-  expect(document.querySelector('dialog [value="direct"], dialog [role="combobox"]')).toBeNull();
-  expect(element('dialog').textContent).not.toMatch(/Reset|Group overrides/);
-  element('dialog [value="code_mode"]').click();
-  await tick();
-  button('Save').click();
-  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
-  expect(save).toHaveBeenCalledExactlyOnceWith({
-    operation: 'set_tool_exposure', expected_revision: 4, policy: { mode: 'code_mode', groups: {} }
-  }, expect.any(AbortSignal));
-});
-
-test('closes the editor and removes provider actions when save loses access', async (): Promise<void> => {
-  const { save } = mountExposure(() => Promise.resolve([provider]));
-  save.mockRejectedValueOnce(new HttpError(403, 'Forbidden', null));
-  await afterPendingUpdates(() => expect(element(editExposure)).toBeTruthy());
-  element(editExposure).click();
-  await afterPendingUpdates(() => expect(element('dialog [value="code_mode"]')).toBeTruthy());
-  element('dialog [value="code_mode"]').click();
-  await tick();
-  button('Save').click();
-  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('do not have permission'));
-  expect(document.querySelector('dialog')).toBeNull();
-  expect(document.querySelector(editExposure)).toBeNull();
-});
-
-test('applies advertised mode choices to group overrides', async (): Promise<void> => {
-  const { groups } = mountExposure(() => Promise.resolve([{ ...provider, group_overrides: true }]));
-  groups.mockResolvedValue([{ group_id: 'team', label: 'Team', description: '', revision: 1 }]);
-  await afterPendingUpdates(() => expect(element(editExposure)).toBeTruthy());
-  element(editExposure).click();
-  await afterPendingUpdates(() => expect(element('dialog [role="combobox"]')).toBeTruthy());
-  element('dialog [role="combobox"]').click();
-  await tick();
-  element('dialog [role="option"][id$="team"]').click();
-  await tick();
-  expect(element('[aria-label="Mode for group team"]').querySelectorAll('input')).toHaveLength(2);
-  expect(document.querySelector('dialog [value="direct"]')).toBeNull();
-});
-
-test('retries catalogue failures and renders an empty catalogue', async (): Promise<void> => {
-  const list = vi.fn<InternalProviders['list']>().mockRejectedValueOnce(new Error()).mockResolvedValueOnce([]);
-  mountExposure(list);
-  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Could not load built-in providers'));
-  button('Try again').click();
-  await afterPendingUpdates(() => expect(document.body.textContent).toContain('No configurable built-in providers'));
-  expect(list).toHaveBeenCalledTimes(2);
-});
-
-test.each([
-  [new AuthenticationRequiredError(), 'Sign in again'],
-  [new HttpError(403, 'Forbidden', null), 'do not have permission']
-] as const)('hides exposure controls after catalogue access loss: %s', async (error, message): Promise<void> => {
-  mountExposure(() => Promise.reject(error));
-  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain(message));
+test('no longer offers tool exposure in system settings, including old deep links', async (): Promise<void> => {
+  mountSettings(configuredDiagnostics(), exposurePath);
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Filesystem'));
   expect(document.querySelector('a[href="' + exposurePath + '"]')).toBeNull();
-  expect(findButton('Try again')).toBeUndefined();
-  expect(document.querySelector(editExposure)).toBeNull();
-});
-
-test('does not request the catalogue on a protected deep link when settings access is denied', async (): Promise<void> => {
-  const list = vi.fn<InternalProviders['list']>();
-  mountExposure(list, () => Promise.reject(new HttpError(403, 'Forbidden', null)));
-  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('do not have permission'));
-  expect(list).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain('Tool exposure');
 });
 
 test('loads diagnostics once on first visit and preserves both drafts across sections', async (): Promise<void> => {

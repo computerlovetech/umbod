@@ -6,7 +6,7 @@ from umbod.core.tool_exposure import ExposureState, ProviderExposure, ProviderEx
 async def seed_provider_exposure(database: Database, policies: ProviderExposureMap) -> None:
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         for key, policy in policies.items():
-            current = await read_exposure_state(session, key)
+            current = await read_exposure_state(session, key, "direct")
             if policy != current.policy:
                 await save_exposure_state(session, key, ExposureState(revision=current.revision + 1, policy=policy))
 

@@ -1,4 +1,3 @@
-import { throwExposureError } from './tool-exposure-api';
 import { CapabilityDescriptionConflictError, revisionConflictEnvelopeSchema, type ConnectorKind } from './capability-descriptions';
 import {
   capabilitiesSchema, capabilityPatchSchema, capabilitySelectionSchema,
@@ -34,7 +33,6 @@ export class ConnectorCapabilitiesRoute implements ConnectorCapabilities {
         const current = revisionConflictEnvelopeSchema.safeParse(error.body).data?.detail.current;
         if (current?.connector_kind === kind && current.connector_id === id) throw new CapabilityDescriptionConflictError(current);
       }
-      if (body.operations.some((op) => op.operation === 'set_tool_exposure')) throwExposureError(error);
       throw error;
     }
   }

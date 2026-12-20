@@ -7,12 +7,13 @@ from fastmcp.tools import ToolResult
 
 from umbod.core.persistence import Database
 from umbod.core.system_settings.provider_exposure import read_provider_exposure
-from umbod.core.tool_exposure import BuiltinProvider, ProviderExposureMap
+from umbod.core.tool_exposure import BuiltinProvider, ExposureMode, ProviderExposureMap
 from umbod.mcp.connector_setup_contracts import private_configuration_call
 from umbod.mcp.signals.context import (
     current_mcp_invocation_context, reset_mcp_invocation_context, set_mcp_invocation_context,
 )
 from umbod.mcp.signals.events import McpInvocationActor
+from umbod.mcp.tools.exposure import hosted_exposure
 from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 from umbod.mcp.tools.internal import InternalToolProvider
@@ -26,9 +27,9 @@ ADMINISTRATOR_PROVIDERS = (BuiltinProvider.ADMINISTRATOR, BuiltinProvider.PORTAB
 _ADMINISTRATOR_KEYS = frozenset(provider.value.key for provider in ADMINISTRATOR_PROVIDERS)
 
 
-async def administrator_exposure(database: Database) -> ProviderExposureMap:
+async def administrator_exposure(database: Database, default_mode: ExposureMode) -> ProviderExposureMap:
     policies = await read_provider_exposure(database)
-    return {key: policy for key, policy in policies.items() if key in _ADMINISTRATOR_KEYS}
+    return hosted_exposure(policies, _ADMINISTRATOR_KEYS, default_mode)
 
 
 def _gateway_candidate(candidate: ConnectorToolSearchCandidate) -> ConnectorToolSearchCandidate:

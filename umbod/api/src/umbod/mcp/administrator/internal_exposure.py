@@ -21,7 +21,7 @@ class InternalExposureOperations:
 
     async def update(self, principal: AdministratorPrincipal, command: UpdateInternalExposure) -> ExposureState:
         self.access.require(principal)
-        result = await self.settings.update(command.provider, command.expected_revision, command.policy)
+        result = await self.settings.update(command.provider, command.expected_revision, command.policy, group_instance="all")
         if isinstance(result, ExposureRejection):
             raise operation_rejected(
                 result.code, f"{result.message}. Check read_internal_tool_exposure and list_groups before retrying.",

@@ -10,6 +10,7 @@ from umbod.core.activation import ActivationStatus, ActivationStore, CapabilityA
 from umbod.core.capabilities.descriptions import ClearCapabilityDescriptionOverride, ConnectorCapabilityDescriptionKey, ConnectorCapabilityDescriptionOverrideStore, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation, SetCapabilityInvocationPolicy
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
@@ -53,7 +54,7 @@ async def test_discovery_event_append_failure_rolls_back_mutation(database: Data
     elif mutation == "batch_activation":
         attempt = activations.set_statuses((CapabilityActivationState(ref=ref, activation_status=ActivationStatus.ENABLED),))
     elif mutation == "tool_configuration":
-        attempt = CapabilityMutation(database, descriptions).apply(
+        attempt = CapabilityMutation(database, descriptions, ExposureDefaults()).apply(
             key,
             (
                 SetCapabilityActivation(

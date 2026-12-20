@@ -3,8 +3,9 @@ from fastmcp import Client, FastMCP
 
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
-from umbod.core.persistence import PersistenceRuntime
+from umbod.core.persistence import PersistenceRuntime, TransactionMode
+from umbod.core.system_settings.store import read_settings_in_session, save_settings_in_session
+from umbod.core.tool_exposure import ExposureState, ProviderExposure
 from tests.umbod.mcp.connectors.native.test_mcp_connector_prompts_resources_acceptance import (
     RuntimeOptions,
     _configure,
@@ -32,11 +33,11 @@ async def test_deferred_mode_leaves_connector_prompts_and_resources_independentl
     await _configure(runtime, "knowledge_base")
     await _publish(runtime, "knowledge_base")
     settings = MCPAppSettings(
-        mcp=MCPSettings(auth_mode="none", _env_file=None),
+        mcp=MCPSettings(auth_mode="none", tool_exposure_default_mode="deferred", _env_file=None),
         _env_file=None,
     )
     mcp = await build_test_mcp(
-        settings, connector_runtime=runtime, provider_exposure=provider_exposure("deferred", "knowledge_base"),
+        settings, connector_runtime=runtime,
     )
     await _enable_prompt_and_resource_activations(mcp, runtime)
 
@@ -72,7 +73,7 @@ async def _build_exposure_mcp(
 
 
 @pytest.mark.asyncio
-async def test_reopened_server_reads_persisted_provider_exposure() -> None:
+async def test_reopened_server_ignores_legacy_base_and_uses_deployment_mode() -> None:
     builder = ConnectorToolExposureMcpBuilder()
     persistence = await prepared_inmemory_runtime()
     try:
@@ -80,11 +81,17 @@ async def test_reopened_server_reads_persisted_provider_exposure() -> None:
             before = {tool.name for tool in await client.list_tools()}
         assert "slack_list_readable_channels" in before
 
-        await seed_provider_exposure(persistence.database, provider_exposure("deferred", "slack"))
+        async with persistence.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            settings = await read_settings_in_session(session)
+            legacy = ExposureState(revision=1, policy=ProviderExposure(mode="deferred"))
+            await save_settings_in_session(session, settings.model_copy(update={"provider_exposure": {"connector:slack": legacy}}))
 
         async with Client(await _build_exposure_mcp(persistence, builder)) as client:
+            assert {tool.name for tool in await client.list_tools()} == before
+
+        async with Client(await _build_exposure_mcp(persistence, builder.in_codemode())) as client:
             after = {tool.name for tool in await client.list_tools()}
-        assert {"search_tools", "execute_tool"}.issubset(after)
+        assert after == {"search_tools", "execute_code"}
         assert "slack_list_readable_channels" not in after
     finally:
         await persistence.shutdown()

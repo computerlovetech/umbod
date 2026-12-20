@@ -177,6 +177,14 @@ def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     assert set(paths[f'{configuration}/validations']) == {'post'}
     save = paths[configuration]["put"]
     validate = paths[f"{configuration}/validations"]["post"]
+    for operation, kinds in (
+        (paths[configuration]["get"], {"native"}),
+        (save, {"native", "downstream_mcp"}),
+        (validate, {"native", "portable"}),
+    ):
+        kind = next(parameter["schema"] for parameter in operation["parameters"] if parameter["name"] == "connector_kind")
+        allowed = set(kind["enum"]) if "enum" in kind else {kind["const"]}
+        assert allowed == kinds
     assert save["requestBody"] == validate["requestBody"]
     body = save["requestBody"]["content"]["application/json"]["schema"]
     assert body["required"] == ["configuration"]

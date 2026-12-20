@@ -11,6 +11,7 @@ export const accessPaths = {
   connectors: `${permissions}/connectors`,
   skills: `${permissions}/skills`,
   filesystem: `${permissions}/filesystem`,
+  'tool-exposure': `${permissions}/tool-exposure`,
   agentTokens: `${access}/agent-tokens`
 } as const;
 
@@ -21,7 +22,7 @@ export const accessSections = [
   { id: 'permissions', label: 'Permissions', href: accessPaths.connectors }
 ] as const;
 
-export type GroupPermissionsTab = 'connectors' | 'skills' | 'filesystem';
+export type GroupPermissionsTab = 'connectors' | 'skills' | 'filesystem' | 'tool-exposure';
 
 export function accessSection(pathname: string): (typeof accessSections)[number]['id'] {
   if (pathname === accessPaths.permissions || pathname.startsWith(`${accessPaths.permissions}/`)) return 'permissions';

@@ -22,7 +22,7 @@ description: Buttons, fields, selection controls, form containers, and their sha
 - [Connector setup fields](connectors.md) — Domain-specific configuration, destination and token controls for Portable connectors.
 - [WriteOnlyTokenField](../src/lib/components/primitives/fields/WriteOnlyTokenField.svelte) — Password entry with blank-retain or fresh-token guidance for connector auth; callers own draft handling, validation, and saves.
 - [SegmentedRadio](../src/lib/components/shared/SegmentedRadio.svelte) — Controlled native radios as segments or described option cards. Pass an accessible name when the group has no visible legend.
-- [Select](../src/lib/components/primitives/selection/Select.svelte) — Keyboard-accessible select, search, or multiline free text with suggestions; supports descriptions and invalid states for caller-managed validation.
+- [Select](../src/lib/components/primitives/selection/Select.svelte) — Keyboard-accessible select with optional compact trigger labels, search or multiline suggestions, and caller-managed validation.
 - [Checkbox](../src/lib/components/shared/Checkbox.svelte) — Controlled labelled native checkbox with inline and indeterminate options; use for individual selections, approvals and bulk selection.
 - [AdminToggle](../src/lib/components/admin/shared/AdminToggle.svelte) — Controlled switch or submit-button switch; use for activation settings and permission grants while the parent owns updates.
 - [AdminToggleSetting](../src/lib/components/admin/shared/AdminToggleSetting.svelte) — Settings card with a described toggle, visible On/Off state, and optional metadata and notices.

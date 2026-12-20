@@ -18,6 +18,7 @@ from umbod.core.messaging.stores.event_stream import (
 )
 from umbod.core.persistence import Database, DatabaseSession
 from umbod.core.system_settings.provider_exposure import ExposureStore
+from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.activation.stores.service import CapabilityActivationStoreService
 from umbod.core.administrator import AdministratorAccess, AdministratorChanges, AdministratorDiscovery, AdministratorInspection
@@ -133,13 +134,13 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         database, CONNECTOR_PERMISSION_TABLE, CAPABILITY_PERMISSION_TABLE
     )
     reader = CatalogAdministratorConnectorConfigurationReader(
-        catalog, activations, policies, descriptions, permissions, ExposureStore(database)
+        catalog, activations, policies, descriptions, permissions, ExposureStore(database, ExposureDefaults())
     )
     configuration: AdministratorConnectorConfiguration = (
         AdministratorConnectorConfigurationService(
             reader,
             CatalogAdministratorConfigurationMutation(
-                database, catalog, reader, descriptions, permissions
+                database, catalog, reader, descriptions, permissions, ExposureDefaults()
             ),
         )
     )

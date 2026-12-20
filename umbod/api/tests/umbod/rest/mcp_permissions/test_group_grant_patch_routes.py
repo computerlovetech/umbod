@@ -46,6 +46,7 @@ def grant_client(
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     config = AppConfig(
         runtime={"profile": "production", "auth": "auth0"},
+        mcp={"tool_exposure_default_mode": "code_mode"},
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={
@@ -216,14 +217,16 @@ def test_stale_exposure_refuses_connector_and_capability_grants(
     assert result.status_code == 409, result.text
     assert result.json() == {"detail": {"code": "tool_exposure_revision_conflict"}}
     assert grant_client.get(_GRANTS, params=_GROUP, headers=_ADMIN).json()["grants"] == []
-    assert _exposure_target(grant_client)["exposure"] == {"revision": 0, "policy": {"mode": "direct", "groups": {}}}
+    assert _exposure_target(grant_client)["exposure"] == {"revision": 0, "policy": {"mode": "code_mode", "groups": {}}}
 
 
 @pytest.mark.parametrize("grant_client", ["direct_only"], indirect=True)
 def test_native_uploaded_file_connector_is_direct_only_on_reads_and_writes(
     grant_client: TestClient, group_headers: dict[str, str], provisioned_connector: str,
 ) -> None:
-    assert _exposure_target(grant_client)["direct_only"] is True
+    target = _exposure_target(grant_client)
+    assert target["direct_only"] is True
+    assert target["exposure"] == {"revision": 0, "policy": {"mode": "direct", "groups": {}}}
     update = {"connector_id": provisioned_connector, "expected_revision": 0, "mode": "code_mode"}
     result = grant_client.patch(
         _GRANTS, params=_GROUP, headers=group_headers,

@@ -13,7 +13,7 @@ beforeEach(() => {
 
 describe('group permissions navigation', () => {
 
-  test.each(['connectors', 'skills', 'filesystem'] as const)('keeps the active %s tab, query and fragment when changing groups', (tab): void => {
+  test.each(['connectors', 'skills', 'filesystem', 'tool-exposure'] as const)('keeps the active %s tab, query and fragment when changing groups', (tab): void => {
     const url = new URL(`https://umbod.test/admin/access/permissions/${tab}?group=old&other=a&other=b#details/[section]`);
     const route = new GroupPermissionsRouteState(() => url);
     const next = new URL(route.groupHref('A/B + C'), url);
@@ -22,6 +22,14 @@ describe('group permissions navigation', () => {
     expect(next.searchParams.getAll('other')).toEqual(['a', 'b']);
     expect(next.hash).toBe(url.hash);
     expect(url.searchParams.get('group')).toBe('old');
+  });
+
+  test('blocks permission tab changes during exposure saves but preserves drafts between tabs otherwise', (): void => {
+    const route = new GroupPermissionsRouteState(() => new URL('https://umbod.test/admin/access/permissions/tool-exposure'));
+    const target = '/admin/access/permissions/skills';
+    expect(route.navigationDecision({ saving: true, dirty: true }, target, false)).toBe('block');
+    expect(route.navigationDecision({ saving: false, dirty: true }, target, false)).toBe('allow');
+    expect(route.navigationDecision({ saving: false, dirty: true }, '/admin/connectors', false)).toBe('confirm');
   });
 
   test('does not load the catalogue when the administration guard denies access', async (): Promise<void> => {

@@ -19,12 +19,12 @@ class ReadInternalExposure(OperationInput):
 
 class UpdateInternalExposure(OperationInput):
     operation: Literal["update_internal_tool_exposure"] = Field(
-        description="Replace a built-in provider's exposure without changing permissions or enabling the feature."
+        description="Replace a built-in provider's group overrides without changing permissions or enabling the feature."
     )
     provider: InternalProvider = Field(description="Provider inspected with read_internal_tool_exposure.")
     expected_revision: int = Field(strict=True, ge=0, description="Current revision from read_internal_tool_exposure.")
     policy: ProviderExposure = Field(
-        description="Full replacement. Omitted fields default to Direct mode and no group overrides. "
+        description="Keep the deployment mode returned by inspection and replace all group overrides. "
         "Use exact registered group IDs. Direct takes precedence over Deferred, then Code Mode."
     )
 

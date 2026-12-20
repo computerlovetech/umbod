@@ -18,6 +18,7 @@ from umbod.core.connectors.portable.managed.schema import (
 )
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation, SetCapabilityInvocationPolicy
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
@@ -50,7 +51,7 @@ async def enabled_connector(catalog_database: Database, managed_connector: Manag
         await session.insert(SHARED_DRAFT_TABLE, InsertCommand(row=DraftKey(draft_id=managed_connector.draft_id)))
         await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(row=row))
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(catalog_database).create()
-    result = await CapabilityMutation(catalog_database, descriptions).apply(
+    result = await CapabilityMutation(catalog_database, descriptions, ExposureDefaults()).apply(
         ConnectorCapabilityDescriptionKey(kind="portable", connector_id=portable_permission_id(connector_id)),
         (
             SetCapabilityActivation(

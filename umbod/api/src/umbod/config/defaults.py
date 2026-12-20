@@ -1,5 +1,7 @@
 from typing import Final
 
+from umbod.core.tool_exposure import ExposureMode
+
 APP_NAME: Final[str] = "umbod"
 LOG_LEVEL: Final[str] = "info"
 LOCAL_LOG_LEVEL: Final[str] = "warning"
@@ -23,6 +25,7 @@ OAUTH_STORAGE_DIRECTORY: Final[str] = ".data/fastmcp-oauth"
 
 REST_PORT: Final[int] = 8000
 REST_METRICS_PORT: Final[int] = 8001
+TOOL_EXPOSURE_DEFAULT_MODE: Final[ExposureMode] = "direct"
 MCP_PORT: Final[int] = 8011
 MCP_METRICS_PORT: Final[int] = 8012
 MCP_CODE_EXECUTION_TIMEOUT_SECONDS: Final[float] = 30.0

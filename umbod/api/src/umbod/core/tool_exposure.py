@@ -90,11 +90,36 @@ class ProviderExposure(Exposure):
         return Exposure(mode=min(modes, key=_MODE_PRECEDENCE.index))
 
 
+def deployment_policy(
+    policy: ProviderExposure, default_mode: ExposureMode, *, direct_only: bool,
+) -> ProviderExposure:
+    if direct_only:
+        return ProviderExposure(groups={group: rule for group, rule in policy.groups.items() if rule.mode == "direct"})
+    return ProviderExposure(mode=default_mode, groups=policy.groups)
+
+
+@dataclass(frozen=True)
+class ExposureDefaults:
+    mode: ExposureMode = "direct"
+    direct_only: frozenset[str] = frozenset()
+
+    def for_key(self, key: str) -> ExposureMode:
+        if key.startswith("connector:") and key.removeprefix("connector:") in self.direct_only:
+            return "direct"
+        return self.mode
+
+
 class ExposureState(Model):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     revision: int = Field(ge=0)
     policy: ProviderExposure
+
+    def for_deployment(self, default_mode: ExposureMode, *, direct_only: bool) -> "ExposureState":
+        return ExposureState(
+            revision=self.revision,
+            policy=deployment_policy(self.policy, default_mode, direct_only=direct_only),
+        )
 
     @classmethod
     def direct(cls) -> "ExposureState":

@@ -45,6 +45,11 @@ _REJECTION_DETAILS: dict[str, ToolErrorDetails] = {
         message="Tool exposure changed. Inspect the connector and use the current exposure revision.",
         issues=(),
     ),
+    "deployment_default_required": ToolErrorDetails(
+        code="deployment_default_required",
+        message="Keep the deployment mode from read_connector_configuration and change only group overrides.",
+        issues=(),
+    ),
     "unknown_group": ToolErrorDetails(
         code="unknown_group",
         message="Exposure overrides require registered groups. Use exact group IDs from list_groups.",

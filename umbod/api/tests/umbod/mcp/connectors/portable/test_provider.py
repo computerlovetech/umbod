@@ -31,7 +31,6 @@ from starlette.applications import Starlette
 from starlette.types import Receive, Scope, Send
 from umbod_sdk.connectors.api.http import HttpPostRequest, HttpRequest, HttpTransport, RawHttpResponse
 
-from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.connector_permissions import permission_grants
 from tests.support.portable_inventory import http_inventory
@@ -405,8 +404,7 @@ async def _session(
         connector_id = await _submitted_connector(database, guest)
         identity = portable_permission_id(connector_id)
         other_ids = (await _submitted_connector(database, guest),) if second_provider else ()
-        policies = provider_exposure(exposure, identity, "other", *(portable_permission_id(uid) for uid in other_ids))
-        await seed_provider_exposure(database, policies)
+        default_mode = "code_mode" if exposure == "codemode" else exposure
         grants = await create_group_permission_store(database)
         await grants.update_group_permissions(
             permission_grants(
@@ -421,13 +419,13 @@ async def _session(
         auth: AuthProvider = oauth
         bearer = "verified-member"
         settings = MCPAppSettings(
-            mcp=MCPSettings(permission_group_claim="groups"),
+            mcp=MCPSettings(permission_group_claim="groups", tool_exposure_default_mode=default_mode),
             connector_security={"configuration_secret": _HTTP_SECRET},
         )
         if caller == "oidc":
             auth = _oidc_verifier(monkeypatch)
             settings = MCPAppSettings(
-                mcp=MCPSettings(auth_mode="oidc", permission_group_claim="groups"),
+                mcp=MCPSettings(auth_mode="oidc", permission_group_claim="groups", tool_exposure_default_mode=default_mode),
                 oidc=OIDCSettings(issuer_url=_ISSUER),
                 connector_security={"configuration_secret": _HTTP_SECRET},
             )

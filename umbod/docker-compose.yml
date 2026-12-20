@@ -1,5 +1,6 @@
 x-filesystem-preview-limit: &filesystem-preview-limit UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES=${UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES-1048576}
 x-mcp-require-public-ip: &mcp-require-public-ip UMBOD_MCP_REQUIRE_PUBLIC_IP=${UMBOD_MCP_REQUIRE_PUBLIC_IP:-false}
+x-tool-exposure-default-mode: &tool-exposure-default-mode UMBOD_TOOL_EXPOSURE_DEFAULT_MODE=${UMBOD_TOOL_EXPOSURE_DEFAULT_MODE:-direct}
 
 services:
   api:
@@ -30,6 +31,7 @@ services:
     environment:
       - *filesystem-preview-limit
       - *mcp-require-public-ip
+      - *tool-exposure-default-mode
       - UMBOD_PROFILE=${UMBOD_PROFILE:-local}
       - UMBOD_DEPLOYMENT_MODE=${UMBOD_DEPLOYMENT_MODE:-standalone}
       - UMBOD_AUTH=${UMBOD_AUTH:-dev}
@@ -137,6 +139,7 @@ services:
     environment:
       - *filesystem-preview-limit
       - *mcp-require-public-ip
+      - *tool-exposure-default-mode
       - UMBOD_PROFILE=${UMBOD_PROFILE:-local}
       - UMBOD_DEPLOYMENT_MODE=${UMBOD_DEPLOYMENT_MODE:-standalone}
       - UMBOD_AUTH=${UMBOD_AUTH:-dev}

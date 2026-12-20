@@ -23,7 +23,7 @@ from umbod.core.permissions import (
 )
 from umbod.core.permissions.domain import GroupExposureUpdate
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
-from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
+from umbod.core.tool_exposure import ExposureDefaults, Exposure, ExposureState, ProviderExposure
 from umbod.core.permissions.factories import (
     create_existing_group_permission_patcher,
     create_group_permission_store,
@@ -285,7 +285,7 @@ async def test_stale_second_exposure_prevents_all_grants_exposures_and_events(
 
     store = await create_group_permission_store(database)
     assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(group.group_id, (), ())
-    assert await ExposureStore(database).get("connector:workspace") == ExposureState.direct()
+    assert await ExposureStore(database, ExposureDefaults()).get("connector:workspace") == ExposureState.direct()
     assert await DatabaseEventStream(database).list_after(0, 100) == []
     assert notifier.notifications == 0
 
@@ -297,11 +297,11 @@ async def test_deletion_removes_overrides_before_group_recreation_and_allows_oth
     await groups.register_group(RegisterGroup(group_id="other"))
     other = await DatabaseGroupInstanceLookup(database).find_group_instance("other")
     assert other is not None
-    internal = InternalExposureSettings(database)
+    internal = InternalExposureSettings(database, "code_mode")
     policy = ProviderExposure(
         mode="code_mode", groups={group.group_id: Exposure(mode="direct"), "other": Exposure(mode="deferred")},
     )
-    assert await internal.update("filesystem", 0, policy) == ExposureState(revision=1, policy=policy)
+    assert await internal.update("filesystem", 0, policy, group_instance="all") == ExposureState(revision=1, policy=policy)
     patcher = create_existing_group_permission_patcher(
         database, _Catalog(("workspace",), ()), _Notifier(), direct_only=frozenset(),
     )
@@ -313,7 +313,7 @@ async def test_deletion_removes_overrides_before_group_recreation_and_allows_oth
     assert await internal.read("filesystem") == ExposureState(
         revision=2, policy=ProviderExposure(mode="code_mode", groups={"other": Exposure(mode="deferred")}),
     )
-    store = ExposureStore(database)
+    store = ExposureStore(database, ExposureDefaults())
     assert await store.get("connector:workspace") == ExposureState(revision=2, policy=ProviderExposure())
     events = await DatabaseEventStream(database).list_after_types(0, 100, ("mcp.provider_exposure.changed",))
     assert len(events) == 3
@@ -334,7 +334,7 @@ async def test_exposure_only_patch_emits_one_event_and_repeated_mode_is_a_noop(
         patch = ConnectorPermissionPatch((), (), (GroupExposureUpdate("workspace", revision, "deferred"),))
         assert await patcher.patch_existing_group(group, patch) == "applied"
 
-    state = await ExposureStore(database).get("connector:workspace")
+    state = await ExposureStore(database, ExposureDefaults()).get("connector:workspace")
     assert state.revision == 1
     assert state.policy.groups[group.group_id].mode == "deferred"
     events = await DatabaseEventStream(database).list_after(0, 100)
@@ -372,7 +372,7 @@ async def test_patch_does_not_notify_when_commit_fails(
         )
         == ConnectorPermissionPatchFailure.STORAGE_UNAVAILABLE
     )
-    assert await ExposureStore(database).get("connector:workspace") == ExposureState.direct()
+    assert await ExposureStore(database, ExposureDefaults()).get("connector:workspace") == ExposureState.direct()
 
     assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
         group.group_id, (), ()

@@ -112,7 +112,7 @@ describe('inline connector access', () => {
 
     const list = document.querySelector('ul[aria-label="Connectors"]')!;
     expect(Array.from(list.previousElementSibling!.children, (heading) => heading.textContent)).toEqual([
-      'Connector', 'Tool exposure', 'Capabilities', 'Access'
+      'Connector', 'Capabilities', 'Access'
     ]);
     for (const name of ['Reports', 'Shared Calendar']) {
       const row = list.querySelector(`input[aria-label="Access to ${name}"]`)?.closest('li');
@@ -148,58 +148,9 @@ describe('inline connector access', () => {
     state.dispose();
   });
 
-  it('selects Direct by default and offers only three tool exposure modes', async (): Promise<void> => {
-    const initial = initialData();
-    const target = initial.assignableTargets[0];
-    target.exposure = { revision: 0, policy: { mode: 'direct', groups: {} } };
-    target.capabilities = [{ kind: 'tool', key: 'read', label: 'Read reports', description: '' }];
-    const state = new GroupPermissionsState(initial, null, null);
-    state.toggleConnectorExpansion(target.id);
-    component = mount(GroupPermissionsManager, { target: document.body, props: { state } });
-    await tick();
-    const radios = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
-    expect(radios.map((radio) => radio.value)).toEqual(['direct', 'deferred', 'code_mode']);
-    expect(radios[0].checked).toBe(true);
-    radios[2].click();
-    await tick();
-    expect(state.exposureMode(target)).toBe('code_mode');
-    radios[0].click();
-    await tick();
-    expect(state.hasUnsavedChanges).toBe(false);
-    state.dispose();
-  });
-
-  it('stages an override independently of access and discards it for a prototype-like group ID', async (): Promise<void> => {
-    const initial = initialData();
-    initial.groups[0].groupId = '__proto__';
-    initial.preloadedGroup = { groupId: '__proto__', groupInstance: 'instance', connectorIds: [], capabilities: [] };
-    const target = initial.assignableTargets[0];
-    target.exposure = { revision: 2, policy: { mode: 'deferred', groups: { ['__proto__']: { mode: 'direct' } } } };
-    target.capabilities = [{ kind: 'tool', key: 'read', label: 'Read reports', description: '' }];
-    const state = new GroupPermissionsState(initial, null, null);
-    state.toggleConnectorExpansion(target.id);
-    component = mount(GroupPermissionsManager, { target: document.body, props: { state } });
-    await tick();
-    const radio = (value: string): HTMLInputElement => document.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
-    expect(radio('direct').checked).toBe(true);
-    radio('deferred').click();
-    await tick();
-    expect(state.canSave).toBe(true);
-    expect(state.connectorIsGranted(target.id)).toBe(false);
-    expect(radio('deferred').checked).toBe(true);
-    expect(state.exposureMode(target)).toBe('inherit');
-    state.selectGroup('b');
-    expect(state.unsavedChangesWarning).not.toBeNull();
-    state.resolveUnsavedChanges('cancel');
-    state.discardSelectedDraft();
-    await tick();
-    expect(radio('direct').checked).toBe(true);
-    expect(state.hasUnsavedChanges).toBe(false);
-    state.dispose();
-  });
-
   it('requires an explicit capability selection after granting connector access', async (): Promise<void> => {
     const initial = initialData();
+    initial.assignableTargets[0].exposure = { revision: 0, policy: { mode: 'direct', groups: {} } };
     initial.assignableTargets[0].capabilities = [
       { kind: 'tool', key: 'read', label: 'Read reports', description: '' },
       { kind: 'tool', key: 'write', label: 'Write reports', description: '' }
@@ -217,6 +168,8 @@ describe('inline connector access', () => {
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     const details = document.getElementById(disclosure.getAttribute('aria-controls')!)!;
     expect(details.textContent).toContain('Grant connector access');
+    expect(details.textContent).not.toContain('Tool exposure');
+    expect(details.querySelector('input[type="radio"]')).toBeNull();
     const access = target.querySelector<HTMLInputElement>('input[aria-label="Access to Reports"]')!;
     access.click();
     await tick();

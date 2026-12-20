@@ -117,11 +117,11 @@ Use the existing administrator capability endpoint with `include=exposure`:
 
 `GET /api/admin/connectors/{connector_kind}/{connector_id}/capabilities?include=exposure`
 
-The kind is `native`, `downstream_mcp` or `portable`. The connector ID selects one configured instance. `policy.mode` sets its default, and `policy.groups` maps registered group IDs to overrides for that instance. Each mode must be `direct`, `deferred` or `code_mode`. There is no per-tool mode field.
+The kind is `native`, `downstream_mcp` or `portable`. The connector ID selects one configured instance. `policy.mode` reports the deployment default, and `policy.groups` maps registered group IDs to overrides for that instance. Each mode must be `direct`, `deferred` or `code_mode`. There is no per-tool mode field.
 
-Read `exposure.revision` before updating. An unconfigured connector starts at revision 0 with Direct mode and no group overrides.
+Read `exposure.revision` before updating. An unconfigured connector starts at revision 0 with the deployment mode (normally Direct) and no group overrides.
 
-Send `PATCH` to the same URL. This example sets Direct as the default and selects Code Mode for one group. Replace `accounting` with a registered group ID.
+Send `PATCH` to the same URL. This example keeps a Direct deployment default and selects Code Mode for one group. Replace `accounting` with a registered group ID.
 
 ```json
 {
@@ -138,11 +138,11 @@ Send `PATCH` to the same URL. This example sets Direct as the default and select
 }
 ```
 
-The operation replaces the whole policy. To reset it, send `{"mode":"direct","groups":{}}` as the policy with the current revision. An unchanged policy keeps its revision. On HTTP 409, review `detail.current` before retrying. Native connectors with file-upload tools require Direct mode for the default and every group.
+The operation replaces the group overrides. Send the inspected `policy.mode` unchanged; a different default is rejected. To reset the overrides, send an empty `groups` object with the current revision. An unchanged policy keeps its revision. On HTTP 409, review `detail.current` before retrying. Native connectors with file-upload tools require Direct mode for the default and every group.
 
 Changes apply to running workers without a restart and never grant permissions. See [discovery and execution](built-in-tools.md#connector-discovery-and-execution) for how overlapping grants combine.
 
-Built-in provider exposure has its own revision and is separate from system settings edits. List providers with `GET /api/admin/system-settings/internal-providers`. Use `GET` and `PATCH` on `/api/admin/system-settings/internal-providers/{name}/exposure`, where `name` is `filesystem` or `agent-behaviour`. Send the single `set_tool_exposure` operation directly, without the `operations` array. The response is `{"exposure":{"revision":…,"policy":…}}`.
+Built-in provider exposure has its own revision and is separate from system settings edits. List providers with `GET /api/admin/system-settings/internal-providers`. Use `GET` and `PATCH` on `/api/admin/system-settings/internal-providers/{name}/exposure`, using a provider name from the list. Send the single `set_tool_exposure` operation directly, without the `operations` array. The group editor sends the `Group-Instance` header from the group grants read; a deleted or replaced group returns HTTP 409. The response is `{"exposure":{"revision":…,"policy":…}}`.
 
 ## Skill sources
 

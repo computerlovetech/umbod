@@ -12,7 +12,8 @@
   links={[
     { id: 'connectors', label: 'Connectors', href: permissionEditorHref('connectors', selectedGroupId) },
     { id: 'skills', label: 'Skills', href: permissionEditorHref('skills', selectedGroupId) },
-    { id: 'filesystem', label: 'Filesystem', href: permissionEditorHref('filesystem', selectedGroupId) }
+    { id: 'filesystem', label: 'Filesystem', href: permissionEditorHref('filesystem', selectedGroupId) },
+    { id: 'tool-exposure', label: 'Tool exposure', href: permissionEditorHref('tool-exposure', selectedGroupId) }
   ]}
   activeId={activeTab}
   label="Group permission type"

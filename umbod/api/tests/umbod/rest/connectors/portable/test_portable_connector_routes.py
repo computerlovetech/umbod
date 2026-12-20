@@ -71,7 +71,7 @@ from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.system_settings.provider_exposure import ExposureStore
-from umbod.core.tool_exposure import ProviderExposure
+from umbod.core.tool_exposure import ExposureDefaults, ExposureMode
 from umbod.core.connectors.portable.managed.factory import ReadyPortablePublication
 from umbod.rest.connectors.capabilities import router as capabilities_router
 from umbod.rest.connectors.configuration import router as configuration_router
@@ -1257,16 +1257,16 @@ def test_policy_can_be_staged_independently_and_conflict_rolls_back_activation(s
         assert confirmed.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1), _tool_configuration("secondary", "disabled", "direct", 0)]
 
 
-@pytest.mark.parametrize("exposure", [
-    ProviderExposure(mode="direct"), ProviderExposure(mode="deferred"), ProviderExposure(mode="code_mode"),
-])
+@pytest.mark.parametrize("mode", ["direct", "deferred", "code_mode"])
 def test_publication_requires_saved_configuration_and_preserves_disabled_default(
-    portable_admin: PortableAdmin, exposure: ProviderExposure,
+    portable_admin: PortableAdmin, mode: ExposureMode,
 ) -> None:
     client = portable_admin.client
     headers = _headers("umbod-admins")
+    register_group(client, "readers", headers=headers)
+    policy = {"mode": "direct", "groups": {"readers": {"mode": mode}}}
     configured = client.patch(f"{portable_admin.connector_url}/capabilities?include=exposure", headers=headers, json={
-        "operations": [{"operation": "set_tool_exposure", "expected_revision": 0, "policy": exposure.model_dump()}],
+        "operations": [{"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}],
     })
     assert configured.status_code == 200
     publication = f"{portable_admin.connector_url}/publish"
@@ -1315,7 +1315,8 @@ def test_portable_exposure_is_saved_under_the_permission_id(portable_admin: Port
     client = portable_admin.client
     headers = _headers("umbod-admins")
     url = f"{portable_admin.connector_url}/capabilities?include=exposure"
-    policy = {"mode": "code_mode", "groups": {}}
+    register_group(client, "readers", headers=headers)
+    policy = {"mode": "direct", "groups": {"readers": {"mode": "code_mode"}}}
     response = client.patch(url, headers=headers, json={"operations": [
         {"operation": "set_tool_exposure", "policy": policy, "expected_revision": 0},
     ]})
@@ -1324,7 +1325,7 @@ def test_portable_exposure_is_saved_under_the_permission_id(portable_admin: Port
     assert response.json()["exposure"] == expected
     assert client.get(url, headers=headers).json() == response.json()
     assert client.portal is not None
-    store = ExposureStore(portable_admin.runtime.database)
+    store = ExposureStore(portable_admin.runtime.database, ExposureDefaults())
     state = client.portal.call(store.get, f"connector:{portable_permission_id(portable_admin.connector_id)}")
     assert state.model_dump() == expected
 

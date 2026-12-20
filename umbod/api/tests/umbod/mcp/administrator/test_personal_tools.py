@@ -9,6 +9,7 @@ from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOut
 from umbod.core.connectors.downstream_mcp.personal.config import PersonalConnectionsConfig
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import ExpiringPersonalToken, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.tools import SavePersonalToolObservation
+from tests.support.explicit_group_grants import register_group_instance
 from umbod.core.persistence import Database
 
 from umbod.mcp.telemetry import McpTelemetryDependencies
@@ -25,6 +26,7 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
     })
 
     async def provision(database: Database) -> None:
+        await register_group_instance(database, "team")
         cipher = ConnectorCiphers.from_settings(settings.connector_security).downstream_mcp
         case = await create_runtime_case_with_cipher(database, cipher)
         now = datetime.now(UTC)
@@ -54,10 +56,11 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
         enabled = await client.call_tool("admin_apply", patch)
         assert enabled.structured_content["result"]["result"]["candidates"][0]["activation_status"] == "enabled"
         connector = {"connector_kind": "downstream_mcp", "connector_id": "personal"}
+        exposure = {"mode": "direct", "groups": {"team": {"mode": "deferred"}}}
         exposed = await client.call_tool("admin_apply", {"request": {
             "operation": "update_connector_configuration", "connector": connector,
             "desired_state": {"operations": [{
-                "operation": "set_tool_exposure", "expected_revision": 0, "policy": {"mode": "deferred", "groups": {}},
+                "operation": "set_tool_exposure", "expected_revision": 0, "policy": exposure,
             }]},
         }})
         configuration = await client.call_tool("admin_inspect", {"request": {
@@ -70,7 +73,7 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
             "publication_state": "published", "can_publish": False, "diagnostic": "oauth_setup_required",
         }
         assert configuration.structured_content["result"]["result"]["exposure"] == {
-            "revision": 1, "policy": {"mode": "deferred", "groups": {}},
+            "revision": 1, "policy": exposure,
         }
         personal = await client.call_tool("admin_inspect", inspect)
         assert personal.structured_content["result"]["result"] == enabled.structured_content["result"]["result"]

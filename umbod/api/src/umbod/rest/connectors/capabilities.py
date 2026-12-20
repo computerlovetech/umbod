@@ -29,15 +29,17 @@ from umbod.core.capabilities.descriptions import (
     ConnectorKindMismatchError,
 )
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError
+from umbod.core.connectors.native.registry import ConnectorRegistry
 from umbod.core.connectors.portable.managed.administration import (
     ManagedPortableAdministration,
     PortableRuntimeDiagnostic,
 )
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.invocation import ConnectorInvocationPolicyRevisionConflict
+from umbod.core.permissions.composition import direct_only_connectors
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.system_settings.provider_exposure import ExposureStore
-from umbod.core.tool_exposure import ExposureState
+from umbod.core.tool_exposure import ExposureDefaults, ExposureState
 from umbod.rest.authentication.deps import get_verified_access_claims
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -47,6 +49,7 @@ from umbod.rest.system_settings.dependencies import require_settings_administrat
 from .capability_catalog import get_capability_catalog
 from .dependencies import get_connector_publishing_store
 from .invocation_policy import invocation_policy_conflict_response
+from .native.dependencies import get_connector_registry
 from .portable.dependencies import (
     canonical_managed_id,
     portable_administration,
@@ -108,18 +111,22 @@ def get_selection(
 
 async def get_management(
     request: Request,
+    config: Annotated[AppConfig, Depends(get_app_config)],
+    registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
     catalog: Annotated[CapabilityCatalog, Depends(get_capability_catalog)],
     publishing: Annotated[ConnectorPublishingStore, Depends(get_connector_publishing_store)],
 ) -> CapabilityManagement:
     database = factories.persistence_runtime.database
+    defaults = ExposureDefaults(config.mcp.tool_exposure_default_mode, direct_only_connectors(registry))
     descriptions = await factories.connector_capability_description_override_store.create()
 
     async def portable() -> ManagedPortableAdministration:
         return await portable_administration(catalog.portable, factories, request)
 
     return CapabilityManagement(
-        catalog, descriptions, CapabilityMutation(database, descriptions), publishing, portable, ExposureStore(database),
+        catalog, descriptions, CapabilityMutation(database, descriptions, defaults), publishing, portable,
+        ExposureStore(database, defaults),
     )
 
 

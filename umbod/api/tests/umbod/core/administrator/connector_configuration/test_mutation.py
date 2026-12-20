@@ -3,6 +3,7 @@ from typing import Any
 import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.explicit_group_grants import register_group_instance
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.activation.stores.service import CapabilityActivationStoreService
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
@@ -48,7 +49,7 @@ from umbod.core.permissions.stores.schema import (
 from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.core.persistence import DatabaseSession
 from umbod.core.system_settings.provider_exposure import ExposureStore
-from umbod.core.tool_exposure import ExposureState, ProviderExposure
+from umbod.core.tool_exposure import ExposureDefaults, Exposure, ExposureState, ProviderExposure
 
 
 class CatalogStore:
@@ -109,8 +110,10 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
         CatalogStore(),
         UnusedResultReader(),
         descriptions,
-        FailingPermissionMutation(permissions),
+        FailingPermissionMutation(permissions), ExposureDefaults(),
     )
+    await register_group_instance(database, "engineering")
+    before = await DatabaseEventStream(database).list_after(0, 100)
     connector = ConnectorReference(connector_kind="native", connector_id="inventory")
     request = UpsertConnectorConfiguration(
         principal=AdministratorPrincipal(memberships=("umbod-administrators",)),
@@ -118,7 +121,8 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
         desired_state=ConnectorDesiredState(
             operations=(
                 SetToolExposure(
-                    operation="set_tool_exposure", expected_revision=0, policy=ProviderExposure(mode="deferred"),
+                    operation="set_tool_exposure", expected_revision=0,
+                    policy=ProviderExposure(groups={"engineering": Exposure(mode="deferred")}),
                 ),
                 SetCapabilityActivation(
                     operation="set_capability_activation",
@@ -168,13 +172,13 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
     )
     group_permissions = await permissions.list_group_permissions("engineering")
 
-    assert await ExposureStore(database).get("connector:inventory") == ExposureState.direct()
+    assert await ExposureStore(database, ExposureDefaults()).get("connector:inventory") == ExposureState.direct()
     assert activation == ActivationStatus.DISABLED
     assert policy is None
     assert description.revision == 0
     assert group_permissions.connector_ids == ()
     assert group_permissions.capabilities == ()
-    assert await DatabaseEventStream(database).list_after(0, 100) == []
+    assert await DatabaseEventStream(database).list_after(0, 100) == before
 
 
 class UnusedPermissionWriter(FailingPermissionMutation):
@@ -199,10 +203,10 @@ async def test_unknown_group_noop_does_not_persist_group_or_events(revoke: bool)
         database, CONNECTOR_PERMISSION_TABLE, CAPABILITY_PERMISSION_TABLE
     )
     reader = CatalogAdministratorConnectorConfigurationReader(
-        catalog, activations, policies, descriptions, permissions, ExposureStore(database)
+        catalog, activations, policies, descriptions, permissions, ExposureStore(database, ExposureDefaults())
     )
     mutation: ConnectorConfigurationMutationWriter = CatalogAdministratorConfigurationMutation(
-        database, catalog, reader, descriptions, UnusedPermissionWriter(permissions)
+        database, catalog, reader, descriptions, UnusedPermissionWriter(permissions), ExposureDefaults()
     )
     request = UpsertConnectorConfiguration(
         principal=AdministratorPrincipal(memberships=("umbod-administrators",)),

@@ -19,7 +19,7 @@ from umbod.core.permissions.composition import direct_only_connectors
 from umbod.core.permissions.read_state import AssignableReadState, plan_assignable_state
 from umbod.core.persistence import ReadPlan, TransactionMode
 from umbod.core.system_settings.store import read_settings_in_session
-from umbod.core.tool_exposure import ExposureState
+from umbod.core.tool_exposure import ExposureMode, ExposureState
 from umbod.infrastructure import create_request_cache
 from umbod.rest.connectors.native.dependencies import get_connector_registry
 from umbod.rest.dependencies import get_connector_api_dependency_factories
@@ -29,6 +29,7 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 @dataclass(frozen=True)
 class AssignableExposure:
     states: Mapping[str, ExposureState]
+    default_mode: ExposureMode
     direct_only: frozenset[str]
 
 
@@ -48,7 +49,10 @@ async def get_assignable_exposure(
     await runtime.readiness.ensure_ready()
     async with runtime.database.read_session() as session:
         settings = await read_settings_in_session(session)
-    return AssignableExposure(settings.provider_exposure, direct_only_connectors(registry))
+    return AssignableExposure(
+        settings.provider_exposure, factories.settings.mcp.tool_exposure_default_mode,
+        direct_only_connectors(registry),
+    )
 
 
 @dataclass(frozen=True)

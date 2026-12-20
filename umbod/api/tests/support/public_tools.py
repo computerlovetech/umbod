@@ -16,7 +16,7 @@ async def register_public_connector_tools(
 ) -> None:
     exposure = install_public_tool_exposure(
         server, McpInvocationPublisher(signals), provider_exposure,
-        connector_tool_mappings, connector_code_execution_timeout_seconds,
+        connector_tool_mappings, connector_code_execution_timeout_seconds, connector_mode="direct",
     )
     await register_connector_tools(
         server, exposure, signals=signals, connector_tool_mappings=connector_tool_mappings, **options,

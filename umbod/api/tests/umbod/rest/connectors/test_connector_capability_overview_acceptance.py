@@ -13,6 +13,7 @@ from umbod.core.connectors.downstream_mcp.probe import (
     ScriptedDownstreamMcpProbe,
 )
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
+from tests.support.connector_grant_http import register_group
 from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
@@ -168,10 +169,16 @@ def _exposure(revision: int, policy: dict[str, object]) -> dict[str, object]:
     return {"operation": "set_tool_exposure", "expected_revision": revision, "policy": policy}
 
 
-def test_upload_provider_rejects_code_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.fixture
+def deferred_deployment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     availability = tmp_path / "availability.json"
     availability.write_text(json.dumps({"connectors": [{"id": "test"}]}), encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
+    monkeypatch.setenv("UMBOD_TOOL_EXPOSURE_DEFAULT_MODE", "deferred")
+
+
+@pytest.mark.usefixtures("deferred_deployment")
+def test_upload_provider_rejects_code_mode() -> None:
     registration = {**TestConnectorPlugin.registration(), "requires_direct_tools": True}
     client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[registration]))
     url = f"{_NATIVE}?include=exposure"
@@ -179,6 +186,21 @@ def test_upload_provider_rejects_code_mode(monkeypatch: pytest.MonkeyPatch, tmp_
     assert result.status_code == 422
     assert result.json()["detail"]["code"] == "direct_tools_required"
     assert client.get(url).json()["exposure"] == {"revision": 0, "policy": _DIRECT}
+
+
+@pytest.mark.usefixtures("deferred_deployment")
+def test_deployment_mode_is_projected_and_cannot_be_replaced() -> None:
+    client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[TestConnectorPlugin.registration()]))
+    register_group(client, "team")
+    url = f"{_NATIVE}?include=exposure"
+    policy = {"mode": "deferred", "groups": {"team": {"mode": "direct"}}}
+    assert client.get(url).json()["exposure"]["policy"]["mode"] == "deferred"
+    saved = client.patch(url, json={"operations": [_exposure(0, policy)]})
+    assert saved.json()["exposure"] == {"revision": 1, "policy": policy}
+    rejected = client.patch(url, json={"operations": [_exposure(1, _DIRECT)]})
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "deployment_default_required"
+    assert client.get(url).json() == saved.json()
 
 
 def test_native_exposure_is_opt_in_and_defaults_to_direct(native_client: TestClient) -> None:
@@ -192,7 +214,7 @@ def test_native_exposure_is_opt_in_and_defaults_to_direct(native_client: TestCli
 def test_group_exposure_is_idempotent_and_resets_to_direct(native_client: TestClient) -> None:
     assert native_client.post("/api/admin/groups", json={"group_id": "team"}).status_code == 204
     url = f"{_NATIVE}?include=exposure"
-    policy = {"mode": "deferred", "groups": {"team": {"mode": "code_mode"}}}
+    policy = {"mode": "direct", "groups": {"team": {"mode": "code_mode"}}}
     for revision in (0, 1):
         saved = native_client.patch(url, json={"operations": [_exposure(revision, policy)]})
         assert saved.status_code == 200
@@ -209,7 +231,7 @@ def test_stale_exposure_prevents_description_change(native_client: TestClient) -
     before = native_client.get(url).json()
     response = native_client.patch(_NATIVE, json={"operations": [
         {"operation": "set_capability_description", "expected_revision": 0, "description": "Revised"},
-        _exposure(1, {"mode": "deferred", "groups": {}}),
+        _exposure(1, _DIRECT),
     ]})
     assert response.status_code == 409
     assert response.json()["detail"] == {"code": "tool_exposure_revision_conflict", "current": before["exposure"]}
@@ -217,8 +239,9 @@ def test_stale_exposure_prevents_description_change(native_client: TestClient) -
 
 
 def test_stale_description_prevents_exposure_change(native_client: TestClient) -> None:
+    register_group(native_client, "team")
     response = native_client.patch(_NATIVE, json={"operations": [
-        _exposure(0, {"mode": "deferred", "groups": {}}),
+        _exposure(0, {"mode": "direct", "groups": {"team": {"mode": "deferred"}}}),
         {"operation": "set_capability_description", "expected_revision": 1, "description": "Revised"},
     ]})
     assert response.status_code == 409
@@ -258,7 +281,9 @@ def test_exposure_requires_existing_target(native_client: TestClient, kind: str)
 def test_downstream_exposure_does_not_require_tool_inventory(downstream_client: tuple[TestClient, str]) -> None:
     client, connector_id = downstream_client
     url = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=exposure"
-    saved = client.patch(url, json={"operations": [_exposure(0, {"mode": "code_mode", "groups": {}})]})
+    register_group(client, "team")
+    policy = {"mode": "direct", "groups": {"team": {"mode": "code_mode"}}}
+    saved = client.patch(url, json={"operations": [_exposure(0, policy)]})
     assert saved.status_code == 200
-    assert saved.json()["exposure"] == {"revision": 1, "policy": {**_DIRECT, "mode": "code_mode"}}
+    assert saved.json()["exposure"] == {"revision": 1, "policy": policy}
     assert client.get(url).json() == saved.json()

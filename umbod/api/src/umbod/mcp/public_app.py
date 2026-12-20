@@ -270,6 +270,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
         )
     exposure = install_public_tool_exposure(
         mcp, publisher, policies, tool_runtime.connector_tool_mappings, settings.mcp.connector_code_execution_timeout_seconds,
+        connector_mode=settings.mcp.tool_exposure_default_mode,
     )
     await _register_connector_capabilities(
         mcp, tool_runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, exposure,

@@ -6,7 +6,9 @@ from fastmcp.server.transforms import GetToolNext, Transform
 from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
-from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposureMap, exposure_options
+from umbod.core.tool_exposure import (
+    BuiltinProvider, Exposure, ExposureMode, ProviderExposure, ProviderExposureMap, deployment_policy, exposure_options,
+)
 from umbod.mcp.connector_scope import current_request_connector_scope
 from umbod.mcp.tools.exposure_groups import granting_groups
 
@@ -21,14 +23,23 @@ class ProviderTool(Protocol):
     def exposure_identity(self) -> tuple[str, str]: ...
 
 
-def validate_provider_exposure(policies: ProviderExposureMap, direct_only: frozenset[str]) -> None:
-    for key in direct_only.intersection(policies):
-        if not policies[key].direct_only:
-            raise ValueError("UploadedFile connector tools are supported only in direct exposure mode")
+def hosted_exposure(
+    policies: ProviderExposureMap, keys: frozenset[str], default_mode: ExposureMode,
+) -> ProviderExposureMap:
+    default = ProviderExposure(mode=default_mode)
+    return {key: deployment_policy(policies.get(key, default), default_mode, direct_only=False) for key in keys}
 
 
 class ProviderRouting:
-    def __init__(self, server: FastMCP, policies: ProviderExposureMap) -> None:
+    def __init__(
+        self, server: FastMCP, policies: ProviderExposureMap, *,
+        connector_mode: ExposureMode, direct_only: frozenset[str],
+    ) -> None:
+        self._connector_default = ProviderExposure(mode=connector_mode)
+        self._direct_only = {
+            key: deployment_policy(self._connector_default, connector_mode, direct_only=True) for key in direct_only
+        }
+        self._internal_default = ProviderExposure()
         self._server = server
         self._visibility_required: frozenset[str] = frozenset()
         self.replace(policies)
@@ -38,7 +49,9 @@ class ProviderRouting:
         self.replace(self._policies)
 
     def replace(self, policies: ProviderExposureMap) -> None:
-        executors = frozenset(name for option in exposure_options(policies) for name in option.executors)
+        policies = policies | self._direct_only
+        fallback = self._connector_default.executors
+        executors = frozenset(name for option in exposure_options(policies) for name in option.executors).union(fallback)
         self._policies = policies
         self.gateways = executors | {"search_tools"} if executors else executors
 
@@ -46,7 +59,7 @@ class ProviderRouting:
         unconditional = frozenset(
             executor for key, policy in policies.items()
             if key not in self._visibility_required for executor in policy.executors
-        )
+        ).union(fallback)
         self._unconditional = unconditional | {"search_tools"} if unconditional else unconditional
 
     @property
@@ -59,18 +72,20 @@ class ProviderRouting:
     def caller_specific(self) -> bool:
         return self.gateways != self.unconditional_gateways
 
+    def _policy(self, key: str) -> ProviderExposure:
+        if key.startswith("connector:"):
+            return self._policies.get(key, self._connector_default)
+        return self._policies.get(key, self._internal_default)
+
     def searchable(self, key: str) -> bool:
-        policy = self._policies.get(key)
-        return policy is not None and any(option.searchable for option in policy.options)
+        return any(option.searchable for option in self._policy(key).options)
 
     def resolve(self, connector_id: str, operation: str) -> Exposure:
         if connector_id.startswith("internal:"):
             key = connector_id
         else:
             key = f"connector:{connector_id}"
-        policy = self._policies.get(key)
-        if policy is None:
-            return Exposure()
+        policy = self._policy(key)
         if not policy.groups:
             return policy
         grant_key = connector_id if connector_id.startswith("portable:") else key

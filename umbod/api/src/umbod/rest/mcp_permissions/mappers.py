@@ -23,10 +23,12 @@ def assignable_permission_targets_response(
             return AssignableConnectorPermissionTargetResponse(
                 connector_id=connector_id, display_name=display_name, icon_url=icon_url,
             )
+        direct_only = connector_id in exposure.direct_only
+        state = exposure.states.get(f"connector:{connector_id}", ExposureState.direct())
         return ConnectorExposureTargetResponse(
             connector_id=connector_id, display_name=display_name, icon_url=icon_url,
-            exposure=exposure.states.get(f"connector:{connector_id}", ExposureState.direct()),
-            direct_only=connector_id in exposure.direct_only,
+            exposure=state.for_deployment(exposure.default_mode, direct_only=direct_only),
+            direct_only=direct_only,
         )
 
     capability_response = (

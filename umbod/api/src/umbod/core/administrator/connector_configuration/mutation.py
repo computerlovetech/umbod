@@ -32,6 +32,7 @@ from umbod.core.permissions.domain import (
     UpdateGroupPermissionsRequest,
 )
 from umbod.core.persistence import Database, DatabaseSession, TransactionMode
+from umbod.core.tool_exposure import ExposureDefaults
 
 from .capability_mutation import CapabilityMutation, DescriptionSessionMutation, validate_direct_tools
 from .models import SetToolExposure
@@ -61,11 +62,12 @@ class CatalogAdministratorConfigurationMutation:
         reader: ConnectorConfigurationResultReader,
         descriptions: DescriptionSessionMutation,
         permissions: PermissionSessionMutation,
+        defaults: ExposureDefaults,
     ) -> None:
         self._database = database
         self._store = store
         self._reader = reader
-        self._capabilities = CapabilityMutation(database, descriptions)
+        self._capabilities = CapabilityMutation(database, descriptions, defaults)
         self._permissions = permissions
 
     async def upsert(

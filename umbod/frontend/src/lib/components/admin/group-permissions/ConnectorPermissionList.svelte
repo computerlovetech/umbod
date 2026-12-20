@@ -4,24 +4,16 @@
   import ConnectorIcon from '#lib/components/domains/connectors/ConnectorIcon.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import AdminRecordList from '../shared/AdminRecordList.svelte';
-  import SegmentedRadio from '#lib/components/shared/SegmentedRadio.svelte';
   import ConnectorCapabilityPicker from './ConnectorCapabilityPicker.svelte';
   import type { GroupPermissionsState } from './group-permissions-state.svelte';
 
   let { state }: { state: GroupPermissionsState } = $props();
   const id = $props.id();
   const panelId = (connector: ConnectorPermissionTarget): string => `${id}-details-${encodeURIComponent(connector.id)}`;
-  const labels = { direct: 'Direct', deferred: 'Deferred', code_mode: 'Code mode' } as const;
-
-  function selectMode(connector: ConnectorPermissionTarget, value: string): void {
-    if (value === 'direct' || value === 'deferred' || value === 'code_mode') {
-      state.setExposure(connector.id, value === connector.exposure?.policy.mode ? 'inherit' : value);
-    }
-  }
 </script>
 
 <AdminRecordList --record-actions-width="7rem" items={state.connectors} keyOf={(connector: ConnectorPermissionTarget): string => connector.id}
-  label="Connectors" recordHeading="Connector" detailHeading="Tool exposure" secondaryHeading="Capabilities"
+  label="Connectors" recordHeading="Connector" detailHeading="Capabilities"
   actionsHeading="Access" emptyMessage="No connectors available" busy={state.saving} striped>
   {#snippet identity(connector: ConnectorPermissionTarget)}
     <Button variant="unstyled" class="connector-trigger" type="button" aria-label={`Capabilities for ${connector.displayName}`}
@@ -33,16 +25,6 @@
     </Button>
   {/snippet}
   {#snippet detail(connector: ConnectorPermissionTarget)}
-    {@const mode = state.exposureMode(connector)}
-    <span class="value">
-      {#if connector.exposure && connector.capabilities.some((item) => item.kind === 'tool')}
-        {labels[mode === 'inherit' ? connector.exposure.policy.mode : mode]}
-      {:else}
-        —
-      {/if}
-    </span>
-  {/snippet}
-  {#snippet secondary(connector: ConnectorPermissionTarget)}
     {@const inactiveCount = state.grantsEveryTool(connector.id) ? 0 : state.inactiveToolGrants(connector).length}
     <span class="value">{state.grantedCapabilityCount(connector.id)}/{connector.capabilities.length + inactiveCount} granted</span>
   {/snippet}
@@ -61,27 +43,12 @@
         {@const portable = isPortableGrant(connector.id)}
         {@const editable = granted || connector.personal || portable}
         {@const inactive = state.inactiveToolGrants(connector)}
-        {@const mode = state.exposureMode(connector)}
-        {@const hasTools = connector.capabilities.some((capability) => capability.kind === 'tool')}
-        {@const defaultMode = connector.exposure ? labels[connector.exposure.policy.mode] : ''}
         <div class="detail">
           {#if connector.description}<p>{connector.description}</p>{/if}
           {#if portable}
             <p>{state.grantsEveryTool(connector.id) ? 'Connector access includes all current and future tools.' : 'Individual selections grant only the selected tools.'}</p>
           {:else if !granted}
             <p>{connector.personal ? 'Tool permissions do not grant connector access. Users need both to use active tools.' : 'Grant connector access to assign capabilities.'}</p>
-          {/if}
-          {#if connector.exposure && (hasTools || mode !== 'inherit' || state.savedMode(connector) !== 'inherit')}
-            <div class="exposure">
-              <div class="heading"><h4>Tool exposure</h4><span>{connector.directOnly ? 'File uploads require Direct' : `Connector default: ${defaultMode}`}</span></div>
-              <SegmentedRadio accessibleName={`Tool exposure for ${connector.displayName}`} layout="cards"
-                value={mode === 'inherit' ? connector.exposure.policy.mode : mode} disabled={state.saving} onchange={(value: string) => selectMode(connector, value)}
-                options={[
-                  { value: 'direct', label: labels.direct, description: 'Call tools by name' },
-                  { value: 'deferred', label: labels.deferred, description: 'Search, then call', disabled: connector.directOnly === true },
-                  { value: 'code_mode', label: labels.code_mode, description: 'Search, then run code', disabled: connector.directOnly === true }
-                ]} />
-            </div>
           {/if}
           {#if editable && connector.capabilities.length}
             <ConnectorCapabilityPicker {state} {connector} />
@@ -132,8 +99,13 @@
   .access, .heading { display: flex; align-items: center; gap: .625rem; }
   .access { width: 100%; justify-content: space-between; }
   h4 { color: var(--admin-ink); font-size: .9375rem; font-weight: 600; }
-  .detail, .exposure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-  .detail { border-top: 1px solid var(--admin-border); padding: 1.25rem; }
+  .detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    border-top: 1px solid var(--admin-border);
+    padding: 1.25rem;
+  }
   .heading { justify-content: space-between; flex-wrap: wrap; }
   h4, p { margin: 0; }
   @container (max-width: 39rem) {

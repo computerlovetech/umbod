@@ -8,7 +8,7 @@ from fastmcp.tools import ToolResult
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.tool_exposure import ProviderExposureMap
 from umbod.mcp.connector_scope import current_request_connector_scope
-from umbod.mcp.tools.exposure import ProviderRouting, validate_provider_exposure
+from umbod.mcp.tools.exposure import ProviderRouting
 
 from .authorization import ConnectorToolAuthorizationScope
 from .ports import GatewayProvider, PersonalToolNamespace, ScopedGatewayProvider
@@ -54,17 +54,15 @@ class MountedProvider:
 
 class ToolExposureRuntime:
     def __init__(
-        self, routing: ProviderRouting, direct_only: frozenset[str],
+        self, routing: ProviderRouting,
         search: ConnectorToolSearch, code_mode_adapter: FastMcpMontyCodeModeAdapter,
     ) -> None:
         self.search = search
         self.code_mode_adapter = code_mode_adapter
         self.routing = routing
-        self._direct_only = direct_only
         self._providers: list[ScopedGatewayProvider] = []
 
     def replace_exposure(self, policies: ProviderExposureMap) -> None:
-        validate_provider_exposure(policies, self._direct_only)
         self.routing.replace(policies)
 
     def add_gateway_provider(self, provider: GatewayProvider) -> None:

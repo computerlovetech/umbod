@@ -3,6 +3,7 @@ from asyncio import timeout
 import pytest
 from mcp.client.subscriptions import ToolsListChanged
 
+from tests.support.explicit_group_grants import register_group_instance
 from tests.support.mcp_http import streaming_transport
 from tests.support.tool_exposure import seed_provider_exposure
 from umbod.core.persistence import Database
@@ -23,12 +24,16 @@ async def test_admin_can_change_only_builtin_exposure(
     telemetry: McpTelemetryDependencies, provider: str,
 ) -> None:
     settings = application_settings()
-    async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+
+    async def provision(database: Database) -> None:
+        await register_group_instance(database, "team")
+
+    async with application(settings, telemetry, provision=provision) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         read = {"request": {"operation": "read_internal_tool_exposure", "provider": provider}}
         before = await client.call_tool("admin_inspect", read)
         direct = {"mode": "direct", "groups": {}}
         assert before.structured_content["result"]["result"] == {"revision": 0, "policy": direct}
-        policy = {"mode": "code_mode", "groups": {}}
+        policy = {"mode": "direct", "groups": {"team": {"mode": "code_mode"}}}
         update = {
             "operation": "update_internal_tool_exposure", "provider": provider,
             "expected_revision": 0, "policy": policy,
@@ -75,9 +80,10 @@ async def test_dedicated_admin_reloads_its_own_policy_and_notifies_connected_cli
     persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
         await persistence.readiness.ensure_ready()
+        await register_group_instance(persistence.database, "administrators")
         await seed_provider_exposure(persistence.database, {
-            "internal:filesystem": ProviderExposure(mode="code_mode"),
-            "connector:unrelated": ProviderExposure(mode="deferred"),
+            "internal:filesystem": ProviderExposure(groups={"administrators": Exposure(mode="code_mode")}),
+            "connector:unrelated": ProviderExposure(groups={"administrators": Exposure(mode="deferred")}),
         })
         runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
         app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry, api_base_url="")
@@ -89,7 +95,8 @@ async def test_dedicated_admin_reloads_its_own_policy_and_notifies_connected_cli
             original = {tool.name for tool in await client.list_tools()}
             assert "admin_apply" in original and "search_tools" not in original
             operation = {"operation": "update_internal_tool_exposure", "provider": "administrator"}
-            deferred = {"request": {**operation, "expected_revision": 0, "policy": {"mode": "deferred", "groups": {}}}}
+            policy = {"mode": "direct", "groups": {"administrators": {"mode": "deferred"}}}
+            deferred = {"request": {**operation, "expected_revision": 0, "policy": policy}}
             assert not (await client.call_tool("admin_apply", deferred)).is_error
             async with timeout(5):
                 assert isinstance(await anext(changes), ToolsListChanged)

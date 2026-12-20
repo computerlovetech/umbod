@@ -27,9 +27,10 @@ from umbod.core.connectors.portable.managed.runtime_projection import DatabasePo
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.identity.portable import portable_permission_id
+from umbod.core.permissions.composition import direct_only_connectors
 from umbod.core.permissions.runtime import ConnectorGrants
 from umbod.core.persistence import ReadPlan, TransactionMode
-from umbod.core.tool_exposure import gateway_enabled
+from umbod.core.tool_exposure import ProviderExposure, deployment_policy, gateway_enabled
 from umbod.core.system_settings.provider_exposure import read_provider_exposure
 from umbod.core.user_catalogue import CatalogueSource, UserCatalogueReader, UserCatalogueService
 from umbod.core.user_catalogue.in_memory import InMemoryCatalogueSource
@@ -146,8 +147,15 @@ async def get_user_catalogue(
         )
         sources.append(SharedCatalogueSource(catalog, availability, descriptions))
     names: dict[CapabilityNameKey, str] = {}
-    policies = await read_provider_exposure(factories.persistence_runtime.database)
-    gateway = gateway_enabled(policies)
+    default_mode = settings.mcp.tool_exposure_default_mode
+    inherited = ProviderExposure(mode=default_mode)
+    overrides = await read_provider_exposure(factories.persistence_runtime.database)
+    direct_only = {f"connector:{key}" for key in direct_only_connectors(registry)}
+    policies = {
+        key: deployment_policy(overrides.get(key, inherited), default_mode, direct_only=key in direct_only)
+        for key in overrides.keys() | direct_only
+    }
+    gateway = inherited.searchable or gateway_enabled(policies)
     for binding in native_capabilities:
         identity = binding.identity
         if identity.capability_kind == "tool" and (gateway or await publishing.is_published(identity.connector_id)):
@@ -193,11 +201,10 @@ async def get_user_catalogue(
         identity for identity in names
         if identity[0] == "downstream_mcp" and identity[2] == "tool" and identity[1] in invalid_shared_ids
     )
-    if policies:
-        unavailable = gateway and gateway_tools_unavailable(names, namespace, frozenset(personal_ids))
+    if gateway and gateway_tools_unavailable(names, namespace, frozenset(personal_ids)):
         grants = tuple([await state.permissions.list_group_permissions(group) for group in groups.group_ids])
         blocked = blocked.union(unavailable_provider_tools(
-            names, policies, grants, gateway_unavailable=unavailable,
+            names, policies, grants, inherited=inherited,
         ))
     return UserCatalogueService(
         tuple(CollisionSafeSource(source, names, namespace, blocked) for source in sources),

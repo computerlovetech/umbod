@@ -22,7 +22,7 @@ import jwt
 import pytest
 from tests.support.mcp_http import streaming_transport
 from mcp.client.subscriptions import ToolsListChanged
-from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
+from tests.support.tool_exposure import seed_provider_exposure
 from umbod.core.tool_exposure import Exposure, ProviderExposure, ProviderExposureMap
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -81,12 +81,13 @@ def _echo_connector() -> Connector:
 
 async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode'] | ProviderExposureMap='direct', *, tool_status: ActivationStatus = ActivationStatus.ENABLED) -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
     token = jwt.encode({'email': 'agent@example.com', 'groups': ['agents']}, key='', algorithm='none')
-    policies = provider_exposure(exposure_mode, "echo") if isinstance(exposure_mode, str) else exposure_mode
-    settings = MCPAppSettings(filesystem={'preview_max_bytes': 37}, rest={'metrics_enabled': False}, mcp=MCPSettings(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, downstream_discovery_enabled=False, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
+    mode = exposure_mode if isinstance(exposure_mode, str) else "direct"
+    settings = MCPAppSettings(filesystem={'preview_max_bytes': 37}, rest={'metrics_enabled': False}, mcp=MCPSettings(tool_exposure_default_mode="code_mode" if mode == "codemode" else mode, metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, downstream_discovery_enabled=False, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
     persistence_runtime = create_inmemory_runtime()
     runtime_resources.push_async_callback(persistence_runtime.shutdown)
     await persistence_runtime.readiness.ensure_ready()
-    await seed_provider_exposure(persistence_runtime.database, policies)
+    if isinstance(exposure_mode, dict):
+        await seed_provider_exposure(persistence_runtime.database, exposure_mode)
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
     configuration_store = ConnectorConfigurationService(
         registry=ConnectorConfigurationRegistry(schemas={'echo': EchoConfiguration}),
@@ -193,16 +194,17 @@ async def test_public_http_session_exposes_filesystem_and_connector_tools(
     monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
     async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
         names = {tool.name for tool in await client.list_tools()}
-        assert "filesystem_browse" in names
+        assert ("filesystem_browse" in names) is (exposure_mode == "direct")
         assert ("echo_echo_message" in names) is (exposure_mode == "direct")
-        home = await client.call_tool("filesystem_browse", {"operation": "home"})
         if exposure_mode == "direct":
+            home = await client.call_tool("filesystem_browse", {"operation": "home"})
+            assert not home.is_error
             echo = await client.call_tool("echo_echo_message", {"message": "same session"})
             assert echo.structured_content == {"message": "same session"}
         else:
             search = await client.call_tool("search_tools", {"query": "filesystem_browse"})
-            assert "filesystem_browse" not in {match["tool_name"] for match in search.structured_content["matches"]}
-    assert not home.is_error
+            match = next(item for item in search.structured_content["matches"] if item["tool_name"] == "filesystem_browse")
+            assert match["executors"] == (["execute_tool"] if exposure_mode == "deferred" else ["execute_code"])
 
 
 @pytest.mark.asyncio
@@ -211,11 +213,13 @@ async def test_granting_group_can_compose_filesystem_and_connector_without_direc
 ) -> None:
     policies = {
         "connector:echo": ProviderExposure(mode="direct", groups={"agents": Exposure(mode="code_mode")}),
-        "internal:filesystem": ProviderExposure(mode="code_mode"),
+        "internal:filesystem": ProviderExposure(groups={
+            group: Exposure(mode="code_mode") for group in ("agents", "umbod-admins")
+        }),
     }
     app, token, context, _ = await _build_public_app(runtime_resources, policies)
     caller = caller_snapshot(
-        "alice", filesystem_managed_issuer(context.settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED,
+        "alice", filesystem_managed_issuer(context.settings), ("agents",), AuthenticationProvenance.UPSTREAM_VERIFIED,
     )
     monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
     async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
@@ -325,7 +329,7 @@ async def test_admin_changes_routes_for_an_open_client(
     deferred = {"tool_name": name, "arguments": direct}
     code = {"code": 'echo_echo_message(message="live")'}
     transitions = (
-        ({"mode": "deferred", "groups": {}}, "execute_tool", deferred),
+        ({"mode": "direct", "groups": {"agents": {"mode": "deferred"}}}, "execute_tool", deferred),
         ({"mode": "direct", "groups": {"agents": {"mode": "code_mode"}}}, "execute_code", code),
         ({"mode": "direct", "groups": {}}, name, direct),
     )

@@ -2,6 +2,7 @@ from typing import Literal
 from uuid import UUID
 
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
@@ -31,7 +32,7 @@ async def set_tool_activations(
         if isinstance(inventory, PortableToolsNotFound):
             return False
         descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-        result = await CapabilityMutation(database, descriptions).apply(
+        result = await CapabilityMutation(database, descriptions, ExposureDefaults()).apply(
             ConnectorCapabilityDescriptionKey(kind="portable", connector_id=portable_permission_id(connector_id)),
             tuple(
                 SetCapabilityActivation(

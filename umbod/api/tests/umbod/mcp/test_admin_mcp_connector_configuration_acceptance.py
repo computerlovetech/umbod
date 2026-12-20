@@ -942,7 +942,7 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
     desired_state = {
         "operations": [
             {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {
-                "mode": "deferred", "groups": {"engineering": {"mode": "code_mode"}},
+                "mode": "direct", "groups": {"engineering": {"mode": "code_mode"}},
             }},
             activate("tool", "listItems", "disabled"),
             invocation_policy("listItems", "direct", 1),
@@ -970,7 +970,7 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
     expected = {
         "connector": _connector_state(changed)["connector"],
         "exposure": {"revision": 1, "policy": {
-            "mode": "deferred",
+            "mode": "direct",
             "groups": {"engineering": {"mode": "code_mode"}},
         }},
         "capabilities": [
@@ -1017,6 +1017,7 @@ async def test_rejected_exposure_preserves_activation_and_grants(
     configuration = AdminConnectorConfigurationDsl(await create_journey(administrator()))
     before = _connector_state(await configuration.read())
     for operations, code in (
+        ([{"expected_revision": 0, "policy": {"mode": "deferred", "groups": {}}}], "deployment_default_required"),
         ([{"expected_revision": 1, "policy": {"mode": "direct", "groups": {}}}], "tool_exposure_revision_conflict"),
         ([{"expected_revision": 0, "policy": {"mode": "direct", "groups": {"missing": {"mode": "deferred"}}}}], "unknown_group"),
         ([{"expected_revision": 0, "policy": {"mode": "direct", "groups": {}}}] * 2, "duplicate_target"),

@@ -451,6 +451,7 @@
         "profile",
         "logLevel",
         "mcp",
+        "toolExposure",
         "filesystem",
         "telemetryAnalytics",
         "authentication",
@@ -477,6 +478,17 @@
             "requirePublicIp": {
               "type": "boolean",
               "description": "Require public IP addresses for MCP endpoint checks and Personal OAuth and tool calls. Shared connector execution is unchanged."
+            }
+          }
+        },
+        "toolExposure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["defaultMode"],
+          "properties": {
+            "defaultMode": {
+              "type": "string",
+              "enum": ["direct", "deferred", "code_mode"]
             }
           }
         },
@@ -788,6 +800,7 @@
             "not": {
               "enum": [
                 "UMBOD_MCP_REQUIRE_PUBLIC_IP",
+                "UMBOD_TOOL_EXPOSURE_DEFAULT_MODE",
                 "UMBOD_DEPLOYMENT_MODE",
                 "UMBOD_MCP_MESSAGING_TRANSPORT",
                 "UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN",

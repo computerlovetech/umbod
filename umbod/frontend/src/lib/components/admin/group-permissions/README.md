@@ -11,8 +11,11 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [group-permissions-loader.ts](./group-permissions-loader.ts) — Selected group grant snapshots, assignable targets and display-only connector inventory.
 - [group-permissions-state.svelte.ts](./group-permissions-state.svelte.ts) — Connector grant drafts, eligibility and named unavailable-grant projections.
 - [group-permissions-state.test.ts](./group-permissions-state.test.ts) — Group selection, exact grant eligibility, metadata fallback and disposal fencing tests.
-- [GroupPermissionsManager.svelte](./GroupPermissionsManager.svelte) — Expandable connector list and combined permission and exposure save controls.
-- [ConnectorPermissionList.svelte](./ConnectorPermissionList.svelte) — Expandable record list with exposure, capability counts, access switches and inactive grants.
+- [GroupPermissionsManager.svelte](./GroupPermissionsManager.svelte) — Expandable connector grants and permission save controls.
+- [GroupExposureView.svelte](./GroupExposureView.svelte) — Group mode selection, defaults and overrides for built-in providers and connector tools.
+- [group-exposure-state.svelte.ts](./group-exposure-state.svelte.ts) — Independent override drafts, connector batch saves and revision-checked built-in writes.
+- [group-exposure.dom.test.ts](./group-exposure.dom.test.ts) — Mode eligibility, group switching, inheritance, policy preservation and partial saves.
+- [ConnectorPermissionList.svelte](./ConnectorPermissionList.svelte) — Expandable record list with capability counts, access switches and inactive grants.
 - [ConnectorCapabilityPicker.svelte](./ConnectorCapabilityPicker.svelte) — Connector-wide selection and counted Tools, Prompts and Resources tabs.
 - [CapabilityInventory.svelte](./CapabilityInventory.svelte) — Search, filtered bulk selection and individual grants for the current tab.
 - [connector-capability-picker.svelte.ts](./connector-capability-picker.svelte.ts) — Category membership, selection summaries and search matching.
@@ -37,6 +40,6 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [group-permissions-layout.test.ts](./group-permissions-layout.test.ts) — Shared page composition and group identity presentation tests.
 - [GroupPermissionsGroupList.svelte](./GroupPermissionsGroupList.svelte) — Connector catalogue group selection, styling and accessibility.
 - [group-permissions-group-list.dom.test.ts](./group-permissions-group-list.dom.test.ts) — Group selection callbacks and reactive presentation tests.
-- [GroupPermissionsTabs.svelte](./GroupPermissionsTabs.svelte) — Group-aware connector, skills and filesystem links composed through shared subpage navigation.
+- [GroupPermissionsTabs.svelte](./GroupPermissionsTabs.svelte) — Group-aware connector, skills, filesystem and tool exposure links composed through shared subpage navigation.
 - [shared/](./shared/) — Native dialog compatibility export.
 - [Group management](../groups/README.md) — Central catalogue labels, descriptions and registration.

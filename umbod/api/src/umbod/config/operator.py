@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from umbod.config import defaults
 from umbod.config.base import validate_without_error_inputs
+from umbod.core.tool_exposure import ExposureMode
 from umbod.core.usage.config import PersonalUsageConfig
 from umbod.hosting.config import DeploymentMode, validate_collector_base_url
 from umbod.infrastructure import PostgreSQLOperatorFields, validate_telemetry_analytics_sqlite_path
@@ -204,6 +205,7 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         default="http",
         validation_alias="UMBOD_MCP_MESSAGING_TRANSPORT",
     )
+    tool_exposure_default_mode: ExposureMode = defaults.TOOL_EXPOSURE_DEFAULT_MODE
     mcp_code_execution_timeout_seconds: float = Field(
         default=defaults.MCP_CODE_EXECUTION_TIMEOUT_SECONDS,
         validation_alias="UMBOD_MCP_CODE_EXECUTION_TIMEOUT_SECONDS",
@@ -298,6 +300,11 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         default=defaults.ADMIN_SIMULATED_USER_NAME,
         validation_alias="UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_NAME",
     )
+
+    @field_validator("tool_exposure_default_mode", mode="before")
+    @classmethod
+    def normalize_tool_exposure_default_mode(cls, value: object) -> object:
+        return value.lower() if isinstance(value, str) else value
 
     @field_validator("telemetry_analytics_sqlite_path")
     @classmethod

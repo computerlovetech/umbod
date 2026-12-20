@@ -6,7 +6,6 @@ description: Choose a complete tool listing before composing individual cards, s
 
 # Administrator tool listings
 
-- [ToolExposureEditor](../src/lib/components/admin/tool-exposure/ToolExposureEditor.svelte) — Edit connector defaults or built-in provider policies. Supply advertised modes and a group catalogue only when overrides are supported.
 
 - [ToolCatalog](../src/lib/components/admin/tools/ToolCatalog.svelte) — Start here for every connector. Supply controls and optional details per tool; the connector owns saves, permissions and revision selection.
 - [ToolCatalogState](../src/lib/components/admin/tools/tool-catalog-state.svelte.ts) — One per listing; provide current drafts for search, activation filters, counts and pagination.

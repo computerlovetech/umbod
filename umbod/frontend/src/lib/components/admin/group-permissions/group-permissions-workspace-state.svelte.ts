@@ -7,6 +7,8 @@ import type { GroupPermissionsLoader } from './group-permissions-loader';
 import type { GroupPermissionsSaver } from './group-permissions-saver';
 import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
 import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
+import type { InternalProviders } from '#lib/admin/tool-exposure.js';
+import { GroupExposureState } from './group-exposure-state.svelte';
 import type { SkillGrantsState } from './skill-grants-state.svelte.js';
 
 type WorkspaceGroup = Readonly<CatalogueGroup & { id: string }>;
@@ -14,6 +16,7 @@ type WorkspaceGroup = Readonly<CatalogueGroup & { id: string }>;
 export class GroupPermissionsWorkspaceState {
   readonly namespaces: NamespaceManagementState;
   private connectorState = $state.raw<GroupPermissionsState | null>(null);
+  exposure = $state.raw<GroupExposureState>();
   private selection = $state<string | null>(null);
   private pending = $state<string | null>(null);
   private activeTab: GroupPermissionsTab = 'connectors';
@@ -27,6 +30,7 @@ export class GroupPermissionsWorkspaceState {
     private readonly loader: GroupPermissionsLoader,
     private readonly saver: GroupPermissionsSaver,
     namespaceAdministration: NamespaceAdministration,
+    private readonly internalProviders: InternalProviders,
     readonly skills: SkillGrantsState,
     initialGroupId: string | null = null,
     private readonly onSelection?: (id: string) => void
@@ -44,8 +48,8 @@ export class GroupPermissionsWorkspaceState {
     return this.groupEntries.find((group) => group.id === this.selectedGroupId) ?? null;
   }
   get pendingSelection(): string | null { return this.pending; }
-  get busy(): boolean { return this.connectorState?.saving === true || this.skills.pending || this.namespaces.writing || this.namespaces.editorOpen || this.namespaces.confirmingDelete; }
-  get dirty(): boolean { return this.connectorState?.hasUnsavedChanges === true || this.skills.hasUnsavedChanges || this.namespaces.hasUnsavedChanges; }
+  get busy(): boolean { return this.exposure?.saving === true || this.connectorState?.saving === true || this.skills.pending || this.namespaces.writing || this.namespaces.editorOpen || this.namespaces.confirmingDelete; }
+  get dirty(): boolean { return this.exposure?.dirty === true || this.connectorState?.hasUnsavedChanges === true || this.skills.hasUnsavedChanges || this.namespaces.hasUnsavedChanges; }
 
   activate = (tab: GroupPermissionsTab, requestedGroupId?: string | null): void => {
     if (this.disposed) return;
@@ -56,6 +60,7 @@ export class GroupPermissionsWorkspaceState {
       case 'skills': this.skills.show(this.selectedGroupId); break;
       case 'filesystem': void this.namespaces.ensureLoaded(); break;
       case 'connectors': this.loadConnectors(); break;
+      case 'tool-exposure': this.loadExposure(); break;
     }
   };
 
@@ -67,20 +72,33 @@ export class GroupPermissionsWorkspaceState {
     const replacing = this.accountId !== undefined;
     this.accountId = accountId;
     if (replacing) {
+      this.clearExposure();
+      if (this.activeTab === 'tool-exposure') this.loadExposure();
       this.skills.hide();
       if (this.activeTab === 'skills') this.skills.show(this.selectedGroupId);
     }
   };
 
+  private createConnectorEditor(): GroupPermissionsState {
+    return new GroupPermissionsState({
+      groups: this.summaries, preloadedGroup: null, assignableTargets: [], exactMatchGuidance
+    }, null, this.selectedGroupId, this.loader, this.saver);
+  }
+
+  private clearExposure(): void {
+    this.exposure?.dispose();
+    this.exposure = undefined;
+  }
+
+  private loadExposure(): void {
+    const group = this.selectedGroupId;
+    if (this.exposure?.groupId === group) return;
+    this.clearExposure();
+    if (group !== null) this.exposure = new GroupExposureState(group, this.internalProviders, this.createConnectorEditor());
+  }
+
   private loadConnectors(): void {
-    if (!this.connectorState) {
-      this.connectorState = new GroupPermissionsState({
-        groups: this.summaries,
-        preloadedGroup: null,
-        assignableTargets: [],
-        exactMatchGuidance
-      }, null, this.selectedGroupId, this.loader, this.saver);
-    }
+    this.connectorState ??= this.createConnectorEditor();
     this.connectorState.synchronizeCatalogue(this.summaries);
     const selectedGroupId = this.selectedGroupId;
     if (selectedGroupId !== null) this.connectorState.ensureSelection(selectedGroupId);
@@ -133,17 +151,20 @@ export class GroupPermissionsWorkspaceState {
 
   private commitSelection(id: string): void {
     this.pending = null;
+    this.clearExposure();
     this.selection = id;
   }
 
   private completeUserSelection(id: string): void {
     this.onSelection?.(id);
+    if (this.activeTab === 'tool-exposure') this.loadExposure();
     if (this.activeTab === 'connectors') this.loadConnectors();
     if (this.activeTab === 'skills') this.skills.show(id);
   }
 
   dispose = (): void => {
     this.disposed = true;
+    this.clearExposure();
     this.connectorState?.dispose();
     this.namespaces.dispose();
     this.skills.hide();

@@ -11,7 +11,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [capability-catalogs.ts](./capability-catalogs.ts) — Prompt and resource catalogue contracts.
 - [capability-catalogs.spec.ts](./capability-catalogs.spec.ts) — Catalogue contract tests.
 - [Tool exposure](./tool-exposure.ts) — Revisioned policies, built-in provider capabilities and catalogue contracts.
-- [Tool exposure adapters](./tool-exposure-api.ts) — Connector capability and built-in provider exposure requests and conflicts.
+- [Tool exposure adapters](./tool-exposure-api.ts) — Built-in provider group override requests and revision conflicts.
 - [capability-contract.ts](./capability-contract.ts) — Selected capability sections, connector identities and permitted patch operations.
 - [connector-publication.ts](./connector-publication.ts) — Shared publication commands, receipts and port for native, downstream MCP and portable connectors.
 - [connector-publication-api.ts](./connector-publication-api.ts) — Bodyless publish and unpublish requests by kind and raw connector ID.

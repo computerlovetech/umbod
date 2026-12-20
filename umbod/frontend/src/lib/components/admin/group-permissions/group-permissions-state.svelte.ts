@@ -334,6 +334,12 @@ export class GroupPermissionsState {
 
   private selectedSnapshot = $derived(this.selectedGroupId === null ? undefined : persistedSnapshotFromState(this.pageData, this.selectedGroupId));
 
+  groupInstance = $derived(this.selectedSnapshot?.groupInstance);
+
+  clearSaveFeedback(): void {
+    this.saveFeedback = null;
+  }
+
   get saveMessage(): string | null {
     if (this.hasUnsavedChanges && this.selectedSnapshot?.groupInstance === undefined) {
       return 'Group identity is unavailable. Reload the page before editing permissions.';
@@ -372,6 +378,13 @@ export class GroupPermissionsState {
 
   retrySelection = (): void => {
     if (!this.saving && this.selectedGroupId !== null) void this.loadSelection(this.selectedGroupId);
+  };
+
+  refreshSelection = (): void => {
+    if (this.saving || this.selectedGroupId === null) return;
+    this.groupCache.delete(this.selectedGroupId);
+    this.targetsCache = null;
+    void this.loadSelection(this.selectedGroupId);
   };
 
   private loadConnectorSummaries = async (): Promise<void> => {
@@ -449,7 +462,7 @@ export class GroupPermissionsState {
     this.pageData = { ...this.pageData, stagedPermissions, pendingGroupId: null, unsavedChangesWarning: null };
   };
 
-  save = async (): Promise<boolean> => {
+  save = async (onGroupReplaced?: () => void): Promise<boolean> => {
     const persisted = this.selectedSnapshot;
     const changes = this.selectedChanges;
     if (!this.canSave || persisted?.groupInstance === undefined) return false;
@@ -461,7 +474,9 @@ export class GroupPermissionsState {
       const result = await this.saver.save(groupId, groupInstance, changes);
       if (!this.isCurrentSelection(groupId, generation)) return false;
       if (changes.exposures?.length) this.targetsCache = null;
-      return await this.refreshAfterWrite({ ...persisted, groupInstance }, result);
+      const refreshed = await this.refreshAfterWrite({ ...persisted, groupInstance }, result);
+      if (result === 'group_instance_changed' || this.selectedSnapshot?.groupInstance !== groupInstance) onGroupReplaced?.();
+      return refreshed;
     } catch {
       if (this.isCurrentSelection(groupId, generation)) this.saveFeedback = 'Permissions could not be saved. Try again.';
       return false;

@@ -575,7 +575,9 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 assert state["publication_state"] == "unpublished"
                 assert state["capabilities"][0]["activation_status"] == "disabled"
                 assert "suggested-team" not in repr(initial) and review["http_targets"][0]["origin"] not in repr(initial)
-                exposure = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {"mode": "code_mode", "groups": {}}}
+                await _admin(agent, "admin_apply", "create_group", group_id="umbod-admins", label="Administrators", description="")
+                override = {"mode": "direct", "groups": {"umbod-admins": {"mode": "code_mode"}}}
+                exposure = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": override}
                 for invalid in (activation, exposure, {**activation, "capability_key": "missing"}, {**activation, "capability_kind": "prompt"}):
                     rejected = await agent.call_tool("admin_apply", {"request": {
                         **update, "desired_state": {"operations": [activation, invalid]},
@@ -587,7 +589,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                     **update, "desired_state": {"operations": [exposure]},
                 }})
                 state = {**state, "exposure": {
-                    "revision": 1, "policy": {"mode": "code_mode", "groups": {}},
+                    "revision": 1, "policy": override,
                 }}
                 assert exposed.structured_content["result"]["result"] == state
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == {**state, **details}
@@ -605,9 +607,6 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 assert {**enabled, **details} == (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
                 name = f"portable.{review['connector_id'].replace('-', '')}.search"
                 assert name not in {tool.name for tool in await agent.list_tools()}
-                await agent.call_tool("admin_apply", {"request": {
-                    "operation": "create_group", "group_id": "umbod-admins", "label": "Administrators", "description": "",
-                }})
                 await agent.call_tool("admin_apply", {"request": {
                     "operation": "update_group_permissions", "group_id": "umbod-admins",
                     "connectors": [{"connector_id": connector["connector_id"], "permission_status": "enabled"}],

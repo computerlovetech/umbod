@@ -8,9 +8,8 @@ from umbod.core.system_settings import (
     UpdatePortableConnectorSettings,
     create_system_settings_service,
 )
-from umbod.core.tool_exposure import ProviderExposure
 from umbod.mcp import runtime_options
-from umbod.mcp.settings import MCPAppSettings
+from umbod.mcp.settings import MCPAppSettings, MCPSettings
 
 
 @pytest.mark.asyncio
@@ -27,8 +26,7 @@ async def test_enabling_portable_connectors_does_not_change_public_tool_discover
         runtime_options, "load_connector_plugins", empty_connector_plugins
     )
     server = await build_test_mcp(
-        MCPAppSettings(),
-        provider_exposure={"internal:filesystem": ProviderExposure(mode="code_mode")},
+        MCPAppSettings(mcp=MCPSettings(tool_exposure_default_mode="code_mode")),
     )
     runtime = server.persistence_runtime
     try:

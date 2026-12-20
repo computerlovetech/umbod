@@ -1,13 +1,14 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 
 import pytest
-from fastmcp import Client, FastMCP
+from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from tests.mcp_fixtures import build_test_mcp
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from tests.support.connector_permissions import permission_grants
-from tests.support.tool_exposure import provider_exposure
 from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.factories import create_group_permission_store
 from tests.umbod.mcp.connectors.native.tools.test_connector_tool_deferred_authorization_acceptance import authenticated_groups
@@ -62,14 +63,14 @@ async def test_overlapping_grants_allow_only_the_winning_route_for_each_tool() -
             group_id=group, connector_ids=("slack",),
             capabilities=tuple(ConnectorCapabilityRef("slack", "tool", name) for name in grants),
         ))
-    policy = ProviderExposure(mode="deferred", groups={
+    policy = ProviderExposure(groups={
         "readers": Exposure(mode="direct"),
         "owners": Exposure(mode="code_mode"),
     })
     publications = InMemoryConnectorPublishingStore()
     await publications.publish_connector("slack")
     server = await build_test_mcp(
-        builder._settings(),
+        builder.in_deferred_mode()._settings(),
         persistence=builder.persistence,
         provider_exposure={"connector:slack": policy},
         group_permission_runtime_state=permissions,
@@ -99,23 +100,32 @@ async def test_overlapping_grants_allow_only_the_winning_route_for_each_tool() -
                 assert rejected.structured_content["outcome"] == "failure"
 
 
-async def _mixed_server(invocations: list[str]) -> FastMCP:
+@asynccontextmanager
+async def _mixed_client(invocations: list[str]) -> AsyncIterator[Client]:
     def list_channels() -> dict[str, bool]:
         invocations.append("list_channels")
         return {"ok": True}
 
     builder = ConnectorToolExposureMcpBuilder().with_operation(list_channels)
-    settings = builder._settings()
-    policies = (
-        provider_exposure("direct", "slack")
-        | provider_exposure("deferred", "teams")
-        | provider_exposure("codemode", "discord")
-    )
+    permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
+    settings = builder.with_permissions(permissions)._settings()
+    policies = {
+        "connector:teams": ProviderExposure(groups={"engineering": Exposure(mode="deferred")}),
+        "connector:discord": ProviderExposure(groups={"engineering": Exposure(mode="code_mode")}),
+    }
     configuration = InMemoryConnectorCurrentConfigurationStore()
     publications = InMemoryConnectorPublishingStore()
     registrations = []
     mappings = []
-    for connector_id in ("slack", "teams", "discord"):
+    connector_ids = ("slack", "teams", "discord")
+    await builder.persistence.readiness.ensure_ready()
+    store = await create_group_permission_store(builder.persistence.database)
+    await store.update_group_permissions(permission_grants(
+        group_id="engineering", connector_ids=connector_ids,
+        capabilities=tuple(ConnectorCapabilityRef(key, "tool", "list_readable_channels") for key in connector_ids),
+    ))
+    for connector_id in connector_ids:
+        permissions.grant_tool("engineering", connector_id, "list_readable_channels")
         await configuration.save_current_configuration(connector_id, builder._configuration())
         await publications.publish_connector(connector_id)
         registrations.append({
@@ -124,8 +134,9 @@ async def _mixed_server(invocations: list[str]) -> FastMCP:
             "display_name": connector_id.title(),
         })
         mappings.append(replace(builder._tool_mapping(), connector_id=connector_id))
-    return await build_test_mcp(
+    server = await build_test_mcp(
         settings,
+        group_permission_runtime_state=permissions,
         persistence=builder.persistence,
         provider_exposure=policies,
         connector_registrations=registrations,
@@ -133,12 +144,14 @@ async def _mixed_server(invocations: list[str]) -> FastMCP:
         connector_publishing_store=publications,
         connector_tool_mappings=mappings,
     )
+    with authenticated_groups(("engineering",)):
+        async with Client(server) as client:
+            yield client
 
 
 @pytest.mark.asyncio
 async def test_mixed_providers_share_search_without_listing_indirect_tools() -> None:
-    server = await _mixed_server([])
-    async with Client(server) as client:
+    async with _mixed_client([]) as client:
         names = sorted(tool.name for tool in await client.list_tools())
         result = await client.call_tool("search_tools", {"query": "readable channels"})
     assert names == ["execute_code", "execute_tool", "search_tools", "slack_list_readable_channels"]
@@ -151,8 +164,7 @@ async def test_mixed_providers_share_search_without_listing_indirect_tools() -> 
 @pytest.mark.asyncio
 async def test_mixed_providers_can_execute_through_their_assigned_routes() -> None:
     invocations: list[str] = []
-    server = await _mixed_server(invocations)
-    async with Client(server) as client:
+    async with _mixed_client(invocations) as client:
         direct = await client.call_tool("slack_list_readable_channels", {})
         deferred = await client.call_tool("execute_tool", {
             "tool_name": "teams_list_readable_channels", "arguments": {},
@@ -167,8 +179,7 @@ async def test_mixed_providers_can_execute_through_their_assigned_routes() -> No
 @pytest.mark.parametrize("connector_id", ["slack", "discord"])
 async def test_deferred_executor_refuses_non_deferred_providers(connector_id: str) -> None:
     invocations: list[str] = []
-    server = await _mixed_server(invocations)
-    async with Client(server) as client:
+    async with _mixed_client(invocations) as client:
         with pytest.raises(ToolError, match="Unknown tool"):
             await client.call_tool("execute_tool", {
                 "tool_name": f"{connector_id}_list_readable_channels", "arguments": {},
@@ -180,8 +191,7 @@ async def test_deferred_executor_refuses_non_deferred_providers(connector_id: st
 @pytest.mark.parametrize("connector_id", ["slack", "teams"])
 async def test_code_executor_refuses_providers_without_code_mode(connector_id: str) -> None:
     invocations: list[str] = []
-    server = await _mixed_server(invocations)
-    async with Client(server) as client:
+    async with _mixed_client(invocations) as client:
         result = await client.call_tool("execute_code", {
             "code": f"{connector_id}_list_readable_channels()",
         })

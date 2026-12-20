@@ -1,6 +1,7 @@
 export type SelectOption = {
   value: string;
   label: string;
+  triggerLabel?: string;
   disabled?: boolean;
 };
 

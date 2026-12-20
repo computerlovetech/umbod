@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import httpx2
 import pytest
-from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from cryptography.fernet import Fernet
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
@@ -123,7 +122,6 @@ def _transport(app: Starlette, token: SecretStr) -> StreamableHttpTransport:
 async def _agent_session(path: Path, mode: ExposureMode) -> AsyncIterator[_AgentSession]:
     runtime = await prepared_inmemory_runtime()
     try:
-        await seed_provider_exposure(runtime.database, provider_exposure(mode, "slack"))
         permissions = await create_group_permission_store(runtime.database)
         await _grant_permissions(permissions, _ALLOWED)
         activations = await create_capability_activation_store(runtime.database)
@@ -137,7 +135,7 @@ async def _agent_session(path: Path, mode: ExposureMode) -> AsyncIterator[_Agent
             display_name="Automation", group_id=_GROUP, expires_at=datetime.now(UTC) + timedelta(hours=1),
         ))
         settings = MCPAppSettings(
-            mcp=MCPSettings(auth_mode="oidc"),
+            mcp=MCPSettings(auth_mode="oidc", tool_exposure_default_mode="code_mode" if mode == "codemode" else mode),
             oidc=OIDCSettings(provider="google", client_id="oauth-client", client_secret="oauth-secret", required_scopes=["read"]),
             oauth_storage=OIDCOAuthStorageSettings(directory=str(path / "oauth"), encryption_key=Fernet.generate_key().decode()),
         )

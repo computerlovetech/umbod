@@ -148,10 +148,10 @@ class GroupPermissionStoreService:
             exposures: dict[str, ExposureState] = {}
             for update in patch.exposures:
                 await require_managed_permission_target(session, update.connector_id)
-                current = await read_exposure_state(session, update.provider_key)
+                current = await read_exposure_state(session, update.provider_key, "direct")
                 change = await prepare_exposure(
                     session, update.provider_key, update.expected_revision,
-                    update.apply(group.group_id, current.policy),
+                    update.apply(group.group_id, current.policy), current.policy.mode,
                 )
                 if isinstance(change, ExposureRejection):
                     return ConnectorPermissionPatchFailure(change.code)

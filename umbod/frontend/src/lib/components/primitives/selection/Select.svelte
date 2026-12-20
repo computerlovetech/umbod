@@ -215,7 +215,7 @@
 </script>
 
 <div class={['select', { compact, inline }]}>
-  <label for={selectId}>{label}</label>
+  {#if label}<label for={selectId}>{label}</label>{/if}
   {#if freeText}
     <div class="free-text-field">
       <div role="combobox" aria-label={accessibleName ?? label} aria-expanded={expanded} aria-controls={expanded ? listboxId : undefined}>
@@ -229,7 +229,7 @@
     <input {@attach attachTrigger} type="text" {disabled} id={selectId} class="trigger searchable" role="combobox" aria-label={accessibleName} aria-invalid={invalid || undefined} aria-describedby={describedBy} aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={expanded} aria-controls={listboxId} aria-activedescendant={activeOptionId} value={search.value} placeholder={search.placeholder} oninput={handleInput} onfocus={open} onclick={open} onblur={state.close} />
   {:else}
     <button {@attach attachTrigger} type="button" {disabled} id={selectId} class="trigger" role="combobox" aria-label={accessibleName} aria-invalid={invalid || undefined} aria-describedby={describedBy} aria-haspopup="listbox" aria-expanded={expanded} aria-controls={listboxId} aria-activedescendant={activeOptionId} value={state.selectedValue} onclick={() => { if (!unavailable()) state.toggle(); }} onblur={state.close}>
-      <span>{state.selectedOption?.label ?? state.selectedValue}</span><span class="chevron" aria-hidden="true">⌄</span>
+      <span>{state.selectedOption?.triggerLabel ?? state.selectedOption?.label ?? state.selectedValue}</span><span class="chevron" aria-hidden="true">⌄</span>
     </button>
   {/if}
   {#if name}<input type="hidden" {name} value={state.selectedValue} disabled={disabled} />{/if}

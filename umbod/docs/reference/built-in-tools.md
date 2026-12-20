@@ -10,7 +10,7 @@ Use this reference to choose an Umbod built-in tool and understand its behavior.
 - [Skills](#skills) use the ordinary MCP endpoint and require a client that supports the MCP Skills extension.
 - [Agent diagnostics](#agent-diagnostics) uses the ordinary MCP endpoint and requires diagnostic reporting to be enabled.
 - [Administrator tools](#administrator-tools) use the private administrator endpoint by default, or the ordinary endpoint when shared hosting is configured.
-- [Connector discovery and execution](#connector-discovery-and-execution) covers provider defaults and group overrides.
+- [Connector discovery and execution](#connector-discovery-and-execution) covers the deployment default and group overrides.
 
 ## Filesystem tools
 
@@ -221,7 +221,7 @@ Each entry has an `operation` tag and the fields below. For portable connectors 
 | Operation | Fields | Purpose |
 | --- | --- | --- |
 | `set_capability_activation` | `capability_kind`, `capability_key`, `activation_status` | Enable or disable a capability. |
-| `set_tool_exposure` | `expected_revision`, `policy` | Replace [the exposure mode and group overrides](#connector-discovery-and-execution) using the inspected `exposure.revision`. |
+| `set_tool_exposure` | `expected_revision`, `policy` | Replace [group overrides](#connector-discovery-and-execution) using the inspected `exposure.revision`. |
 | `set_capability_invocation_policy` | `capability_kind`, `capability_key`, `mode`, `expected_revision` | Set a tool to `direct` or `ask`. |
 | `set_capability_description` | `description`, `expected_revision` | Override the connector capability description. |
 | `use_system_capability_description` | `expected_revision` | Restore the system description. |
@@ -316,15 +316,13 @@ On `notifications/tools/list_changed`, call `tools/list` again. Rerun `search_to
 
 ## Connector discovery and execution
 
-**Configure exposure per provider. Umbod resolves it per tool and caller.** A provider is one configured connector (native, downstream MCP or portable) or one built-in tool set (Filesystem or Agent diagnostics). Each has its own default mode, initially Direct, and optional group overrides. There is no global or per-tool mode setting.
+**One deployment default applies to all built-in tools and connectors.** Set `UMBOD_TOOL_EXPOSURE_DEFAULT_MODE` to `direct` (default), `deferred` or `code_mode`. Native connectors with file upload tools stay Direct.
 
-Umbod stores exposure policies as runtime settings. Saved changes propagate to running instances without a restart.
+In Administration, open **Access → Permissions → Tool exposure** for [group overrides](../use/connectors.md#choose-how-agents-find-tools). Overrides propagate without a restart. The UI and administrator MCP use the same revision. If another administrator saves first, inspect the latest policy before retrying.
 
-In Administration, set [Default tool exposure](../use/connectors.md#choose-how-agents-find-tools) from the connector’s actions menu. Set group overrides under **Access → Permissions → Connectors**. For built-in tools, open **System settings → Filesystem** or **System settings → Agent diagnostics**, then **Tool exposure**. The UI and administrator MCP use the same revision. If another administrator saves first, inspect the latest policy before retrying.
+For connectors, use `read_connector_configuration` and send `set_tool_exposure` in `update_connector_configuration`. For built-in providers, use `read_internal_tool_exposure` and `update_internal_tool_exposure`. Both require the inspected [policy](rest-api.md#connector-tool-exposure) with `mode` unchanged and replace the `groups` map. Use registered group IDs, not labels. An empty map removes all overrides.
 
-For connectors, use `read_connector_configuration` and send `set_tool_exposure` in `update_connector_configuration`. For built-in providers, use `read_internal_tool_exposure` and `update_internal_tool_exposure`. Both replace the [whole policy](rest-api.md#connector-tool-exposure), including the `groups` map. Use registered group IDs, not labels. An empty map removes all overrides.
-
-Exposure does not grant access. For each connector tool, only groups granting that tool contribute policies. Groups without an override use the provider policy. Internal tools retain their own authorization checks and use caller membership for overrides. When multiple groups grant the same tool, **Direct wins over Deferred, and Deferred wins over Code Mode**, regardless of group order.
+Exposure does not grant access. For each connector tool, only groups granting that tool contribute policies. Groups without an override use the deployment default. Internal tools retain their own authorization checks and use caller membership for overrides. When multiple groups grant the same tool, **Direct wins over Deferred, and Deferred wins over Code Mode**, regardless of group order.
 
 For example, if Accounting grants both read and export in Code Mode and Finance grants only read in Deferred mode, a member of both groups uses `execute_tool` for read and `execute_code` for export. Neither tool can be called through the other route.
 

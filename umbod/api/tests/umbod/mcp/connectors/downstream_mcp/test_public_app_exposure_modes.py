@@ -1,6 +1,5 @@
 from dataclasses import replace
 
-from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from tests.support.application_failures import CapturingApplicationFailures
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.diagnostics import ApplicationFailureKind
@@ -81,9 +80,9 @@ async def _persist_downstream_state(database: Database, input_schema: dict[str, 
 async def _build_public_mcp(exposure_mode: str, input_schema: dict[str, Any] | None=None) -> tuple[FastMCP, DownstreamInvocationRecorder]:
     persistence_runtime = await prepared_inmemory_runtime()
     await _persist_downstream_state(persistence_runtime.database, input_schema)
-    await seed_provider_exposure(persistence_runtime.database, provider_exposure(exposure_mode, CONNECTOR_ID))
+    default_mode = "code_mode" if exposure_mode == "codemode" else exposure_mode
     recorder = DownstreamInvocationRecorder()
-    settings = MCPAppSettings(mcp=MCPSettings(auth_mode="none", downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
+    settings = MCPAppSettings(mcp=MCPSettings(auth_mode="none", tool_exposure_default_mode=default_mode, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     connector_runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
     return (await build_mcp_with_adapters(settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers), recorder)

@@ -104,7 +104,7 @@ describe('downstream MCP connector administration', () => {
     expect(personalActions).not.toContain('Publish');
     expect(personal).toContain('Check unavailable');
     expect(personalActions).toContain('Check configuration');
-    expect(personalActions).toContain('Default tool exposure');
+    expect(personalActions).not.toContain('Default tool exposure');
     expect(personal).not.toContain('aria-label="Status spotlight"');
     expect(personal).toContain('Managed by admins');
     expect(personal).toContain('Managed by each user');
@@ -118,7 +118,8 @@ describe('downstream MCP connector administration', () => {
 
     const shared = workspace(sharedConnector());
     for (const present of ['Discovery health', 'Discovered tools', 'Search tools']) expect(shared).toContain(present);
-    expect(menuActionLabels(shared)).toEqual(expect.arrayContaining(['Configure', 'Refresh discovery', 'Edit capability description', 'Default tool exposure', 'Publish', 'Delete']));
+    expect(menuActionLabels(shared)).toEqual(expect.arrayContaining(['Configure', 'Refresh discovery', 'Edit capability description', 'Publish', 'Delete']));
+    expect(menuActionLabels(shared)).not.toContain('Default tool exposure');
     expect(shared).not.toContain('Personal OAuth settings');
   });
 

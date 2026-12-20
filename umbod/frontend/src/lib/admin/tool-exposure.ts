@@ -50,7 +50,7 @@ export const exposureConflictSchema = z.strictObject({
   detail: z.strictObject({ code: z.literal('tool_exposure_revision_conflict'), current: exposureSchema })
 });
 export const exposureRejectionSchema = z.strictObject({
-  detail: z.strictObject({ code: z.enum(['direct_tools_required', 'unknown_group']) })
+  detail: z.strictObject({ code: z.enum(['direct_tools_required', 'unknown_group', 'group_instance_changed', 'deployment_default_required']) })
 });
 
 export type Exposure = z.infer<typeof exposureSchema>;
@@ -59,7 +59,7 @@ export type SetToolExposure = z.infer<typeof setToolExposureSchema>;
 
 export interface ToolExposureAdapter {
   read(signal: AbortSignal): Promise<Exposure>;
-  save(command: SetToolExposure, signal: AbortSignal): Promise<Exposure>;
+  save(command: SetToolExposure, signal: AbortSignal, groupInstance: string): Promise<Exposure>;
 }
 
 export class ToolExposureConflictError extends Error {

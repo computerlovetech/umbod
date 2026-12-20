@@ -42,6 +42,7 @@ from umbod.core.connectors.portable.managed.schema import (
 )
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions.domain import ConnectorCapabilityRef
@@ -290,7 +291,7 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
         connector_id = portable_permission_id(managed.connector_id)
         grants = await create_group_permission_store(database)
         overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-        settings = CapabilityMutation(database, overrides)
+        settings = CapabilityMutation(database, overrides, ExposureDefaults())
 
         await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
 

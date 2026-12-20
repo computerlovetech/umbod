@@ -52,7 +52,7 @@ async def verify_sessionless_updates() -> None:
             for mode in ('deferred', 'direct'):
                 updated = await api.patch(path, json={
                     'operation': 'set_tool_exposure', 'expected_revision': revision,
-                    'policy': {'mode': mode, 'groups': {}},
+                    'policy': {'mode': 'direct', 'groups': {'admin': {'mode': mode}} if mode == 'deferred' else {}},
                 })
                 revision = updated.raise_for_status().json()['exposure']['revision']
                 assert isinstance(await anext(changes), ToolsListChanged)
@@ -133,6 +133,7 @@ def verify(operation: str, target: str) -> None:
         elif operation == 'read-telemetry':
             read_telemetry(api)
         elif operation == 'begin':
+            api.post('/api/admin/groups', headers=authorization(), json={'group_id': 'admin'}).raise_for_status()
             set_reporting(api, True)
             asyncio.run(verify_mcp(True))
             sys.stdout.write(begin(api))

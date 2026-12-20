@@ -76,7 +76,7 @@ async def test_rest_and_mcp_share_internal_exposure_revisions(runtime_endpoints:
         inspect = {"request": {"operation": "read_internal_tool_exposure", "provider": "agent-behaviour"}}
         before = await administrator.call_tool("admin_inspect", inspect)
         assert before.structured_content["result"]["result"] == current
-        policy = {"mode": "code_mode", "groups": {}}
+        policy = {"mode": "direct", "groups": {"admin": {"mode": "code_mode"}}}
         changed = await administrator.call_tool("admin_apply", {"request": {
             "operation": "update_internal_tool_exposure", "provider": "agent-behaviour",
             "expected_revision": current["revision"], "policy": policy,

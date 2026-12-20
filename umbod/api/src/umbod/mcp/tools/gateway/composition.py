@@ -1,8 +1,8 @@
 from fastmcp import FastMCP
 
-from umbod.core.tool_exposure import ProviderExposureMap
+from umbod.core.tool_exposure import ExposureMode, ProviderExposureMap
 from umbod.mcp.signals import McpInvocationPublisher
-from umbod.mcp.tools.exposure import DirectToolExposure, ProviderRouting, validate_provider_exposure
+from umbod.mcp.tools.exposure import DirectToolExposure, ProviderRouting
 from umbod.mcp.tools.registry import McpToolRegistry
 
 from .codemode import register_connector_code_mode_tool
@@ -16,11 +16,11 @@ from .search import InMemoryFuzzyConnectorToolSearch
 def install_tool_exposure(
     server: FastMCP, publisher: McpInvocationPublisher, policies: ProviderExposureMap, *,
     direct_only: frozenset[str], tool_identities: dict[str, tuple[str, str]], timeout_seconds: float,
+    connector_mode: ExposureMode,
 ) -> ToolExposureRuntime:
-    validate_provider_exposure(policies, direct_only)
-    routing = ProviderRouting(server, policies)
+    routing = ProviderRouting(server, policies, connector_mode=connector_mode, direct_only=direct_only)
     runtime = ToolExposureRuntime(
-        routing, direct_only, InMemoryFuzzyConnectorToolSearch(), FastMcpMontyCodeModeAdapter(timeout_seconds),
+        routing, InMemoryFuzzyConnectorToolSearch(), FastMcpMontyCodeModeAdapter(timeout_seconds),
     )
     server.tool_exposure_runtime = runtime
     server.add_transform(DirectToolExposure(routing, tool_identities))

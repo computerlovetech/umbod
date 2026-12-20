@@ -42,8 +42,10 @@ from umbod.core.invocation import (
 from umbod.core.invocation.events import connector_invocation_policy_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.persistence import Database, DatabaseSession, Equals, TransactionMode
-from umbod.core.system_settings.provider_exposure import ExposureRejection, prepare_exposure, save_exposure_state
-from umbod.core.tool_exposure import ExposureState, ProviderKey
+from umbod.core.system_settings.provider_exposure import (
+    ExposureRejection, prepare_exposure, read_exposure_state, save_exposure_state,
+)
+from umbod.core.tool_exposure import ExposureDefaults, ExposureState, ProviderKey
 
 from .models import CapabilityOperation, PatchOperation, SetToolExposure
 
@@ -67,6 +69,7 @@ def validate_direct_tools(
 
 async def _prepare_exposure(
     session: DatabaseSession, key: ConnectorCapabilityDescriptionKey, operations: tuple[SetToolExposure, ...],
+    defaults: ExposureDefaults,
 ) -> ExposureState | ConfigurationRejected | None:
     if not operations:
         return None
@@ -82,12 +85,13 @@ async def _prepare_exposure(
             return ConfigurationRejected(error=ConfigurationError(
                 code="capability_not_found", message="Downstream connector not found",
             ))
-    if not _PROVIDER_KEY.validator.isinstance_python(exposure_key(key)):
+    provider = exposure_key(key)
+    if not _PROVIDER_KEY.validator.isinstance_python(provider):
         return ConfigurationRejected(error=ConfigurationError(
             code="invalid_provider_key", message="Connector ID cannot identify a tool provider",
         ))
     desired = operations[0]
-    result = await prepare_exposure(session, exposure_key(key), desired.expected_revision, desired.policy)
+    result = await prepare_exposure(session, provider, desired.expected_revision, desired.policy, defaults.for_key(provider))
     if isinstance(result, ExposureRejection):
         return ConfigurationRejected(error=ConfigurationError(code=result.code, message=result.message))
     return result
@@ -112,9 +116,15 @@ type MutationFailure = ConfigurationRejected | ConnectorInvocationPolicyRevision
 
 
 class CapabilityMutation:
-    def __init__(self, database: Database, descriptions: DescriptionSessionMutation) -> None:
+    def __init__(
+        self, database: Database, descriptions: DescriptionSessionMutation, defaults: ExposureDefaults,
+    ) -> None:
         self._database = database
         self._descriptions = descriptions
+        self._defaults = defaults
+
+    async def read_exposure(self, session: DatabaseSession, key: str) -> ExposureState:
+        return await read_exposure_state(session, key, self._defaults.for_key(key))
 
     async def apply(
         self, key: ConnectorCapabilityDescriptionKey, operations: tuple[PatchOperation, ...],
@@ -149,7 +159,7 @@ class CapabilityMutation:
         operations: tuple[PatchOperation, ...], *, publish_tool_events: bool,
     ) -> MutationFailure | None:
         exposure = await _prepare_exposure(
-            session, key, tuple(op for op in operations if isinstance(op, SetToolExposure)),
+            session, key, tuple(op for op in operations if isinstance(op, SetToolExposure)), self._defaults,
         )
         if isinstance(exposure, ConfigurationRejected):
             return exposure

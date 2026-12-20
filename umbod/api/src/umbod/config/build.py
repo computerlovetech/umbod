@@ -167,6 +167,7 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
         port=operator.mcp_port,
         metrics_port=operator.mcp_metrics_port,
         messaging_transport=operator.mcp_messaging_transport,
+        tool_exposure_default_mode=operator.tool_exposure_default_mode,
         connector_code_execution_timeout_seconds=operator.mcp_code_execution_timeout_seconds,
         maximum_uploaded_file_bytes=operator.mcp_maximum_uploaded_file_bytes,
         require_public_ip=operator.mcp_require_public_ip,

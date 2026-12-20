@@ -4,6 +4,7 @@ from pydantic import Field
 
 from umbod.config import defaults
 from umbod.config.base import ConfigModel
+from umbod.core.tool_exposure import ExposureMode
 
 
 class McpConfig(ConfigModel):
@@ -11,6 +12,7 @@ class McpConfig(ConfigModel):
     port: int = defaults.MCP_PORT
     messaging_transport: Literal["http", "sql"] = "http"
     metrics_port: int = Field(default=defaults.MCP_METRICS_PORT, gt=0)
+    tool_exposure_default_mode: ExposureMode = defaults.TOOL_EXPOSURE_DEFAULT_MODE
     connector_code_execution_timeout_seconds: float = Field(
         default=defaults.MCP_CODE_EXECUTION_TIMEOUT_SECONDS,
         gt=0,

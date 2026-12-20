@@ -8,6 +8,7 @@ export class GroupPermissionsRouteState {
   get activeTab(): GroupPermissionsTab {
     switch (matchedPathname(this.location().pathname)) {
       case accessPaths.filesystem: return 'filesystem';
+      case accessPaths['tool-exposure']: return 'tool-exposure';
       case accessPaths.skills: return 'skills';
       default: return 'connectors';
     }
@@ -19,6 +20,12 @@ export class GroupPermissionsRouteState {
 
   get description(): string {
     return 'Choose a group to review permissions.';
+  }
+
+  navigationDecision(exposure: { saving: boolean; dirty: boolean } | undefined, routeId: string | null | undefined, willUnload: boolean): 'allow' | 'block' | 'confirm' {
+    if (exposure?.saving) return 'block';
+    if (!exposure?.dirty || (!willUnload && routeId?.startsWith(accessPaths.permissions + '/'))) return 'allow';
+    return 'confirm';
   }
 
   groupHref(id: string): ResolvedPathname {

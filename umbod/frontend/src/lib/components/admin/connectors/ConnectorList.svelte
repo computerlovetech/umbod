@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ToolExposureEditor from '../tool-exposure/ToolExposureEditor.svelte';
-  import { ToolExposureSelection } from '../tool-exposure/tool-exposure-selection.svelte';
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -172,12 +170,7 @@
 
     state.requestPublicationConfirmation(event.currentTarget.form, connectorName, actionLabel);
   }
-  const exposure = new ToolExposureSelection();
 </script>
-
-{#if exposure.editor}
-  <ToolExposureEditor {...exposure.editor} close={exposure.close} />
-{/if}
 
 {#if state.capabilityDescriptionConnectorId}
   <CapabilityDescriptionOverrideModal kind="native" connectorId={state.capabilityDescriptionConnectorId} close={state.closeCapabilityDescription} />
@@ -198,8 +191,6 @@
         {#snippet menu()}
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => { state.closeMenu(); onconfigure(connector.id); }}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => state.showCapabilityDescription(connector.id)}>Edit capability description</Button>
-          <Button variant="unstyled" type="button" role="menuitem"
-            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('native', connector.id, connector.name, event.currentTarget); state.closeMenu(); }}>Default tool exposure</Button>
           {#if connector.canPublish || connector.canUnpublish}
             <ConnectorPublicationMenuAction connectorId={connector.id} connectorName={connector.name} action={connector.canPublish ? 'publish' : 'unpublish'} onrequest={requestPublicationConfirmation} />
           {/if}

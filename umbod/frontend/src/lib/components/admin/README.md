@@ -17,9 +17,10 @@ description: Actor-owned administration views and shared administration controls
 - [Skill Sources](./skill-sources/SkillSourcesScreen.svelte) — Source inventory, unsupported providers and discovery-gated GitHub workflows.
 - [Group permissions](./group-permissions/README.md) — Persistent permissions workspace and tab editors.
 - [Shared namespaces](./filesystem/README.md) — Namespace metadata and revision-safe group access management.
-- [System settings](./system-settings/SystemSettingsContent.svelte) — Instance-wide filesystem, portable connector, group mapping, reporting and built-in tool settings.
-- [Built-in providers](./system-settings/internal-providers-state.svelte.ts) — Catalogue access, loading and provider selection for System settings.
-- [Tool exposure editor](./tool-exposure/ToolExposureEditor.svelte) — Connector defaults and capability-limited built-in policies with optional group overrides.
+- [System settings](./system-settings/SystemSettingsContent.svelte) — Instance-wide filesystem, portable connector, group mapping and reporting settings.
+- [Built-in icons](./tool-exposure/BuiltInIcon.svelte) — Area icons used in the group exposure list.
+- [Provider catalogue](./tool-exposure/provider-catalogue.svelte.ts) — Revisioned built-in policies and access handling for group overrides.
+- [Exposure modes](./tool-exposure/tool-exposure-state.svelte.ts) — Mode labels and supported options for group selection.
 
 # Shared controls
 

@@ -20,10 +20,12 @@ from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration.service import AdministratorConnectorConfigurationService
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.mcp_registry import McpRegistry, RegistryEndpoint, RegistryPage, RegistrySearch, RegistryServer, RegistryUnavailable
+from tests.support.explicit_group_grants import register_group_instance
+from tests.support.tool_exposure import seed_provider_exposure
 from umbod.core.persistence import Database
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.logging import create_application_failure_signal
-from umbod.core.tool_exposure import BuiltinProvider
+from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposure
 from umbod.hosting.administrator import build_administrator_app, build_administrator_mcp
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 from umbod.mcp.tools import ObservedFunctionTool
@@ -147,14 +149,27 @@ async def test_native_exposure_respects_uploaded_file_constraints(
     telemetry: McpTelemetryDependencies, direct_only: bool,
 ) -> None:
     settings = application_settings()
+    settings = settings.model_copy(update={
+        "mcp": settings.mcp.model_copy(update={"tool_exposure_default_mode": "deferred"}),
+    })
     registration = {**TestConnectorPlugin.registration(), "requires_direct_tools": direct_only}
     connector = {"connector_kind": "native", "connector_id": "test"}
     inspect = {"request": {"operation": "read_connector_configuration", "connector": connector}}
-    change = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {"mode": "code_mode", "groups": {}}}
-    async with application(settings, telemetry, registrations=[registration]) as app, Client(
+    mode = "direct" if direct_only else "deferred"
+    policy = {"mode": mode, "groups": {"team": {"mode": "code_mode"}}}
+    change = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}
+
+    async def provision(database: Database) -> None:
+        await register_group_instance(database, "team")
+        await seed_provider_exposure(database, {
+            "internal:administrator": ProviderExposure(groups={"administrators": Exposure(mode="direct")}),
+        })
+
+    async with application(settings, telemetry, registrations=[registration], provision=provision) as app, Client(
         transport(app, settings.mcp.test_bearer_token)
     ) as client:
         before = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
+        assert before["exposure"] == {"revision": 0, "policy": {"mode": mode, "groups": {}}}
         updated = await client.call_tool("admin_apply", {"request": {
             **update_connector([change]), "connector": connector,
         }}, raise_on_error=False)
@@ -168,7 +183,7 @@ async def test_native_exposure_respects_uploaded_file_constraints(
                 **updated.structured_content["result"]["result"], "setup": before["setup"],
                 "publication_state": "unpublished", "can_publish": False, "diagnostic": "not_configured",
             } == {
-                **before, "exposure": {"revision": 1, "policy": {"mode": "code_mode", "groups": {}}},
+                **before, "exposure": {"revision": 1, "policy": policy},
             }
 
 

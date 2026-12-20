@@ -105,6 +105,7 @@ async def register_configured_administrator_tools(
         personal_connections=settings.personal_connections,
         downstream_settings=downstream_mcp_infrastructure_settings_from_app_config(settings),
         require_public_ip=settings.mcp.require_public_ip,
+        tool_exposure_default_mode=settings.mcp.tool_exposure_default_mode,
         personal_oauth_redirect_uri=settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback",
         identity=identity, workspace_origin=validate_site_origin(settings.endpoints.site_base_url),
         draft_settings=partial(
@@ -170,7 +171,8 @@ async def build_administrator_mcp(
         mcp.caller_snapshot_middleware = snapshots
         mcp.middleware.insert(0, snapshots)
         exposure = install_tool_exposure(
-            mcp, publisher, await administrator_exposure(database), direct_only=frozenset(), tool_identities={},
+            mcp, publisher, await administrator_exposure(database, settings.mcp.tool_exposure_default_mode),
+            direct_only=frozenset(), tool_identities={}, connector_mode="direct",
             timeout_seconds=settings.mcp.connector_code_execution_timeout_seconds,
         )
         mount_administrator_gateways(McpToolRegistry(mcp), exposure)
@@ -195,7 +197,7 @@ async def build_administrator_app(
     )
 
     async def reconcile() -> None:
-        policies = await administrator_exposure(persistence_runtime.database)
+        policies = await administrator_exposure(persistence_runtime.database, settings.mcp.tool_exposure_default_mode)
         mcp.tool_exposure_runtime.replace_exposure(policies)
         notifier.notify_tool_list_changed()
 

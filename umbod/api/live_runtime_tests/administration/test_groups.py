@@ -77,10 +77,9 @@ def test_shared_group_registration_and_independent_connector_usage(
         connectors = targets.json()["connectors"]
         assert connectors
         assert all(isinstance(connector["icon_url"], str) for connector in connectors)
-        connector = connectors[0]
+        connector = next(item for item in connectors if not item["direct_only"])
         connector_id = connector["connector_id"]
         revision = connector["exposure"]["revision"]
-        override = "direct" if connector["direct_only"] else "deferred"
         registered = client.post(groups_path, json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         try:
@@ -89,11 +88,12 @@ def test_shared_group_registration_and_independent_connector_usage(
             assert registered_group(group_id) in catalogue.json()["groups"]
             patch_connector_grants(client, group_id, {
                 "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
-                "exposures": [{"connector_id": connector_id, "expected_revision": revision, "mode": override}],
+                "exposures": [{"connector_id": connector_id, "expected_revision": revision, "mode": "deferred"}],
             })
             updated = client.get(target_path).raise_for_status().json()["connectors"]
             saved = next(item["exposure"] for item in updated if item["connector_id"] == connector_id)
-            assert saved["policy"]["groups"][group_id] == {"mode": override}
+            assert saved["policy"]["mode"] == "direct"
+            assert saved["policy"]["groups"][group_id] == {"mode": "deferred"}
             assert saved["revision"] == revision + 1
             blocked = client.request("DELETE", groups_path, json={"group_id": group_id})
             assert blocked.status_code == 409, blocked.text

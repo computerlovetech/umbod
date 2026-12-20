@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { onDestroy, untrack } from 'svelte';
   import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
-  import { afterNavigate, goto } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import GroupPermissionsPage from '#lib/components/admin/group-permissions/GroupPermissionsPage.svelte';
   import GroupPermissionsWorkspace from '#lib/components/admin/group-permissions/GroupPermissionsWorkspace.svelte';
@@ -23,13 +23,20 @@
   const api = adminApi();
   const state = new GroupPermissionsWorkspaceState(
     () => data.permissionGroups, new BrowserGroupPermissionsLoader(), new BrowserGroupPermissionsSaver(),
-    api.namespaces, new SkillGrantsState(api.skillGrants, api.skillSources),
+    api.namespaces, api.internalProviders, new SkillGrantsState(api.skillGrants, api.skillSources),
     untrack(() => route.requestedGroupId), updateGroupLink
   );
   setGroupPermissionsWorkspace(state);
   $effect.pre(() => {
     const identity = data.accountIdentity ?? { kind: 'hidden' as const };
     untrack(() => state.observeAccountIdentity(identity));
+  });
+  beforeNavigate(({ to, type, willUnload, shallow, cancel }): void => {
+    if (shallow) return;
+    const decision = route.navigationDecision(state.exposure, to?.route.id, willUnload);
+    if (decision === 'block' || (decision === 'confirm' && (type === 'leave' || !window.confirm('Leave Permissions and lose your unsaved tool exposure changes?')))) {
+      cancel();
+    }
   });
   afterNavigate(({ shallow }) => {
     if (!shallow) state.activate(route.activeTab, route.requestedGroupId);

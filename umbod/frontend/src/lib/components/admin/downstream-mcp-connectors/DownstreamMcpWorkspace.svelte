@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ToolExposureEditor from '../tool-exposure/ToolExposureEditor.svelte';
-  import { ToolExposureSelection } from '../tool-exposure/tool-exposure-selection.svelte';
   import { resolve } from '$app/paths';
   import { accessPaths } from '#lib/workspace/access-navigation.js';
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
@@ -89,12 +87,8 @@
     unhealthy: { value: 'Discovery failed', icon: 'failed', tone: 'danger' },
     unknown: { value: 'Unknown', icon: 'unknown', tone: 'neutral' }
   } as const;
-  const exposure = new ToolExposureSelection();
 </script>
 
-{#if exposure.editor}
-  <ToolExposureEditor {...exposure.editor} close={exposure.close} />
-{/if}
 {#if !state.operations.authenticationLost}
 <DownstreamMcpSetupModal {state} connector={state.modal === 'configure' ? detailSelected : undefined} message={form?.message} values={form?.mode === 'create' ? form.values : undefined} />
 {#if state.modal === 'personal-edit' && detailSelected?.authorization_mode === 'personal'}
@@ -152,8 +146,6 @@
               <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="submit" disabled={state.operations.locked}>Refresh discovery</Button>
             </form>
           {/if}
-          <Button variant="unstyled" type="button" role="menuitem" class="downstream-mcp-menu-item" disabled={state.operations.locked}
-            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => { exposure.connector('downstream_mcp', selected.connector_id, selected.display_name, event.currentTarget); state.setMenuOpen(false); }}>Default tool exposure</Button>
           {#if selected.publication_status === 'published' || state.operations.canPublish(selected)}
             <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked} onclick={() => state.requestPublication(selected)}>{selected.publication_status === 'published' ? 'Unpublish' : 'Publish'}</Button>
           {/if}

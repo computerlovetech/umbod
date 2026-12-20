@@ -118,7 +118,7 @@ class SetToolExposure(_StrictModel):
     operation: Literal["set_tool_exposure"]
     expected_revision: int = Field(ge=0, strict=True)
     policy: ProviderExposure = Field(
-        description="Replace the whole exposure policy. Defaults: Direct mode, no overrides. "
+        description="Keep the deployment mode returned by inspection and replace all group overrides. "
         "Group keys must be registered IDs. UploadedFile tools require Direct mode everywhere."
     )
 

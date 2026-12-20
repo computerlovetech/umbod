@@ -15,7 +15,7 @@ import httpx2
 import jwt
 import pytest
 from tests.support.portable_configuration import save_settings
-from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
+from tests.support.tool_exposure import seed_provider_exposure
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
 from fastmcp.client.transports import StreamableHttpTransport
@@ -77,7 +77,7 @@ from umbod.core.persistence import (
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.system_settings import SettingsStorageUnavailable, SystemSettingsService, create_system_settings_service_with_defaults
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
-from umbod.core.tool_exposure import ProviderExposure, ProviderExposureMap
+from umbod.core.tool_exposure import Exposure, ExposureMode, ProviderExposure, ProviderExposureMap
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.hosting.local_runtime import configure_local_runtime
 from umbod.hosting.administrator import build_administrator_app
@@ -186,17 +186,19 @@ class _GroupScopedTokenVerifier(StaticTokenVerifier):
 async def _harness(
     monkeypatch: pytest.MonkeyPatch, *,
     surface: Literal["administrator", "public", "proxy", "separate_public"] = "administrator",
-    mode: Literal["direct", "deferred", "codemode"] | ProviderExposureMap = "direct",
+    mode: ExposureMode | ProviderExposureMap = "direct",
     authentication: MCPAuthProvider | None = None,
     configured_settings: MCPAppSettings | None = None,
     registrations: tuple[ConnectorRegistration, ...] = (),
 ) -> AsyncIterator[_Harness]:
     persistence = await prepared_inmemory_runtime()
-    if configured_settings is None:
-        policies = provider_exposure(mode, "slack") if isinstance(mode, str) else mode
-        await seed_provider_exposure(persistence.database, policies)
+    if isinstance(mode, dict):
+        await seed_provider_exposure(persistence.database, mode)
     settings = configured_settings or MCPAppSettings(
-        mcp=MCPSettings(metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None),
+        mcp=MCPSettings(
+            metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None,
+            tool_exposure_default_mode=mode if isinstance(mode, str) else "direct",
+        ),
         mcp_administrator={"hosting": "separate" if surface in {"administrator", "separate_public"} else "shared"},
         _env_file=None,
     )
@@ -344,21 +346,23 @@ def _authoring_calls(source: str, draft_id: str, revision_id: str) -> dict[str, 
     }
 
 
-@pytest.mark.parametrize("mode", ["deferred", "codemode"])
-async def test_shared_mcp_keeps_admin_tools_direct_and_out_of_search(
-    mode: Literal["deferred", "codemode"], monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("surface", ["administrator", "public"])
+@pytest.mark.parametrize("mode, executor", [("deferred", "execute_tool"), ("code_mode", "execute_code")])
+async def test_deployment_mode_routes_admin_tools_and_drafts(
+    mode: ExposureMode, executor: str, surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with _harness(monkeypatch, surface="public", mode=mode) as harness, harness.connect("admin") as client:
+    async with _harness(monkeypatch, surface=surface, mode=mode) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         tools = {tool.name for tool in await client.list_tools()}
-        assert _NAMES | _ADMIN_TOOLS <= tools
-        search = await client.call_tool("search_tools", {"query": "portable connector create draft"})
-        assert all(name not in repr(search.content) for name in _NAMES)
+        assert not tools.intersection(_NAMES | _ADMIN_TOOLS)
+        assert tools == {"search_tools", executor}
+        for name in (_CREATE, _APPLY):
+            assert (await _gateway_matches(client, name))[name]["executors"] == [executor]
 
 
 _ADMIN_GATEWAY: ProviderExposureMap = {
-    "internal:administrator": ProviderExposure(mode="deferred"),
-    "internal:portable-authoring": ProviderExposure(mode="code_mode"),
+    "internal:administrator": ProviderExposure(groups={"umbod-admins": Exposure(mode="deferred")}),
+    "internal:portable-authoring": ProviderExposure(groups={"umbod-admins": Exposure(mode="code_mode")}),
 }
 
 
@@ -496,7 +500,7 @@ async def test_administrator_gateway_keeps_setup_proposals_and_caller_private(
 async def test_draft_gateway_execution_preserves_private_observation_and_authorization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    policies = {"internal:portable-authoring": ProviderExposure(mode="deferred")}
+    policies = {"internal:portable-authoring": ProviderExposure(groups={"umbod-admins": Exposure(mode="deferred")})}
     async with _harness(monkeypatch, surface="public", mode=policies) as harness, harness.connect("admin") as admin:
         await harness.set_enabled(True)
         direct = {tool.name for tool in await admin.list_tools()}
