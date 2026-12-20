@@ -10,11 +10,12 @@ from pydantic import TypeAdapter, ValidationError
 from umbod.core.connectors.downstream_setup_schema import (
     IDEMPOTENCY_KEY, PURGE_AT, SETUP_ID, SETUPS, Closed, Proposal, Registration, ReviewKey, ReviewRecord, ReviewRow,
 )
-from umbod.core.connectors.native_setup_schema import native_key_in_use
+from umbod.core.connectors import native_setup_schema as native
 from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS, SetupFailure, utc_now
 from umbod.core.connectors.portable.setup import schema as portable
+from umbod.core.connectors.setup_queries import find_setup, key_in_use, purge_setups
 from umbod.core.persistence import (
-    AllFields, Database, DatabaseSession, DeleteQuery, Equals, Field, LessThan, NoFilter, PersistenceBusyError,
+    AllFields, Database, DatabaseSession, Equals, Field, NoFilter, PersistenceBusyError,
     PersistenceDecodingError, PersistenceOperationError, Query, TransactionMode, Unordered, UpsertCommand,
 )
 
@@ -41,10 +42,6 @@ class _Action(Enum):
 type _Operation = _Action | Proposal | ReprepareDownstreamSetup
 
 
-def _query(field: Field[ReviewRow, str], key: UUID) -> Query:
-    return Query(Equals(field, str(key)), AllFields(), Unordered())
-
-
 async def _save(session: DatabaseSession, row: ReviewRow) -> None:
     await session.upsert(SETUPS, UpsertCommand(key=ReviewKey(setup_id=row.setup_id), row=row))
 
@@ -60,7 +57,7 @@ async def _finish(session: DatabaseSession, row: ReviewRow, state: Registration 
 async def register_setup_in_session(
     session: DatabaseSession, setup_id: UUID, connector_id: str, authorization_mode: Literal["personal", "shared"],
 ) -> None:
-    row = await session.find_one(SETUPS, _query(SETUP_ID, setup_id))
+    row = await find_setup(session, SETUPS, SETUP_ID, setup_id)
     now = int(utc_now().timestamp())
     if not row or not isinstance(row.record.state, Proposal) or now >= row.record.expires_at:
         raise DownstreamSetupConflict
@@ -74,7 +71,7 @@ async def require_update_in_session(
     session: DatabaseSession, setup_id: UUID, definition: ConnectorDefinition, credential_replaced: bool,
     review_version: int, clock: Callable[[], datetime],
 ) -> ReviewRow:
-    row = await session.find_one(SETUPS, _query(SETUP_ID, setup_id))
+    row = await find_setup(session, SETUPS, SETUP_ID, setup_id)
     now = int(clock().timestamp())
     if not row or not isinstance(row.record.state, Proposal) or now >= row.record.expires_at:
         raise DownstreamSetupConflict
@@ -126,10 +123,10 @@ async def close_deleted_setups_in_session(session: DatabaseSession, connector_id
 async def _prepare(
     session: DatabaseSession, key: UUID, proposal: Proposal, fingerprint: str, now: int,
 ) -> ReviewRow | SetupFailure:
-    existing = await session.find_one(portable.SETUPS, Query(
-        Equals(portable.IDEMPOTENCY_KEY, str(key)), AllFields(), Unordered(),
-    ))
-    if (existing and existing.purge_at > now) or await native_key_in_use(session, key, now):
+    if (
+        await key_in_use(session, portable.SETUPS, portable.IDEMPOTENCY_KEY, key, now)
+        or await key_in_use(session, native.SETUPS, native.IDEMPOTENCY_KEY, key, now)
+    ):
         return SetupFailure("idempotency_conflict")
     if proposal.connector_id:
         snapshot = await snapshot_in_session(session, proposal.connector_id)
@@ -279,8 +276,8 @@ class DownstreamSetupService:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 now = int(self._clock().timestamp())
-                await session.delete(SETUPS, DeleteQuery(LessThan(PURGE_AT, now + 1)))
-                row = await session.find_one(SETUPS, _query(field, key))
+                await purge_setups(session, SETUPS, PURGE_AT, now)
+                row = await find_setup(session, SETUPS, field, key)
                 if isinstance(operation, Proposal):
                     fingerprint = sha256(operation.model_dump_json(exclude_defaults=True).encode()).hexdigest()
                     if row and row.record.fingerprint != fingerprint:

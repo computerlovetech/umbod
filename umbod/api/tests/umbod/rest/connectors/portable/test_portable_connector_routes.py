@@ -14,7 +14,7 @@ from pydantic import JsonValue
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from fastapi.testclient import TestClient
 
-from tests.support.portable_configuration import save_settings
+from tests.support.portable_configuration import ready_snapshot, save_settings
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_grant_http import patch_connector_grants, register_group
@@ -1643,8 +1643,8 @@ def test_proposed_configuration_check_uses_unsaved_values_without_touching_live_
     before = client.get(runtime, headers=headers).json()
     assert before["ready"] and before["published"]
     assert client.portal is not None
-    readiness = DatabaseManagedPortableReadinessStore(portable_admin.runtime.database)
-    before_generation = client.portal.call(readiness.read_ready_configuration, portable_admin.connector_id)
+    database = portable_admin.runtime.database
+    before_generation = client.portal.call(ready_snapshot, database, portable_admin.connector_id)
 
     rejected = client.post(check, json={"configuration": {**_VALID, "mode": "review"}}, headers=headers)
     assert rejected.status_code == 200
@@ -1655,7 +1655,7 @@ def test_proposed_configuration_check_uses_unsaved_values_without_touching_live_
     }
     assert client.get(portable_admin.url, headers=headers).json()["values"] == _VALID
     assert client.get(runtime, headers=headers).json() == before
-    assert client.portal.call(readiness.read_ready_configuration, portable_admin.connector_id) == before_generation
+    assert client.portal.call(ready_snapshot, database, portable_admin.connector_id) == before_generation
 
 
 def test_proposed_configuration_rejection_without_diagnostics_has_no_backend_fallback(settings: APISettings) -> None:

@@ -1,4 +1,4 @@
-import type { PortableConfigurationState } from './portable-configuration-state.svelte.js';
+import type { PortableConfigurationState, PreparedConfiguration } from './portable-configuration-state.svelte.js';
 import { targetChanges, type EditorStep } from './target-editors.js';
 
 const configurationStep = { kind: 'configuration', label: 'Configuration' } as const;
@@ -85,13 +85,14 @@ export class PortableConfigurationWizardState {
       return;
     }
     if (!this.canSave) return;
-    if (!this.configuration.validate()) {
+    const input = this.configuration.validate();
+    if (!input) {
       this.#requested = 'configuration';
       return;
     }
     this.#saving = true;
     try {
-      await this.#persist();
+      await this.#persist(input);
     } finally {
       this.#saving = false;
     }
@@ -104,13 +105,13 @@ export class PortableConfigurationWizardState {
     this.#requested = 'configuration';
   }
 
-  async #persist(): Promise<void> {
+  async #persist(input: PreparedConfiguration): Promise<void> {
     const targets = targetChanges(this.editors);
     if (!targets) return;
     const changed = this.editors.filter(({ editor }) => editor.changed);
     for (const { editor } of changed) editor.clearSecrets();
     try {
-      if (await this.configuration.save(targets)) {
+      if (await this.configuration.save(input, targets)) {
         this.#acceptSnapshot(changed);
       } else {
         this.#recover();

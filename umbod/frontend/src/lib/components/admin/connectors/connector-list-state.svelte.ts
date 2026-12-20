@@ -37,10 +37,7 @@ type ConnectorListStateOptions = {
 };
 
 export class ConnectorListState {
-  connectors = $state.raw<ConnectorListItem[]>([]);
-
   pendingPublication = $state<PendingPublication | null>(null);
-  visibleAction = $state<'configuration' | null>(null);
   openMenuConnectorId = $state<string | null>(null);
   capabilityDescriptionConnectorId = $state<string | null>(null);
   toolActivationDrafts = $state.raw<Record<string, ConnectorToolActivationStatus>>({});
@@ -59,7 +56,7 @@ export class ConnectorListState {
     const selectedConnector = this.selection.selectedItem as ConnectorListItem;
     const mounted = this.selection.detail;
     return selectedConnector && mounted && selectedConnector.id === this.selection.selectedId
-      ? { ...selectedConnector, tools: mounted.detail.tools, configurationFields: mounted.configurationFields, configurationRevision: mounted.configurationRevision ?? selectedConnector.configurationRevision }
+      ? { ...selectedConnector, tools: mounted.detail.tools }
       : selectedConnector;
   });
 
@@ -127,7 +124,6 @@ export class ConnectorListState {
   );
 
   constructor(connectors: ConnectorListItem[], options: ConnectorListStateOptions = {}) {
-    this.connectors = connectors;
     this.selection = new SelectionDetailController({
       items: connectors,
       itemId: (connector) => connector.id,
@@ -138,7 +134,6 @@ export class ConnectorListState {
         ? async (connectorId, signal) => {
             const bundle = await options.loadDetail!(connectorId, signal);
             if (!signal?.aborted && this.selectedConnectorId === connectorId) {
-              this.mountDetail(connectorId, bundle);
               this.invocationPolicies.replace(bundle.invocationPolicies ?? []);
             }
             return bundle;
@@ -149,7 +144,6 @@ export class ConnectorListState {
         this.toolListing.reset();
         this.closeMenu();
         this.cancelPublication();
-        this.visibleAction = null;
         this.capabilityDescriptionConnectorId = null;
         this.resetToolActivationDrafts();
         this.resetPromptActivationDrafts();
@@ -158,7 +152,6 @@ export class ConnectorListState {
       }
     });
     if (options.initialDetail && this.selectedConnectorId) {
-      this.mountDetail(this.selectedConnectorId, options.initialDetail);
       this.reconcilePolicies(options.initialDetail.invocationPolicies ?? []);
     }
   }
@@ -167,7 +160,6 @@ export class ConnectorListState {
     this.selection.select(connectorId);
     const cached = this.selection.readDetail(connectorId);
     if (cached) {
-      this.mountDetail(connectorId, cached);
       this.invocationPolicies.replace(cached.invocationPolicies ?? []);
     }
   };
@@ -176,21 +168,8 @@ export class ConnectorListState {
     this.selection.retry();
   };
 
-  private mountDetail = (connectorId: string, bundle: ConnectorDetailBundle): void => {
-    this.connectors = this.connectors.map((connector) => connector.id === connectorId
-      ? { ...connector, tools: bundle.detail.tools, configurationFields: bundle.configurationFields, configurationRevision: bundle.configurationRevision }
-      : connector);
-  };
-
   setMenuOpen = (connectorId: string, open: boolean): void => {
     if (connectorId === this.selectedConnectorId) this.openMenuConnectorId = open ? connectorId : null;
-  };
-
-  showConfiguration = (connectorId: string): void => {
-    this.selectConnector(connectorId);
-    this.openMenuConnectorId = null;
-    this.visibleAction = 'configuration';
-    this.resetToolActivationDrafts();
   };
 
   showCapabilityDescription = (connectorId: string): void => {
@@ -205,11 +184,6 @@ export class ConnectorListState {
 
   closeMenu = (): void => {
     this.openMenuConnectorId = null;
-  };
-
-  toggleConfiguration = (): void => {
-    this.visibleAction = this.visibleAction === 'configuration' ? null : 'configuration';
-    this.resetToolActivationDrafts();
   };
 
   draftPromptActivationStatus = (promptId: string): CapabilityActivationStatus => {
@@ -336,16 +310,6 @@ export class ConnectorListState {
   };
 
   markToolActivationsSaved = (connectorId: string, changes: Record<string, ConnectorToolActivationStatus>): void => {
-    this.connectors = this.connectors.map((connector) => {
-      if (connector.id !== connectorId) return connector;
-      return {
-        ...connector,
-        tools: connector.tools.map((tool) => ({
-          ...tool,
-          activationStatus: changes[tool.operationName] ?? tool.activationStatus
-        }))
-      };
-    });
     this.selection.updateDetail(connectorId, (cached) => ({
       ...cached,
       detail: {
@@ -389,11 +353,6 @@ export class ConnectorListState {
       }
     }));
     if (this.selectedConnectorId === connectorId) this.resetResourceActivationDrafts();
-  };
-
-  replaceConnectors = (connectors: ConnectorListItem[]): void => {
-    this.connectors = connectors;
-    this.selection.replaceItems(connectors);
   };
 
   requestPublicationConfirmation = (

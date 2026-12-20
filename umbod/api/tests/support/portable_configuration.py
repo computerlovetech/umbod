@@ -10,7 +10,27 @@ from umbod.core.connectors.portable.managed.catalog_store import ConfigurationSn
 from umbod.core.connectors.portable.managed.factory import create_target_readiness
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.target_readiness import TargetReadiness
-from umbod.core.persistence import Database
+from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
+from umbod.core.connectors.portable.managed.schema import (
+    CONFIGURATION_CONNECTOR_ID,
+    MANAGED_CONFIGURATION_TABLE,
+    MANAGED_READINESS_TABLE,
+    READINESS_CONNECTOR_ID,
+)
+from umbod.core.persistence import AllFields, Database, Equals, Query, Unordered
+
+
+async def ready_snapshot(database: Database, connector_id: UUID) -> SavedConfigurationGeneration:
+    async with database.read_session() as session:
+        state = await session.find_one(
+            MANAGED_READINESS_TABLE, Query(Equals(READINESS_CONNECTOR_ID, str(connector_id)), AllFields(), Unordered()),
+        )
+        assert state is not None and state.ready
+        configuration = await session.find_one(
+            MANAGED_CONFIGURATION_TABLE, Query(Equals(CONFIGURATION_CONNECTOR_ID, str(connector_id)), AllFields(), Unordered()),
+        )
+        assert configuration is not None
+        return SavedConfigurationGeneration(UUID(state.generation), dict(configuration.configuration.root))
 
 
 def configuration_targets(database: Database) -> TargetReadiness:

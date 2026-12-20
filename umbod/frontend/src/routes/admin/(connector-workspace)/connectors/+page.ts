@@ -1,10 +1,8 @@
 import { redirect } from '@sveltejs/kit';
 import { loadNativeDetail } from '#lib/admin/connector-details-browser-api.js';
-import { isOperationalError } from '#lib/admin/infrastructure/transport.js';
+import { loadConnectorConfiguration } from '#lib/admin/connectors-api.js';
 
 import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
-
-import { mapConnectorConfigurationApiResponse } from '#lib/admin/connectors.js';
 
 import { connectorWorkspaceHref, loadUnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
 import { loadSelectedDetail } from '#lib/admin/selected-detail-facade.js';
@@ -23,16 +21,14 @@ export const load: PageLoad = async (event) => {
   }
   if (native.status === 'unavailable') return { ...inventory, status: 'failed' as const, connectors: [] };
   if (requestedConnector && !requestedConnector.isConfigured) {
-    try {
-      const configuration = mapConnectorConfigurationApiResponse(await admin.configuration.native.get(requestedConnector.id));
-      const connectors = allConnectors.map((connector) => connector.id === requestedConnector.id
-        ? { ...connector, configurationFields: configuration.fields, configurationRevision: configuration.connector.configurationRevision }
-        : connector);
-      return { ...inventory, status: 'ready' as const, connectors, selectedConnectorId: requestedConnector.id };
-    } catch (error) {
-      if (!isOperationalError(error)) throw error;
+    const configuration = await loadConnectorConfiguration(admin.configuration.native, requestedConnector.id);
+    if (configuration.status === 'failed') {
       return { ...inventory, status: 'ready' as const, connectors: allConnectors, selectedConnectorId: requestedConnector.id, selectedDetailFailed: true as const };
     }
+    const connectors = allConnectors.map((connector) => connector.id === requestedConnector.id
+      ? { ...connector, configurationFields: configuration.fields, configurationRevision: configuration.connector.configurationRevision }
+      : connector);
+    return { ...inventory, status: 'ready' as const, connectors, selectedConnectorId: requestedConnector.id };
   }
   const selected = await loadSelectedDetail({
     summaries: allConnectors,
@@ -44,7 +40,7 @@ export const load: PageLoad = async (event) => {
   if (selected.selectedId === undefined) return { ...inventory, status: 'ready' as const, connectors: allConnectors };
   if ('selectedDetailFailed' in selected) return { ...inventory, status: 'ready' as const, connectors: allConnectors, selectedConnectorId: selected.selectedId, selectedDetailFailed: true as const };
   const connectors = allConnectors.map((connector) => connector.id === selected.selectedId
-    ? { ...connector, tools: selected.selectedDetail.detail.tools, configurationFields: selected.selectedDetail.configurationFields, configurationRevision: selected.selectedDetail.configurationRevision }
+    ? { ...connector, tools: selected.selectedDetail.detail.tools }
     : connector);
   return { ...inventory, status: 'ready' as const, connectors, selectedConnectorId: selected.selectedId, selectedDetail: selected.selectedDetail.detail, selectedPromptCatalog: selected.selectedDetail.promptCatalog, selectedResourceCatalog: selected.selectedDetail.resourceCatalog, invocationPolicies: selected.selectedDetail.invocationPolicies };
 };

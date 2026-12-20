@@ -3,18 +3,18 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import Enum, auto
-from typing import cast
 from uuid import UUID, uuid4
 
 from umbod_sdk.connectors.api.targets import TargetRef
 
 from umbod.core.connectors import downstream_setup_schema as downstream
 from umbod.core.connectors.configuration_submission import ConfigurationInvalid, submit_configuration
-from umbod.core.connectors.native_setup_schema import native_key_in_use
+from umbod.core.connectors import native_setup_schema as native
 from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS, SetupReceipt, utc_now
+from umbod.core.connectors.setup_queries import find_setup, key_in_use, purge_setups
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import (
-    AllFields, Database, DatabaseSession, DeleteQuery, Field, LessThan, Query,
+    Database, DatabaseSession, Field, Query,
     PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, ReadSession, TransactionMode,
     Unordered, UpsertCommand,
 )
@@ -151,9 +151,8 @@ class PortableSetupService:
                 if await portable_authoring_disabled_in_session(session):
                     return SetupFailure("not_found")
                 now = int(self._clock().timestamp())
-                expired = cast(LessThan[SetupRow, object], LessThan(PURGE_AT, now + 1))
-                await session.delete(SETUPS, DeleteQuery(expired))
-                row = await session.find_one(SETUPS, Query[SetupRow, SetupRow](matches_text(field, str(key)), AllFields(), Unordered()))
+                await purge_setups(session, SETUPS, PURGE_AT, now)
+                row = await find_setup(session, SETUPS, field, key)
                 if row is None:
                     if not isinstance(operation, PrepareSetup):
                         return SetupFailure("not_found")
@@ -167,10 +166,11 @@ class PortableSetupService:
             return SetupFailure("unavailable" if operation in (_Action.INSPECT, _Action.REVIEW) else "write_unconfirmed")
 
     async def _prepare(self, session: DatabaseSession, command: PrepareSetup, now: int) -> SetupResult:
-        existing = await session.find_one(downstream.SETUPS, Query[downstream.ReviewRow, downstream.ReviewRow](
-            matches_text(downstream.IDEMPOTENCY_KEY, str(command.idempotency_key)), AllFields(), Unordered(),
-        ))
-        if (existing and existing.purge_at > now) or await native_key_in_use(session, command.idempotency_key, now):
+        key = command.idempotency_key
+        if (
+            await key_in_use(session, downstream.SETUPS, downstream.IDEMPOTENCY_KEY, key, now)
+            or await key_in_use(session, native.SETUPS, native.IDEMPOTENCY_KEY, key, now)
+        ):
             return SetupFailure("idempotency_conflict")
         pending = Pending(
             kind="pending", configuration=command.configuration,
@@ -285,7 +285,7 @@ async def saved_setup_matches(
     snapshot = SetupSnapshot(expected_revision_id, report.snapshots)
     if await portable_authoring_disabled_in_session(session):
         return False
-    row = await session.find_one(SETUPS, Query[SetupRow, SetupRow](matches_text(SETUP_ID, str(setup_id)), AllFields(), Unordered()))
+    row = await find_setup(session, SETUPS, SETUP_ID, setup_id)
     if row is None or row.record.expires_at <= int(utc_now().timestamp()):
         return False
     record = row.record

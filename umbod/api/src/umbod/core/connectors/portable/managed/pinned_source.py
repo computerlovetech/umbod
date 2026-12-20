@@ -203,14 +203,6 @@ async def find_pinned_targets(session: ReadSession, connector_id: UUID) -> Pinne
     return PinnedTargets(pin, targets)
 
 
-async def _find_pinned_source(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedPortableSource]:
-    result = await _find_connector_pin(session, connector_id)
-    if isinstance(result, (_MissingConnectorRow, _UnavailablePinnedEvidence)):
-        return result
-    _, pin = result
-    return await find_pinned_revision(session, pin.revision)
-
-
 async def _find_pinned_bundle(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedPortableBundle]:
     result = await _find_connector_pin(session, connector_id)
     if isinstance(result, (_MissingConnectorRow, _UnavailablePinnedEvidence)):
@@ -234,9 +226,6 @@ class DatabasePinnedPortableSourceReader:
 
     async def read_pinned_targets(self, connector_id: UUID) -> PinnedTargets:
         return await self._read_pinned(connector_id, find_pinned_targets)
-
-    async def read_pinned_source(self, connector_id: UUID) -> PinnedPortableSource:
-        return await self._read_pinned(connector_id, _find_pinned_source)
 
     async def read_pinned_bundle(self, connector_id: UUID) -> PinnedPortableBundle:
         return await self._read_pinned(connector_id, _find_pinned_bundle)

@@ -56,10 +56,10 @@ pytestmark = pytest.mark.asyncio
 
 type PinnedRead = Callable[[DatabasePinnedPortableSourceReader, UUID], Awaitable[object]]
 
-_SOURCE_READ = pytest.param(DatabasePinnedPortableSourceReader.read_pinned_source, id="source")
-_BUNDLE_READ = pytest.param(DatabasePinnedPortableSourceReader.read_pinned_bundle, id="bundle")
-_HTTP_TARGETS_READ = pytest.param(DatabasePinnedPortableSourceReader.read_pinned_targets, id="http-targets")
-_READS = (_HTTP_TARGETS_READ, _SOURCE_READ, _BUNDLE_READ)
+_READS = (
+    pytest.param(DatabasePinnedPortableSourceReader.read_pinned_targets, id="http-targets"),
+    pytest.param(DatabasePinnedPortableSourceReader.read_pinned_bundle, id="bundle"),
+)
 
 _TARGET = ManagedHttpTargetDeclaration(target_id="tracker", description="Read issues")
 _PROFILE = "portable-profile"
@@ -110,22 +110,20 @@ async def test_http_targets_read_only_requires_the_pinned_revision_digest_metada
     assert result == PinnedTargets(EffectivePortablePin(receipt, _PROFILE), http_inventory(_TARGET))
 
 
-@pytest.mark.parametrize("operation", (_SOURCE_READ, _BUNDLE_READ))
-async def test_pinned_source_and_bundle_reject_source_bytes_with_a_mismatched_digest(
-    catalog_database: Database, invalid_source_pin: tuple[UUID, DraftReceipt], operation: PinnedRead,
+async def test_pinned_bundle_rejects_source_bytes_with_a_mismatched_digest(
+    catalog_database: Database, invalid_source_pin: tuple[UUID, DraftReceipt],
 ) -> None:
     connector_id, _ = invalid_source_pin
     with pytest.raises(PinnedPortableSourceUnavailable):
-        await operation(DatabasePinnedPortableSourceReader(catalog_database), connector_id)
+        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_bundle(connector_id)
 
 
-@pytest.mark.parametrize("operation", (_SOURCE_READ, _BUNDLE_READ))
 async def test_pinned_source_encoding_failure_reports_catalog_unavailable(
-    catalog_database: Database, operation: PinnedRead,
+    catalog_database: Database,
 ) -> None:
     connector_id, _ = await _submit_pin(catalog_database, "\ud800")
     with pytest.raises(ManagedCatalogUnavailable) as failure:
-        await operation(DatabasePinnedPortableSourceReader(catalog_database), connector_id)
+        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_bundle(connector_id)
     _assert_sanitized(failure.value)
 
 
@@ -145,7 +143,7 @@ async def test_pinned_read_reports_corrupt_active_revision_identity(
     _assert_sanitized(failure.value)
 
 
-@pytest.mark.parametrize("operation", (_HTTP_TARGETS_READ, _BUNDLE_READ))
+@pytest.mark.parametrize("operation", _READS)
 async def test_pinned_read_reports_corrupt_http_target_declaration(
     catalog_database: Database, operation: PinnedRead,
 ) -> None:
@@ -239,7 +237,7 @@ async def test_pinned_read_reports_persistence_failure_instead_of_missing_connec
     inject_pinned_read_failure(make_error())
 
     with pytest.raises(ManagedCatalogUnavailable) as failure:
-        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_source(uuid4())
+        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_bundle(uuid4())
     _assert_sanitized(failure.value)
 
 
@@ -250,7 +248,7 @@ async def test_pinned_read_reports_persistence_failure_instead_of_unavailable_pi
     inject_pinned_read_failure(PersistenceOperationError("Private persistence failure"))
 
     with pytest.raises(ManagedCatalogUnavailable) as failure:
-        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_source(UUID(managed_connector.connector_id))
+        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_bundle(UUID(managed_connector.connector_id))
     _assert_sanitized(failure.value)
 
 
@@ -261,7 +259,7 @@ async def test_pinned_read_propagates_unexpected_failure(
     inject_pinned_read_failure(error)
 
     with pytest.raises(ValueError, match=r"^Unexpected programming error$") as failure:
-        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_source(uuid4())
+        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_bundle(uuid4())
     assert failure.value is error
 
 
@@ -272,5 +270,5 @@ async def test_pinned_read_preserves_cancellation(
     inject_pinned_read_failure(error)
 
     with pytest.raises(CancelledError) as failure:
-        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_source(uuid4())
+        await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_bundle(uuid4())
     assert failure.value is error

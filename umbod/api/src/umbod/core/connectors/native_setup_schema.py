@@ -1,11 +1,9 @@
 from typing import Literal, cast
-from uuid import UUID
 
 from pydantic import Field as ModelField
 
 from umbod.core.persistence import (
-    AllFields, Equals, Field, IntegerCodec, KeyCodec, PydanticJsonCodec, Query, ReadSession, RowCodec,
-    Table, TableIdentity, TextCodec, Unordered,
+    Field, IntegerCodec, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec,
 )
 from umbod.proxies import Model
 
@@ -52,8 +50,3 @@ SETUPS = Table(
     RowCodec(SetupRow, cast(tuple[Field[SetupRow, object], ...], (SETUP_ID, IDEMPOTENCY_KEY, PURGE_AT, _RECORD))),
     KeyCodec(SetupKey, cast(tuple[Field[SetupRow, object], ...], (SETUP_ID,))),
 )
-
-
-async def native_key_in_use(session: ReadSession, key: UUID, now: int) -> bool:
-    row = await session.find_one(SETUPS, Query(Equals(IDEMPOTENCY_KEY, str(key)), AllFields(), Unordered()))
-    return row is not None and row.purge_at > now

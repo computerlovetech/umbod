@@ -1,4 +1,4 @@
-from asyncio import create_task, to_thread, wait_for
+from asyncio import create_task, gather, to_thread, wait_for
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -24,8 +24,11 @@ from umbod.core.connectors.native.setup import (
     NativeFreshCredentialsRequired, NativeInspection, NativePending, NativeReady, NativeReview, NativeSetupService,
 )
 from umbod.core.connectors.portable.setup import NeedsAttention
-from umbod.core.connectors.setup import SetupFailure, utc_now
-from umbod.core.persistence import Database, DatabaseSession, PersistenceOperationError, TransactionMode
+from umbod.core.connectors.proposals import resolve_proposal_kind
+from umbod.core.connectors.setup import RETENTION_SECONDS, SetupFailure, utc_now
+from umbod.core.persistence import (
+    Database, DatabaseSession, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, TransactionMode,
+)
 from umbod.proxies import Model
 
 pytestmark = pytest.mark.asyncio
@@ -292,6 +295,76 @@ async def test_recovery_keys_are_unique_across_connector_types(database: Databas
     server = await downstream.prepare(PrepareDownstreamSetup("", "", server_key, "", "", ""))
     assert isinstance(server, PendingDownstreamSetup)
     assert await service.prepare("test", inspection.revision, {}, server_key) == SetupFailure("idempotency_conflict")
+
+
+async def test_competing_preparations_reserve_one_setup(database: Database, service: NativeSetupService) -> None:
+    inspection = await service.inspect("test")
+    assert isinstance(inspection, NativeInspection)
+    key = uuid4()
+    downstream = DownstreamSetupService(database, clock=utc_now)
+    request = PrepareDownstreamSetup("", "", key, "", "", "")
+    first, retry, server = await gather(
+        service.prepare("test", inspection.revision, {}, key),
+        service.prepare("test", inspection.revision, {}, key),
+        downstream.prepare(request),
+    )
+    assert first == retry
+    if isinstance(first, NativePending):
+        assert server == SetupFailure("idempotency_conflict")
+        assert await service.status_by_id(first.setup_id) == await service.status_by_key(key) == first
+        assert await downstream.status_by_key(key) == SetupFailure("not_found")
+    else:
+        assert first == SetupFailure("idempotency_conflict")
+        assert isinstance(server, PendingDownstreamSetup)
+        assert await downstream.status_by_id(server.setup_id) == await downstream.status_by_key(key) == server
+        assert await service.status_by_key(key) == SetupFailure("not_found")
+
+
+async def test_downstream_can_reuse_native_key_at_purge_without_deleting_native_record(database: Database) -> None:
+    now = utc_now()
+    native = NativeSetupService(database, registry(Settings), credential_encryption_available=True, clock=lambda: now)
+    downstream = DownstreamSetupService(database, clock=lambda: now)
+    inspection = await native.inspect("test")
+    assert isinstance(inspection, NativeInspection)
+    key = uuid4()
+    pending = await native.prepare("test", inspection.revision, {}, key)
+    assert isinstance(pending, NativePending)
+    request = PrepareDownstreamSetup("", "", key, "", "", "")
+
+    now = pending.expires_at + timedelta(seconds=RETENTION_SECONDS - 1)
+    assert await native.status_by_key(key) == NeedsAttention(pending.setup_id, pending.expires_at, "expired")
+    assert await downstream.prepare(request) == SetupFailure("idempotency_conflict")
+    now += timedelta(seconds=1)
+    assert isinstance(await downstream.prepare(request), PendingDownstreamSetup)
+    assert await resolve_proposal_kind(database, pending.setup_id) == "native"
+    assert await native.status_by_id(pending.setup_id) == SetupFailure("not_found")
+    assert await resolve_proposal_kind(database, pending.setup_id) == "not_found"
+
+
+@pytest.mark.parametrize("failure, write_failure", [
+    (PersistenceBusyError(), SetupFailure("unavailable")),
+    (PersistenceDecodingError("setups", "record", ValueError()), SetupFailure("unavailable")),
+    (PersistenceOperationError(), SetupFailure("write_unconfirmed")),
+])
+async def test_review_storage_failures_preserve_family_specific_outcomes(
+    database: Database, service: NativeSetupService, monkeypatch: pytest.MonkeyPatch,
+    failure: Exception, write_failure: SetupFailure,
+) -> None:
+    downstream = DownstreamSetupService(database, clock=utc_now)
+    session = database.session
+
+    @asynccontextmanager
+    async def interrupted(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        async with session(mode=mode) as transaction:
+            yield transaction
+            raise failure
+
+    monkeypatch.setattr(database, "session", interrupted)
+    setup_id = uuid4()
+    assert await service.status_by_id(setup_id) == SetupFailure("unavailable")
+    assert await service.browser_review(setup_id, CIPHER) == write_failure
+    assert await downstream.browser_review(setup_id) == SetupFailure("unavailable")
+    assert await downstream.cancel(setup_id) == write_failure
 
 
 async def test_intervening_save_then_delete_invalidates_empty_configuration(

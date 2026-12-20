@@ -69,21 +69,17 @@ class ReadinessScenario:
         return ManagedPortableReadiness(self, self, self)
 
     async def read_pinned_bundle(self, connector_id: UUID) -> PinnedPortableBundle:
-        if not isinstance(self.inventory, ManagedToolInventoryAvailable):
+        assert connector_id == self.connector_id
+        if not self.source_available or not isinstance(self.inventory, ManagedToolInventoryAvailable):
             raise PinnedPortableSourceUnavailable()
-        return PinnedPortableBundle(self.pin, await self.read_pinned_source(connector_id), self.inventory, http_inventory(*self.http_targets))
+        source = PinnedPortableSource(self.source, sha256(self.source.encode()).hexdigest())
+        return PinnedPortableBundle(self.pin, source, self.inventory, http_inventory(*self.http_targets))
 
     async def read_pinned_targets(self, connector_id: UUID) -> PinnedTargets:
         assert connector_id == self.connector_id
         if not self.source_available:
             raise PinnedPortableSourceUnavailable()
         return PinnedTargets(self.pin, http_inventory(*self.http_targets))
-
-    async def read_pinned_source(self, connector_id: UUID) -> PinnedPortableSource:
-        assert connector_id == self.connector_id
-        if not self.source_available:
-            raise PinnedPortableSourceUnavailable()
-        return PinnedPortableSource(self.source, sha256(self.source.encode()).hexdigest())
 
     async def prepare(self, source: str) -> PreparedPortableConnector:
         self.prepared_sources.append(source)

@@ -44,7 +44,7 @@ async def test_failed_discovery_append_rolls_back_the_switch(tmp_path: Path, mon
         old_bundle = await reader.read_pinned_bundle(connector_id)
         old_catalog = await projection.read_tools()
         old_configuration = await scenario.catalog.read_configuration(connector_id)
-        old_readiness = await scenario.readiness.read_ready_configuration(connector_id)
+        old_readiness = (await scenario.store.read_snapshot(connector_id)).configuration
         async with scenario.database.read_session() as session:
             old_admission = await read_portable_admission(session, connector_id, "greet")
         assert isinstance(old_admission, PortableToolAdmission)
@@ -62,7 +62,7 @@ async def test_failed_discovery_append_rolls_back_the_switch(tmp_path: Path, mon
         assert (await prepare_portable_bundle(scenario.runtime, bundle)).source == old_bundle.source.source
         assert await projection.read_tools() == old_catalog
         assert await scenario.catalog.read_configuration(connector_id) == old_configuration
-        assert await scenario.readiness.read_ready_configuration(connector_id) == old_readiness
+        assert (await scenario.store.read_snapshot(connector_id)).configuration == old_readiness
         async with scenario.database.read_session() as session:
             assert await read_portable_admission(session, connector_id, "greet") == old_admission
     finally:

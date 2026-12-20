@@ -8,6 +8,7 @@ import { portableRow, type PortableConnectorRow } from '#lib/admin/unified-conne
 import { portableAccessFailure, portableEligibilityMessage } from './portable-runtime-feedback.js';
 import type { TargetChanges } from './target-editors.js';
 
+export type PreparedConfiguration = PortableConfigurationInput & { expected_revision: string };
 type ConfigurationApi = PortableConnectors['configuration'];
 type CheckState =
   | { status: 'idle' | 'checking' | 'passed' }
@@ -63,7 +64,12 @@ export class PortableConfigurationState {
     return saved === null || this.fields.some((field) => (saved?.[field.name] ?? undefined) !== this.value(field));
   }
 
-  validate = (): boolean => this.#validatedInput() !== undefined;
+  validate = (): PreparedConfiguration | undefined => {
+    if (this.#configuration.status !== 'ready') return undefined;
+    this.#submitted = true;
+    const configuration = this.#draft.validate(this.fields);
+    return configuration ? { configuration, expected_revision: this.#configuration.detail.revision } : undefined;
+  };
 
   get editingDisabled(): boolean { return this.saveStatus === 'saving' || this.saveStatus === 'write-unconfirmed' || this.saveStatus === 'stale'; }
 
@@ -132,7 +138,7 @@ export class PortableConfigurationState {
   check = async (): Promise<boolean> => {
     if (this.status !== 'ready' || this.#request || this.savingDisabled) return false;
     if (!this.supportsCheck()) return false;
-    const input = this.#validatedInput();
+    const input = this.validate();
     if (!input) return false;
     const draft = this.#draft;
     const request = new AbortController();
@@ -168,11 +174,9 @@ export class PortableConfigurationState {
     }
   };
 
-  save = async (targets: TargetChanges): Promise<boolean> => {
+  save = async (input: PreparedConfiguration, targets: TargetChanges): Promise<boolean> => {
     const current = this.#configuration;
     if (current.status !== 'ready' || this.#request || this.savingDisabled) return false;
-    const input = this.#validatedInput();
-    if (!input) return false;
     const request = new AbortController();
     this.#request = request;
     this.#check = { status: 'idle' };
@@ -180,7 +184,7 @@ export class PortableConfigurationState {
     this.#configuration = { ...current, save: 'saving' };
     try {
       const detail = await this.api.replace(this.#connector.id, {
-        ...settings, expected_revision: current.detail.revision, ...targets
+        ...settings, expected_revision: input.expected_revision, ...targets
       }, request.signal);
       if (request.signal.aborted) return false;
       if (detail.http_authentication.active_revision_id !== targets.expected_active_revision_id) {
@@ -239,13 +243,6 @@ export class PortableConfigurationState {
     this.#request?.abort();
     this.#request = undefined;
   };
-
-  #validatedInput(): PortableConfigurationInput | undefined {
-    this.#submitted = true;
-    const configuration = this.#draft.validate(this.fields);
-    const revision = this.#configuration.status === 'ready' ? this.#configuration.detail.revision : undefined;
-    return configuration ? { configuration, ...(revision ? { expected_revision: revision } : {}) } : undefined;
-  }
 
   #accept(detail: PortableConnectorConfiguration, save: 'idle' | 'saved'): void {
     this.updateConnector(portableRow(detail.connector));

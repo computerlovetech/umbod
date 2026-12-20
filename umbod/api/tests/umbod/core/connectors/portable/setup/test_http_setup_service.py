@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
-from tests.support.portable_configuration import save_settings
+from tests.support.portable_configuration import ready_snapshot, save_settings
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher
 from tests.support.portable_inventory import http_inventory
@@ -158,8 +158,7 @@ async def test_editing_an_unrelated_target_preserves_checked_settings_and_setup_
     assert isinstance(ready, Ready)
     catalog = DatabaseManagedConnectorCatalogStore(setup.database)
     current = await catalog.read_configuration(review.connector_id)
-    readiness = DatabaseManagedPortableReadinessStore(setup.database)
-    before = await readiness.read_ready_configuration(review.connector_id)
+    before = await ready_snapshot(setup.database, review.connector_id)
 
     saved = await save_configuration(
         catalog, review.connector_id, {}, check=valid_defaults, expected_revision=current.revision, expected_active_revision_id=review.active_revision_id,
@@ -167,7 +166,7 @@ async def test_editing_an_unrelated_target_preserves_checked_settings_and_setup_
     )
 
     assert isinstance(saved, ConfigurationSnapshot) and saved.settings == current
-    assert await readiness.read_ready_configuration(review.connector_id) == before
+    assert await ready_snapshot(setup.database, review.connector_id) == before
     assert await service.receipt_by_id(review.setup_id) == ready
     assert (await setup.store.read(review.connector_id)).ready
 

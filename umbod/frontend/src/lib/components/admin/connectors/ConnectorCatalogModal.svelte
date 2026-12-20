@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import SetupProgress from '#lib/components/admin/shared/SetupProgress.svelte';
   import type { ConnectorListItem } from '#lib/admin/connectors.js';
@@ -17,14 +18,14 @@
     fieldMessages?: Record<string, string>;
   };
 
-  let { state, connectors, form, onselect, onbacktotype }: {
+  let { state, connectors, form, onbacktotype }: {
     state: ConnectorCatalogState;
     connectors: ConnectorListItem[];
     form?: ConnectorListForm;
-    onselect: (connectorId: string) => Promise<void>;
     onbacktotype?: () => void;
   } = $props();
 
+  onDestroy(() => state.close());
   const includesType = $derived(state.mode === 'add' && Boolean(onbacktotype));
   const steps = $derived(connectorSetupSteps('native', includesType));
   const selectedConnector = $derived(state.selectedConnector(connectors));
@@ -49,10 +50,10 @@
     --modal-background={state.mode === 'add' ? 'linear-gradient(135deg, var(--admin-accent-soft), var(--admin-panel) 17rem)' : undefined}
     --admin-radius-panel={state.mode === 'add' ? '24px' : undefined}>
     {#if state.mode === 'add' && !selectedConnector?.configurationFields}
-      {@render progress(selectedConnector ? 2 : 1)}
+      {@render progress(state.selectedConnectorId ? 2 : 1)}
     {/if}
-    {#if selectedConnector}
-      {#if selectedConnector.configurationFields}
+    {#if state.selectedConnectorId}
+      {#if selectedConnector?.configurationFields}
         <ConnectorConfigurationForm
           connector={selectedConnector}
           fields={selectedConnector.configurationFields}
@@ -63,7 +64,11 @@
           onback={state.clearSelection}
         />
       {:else}
-        <p class="empty" role="alert">This connector configuration could not be loaded.</p>
+        {#if state.loading}
+          <p class="empty" role="status">Loading configuration…</p>
+        {:else}
+          <p class="empty" role="alert">This connector configuration could not be loaded.</p>
+        {/if}
         {#if state.mode === 'add'}<Button variant="soft" type="button" class="connector-catalog-retry-back" onclick={state.clearSelection}>Back</Button>{/if}
       {/if}
     {:else if connectors.some((connector) => !connector.isConfigured)}
@@ -71,7 +76,7 @@
       <ul aria-label="Available connectors">
         {#each connectors.filter((connector) => !connector.isConfigured) as connector (connector.id)}
           <li>
-            <Button variant="unstyled" type="button" onclick={() => onselect(connector.id)}>
+            <Button variant="unstyled" type="button" onclick={() => state.select(connector)}>
               <ConnectorIcon label={connector.name} dataUrl={connector.iconDataUrl} />
               <span class="connector-copy">
                 <strong>{connector.name}</strong>
@@ -85,7 +90,7 @@
     {:else}
       <p class="empty">No connectors are available to add.</p>
     {/if}
-    {#if includesType && !selectedConnector}
+    {#if includesType && !state.selectedConnectorId}
       <div class="stage-actions"><Button type="button" variant="soft" onclick={backToType}>Back</Button></div>
     {/if}
   </ModalShell>

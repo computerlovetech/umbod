@@ -179,7 +179,7 @@ async def test_sqlite_upgrade_hides_unmarked_drafts_from_all_authoring_and_prese
     try:
         reader = DatabasePinnedPortableSourceReader(runtime.database)
         with pytest.raises(PinnedPortableSourceUnavailable):
-            await reader.read_pinned_source(connector_id)
+            await reader.read_pinned_bundle(connector_id)
     finally:
         await runtime.shutdown()
 

@@ -9,7 +9,6 @@ import pytest_asyncio
 
 from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, SHARED_DRAFT_TABLE, DraftKey, DraftRow
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
-from umbod.core.connectors.portable.managed.readiness_ports import PortableReadinessMissing
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE,
@@ -44,7 +43,6 @@ _READS = (
     pytest.param(DatabaseManagedPortableReadinessStore.is_ready, False, id="readiness"),
     pytest.param(DatabaseManagedPortableReadinessStore.has_authored_description, False, id="description"),
     pytest.param(DatabaseManagedPortableReadinessStore.read_status, "not_configured", id="status"),
-    pytest.param(DatabaseManagedPortableReadinessStore.read_ready_configuration, PortableReadinessMissing.NOT_READY, id="configuration"),
 )
 
 
@@ -115,7 +113,7 @@ async def test_corrupt_saved_generation_is_catalog_unavailable(
         ))
 
     with pytest.raises(ManagedCatalogUnavailable):
-        await DatabaseManagedPortableReadinessStore(catalog_database).read_ready_configuration(configured_connector)
+        await DatabaseManagedPortableReadinessStore(catalog_database).record_ready(configured_connector, uuid4())
 
 
 async def test_ready_generation_without_a_shared_source_is_not_ready(

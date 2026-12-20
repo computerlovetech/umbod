@@ -4,7 +4,7 @@ import pytest
 import pytest_asyncio
 
 from messaging.models import MessagingEvent, StreamEvent
-from tests.support.portable_configuration import save_settings
+from tests.support.portable_configuration import ready_snapshot, save_settings
 from tests.support.portable_inventory import http_inventory
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
@@ -85,30 +85,26 @@ async def test_checked_replacement_is_ready_atomically_and_noop_keeps_its_genera
     assert not await store.is_ready(connector_id)
 
     await save_settings(database, connector_id, {"workspace": "private configuration"})
-    persisted = await _saved_state(database, connector_id)
-    assert persisted is not None
-    initial = SavedConfigurationGeneration(UUID(persisted.generation), {"workspace": "private configuration"})
+    initial = await ready_snapshot(database, connector_id)
+    assert initial.values == {"workspace": "private configuration"}
     assert await store.is_ready(connector_id)
-    assert await store.read_ready_configuration(connector_id) == initial
 
     rejected = await save_settings(database, connector_id, {"undeclared": "invalid"})
     assert rejected == UnknownConfigurationFields()
-    assert await store.read_ready_configuration(connector_id) == initial
+    assert await ready_snapshot(database, connector_id) == initial
     await save_settings(database, connector_id, initial.values)
-    assert await store.read_ready_configuration(connector_id) == initial
+    assert await ready_snapshot(database, connector_id) == initial
     changed = {"workspace": "changed"}
     await save_settings(database, connector_id, changed)
 
-    persisted = await _saved_state(database, connector_id)
-    assert persisted is not None
-    current = SavedConfigurationGeneration(UUID(persisted.generation), changed)
-    assert current.values != initial.values
+    current = await ready_snapshot(database, connector_id)
+    assert current.values == changed
     assert current.generation != initial.generation
     assert not await store.record_ready(connector_id, initial.generation)
     assert await store.is_ready(connector_id)
-    assert await store.read_ready_configuration(connector_id) == current
+    assert await ready_snapshot(database, connector_id) == current
     assert await store.record_ready(connector_id, current.generation)
-    assert await store.read_ready_configuration(connector_id) == current
+    assert await ready_snapshot(database, connector_id) == current
 
     events = await DatabaseEventStream(database).list_after(0, 10)
     expected = connector_discovery_changed_event("portable", portable_permission_id(connector_id))
@@ -190,7 +186,7 @@ async def test_discovery_event_failure_rolls_back_configuration_write(
         await save_settings(database, connector_id, {"workspace": "unsaved"})
 
     assert await catalog.read_configuration(connector_id) == existing
-    assert await store.read_ready_configuration(connector_id) == snapshot
+    assert await ready_snapshot(database, connector_id) == snapshot
     assert len(await DatabaseEventStream(database).list_after(0, 10)) == 3
 
 

@@ -108,18 +108,6 @@ class DatabaseManagedPortableReadinessStore:
             failure = ManagedCatalogUnavailable()
         raise failure from None
 
-    async def read_ready_configuration(
-        self, connector_id: UUID,
-    ) -> SavedConfigurationGeneration | PortableReadinessMissing:
-        async with self._read_session() as session:
-            state = await _read_state(session, connector_id)
-            if state is None or not state.ready:
-                return PortableReadinessMissing.NOT_READY
-            configuration = await _read_configuration(session, connector_id)
-            if configuration is None:
-                return PortableReadinessMissing.NOT_READY
-            return _snapshot(state, configuration)
-
     async def record_ready(self, connector_id: UUID, checked_generation: UUID) -> bool:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

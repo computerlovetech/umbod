@@ -10,11 +10,12 @@ type LoadEvent = Parameters<typeof load>[0];
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
-  getNative: vi.fn()
+  getNative: vi.fn(),
+  settings: vi.fn()
 }));
 vi.mock('#lib/admin/infrastructure/admin-api.js', () => ({ adminApi: () => ({
   inventory: { list: api.list },
-  configuration: { native: { get: vi.fn() } },
+  configuration: { native: { get: api.settings } },
   capabilities: { get: api.getNative }
 }) }));
 
@@ -61,6 +62,28 @@ describe('connector workspace landing', () => {
     await expect(loadLanding()).resolves.toMatchObject({ selectedConnectorId: 'alpaca', selectedDetailFailed: true });
     await expect(loadLanding('?connector=zebra')).resolves.toMatchObject({ selectedConnectorId: 'zebra', selectedDetailFailed: true });
     expect(api.getNative.mock.calls).toEqual([['native', 'alpaca', ['tools', 'prompts', 'resources']], ['native', 'zebra', ['tools', 'prompts', 'resources']]]);
+    expect(api.settings).not.toHaveBeenCalled();
+  });
+
+  test('reads settings only for explicit unconfigured selection and permits recovery after failure', async (): Promise<void> => {
+    api.list.mockResolvedValue({
+      native: { status: 'available', connectors: [nativeConnector('setup', 'New connector', 'unconfigured')] },
+      downstream_mcp: { status: 'available', connectors: [] },
+      portable: { status: 'available', connectors: [] }
+    });
+    const revision = 'a'.repeat(64);
+    api.settings.mockRejectedValueOnce(new HttpError(503, 'Unavailable', {})).mockResolvedValueOnce({
+      resource: { kind: 'native', id: 'setup' }, display_name: 'New connector', revision,
+      schema: { properties: { workspace: { writeOnly: false, default: 'initial' } }, required: ['workspace'] },
+      values: {}, configured_secrets: []
+    });
+    await expect(loadLanding('?connector=setup')).resolves.toMatchObject({ selectedDetailFailed: true });
+    await expect(loadLanding('?connector=setup')).resolves.toMatchObject({
+      selectedConnectorId: 'setup',
+      connectors: [{ configurationRevision: revision, configurationFields: [{ name: 'workspace', value: 'initial', required: true }] }]
+    });
+    expect(api.settings).toHaveBeenCalledTimes(2);
+    expect(api.getNative).not.toHaveBeenCalled();
   });
 
   test('keeps native setup on the native route even when the first visible connector is MCP', async (): Promise<void> => {

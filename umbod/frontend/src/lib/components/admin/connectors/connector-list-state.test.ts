@@ -37,7 +37,6 @@ function createBundle(connectorId: string, operationName: string, activationStat
       connector: { id: connectorId },
       tools: [{ operationName, label: operationName, description: '', parameters: [], outputSchema: { status: 'not-declared' }, activationStatus }]
     },
-    configurationFields: [],
     promptCatalog: {
       prompts: [
         { name: 'summarize', description: 'Summarize', arguments: [], activation_status: 'disabled' }
@@ -72,7 +71,7 @@ describe('connector list state', () => {
     expect(state.selectedConnector?.id).toBe('connector-b');
   });
 
-  test('opens actions only for the selected connector and preserves explicit panel behavior', () => {
+  test('opens actions only for the selected connector', () => {
     const state = new ConnectorListState([
       createConnector({ id: 'connector-a', name: 'Connector A' }),
       createConnector({ id: 'connector-b', name: 'Connector B' })
@@ -87,12 +86,9 @@ describe('connector list state', () => {
 
     expect(state.selectedConnector?.id).toBe('connector-b');
     expect(state.openMenuConnectorId).toBe('connector-b');
-    expect(state.visibleAction).toBeNull();
 
-    state.showConfiguration('connector-b');
-
+    state.selectConnector('connector-a');
     expect(state.openMenuConnectorId).toBeNull();
-    expect(state.visibleAction).toBe('configuration');
   });
 
   test('keeps the publication form mounted until confirmation submits it', () => {
@@ -111,7 +107,7 @@ describe('connector list state', () => {
     expect(state.openMenuConnectorId).toBeNull();
   });
 
-  test('opens and closes a connector-keyed capability description modal independently of configuration', () => {
+  test('opens and closes a connector-keyed capability description modal', () => {
     const state = new ConnectorListState([
       createConnector({ id: 'connector-a' }),
       createConnector({ id: 'connector-b' })
@@ -122,7 +118,6 @@ describe('connector list state', () => {
 
     expect(state.openMenuConnectorId).toBeNull();
     expect(state.capabilityDescriptionConnectorId).toBe('connector-b');
-    expect(state.visibleAction).toBeNull();
 
     state.closeCapabilityDescription();
     expect(state.capabilityDescriptionConnectorId).toBeNull();
@@ -292,16 +287,14 @@ describe('connector list state', () => {
     expect(state.invocationPolicies.policy('connector-a-tool')).toEqual({ tool_id: 'connector-a-tool', mode: 'direct', revision: 1 });
   });
 
-  test('falls back to the first connector when the selected connector disappears', () => {
+  test('falls back to the first available connector when the requested ID is missing', (): void => {
     const state = new ConnectorListState([
-      createConnector({ id: 'connector-a', name: 'Connector A' }),
-      createConnector({ id: 'connector-b', name: 'Connector B' })
-    ]);
+      createConnector({ id: 'connector-a' }),
+      createConnector({ id: 'connector-b' })
+    ], { selectedConnectorId: 'removed' });
 
-    state.selectConnector('connector-b');
-    state.replaceConnectors([createConnector({ id: 'connector-c', name: 'Connector C' })]);
-
-    expect(state.selectedConnector?.id).toBe('connector-c');
+    expect(state.selectedConnectorId).toBe('connector-a');
+    expect(state.selectedConnector?.id).toBe('connector-a');
   });
 
   test('prompt activation toggle creates dirty payload and mark saved clears dirty', () => {

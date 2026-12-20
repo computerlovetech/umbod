@@ -58,6 +58,33 @@ test('configuration steps submit every target kind once without confirming any a
   }
 });
 
+test('invalid settings return to configuration without consuming staged credentials', async (): Promise<void> => {
+  const target = step('lookup');
+  const stored = { ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } };
+  const replace = vi.fn().mockResolvedValue(stored);
+  const configuration = new PortableConfigurationState(portableRow(submittedConnector), {
+    get: () => Promise.resolve(stored), replace, validate: vi.fn()
+  });
+  const wizard = new PortableConfigurationWizardState(configuration, [target], () => Promise.resolve(true), () => false);
+  await wizard.reloadConfiguration();
+  await wizard.advance();
+  expect(wizard.current).toBe(target);
+  const [workspace] = configuration.fields;
+  configuration.change(workspace, '');
+  await wizard.advance();
+  expect(wizard.step.kind).toBe('configuration');
+  expect(replace).not.toHaveBeenCalled();
+  expect(target.editor.clearSecrets).not.toHaveBeenCalled();
+
+  configuration.change(workspace, 'Corrected');
+  await wizard.advance();
+  await wizard.advance();
+  expect(target.editor.clearSecrets).toHaveBeenCalledBefore(replace);
+  expect(replace).toHaveBeenCalledExactlyOnceWith(submittedConnector.connector_id, expect.objectContaining({
+    configuration: { workspace: 'Corrected', mode: 'review' }
+  }), expect.any(AbortSignal));
+});
+
 test('registration rejects ambiguous, missing and unsupported target editors', () => {
   const register = viewsFor('lookup', 'search');
   expect(() => register({ kind: 'lookup' })).toThrow(/Missing/);

@@ -1635,7 +1635,7 @@ async def test_saving_and_validating_a_new_revision_does_not_change_the_publishe
         publishing = await create_connector_publishing_store(harness.database)
         await publishing.publish_connector(publication_id)
         reader = DatabasePinnedPortableSourceReader(harness.database)
-        published = await reader.read_pinned_source(connector_id)
+        published = (await reader.read_pinned_bundle(connector_id)).source
         listed = {tool.name for tool in await client.list_tools()}
 
         updated = _payload(await editor.call_tool(_SAVE, {
@@ -1650,7 +1650,7 @@ async def test_saving_and_validating_a_new_revision_does_not_change_the_publishe
         assert validation["status"] == "valid"
         assert updated["source_sha256"] != published.source_sha256
         assert await publishing.is_published(publication_id)
-        assert await reader.read_pinned_source(connector_id) == published
+        assert (await reader.read_pinned_bundle(connector_id)).source == published
         assert {tool.name for tool in await client.list_tools()} == listed
 
 

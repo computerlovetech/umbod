@@ -11,7 +11,6 @@
   import { ConnectorDetailsBrowserRoute, type ConnectorDetailBundle } from '#lib/admin/connector-details-browser-api.js';
   import CapabilityDescriptionOverrideModal from '#lib/components/admin/capability-descriptions/CapabilityDescriptionOverrideModal.svelte';
   import ConnectorCapabilities from '#lib/components/admin/connectors/ConnectorCapabilities.svelte';
-  import ConnectorConfigurationForm from '#lib/components/admin/connectors/ConnectorConfigurationForm.svelte';
   import ConnectorDetailItem from '#lib/components/domains/connectors/ConnectorDetailItem.svelte';
   import ConnectorStatusOverview from './ConnectorStatusOverview.svelte';
   import ConnectorDetailSummary from '#lib/components/domains/connectors/ConnectorDetailSummary.svelte';
@@ -36,12 +35,6 @@
   import { ConnectorListState } from './connector-list-state.svelte';
   import { useToast } from '#lib/components/feedback/index.js';
 
-  type ConnectorListForm = {
-    status?: string;
-    connectorId?: string;
-    errorMessage?: string;
-  };
-
   type SaveFeedback = {
     message: string;
     tone: 'success' | 'warning' | 'error' | 'muted' | 'saving';
@@ -50,7 +43,6 @@
 
   let {
     connectors,
-    form,
     onconfigure,
     selectedConnectorId,
     initialDetail,
@@ -59,7 +51,6 @@
     unavailableKinds
   }: {
     connectors: ConnectorListItem[];
-    form?: ConnectorListForm;
     onconfigure: (connectorId: string) => void;
     selectedConnectorId?: string;
     initialDetail?: ConnectorDetailBundle;
@@ -417,21 +408,6 @@
         {/if}
         {/snippet}
         </ConnectorCapabilities>
-        {#if state.visibleAction === 'configuration'}
-          <section class="configuration-section" aria-labelledby="connector-configuration-heading">
-            <h3 id="connector-configuration-heading">Configure connector</h3>
-            {#if state.selectedConnector.configurationFields}
-              <ConnectorConfigurationForm
-                connector={state.selectedConnector}
-                fields={state.selectedConnector.configurationFields}
-                operation="saveConfiguration"
-                {form}
-              />
-            {:else}
-              <p class="empty-note compact">This connector configuration could not be loaded.</p>
-            {/if}
-          </section>
-        {/if}
       </ConnectorDetailSummary>
       {/if}
     {/snippet}
@@ -457,12 +433,6 @@
   }
 
   .tools-section { min-width: 0; }
-
-  .configuration-section {
-    border-top: 1px solid var(--admin-border);
-    margin-top: 1.5rem;
-    padding-top: 1.25rem;
-  }
 
   .save-tools {
     display: flex;

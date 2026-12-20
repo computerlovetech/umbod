@@ -72,16 +72,6 @@ export class SelectionDetailController<Item, Detail> {
     this.detailProxy.update(selectedId, reconcile);
   };
 
-  replaceItems = (items: Item[]): void => {
-    const hadItems = this.items.length > 0;
-    this.items = items;
-    if (this.validId(this.selectedId) !== null) return;
-    if (!hadItems && this.selectedId !== null && this.allowUnknownSelection) return;
-    const fallbackId = this.firstId();
-    if (fallbackId !== null) this.detailProxy.select(fallbackId);
-    else this.detailProxy.synchronize(null);
-  };
-
   private acceptedId = (selectedId: string | null): string | null =>
     this.allowUnknownSelection && selectedId !== null ? selectedId : this.validId(selectedId);
 

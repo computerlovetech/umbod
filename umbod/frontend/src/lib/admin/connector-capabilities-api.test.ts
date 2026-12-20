@@ -116,32 +116,13 @@ describe('tool exposure', () => {
 });
 
 describe('shared connector capabilities', () => {
-  test.each([
-    new HttpError(409, 'Conflict', { detail: { code: 'unsupported_configuration_schema' } }),
-    new SchemaValidationError('inbound', [])
-  ])('keeps native capabilities available when configuration is unsupported', async (failure): Promise<void> => {
-    const transport = new CapabilityTransport([{ ...native, ...catalogs }, failure]);
-    const result = await loadNativeDetail(new AdminApi(transport), 'a b');
-    expect(result.configurationFields).toBeUndefined();
-    expect(result.detail.tools).toMatchObject([{ operationName: 'run' }]);
-    expect(result.invocationPolicies).toEqual([{ tool_id: 'run', mode: 'ask', revision: 4 }]);
-  });
-
-  test('loads native metadata, activations and policy in one selected catalogue read alongside configuration', async (): Promise<void> => {
-    const transport = new CapabilityTransport([
-      { ...native, ...catalogs },
-      {
-        resource: { kind: 'native', id: 'a b' }, display_name: 'Example', description: 'Example', configured: false,
-        schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
-        values: {}, configured_secrets: [], available_actions: ['validate', 'save'], revision: 'b'.repeat(64)
-      }
-    ]);
+  test('loads native metadata, activations and policy without reading configuration', async (): Promise<void> => {
+    const transport = new CapabilityTransport([{ ...native, ...catalogs }]);
     const result = await loadNativeDetail(new AdminApi(transport), 'a b');
     expect(result.detail.tools).toMatchObject([{ operationName: 'run', label: 'Run', activationStatus: 'enabled', outputSchema: { status: 'not-declared' } }]);
     expect(result.invocationPolicies).toEqual([{ tool_id: 'run', mode: 'ask', revision: 4 }]);
     expect(transport.requests.map(({ path }) => path)).toEqual([
-      '/admin/connectors/native/a%20b/capabilities?include=tools&include=prompts&include=resources',
-      '/admin/connectors/native/a%20b/configuration'
+      '/admin/connectors/native/a%20b/capabilities?include=tools&include=prompts&include=resources'
     ]);
   });
 

@@ -36,8 +36,7 @@ export class MountedDetailProxy<Detail> {
     this.selectedId = id;
     const cached = this.cache.get(id);
     if (cached !== undefined) {
-      this.controller?.abort();
-      this.generation += 1;
+      this.cancelActiveRequest();
       this.mounted = cached;
       this.loading = false;
       this.failed = false;
@@ -74,28 +73,6 @@ export class MountedDetailProxy<Detail> {
 
   read = (id: string): Detail | undefined => this.cache.get(id);
 
-  synchronize = (selectedId: string | null | undefined, detail?: Detail, failed = false): void => {
-    this.controller?.abort();
-    this.controller = null;
-    this.generation += 1;
-    this.selectedId = selectedId ?? null;
-    this.loading = false;
-    this.failed = failed;
-    if (this.selectedId === null) {
-      this.mounted = null;
-      return;
-    }
-    this.requestVersions.set(this.selectedId, (this.requestVersions.get(this.selectedId) ?? 0) + 1);
-    if (detail === undefined) {
-      this.cache.delete(this.selectedId);
-      this.mounted = null;
-      return;
-    }
-    this.cache.set(this.selectedId, detail);
-    this.mounted = detail;
-    this.failed = false;
-  };
-
   update = (id: string, reconcile: (detail: Detail) => Detail): void => {
     const current = this.cache.get(id);
     if (current === undefined) return;
@@ -104,12 +81,19 @@ export class MountedDetailProxy<Detail> {
     if (this.selectedId === id) this.mounted = updated;
   };
 
+  private cancelActiveRequest = (): void => {
+    this.activeRequest = null;
+    this.generation += 1;
+    this.controller?.abort();
+    this.controller = null;
+  };
+
   private load = async (id: string): Promise<Detail | null> => {
     if (this.loader === null) return null;
-    this.controller?.abort();
+    this.cancelActiveRequest();
     const controller = new AbortController();
     this.controller = controller;
-    const generation = ++this.generation;
+    const generation = this.generation;
     const requestVersion = (this.requestVersions.get(id) ?? 0) + 1;
     this.requestVersions.set(id, requestVersion);
     this.loading = true;

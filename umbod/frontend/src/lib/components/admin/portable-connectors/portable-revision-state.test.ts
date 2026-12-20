@@ -409,7 +409,12 @@ test('workspace interlocks an open publication confirmation and configuration ch
   const applying = state.confirm();
   workspace.requestPublication(selected, 'Unpublish');
   expect(workspace.pendingPublication).toBeUndefined();
-  await Promise.all([configuration.check(), configuration.save({ expected_active_revision_id: revisionPair.expected_active_revision_id, http_targets: {} }), runtimeState.saveTools(), runtimeState.changePublication(), state.confirm()]);
+  const input = configuration.validate();
+  if (!input) throw new Error('Expected valid configuration');
+  await Promise.all([
+    configuration.check(), configuration.save(input, { expected_active_revision_id: revisionPair.expected_active_revision_id, http_targets: {} }),
+    runtimeState.saveTools(), runtimeState.changePublication(), state.confirm()
+  ]);
   expect(api.configuration.validate).toHaveBeenCalledTimes(1);
   expect(api.configuration.replace).not.toHaveBeenCalled();
   expect(api.capabilities.patch).not.toHaveBeenCalled();

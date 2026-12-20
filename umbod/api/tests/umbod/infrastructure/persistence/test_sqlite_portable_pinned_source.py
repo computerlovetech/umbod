@@ -56,11 +56,11 @@ async def test_managed_source_uses_the_submitted_revision_after_draft_head_chang
         assert saved == head.receipt
 
         reader = DatabasePinnedPortableSourceReader(runtime.database)
-        assert await reader.read_pinned_source(submitted.connector_id) == PinnedPortableSource(
+        assert (await reader.read_pinned_bundle(submitted.connector_id)).source == PinnedPortableSource(
             pinned.source, pinned.receipt.source_sha256,
         )
         with pytest.raises(ManagedConnectorNotFound):
-            await reader.read_pinned_source(uuid4())
+            await reader.read_pinned_bundle(uuid4())
     finally:
         await runtime.shutdown()
 
@@ -79,6 +79,6 @@ async def test_missing_or_changed_managed_source_fails_closed(tmp_path: Path, re
             async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 await session.delete(REVISION_TABLE, DeleteQuery(revision_filter(str(pinned.receipt.draft_id), str(pinned.receipt.revision_id))))
         with pytest.raises(PinnedPortableSourceUnavailable):
-            await DatabasePinnedPortableSourceReader(runtime.database).read_pinned_source(submitted.connector_id)
+            await DatabasePinnedPortableSourceReader(runtime.database).read_pinned_bundle(submitted.connector_id)
     finally:
         await runtime.shutdown()

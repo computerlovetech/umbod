@@ -231,15 +231,34 @@ function connector(id: string): ConnectorListItem {
 function bundle(id: string): ConnectorDetailBundle {
   return {
     detail: { status: 'ready', connector: { id }, tools: [{ operationName: `${id}-tool`, label: `${id}-tool`, description: '', parameters: [], outputSchema: { status: 'not-declared' }, activationStatus: 'disabled' }] },
-    configurationFields: [],
     promptCatalog: { prompts: [{ name: `${id}-prompt`, description: '', arguments: [], activation_status: 'disabled' }] },
     resourceCatalog: { resources: [{ kind: 'resource', name: `${id}-resource`, description: '', uri: `kb://${id}`, activationStatus: 'disabled' }] }
   };
 }
 
-function renderNative(failed = false): void {
-  component = mount(ConnectorList, { target: document.body, props: { connectors: [connector('a'), connector('b')], selectedConnectorId: 'a', initialDetail: bundle('a'), initialDetailFailed: failed, onconfigure: (): void => {} } });
+function renderNative(failed = false): (connectorId: string) => void {
+  const onconfigure = vi.fn<(connectorId: string) => void>();
+  component = mount(ConnectorList, { target: document.body, props: { connectors: [connector('a'), connector('b')], selectedConnectorId: 'a', initialDetail: bundle('a'), initialDetailFailed: failed, onconfigure } });
+  return onconfigure;
 }
+
+test('Configure closes the native menu and delegates to the selected connector’s dedicated editor', async (): Promise<void> => {
+  vi.spyOn(ConnectorDetailsBrowserRoute.prototype, 'get').mockResolvedValue(bundle('b'));
+  const onconfigure = renderNative();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('b-tool'));
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Open actions for Connector b"]');
+  if (!trigger) throw new Error('Missing native connector actions');
+  trigger.click();
+  await tick();
+  const configure = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'))
+    .find((button) => button.textContent.trim() === 'Configure');
+  if (!configure) throw new Error('Missing Configure action');
+  configure.click();
+  await tick();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(onconfigure).toHaveBeenCalledExactlyOnceWith('b');
+  expect(document.querySelector('form[data-operation="saveConfiguration"]')).toBeNull();
+});
 
 test.each([false, true])('native refreshed data for A reloads shallow-selected B without seeding A detail or failure (%s)', async (failed): Promise<void> => {
   const get = vi.spyOn(ConnectorDetailsBrowserRoute.prototype, 'get').mockResolvedValue(bundle('b'));

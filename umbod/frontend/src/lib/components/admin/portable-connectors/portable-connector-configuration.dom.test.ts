@@ -1,5 +1,6 @@
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, expect, test, vi } from 'vitest';
+import { ConfigurationDraft } from '#lib/components/domains/connectors/portable/configuration-draft.js';
 import { targetEditors } from './target-editors.js';
 import { revisionPair, submittedConnector, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import type { PortableConnectorConfiguration as Configuration } from '#lib/admin/portable-connectors/domain/schemas.js';
@@ -13,6 +14,7 @@ import { PortableConfigurationState } from './portable-configuration-state.svelt
 let component: ReturnType<typeof mount> | undefined;
 
 afterEach(async (): Promise<void> => {
+  vi.restoreAllMocks();
   if (component) await unmount(component);
   component = undefined;
   document.body.replaceChildren();
@@ -71,9 +73,11 @@ test('validates the submitted fields, saves only configuration and reloads the s
   preview.click();
   await tick();
 
+  const validate = vi.spyOn(ConfigurationDraft.prototype, 'validate');
   submit();
   submit();
   await tick();
+  expect(validate).toHaveBeenCalledOnce();
   expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
   expect(replace).toHaveBeenCalledExactlyOnceWith(
     submittedConnector.connector_id, {

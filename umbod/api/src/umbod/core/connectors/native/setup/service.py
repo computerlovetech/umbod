@@ -23,9 +23,10 @@ from umbod.core.connectors.native_setup_schema import (
 )
 from umbod.core.connectors.portable.setup import schema as portable
 from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS, NeedsAttention, SetupFailure
+from umbod.core.connectors.setup_queries import find_setup, key_in_use, purge_setups
 from umbod.core.persistence import (
-    AllFields, Database, DatabaseSession, DeleteQuery, Equals, Field, LessThan, PersistenceBusyError,
-    PersistenceDecodingError, PersistenceOperationError, Query, TransactionMode, Unordered, UpsertCommand,
+    Database, DatabaseSession, Field, PersistenceBusyError, PersistenceDecodingError,
+    PersistenceOperationError, TransactionMode, UpsertCommand,
 )
 
 from .configuration import Snapshot, snapshot
@@ -163,7 +164,7 @@ class NativeSetupService:
         self, setup_id: UUID, settings: dict[str, str], cipher: TextCipher,
     ) -> NativeCandidate:
         async with self._database.read_session() as session:
-            row = await session.find_one(SETUPS, Query(Equals(SETUP_ID, str(setup_id)), AllFields(), Unordered()))
+            row = await find_setup(session, SETUPS, SETUP_ID, setup_id)
             if row is None or not isinstance(row.record.state, Pending) or self._clock().timestamp() >= row.record.expires_at:
                 raise RecheckStatus()
             current = await self._snapshot(session, connector_id=row.record.connector_id)
@@ -184,8 +185,8 @@ class NativeSetupService:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 now = int(self._clock().timestamp())
-                await session.delete(SETUPS, DeleteQuery(LessThan(PURGE_AT, now + 1)))
-                row = await session.find_one(SETUPS, Query(Equals(column, str(key)), AllFields(), Unordered()))
+                await purge_setups(session, SETUPS, PURGE_AT, now)
+                row = await find_setup(session, SETUPS, column, key)
                 if row is None:
                     if isinstance(operation, Prepare):
                         return await self._prepare(session, key, operation, now)
@@ -201,13 +202,9 @@ class NativeSetupService:
     async def _prepare(
         self, session: DatabaseSession, key: UUID, command: Prepare, now: int,
     ) -> NativeResult:
-        server = await session.find_one(downstream.SETUPS, Query(
-            Equals(downstream.IDEMPOTENCY_KEY, str(key)), AllFields(), Unordered(),
-        ))
-        binding = await session.find_one(portable.SETUPS, Query(
-            Equals(portable.IDEMPOTENCY_KEY, str(key)), AllFields(), Unordered(),
-        ))
-        if (server and server.purge_at > now) or (binding and binding.purge_at > now):
+        downstream_reserved = await key_in_use(session, downstream.SETUPS, downstream.IDEMPOTENCY_KEY, key, now)
+        portable_reserved = await key_in_use(session, portable.SETUPS, portable.IDEMPOTENCY_KEY, key, now)
+        if downstream_reserved or portable_reserved:
             return SetupFailure("idempotency_conflict")
         current = await self._snapshot(session, connector_id=command.connector_id)
         if isinstance(current, SetupFailure):

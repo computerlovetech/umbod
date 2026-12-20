@@ -2,6 +2,7 @@ from asyncio import CancelledError, Event, create_task, gather, wait_for
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from hashlib import sha256
 from json import loads
 from typing import Literal
 from uuid import UUID, uuid4
@@ -33,8 +34,9 @@ from umbod.core.connectors.portable.managed.catalog_models import CheckedSetting
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.factory import create_target_readiness
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSourceUnavailable, read_managed_connector
-from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
+from umbod.core.connectors.portable.managed.pinned_source import (
+    DatabasePinnedPortableSourceReader, PinnedPortableSource, PinnedPortableSourceUnavailable, read_managed_connector,
+)
 from umbod.core.connectors.portable.managed.revision_application import AppliedPortableRevision, RevisionApplyError, RevisionApplyErrorCode
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
 from umbod.core.connectors.portable.managed.schema import MANAGED_TOOL_CATALOG_CONNECTOR_ID, MANAGED_TOOL_CATALOG_TABLE
@@ -62,26 +64,28 @@ async def scenario() -> AsyncIterator[RevisionApplyScenario]:
 
 async def test_exact_non_head_switch_retains_identity_and_original_receipt(scenario: RevisionApplyScenario) -> None:
     receipt, original, command = await prepare_apply_scenario(scenario)
-    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
+    before = await scenario.store.read_snapshot(command.connector_id)
+    assert before.active_pin.revision == original
     revised = await scenario.drafts.save_revision(EDITOR, original.draft_id, command.candidate_revision_id, "later head")
     assert isinstance(revised, DraftReceipt)
     stream = DatabaseEventStream(scenario.database)
     checkpoint = (await stream.list_after(0, 20))[-1].sequence
-    before = await scenario.readiness.read_ready_configuration(command.connector_id)
+    reader = DatabasePinnedPortableSourceReader(scenario.database)
+    baseline = await reader.read_pinned_bundle(command.connector_id)
+    assert baseline.source == PinnedPortableSource(BASELINE_SOURCE, original.source_sha256)
 
     result = await scenario.application.apply(EDITOR, command)
 
     assert result == AppliedPortableRevision(command.connector_id, original.revision_id, command.candidate_revision_id)
     current = await scenario.store.read_snapshot(command.connector_id)
     assert current.active_pin.revision.revision_id == command.candidate_revision_id
-    assert isinstance(before, SavedConfigurationGeneration)
-    assert current.configuration.generation != before.generation
-    assert not await scenario.readiness.record_ready(command.connector_id, before.generation)
+    assert current.configuration.generation != before.configuration.generation
+    assert not await scenario.readiness.record_ready(command.connector_id, before.configuration.generation)
     assert current.configuration.values == SAVED_VALUES
     assert scenario.runtime.checked == [SAVED_VALUES]
     assert scenario.runtime.prepared == [CANDIDATE_SOURCE]
-    bundle = await DatabasePinnedPortableSourceReader(scenario.database).read_pinned_bundle(command.connector_id)
-    assert bundle.source.source == CANDIDATE_SOURCE
+    bundle = await reader.read_pinned_bundle(command.connector_id)
+    assert bundle.source == PinnedPortableSource(CANDIDATE_SOURCE, sha256(CANDIDATE_SOURCE.encode()).hexdigest())
     assert bundle.inventory.tools[0].input_schema["required"] == ["recipient"]
     configured = await scenario.catalog.read_configuration(command.connector_id)
     assert configured.connector.name == "Candidate"
@@ -184,8 +188,11 @@ async def test_original_retry_does_not_repair_missing_catalog_after_apply(scenar
         )
 
     assert await scenario.submission.submit(EDITOR, original.draft_id, original.revision_id) == receipt
-    pinned = await DatabasePinnedPortableSourceReader(scenario.database).read_pinned_source(command.connector_id)
-    assert pinned.source == CANDIDATE_SOURCE
+    reader = DatabasePinnedPortableSourceReader(scenario.database)
+    targets = await reader.read_pinned_targets(command.connector_id)
+    assert targets.pin.revision.revision_id == command.candidate_revision_id
+    with pytest.raises(PinnedPortableSourceUnavailable):
+        await reader.read_pinned_bundle(command.connector_id)
     with pytest.raises(RevisionApplyError) as failure:
         await scenario.store.read_snapshot(command.connector_id)
     assert failure.value.code == RevisionApplyErrorCode.NOT_ELIGIBLE
@@ -257,9 +264,9 @@ async def test_rejected_application_has_no_discovery_event(
     reader = DatabasePinnedPortableSourceReader(scenario.database)
     if condition == "unshared":
         with pytest.raises(PinnedPortableSourceUnavailable):
-            await reader.read_pinned_source(command.connector_id)
+            await reader.read_pinned_bundle(command.connector_id)
     else:
-        assert (await reader.read_pinned_source(command.connector_id)).source == BASELINE_SOURCE
+        assert (await reader.read_pinned_bundle(command.connector_id)).source.source == BASELINE_SOURCE
 
 
 def _set_configuration_check_failure(runtime: RevisionTestRuntime, condition: Literal["offline", "check_unavailable"]) -> None:

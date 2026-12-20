@@ -37,12 +37,12 @@ const configurationLoadFailure: ConnectorConfigurationFailedPageData = {
   message: 'Connector configuration could not be loaded'
 };
 
-export async function loadConnectorConfiguration(api: NativeConfiguration, connectorId: string): Promise<ConnectorConfigurationPageData> {
+export async function loadConnectorConfiguration(api: NativeConfiguration, connectorId: string, signal?: AbortSignal): Promise<ConnectorConfigurationPageData> {
   try {
-    const apiResponse = await api.get(connectorId);
+    const apiResponse = await api.get(connectorId, signal);
     return mapConnectorConfigurationApiResponse(apiResponse);
   } catch (error) {
-    if (!isOperationalError(error) && !(error instanceof SchemaValidationError && error.direction === 'inbound')) throw error;
+    if (!isOperationalError(error) && !(error instanceof SyntaxError) && !(error instanceof SchemaValidationError && error.direction === 'inbound')) throw error;
     return configurationLoadFailure;
   }
 }
