@@ -26,7 +26,12 @@ _RULE = {
     "external_value": " Staff ",
     "group_id": "umbod-admins",
 }
-_RESET = {"operation": "reset"}
+_DEFAULT = {
+    "source": "built_in_default",
+    "mappings": [],
+    "revision": "26b32c57f25fc6fa8254313a10b28e788c23e9377f03ea62c0252c608faefa74",
+}
+_RESET = {"operation": "reset", "expected_revision": _DEFAULT["revision"]}
 _UNAVAILABLE = {"detail": {"code": "system_settings_unavailable"}}
 
 
@@ -74,7 +79,12 @@ def client() -> Iterator[TestClient]:
 
 def _set(client: TestClient, *mappings: dict[str, str]) -> dict[str, object]:
     response = client.patch(
-        _PATH, json={"operation": "set", "mappings": mappings}, headers=_ADMIN
+        _PATH,
+        json={
+            "operation": "set", "mappings": mappings,
+            "expected_revision": client.get(_PATH, headers=_ADMIN).json()["revision"],
+        },
+        headers=_ADMIN,
     )
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
@@ -93,19 +103,19 @@ def test_admin_route_returns_uncached_built_in_default(client: TestClient) -> No
 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.json() == {"mappings": [], "source": "built_in_default"}
+    assert response.json() == _DEFAULT
 
 
 def test_registered_groups_are_not_suggested_before_save_or_after_reset(client: TestClient) -> None:
     group_id = " Team / Read "
     _register(client, group_id)
-    assert client.get(_PATH, headers=_ADMIN).json() == {"mappings": [], "source": "built_in_default"}
+    assert client.get(_PATH, headers=_ADMIN).json() == _DEFAULT
 
-    _set(client, {"external_value": "external helpdesk group", "group_id": group_id})
-    reset = client.patch(_PATH, json=_RESET, headers=_ADMIN)
+    saved = _set(client, {"external_value": "external helpdesk group", "group_id": group_id})
+    reset = client.patch(_PATH, json={**_RESET, "expected_revision": saved["revision"]}, headers=_ADMIN)
     assert reset.status_code == 200
     assert reset.headers["Cache-Control"] == "no-store"
-    assert reset.json() == {"mappings": [], "source": "built_in_default"}
+    assert reset.json() == _DEFAULT
     assert client.get(_PATH, headers=_ADMIN).json() == reset.json()
 
 
@@ -116,7 +126,7 @@ def test_top_level_patch_contract_is_discriminated_in_admin_openapi(
     path = schema["paths"]["/system-settings/provider-group-mappings"]
     request = path["patch"]["requestBody"]["content"]["application/json"]["schema"]
     assert request["discriminator"]["propertyName"] == "operation"
-    assert set(request["discriminator"]["mapping"]) == {"set", "reset"}
+    assert set(request["discriminator"]["mapping"]) == {"set", "edit", "reset"}
     schemas = schema["components"]["schemas"]
     mapping = schemas["ProviderGroupMapping"]
     assert set(mapping["required"]) == set(mapping["properties"]) == {"external_value", "group_id"}
@@ -134,11 +144,11 @@ def test_set_preserves_fan_out_literal_fields_and_order(client: TestClient) -> N
         {**_RULE, "external_value": "STAFF"},
     ]
 
-    assert _set(client, *rules) == {"mappings": rules, "source": "admin_override"}
-    assert client.get(_PATH, headers=_ADMIN).json() == {
-        "mappings": rules,
-        "source": "admin_override",
-    }
+    saved = _set(client, *rules)
+    assert saved["revision"] != _DEFAULT["revision"]
+    assert saved["mappings"] == rules
+    assert saved["source"] == "admin_override"
+    assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
 def test_unknown_targets_are_reported_by_index_without_replacing_override(
@@ -150,6 +160,7 @@ def test_unknown_targets_are_reported_by_index_without_replacing_override(
         _PATH,
         json={
             "operation": "set",
+            "expected_revision": saved["revision"],
             "mappings": [
                 _RULE,
                 {**_RULE, "group_id": "private-unregistered-id"},
@@ -185,11 +196,12 @@ def test_invalid_patches_are_sanitized_and_preserve_override(
         ("truncated", b"{"),
         ("invalid-utf8", b'{"operation":"set","mappings":"\xff"}'),
         ("null", b"null"),
-        ("reset-with-mappings", b'{"operation":"reset","mappings":[]}'),
-        ("missing-mappings", b'{"operation":"set"}'),
-        ("object-mappings", b'{"operation":"set","mappings":{}}'),
-        ("null-mappings", b'{"operation":"set","mappings":null}'),
-        ("duplicate-rule", json.dumps({"operation": "set", "mappings": [_RULE, _RULE]})),
+        ("missing-revision", b'{"operation":"reset"}'),
+        ("unknown-edit-key", json.dumps({"operation": "edit", "remove": [_RULE], "extra": 1})),
+        ("reset-with-mappings", '{"operation":"reset","mappings":[]}'),
+        ("missing-mappings", '{"operation":"set"}'),
+        ("object-mappings", '{"operation":"set","mappings":{}}'),
+        ("null-mappings", '{"operation":"set","mappings":null}'),
         ("blank-group", json.dumps({"operation": "set", "mappings": [{**_RULE, "group_id": " \t "}]})),
         ("numeric-group", json.dumps({"operation": "set", "mappings": [{**_RULE, "group_id": 1}]})),
         ("missing-group", json.dumps({"operation": "set", "mappings": [without_group]})),
@@ -203,6 +215,8 @@ def test_invalid_patches_are_sanitized_and_preserve_override(
     ]
     for case, body in cases:
         with subtests.test(case=case):
+            if isinstance(body, str):
+                body = json.dumps({**json.loads(body), "expected_revision": saved["revision"]})
             response = validation_client.patch(
                 _PATH, content=body, headers={**_ADMIN, "Content-Type": "application/json"}
             )
@@ -214,11 +228,44 @@ def test_invalid_patches_are_sanitized_and_preserve_override(
             assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
 
 
+def test_structural_errors_give_safe_guidance_without_disclosing_pairs(
+    validation_client: TestClient, subtests: pytest.Subtests,
+) -> None:
+    _register(validation_client, _RULE["group_id"])
+    saved = _set(validation_client, _RULE)
+    pair = {"external_value": "private-provider-value", "group_id": "private-group"}
+    duplicate = "duplicate_provider_group_mapping", "Include each external_value and group_id pair only once."
+    cases = [
+        ({"operation": "edit"}, "empty_provider_group_mappings_edit", "Supply at least one pair in add or remove."),
+        (
+            {"operation": "edit", "add": [pair], "remove": [pair]},
+            "overlapping_provider_group_mappings", "Do not include the same pair in both add and remove.",
+        ),
+        ({"operation": "edit", "add": [pair, pair]}, *duplicate),
+        ({"operation": "edit", "remove": [pair, pair]}, *duplicate),
+        ({"operation": "set", "mappings": [pair, pair]}, *duplicate),
+    ]
+    for command, code, message in cases:
+        with subtests.test(command=command):
+            body = {**command, "expected_revision": saved["revision"]}
+            response = validation_client.patch(_PATH, json=body, headers=_ADMIN)
+            assert response.status_code == 422
+            assert response.headers["Cache-Control"] == "no-store"
+            (issue,) = response.json()["detail"]
+            assert set(issue) == {"loc", "type", "msg"}
+            assert issue["type"] == code
+            assert issue["msg"] == message
+            assert "private-" not in response.text
+            assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
+
+
 def test_mounted_mapping_patch_redacts_private_fields(client: TestClient) -> None:
-    response = client.patch(_PATH, json={"operation": "reset", "private-field": "private-value"}, headers=_ADMIN)
+    response = client.patch(_PATH, json={**_RESET, "private-field": "private-value"}, headers=_ADMIN)
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
     assert "private-value" not in response.text
+    assert "private-field" not in response.text
+    assert all(issue["msg"] == "Invalid settings request" for issue in response.json()["detail"])
     assert all("input" not in issue for issue in response.json()["detail"])
 
 
@@ -257,8 +304,9 @@ def test_group_deletion_fails_closed_when_transaction_is_unavailable(
 
 def test_reset_releases_mapping_target_for_deletion(client: TestClient) -> None:
     _register(client, "mapping-target")
-    _set(client, {**_RULE, "group_id": "mapping-target"})
-    assert client.patch(_PATH, json=_RESET, headers=_ADMIN).status_code == 200
+    saved = _set(client, {**_RULE, "group_id": "mapping-target"})
+    reset = {**_RESET, "expected_revision": saved["revision"]}
+    assert client.patch(_PATH, json=reset, headers=_ADMIN).status_code == 200
 
     response = client.request("DELETE", _GROUPS, json={"group_id": "mapping-target"}, headers=_ADMIN)
     assert response.status_code == 204
@@ -333,12 +381,67 @@ def test_write_failure_before_commit_preserves_saved_override(
         _register(client, _RULE["group_id"])
         saved = _set(client, _RULE)
         monkeypatch.setattr(runtime.database, "session", fail_before_commit)
-        response = client.patch(_PATH, json=body, headers=_ADMIN)
+        response = client.patch(_PATH, json={**body, "expected_revision": saved["revision"]}, headers=_ADMIN)
 
         assert response.status_code == 503
         assert response.json() == _UNAVAILABLE
         assert response.headers["Cache-Control"] == "no-store"
         assert client.get(_PATH, headers=_ADMIN).json() == saved
+
+
+@pytest.mark.parametrize("revision", [None, 42, "a" * 63, "a" * 65, "A" * 64, "g" * 64, "a" * 64 + "\n"])
+def test_malformed_revision_is_not_a_conflict(client: TestClient, revision: object) -> None:
+    response = client.patch(_PATH, json={**_RESET, "expected_revision": revision}, headers=_ADMIN)
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("command", [
+    {"operation": "set", "mappings": []},
+    {"operation": "edit", "remove": [_RULE]},
+    {"operation": "reset"},
+])
+def test_stale_command_conflicts_before_validation(client: TestClient, command: dict[str, object]) -> None:
+    saved = _set(client)
+    response = client.patch(_PATH, headers=_ADMIN, json={**command, "expected_revision": _DEFAULT["revision"]})
+    assert response.status_code == 409
+    assert response.json() == {"detail": {"code": "provider_group_mappings_revision_conflict"}}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.get(_PATH, headers=_ADMIN).json() == saved
+
+
+@pytest.mark.parametrize(("field", "pair", "expected"), [
+    ("add", _RULE, ("already_mapped", [])),
+    ("remove", {**_RULE, "external_value": "staff"}, ("not_mapped", [])),
+    ("add", {**_RULE, "group_id": "unknown"}, ("unregistered_group", ["group_id"])),
+])
+def test_invalid_edit_identifies_input_index_without_mutation(
+    client: TestClient, field: str, pair: dict[str, str], expected: tuple[str, list[str]]
+) -> None:
+    _register(client, _RULE["group_id"])
+    saved = _set(client, _RULE)
+    valid = {**_RULE, "external_value": "other"} if field == "add" else _RULE
+    command = {"operation": "edit", "expected_revision": saved["revision"], field: [valid, pair]}
+    response = client.patch(_PATH, headers=_ADMIN, json=command)
+    assert response.status_code == 422
+    reason, suffix = expected
+    (issue,) = response.json()["detail"]
+    assert issue["loc"] == ["body", field, 1, *suffix]
+    assert issue["type"] == reason
+    assert client.get(_PATH, headers=_ADMIN).json() == saved
+
+
+def test_removing_last_pair_keeps_empty_override_and_releases_group(client: TestClient) -> None:
+    _register(client, _RULE["group_id"])
+    saved = _set(client, _RULE)
+    command = {"operation": "edit", "expected_revision": saved["revision"], "remove": [_RULE]}
+    response = client.patch(_PATH, headers=_ADMIN, json=command)
+    assert response.status_code == 200
+    assert response.json()["source"] == "admin_override"
+    assert response.json()["mappings"] == []
+    assert response.json()["revision"] != _DEFAULT["revision"]
+    assert client.get(_PATH, headers=_ADMIN).json() == response.json()
+    deletion = client.request("DELETE", _GROUPS, headers=_ADMIN, json={"group_id": _RULE["group_id"]})
+    assert deletion.status_code == 204
 
 
 class UnavailableReadiness:

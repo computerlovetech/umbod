@@ -30,6 +30,7 @@ InspectOperation = INSPECT.request_type
 def _services() -> AdministratorServices:
     return AdministratorServices(
         discovery=AsyncMock(), inspection=AsyncMock(), changes=AsyncMock(), groups=AsyncMock(),
+        provider_group_mappings=AsyncMock(),
         membership_claim="admin_membership", portable=AsyncMock(), personal=AsyncMock(),
         internal=AsyncMock(), setup=AsyncMock(), bindings=AsyncMock(), deletion=AsyncMock(), confirmation=AsyncMock(),
         downstream=AsyncMock(), publication=AsyncMock(), grants=AsyncMock(), skill_sources=AsyncMock(), list_github_app_connections=AsyncMock(), namespace_deletion=AsyncMock(),
@@ -72,6 +73,7 @@ async def test_facade_schema_and_result_round_trip(
             "inspect_portable_revision",
             "read_group_permissions",
             "read_group_grants",
+            "read_provider_group_mappings",
             "read_personal_tools",
             "read_skill_source",
             "read_skill_source_setup",

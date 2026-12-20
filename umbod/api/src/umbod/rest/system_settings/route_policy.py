@@ -17,17 +17,23 @@ from umbod.core.system_settings import (
 )
 from umbod.rest.authentication.deps import ADMIN_AUTHORIZED_STATE_KEY
 
-from .models import InvalidSettingsRequest, SettingsIssue
+from .models import SettingsValidationIssue
+
+_MAPPING_GUIDANCE = {
+    "empty_provider_group_mappings_edit": "Supply at least one pair in add or remove.",
+    "overlapping_provider_group_mappings": "Do not include the same pair in both add and remove.",
+    "duplicate_provider_group_mapping": "Include each external_value and group_id pair only once.",
+}
 
 
-def _issue(location: Sequence[str | int], kind: str) -> SettingsIssue:
+def _issue(location: Sequence[str | int], kind: str) -> SettingsValidationIssue:
     fields = location[:-1] if kind in {"extra_forbidden", "invalid_key"} else location
-    return SettingsIssue(loc=list(fields), type=kind, msg="Invalid settings request")
+    message = _MAPPING_GUIDANCE.get(kind, "Invalid settings request")
+    return SettingsValidationIssue(loc=list(fields), type=kind, msg=message)
 
 
-def _invalid(*issues: SettingsIssue) -> JSONResponse:
-    error = InvalidSettingsRequest(detail=list(issues))
-    return JSONResponse(status_code=422, content=error.model_dump())
+def _invalid(*issues: SettingsValidationIssue) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": [issue.model_dump() for issue in issues]})
 
 
 async def _http_error(request: Request, error: HTTPException) -> Response:

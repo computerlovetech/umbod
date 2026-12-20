@@ -8,6 +8,7 @@ from umbod.core.filesystem import Principal, PrincipalType
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
 from umbod.core.groups.models import RegisterGroup
 from umbod.core.persistence import Database
+from tests.support.provider_group_mappings import set_mappings
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
@@ -139,8 +140,8 @@ def _unseeded_filesystem_client(root: FastAPI) -> Iterator[FilesystemHttp]:
 
 async def _seed_groups(database: Database) -> None:
     await create_group_management(database).register_group(RegisterGroup(group_id="team"))
-    await create_provider_group_mappings_service(database).replace(
-        "administrator",
+    await set_mappings(
+        create_provider_group_mappings_service(database),
         (ProviderGroupMapping(external_value="team", group_id="team"),),
     )
 

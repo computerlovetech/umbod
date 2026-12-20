@@ -125,6 +125,7 @@ from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.system_settings import create_system_settings_service
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
+from tests.support.provider_group_mappings import reset_mappings, set_mappings
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
@@ -430,8 +431,8 @@ async def _session(
                 connector_security={"configuration_secret": _HTTP_SECRET},
             )
             mappings = create_provider_group_mappings_service(database)
-            await mappings.replace(
-                "administrator",
+            await set_mappings(
+                mappings,
                 (
                     ProviderGroupMapping(
                         external_value="external-greetings", group_id=_GROUP
@@ -1573,8 +1574,10 @@ async def test_oidc_membership_withdrawal_during_preparation_prevents_handler_ex
     async with _session(monkeypatch, "connector", "oidc", exposure=exposure) as session:
         mappings = create_provider_group_mappings_service(session.database)
 
+        saved = await mappings.get("administrator")
+
         async def remove_membership() -> None:
-            await mappings.reset("administrator")
+            await reset_mappings(mappings, saved)
 
         session.guest.before_prepare = remove_membership
         if exposure == "codemode":

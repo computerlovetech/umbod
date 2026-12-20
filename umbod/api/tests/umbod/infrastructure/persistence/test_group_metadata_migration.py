@@ -14,6 +14,7 @@ from umbod.core.persistence import Database
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
+    SetProviderGroupMappings,
     create_provider_group_mappings_service,
 )
 from umbod.infrastructure.persistence.sqlite import legacy_schema
@@ -124,7 +125,10 @@ async def test_legacy_sqlite_groups_are_backfilled_and_metadata_survives_reopen(
         assert await _read_instances(reopened.database) == instances
         mappings = create_provider_group_mappings_service(reopened.database)
         assert await mappings.get("administrator") == saved_mappings
-        assert await mappings.replace("administrator", (mapping,)) == saved_mappings
+        assert await mappings.update(
+            "administrator",
+            SetProviderGroupMappings(operation="set", mappings=(mapping,), expected_revision=saved_mappings.revision),
+        ) == saved_mappings
         store = await create_group_permission_store(reopened.database)
         assert (
             tuple(group.group_id for group in await store.list_group_identifiers())

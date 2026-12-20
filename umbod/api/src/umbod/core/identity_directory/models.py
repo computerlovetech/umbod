@@ -68,6 +68,24 @@ class DirectoryScope(DirectoryModel):
     user_search_fields: Literal["profile", "profile_and_subject"] = "profile_and_subject"
 
 
+class DirectoryQuery(DirectoryModel):
+    query: str = Field(
+        default="",
+        max_length=1000,
+        description="Case-insensitive substring. Omit or leave empty to match all.",
+    )
+    limit: int = Field(default=50, ge=1, le=100, description="Maximum results to return.")
+
+    def scoped(self, issuer: str, claim: str) -> DirectoryScope:
+        return DirectoryScope(
+            issuer=issuer, claim=claim, query=self.query, limit=self.limit
+        )
+
+
+class ObservedGroupSearch(DirectoryQuery):
+    pass
+
+
 class GroupPage(DirectoryModel):
     issuer: str
     claim: str

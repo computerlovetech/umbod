@@ -19,14 +19,16 @@ export const providerGroupMappingListSchema = z.array(providerGroupMappingSchema
   });
 });
 
+const revision = z.string().regex(/^[0-9a-f]{64}$/);
+
 export const providerGroupMappingsSchema = z.discriminatedUnion('source', [
-  z.strictObject({ source: z.literal('built_in_default'), mappings: z.tuple([]) }),
-  z.strictObject({ source: z.literal('admin_override'), mappings: providerGroupMappingListSchema })
+  z.strictObject({ source: z.literal('built_in_default'), revision, mappings: z.tuple([]) }),
+  z.strictObject({ source: z.literal('admin_override'), revision, mappings: providerGroupMappingListSchema })
 ]);
 
 export const providerGroupMappingsPatchSchema = z.discriminatedUnion('operation', [
-  z.strictObject({ operation: z.literal('set'), mappings: providerGroupMappingListSchema }),
-  z.strictObject({ operation: z.literal('reset') })
+  z.strictObject({ operation: z.literal('set'), expected_revision: revision, mappings: providerGroupMappingListSchema }),
+  z.strictObject({ operation: z.literal('reset'), expected_revision: revision })
 ]);
 
 export type ProviderGroupMapping = z.infer<typeof providerGroupMappingSchema>;

@@ -30,6 +30,7 @@ from umbod.core.groups import GroupInstance
 from umbod.core.skills import DatabasePublishedSkillReader, PublishedSkillSnapshot, SkillRef
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
+from tests.support.provider_group_mappings import set_mappings
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
@@ -111,8 +112,8 @@ async def publication(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Publica
     try:
         database = runtime.database
         group = await register_skill_group(database, "team")
-        await create_provider_group_mappings_service(database).replace(
-            "administrator", (ProviderGroupMapping(external_value="external", group_id=group.group_id),),
+        await set_mappings(
+            create_provider_group_mappings_service(database), (ProviderGroupMapping(external_value="external", group_id=group.group_id),),
         )
         source = await configure_skill_source(database)
         snapshots = DatabaseSkillSnapshotStore(database)

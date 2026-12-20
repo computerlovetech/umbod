@@ -6,7 +6,7 @@ description: Verified observation capture and administrative directory search.
 
 # Files
 
-- [deps.py](./deps.py) — Request-scoped operations and minimal verified snapshot capture.
+- [deps.py](./deps.py) — Request-scoped directory services, trusted group search configuration and minimal verified snapshot capture.
 - [routes.py](./routes.py) — Bodyless observation and configured-source directory searches.
 
 # Related links

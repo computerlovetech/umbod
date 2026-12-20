@@ -1,11 +1,18 @@
 from umbod.core.persistence import Database
 
 from .models import (
+    EditProviderGroupMappings,
     EffectiveProviderGroupMappings,
-    MappingsSaved,
+    InvalidProviderGroupMappingsEdit,
     ProviderGroupMapping,
     ProviderGroupMappings,
+    ProviderGroupMappingsChange,
+    ProviderGroupMappingsRevisionConflict,
+    ProviderGroupMappingsUpdateResult,
+    ResetProviderGroupMappings,
+    SetProviderGroupMappings,
     UnregisteredMappingGroups,
+    UpdateProviderGroupMappings,
 )
 from .service import ProviderGroupMappingsService
 from .store import (
@@ -14,12 +21,19 @@ from .store import (
 )
 
 __all__ = [
+    "EditProviderGroupMappings",
     "EffectiveProviderGroupMappings",
-    "MappingsSaved",
+    "InvalidProviderGroupMappingsEdit",
     "ProviderGroupMapping",
     "ProviderGroupMappings",
+    "ProviderGroupMappingsChange",
+    "ProviderGroupMappingsRevisionConflict",
     "ProviderGroupMappingsService",
+    "ProviderGroupMappingsUpdateResult",
+    "ResetProviderGroupMappings",
+    "SetProviderGroupMappings",
     "UnregisteredMappingGroups",
+    "UpdateProviderGroupMappings",
     "create_provider_group_mappings_service",
     "read_saved_provider_group_mappings",
 ]

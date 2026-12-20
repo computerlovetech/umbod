@@ -7,8 +7,8 @@ import type { ProviderGroupMappings, ProviderGroupMappingsPatch } from './domain
 const path = '/admin/system-settings/provider-group-mappings';
 const first = { external_value: ' Maintain\n\ufeff', group_id: 'team-a' };
 const second = { ...first, group_id: 'team-b' };
-const saved: ProviderGroupMappings = { mappings: [first, second], source: 'admin_override' };
-const cleared: ProviderGroupMappings = { mappings: [], source: 'built_in_default' };
+const saved: ProviderGroupMappings = { mappings: [first, second], source: 'admin_override', revision: 'a'.repeat(64) };
+const cleared: ProviderGroupMappings = { mappings: [], source: 'built_in_default', revision: 'b'.repeat(64) };
 
 class RecordingTransport implements Transport {
   readonly requests: TransportRequest<unknown>[] = [];
@@ -26,11 +26,11 @@ class RecordingTransport implements Transport {
 
 test('uses the mappings resource with explicit replacements and reset, preserving order and literal values', async (): Promise<void> => {
   const { signal } = new AbortController();
-  const set: ProviderGroupMappingsPatch = { operation: 'set', mappings: [second, first] };
-  const empty: ProviderGroupMappingsPatch = { operation: 'set', mappings: [] };
-  const reset: ProviderGroupMappingsPatch = { operation: 'reset' };
-  const reversed: ProviderGroupMappings = { source: 'admin_override', mappings: set.mappings };
-  const emptyOverride: ProviderGroupMappings = { source: 'admin_override', mappings: empty.mappings };
+  const set: ProviderGroupMappingsPatch = { operation: 'set', expected_revision: saved.revision, mappings: [second, first] };
+  const reversed: ProviderGroupMappings = { source: 'admin_override', mappings: set.mappings, revision: 'c'.repeat(64) };
+  const empty: ProviderGroupMappingsPatch = { operation: 'set', expected_revision: reversed.revision, mappings: [] };
+  const emptyOverride: ProviderGroupMappings = { source: 'admin_override', mappings: empty.mappings, revision: 'd'.repeat(64) };
+  const reset: ProviderGroupMappingsPatch = { operation: 'reset', expected_revision: emptyOverride.revision };
   const transport = new RecordingTransport([saved, reversed, emptyOverride, cleared]);
   const api = new AdminApi(transport).providerGroupMappings;
 
@@ -54,6 +54,10 @@ test('accepts an empty mapping list before any mappings are saved', async (): Pr
 });
 
 test.each([
+  { operation: 'reset', expected_revision: undefined },
+  { operation: 'set', mappings: [], expected_revision: undefined },
+  { operation: 'set', mappings: [], expected_revision: 'A'.repeat(64) },
+  { operation: 'reset', expected_revision: 'a'.repeat(63) },
   { operation: 'reset', mappings: [] },
   { operation: 'set', mappings: [first, first] },
   { operation: 'set', mappings: [{ ...first, group_id: null }] },
@@ -66,11 +70,14 @@ test.each([
 ])('rejects invalid operations before sending a request: %j', async (body): Promise<void> => {
   const fetch = vi.fn<typeof globalThis.fetch>();
   const api = new AdminApi(browserTransport({ fetch })).providerGroupMappings;
-  await expect(api.update(body as ProviderGroupMappingsPatch, new AbortController().signal)).rejects.toMatchObject({ direction: 'outbound' });
+  await expect(api.update({ expected_revision: saved.revision, ...body } as ProviderGroupMappingsPatch, new AbortController().signal)).rejects.toMatchObject({ direction: 'outbound' });
   expect(fetch).not.toHaveBeenCalled();
 });
 
 test.each([
+  { ...saved, revision: undefined },
+  { ...cleared, revision: 'x'.repeat(64) },
+  { ...saved, revision: 'a'.repeat(65) },
   { mappings: [], source: 'unknown_source' },
   { mappings: [], source: 'deployment_default' },
   { mappings: [], source: 'inherited_claim_default' },
@@ -80,7 +87,7 @@ test.each([
   { mappings: [{ ...first, external_value: 1 }], source: 'admin_override' },
   { mappings: [{ ...first, issuer: 'provider', claim: 'team.role' }], source: 'admin_override' }
 ])('rejects invalid responses: %j', async (response): Promise<void> => {
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(response));
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ revision: saved.revision, ...response }));
   const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp' });
   const api = new AdminApi(browserTransport({ fetch, configuration })).providerGroupMappings;
   await expect(api.get(new AbortController().signal)).rejects.toMatchObject({ direction: 'inbound' });

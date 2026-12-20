@@ -13,8 +13,10 @@ from umbod.core.groups import (
 )
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import Database
+from tests.support.provider_group_mappings import set_mappings
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
+    SetProviderGroupMappings,
     UnregisteredMappingGroups,
     create_provider_group_mappings_service,
 )
@@ -36,7 +38,7 @@ async def test_saved_mapping_blocks_both_prepare_and_prepared_delete(database: D
     await groups.register_group(RegisterGroup(group_id="team"))
     prepared = await groups.prepare_delete_group("team", 1)
     assert isinstance(prepared, PreparedGroupDeletion)
-    await settings.replace("administrator", (ProviderGroupMapping(external_value="staff", group_id="team"),))
+    await set_mappings(settings, (ProviderGroupMapping(external_value="staff", group_id="team"),))
 
     assert await groups.prepare_delete_group("team", 1) == GroupMapped()
     assert await groups.delete_prepared_group(prepared) == GroupMapped()
@@ -52,9 +54,11 @@ async def test_concurrent_mapping_save_and_group_delete_cannot_both_succeed(data
     assert isinstance(prepared, PreparedGroupDeletion)
     mapping = ProviderGroupMapping(external_value="staff", group_id="team")
 
+    initial = await settings.get("administrator")
+    change = SetProviderGroupMappings(operation="set", mappings=(mapping,), expected_revision=initial.revision)
     delete_result, save_result = await gather(
         groups.delete_prepared_group(prepared),
-        settings.replace("administrator", (mapping,)),
+        settings.update("administrator", change),
     )
 
     if isinstance(delete_result, GroupDeleted):

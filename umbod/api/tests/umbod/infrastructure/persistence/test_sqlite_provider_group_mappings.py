@@ -1,3 +1,4 @@
+from asyncio import gather
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -6,7 +7,8 @@ import aiosqlite
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
-from umbod.core.groups import RegisterGroup
+from tests.support.provider_group_mappings import set_mappings
+from umbod.core.groups import GroupDeleted, GroupMapped, PreparedGroupDeletion, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import Database
 from umbod.core.system_settings import (
@@ -16,7 +18,11 @@ from umbod.core.system_settings import (
     create_system_settings_service,
 )
 from umbod.core.system_settings.provider_group_mappings import (
+    EditProviderGroupMappings,
     EffectiveProviderGroupMappings,
+    ProviderGroupMappingsRevisionConflict,
+    ResetProviderGroupMappings,
+    SetProviderGroupMappings,
     ProviderGroupMapping,
     UnregisteredMappingGroups,
     create_provider_group_mappings_service,
@@ -46,8 +52,7 @@ async def test_sqlite_persists_empty_override_and_reset_independently_of_approva
         assert default.source is SettingsSource.BUILT_IN_DEFAULT
         assert default.mappings == ()
 
-        saved_mappings = await mappings.replace(_ADMINISTRATOR, ())
-        assert isinstance(saved_mappings, EffectiveProviderGroupMappings)
+        saved_mappings = await set_mappings(mappings, ())
         assert saved_mappings.source is SettingsSource.ADMIN_OVERRIDE
         saved_approval = await approval.set_settings(
             _ADMINISTRATOR,
@@ -60,7 +65,8 @@ async def test_sqlite_persists_empty_override_and_reset_independently_of_approva
         approval = create_system_settings_service(database)
         assert await mappings.get(_ADMINISTRATOR) == saved_mappings
 
-        assert await mappings.reset(_ADMINISTRATOR) == default
+        reset = ResetProviderGroupMappings(operation="reset", expected_revision=saved_mappings.revision)
+        assert await mappings.update(_ADMINISTRATOR, reset) == default
         assert await approval.get_effective_settings(_ADMINISTRATOR) == saved_approval
 
     async with _open_database(path) as database:
@@ -85,18 +91,66 @@ async def test_sqlite_persists_whole_list_replacement_after_reopen(
         )
         mappings = create_provider_group_mappings_service(database)
 
-        await mappings.replace(_ADMINISTRATOR, (first,))
-        saved = await mappings.replace(_ADMINISTRATOR, (second, first))
-        assert isinstance(saved, EffectiveProviderGroupMappings)
-        rejected = await mappings.replace(
-            _ADMINISTRATOR, (first, ProviderGroupMapping(external_value="staff", group_id="unregistered")),
+        await set_mappings(mappings, (first,))
+        saved = await set_mappings(mappings, (second, first))
+        rejected = await mappings.update(
+            _ADMINISTRATOR, SetProviderGroupMappings(
+                operation="set", expected_revision=saved.revision,
+                mappings=(first, ProviderGroupMapping(external_value="staff", group_id="unregistered")),
+            ),
         )
-        assert rejected == UnregisteredMappingGroups(indexes=(1,))
+        assert rejected == UnregisteredMappingGroups(indexes=(1,), field="mappings")
 
     async with _open_database(path) as database:
         mappings = create_provider_group_mappings_service(database)
         assert await mappings.get(_ADMINISTRATOR) == saved
         assert saved.mappings == (second, first)
+
+
+@pytest.mark.asyncio
+async def test_sqlite_concurrent_first_writes_return_winner_and_conflict(tmp_path: Path) -> None:
+    path = tmp_path / "concurrent.sqlite"
+    async with _open_database(path) as first, _open_database(path) as second:
+        await create_group_management(first).register_group(RegisterGroup(group_id="team"))
+        left = create_provider_group_mappings_service(first)
+        right = create_provider_group_mappings_service(second)
+        initial = await left.get(_ADMINISTRATOR)
+        pair = ProviderGroupMapping(external_value="staff", group_id="team")
+        results = await gather(
+            left.update(_ADMINISTRATOR, SetProviderGroupMappings(
+                operation="set", mappings=(), expected_revision=initial.revision,
+            )),
+            right.update(_ADMINISTRATOR, EditProviderGroupMappings(
+                operation="edit", add=(pair,), expected_revision=initial.revision,
+            )),
+        )
+        (winner,) = (result for result in results if isinstance(result, EffectiveProviderGroupMappings))
+        assert results.count(ProviderGroupMappingsRevisionConflict()) == 1
+        assert await left.get(_ADMINISTRATOR) == winner
+        assert await right.get(_ADMINISTRATOR) == winner
+
+
+@pytest.mark.asyncio
+async def test_sqlite_concurrent_delete_and_mapping_cannot_leave_dangling_pair(tmp_path: Path) -> None:
+    path = tmp_path / "deletion.sqlite"
+    async with _open_database(path) as first, _open_database(path) as second:
+        groups = create_group_management(first)
+        await groups.register_group(RegisterGroup(group_id="team"))
+        prepared = await groups.prepare_delete_group("team", 1)
+        assert isinstance(prepared, PreparedGroupDeletion)
+        service = create_provider_group_mappings_service(second)
+        initial = await service.get(_ADMINISTRATOR)
+        pair = ProviderGroupMapping(external_value="staff", group_id="team")
+        edit = EditProviderGroupMappings(operation="edit", add=(pair,), expected_revision=initial.revision)
+        deletion, result = await gather(groups.delete_prepared_group(prepared), service.update(_ADMINISTRATOR, edit))
+        if isinstance(deletion, GroupDeleted):
+            assert result == UnregisteredMappingGroups(indexes=(0,), field="add")
+            assert await service.get(_ADMINISTRATOR) == initial
+        else:
+            assert deletion == GroupMapped()
+            assert isinstance(result, EffectiveProviderGroupMappings)
+            assert result.mappings == (pair,)
+            assert await service.get(_ADMINISTRATOR) == result
 
 
 @pytest.mark.asyncio

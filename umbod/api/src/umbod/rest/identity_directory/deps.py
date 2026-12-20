@@ -7,7 +7,10 @@ from starlette.concurrency import run_in_threadpool
 from umbod.core.callers import AuthenticationProvenance, CallerContext
 from umbod.core.identity_directory.models import IdentityObservation
 from umbod.core.identity_directory.ports import IdentityDirectoryStore
-from umbod.core.identity_directory.service import IdentityObservationService
+from umbod.core.identity_directory.service import (
+    IdentityObservationService,
+    ObservedGroupSearchService,
+)
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.authentication.deps import (
@@ -32,6 +35,19 @@ async def get_identity_directory(
 ) -> IdentityDirectoryStore:
     await factories.persistence_runtime.readiness.ensure_ready()
     return DatabaseIdentityDirectory(factories.persistence_runtime.database)
+
+
+def get_observed_group_search(
+    store: Annotated[IdentityDirectoryStore, Depends(get_identity_directory)],
+    factories: Annotated[
+        ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)
+    ],
+) -> ObservedGroupSearchService:
+    return ObservedGroupSearchService(
+        store=store,
+        issuer=factories.settings.oidc.issuer_url,
+        claim=factories.settings.mcp.permission_group_claim,
+    )
 
 
 def get_observation_service(

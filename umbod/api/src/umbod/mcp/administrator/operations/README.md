@@ -18,6 +18,7 @@ description: Domain handlers and registration for discovery, inspection and chan
 - [deletion.py](./deletion.py) — Direct, human-confirmed removal of downstream MCP and managed portable connectors.
 - [downstream.py](./downstream.py) — Downstream connectivity, authentication and shared discovery.
 - [exposure.py](./exposure.py) — Internal provider exposure and personal tool activation.
+- [provider_group_mappings.py](./provider_group_mappings.py) — Observed group discovery, mapping inspection, reversible updates and the direct-only reset variant.
 - [groups.py](./groups.py) — Membership-independent group metadata, grants and confirmed deletion.
 - [namespaces.py](./namespaces.py) — Shared namespace creation, revision-checked replacement and confirmed deletion.
 

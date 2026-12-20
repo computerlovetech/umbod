@@ -46,6 +46,7 @@ from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.mcp.auth.capability_permissions import PersistedCapabilityAuthority
 from umbod.core.persistence import PersistenceRuntime
+from tests.support.provider_group_mappings import reset_mappings, set_mappings
 from umbod.core.system_settings.provider_group_mappings import ProviderGroupMapping, create_provider_group_mappings_service
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.mcp.auth.group_scope import ALL_MCP_GROUPS, McpGroupScope, OneMcpGroup, SelectedMcpGroups
@@ -114,7 +115,7 @@ async def test_native_authority_rechecks_oidc_mapping_for_the_same_token(
 ) -> None:
     await create_group_management(persistence.database).register_group(RegisterGroup(group_id="internal"))
     mapping = create_provider_group_mappings_service(persistence.database)
-    await mapping.replace("administrator", (_GROUP_RULE,))
+    saved = await set_mappings(mapping, (_GROUP_RULE,))
     ref = ConnectorCapabilityRef("connector", "tool", "read")
     store = await create_group_permission_store(persistence.database)
     await store.update_group_permissions(permission_grants("internal", ("connector",), (ref,)))
@@ -130,7 +131,7 @@ async def test_native_authority_rechecks_oidc_mapping_for_the_same_token(
     )
     async with persistence.database.read_session() as session:
         assert await authority.allows(session, token, ref, allow_connector_grant=False)
-    await mapping.reset("administrator")
+    await reset_mappings(mapping, saved)
     async with persistence.database.read_session() as session:
         assert not await authority.allows(session, token, ref, allow_connector_grant=False)
 
@@ -233,7 +234,7 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
         name="Shared reference", groups=[NamespaceGroupAccess(group_id="internal", access="read")],
     ))
     mapping = create_provider_group_mappings_service(persistence.database)
-    await mapping.replace("administrator", (_GROUP_RULE,))
+    saved = await set_mappings(mapping, (_GROUP_RULE,))
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
     permissions.grant_tool("internal", "connector", "read")
     permissions.grant_tool("internal", "weather", "forecast")
@@ -291,7 +292,7 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
             assert (await client.complete(ref, {"name": "topic", "value": ""})).values == ["suggestion"]
             _assert_wire_resolution(counts, "completion/complete", 1)
 
-        await mapping.reset("administrator")
+        await reset_mappings(mapping, saved)
         visible_tools = {tool.name for tool in await client.list_tools()}
         assert not {"connector_read", "weather_forecast"} & visible_tools
         assert "get_filesystem_node" in visible_tools
@@ -340,7 +341,7 @@ async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_group
     groups = create_group_management(persistence.database)
     for group_id in ("internal", "admin", "publishing"):
         await groups.register_group(RegisterGroup(group_id=group_id))
-    await create_provider_group_mappings_service(persistence.database).replace("administrator", (
+    await set_mappings(create_provider_group_mappings_service(persistence.database), (
         _GROUP_RULE,
         ProviderGroupMapping(external_value="administrators", group_id="admin"),
         ProviderGroupMapping(external_value="publishers", group_id="publishing"),
@@ -452,13 +453,13 @@ async def test_public_mcp_uses_one_live_snapshot_across_access_adapters(
 
             context = MiddlewareContext(message=None, method="tools/list")
             await membership.on_message(context, check_no_membership)
-            await settings_service.replace("administrator", (
+            saved = await set_mappings(settings_service, (
                 _GROUP_RULE, ProviderGroupMapping(external_value="external", group_id="a-team"),
             ))
             await membership.on_message(context, check_snapshot)
             await groups.delete_group("a-team")
             await membership.on_message(context, check_no_membership)
-            await settings_service.reset("administrator")
+            await reset_mappings(settings_service, saved)
             await membership.on_message(context, check_no_membership)
             assert filesystem.capture().groups.group_ids == ()
     finally:
@@ -473,7 +474,7 @@ async def test_cancellation_clears_inherited_membership_without_affecting_anothe
     await groups.register_group(RegisterGroup(group_id="first"))
     await groups.register_group(RegisterGroup(group_id="second"))
     mapping = create_provider_group_mappings_service(persistence.database)
-    await mapping.replace("administrator", tuple(
+    await set_mappings(mapping, tuple(
         ProviderGroupMapping(external_value=f"external-{name}", group_id=name) for name in ("first", "second")
     ))
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
@@ -537,8 +538,8 @@ async def test_google_normalized_claim_without_issuer_cannot_grant_groups(
     settings = load_app_config_without_env_file()
     email = "member@example.test"
     await create_group_management(persistence.database).register_group(RegisterGroup(group_id="internal"))
-    await create_provider_group_mappings_service(persistence.database).replace(
-        "administrator", (ProviderGroupMapping(external_value=email, group_id="internal"),),
+    await set_mappings(
+        create_provider_group_mappings_service(persistence.database), (ProviderGroupMapping(external_value=email, group_id="internal"),),
     )
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("email",))
     server = await build_test_server(settings, persistence, permissions)

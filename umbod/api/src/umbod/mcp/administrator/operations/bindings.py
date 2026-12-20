@@ -20,6 +20,7 @@ from umbod.mcp.connector_setup_inspection import PortableSetup, portable_setup
 from umbod.mcp.administrator.operation_results import PortableState
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.registry import Interaction, change
+from umbod.mcp.administrator.confirmation import CONFIRMATION_UNAVAILABLE_WITH_UI
 from umbod.mcp.administrator.services import AdministratorServices, BindingMetadata
 from umbod.mcp.elicitation import ConfirmationOperation
 from umbod.mcp.responses.progress import operation_rejected_before_work
@@ -136,6 +137,7 @@ async def delete(
     decision = await services.confirmation.require(
         principal, request, operation=_CONFIRMATION, prompt=prompt, error_prefix="portable_binding_deletion",
         denial="Binding deletion requires fresh human approval. The binding was not deleted.",
+        unavailable=CONFIRMATION_UNAVAILABLE_WITH_UI,
     )
     if isinstance(decision, InputRequiredResult):
         return decision

@@ -16,6 +16,7 @@ from tests.support.connector_grant_http import patch_connector_grants
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.exposure import change_exposure, visible_search_matches
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
+from live_runtime_tests.support.provider_group_mappings import MAPPINGS, restore_mappings
 
 ISSUER = "https://personal-runtime.kind.invalid"
 INITIAL_TOOLS = ("echo_owner", "exclusive_alice")
@@ -365,14 +366,15 @@ async def test_rediscovery_restores_unavailable_tool_without_new_approval_or_gra
 def mapped_member(admin: httpx2.Client, connector_id: str) -> Iterator[tuple[httpx2.Client, str]]:
     group = "sales-" + uuid4().hex[:12]
     groups = "/api/admin/groups"
-    mappings = "/api/admin/system-settings/provider-group-mappings"
-    original = checked(admin.get(mappings))["mappings"]
-    updated = [*original, {"external_value": "members", "group_id": group}]
+    original = checked(admin.get(MAPPINGS))
     with ExitStack() as cleanup:
         checked(admin.post(groups, json={"group_id": group}), 204)
         cleanup.callback(delete_group, admin, group)
-        set_mappings(admin, updated)
-        cleanup.callback(set_mappings, admin, original)
+        saved = checked(admin.patch(MAPPINGS, json={
+            "operation": "edit", "expected_revision": original["revision"],
+            "add": [{"external_value": "members", "group_id": group}],
+        }))
+        cleanup.callback(restore_mappings, admin, original, saved["revision"])
         cleanup.callback(patch_connector_grants, admin, group, {
             "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             "capabilities": tool_grants(connector_id, "disabled", ("echo_owner",)),
@@ -386,10 +388,6 @@ def mapped_member(admin: httpx2.Client, connector_id: str) -> Iterator[tuple[htt
 
 def delete_group(admin: httpx2.Client, group: str) -> None:
     checked(admin.request("DELETE", "/api/admin/groups", json={"group_id": group}), 204)
-
-
-def set_mappings(admin: httpx2.Client, mappings: list[dict[str, str]]) -> None:
-    checked(admin.patch("/api/admin/system-settings/provider-group-mappings", json={"operation": "set", "mappings": mappings}))
 
 
 async def search(client: Client[Any], operation: str) -> set[str]:

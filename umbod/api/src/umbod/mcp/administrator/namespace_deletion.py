@@ -20,7 +20,7 @@ from umbod.mcp.elicitation import ConfirmationOperation
 from umbod.mcp.responses.progress import operation_rejected_before_work
 from umbod.mcp.tools.errors import BuiltinToolRejected, operation_rejected
 
-from .confirmation import AdministratorConfirmation
+from .confirmation import CONFIRMATION_UNAVAILABLE_WITH_UI, AdministratorConfirmation
 
 
 _CONFIRMATION = ConfirmationOperation(
@@ -91,6 +91,7 @@ class AdministratorNamespaceDeletion:
             principal, request, operation=_CONFIRMATION, prompt=_prompt(target),
             error_prefix="namespace_deletion",
             denial="Namespace deletion requires fresh human approval. The namespace was not deleted.",
+            unavailable=CONFIRMATION_UNAVAILABLE_WITH_UI,
         )
         if isinstance(decision, InputRequiredResult):
             return decision

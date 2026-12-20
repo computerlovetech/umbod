@@ -9,7 +9,14 @@ from pydantic import ValidationError
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.identity_directory import InMemoryIdentityDirectory
 from umbod.core.groups.stores.composition import create_group_management
-from umbod.core.identity_directory.models import DirectoryScope, IdentityObservation
+from umbod.core.identity_directory import (
+    DirectoryScope,
+    GroupPage,
+    IdentityObservation,
+    ObservedGroup,
+    ObservedGroupSearch,
+    ObservedGroupSearchService,
+)
 from umbod.core.identity_directory.ports import IdentityDirectoryStore
 from umbod.core.identity_directory.service import IdentityObservationService
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
@@ -169,6 +176,40 @@ async def test_group_search_is_literal_case_insensitive_exact_and_scoped(
     assert [group.value for group in page.groups] == ["A%_"]
     assert page.has_more
     assert not (await store.search_groups(scope(query="absent"))).has_more
+
+
+@pytest.mark.asyncio
+async def test_observed_group_search_returns_exact_values_from_configured_source() -> None:
+    store = InMemoryIdentityDirectory()
+    await store.observe(observation(groups=(" Team/a ", "team", "other")))
+    later = NOW + timedelta(minutes=5)
+    await store.observe(observation(groups=(" Team/a ",), observed_at=later))
+    await store.observe(observation(issuer="other", groups=("  Team/hidden",)))
+    await store.observe(observation(claim="admins", groups=("  Team/admin",)))
+    service = ObservedGroupSearchService(store, "https://issuer", "permissions")
+
+    page = await service.search(ObservedGroupSearch(query="EAM", limit=1))
+
+    assert page == GroupPage(
+        issuer="https://issuer",
+        claim="permissions",
+        groups=(ObservedGroup(value=" Team/a ", first_seen_at=NOW, last_seen_at=later),),
+        has_more=True,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("issuer,claim", [("", "permissions"), ("https://issuer", " ")])
+async def test_blank_group_search_scope_never_broadens_results(
+    directory_database: Database, issuer: str, claim: str
+) -> None:
+    store = DatabaseIdentityDirectory(directory_database)
+    await store.observe(observation())
+    service = ObservedGroupSearchService(store, issuer, claim)
+
+    assert await service.search(ObservedGroupSearch()) == GroupPage(
+        issuer=issuer, claim=claim, groups=(), has_more=False
+    )
 
 
 @pytest.mark.asyncio

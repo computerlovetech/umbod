@@ -3,11 +3,12 @@ from .models import (
     GroupPage,
     IdentityObservation,
     ObservedGroup,
+    ObservedGroupSearch,
     ObservedUser,
     UserPage,
 )
 from .ports import IdentityDirectoryStore
-from .service import IdentityObservationService
+from .service import IdentityObservationService, ObservedGroupSearchService
 
 __all__ = [
     "DirectoryScope",
@@ -16,6 +17,8 @@ __all__ = [
     "IdentityObservation",
     "IdentityObservationService",
     "ObservedGroup",
+    "ObservedGroupSearch",
+    "ObservedGroupSearchService",
     "ObservedUser",
     "UserPage",
 ]

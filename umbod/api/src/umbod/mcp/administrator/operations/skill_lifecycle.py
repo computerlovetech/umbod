@@ -14,6 +14,7 @@ from umbod.core.skills.sources import SkillImportConflict, SkillSourceReadFailur
 from umbod.core.skills.summaries import PublishedSkillSyncResponse
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.registry import Interaction, change, inspect
+from umbod.mcp.administrator.confirmation import CONFIRMATION_UNAVAILABLE_WITH_UI
 from umbod.mcp.administrator.services import AdministratorServices
 from umbod.mcp.administrator.skill_sources import reject_skill_failure
 from umbod.mcp.elicitation import ConfirmationOperation
@@ -94,6 +95,7 @@ async def delete(
             "Users lose access. This does not delete upstream content or saved connections."
         ),
         denial="Skill source deletion requires fresh human approval. The source was not deleted.",
+        unavailable=CONFIRMATION_UNAVAILABLE_WITH_UI,
     )
     if isinstance(decision, InputRequiredResult):
         return decision

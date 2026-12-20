@@ -405,6 +405,11 @@ async def test_unavailable_administrator_tools_cannot_be_called(
         assert await client.list_tools() == []
         portable = {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}
         for tool, request in (
+            ("admin_discover", {"operation": "search_observed_groups"}),
+            ("admin_inspect", {"operation": "read_provider_group_mappings"}),
+            ("admin_apply", {"operation": "update_provider_group_mappings", "change": {
+                "operation": "set", "expected_revision": "a" * 64, "mappings": [],
+            }}),
             ("admin_inspect", INSPECT_MISSING),
             ("admin_inspect", {**INSPECT_MISSING, "connector": portable}),
             ("admin_apply", {**update_connector([policy_operation("tool")]), "connector": portable}),
@@ -438,6 +443,8 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
         ("admin_discover", (
             {"operation": "list_connectors"},
             {"operation": "list_groups"},
+            {"operation": "search_observed_groups"},
+            {"operation": "search_observed_groups", "query": "Team", "limit": 1},
             {"operation": "list_permission_targets"},
             {"operation": "list_github_app_connections"},
             {"operation": "list_skill_source_types"},
@@ -461,6 +468,7 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "read_personal_tools", "connector_id": "personal"},
             {"operation": "read_group_permissions", "group_id": " Team "},
             {"operation": "read_group_grants", "group_id": " Team "},
+            {"operation": "read_provider_group_mappings"},
             {"operation": "validate_skill_source", "source": {
                 "type": "github", "name": "Skills", "config": {
                     "repository_url": "https://github.com/example/skills", "ref": "main", "directory": ".", "access": {"type": "public"},
@@ -508,6 +516,16 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "create_group", "group_id": "ops", "label": "Operations", "description": "Read-only operational insight"},
             {"operation": "update_group", "group_id": "ops", "label": "Operations", "description": "", "expected_revision": 1},
             {"operation": "delete_group", "group_id": "ops", "expected_revision": 1},
+            {"operation": "update_provider_group_mappings", "change": {
+                "operation": "set", "expected_revision": "a" * 64, "mappings": [],
+            }},
+            {"operation": "update_provider_group_mappings", "change": {
+                "operation": "edit", "expected_revision": "a" * 64,
+                "add": [{"external_value": " Team ", "group_id": "ops"}],
+            }},
+            {"operation": "update_provider_group_mappings", "reset": {
+                "operation": "reset", "expected_revision": "a" * 64,
+            }},
             {"operation": "patch_group_grant", "group_id": "ops", "instance_id": "a" * 32,
              "patch": {"operation": "grant", "resource": {"kind": "connector", "connector_id": "operations"}, "action": "access"}},
             {"operation": "update_connector_configuration", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"},

@@ -1,81 +1,133 @@
 from asyncio import CancelledError
+from collections.abc import AsyncIterator
 from functools import partial
 from typing import Never
 
 import pytest
+import pytest_asyncio
 
-from tests.persistence_runtime import create_inmemory_runtime
-from umbod.core.persistence import TransactionMode
-from umbod.core.system_settings import (
-    SettingsNotConfigured,
-    SettingsSource,
-    SettingsStorageUnavailable,
-)
+from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory_runtime
+from tests.support.provider_group_mappings import set_mappings
+from umbod.core.groups import RegisterGroup
+from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.persistence import Database, TransactionMode
+from umbod.core.system_settings import SettingsPermissionDenied, SettingsSource
 from umbod.core.system_settings.provider_group_mappings import (
-    MappingsSaved,
+    EditProviderGroupMappings,
+    EffectiveProviderGroupMappings,
     ProviderGroupMapping,
     ProviderGroupMappings,
+    ProviderGroupMappingsRevisionConflict,
     ProviderGroupMappingsService,
+    ResetProviderGroupMappings,
+    SetProviderGroupMappings,
     UnregisteredMappingGroups,
     create_provider_group_mappings_service,
 )
 
 _ADMINISTRATOR = "administrator"
-_GROUP_ID = "team"
-_RULE = ProviderGroupMapping(
-    external_value="staff",
-    group_id=_GROUP_ID,
-)
+_RULE = ProviderGroupMapping(external_value="staff", group_id="team")
+_SECOND = ProviderGroupMapping(external_value="staff", group_id="other")
+_THIRD = ProviderGroupMapping(external_value=" Ståff ", group_id="team")
 
 
-class MemoryMappings:
-    def __init__(self, settings: ProviderGroupMappings | SettingsNotConfigured) -> None:
-        self._settings = settings
-
-    async def read(self) -> ProviderGroupMappings | SettingsNotConfigured:
-        return self._settings
-
-    async def replace(self, mappings: ProviderGroupMappings) -> MappingsSaved | UnregisteredMappingGroups:
-        self._settings = mappings
-        return MappingsSaved()
-
-    async def reset(self) -> None:
-        self._settings = SettingsNotConfigured.UNSET
+@pytest_asyncio.fixture
+async def database() -> AsyncIterator[Database]:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        groups = create_group_management(runtime.database)
+        for group_id in ("team", "other"):
+            await groups.register_group(RegisterGroup(group_id=group_id))
+        yield runtime.database
+    finally:
+        await runtime.shutdown()
 
 
-class UnavailableMappings(MemoryMappings):
-    async def read(self) -> ProviderGroupMappings:
-        raise SettingsStorageUnavailable()
+@pytest.fixture
+def service(database: Database) -> ProviderGroupMappingsService:
+    return create_provider_group_mappings_service(database)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mappings", [(), (_RULE,)])
-async def test_save_and_idempotent_reset(mappings: ProviderGroupMappings) -> None:
-    service = ProviderGroupMappingsService(MemoryMappings(SettingsNotConfigured.UNSET))
+async def test_save_and_idempotent_reset(
+    service: ProviderGroupMappingsService, mappings: ProviderGroupMappings
+) -> None:
     initial = await service.get(_ADMINISTRATOR)
     assert initial.mappings == ()
     assert initial.source is SettingsSource.BUILT_IN_DEFAULT
 
-    saved = await service.replace(_ADMINISTRATOR, mappings)
-    assert not isinstance(saved, UnregisteredMappingGroups)
+    saved = await set_mappings(service, mappings)
     assert saved.mappings == mappings
     assert saved.source is SettingsSource.ADMIN_OVERRIDE
+    assert saved.revision != initial.revision
     assert await service.get(_ADMINISTRATOR) == saved
+    assert await set_mappings(service, mappings) == saved
 
-    assert await service.reset(_ADMINISTRATOR) == initial
-    assert await service.reset(_ADMINISTRATOR) == initial
+    reset = ResetProviderGroupMappings(operation="reset", expected_revision=saved.revision)
+    assert await service.prepare_reset(_ADMINISTRATOR, reset) == saved
+    assert await service.update(_ADMINISTRATOR, reset) == initial
+    unchanged = ResetProviderGroupMappings(operation="reset", expected_revision=initial.revision)
+    assert await service.prepare_reset(_ADMINISTRATOR, unchanged) == initial
+    assert await service.update(_ADMINISTRATOR, unchanged) == initial
     assert await service.get(_ADMINISTRATOR) == initial
 
 
 @pytest.mark.asyncio
-async def test_storage_failure_is_not_an_unset_override() -> None:
-    service = ProviderGroupMappingsService(UnavailableMappings(SettingsNotConfigured.UNSET))
-    with pytest.raises(SettingsStorageUnavailable):
-        await service.get(_ADMINISTRATOR)
+async def test_reviewed_reset_cannot_delete_reordered_mappings(service: ProviderGroupMappingsService) -> None:
+    saved = await set_mappings(service, (_RULE, _THIRD))
+    reset = ResetProviderGroupMappings(operation="reset", expected_revision=saved.revision)
+    assert await service.prepare_reset(_ADMINISTRATOR, reset) == saved
+    reordered = await set_mappings(service, (_THIRD, _RULE))
+    assert reordered.revision != saved.revision
+    assert await service.prepare_reset(_ADMINISTRATOR, reset) == ProviderGroupMappingsRevisionConflict()
+    assert await service.update(_ADMINISTRATOR, reset) == ProviderGroupMappingsRevisionConflict()
+    assert await service.get(_ADMINISTRATOR) == reordered
+    assert await set_mappings(service, saved.mappings) == saved
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["get", "replace", "reset"])
+async def test_edit_preserves_survivors_and_appends_exact_pairs_in_order(service: ProviderGroupMappingsService) -> None:
+    saved = await set_mappings(service, (_THIRD, _SECOND, _RULE))
+    new = ProviderGroupMapping(external_value="STAFF", group_id="team")
+    another = ProviderGroupMapping(external_value=" Ståff ", group_id="other")
+    edit = EditProviderGroupMappings(
+        operation="edit", expected_revision=saved.revision, remove=(_SECOND,), add=(new, another)
+    )
+    result = await service.update(_ADMINISTRATOR, edit)
+    assert isinstance(result, EffectiveProviderGroupMappings)
+    assert result.mappings == (_THIRD, _RULE, new, another)
+    assert result == await service.get(_ADMINISTRATOR)
+
+
+@pytest.mark.asyncio
+async def test_unregistered_survivor_identified_by_original_index(
+    service: ProviderGroupMappingsService, database: Database
+) -> None:
+    saved = await set_mappings(service, (_RULE, _SECOND))
+    await create_group_management(database).delete_group("other")
+    edit = EditProviderGroupMappings(
+        operation="edit", expected_revision=saved.revision, remove=(_RULE,), add=(_THIRD,)
+    )
+    assert await service.update(_ADMINISTRATOR, edit) == UnregisteredMappingGroups(indexes=(1,), field="mappings")
+    assert await service.get(_ADMINISTRATOR) == saved
+
+
+@pytest.mark.asyncio
+async def test_only_administrators_can_review_or_change_mappings(service: ProviderGroupMappingsService) -> None:
+    saved = await set_mappings(service, (_RULE,))
+    reset = ResetProviderGroupMappings(operation="reset", expected_revision=saved.revision)
+    with pytest.raises(SettingsPermissionDenied):
+        await service.get("member")
+    with pytest.raises(SettingsPermissionDenied):
+        await service.prepare_reset("member", reset)
+    with pytest.raises(SettingsPermissionDenied):
+        await service.update("member", reset)
+    assert await service.get(_ADMINISTRATOR) == saved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["get", "set", "reset"])
 @pytest.mark.parametrize("failure_type", [OSError, CancelledError])
 async def test_storage_boundary_propagates_unexpected_failures_and_cancellation(
     operation: str,
@@ -86,8 +138,12 @@ async def test_storage_boundary_propagates_unexpected_failures_and_cancellation(
     service = create_provider_group_mappings_service(runtime.database)
     invoke = {
         "get": partial(service.get, _ADMINISTRATOR),
-        "replace": partial(service.replace, _ADMINISTRATOR, ()),
-        "reset": partial(service.reset, _ADMINISTRATOR),
+        "set": partial(service.update, _ADMINISTRATOR, SetProviderGroupMappings(
+            operation="set", expected_revision="a" * 64, mappings=()
+        )),
+        "reset": partial(service.update, _ADMINISTRATOR, ResetProviderGroupMappings(
+            operation="reset", expected_revision="a" * 64
+        )),
     }[operation]
     failure = failure_type("injected failure")
 

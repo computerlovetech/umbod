@@ -119,9 +119,13 @@ class SettingsStorageError(Model):
     detail: SettingsUnavailable
 
 
-class SettingsIssue(Model):
+class SettingsValidationIssue(Model):
     loc: list[str | int]
     type: str
+    msg: str
+
+
+class SettingsIssue(SettingsValidationIssue):
     msg: Literal["Invalid settings request"]
 
 

@@ -12,6 +12,7 @@ from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingErro
 from umbod.core.responses import RetryAdvice
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.registry import Interaction, change
+from umbod.mcp.administrator.confirmation import CONFIRMATION_UNAVAILABLE_WITH_UI
 from umbod.mcp.administrator.services import AdministratorServices
 from umbod.mcp.connector_setup_contracts import DownstreamReference
 from umbod.mcp.elicitation import ConfirmationOperation
@@ -84,6 +85,7 @@ async def delete(
     decision = await services.confirmation.require(
         principal, target, operation=_CONFIRMATION, prompt=_prompt(target), error_prefix="connector_deletion",
         denial="Connector deletion requires fresh human approval. The connector was not deleted.",
+        unavailable=CONFIRMATION_UNAVAILABLE_WITH_UI,
     )
     if isinstance(decision, InputRequiredResult):
         return decision

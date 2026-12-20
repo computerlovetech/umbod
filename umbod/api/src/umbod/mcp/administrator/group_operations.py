@@ -28,7 +28,7 @@ from umbod.mcp.elicitation import ConfirmationOperation, McpConfirmation
 from umbod.mcp.responses.progress import operation_rejected_before_work
 from umbod.mcp.tools.errors import BuiltinToolRejected, operation_rejected
 
-from .confirmation import AdministratorConfirmation
+from .confirmation import CONFIRMATION_UNAVAILABLE_WITH_UI, AdministratorConfirmation
 
 
 _DELETE_CONFIRMATION = ConfirmationOperation(
@@ -147,6 +147,7 @@ class AdministratorGroupOperations:
             principal, binding, operation=_DELETE_CONFIRMATION, prompt=_prompt(target),
             error_prefix="group_deletion",
             denial="Group deletion requires fresh, explicit human confirmation. The group was not deleted.",
+            unavailable=CONFIRMATION_UNAVAILABLE_WITH_UI,
         )
         if isinstance(decision, InputRequiredResult):
             return decision

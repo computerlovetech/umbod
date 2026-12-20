@@ -1,9 +1,19 @@
 import logging
 
-from .models import IdentityObservation
+from .models import GroupPage, IdentityObservation, ObservedGroupSearch
 from .ports import IdentityDirectoryStore
 
 logger = logging.getLogger(__name__)
+
+
+class ObservedGroupSearchService:
+    def __init__(self, store: IdentityDirectoryStore, issuer: str, claim: str) -> None:
+        self._store = store
+        self._issuer = issuer
+        self._claim = claim
+
+    async def search(self, search: ObservedGroupSearch) -> GroupPage:
+        return await self._store.search_groups(search.scoped(self._issuer, self._claim))
 
 
 class IdentityObservationService:

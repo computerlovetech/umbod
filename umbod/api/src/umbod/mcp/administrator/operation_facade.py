@@ -10,6 +10,7 @@ from umbod.core.administrator.connector_configuration import AdministratorPrinci
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
+from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
 from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, operation_rejected
 from umbod.proxies import Model
@@ -31,7 +32,7 @@ class AdministratorOperationFacade:
         operation_started()
         try:
             yield principal
-        except AdministratorAccessDenied:
+        except (AdministratorAccessDenied, SettingsPermissionDenied):
             operation_rejected_before_work()
             message = "Administrator membership is required."
             raise BuiltinToolAuthorizationDenied(
@@ -39,6 +40,12 @@ class AdministratorOperationFacade:
                 details=ToolErrorDetails(
                     code="administrator_access_denied", message=message, issues=()
                 ),
+            ) from None
+        except SettingsStorageUnavailable:
+            raise operation_rejected(
+                "settings_storage_unavailable",
+                "Settings storage is unavailable. Inspect current settings before retrying.",
+                RetryAdvice.INSPECT_BEFORE_RETRY,
             ) from None
         except ManagedCatalogUnavailable:
             raise operation_rejected(

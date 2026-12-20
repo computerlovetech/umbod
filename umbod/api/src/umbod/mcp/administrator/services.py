@@ -19,6 +19,7 @@ from .group_operations import AdministratorGroupOperations
 from .internal_exposure import InternalExposureOperations
 from .personal_tools import PersonalToolOperations
 from .portable import PortableOperations
+from .provider_group_mappings import AdministratorProviderGroupMappings
 from .publication import PublicationOperations
 from .skill_sources import SkillSourceOperations
 
@@ -43,6 +44,7 @@ class AdministratorServices:
     bindings: BindingManagement[BindingMetadata]
     confirmation: AdministratorConfirmation
     grants: AdministratorGrantOperations
+    provider_group_mappings: AdministratorProviderGroupMappings
     namespace_deletion: AdministratorNamespaceDeletion
     skill_sources: SkillSourceOperations
     list_github_app_connections: ListGitHubAppConnections

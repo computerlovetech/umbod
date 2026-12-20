@@ -1,3 +1,4 @@
+import asyncio
 import os
 import ssl
 from contextlib import AsyncExitStack, ExitStack
@@ -12,11 +13,12 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.filesystem.contracts import FILESYSTEM, checked_summary, tool_payload, wait_for_filesystem_tools
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN, caller_namespaces
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
+from live_runtime_tests.support.provider_group_mappings import MAPPINGS, restore_mappings
 
 pytestmark = pytest.mark.live_unmapped_identity
 
 GROUPS = "/api/admin/groups"
-MAPPINGS = "/api/admin/system-settings/provider-group-mappings"
+CONFLICT = "provider_group_mappings_revision_conflict"
 DIRECT_GROUP = "members"
 ADMIN_GROUP = "admin"
 
@@ -87,12 +89,37 @@ def mapping(external_value: str, group_id: str) -> dict[str, str]:
     return {"external_value": external_value, "group_id": group_id}
 
 
-def set_overrides(
-    writer: httpx2.Client, reader: httpx2.Client, mappings: list[dict[str, str]],
+async def admin_result(admin: Client[Any], tool: str, operation: str, **fields: Any) -> dict[str, Any]:
+    response = await admin.call_tool(tool, {"request": {"operation": operation, **fields}})
+    assert response.structured_content is not None
+    envelope = response.structured_content["result"]
+    assert envelope["operation"] == operation
+    return envelope["result"]
+
+
+async def assert_observed_member(member: httpx2.Client, rest: httpx2.Client, admin: Client[Any]) -> None:
+    checked(member.post("/api/me/identity-observations"), 204)
+    search = {"query": DIRECT_GROUP.upper(), "limit": 1}
+    async with asyncio.timeout(15):
+        while True:
+            observed = checked(rest.get("/api/admin/identity-directory/groups", params=search))
+            if observed["groups"]:
+                break
+            await asyncio.sleep(0.1)
+    assert [group["value"] for group in observed["groups"]] == [DIRECT_GROUP]
+    assert await admin_result(admin, "admin_discover", "search_observed_groups", **search) == observed
+
+
+async def assert_stale_mcp_edit(
+    admin: Client[Any], stale_revision: str, current: dict[str, Any],
 ) -> None:
-    saved = checked(writer.patch(MAPPINGS, json={"operation": "set", "mappings": mappings}))
-    assert saved == {"source": "admin_override", "mappings": mappings}
-    assert checked(reader.get(MAPPINGS)) == saved
+    rejected = await admin.call_tool("admin_apply", {"request": {
+        "operation": "update_provider_group_mappings",
+        "change": {"operation": "set", "expected_revision": stale_revision, "mappings": []},
+    }}, raise_on_error=False)
+    assert rejected.is_error
+    assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == CONFLICT
+    assert await admin_result(admin, "admin_inspect", "read_provider_group_mappings") == current
 
 
 @pytest.mark.asyncio
@@ -118,7 +145,8 @@ async def test_provider_group_overrides_change_live_access_across_api_and_mcp_wo
         roots = prepare_membership_namespaces(http, primary_admin, test_id, (DIRECT_GROUP, mapped_group, ADMIN_GROUP))
         direct_root, mapped_root, admin_root = (roots[group] for group in (DIRECT_GROUP, mapped_group, ADMIN_GROUP))
         original = checked(secondary_admin.get(MAPPINGS))
-        assert original == {"source": "built_in_default", "mappings": []}
+        assert original["source"] == "built_in_default"
+        assert original["mappings"] == []
         assert checked(primary_admin.get(MAPPINGS)) == original
 
         member_mcps = [await mcp.enter_async_context(
@@ -138,25 +166,49 @@ async def test_provider_group_overrides_change_live_access_across_api_and_mcp_wo
         administrator_discovery = {"request": {"operation": "list_connectors"}}
         assert not (await administrator.call_tool("admin_discover", administrator_discovery)).is_error
         denied_edit = member_apis[0].patch(
-            MAPPINGS, json={"operation": "set", "mappings": [mapping(DIRECT_GROUP, DIRECT_GROUP)]},
+            MAPPINGS, json={"operation": "set", "expected_revision": original["revision"],
+                            "mappings": [mapping(DIRECT_GROUP, DIRECT_GROUP)]},
         )
         assert denied_edit.status_code == 403
         for rest, public_mcp in (*member_workers, (primary_admin, public_admin)):
             await assert_membership_access(rest, public_mcp, set(), all_roots)
 
+        await assert_observed_member(member_apis[0], primary_admin, administrator)
+        member_pair = mapping(DIRECT_GROUP, mapped_group)
+        granted = await admin_result(administrator, "admin_apply", "update_provider_group_mappings", change={
+            "operation": "edit", "expected_revision": original["revision"], "add": [member_pair],
+        })
+        latest = granted["revision"]
         try:
-            set_overrides(primary_admin, secondary_admin, [mapping(DIRECT_GROUP, mapped_group)])
+            assert latest != original["revision"]
+            assert granted == {"source": "admin_override", "mappings": [member_pair], "revision": latest}
+            assert checked(primary_admin.get(MAPPINGS)) == granted
+            stale = checked(secondary_admin.patch(MAPPINGS, json={
+                "operation": "reset", "expected_revision": original["revision"],
+            }), 409)
+            assert stale["detail"]["code"] == CONFLICT
+            assert checked(secondary_admin.get(MAPPINGS)) == granted
             for rest, public_mcp in member_workers:
                 await assert_membership_access(rest, public_mcp, {mapped_root}, {direct_root, admin_root})
             await assert_membership_access(primary_admin, public_admin, set(), all_roots)
 
-            set_overrides(secondary_admin, primary_admin, [mapping(ADMIN_GROUP, ADMIN_GROUP)])
+            assert member_apis[0].get(MAPPINGS).status_code == 403
+            admin_pair = mapping(ADMIN_GROUP, ADMIN_GROUP)
+            revoked = checked(secondary_admin.patch(MAPPINGS, json={
+                "operation": "edit", "expected_revision": latest, "remove": [member_pair], "add": [admin_pair],
+            }))
+            latest = revoked["revision"]
+            assert revoked["mappings"] == [admin_pair]
+            assert checked(primary_admin.get(MAPPINGS)) == revoked
+            assert await admin_result(administrator, "admin_inspect", "read_provider_group_mappings") == revoked
+            await assert_stale_mcp_edit(administrator, granted["revision"], revoked)
             for rest, public_mcp in member_workers:
                 await assert_membership_access(rest, public_mcp, set(), all_roots)
             await assert_membership_access(primary_admin, public_admin, {admin_root}, {direct_root, mapped_root})
         finally:
-            restored = checked(secondary_admin.patch(MAPPINGS, json={"operation": "reset"}))
-        assert restored == original == checked(primary_admin.get(MAPPINGS))
+            restore_mappings(secondary_admin, original, latest)
+        assert original == checked(primary_admin.get(MAPPINGS))
+        assert await admin_result(administrator, "admin_inspect", "read_provider_group_mappings") == original
         for rest, public_mcp in (*member_workers, (primary_admin, public_admin)):
             await assert_membership_access(rest, public_mcp, set(), all_roots)
         assert not (await administrator.call_tool("admin_discover", administrator_discovery)).is_error
@@ -181,16 +233,20 @@ async def test_public_mcp_oauth_applies_only_the_explicitly_selected_groups(
             base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30,
         ))
         roots = prepare_membership_namespaces(resources, admin, test_id, group_ids)
-        assert checked(admin.get(MAPPINGS)) == {"source": "built_in_default", "mappings": []}
-        try:
-            set_overrides(admin, admin, [mapping(DIRECT_GROUP, group_id) for group_id in group_ids])
-            assert set(roots.values()) <= {namespace["root_node_id"] for namespace in caller_namespaces(member)}
+        original = checked(admin.get(MAPPINGS))
+        assert original["source"] == "built_in_default"
+        mappings = [mapping(DIRECT_GROUP, group_id) for group_id in group_ids]
+        saved = checked(admin.patch(MAPPINGS, json={
+            "operation": "set", "expected_revision": original["revision"], "mappings": mappings,
+        }))
+        resources.callback(restore_mappings, admin, original, saved["revision"])
+        assert saved["mappings"] == mappings
+        assert checked(admin.get(MAPPINGS)) == saved
+        assert set(roots.values()) <= {namespace["root_node_id"] for namespace in caller_namespaces(member)}
 
-            token = proxy_token(url, member_bearer, identity, selected_groups=selected_groups)
-            async with mcp_client(url, token) as client:
-                await wait_for_filesystem_tools(client, {"filesystem_browse"})
-                namespaces = tool_payload(await client.call_tool("filesystem_browse", {"operation": "namespaces"}))
-                visible_roots = {namespace["root_node_id"] for namespace in namespaces["result"]["namespaces"]}
-                assert visible_roots.intersection(roots.values()) == {roots[group_id] for group_id in selected_groups}
-        finally:
-            checked(admin.patch(MAPPINGS, json={"operation": "reset"}))
+        token = proxy_token(url, member_bearer, identity, selected_groups=selected_groups)
+        async with mcp_client(url, token) as client:
+            await wait_for_filesystem_tools(client, {"filesystem_browse"})
+            namespaces = tool_payload(await client.call_tool("filesystem_browse", {"operation": "namespaces"}))
+            visible_roots = {namespace["root_node_id"] for namespace in namespaces["result"]["namespaces"]}
+            assert visible_roots.intersection(roots.values()) == {roots[group_id] for group_id in selected_groups}

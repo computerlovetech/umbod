@@ -114,6 +114,21 @@ def test_any_payload_is_rejected(
     )
 
 
+def test_group_search_accepts_query_string_limit_and_filters_before_truncation(
+    client: TestClient, signing_key: rsa.RSAPrivateKey
+) -> None:
+    admin = headers(signing_key, permissions=["A", "B Team", "team"])
+    assert client.post("/api/me/identity-observations", headers=admin).status_code == 204
+
+    response = client.get(
+        "/api/admin/identity-directory/groups?query=EAM&limit=1", headers=admin
+    )
+
+    assert response.status_code == 200
+    assert [group["value"] for group in response.json()["groups"]] == ["B Team"]
+    assert response.json()["has_more"] is True
+
+
 @pytest.mark.parametrize(
     "query",
     [
@@ -121,6 +136,7 @@ def test_any_payload_is_rejected(
         "limit=101",
         "issuer=https://override",
         "claim=admins",
+        "unexpected=true",
         "query=" + "a" * 1001,
     ],
 )

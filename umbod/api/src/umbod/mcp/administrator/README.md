@@ -24,6 +24,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [operation_facade.py](./operation_facade.py) — Principal capture, common failures and progress for the three administrator tools.
 - [grants.py](./grants.py) — Registration-bound grant snapshots and changes using shared application services.
 - [namespace_deletion.py](./namespace_deletion.py) — Empty namespace deletion with caller-bound approval and policy and root revision checks.
+- [provider_group_mappings.py](./provider_group_mappings.py) — Administrator access, indexed mapping errors and caller-bound approval for deleting the reviewed override.
 - [group_operations.py](./group_operations.py) — Group lifecycle and mandatory elicitation before revision-checked deletion.
 - [operation_inputs.py](./operation_inputs.py) — Shared request base and personal tool and internal exposure inputs.
 - [envelopes.py](./envelopes.py) — Shared result envelopes for administrator operations and connector setup.

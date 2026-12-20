@@ -148,9 +148,17 @@ def _projection(client: TestClient, headers: dict[str, str]) -> CapturedCallers:
     return CapturedCallers.model_validate(response.json())
 
 
+def _revision(client: TestClient, headers: dict[str, str]) -> str:
+    return client.get(_MAPPINGS, headers=headers).json()["revision"]
+
+
 def _set_mapping(client: TestClient, headers: dict[str, str], group_id: str) -> None:
     response = client.patch(
-        _MAPPINGS, headers=headers, json={"operation": "set", "mappings": [{**_RULE, "group_id": group_id}]},
+        _MAPPINGS, headers=headers, json={
+            "operation": "set",
+            "expected_revision": _revision(client, headers),
+            "mappings": [{**_RULE, "group_id": group_id}],
+        },
     )
     assert response.status_code == 200, response.text
 
@@ -205,7 +213,11 @@ def test_null_target_is_rejected_without_changing_active_membership(
     _set_mapping(client, admin_headers, _LOCAL_GROUP)
 
     response = client.patch(
-        _MAPPINGS, headers=admin_headers, json={"operation": "set", "mappings": [{**_RULE, "group_id": None}]},
+        _MAPPINGS, headers=admin_headers, json={
+            "operation": "set",
+            "expected_revision": _revision(client, admin_headers),
+            "mappings": [{**_RULE, "group_id": None}],
+        },
     )
 
     assert response.status_code == 422
@@ -218,11 +230,13 @@ def test_empty_save_and_reset_both_clear_verified_membership(
     _set_mapping(client, admin_headers, _LOCAL_GROUP)
     assert _projection(client, user_headers).group_ids == ((_LOCAL_GROUP,),) * 3
 
-    assert client.patch(_MAPPINGS, headers=admin_headers, json={"operation": "set", "mappings": []}).status_code == 200
+    empty = {"operation": "set", "expected_revision": _revision(client, admin_headers), "mappings": []}
+    assert client.patch(_MAPPINGS, headers=admin_headers, json=empty).status_code == 200
     assert _projection(client, user_headers).group_ids == ((),) * 3
 
     _set_mapping(client, admin_headers, _LOCAL_GROUP)
-    assert client.patch(_MAPPINGS, headers=admin_headers, json={"operation": "reset"}).status_code == 200
+    reset = {"operation": "reset", "expected_revision": _revision(client, admin_headers)}
+    assert client.patch(_MAPPINGS, headers=admin_headers, json=reset).status_code == 200
     assert _projection(client, user_headers).group_ids == ((),) * 3
 
 
@@ -235,6 +249,7 @@ def test_verified_rest_callers_share_one_membership_resolution_per_request(
         assert client.post("/api/admin/groups", json={"group_id": group_id}, headers=admin_headers).status_code == 204
     response = client.patch(_MAPPINGS, headers=admin_headers, json={
         "operation": "set",
+        "expected_revision": _revision(client, admin_headers),
         "mappings": [{"external_value": group_id.upper(), "group_id": group_id} for group_id in reversed(mapped_groups)],
     })
     assert response.status_code == 200, response.text

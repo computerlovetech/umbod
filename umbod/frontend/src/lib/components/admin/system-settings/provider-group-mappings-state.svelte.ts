@@ -18,16 +18,16 @@ type Request = { kind: 'read' } | { kind: 'write'; rows: readonly Row[] };
 type GroupOption = { value: string; label: string; disabled?: boolean };
 type Catalogue = { kind: 'loading' | 'failed' } | { kind: 'ready'; options: GroupOption[]; ids: ReadonlySet<string> };
 type Failure = { kind: 'read' | 'write' | 'conflict' | 'access'; message: string };
-type Saved = { source: ProviderGroupMappings['source']; rows: readonly Row[] };
+type Saved = { revision: string; rows: readonly Row[] };
 type Response = { snapshot: ProviderGroupMappings; conflict: boolean };
 
 function mappingKey(mapping: ProviderGroupMapping): string {
   return JSON.stringify([mapping.external_value, mapping.group_id]);
 }
 
-function matches(snapshot: ProviderGroupMappings, expected: Saved): boolean {
-  return snapshot.source === expected.source && snapshot.mappings.length === expected.rows.length
-    && expected.rows.every(({ mapping }, index): boolean => mappingKey(mapping) === mappingKey(snapshot.mappings[index]));
+function matches(snapshot: ProviderGroupMappings, rows: readonly Row[]): boolean {
+  return snapshot.source === 'admin_override' && snapshot.mappings.length === rows.length
+    && rows.every(({ mapping }, index): boolean => mappingKey(mapping) === mappingKey(snapshot.mappings[index]));
 }
 
 function hasUnregisteredGroup(body: unknown): boolean {
@@ -215,10 +215,13 @@ export class ProviderGroupMappingsState {
       const known = operation.kind === 'write' && !conflict ? operation.rows : this.rows;
       const ids = new SvelteMap(known.map(({ id, mapping }) => [mappingKey(mapping), id]));
       this.#saved = {
-        source: snapshot.source,
+        revision: snapshot.revision,
         rows: snapshot.mappings.map((mapping): Row => ({ id: ids.get(mappingKey(mapping)) ?? this.#nextRowId++, mapping }))
       };
-      if (conflict) this.#failure = { kind: 'conflict', message: 'Group mappings changed while this dialog was open. Close it and review the latest mappings.' };
+      if (conflict) {
+        this.#failure = { kind: 'conflict', message: 'Group mappings changed while this dialog was open. Close it and review the latest mappings.' };
+        void this.loadGroups();
+      }
       return !conflict;
     } catch (error) {
       if (!request.signal.aborted && !this.handleAccessLoss(error)) {
@@ -233,18 +236,37 @@ export class ProviderGroupMappingsState {
 
   async #send(operation: Request, signal: AbortSignal): Promise<Response | undefined> {
     const baseline = this.#saved;
-    const latest = await this.settings.get(signal);
-    if (operation.kind === 'read') return { snapshot: latest, conflict: false };
-    signal.throwIfAborted();
-    if (this.#unconfirmed && matches(latest, { source: 'admin_override', rows: operation.rows })) {
-      return { snapshot: latest, conflict: false };
+    if (operation.kind === 'read') return { snapshot: await this.settings.get(signal), conflict: false };
+    if (!baseline) return undefined;
+    if (this.#unconfirmed) {
+      const latest = await this.settings.get(signal);
+      signal.throwIfAborted();
+      if (matches(latest, operation.rows)) return { snapshot: latest, conflict: false };
+      if (latest.revision !== baseline.revision) return { snapshot: latest, conflict: true };
     }
-    if (!baseline || !matches(latest, baseline)) return { snapshot: latest, conflict: true };
     try {
-      const snapshot = await this.settings.update({ operation: 'set', mappings: operation.rows.map(({ mapping }) => mapping) }, signal);
+      const snapshot = await this.settings.update({
+        operation: 'set', expected_revision: baseline.revision, mappings: operation.rows.map(({ mapping }) => mapping)
+      }, signal);
       return { snapshot, conflict: false };
     } catch (error) {
-      if (!signal.aborted && !this.handleAccessLoss(error)) this.#recordWriteFailure(error, operation.rows);
+      if (signal.aborted || this.handleAccessLoss(error)) return undefined;
+      if (error instanceof HttpError && error.status === 409) return this.#refreshConflict(signal);
+      this.#recordWriteFailure(error, operation.rows);
+      return undefined;
+    }
+  }
+
+  async #refreshConflict(signal: AbortSignal): Promise<Response | undefined> {
+    try {
+      return { snapshot: await this.settings.get(signal), conflict: true };
+    } catch (error) {
+      if (signal.aborted || this.handleAccessLoss(error)) return undefined;
+      this.#saved = undefined;
+      this.#interaction = undefined;
+      this.#unconfirmed = undefined;
+      this.#failure = { kind: 'read', message: 'Group mappings changed. Try again to load and review the latest mappings.' };
+      void this.loadGroups();
       return undefined;
     }
   }

@@ -60,7 +60,7 @@ type MappingsDependencies = {
   groupDirectory?: IdentityGroupDirectory;
 };
 
-const builtInMappings: ProviderGroupMappings = { mappings: [], source: 'built_in_default' };
+const builtInMappings: ProviderGroupMappings = { revision: '0'.repeat(64), mappings: [], source: 'built_in_default' };
 
 function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: BooleanSettingAdministration['get'] = () => Promise.resolve(filesystemValue), mappings: MappingsDependencies = {
   providerGroupMappings: { get: () => Promise.resolve(builtInMappings), update: () => Promise.resolve(builtInMappings) },
@@ -387,20 +387,57 @@ test('aborts diagnostics work when the identity-scoped content is destroyed', as
 
 const registeredGroup = { group_id: 'registered-team', label: 'Registered Team', description: '', revision: 1 };
 const savedMappings: ProviderGroupMappings = {
+  revision: '1'.repeat(64),
   source: 'admin_override',
   mappings: [{ external_value: ' Maintainer\nTier 2 ', group_id: registeredGroup.group_id }]
 };
 
 function mappingsAdministration(initial: ProviderGroupMappings): ProviderGroupMappingsAdministration {
   let current = initial;
+  const key = (source: ProviderGroupMappings['source'], mappings: ProviderGroupMappings['mappings']): string =>
+    JSON.stringify([source, mappings.map(({ external_value, group_id }): string[] => [external_value, group_id])]);
+  const revisions = new Map([
+    [key(builtInMappings.source, builtInMappings.mappings), builtInMappings.revision],
+    [key(initial.source, initial.mappings), initial.revision]
+  ]);
+  let nextRevision = 1;
+  function overrideRevision(mappings: ProviderGroupMappings['mappings']): string {
+    const snapshot = key('admin_override', mappings);
+    const known = revisions.get(snapshot);
+    if (known) return known;
+    let revision: string;
+    do {
+      revision = (nextRevision++).toString(16).padStart(64, '0');
+    } while (revision === initial.revision);
+    revisions.set(snapshot, revision);
+    return revision;
+  }
   return {
     get: (): Promise<ProviderGroupMappings> => Promise.resolve(current),
     update: (patch): Promise<ProviderGroupMappings> => {
-      current = patch.operation === 'reset' ? builtInMappings : { mappings: patch.mappings, source: 'admin_override' };
+      if (patch.expected_revision !== current.revision) return Promise.reject(new HttpError(409, 'Conflict', null));
+      current = patch.operation === 'reset' ? builtInMappings : {
+        mappings: patch.mappings, source: 'admin_override', revision: overrideRevision(patch.mappings)
+      };
       return Promise.resolve(current);
     }
   };
 }
+
+test('mapping revisions identify snapshots and reject stale writes without changing the saved override', async (): Promise<void> => {
+  const api = mappingsAdministration(builtInMappings);
+  const { signal } = new AbortController();
+  const first = await api.update({ operation: 'set', expected_revision: builtInMappings.revision, mappings: [] }, signal);
+  const second = await api.update({ operation: 'set', expected_revision: first.revision, mappings: savedMappings.mappings }, signal);
+  expect(first.revision).toMatch(/^[0-9a-f]{64}$/);
+  expect(second.revision).toMatch(/^[0-9a-f]{64}$/);
+  expect(new Set([builtInMappings.revision, first.revision, second.revision]).size).toBe(3);
+  await expect(api.update({ operation: 'set', expected_revision: first.revision, mappings: [] }, signal)).rejects.toMatchObject({ status: 409 });
+  await expect(api.update({ operation: 'reset', expected_revision: first.revision }, signal)).rejects.toMatchObject({ status: 409 });
+  expect(await api.get(signal)).toEqual(second);
+  expect(await api.update({ operation: 'set', expected_revision: second.revision, mappings: savedMappings.mappings }, signal)).toEqual(second);
+  expect(await api.update({ operation: 'reset', expected_revision: second.revision }, signal)).toEqual(builtInMappings);
+});
 
 const mappingDialogSelector = 'dialog[role="dialog"][open]';
 
@@ -599,8 +636,8 @@ test('saves the exact observed provider value and publishes only the edited row 
   expect(update).not.toHaveBeenCalled();
 
   await submitMapping();
-  await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: updatedMappings }, expect.any(AbortSignal)));
-  expect(get).toHaveBeenCalledTimes(2);
+  await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', expected_revision: savedMappings.revision, mappings: updatedMappings }, expect.any(AbortSignal)));
+  expect(get).toHaveBeenCalledOnce();
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(document.querySelector('dialog[role="alertdialog"][open]')).toBeNull();
   expect(mappingRow(2).textContent).toContain(second.external_value);
@@ -608,11 +645,23 @@ test('saves the exact observed provider value and publishes only the edited row 
   await tick();
   expect(element(mappingDialogSelector)).toBe(dialog);
 
-  pending.resolve({ source: 'admin_override', mappings: updatedMappings });
+  pending.resolve({ revision: '2'.repeat(64), source: 'admin_override', mappings: updatedMappings });
   await afterPendingUpdates(() => expect(document.activeElement).toBe(edit));
   expect(document.querySelector('dialog[open]')).toBeNull();
   expect(mappingRow().textContent).toContain(first.external_value);
   expect(mappingRow(2).textContent).toContain(exactValue);
+
+  const next = [first, { ...second, external_value: 'Next edit' }];
+  update.mockResolvedValueOnce({ ...savedMappings, revision: '3'.repeat(64), mappings: next });
+  await openMappingEditor(2);
+  changeProviderValue('Next edit');
+  await tick();
+  await submitMapping();
+  await afterPendingUpdates(() => expect(mappingRow(2).textContent).toContain('Next edit'));
+  expect(update).toHaveBeenNthCalledWith(2, {
+    operation: 'set', expected_revision: '2'.repeat(64), mappings: next
+  }, expect.any(AbortSignal));
+  expect(get).toHaveBeenCalledOnce();
 });
 
 test('filters the observed list as the provider draft changes and ignores obsolete results', async (): Promise<void> => {
@@ -698,7 +747,7 @@ test('keeps manual provider entry and save available after a directory failure',
   expect(observedList()).toBeNull();
   await submitMapping();
   await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith({
-    operation: 'set', mappings: [{ ...savedMappings.mappings[0], external_value: 'Not observed' }]
+    operation: 'set', expected_revision: savedMappings.revision, mappings: [{ ...savedMappings.mappings[0], external_value: 'Not observed' }]
   }, expect.any(AbortSignal)));
 });
 
@@ -761,12 +810,12 @@ test('warns before deleting and saves the confirmed deletion immediately', async
   await tick();
   button('Delete mapping').click();
   await tick();
-  await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: [] }, expect.any(AbortSignal)));
-  expect(get).toHaveBeenCalledTimes(2);
+  await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', expected_revision: savedMappings.revision, mappings: [] }, expect.any(AbortSignal)));
+  expect(get).toHaveBeenCalledOnce();
   expect(document.querySelector('dialog[open]')).not.toBeNull();
   expect(mappingRow().textContent).toContain(original);
 
-  pending.resolve({ source: 'admin_override', mappings: [] });
+  pending.resolve({ revision: '2'.repeat(64), source: 'admin_override', mappings: [] });
   await afterPendingUpdates(() => expect(document.activeElement).toBe(add));
   expect(document.querySelector('dialog[open]')).toBeNull();
   expect(settings.textContent).toContain('No mappings.');
@@ -798,7 +847,7 @@ test('rejects an exact duplicate pair but saves the same provider value for anot
   await submitMapping();
   await afterPendingUpdates(() => expect(mappingRow(2).textContent).toContain('Second Team (second-team)'));
   expect(update).toHaveBeenCalledExactlyOnceWith({
-    operation: 'set', mappings: [original, { ...original, group_id: secondGroup.group_id }]
+    operation: 'set', expected_revision: savedMappings.revision, mappings: [original, { ...original, group_id: secondGroup.group_id }]
   }, expect.any(AbortSignal));
 });
 
@@ -806,7 +855,7 @@ test('deletes only the selected group when mappings share a provider value', asy
   const secondGroup = { ...registeredGroup, group_id: 'second-team', label: 'Second Team' };
   const [firstMapping] = savedMappings.mappings;
   const providerGroupMappings = mappingsAdministration({
-    source: 'admin_override',
+    ...savedMappings,
     mappings: [firstMapping, { ...firstMapping, group_id: secondGroup.group_id }]
   });
   const update = vi.spyOn(providerGroupMappings, 'update');
@@ -823,14 +872,14 @@ test('deletes only the selected group when mappings share a provider value', asy
   expect(element('dialog[open]').textContent).toContain('Second Team (second-team)');
   button('Delete mapping').click();
   await afterPendingUpdates(() => expect(document.querySelector('dialog[open]')).toBeNull());
-  expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: [firstMapping] }, expect.any(AbortSignal));
+  expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', expected_revision: savedMappings.revision, mappings: [firstMapping] }, expect.any(AbortSignal));
   expect(mappingRow().textContent).toContain('Registered Team (registered-team)');
   expect(document.querySelector('ul[aria-label="Group mappings"]')?.textContent).not.toContain('Second Team');
 });
 
 test('keeps rules visible after a catalogue failure and lets an unavailable group be replaced', async (): Promise<void> => {
   const stale: ProviderGroupMappings = {
-    source: 'admin_override',
+    ...savedMappings,
     mappings: [{ external_value: 'Maintainer', group_id: 'removed-team' }]
   };
   const providerGroupMappings = mappingsAdministration(stale);
@@ -857,7 +906,7 @@ test('keeps rules visible after a catalogue failure and lets an unavailable grou
   expect(groupField().textContent).toContain('Registered Team (registered-team)');
   await submitMapping();
   await afterPendingUpdates(() => expect(update).toHaveBeenCalledWith({
-    operation: 'set', mappings: [{ external_value: editedValue, group_id: registeredGroup.group_id }]
+    operation: 'set', expected_revision: savedMappings.revision, mappings: [{ external_value: editedValue, group_id: registeredGroup.group_id }]
   }, expect.any(AbortSignal)));
   await afterPendingUpdates(() => expect(mappingRow().textContent).toContain(editedValue));
 });
@@ -887,7 +936,7 @@ test('refreshes saved mappings when returning to the section', async (): Promise
   navigate(settingsPath);
   await tick();
   await providerGroupMappings.update({
-    operation: 'set', mappings: [{ ...original, external_value: 'another admin’s provider value' }]
+    operation: 'set', expected_revision: savedMappings.revision, mappings: [{ ...original, external_value: 'another admin’s provider value' }]
   }, new AbortController().signal);
   navigate(mappingsPath);
   await afterPendingUpdates(() => expect(mappingRow().textContent).toContain('another admin’s provider value'));
@@ -945,9 +994,9 @@ test('keeps the add dialog open while saving, then preserves the fields for retr
   button('Cancel').click();
   dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
   await tick();
-  const patch = { operation: 'set', mappings: [{ external_value: ' Level 1 Support ', group_id: registeredGroup.group_id }] };
+  const patch = { operation: 'set', expected_revision: builtInMappings.revision, mappings: [{ external_value: ' Level 1 Support ', group_id: registeredGroup.group_id }] };
   await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith(patch, expect.any(AbortSignal)));
-  expect(get).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenCalledOnce();
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(document.querySelector('dialog[role="alertdialog"][open]')).toBeNull();
   expect(settings.textContent).toContain('No mappings.');
@@ -968,21 +1017,19 @@ test('keeps the add dialog open while saving, then preserves the fields for retr
   expect(mappingRow().textContent).toContain(' Level 1 Support ');
   expect(update).toHaveBeenCalledTimes(2);
   expect(update).toHaveBeenNthCalledWith(2, patch, expect.any(AbortSignal));
-  expect(get).toHaveBeenCalledTimes(3);
+  expect(get).toHaveBeenCalledTimes(2);
 });
 
-test('blocks a stale edit on preflight and publishes the latest mappings for review', async (): Promise<void> => {
+test('blocks a stale edit after a revision conflict and publishes the latest mappings for review', async (): Promise<void> => {
   const [original] = savedMappings.mappings;
   const latest = { ...original, external_value: 'Updated by another admin' };
-  const server = { ...savedMappings, mappings: [latest] };
-  const preflight = deferred<ProviderGroupMappings>();
-  const get = vi.fn<ProviderGroupMappingsAdministration['get']>()
+  const server = { ...savedMappings, revision: '3'.repeat(64), mappings: [latest] };
+  const refresh = deferred<ProviderGroupMappings>();
+  const service = mappingsAdministration(server);
+  const get = vi.spyOn(service, 'get')
     .mockResolvedValueOnce(savedMappings)
-    .mockReturnValueOnce(preflight.promise)
-    .mockResolvedValue(server);
-  const update = vi.fn<ProviderGroupMappingsAdministration['update']>().mockImplementation((patch) =>
-    Promise.resolve(patch.operation === 'set' ? { source: 'admin_override', mappings: patch.mappings } : builtInMappings)
-  );
+    .mockReturnValueOnce(refresh.promise);
+  const update = vi.spyOn(service, 'update');
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings: { get, update }, groups: { list: () => Promise.resolve([registeredGroup]) }
   });
@@ -993,7 +1040,9 @@ test('blocks a stale edit on preflight and publishes the latest mappings for rev
   await tick();
   await submitMapping();
   await afterPendingUpdates(() => expect(get).toHaveBeenNthCalledWith(2, expect.any(AbortSignal)));
-  expect(update).not.toHaveBeenCalled();
+  expect(update).toHaveBeenCalledExactlyOnceWith({
+    operation: 'set', expected_revision: savedMappings.revision, mappings: [{ ...original, external_value: 'Stale edit' }]
+  }, expect.any(AbortSignal));
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(mappingRow().textContent).toContain(original.external_value);
   expect(document.activeElement).toBe(dialog.querySelector('[role="status"]'));
@@ -1006,14 +1055,14 @@ test('blocks a stale edit on preflight and publishes the latest mappings for rev
   guard(unload);
   expect(unload.cancel).toHaveBeenCalledOnce();
 
-  preflight.resolve(server);
+  refresh.resolve(server);
   await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
     'Group mappings changed while this dialog was open. Close it and review the latest mappings.'
   ));
   expect(mappingRow().textContent).toContain(latest.external_value);
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(button('Save mapping').disabled).toBe(true);
-  expect(update).not.toHaveBeenCalled();
+  expect(update).toHaveBeenCalledOnce();
 
   button('Cancel').click();
   await tick();
@@ -1024,17 +1073,93 @@ test('blocks a stale edit on preflight and publishes the latest mappings for rev
   await tick();
   await submitMapping();
   await afterPendingUpdates(() => expect(mappingRow().textContent).toContain('Reviewed edit'));
-  expect(update).toHaveBeenCalledExactlyOnceWith({
-    operation: 'set', mappings: [{ ...latest, external_value: 'Reviewed edit' }]
+  expect(update).toHaveBeenNthCalledWith(2, {
+    operation: 'set', expected_revision: server.revision, mappings: [{ ...latest, external_value: 'Reviewed edit' }]
   }, expect.any(AbortSignal));
 });
 
-test('completes a retry without a second write when preflight finds the requested override', async (): Promise<void> => {
+test.each([409, 503])('refreshes newly registered targets after a conflicting save with HTTP %i', async (status): Promise<void> => {
+  const added = { ...registeredGroup, group_id: 'new-team', label: 'New Team' };
+  const sibling = { external_value: 'New provider value', group_id: added.group_id };
+  const latest = { ...savedMappings, revision: '3'.repeat(64), mappings: [...savedMappings.mappings, sibling] };
+  const providerGroupMappings = mappingsAdministration(latest);
+  vi.spyOn(providerGroupMappings, 'get').mockResolvedValueOnce(savedMappings);
+  const update = vi.spyOn(providerGroupMappings, 'update').mockRejectedValueOnce(new HttpError(status, 'Save failed', null));
+  const list = vi.fn<GroupCatalogue['list']>()
+    .mockResolvedValueOnce([registeredGroup])
+    .mockResolvedValue([registeredGroup, added]);
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, { providerGroupMappings, groups: { list } });
+
+  await openMappingEditor();
+  changeProviderValue('Stale edit');
+  await tick();
+  await submitMapping();
+  if (status === 503) {
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Could not confirm'));
+    await submitMapping();
+  }
+  await afterPendingUpdates(() => expect(mappingRow(2).textContent).toContain('New Team (new-team)'));
+  expect(button('Save mapping').disabled).toBe(true);
+  expect(update).toHaveBeenCalledOnce();
+  button('Cancel').click();
+  await tick();
+
+  await openMappingEditor();
+  changeProviderValue('Reviewed edit');
+  await tick();
+  await submitMapping();
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain('Reviewed edit'));
+  expect(update).toHaveBeenNthCalledWith(2, {
+    operation: 'set', expected_revision: latest.revision,
+    mappings: [{ ...savedMappings.mappings[0], external_value: 'Reviewed edit' }, sibling]
+  }, expect.any(AbortSignal));
+});
+
+test('removes mapping controls when the conflict reload denies access', async (): Promise<void> => {
+  const providerGroupMappings = mappingsAdministration(builtInMappings);
+  vi.spyOn(providerGroupMappings, 'get')
+    .mockResolvedValueOnce(savedMappings)
+    .mockRejectedValueOnce(new HttpError(403, 'Forbidden', null));
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
+  });
+  await openMappingEditor();
+  changeProviderValue('Stale edit');
+  await tick();
+  await submitMapping();
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('You do not have permission'));
+  expect(document.querySelector(mappingDialogSelector)).toBeNull();
+  expect(document.body.textContent).not.toContain('Try again');
+  expect(document.body.textContent).not.toContain('Add mapping');
+});
+
+test('discards the stale dialog and offers a safe retry when conflict recovery fails', async (): Promise<void> => {
+  const providerGroupMappings = mappingsAdministration(builtInMappings);
+  vi.spyOn(providerGroupMappings, 'get')
+    .mockResolvedValueOnce(savedMappings)
+    .mockRejectedValueOnce(new HttpError(503, 'Unavailable', null));
+  const update = vi.spyOn(providerGroupMappings, 'update');
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
+  });
+  await openMappingEditor();
+  changeProviderValue('Stale edit');
+  await tick();
+  await submitMapping();
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Try again to load and review'));
+  expect(document.querySelector(mappingDialogSelector)).toBeNull();
+  expect(document.body.textContent).not.toContain(savedMappings.mappings[0].external_value);
+  button('Try again').click();
+  await afterPendingUpdates(() => expect(button('Add mapping').disabled).toBe(false));
+  expect(document.body.textContent).toContain('No mappings.');
+  expect(update).toHaveBeenCalledOnce();
+});
+
+test('completes a retry without a second write when read-back finds the requested override', async (): Promise<void> => {
   const value = 'Already persisted';
   const [original] = savedMappings.mappings;
-  const persisted = { ...savedMappings, mappings: [{ ...original, external_value: value }] };
+  const persisted = { ...savedMappings, revision: '4'.repeat(64), mappings: [{ ...original, external_value: value }] };
   const get = vi.fn<ProviderGroupMappingsAdministration['get']>()
-    .mockResolvedValueOnce(savedMappings)
     .mockResolvedValueOnce(savedMappings)
     .mockResolvedValue(persisted);
   const update = vi.fn<ProviderGroupMappingsAdministration['update']>().mockRejectedValue(new HttpError(503, 'Service unavailable', null));
@@ -1053,8 +1178,8 @@ test('completes a retry without a second write when preflight finds the requeste
   await afterPendingUpdates(() => expect(document.activeElement).toBe(edit));
   expect(document.querySelector('dialog[open]')).toBeNull();
   expect(mappingRow().textContent).toContain(value);
-  expect(get).toHaveBeenCalledTimes(3);
-  expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: persisted.mappings }, expect.any(AbortSignal));
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', expected_revision: savedMappings.revision, mappings: persisted.mappings }, expect.any(AbortSignal));
 });
 
 test('reloads registered groups on 422 and retries the edit without changing its sibling', async (): Promise<void> => {
@@ -1078,7 +1203,7 @@ test('reloads registered groups on 422 and retries the edit without changing its
 
   await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('The mappings were not saved. Check that each target group is registered.'));
   expect(update).toHaveBeenCalledExactlyOnceWith({
-    operation: 'set', mappings: [{ ...initial, external_value: value }, sibling]
+    operation: 'set', expected_revision: savedMappings.revision, mappings: [{ ...initial, external_value: value }, sibling]
   }, expect.any(AbortSignal));
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(providerValueField().value).toBe(value);
@@ -1096,7 +1221,7 @@ test('reloads registered groups on 422 and retries the edit without changing its
   await afterPendingUpdates(() => expect(document.querySelector('dialog[open]')).toBeNull());
   expect(update).toHaveBeenCalledTimes(2);
   expect(update).toHaveBeenNthCalledWith(2, {
-    operation: 'set', mappings: [{ external_value: value, group_id: registeredGroup.group_id }, sibling]
+    operation: 'set', expected_revision: savedMappings.revision, mappings: [{ external_value: value, group_id: registeredGroup.group_id }, sibling]
   }, expect.any(AbortSignal));
   expect(mappingRow().textContent).toContain(value);
   expect(mappingRow(2).textContent).toContain(sibling.external_value);

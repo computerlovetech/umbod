@@ -1,14 +1,14 @@
-from typing import Annotated, Literal
+from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException
-from pydantic import ConfigDict
+from fastapi import APIRouter, Depends, HTTPException
 
-from umbod.proxies import Model
 from umbod.core.system_settings.provider_group_mappings import (
     EffectiveProviderGroupMappings,
-    ProviderGroupMappings,
+    InvalidProviderGroupMappingsEdit,
+    ProviderGroupMappingsRevisionConflict,
     ProviderGroupMappingsService,
     UnregisteredMappingGroups,
+    UpdateProviderGroupMappings,
 )
 
 from .dependencies import AuthorizedSettings, get_authorized_provider_group_mappings
@@ -21,19 +21,6 @@ MappingsAccess = Annotated[
 ]
 
 
-class SetProviderGroupMappings(Model):
-    model_config = ConfigDict(extra="forbid")
-
-    operation: Literal["set"]
-    mappings: ProviderGroupMappings
-
-
-class ResetProviderGroupMappings(Model):
-    model_config = ConfigDict(extra="forbid")
-
-    operation: Literal["reset"]
-
-
 @router.get("")
 async def get_provider_group_mappings(
     access: MappingsAccess,
@@ -44,26 +31,34 @@ async def get_provider_group_mappings(
 
 @router.patch("")
 async def patch_provider_group_mappings(
-    body: Annotated[
-        SetProviderGroupMappings | ResetProviderGroupMappings,
-        Body(discriminator="operation"),
-    ],
+    body: UpdateProviderGroupMappings,
     access: MappingsAccess,
 ) -> EffectiveProviderGroupMappings:
     await access.ensure_ready()
-    if isinstance(body, ResetProviderGroupMappings):
-        return await access.service.reset(access.actor)
-    outcome = await access.service.replace(access.actor, body.mappings)
-    if isinstance(outcome, UnregisteredMappingGroups):
+    outcome = await access.service.update(access.actor, body)
+    if isinstance(outcome, ProviderGroupMappingsRevisionConflict):
         raise HTTPException(
-            status_code=422,
-            detail=[
-                {
-                    "loc": ["body", "mappings", index, "group_id"],
-                    "type": "unregistered_group",
-                    "msg": "Mapping target group is not registered",
-                }
-                for index in outcome.indexes
-            ],
+            status_code=409, detail={"code": "provider_group_mappings_revision_conflict"}
         )
+    if isinstance(outcome, UnregisteredMappingGroups | InvalidProviderGroupMappingsEdit):
+        raise _indexed_error(outcome)
     return outcome
+
+
+def _indexed_error(outcome: UnregisteredMappingGroups | InvalidProviderGroupMappingsEdit) -> HTTPException:
+    if isinstance(outcome, UnregisteredMappingGroups):
+        kind, suffix = "unregistered_group", ["group_id"]
+        message = "Mapping target group is not registered"
+    else:
+        kind, suffix = outcome.reason, []
+        message = {
+            "already_mapped": "Remove this existing pair from the additions",
+            "not_mapped": "Only existing pairs can be removed",
+        }[outcome.reason]
+    return HTTPException(
+        status_code=422,
+        detail=[
+            {"loc": ["body", outcome.field, index, *suffix], "type": kind, "msg": message}
+            for index in outcome.indexes
+        ],
+    )

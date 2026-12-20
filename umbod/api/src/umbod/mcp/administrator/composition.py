@@ -76,6 +76,7 @@ from umbod.core.filesystem.namespaces import (
     SharedNamespaceView,
 )
 from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.identity_directory import ObservedGroupSearchService
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
 from umbod.core.mcp_registry import RegistryPage, RegistrySearch, RegistryUnavailable
 from umbod.core.invocation import DatabaseApprovalNonceStore, DatabaseConnectorInvocationPolicyStore
@@ -120,7 +121,9 @@ from .group_operations import AdministratorGroupOperations
 from .namespace_deletion import AdministratorNamespaceDeletion
 from umbod.core.tool_exposure import BuiltinProvider, ExposureDefaults, ExposureMode
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
+from umbod.core.system_settings.provider_group_mappings import create_provider_group_mappings_service
 from .internal_exposure import InternalExposureOperations
+from .provider_group_mappings import AdministratorProviderGroupMappings
 from .operation_facade import AdministratorOperationFacade
 from .services import AdministratorServices, ListGitHubAppConnections
 from .skill_sources import OpenSkillReader, SkillSourceOperations
@@ -398,11 +401,12 @@ async def _register_administrator_operations(
             ),
         ),
     )
+    directory = DatabaseIdentityDirectory(database)
     services = AdministratorServices(
         AdministratorDiscovery(
             access, CatalogConnectorInventory(native, downstream.definitions, publishing, portable_catalog),
             groups, permission_targets,
-            DatabaseIdentityDirectory(database), namespaces, registry=_PublicMcpRegistry(),
+            directory, namespaces, registry=_PublicMcpRegistry(),
             skills=DatabaseSkillGrantCatalogueReader(database),
             issuer=identity.directory_issuer,
             permission_group_claim=identity.permission_group_claim,
@@ -427,6 +431,10 @@ async def _register_administrator_operations(
         setup=setup,
         bindings=BindingManagement(database, MANAGED_TARGETS, find_pinned_targets, http_binding_management(http_store)),
         confirmation=administrator_confirmation,
+        provider_group_mappings=AdministratorProviderGroupMappings(
+            access, ObservedGroupSearchService(directory, identity.directory_issuer, identity.permission_group_claim),
+            create_provider_group_mappings_service(database), administrator_confirmation,
+        ),
         grants=grants,
         list_github_app_connections=list_github_app_connections,
         skill_sources=SkillSourceOperations(

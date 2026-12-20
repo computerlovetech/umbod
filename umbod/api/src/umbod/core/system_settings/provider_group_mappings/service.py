@@ -1,14 +1,13 @@
-from typing import Final
-
-from ..models import SettingsSource
-from ..ports import SettingsNotConfigured
 from ..service import require_administrator
-from .models import EffectiveProviderGroupMappings, ProviderGroupMappings, UnregisteredMappingGroups
-from .ports import ProviderGroupMappingsStore
-
-_EMPTY_MAPPINGS: Final = EffectiveProviderGroupMappings(
-    mappings=(), source=SettingsSource.BUILT_IN_DEFAULT
+from .changes import check_revision, snapshot
+from .models import (
+    EffectiveProviderGroupMappings,
+    ProviderGroupMappingsRevisionConflict,
+    ProviderGroupMappingsUpdateResult,
+    ResetProviderGroupMappings,
+    UpdateProviderGroupMappings,
 )
+from .ports import ProviderGroupMappingsStore
 
 
 class ProviderGroupMappingsService:
@@ -17,26 +16,15 @@ class ProviderGroupMappingsService:
 
     async def get(self, actor_role: str) -> EffectiveProviderGroupMappings:
         require_administrator(actor_role)
-        override = await self._store.read()
-        if override is SettingsNotConfigured.UNSET:
-            return _EMPTY_MAPPINGS
-        return EffectiveProviderGroupMappings(
-            mappings=override,
-            source=SettingsSource.ADMIN_OVERRIDE,
-        )
+        return snapshot(await self._store.read())
 
-    async def replace(
-        self, actor_role: str, mappings: ProviderGroupMappings
-    ) -> EffectiveProviderGroupMappings | UnregisteredMappingGroups:
-        require_administrator(actor_role)
-        outcome = await self._store.replace(mappings)
-        if isinstance(outcome, UnregisteredMappingGroups):
-            return outcome
-        return EffectiveProviderGroupMappings(
-            mappings=mappings, source=SettingsSource.ADMIN_OVERRIDE
-        )
+    async def prepare_reset(
+        self, actor_role: str, command: ResetProviderGroupMappings
+    ) -> EffectiveProviderGroupMappings | ProviderGroupMappingsRevisionConflict:
+        return check_revision(await self.get(actor_role), command.expected_revision)
 
-    async def reset(self, actor_role: str) -> EffectiveProviderGroupMappings:
+    async def update(
+        self, actor_role: str, command: UpdateProviderGroupMappings
+    ) -> ProviderGroupMappingsUpdateResult:
         require_administrator(actor_role)
-        await self._store.reset()
-        return _EMPTY_MAPPINGS
+        return await self._store.update(command)

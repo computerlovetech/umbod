@@ -23,8 +23,10 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 from umbod.core.system_settings import SettingsStorageUnavailable
+from tests.support.provider_group_mappings import reset_mappings, set_mappings
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
+    ResetProviderGroupMappings,
     create_provider_group_mappings_service,
 )
 from umbod.core.system_settings.provider_group_mappings.schema import (
@@ -97,12 +99,12 @@ async def test_captures_only_saved_rules_until_reset(database: Database) -> None
     before_save = await source.capture()
     assert _resolved_groups(before_save) == set()
 
-    await admin.replace(_ADMINISTRATOR, (_OVERRIDE,))
+    saved = await set_mappings(admin, (_OVERRIDE,))
     assert (await admin.get(_ADMINISTRATOR)).mappings == (_OVERRIDE,)
     assert _resolved_groups(await source.capture()) == {"another-team"}
     assert _resolved_groups(before_save) == set()
 
-    await admin.reset(_ADMINISTRATOR)
+    await reset_mappings(admin, saved)
     assert _resolved_groups(await source.capture()) == set()
 
 
@@ -124,7 +126,7 @@ async def test_deleted_target_does_not_grant_membership(database: Database) -> N
     await groups.register_group(RegisterGroup(group_id="team"))
     config = _oidc_config()
     source = ConfiguredGroupMembershipSource(config, database)
-    await create_provider_group_mappings_service(database).replace(_ADMINISTRATOR, (_RULE,))
+    await set_mappings(create_provider_group_mappings_service(database), (_RULE,))
     await groups.delete_group("team")
 
     assert _resolved_groups(await source.capture()) == set()
@@ -138,7 +140,7 @@ async def test_deleted_target_does_not_remove_other_targets_for_same_value(datab
     config = _oidc_config()
     source = ConfiguredGroupMembershipSource(config, database)
     other_rule = ProviderGroupMapping(external_value="staff", group_id="other")
-    await create_provider_group_mappings_service(database).replace(_ADMINISTRATOR, (_RULE, other_rule))
+    await set_mappings(create_provider_group_mappings_service(database), (_RULE, other_rule))
     await groups.delete_group("team")
 
     assert _resolved_groups(await source.capture()) == {"other"}
@@ -155,21 +157,24 @@ async def test_deleted_target_does_not_remove_other_targets_for_same_value(datab
         [_RULE.model_dump(), _RULE.model_dump()],
     ],
 )
-async def test_unreadable_saved_rules_fail_closed_until_admin_reset(
+async def test_unreadable_saved_rules_fail_closed_even_on_reset(
     database: Database, payload: object,
 ) -> None:
     groups = create_group_management(database)
     await groups.register_group(RegisterGroup(group_id="team"))
+    admin = create_provider_group_mappings_service(database)
+    initial = await admin.get(_ADMINISTRATOR)
     await _write_raw_row(database, payload)
     config = _oidc_config()
     source = ConfiguredGroupMembershipSource(config, database)
-    admin = create_provider_group_mappings_service(database)
 
     assert await source.capture() is UNAVAILABLE_GROUP_MEMBERSHIP
     assert await groups.delete_group_with_policy("team") == GroupDeletionCheckUnavailable()
     assert tuple(group.group_id for group in await groups.list_groups()) == ("team",)
     with pytest.raises(SettingsStorageUnavailable):
         await admin.get(_ADMINISTRATOR)
-
-    await admin.reset(_ADMINISTRATOR)
-    assert _resolved_groups(await source.capture()) == set()
+    with pytest.raises(SettingsStorageUnavailable):
+        await admin.update(
+            _ADMINISTRATOR, ResetProviderGroupMappings(operation="reset", expected_revision=initial.revision)
+        )
+    assert await source.capture() is UNAVAILABLE_GROUP_MEMBERSHIP

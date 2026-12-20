@@ -101,6 +101,20 @@ Send `PATCH` to the namespace URL with the revision you edited as `expected_revi
 
 A successful write returns the updated namespace. On `409 revision_conflict`, reload and review the current settings before resubmitting. Changes to other namespaces do not invalidate your revision. The beta `/filesystem/mcp` suffix is now `/filesystem-mcp`; the old single-field request bodies are no longer accepted.
 
+### Provider group mappings
+
+This administrator setting has its own request format. `GET /api/admin/identity-directory/groups` searches values observed for the configured issuer and permission claim, not the provider's full directory. Supply `query` (case-insensitive substring, at most 1,000 characters) and `limit` (1–100, default 50). The response contains `issuer`, `claim`, `groups` with `value`, `first_seen_at` and `last_seen_at`, and `has_more`. Observations are suggestions. Choose registered targets from `GET /api/admin/groups`.
+
+`GET /api/admin/system-settings/provider-group-mappings` returns `source`, ordered `mappings` and `revision`. Each mapping pairs an exact `external_value` with a `group_id`. Case and whitespace matter. Both values must be nonblank. A value can map to multiple groups and vice versa. This controls ordinary access, not administrator membership.
+
+Send `PATCH` to the same URL with the reviewed revision as `expected_revision` and one `operation`:
+
+- `edit`: supply `add`, `remove` or both as arrays with at least one pair in total. Add only missing pairs and remove only existing pairs. Survivors keep their order; additions follow in the supplied order.
+- `set`: replace **all** pairs with the supplied `mappings` array. An empty array or removing the last pair keeps an explicit `admin_override`.
+- `reset`: delete the override and return to `built_in_default` (no pairs). This can revoke ordinary access but does not delete groups or grants. No additional confirmation is requested by REST.
+
+Success returns the new snapshot. The revision identifies the source and ordered pairs, not the history of edits. On `409 provider_group_mappings_revision_conflict` or an uncertain result, read again and review before retrying. Invalid batches, including duplicate or overlapping pairs, fail as a whole with `422`. For `unregistered_group`, check the zero-based index in the error location against the indicated array and refresh the group list.
+
 ## Shared downstream MCP configuration
 
 For metadata alone, use `PATCH /api/admin/connectors/mcp/{connector_id}`. For connection changes, send one `PUT /api/admin/connectors/downstream_mcp/{connector_id}/configuration`. Include changed metadata in the same request, not in a separate PATCH. For example, on a server that requires no authentication:

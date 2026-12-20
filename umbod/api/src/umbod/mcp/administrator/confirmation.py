@@ -17,6 +17,11 @@ from umbod.proxies import PydanticModel
 from .principal import current_administrator_principal
 
 
+CONFIRMATION_UNAVAILABLE_WITH_UI = (
+    "Human confirmation is unavailable for this call. Use a client with MCP elicitation or the admin UI."
+)
+
+
 def _caller(principal: AdministratorPrincipal) -> CallerSnapshot:
     caller = get_caller_context(get_server())
     if not isinstance(caller.subject, SubjectIdentity) or not caller.subject.subject.strip():
@@ -33,6 +38,7 @@ class AdministratorConfirmation:
     async def require(
         self, principal: AdministratorPrincipal, command: PydanticModel, *, operation: ConfirmationOperation,
         prompt: str, error_prefix: str, denial: str,
+        unavailable: str,
     ) -> AdministratorPrincipal | InputRequiredResult:
         self.access.require(principal)
         operation_rejected_before_work()
@@ -50,7 +56,7 @@ class AdministratorConfirmation:
         except ConfirmationUnavailable:
             raise operation_rejected(
                 f"{error_prefix}_approval_unavailable",
-                "Human confirmation is unavailable for this call. Use a client with MCP elicitation or the admin UI.",
+                unavailable,
                 RetryAdvice.NEVER,
             ) from None
         raise operation_rejected(f"{error_prefix}_approval_denied", denial, RetryAdvice.NEVER)

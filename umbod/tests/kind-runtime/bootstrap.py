@@ -1,3 +1,4 @@
+import json
 import os
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -24,11 +25,13 @@ def register_admin_group(api_base_url: str) -> None:
 
 def seed_signed_group_mappings(api_base_url: str) -> None:
     register_admin_group(api_base_url)
-    send_json(
-        f"{api_base_url}/api/admin/system-settings/provider-group-mappings",
-        b'{"operation":"set","mappings":[{"external_value":"admin","group_id":"admin"}]}',
-        "PATCH",
-    )
+    url = f"{api_base_url}/api/admin/system-settings/provider-group-mappings"
+    with urlopen(url, timeout=15) as response:
+        snapshot = json.load(response)
+    pair = {"external_value": "admin", "group_id": "admin"}
+    if pair not in snapshot["mappings"]:
+        change = {"operation": "edit", "expected_revision": snapshot["revision"], "add": [pair]}
+        send_json(url, json.dumps(change).encode(), "PATCH")
 
 
 def main() -> None:
