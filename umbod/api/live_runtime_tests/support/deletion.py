@@ -1,9 +1,10 @@
 import os
-from typing import Literal
+from typing import Any, Literal
 
 import httpx2
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN
 from live_runtime_tests.support.mcp import checked
 
 _REVIEWS = "/api/admin/connector-deletion-reviews"
@@ -38,13 +39,32 @@ def delete_group(client: httpx2.Client, group_id: str) -> None:
     review = checked(prepare_group_deletion(client, group_id, group["revision"]))
     assert review["operation"] == "delete_group" and review["status"] == "pending"
     assert review["target"] == {key: group[key] for key in ("group_id", "label", "revision")}
+    _approve_action(client, review, {"group_id": group_id})
+
+
+def delete_namespace(client: httpx2.Client, namespace_id: str) -> None:
+    namespaces = checked(client.get(NAMESPACE_ADMIN))["namespaces"]
+    namespace, = (item for item in namespaces if item["id"] == namespace_id)
+    identity = {"namespace_id": namespace_id}
+    review = checked(client.post(_ACTION_REVIEWS, headers=_workspace_headers(), json={
+        "operation": "delete_namespace", **identity,
+        "expected_revision": namespace["revision"], "expected_root_revision": namespace["root_revision"],
+    }))
+    assert review["operation"] == "delete_namespace" and review["status"] == "pending"
+    assert review["target"] == {
+        **identity, "name": namespace["name"], "revision": namespace["revision"], "root_revision": namespace["root_revision"],
+    }
+    _approve_action(client, review, identity)
+
+
+def _approve_action(client: httpx2.Client, review: dict[str, Any], identity: dict[str, str]) -> None:
     interaction_id = review["interaction_id"]
     result = checked(client.post(
         f"{_ACTION_REVIEWS}/{interaction_id}/decision", headers=_workspace_headers(), json={"decision": "approve"},
     ))
     assert result["interaction_id"] == interaction_id
     assert result["status"] == "completed" and result["mutation"] == "completed"
-    assert result["receipt"] == {"group_id": group_id, "deleted": True}
+    assert result["receipt"] == {**identity, "deleted": True}
 
 
 def prepare_deletion(client: httpx2.Client, kind: _Kind, connector_id: str) -> httpx2.Response:

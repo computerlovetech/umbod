@@ -5,7 +5,8 @@ import NamespaceWorkspaceTestHarness from './NamespaceWorkspaceTestHarness.test-
 import { NamespaceManagementState } from './namespace-management-state.svelte';
 import { InMemoryNamespaceAdministration } from '../../../../../tests/support/filesystem/in-memory-namespace-administration';
 import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
-import { HttpError } from '#lib/admin/infrastructure/transport.js';
+import { namespaceReview } from '#lib/components/deletion-review/review.test-support.js';
+import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
 import { createWorkspace } from '../group-permissions/workspace.test-support';
 import type { GroupPermissionsWorkspaceState } from '../group-permissions/group-permissions-workspace-state.svelte';
 
@@ -21,6 +22,8 @@ afterEach(async (): Promise<void> => {
   state = undefined;
   workspace = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.clear();
   document.body.replaceChildren();
 });
 
@@ -401,50 +404,66 @@ test('refreshes a rename conflict without replacing another group’s concurrent
   expect(await api.list()).toMatchObject([{ name: 'My draft', description: 'My description', root_revision: 3, revision: 3, groups: [{ group_id: 'readers', access: 'read_write' }] }]);
 });
 
-test('requires confirmation and removes only the confirmed namespace after one pending request', async (): Promise<void> => {
+test.each(['approve', 'cancel', 'stale', 'refresh failure'] as const)('reviews the saved namespace and refreshes only on completion or drift: %s', async (outcome): Promise<void> => {
+  stubDecisionLocks();
   const api = new InMemoryNamespaceAdministration([], ['readers']);
-  const target = await api.create({ name: 'Research', groups: [{ group_id: 'readers', access: 'read' }] });
+  const entry = await api.create({ name: 'Research', groups: [] });
+  const target = await api.update(entry.id, { name: entry.name, groups: [{ group_id: 'readers', access: 'read' }], expected_revision: 1 });
   await api.create({ name: 'Archives', groups: [] });
-  const remove = vi.spyOn(api, 'delete');
   await renderNamespaces(api);
-
-  button('Delete namespace: Research').click();
-  await tick();
-  expect(dialog().getAttribute('role')).toBe('alertdialog');
-  expect(dialog().textContent).toContain('Delete Research? Only empty namespaces can be deleted.');
-  expect(state?.selected).toBe(target.id);
-  button('Cancel').click();
-  await tick();
-  expect(document.querySelector('dialog')).toBeNull();
-  expect(remove).not.toHaveBeenCalled();
-
-  const pending = Promise.withResolvers<void>();
-  remove.mockReturnValueOnce(pending.promise);
-  button('Delete namespace: Research').click();
-  await tick();
-  const confirm = button('Delete namespace', dialog());
-  confirm.click();
-  confirm.click();
-  await tick();
-  expect(confirm.disabled).toBe(true);
-  expect(button('Cancel').disabled).toBe(true);
+  const list = vi.spyOn(api, 'list');
+  const review = namespaceReview(target.id, target.name, target.revision, target.root_revision);
+  const decision = outcome === 'cancel' ? 'cancel' : 'approve';
+  const response = Promise.withResolvers<Response>();
+  const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(review)).mockReturnValueOnce(response.promise);
+  vi.stubGlobal('fetch', send);
+  const trigger = button('Delete namespace: Research');
+  trigger.click();
+  await vi.waitFor(() => button('Permanently delete namespace'));
+  expect(dialog().textContent).toContain(target.id);
+  expect(dialog().textContent).toContain(review.consequences[0]);
+  expect(send).toHaveBeenCalledExactlyOnceWith('/api/admin/action-reviews', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ operation: 'delete_namespace', namespace_id: target.id, expected_revision: 2, expected_root_revision: 1 })
+  }));
+  button(decision === 'cancel' ? 'Cancel deletion' : 'Permanently delete namespace').click();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send).toHaveBeenLastCalledWith(`/api/admin/action-reviews/${review.interaction_id}/decision`, expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ decision })
+  }));
   expect(button('Close').disabled).toBe(true);
-  dialog().dispatchEvent(new Event('cancel', { cancelable: true }));
-  expect(dialog().open).toBe(true);
-  expect(button('Delete namespace: Research').disabled).toBe(true);
-  expect(remove).toHaveBeenCalledExactlyOnceWith(target.id, { expected_revision: 1, expected_root_revision: 1 });
-
-  pending.resolve();
-  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
-  expect(state?.selected).toBeNull();
-  expect(document.querySelector('button[aria-label="Delete namespace: Research"]')).toBeNull();
+  expect(trigger.disabled).toBe(true);
+  if (outcome === 'stale') {
+    await api.update(target.id, { name: 'Updated', groups: [], description: 'New', expected_revision: 2, expected_root_revision: 1 });
+  }
+  if (outcome === 'refresh failure') list.mockRejectedValueOnce(new Error('Unavailable'));
+  const result = outcome === 'approve' || outcome === 'refresh failure'
+    ? { status: 'completed', mutation: 'completed', next_action: 'none', receipt: { namespace_id: target.id, deleted: true } }
+    : { next_action: 'new_request', ...(outcome === 'cancel' ? { status: 'cancelled' } : { status: 'stale', rejection: 'namespace_root_revision_conflict' }) };
+  response.resolve(Response.json({ ...review, ...result }));
+  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  expect(list).toHaveBeenCalledTimes(outcome === 'cancel' ? 0 : 1);
+  if (outcome === 'refresh failure') {
+    expect(document.body.textContent).toContain('Namespace deleted. Could not reload shared namespaces.');
+    expect(document.querySelector('button[aria-label="Delete namespace: Research"]')).toBeNull();
+    return;
+  }
   expect(button('Delete namespace: Archives')).toBeDefined();
+  if (outcome === 'cancel') expect(document.activeElement).toBe(trigger);
+  else expect(document.querySelector('button[aria-label="Delete namespace: Research"]')).toBeNull();
+  if (outcome === 'stale') {
+    expect(document.body.textContent).toContain('Namespace root or description changed');
+    send.mockResolvedValueOnce(Response.json({ ...namespaceReview(target.id, 'Updated', 3, 2), interaction_id: crypto.randomUUID() }));
+    button('Delete namespace: Updated').click();
+    await vi.waitFor(() => button('Permanently delete namespace'));
+    expect(send.mock.calls[2][1]?.body).toBe(JSON.stringify({
+      operation: 'delete_namespace', namespace_id: target.id, expected_revision: 3, expected_root_revision: 2
+    }));
+  }
 });
 
 test('blocks deletion while permission edits are unsaved or being saved', async (): Promise<void> => {
   const api = new InMemoryNamespaceAdministration([], ['readers']);
   await api.create({ name: 'Research', groups: [] });
-  const remove = vi.spyOn(api, 'delete');
   await renderNamespaces(api);
   await chooseAccess('Research', 'Read');
   const action = button('Delete namespace: Research');
@@ -463,55 +482,21 @@ test('blocks deletion while permission edits are unsaved or being saved', async 
   expect(action.disabled).toBe(true);
   pending.resolve((await api.list())[0]);
   await afterPendingUpdates(() => expect(action.disabled).toBe(false));
-  expect(remove).not.toHaveBeenCalled();
-});
-
-test('refreshes stale confirmation and requires another confirmation with both refreshed revisions', async (): Promise<void> => {
-  const api = new InMemoryNamespaceAdministration([], []);
-  const target = await api.create({ name: 'Research', groups: [] });
-  await renderNamespaces(api);
-  const list = vi.spyOn(api, 'list');
-  const remove = vi.spyOn(api, 'delete');
-
-  button('Delete namespace: Research').click();
-  await tick();
-  const refreshed = await api.update(target.id, {
-    name: 'Updated research', groups: [], description: 'New', expected_revision: 1, expected_root_revision: 1
-  });
-  button('Delete namespace', dialog()).click();
-  await afterPendingUpdates(() => expect(button('Delete namespace: Updated research').disabled).toBe(false));
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Namespace changed');
-  expect(document.querySelector('dialog')).toBeNull();
-  expect(list).toHaveBeenCalledTimes(1);
-  expect(remove).toHaveBeenCalledExactlyOnceWith(target.id, { expected_revision: 1, expected_root_revision: 1 });
-
-  button('Delete namespace: Updated research').click();
-  await tick();
-  expect(dialog().textContent).toContain('Updated research');
-  button('Delete namespace', dialog()).click();
-  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
-  expect(remove).toHaveBeenCalledTimes(2);
-  expect(remove).toHaveBeenLastCalledWith(target.id, { expected_revision: refreshed.revision, expected_root_revision: refreshed.root_revision });
-  expect(document.body.textContent).toContain('No shared namespaces');
 });
 
 test.each([
-  ['filesystem_namespace_not_empty', 'still contains files or folders'],
-  ['filesystem_namespace_active_uploads', 'has active uploads']
+  ['namespace_not_empty', 'still contains files or folders'],
+  ['namespace_active_uploads', 'has active uploads']
 ])('keeps the namespace and explains the %s blocker', async (code: string, message: string): Promise<void> => {
   const api = new InMemoryNamespaceAdministration([], []);
   await api.create({ name: 'Research', groups: [] });
   await renderNamespaces(api);
-  const list = vi.spyOn(api, 'list');
-  const remove = vi.spyOn(api, 'delete').mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail: { code } }));
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(Response.json({ detail: { code } }, { status: 409 })));
   button('Delete namespace: Research').click();
+  await vi.waitFor(() => expect(dialog().textContent).toContain(message));
+  button('Close').click();
   await tick();
-  button('Delete namespace', dialog()).click();
-  await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(message));
-  expect(document.querySelector('dialog')).toBeNull();
   expect(button('Delete namespace: Research').disabled).toBe(false);
-  expect(list).not.toHaveBeenCalled();
-  expect(remove).toHaveBeenCalledTimes(1);
 });
 
 test('shows namespace loading failures with reload outside the name modal', async (): Promise<void> => {

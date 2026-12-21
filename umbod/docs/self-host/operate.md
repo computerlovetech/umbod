@@ -89,7 +89,7 @@ Revision 1 establishes the baseline for new and supported unversioned databases.
 
 **Revision 7 requires a coordinated upgrade.** Drain all old API and MCP workers before migrating SQLite or PostgreSQL. Do not mix revision 6 and 7 writers. Revision 7 renames the connector deletion review table to `administrator_action_reviews` and its lookup column to `target_key`. Existing connector review IDs, deadlines and receipts survive. Old group prompts without a stored review cannot resume; check the group and start a fresh review if still needed.
 
-Deploy the matching API, MCP, workspace and standalone review assets together before reopening traffic. The old direct group DELETE no longer works. Use the [group deletion review](../reference/rest-api.md#group-deletion) instead.
+Deploy the matching API, MCP, workspace and standalone review assets together before reopening traffic. Both standalone bundles must include `umbod-action-review-v2` to handle group and shared namespace links. Namespace reviews need no further schema migration. Replace direct group and namespace DELETE requests with [deletion reviews](../reference/rest-api.md#group-and-shared-namespace-deletion).
 
 ### Upgrading from 0.2.0-beta.2
 
@@ -152,7 +152,7 @@ Never add a public ingress for the private listener.
 
 ### Enable embedded connector review
 
-Trust a host only if you control and have verified it. Trust covers connector and group deletion and personal OAuth creation and edits, not portable authoring. Deletion prefers native confirmation. Personal OAuth setup never uses elicitation: it requires a verified MCP client and selects the trusted App first, then an authenticated browser if the App is unavailable. Deploy matching review bundles on the administrator MCP and API services. Without an eligible destination, preparation does not start. Once selected, the channel cannot change.
+Trust a host only if you control and have verified it. Trust covers connector, group and shared namespace deletion as well as personal OAuth creation and edits, not portable authoring. Deletion prefers native confirmation. Personal OAuth setup never uses elicitation: it requires a verified MCP client and selects the trusted App first, then an authenticated browser if the App is unavailable. Deploy matching review bundles on the administrator MCP and API services. Without an eligible destination, preparation does not start. Once selected, the channel cannot change.
 
 1. Configure OIDC on the MCP listener and sign in to the workspace as an administrator. Serve the workspace and its authenticated `/api` routes on the configured public site origin.
 2. Give the host its own HTTPS OAuth Client ID Metadata Document (CIMD) URL. Use only exact HTTPS redirect URIs controlled exclusively by that host, with no wildcards, shared callbacks, open redirects or loopback redirects. Protect the host's OAuth tokens from the agent. Do not use the upstream OIDC client ID or a shared proxy registration.

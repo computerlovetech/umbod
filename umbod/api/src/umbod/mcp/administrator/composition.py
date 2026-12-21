@@ -69,8 +69,6 @@ from umbod.core.connectors.portable.setup import create_portable_setup, utc_now
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
-    DeleteSharedNamespace,
-    NamespaceDeletionResult,
     NamespaceManagement,
     NamespaceWriteResult,
     SaveSharedNamespace,
@@ -124,7 +122,6 @@ from .grants import AdministratorGrantOperations
 from .group_operations import AdministratorGroupOperations
 from .review_delivery import ReviewDelivery
 from umbod.core.administrator.deletion_reviews import create_deletion_reviews
-from .namespace_deletion import AdministratorNamespaceDeletion
 from umbod.core.tool_exposure import BuiltinProvider, ExposureDefaults, ExposureMode
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
 from umbod.core.system_settings.provider_group_mappings import create_provider_group_mappings_service
@@ -186,9 +183,6 @@ class _DeferredNamespaceManagement:
         self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription
     ) -> NamespaceWriteResult:
         return await self._create_management().save(namespace_id, command)
-
-    async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace) -> NamespaceDeletionResult:
-        return await self._create_management().delete(namespace_id, command)
 
 
 async def _native_configuration_store(
@@ -456,7 +450,8 @@ async def _register_administrator_operations(
         InternalExposureOperations(access, InternalExposureSettings(database, tool_exposure_default_mode)),
         publication=PublicationOperations(publishers, publishing),
         deletion=DeletionServices(
-            ConnectorDeletion(database), administrator_confirmation, create_deletion_reviews(database),
+            ConnectorDeletion(database), administrator_confirmation,
+            create_deletion_reviews(database, namespace_issuer=identity.filesystem_issuer),
             interactions, delivery,
         ),
         setup=setup,
@@ -472,7 +467,6 @@ async def _register_administrator_operations(
             access, DatabaseSkillSourceConfigurationStore(database), DatabaseSkillSnapshotStore(database),
             open_skill_reader, SkillSourceDeletion(database), SkillSourceSetup(database, utc_now), setup.workspace_origin,
         ),
-        namespace_deletion=AdministratorNamespaceDeletion(access, namespaces, administrator_confirmation),
         downstream=DownstreamOperations(
             access, queries, downstream.personal_oauth_setup, personal_oauth_redirect_uri,
             partial(_open_endpoint_check, require_public_ip),

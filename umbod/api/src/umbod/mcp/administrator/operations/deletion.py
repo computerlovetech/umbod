@@ -5,12 +5,13 @@ from pydantic import AwareDatetime, UUID4
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.connector_deletion import DeletionRejected
-from umbod.core.administrator.deletion_reviews import ActionReview, GroupReview
+from umbod.core.administrator.deletion_reviews import ActionReview, GroupReview, NamespaceReceipt, NamespaceReview
 from umbod.core.administrator.deletion_reviews.models import GroupReceipt
 from umbod.core.administrator.models import AdministratorModel
+from umbod.core.filesystem.namespaces import NamespaceDeletionCode, NamespaceDeletionRejection
 from umbod.core.groups import GroupDeletionRejection
 from umbod.core.responses import RetryAdvice, ToolNotice
-from umbod.mcp.administrator.deletion_targets import DeletableConnector, DeleteConnector, DeleteGroup
+from umbod.mcp.administrator.deletion_targets import DeletableConnector, DeleteConnector, DeleteGroup, DeleteNamespace, DeletionRequest
 from umbod.mcp.administrator.group_operations import group_rejection
 from umbod.mcp.administrator.human_interaction import REVIEW_FAILURES, DeletionInteraction, InvalidContinuation, Unconfirmed
 from umbod.mcp.administrator.registry import Interaction, change
@@ -27,6 +28,14 @@ _REJECTIONS = {
     DeletionRejected.MISSING: "Connector not found. Use an exact connector reference from list_connectors.",
     DeletionRejected.HAS_GRANTS: "Remove outstanding group grants explicitly before requesting connector deletion.",
     DeletionRejected.CHANGED: "The connector changed. Inspect it again before requesting fresh approval.",
+}
+_NAMESPACE_REJECTIONS: dict[NamespaceDeletionCode, str] = {
+    "namespace_not_found": "Shared namespace not found. Check the UUID with list_namespaces.",
+    "namespace_revision_conflict": "Namespace policy changed. Review the current revision and grants with list_namespaces.",
+    "namespace_root_revision_conflict": "Namespace root changed. Review the description and root_revision with list_namespaces.",
+    "namespace_not_empty": "The namespace contains files or folders. Review its contents before requesting deletion again.",
+    "namespace_active_uploads": "Wait for active uploads to finish or expire, then review the namespace contents.",
+    "namespace_unavailable": "Namespace deletion checks are unavailable. Check the filesystem configuration.",
 }
 _CONFIRMATION_GUIDANCE = (
     "Requires direct human confirmation via elicitation, secure App or authenticated browser. "
@@ -62,12 +71,12 @@ class EmbeddedReview(WaitingForUser):
     resource_uri: Literal["ui://umbod/connector-setup/index.html"]
 
 
-def _denied(request: DeleteConnector | DeleteGroup, message: str) -> BuiltinToolRejected:
+def _denied(request: DeletionRequest, message: str) -> BuiltinToolRejected:
     operation_rejected_before_work()
     return operation_rejected(f"{request.error_prefix}_approval_denied", message, RetryAdvice.NEVER)
 
 
-def _unconfirmed(request: DeleteConnector | DeleteGroup, review: ActionReview) -> BuiltinToolRejected:
+def _unconfirmed(request: DeletionRequest, review: ActionReview) -> BuiltinToolRejected:
     operation_started()
     return operation_rejected(
         f"{request.error_prefix}_unconfirmed",
@@ -105,7 +114,7 @@ def _handoff(interaction: DeletionInteraction, review: ActionReview) -> BrowserR
 
 
 async def _delete[Receipt: AdministratorModel](
-    services: AdministratorServices, principal: AdministratorPrincipal, request: DeleteConnector | DeleteGroup,
+    services: AdministratorServices, principal: AdministratorPrincipal, request: DeletionRequest,
     receipt: type[Receipt],
 ) -> Receipt | BrowserReview | EmbeddedReview | InputRequiredResult:
     operation_rejected_before_work()
@@ -125,6 +134,8 @@ async def _delete[Receipt: AdministratorModel](
         raise operation_rejected(result.value, _REJECTIONS[result], RetryAdvice.AFTER_CORRECTION)
     if isinstance(result, GroupDeletionRejection):
         raise group_rejection(result)
+    if isinstance(result, NamespaceDeletionRejection):
+        raise operation_rejected(result.code, _NAMESPACE_REJECTIONS[result.code], RetryAdvice.AFTER_CORRECTION)
     if isinstance(result, InvalidContinuation):
         raise _denied(request, "Invalid or expired confirmation. Do not replay or modify confirmation state.")
     if isinstance(result, Unconfirmed):
@@ -147,10 +158,11 @@ def _review_result[Receipt: AdministratorModel](
         return receipt.model_validate(result.receipt.model_dump())
     if result.mutation == "unknown":
         raise _unconfirmed(request, result)
-    if isinstance(result, GroupReview) and result.status == "stale" and isinstance(result.rejection, str):
+    if isinstance(result, (GroupReview, NamespaceReview)) and result.status == "stale" and isinstance(result.rejection, str):
         operation_rejected_before_work()
+        reason = "Group deletion was not applied." if isinstance(result, GroupReview) else _NAMESPACE_REJECTIONS[result.rejection]
         raise operation_rejected(
-            result.rejection, "Group deletion was not applied. Check admin_inspect.read_interaction with interaction_id "
+            result.rejection, f"{reason} Check admin_inspect.read_interaction with interaction_id "
             f"{result.interaction_id}. Never retry automatically. "
             "Only a new explicit user request can initiate a new deletion.", RetryAdvice.NEVER,
         )
@@ -172,6 +184,12 @@ async def delete_group(
     return await _delete(services, principal, request, GroupReceipt)
 
 
+async def delete_namespace(
+    services: AdministratorServices, principal: AdministratorPrincipal, request: DeleteNamespace,
+) -> NamespaceReceipt | BrowserReview | EmbeddedReview | InputRequiredResult:
+    return await _delete(services, principal, request, NamespaceReceipt)
+
+
 OPERATIONS = (
     change(delete_connector, "Use an exact downstream_mcp or portable reference from list_connectors. Remove grants separately. "
            "Deletion removes saved configuration and credentials, including all users’ connections for personal connectors. "
@@ -179,4 +197,7 @@ OPERATIONS = (
     change(delete_group, "Use the exact ID and current revision from list_groups. Removes the unused, unmapped Umbod group "
            "and its exposure overrides, not the identity provider group. "
            + _CONFIRMATION_GUIDANCE, interaction=Interaction.CONFIRM, recovery=_recovery(DeleteGroup.inventory)),
+    change(delete_namespace, "Use the UUID, revision and root_revision from list_namespaces. Only empty shared namespaces "
+           "without active uploads can be deleted. Removes the root, description and all group grants. "
+           + _CONFIRMATION_GUIDANCE, interaction=Interaction.CONFIRM, recovery=_recovery(DeleteNamespace.inventory)),
 )

@@ -4,7 +4,7 @@ from uuid import uuid4
 import httpx2
 import pytest
 
-from live_runtime_tests.support.deletion import delete_group, workspace_client
+from live_runtime_tests.support.deletion import delete_group, delete_namespace, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_unmapped_identity
@@ -223,22 +223,8 @@ async def test_running_group_patch_updates_shared_namespace_through_another_work
                 assert cleared.status_code == 204, cleared.text
                 assert (await api.get(grants, params=group)).json()["grants"] == []
             finally:
-                details = await api.get(namespaces)
-                assert details.status_code == 200
-                (current,) = (
-                    item
-                    for item in details.json()["namespaces"]
-                    if item["id"] == namespace["id"]
-                )
-                deleted = await api.request(
-                    "DELETE",
-                    f"{namespaces}/{namespace['id']}",
-                    json={
-                        "expected_revision": current["revision"],
-                        "expected_root_revision": current["root_revision"],
-                    },
-                )
-                assert deleted.status_code == 204
+                with workspace_client(runtime_endpoints) as workspace:
+                    delete_namespace(workspace, namespace["id"])
         finally:
             with workspace_client(runtime_endpoints) as workspace:
                 delete_group(workspace, group_id)

@@ -240,14 +240,6 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/filesystem/NamespaceManagement.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 9
-    }
-  },
   "src/lib/components/admin/filesystem/NamespacePermissions.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -820,7 +812,7 @@
   },
   "tests/support/filesystem/in-memory-namespace-administration.ts": {
     "@typescript-eslint/require-await": {
-      "count": 4
+      "count": 3
     }
   }
 }

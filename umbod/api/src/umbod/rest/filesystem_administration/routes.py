@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable
-from typing import Annotated, assert_never
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -10,8 +10,6 @@ from fastapi.routing import APIRoute
 from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
-    DeleteSharedNamespace,
-    NamespaceDeletionResult,
     NamespaceManagement,
     NamespaceWriteResult,
     SaveSharedNamespace,
@@ -83,21 +81,3 @@ async def save_namespace(
     management: Annotated[NamespaceManagement, Depends(get_namespace_management)],
 ) -> SharedNamespaceView | JSONResponse:
     return _namespace_write_response(await management.save(namespace_id, command))
-
-
-@router.delete("/namespaces/{namespace_id}", status_code=204)
-async def delete_namespace(
-    namespace_id: UUID, command: DeleteSharedNamespace,
-    management: Annotated[NamespaceManagement, Depends(get_namespace_management)],
-) -> Response:
-    result = await management.delete(namespace_id, command)
-    match result:
-        case NamespaceDeletionResult.DELETED:
-            return Response(status_code=204)
-        case NamespaceDeletionResult.NOT_FOUND:
-            return policy_error(404, "filesystem_namespace_not_found")
-        case NamespaceDeletionResult.NOT_EMPTY:
-            return policy_error(409, "filesystem_namespace_not_empty")
-        case NamespaceDeletionResult.ACTIVE_UPLOADS:
-            return policy_error(409, "filesystem_namespace_active_uploads")
-    assert_never(result)

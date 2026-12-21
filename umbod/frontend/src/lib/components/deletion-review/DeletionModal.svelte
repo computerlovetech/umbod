@@ -7,17 +7,18 @@
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import { DeletionModalState } from './deletion-modal-state.svelte.js';
 
-  let { target, onclose, ondeleted }: {
+  let { target, onclose, ondeleted, onstale }: {
     target: Preparation;
     onclose: () => void;
     ondeleted: () => void;
+    onstale?: (message: string) => void;
   } = $props();
 
   const titleId = $props.id();
   const modal = new DeletionModalState(createReviewApi(), () => onclose(), () => ondeleted());
 
   onMount(() => {
-    void modal.prepare(target);
+    void modal.prepare(target, onstale);
     return modal.dispose;
   });
 
@@ -27,7 +28,7 @@
   });
 </script>
 
-<ModalShell title={'group_id' in target ? 'Review group deletion' : 'Review connector deletion'} {titleId} close={modal.dismiss}
+<ModalShell title={'namespace_id' in target ? 'Review namespace deletion' : 'group_id' in target ? 'Review group deletion' : 'Review connector deletion'} {titleId} close={modal.dismiss}
   closeDisabled={modal.deciding} --modal-overflow="auto" --modal-width="40rem">
   {#if modal.session}
     {#key modal.session}

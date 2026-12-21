@@ -7,7 +7,7 @@ description: "FastAPI delivery for administration, authenticated users, system e
 # Files
 
 - [setup_privacy.py](./setup_privacy.py) — Prevent caching, referrer disclosure and redirects on private administration reviews.
-- [action_reviews.py](./action_reviews.py) — Group deletion preparation and shared authenticated review inspection, browser navigation and decisions.
+- [action_reviews.py](./action_reviews.py) — Group and shared namespace deletion preparation and shared authenticated review inspection, browser navigation and decisions.
 - [config.py](./config.py) — REST, CORS, authentication, and user profile settings.
 - [__init__.py](./__init__.py) — Deferred package exports preserving original owner identities.
 - [activity/](./activity/README.md) — Personal and administrator operation reports, conversations, usage and collection health.

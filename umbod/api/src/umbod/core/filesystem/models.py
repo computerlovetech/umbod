@@ -134,4 +134,4 @@ class Node(Model):
     content: Union[ContentRef, EmptyContent]
     created_at: datetime
     updated_at: datetime
-    revision: int = Field(ge=1)
+    revision: int = Field(strict=True, ge=1)

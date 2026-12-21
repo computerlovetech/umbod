@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Administrator deletion reviews
-description: Durable review and single-use decisions for connector and group deletion.
+description: Durable review and single-use decisions for connector, group and shared namespace deletion.
 ---
 
 # Files

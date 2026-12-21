@@ -9,8 +9,9 @@ import pytest
 from fastmcp import Client
 from jsonschema import Draft202012Validator
 
-from live_runtime_tests.support.deletion import delete_downstream, delete_group, workspace_client
+from live_runtime_tests.support.deletion import delete_downstream, delete_group, delete_namespace, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN
 from live_runtime_tests.support.mcp import mcp_client, proxy_token
 
 pytestmark = pytest.mark.live_signed_identity
@@ -313,6 +314,51 @@ async def test_connector_deletion_without_elicitation_uses_one_authenticated_bro
             assert after.structured_content == before.structured_content
 
 
+async def _assert_action_receipt(
+    admin: Client[Any], request: dict[str, Any], target: dict[str, Any], identity: dict[str, str],
+) -> None:
+    handoff = await _browser_handoff(admin, {"request": request})
+    headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
+        path = _open_deletion_review(browser, handoff, "action-reviews")
+        pending = browser.get(path).raise_for_status().json()
+        assert pending["operation"] == request["operation"] and pending["status"] == "pending"
+        assert pending["target"] == target
+        assert pending["mutation"] == "not_started" and pending["receipt"] is None
+        outcome = browser.post(f"{path}/decision", json={"decision": "approve"}).raise_for_status().json()
+    inspected = await admin.call_tool("admin_inspect", {"request": {
+        "operation": "read_interaction", "interaction_id": handoff["interaction_id"],
+    }})
+    assert inspected.structured_content is not None
+    review = inspected.structured_content["result"]["result"]
+    assert review["interaction_id"] == outcome["interaction_id"] == handoff["interaction_id"]
+    assert review["status"] == review["mutation"] == "completed"
+    assert review["receipt"] == outcome["receipt"] == {**identity, "deleted": True}
+
+
+@pytest.mark.asyncio
+async def test_namespace_deletion_receipt_crosses_signed_mcp_and_browser_workers(runtime_endpoints: RuntimeEndpoints) -> None:
+    async with _signed_admin(runtime_endpoints) as admin:
+        with workspace_client(runtime_endpoints) as rest:
+            namespace = rest.post(NAMESPACE_ADMIN, json={
+                "name": f"review-{uuid4().hex}", "description": "Browser review", "groups": [],
+            }).raise_for_status().json()
+            identity = {"namespace_id": namespace["id"]}
+            try:
+                await _assert_action_receipt(admin, {
+                    "operation": "delete_namespace", **identity,
+                    "expected_revision": namespace["revision"], "expected_root_revision": namespace["root_revision"],
+                }, {
+                    **identity, "name": namespace["name"],
+                    "revision": namespace["revision"], "root_revision": namespace["root_revision"],
+                }, identity)
+                policies = rest.get(NAMESPACE_ADMIN).raise_for_status().json()["namespaces"]
+                assert namespace["id"] not in {item["id"] for item in policies}
+            finally:
+                if any(item["id"] == namespace["id"] for item in rest.get(NAMESPACE_ADMIN).raise_for_status().json()["namespaces"]):
+                    delete_namespace(rest, namespace["id"])
+
+
 @pytest.mark.asyncio
 async def test_group_deletion_receipt_crosses_signed_mcp_and_browser_workers(runtime_endpoints: RuntimeEndpoints) -> None:
     groups = "/api/admin/groups"
@@ -322,24 +368,9 @@ async def test_group_deletion_receipt_crosses_signed_mcp_and_browser_workers(run
         with workspace_client(runtime_endpoints) as rest:
             rest.post(groups, json=target).raise_for_status()
             try:
-                request = {"request": {"operation": "delete_group", "group_id": group_id, "expected_revision": 1}}
-                handoff = await _browser_handoff(admin, request)
-                headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
-                with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
-                    path = _open_deletion_review(browser, handoff, "action-reviews")
-                    pending = browser.get(path).raise_for_status().json()
-                    assert pending["operation"] == "delete_group" and pending["status"] == "pending"
-                    assert pending["target"] == {**target, "revision": 1}
-                    assert pending["mutation"] == "not_started" and pending["receipt"] is None
-                    outcome = browser.post(f"{path}/decision", json={"decision": "approve"}).raise_for_status().json()
-                inspected = await admin.call_tool("admin_inspect", {"request": {
-                    "operation": "read_interaction", "interaction_id": handoff["interaction_id"],
-                }})
-                assert inspected.structured_content is not None
-                review = inspected.structured_content["result"]["result"]
-                assert review["interaction_id"] == outcome["interaction_id"] == handoff["interaction_id"]
-                assert review["status"] == review["mutation"] == "completed"
-                assert review["receipt"] == outcome["receipt"] == {"group_id": group_id, "deleted": True}
+                await _assert_action_receipt(admin, {
+                    "operation": "delete_group", "group_id": group_id, "expected_revision": 1,
+                }, {**target, "revision": 1}, {"group_id": group_id})
                 assert group_id not in {item["group_id"] for item in rest.get(groups).raise_for_status().json()["groups"]}
             finally:
                 if any(item["group_id"] == group_id for item in rest.get(groups).raise_for_status().json()["groups"]):
@@ -357,11 +388,10 @@ async def test_mcp_namespace_grant_uses_same_registration_and_policy_as_rest(run
     headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
     group = {"group_id": "namespace-access-" + uuid4().hex}
     groups = "/api/admin/groups"
-    namespaces = "/api/admin/filesystem/namespaces"
     with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as rest:
         rest.post(groups, json=group).raise_for_status()
         try:
-            created = rest.post(namespaces, json={"name": "access-" + uuid4().hex, "groups": []}).raise_for_status().json()
+            created = rest.post(NAMESPACE_ADMIN, json={"name": "access-" + uuid4().hex, "groups": []}).raise_for_status().json()
             try:
                 stored = rest.get("/api/admin/permissions/group-grants", params=group).raise_for_status()
                 async with mcp_client(url, token) as admin:
@@ -387,15 +417,11 @@ async def test_mcp_namespace_grant_uses_same_registration_and_policy_as_rest(run
                         },
                     }})
                     assert not applied.is_error
-                policies = rest.get(namespaces).raise_for_status().json()["namespaces"]
+                policies = rest.get(NAMESPACE_ADMIN).raise_for_status().json()["namespaces"]
                 changed = next(item for item in policies if item["id"] == created["id"])
                 assert changed["groups"] == [{**group, "access": "read"}]
             finally:
-                policies = rest.get(namespaces).raise_for_status().json()["namespaces"]
-                current = next(item for item in policies if item["id"] == created["id"])
-                rest.request("DELETE", f'{namespaces}/{created["id"]}', json={
-                    "expected_revision": current["revision"], "expected_root_revision": current["root_revision"],
-                }).raise_for_status()
+                delete_namespace(rest, created["id"])
         finally:
             delete_group(rest, group["group_id"])
 

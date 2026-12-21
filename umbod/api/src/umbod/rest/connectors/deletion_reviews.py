@@ -34,7 +34,7 @@ class PrepareReview(Model):
         return self
 
 
-router = review_router(DELETION, "delete_connector", Review)
+router = review_router(DELETION)
 
 
 async def read_preparation(request: Request) -> PrepareReview:

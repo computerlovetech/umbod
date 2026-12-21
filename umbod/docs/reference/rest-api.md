@@ -231,15 +231,19 @@ For a proposal prepared in Admin MCP, a verified administrator can review `GET /
 
 Clients should ignore unfamiliar operations and additional response fields. For an unknown source type, show its identity without interpreting its configuration or offering provider-specific actions.
 
-## Group deletion
+## Group and shared namespace deletion
 
-`DELETE /api/admin/groups` is retired. Group deletion requires a signed-in human administrator in the workspace. Use the same origin, send `X-Umbod-Web-Request: 1` and do not add query parameters.
+Direct DELETE requests for groups and shared namespaces are retired. Deletion requires a signed-in human administrator in the workspace. Use the same origin, send `X-Umbod-Web-Request: 1` and do not add query parameters.
 
-1. Read `GET /api/admin/groups`. Send `POST /api/admin/action-reviews` with `operation: delete_group`, the exact `group_id` and its positive integer `revision` as `expected_revision`. A pending review does not delete anything.
-2. Use `GET /api/admin/action-reviews/{interaction_id}` to check the review. The browser page is at the same path with `/review` appended. Check the target ID, label, revision and consequences before deciding. The review expires after five minutes.
-3. On an explicit human decision, send only `decision: approve` or `decision: cancel` to `POST /api/admin/action-reviews/{interaction_id}/decision`. Only `status: completed` with a matching `receipt` containing `group_id` and `deleted: true` confirms deletion. Otherwise the receipt is null. If the response is lost or uncertain, read the review by ID; do not resubmit.
+1. Send `POST /api/admin/action-reviews` with one of the following requests. Use positive integers for revisions. A pending review does not delete anything.
+   - Groups: from `GET /api/admin/groups`, send `operation: delete_group`, the exact `group_id` and `revision` as `expected_revision`.
+   - Shared namespaces: from `GET /api/admin/filesystem/namespaces`, send `operation: delete_namespace`, `id` as `namespace_id` (not `root_node_id`), `revision` as `expected_revision` and `root_revision` as `expected_root_revision`.
+2. Use `GET /api/admin/action-reviews/{interaction_id}` to check the review. The browser page is at the same path with `/review` appended. Check the operation, target ID, label or name, revisions and consequences before deciding. The review expires after five minutes.
+3. On an explicit human decision, send only `decision: approve` or `decision: cancel` to `POST /api/admin/action-reviews/{interaction_id}/decision`. Only `status: completed` with a matching `receipt` containing the corresponding `group_id` or `namespace_id` and `deleted: true` confirms deletion. Otherwise the receipt is null. If the response is lost or uncertain, read the review by ID; do not resubmit.
 
-Preparation errors use `detail.code`: `404 group_not_found`, `409 group_revision_conflict`, `409 group_mapped`, `409 group_in_use` or `503 group_deletion_check_unavailable`. Invalid requests return `422`. Approval rechecks the registration and its dependencies. A stale, expired or cancelled review cannot be reused.
+Group preparation errors use `detail.code`: `404 group_not_found`, `409 group_revision_conflict`, `409 group_mapped`, `409 group_in_use` or `503 group_deletion_check_unavailable`. Invalid requests return `422`. Approval rechecks the registration and its dependencies. A stale, expired or cancelled review cannot be reused.
+
+Namespace preparation returns `404 namespace_not_found` (including personal namespaces), `409` for `namespace_revision_conflict`, `namespace_root_revision_conflict`, `namespace_not_empty` or `namespace_active_uploads`, and `503 namespace_unavailable` in `detail.code`. Approval rechecks the policy, root, contents and uploads. A failed recheck returns `200` with `status: stale`, the code in `rejection` and no receipt.
 
 ## Group grants
 
@@ -271,6 +275,7 @@ Administrators manage shared namespaces:
 | --- | --- | --- |
 | `GET`, `POST` | `/api/admin/filesystem/namespaces` | List and create |
 | `PUT` | `/api/admin/filesystem/namespaces/{namespace_id}` | Replace the name and group access. Send `expected_revision` |
-| `DELETE` | `/api/admin/filesystem/namespaces/{namespace_id}` | Delete an empty namespace |
+
+To remove an empty shared namespace, use a [deletion review](#group-and-shared-namespace-deletion).
 
 On `412` or a revision conflict, read the resource again and reapply your change. Add `?delivery=stream` to a content download to receive the bytes from Umbod instead of a redirect to S3.

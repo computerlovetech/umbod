@@ -15,13 +15,13 @@ description: Domain handlers and registration for discovery, inspection and chan
 - [discovery.py](./discovery.py) — Connector and group inventory, permission targets, published skills, registry search, observed users and namespaces.
 - [connectors.py](./connectors.py) — Connector inspection, publication and configuration contracts, including portable tool policies and connector-wide description changes.
 - [bindings.py](./bindings.py) — Adds pinned binding readiness and setup requirements to configuration reads. Registers version-bound removal as a direct, human-confirmed configuration change.
-- [deletion.py](./deletion.py) — Group and connector deletion with native confirmation or one secure GUI handoff and a committed receipt.
-- [interactions.py](./interactions.py) — Read-only review status and receipts with originating client and administrator checks for groups.
+- [deletion.py](./deletion.py) — Namespace, group and connector deletion with native confirmation or one secure GUI handoff and a committed receipt.
+- [interactions.py](./interactions.py) — Read-only review status and receipts with originating client and administrator checks for groups and namespaces.
 - [downstream.py](./downstream.py) — Anonymous connectivity, local authentication status, personal OAuth setup checks and shared catalog refresh.
 - [exposure.py](./exposure.py) — Internal provider exposure and personal tool activation.
 - [provider_group_mappings.py](./provider_group_mappings.py) — Observed group discovery, mapping inspection, reversible updates and the direct-only reset variant.
 - [groups.py](./groups.py) — Membership-independent group metadata and grants.
-- [namespaces.py](./namespaces.py) — Shared namespace creation, revision-checked replacement and confirmed deletion.
+- [namespaces.py](./namespaces.py) — Shared namespace creation and revision-checked replacement.
 
 # Related modules
 

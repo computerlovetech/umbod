@@ -3,7 +3,10 @@ from uuid import uuid4
 
 import pytest
 
+from tests.umbod.rest.connectors.deletion_review_http import REVIEWS as CONNECTOR_REVIEWS
+from tests.umbod.rest.groups.deletion_review_http import REVIEWS
 from umbod.config import AdminAuthConfig, AppConfig
+from umbod.config.defaults import PUBLIC_SITE_ORIGIN
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SharedNamespaceView
 from umbod.infrastructure import create_filesystem_namespace_management
@@ -16,22 +19,26 @@ from .test_namespace_administration import PATH
 from .test_namespace_administration import namespace_settings as namespace_settings
 
 BASE = "/api/me/filesystem"
-CURRENT = {"expected_revision": 1, "expected_root_revision": 1}
+WEB = {"Origin": PUBLIC_SITE_ORIGIN, "X-Umbod-Web-Request": "1"}
+CURRENT = {"operation": "delete_namespace", "expected_revision": 1, "expected_root_revision": 1}
 
 
 class LocalIssuerVerifier(AcceptedTestVerifier):
     def verify(self, token: str) -> JwtClaims:
-        return JwtClaims(claims={**super().verify(token).claims, "iss": LOCAL_DEVELOPMENT_ISSUER})
+        return JwtClaims(claims={
+            **super().verify(token).claims, "iss": LOCAL_DEVELOPMENT_ISSUER,
+            "groups": [] if token == "bob" else ["umbod-admins"],
+        })
 
 
 @pytest.fixture
-def namespace_http(namespace_settings: AppConfig, request: pytest.FixtureRequest) -> Iterator[FilesystemHttp]:
+def namespace_http(namespace_settings: AppConfig) -> Iterator[FilesystemHttp]:
     settings = namespace_settings.model_copy(update={
-        "admin_authentication": AdminAuthConfig(mode="simulation", simulated_admin=getattr(request, "param", True)),
+        "admin_authentication": AdminAuthConfig(mode="jwt", jwks_url="https://identity.example/jwks"),
         "oidc": namespace_settings.oidc.model_copy(update={"issuer_url": LOCAL_DEVELOPMENT_ISSUER}),
         "mcp": namespace_settings.mcp.model_copy(update={"auth_mode": "oidc", "permission_group_claim": "filesystem_groups"}),
     })
-    with _filesystem_client(create_app(settings, [], user_verifier=LocalIssuerVerifier())) as http:
+    with _filesystem_client(create_app(settings, [], user_verifier=LocalIssuerVerifier(), admin_verifier=LocalIssuerVerifier())) as http:
         yield http
 
 
@@ -53,38 +60,49 @@ def test_admin_delete_removes_only_target_from_admin_and_rest_discovery(namespac
     assert {str(target.id), str(other.id)} <= before
     assert client.get(f"{BASE}/nodes/{target.root_node_id}").status_code == 200
 
-    path = f"{PATH}/{target.id}"
-    response = client.request("DELETE", path, json=CURRENT)
-
-    assert response.status_code == 204
-    assert response.content == b""
+    body = {**CURRENT, "namespace_id": str(target.id)}
+    assert client.request("DELETE", f"{PATH}/{target.id}", json={
+        "expected_revision": target.revision, "expected_root_revision": target.root_revision,
+    }).status_code == 405
+    pending = client.post(REVIEWS, json=body, headers=WEB).raise_for_status().json()
+    assert pending["operation"] == "delete_namespace"
+    assert pending["target"] == {
+        "namespace_id": str(target.id), "name": target.name,
+        "revision": target.revision, "root_revision": target.root_revision,
+    }
+    path = f"{REVIEWS}/{pending['interaction_id']}"
+    wrong = path.replace(REVIEWS, CONNECTOR_REVIEWS)
+    assert client.get(wrong, headers=WEB).status_code == 404
+    approval = {"decision": "approve"}
+    assert client.post(wrong + "/decision", json=approval, headers=WEB).status_code == 404
+    assert client.get(path, headers=WEB).json() == pending
+    response = client.post(path + "/decision", json=approval, headers=WEB)
+    assert response.raise_for_status().json()["receipt"] == {"namespace_id": str(target.id), "deleted": True}
     assert response.headers["cache-control"] == "no-store"
-    repeated = client.request("DELETE", path, json=CURRENT)
+    repeated = client.post(REVIEWS, json=body, headers=WEB)
     assert repeated.status_code == 404
-    assert repeated.json() == {"detail": {
-        "code": "filesystem_namespace_not_found", "message": "Filesystem policy request failed.",
-    }}
-    assert repeated.headers["cache-control"] == "no-store"
+    assert repeated.json() == {"detail": {"code": "namespace_not_found"}}
     assert client.get(f"{BASE}/nodes/{target.root_node_id}").status_code == 403
     assert {entry["id"] for entry in client.get(f"{BASE}/namespaces").json()["namespaces"]} == before - {str(target.id)}
     assert {entry["id"] for entry in client.get(PATH).json()["namespaces"]} == {str(other.id)}
 
 
-@pytest.mark.parametrize("namespace_http", [False], indirect=True)
 def test_content_writer_is_not_authorized_to_delete_namespace(namespace_http: FilesystemHttp) -> None:
     client = namespace_http.client
+    client.headers["Authorization"] = "Bearer bob"
     root = str(shared_for_user(namespace_http, "Team files").root_node_id)
     target = next(entry for entry in client.get(f"{BASE}/namespaces").json()["namespaces"] if entry["root_node_id"] == root)
     assert "write" in target["permissions"]
-    response = client.request("DELETE", f"{PATH}/{target['id']}", json=CURRENT)
-    assert response.status_code == 403
+    response = client.post(REVIEWS, json={**CURRENT, "namespace_id": target["id"]}, headers=WEB)
+    assert response.status_code == 404
+    assert response.json() == {"detail": {"code": "not_found"}}
     assert client.get(f"{BASE}/nodes/{root}").status_code == 200
 
 
 @pytest.mark.parametrize("target_kind,status,code", [
-    ("unknown", 404, "filesystem_namespace_not_found"),
-    ("personal", 404, "filesystem_namespace_not_found"),
-    ("foreign", 503, "filesystem_policy_unavailable"),
+    ("unknown", 404, "namespace_not_found"),
+    ("personal", 404, "namespace_not_found"),
+    ("foreign", 503, "namespace_unavailable"),
 ])
 def test_delete_checks_eligibility_and_issuer_before_revisions(
     namespace_http: FilesystemHttp, target_kind: str, status: int, code: str,
@@ -97,7 +115,7 @@ def test_delete_checks_eligibility_and_issuer_before_revisions(
     else:
         foreign = shared_for_user(namespace_http, "Foreign", issuer="foreign")
         target_id = str(foreign.id)
-    response = client.request("DELETE", f"{PATH}/{target_id}", json={**CURRENT, "expected_revision": 99})
+    response = client.post(REVIEWS, headers=WEB, json={**CURRENT, "namespace_id": target_id, "expected_revision": 99})
     assert response.status_code == status
     assert response.json()["detail"]["code"] == code
     assert response.headers["cache-control"] == "no-store"
@@ -109,20 +127,22 @@ def test_delete_checks_eligibility_and_issuer_before_revisions(
 
 
 @pytest.mark.parametrize("body,status,code", [
-    ({"expected_revision": 1}, 422, "filesystem_policy_invalid"),
-    ({"expected_root_revision": 1}, 422, "filesystem_policy_invalid"),
-    ({**CURRENT, "expected_root_revision": "1"}, 422, "filesystem_policy_invalid"),
-    ({**CURRENT, "expected_revision": True}, 422, "filesystem_policy_invalid"),
-    ({**CURRENT, "expected_revision": 0}, 422, "filesystem_policy_invalid"),
-    ({**CURRENT, "expected_revision": 2}, 409, "filesystem_policy_stale"),
-    ({**CURRENT, "expected_root_revision": 2}, 409, "filesystem_policy_stale"),
+    ({"expected_revision": 1}, 422, "invalid_action_review_request"),
+    ({"expected_root_revision": 1}, 422, "invalid_action_review_request"),
+    ({**CURRENT, "namespace_id": "invalid"}, 422, "invalid_action_review_request"),
+    ({**CURRENT, "issuer": "foreign"}, 422, "invalid_action_review_request"),
+    ({**CURRENT, "expected_root_revision": "1"}, 422, "invalid_action_review_request"),
+    ({**CURRENT, "expected_revision": True}, 422, "invalid_action_review_request"),
+    ({**CURRENT, "expected_revision": 0}, 422, "invalid_action_review_request"),
+    ({**CURRENT, "expected_revision": 2}, 409, "namespace_revision_conflict"),
+    ({**CURRENT, "expected_root_revision": 2}, 409, "namespace_root_revision_conflict"),
 ])
 def test_delete_requires_both_current_positive_integer_revisions(
     namespace_http: FilesystemHttp, body: dict[str, object], status: int, code: str,
 ) -> None:
     client = namespace_http.client
     target = client.post(PATH, json={"name": "Unused", "groups": []}).json()
-    response = client.request("DELETE", f"{PATH}/{target['id']}", json=body)
+    response = client.post(REVIEWS, headers=WEB, json={"operation": "delete_namespace", "namespace_id": target["id"], **body})
     assert response.status_code == status
     assert response.json()["detail"]["code"] == code
     assert response.headers["cache-control"] == "no-store"
@@ -146,17 +166,17 @@ def test_stored_children_block_admin_deletion_even_without_content_access(
     if child_kind == "invisible":
         assert client.get(child_path, headers=headers).status_code == 403
 
-    deleted = client.request("DELETE", f"{PATH}/{target.id}", json=CURRENT, headers=headers)
+    deleted = client.post(REVIEWS, json={**CURRENT, "namespace_id": str(target.id)}, headers={**WEB, **headers})
 
     assert deleted.status_code == 409
-    assert deleted.json()["detail"]["code"] == "filesystem_namespace_not_empty"
+    assert deleted.json()["detail"]["code"] == "namespace_not_empty"
     assert client.get(child_path).status_code == 200
     assert client.get(root_path).status_code == 200
 
 
 @pytest.mark.parametrize("has_child,code", [
-    (False, "filesystem_namespace_active_uploads"),
-    (True, "filesystem_namespace_not_empty"),
+    (False, "namespace_active_uploads"),
+    (True, "namespace_not_empty"),
 ])
 def test_pending_upload_blocks_only_if_no_stored_child_already_blocks(
     namespace_http: FilesystemHttp, has_child: bool, code: str,
@@ -171,14 +191,14 @@ def test_pending_upload_blocks_only_if_no_stored_child_already_blocks(
         child = upload_file(client, uploads_path, "stored", b"")
         assert child.status_code == 201
 
-    path = f"{PATH}/{target.id}"
-    stale = client.request("DELETE", path, json={**CURRENT, "expected_root_revision": 99})
+    body = {**CURRENT, "namespace_id": str(target.id)}
+    stale = client.post(REVIEWS, headers=WEB, json={**body, "expected_root_revision": 99})
     assert stale.status_code == 409
-    assert stale.json()["detail"]["code"] == "filesystem_policy_stale"
+    assert stale.json()["detail"]["code"] == "namespace_root_revision_conflict"
 
-    deleted = client.request("DELETE", path, json=CURRENT)
+    deleted = client.post(REVIEWS, headers=WEB, json=body)
 
     assert deleted.status_code == 409
-    assert deleted.json() == {"detail": {"code": code, "message": "Filesystem policy request failed."}}
+    assert deleted.json() == {"detail": {"code": code}}
     assert deleted.headers["cache-control"] == "no-store"
     assert client.get(created.headers["location"]).status_code == 200

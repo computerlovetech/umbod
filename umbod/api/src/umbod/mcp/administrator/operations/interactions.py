@@ -17,8 +17,8 @@ from umbod.mcp.tools.errors import operation_rejected
 
 
 class ReadInteraction(OperationInput):
-    operation: Literal["read_interaction"] = Field(description="Read a group or connector deletion review or receipt without acting.")
-    interaction_id: UUID = Field(description="The interaction_id issued for delete_group or delete_connector on this instance.")
+    operation: Literal["read_interaction"] = Field(description="Read a namespace, group or connector deletion review or receipt without acting.")
+    interaction_id: UUID = Field(description="The interaction_id issued for delete_namespace, delete_group or delete_connector on this instance.")
 
 
 async def read_interaction(
@@ -43,6 +43,6 @@ async def read_interaction(
 
 
 OPERATIONS = (
-    inspect(read_interaction, "Read group or connector deletion status and receipt by interaction_id. "
-            "Group reviews require the originating administrator and client. Never approves or executes."),
+    inspect(read_interaction, "Read namespace, group or connector deletion status and receipt by interaction_id. "
+            "Namespace and group reviews require the originating administrator and client. Never approves or executes."),
 )

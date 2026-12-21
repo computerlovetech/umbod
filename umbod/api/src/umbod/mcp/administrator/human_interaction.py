@@ -13,6 +13,7 @@ from umbod.core.administrator.human_interaction import Fresh, Mechanism, Recover
 from umbod.core.callers import CallerSnapshot, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.downstream_mcp.adapters.identity import machine_identity
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorDeletionUnconfirmed
+from umbod.core.filesystem.namespaces import NamespaceDeletionRejection
 from umbod.core.groups import GroupDeletionRejection
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.mcp.auth.caller import verified_author_context
@@ -20,7 +21,7 @@ from umbod.mcp.elicitation import ConfirmationUnavailable
 from umbod.mcp.elicitation.protocol import BooleanConfirmation, ConfirmationCall, FormResponse, VerifiedResponse
 from umbod.mcp.responses.progress import operation_started
 
-from .deletion_targets import DeleteConnector, DeleteGroup, binding, prompt
+from .deletion_targets import DeletionRequest, binding, prompt
 from .review_delivery import ReviewPresentation
 from .services import DeletionServices
 
@@ -78,13 +79,13 @@ class Unconfirmed:
     attempt: Attempt
 
 
-type Delivery = ActionReview | InputRequiredResult | InvalidContinuation | Unconfirmed | GroupDeletionRejection
+type Delivery = ActionReview | InputRequiredResult | InvalidContinuation | Unconfirmed | GroupDeletionRejection | NamespaceDeletionRejection
 
 
 @dataclass(frozen=True, slots=True)
 class DeletionInteraction:
     services: DeletionServices
-    request: DeleteConnector | DeleteGroup
+    request: DeletionRequest
     caller: CallerSnapshot
     actor: ReviewActor
     client_id: str
@@ -93,7 +94,7 @@ class DeletionInteraction:
 
     @classmethod
     def current(
-        cls, services: DeletionServices, principal: AdministratorPrincipal, request: DeleteConnector | DeleteGroup,
+        cls, services: DeletionServices, principal: AdministratorPrincipal, request: DeletionRequest,
     ) -> "DeletionInteraction":
         caller = services.confirmation.caller(principal)
         call = ConfirmationCall.current()
@@ -109,7 +110,7 @@ class DeletionInteraction:
         if self.call.is_continuation():
             return await self._resume()
         target = await self.request.prepare(self.services)
-        if isinstance(target, (DeletionRejected, GroupDeletionRejection)):
+        if isinstance(target, (DeletionRejected, GroupDeletionRejection, NamespaceDeletionRejection)):
             return target
         result = await self.services.interactions.begin(
             Requirement.CONFIRMATION, _DeletionLifecycle(self, target), self.presentation,
@@ -188,7 +189,7 @@ class _DeletionLifecycle:
         reservation = await interaction.services.reviews.reserve(
             self.target, interaction.actor, interaction.client_id, mechanism, challenge,
         )
-        if isinstance(reservation, GroupDeletionRejection):
+        if isinstance(reservation, (GroupDeletionRejection, NamespaceDeletionRejection)):
             return reservation
         attempt = reservation.attempt
         if not reservation.created or mechanism is not Mechanism.FORM_CONFIRMATION:

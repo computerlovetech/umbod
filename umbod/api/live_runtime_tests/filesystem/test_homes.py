@@ -9,7 +9,7 @@ import jwt
 import pytest
 from mcp.shared.exceptions import MCPError
 
-from live_runtime_tests.support.deletion import delete_group
+from live_runtime_tests.support.deletion import delete_group, delete_namespace
 from live_runtime_tests.support.filesystem.contracts import (
     FILESYSTEM, file_resource_uri, checked_breadcrumbs, checked_summary, node_identity, tool_payload, wait_for_filesystem_tools,
 )
@@ -181,7 +181,7 @@ async def test_one_namespace_can_be_created_before_groups_and_shared_by_multiple
         assert namespace["root_node_id"] == root_id
         assert namespace["groups"] == [grants[1]]
     finally:
-        save_namespace(runtime.api, namespace, [])
+        delete_namespace(runtime.api, namespace_id)
         for group_id in registered:
             delete_group(runtime.api, group_id)
 

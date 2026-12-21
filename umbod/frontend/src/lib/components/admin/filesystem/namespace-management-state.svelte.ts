@@ -1,18 +1,9 @@
+import type { NamespaceDeletion } from '#lib/components/deletion-review/domain/review.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { NamespaceAdministration } from '#lib/admin/filesystem/namespaces-port.js';
-import { createNamespaceSchema, namespaceErrorSchema, type DeleteNamespace, type SharedNamespace, type NamespaceGroup } from '#lib/admin/filesystem/domain/namespaces.js';
+import { createNamespaceSchema, type SharedNamespace, type NamespaceGroup } from '#lib/admin/filesystem/domain/namespaces.js';
 
 type AccessDraft = Readonly<{ access: 'none' | NamespaceGroup['access']; revision: number }>;
-
-type DeleteSnapshot = Readonly<{ id: string; name: string; revisions: Readonly<DeleteNamespace> }>;
-
-const deletionErrors: Readonly<Partial<Record<string, string>>> = {
-  filesystem_namespace_not_empty: 'Could not delete namespace because it still contains files or folders.',
-  filesystem_namespace_active_uploads: 'Could not delete namespace because it has active uploads. Wait for the uploads to finish or expire.',
-  filesystem_namespace_not_found: 'This namespace is no longer available. Reload namespaces to update the list.',
-  filesystem_policy_unavailable: 'This namespace cannot be managed right now.',
-  filesystem_policy_invalid: 'Could not delete namespace with these revisions. Reload namespaces before trying again.'
-};
 
 export class NamespaceManagementState {
   private entries = $state.raw<SharedNamespace[]>([]);
@@ -22,7 +13,7 @@ export class NamespaceManagementState {
   private reloadRequested = $state(false);
   private activated = $state(false);
   private editorVisible = $state(false);
-  private deletion = $state.raw<DeleteSnapshot | null>(null);
+  private deletion = $state.raw<NamespaceDeletion | null>(null);
   private selectedId = $state<string | null>(null);
   private draftName = $state('');
   private draftDescription = $state('');
@@ -44,10 +35,9 @@ export class NamespaceManagementState {
   get selectedGroupId(): string | null { return this.readSelectedGroupId(); }
   get namespaces(): readonly SharedNamespace[] { return structuredClone(this.entries); }
   get editorOpen(): boolean { return this.editorVisible; }
-  get selected(): string | null { return this.deletion?.id ?? this.selectedId; }
-  get deleteName(): string | undefined { return this.deletion?.name; }
-  get confirmingDelete(): boolean { return this.deletion !== null; }
-  get canOpenEditor(): boolean { return !this.busy && !this.confirmingDelete && !this.disposed; }
+  get selected(): string | null { return this.deletion?.namespace_id ?? this.selectedId; }
+  get deleting(): NamespaceDeletion | null { return this.deletion; }
+  get canOpenEditor(): boolean { return !this.busy && !this.deletion && !this.disposed; }
   get canDelete(): boolean {
     return this.canOpenEditor && !this.editorOpen && !this.hasUnsavedChanges && !this.needsReload && !this.reloadConfirmation;
   }
@@ -114,7 +104,7 @@ export class NamespaceManagementState {
     }
   };
 
-  load = async (notice = ''): Promise<void> => {
+  load = async (notice = '', deletedId?: string): Promise<void> => {
     if (this.disposed) return;
     this.activated = true;
     this.pending = false;
@@ -132,12 +122,13 @@ export class NamespaceManagementState {
     try {
       const entries = await this.api.list();
       if (this.disposed || generation !== this.generation) return;
-      this.entries = entries;
+      this.entries = deletedId ? entries.filter((entry) => entry.id !== deletedId) : entries;
       this.inventoryUnavailable = false;
       this.accessStale = false;
     } catch {
       if (!this.disposed && generation === this.generation) {
-        this.message = notice ? notice + ' Could not reload shared namespaces.' : 'Could not load shared namespaces.';
+        this.message = deletedId ? 'Namespace deleted. Could not reload shared namespaces.'
+          : notice ? notice + ' Could not reload shared namespaces.' : 'Could not load shared namespaces.';
       }
     } finally {
       if (!this.disposed && generation === this.generation) this.loading = false;
@@ -183,8 +174,8 @@ export class NamespaceManagementState {
     if (!entry) return;
     this.message = '';
     this.deletion = {
-      id: entry.id, name: entry.name,
-      revisions: { expected_revision: entry.revision, expected_root_revision: entry.root_revision }
+      operation: 'delete_namespace', namespace_id: entry.id,
+      expected_revision: entry.revision, expected_root_revision: entry.root_revision
     };
   };
 
@@ -192,31 +183,13 @@ export class NamespaceManagementState {
     if (!this.busy && !this.disposed) this.deletion = null;
   };
 
-  confirmDelete = async (): Promise<void> => {
-    const snapshot = this.deletion;
-    if (!snapshot || this.busy || this.disposed || this.hasUnsavedChanges || this.needsReload) return;
-    const generation = ++this.generation;
-    this.pending = true;
-    try {
-      await this.api.delete(snapshot.id, snapshot.revisions);
-      if (this.disposed || generation !== this.generation) return;
-      this.entries = this.entries.filter((entry) => entry.id !== snapshot.id);
-    } catch (error) {
-      if (this.disposed || generation !== this.generation) return;
-      const envelope = namespaceErrorSchema.safeParse(error instanceof HttpError ? error.body : undefined);
-      const code = envelope.success ? envelope.data.detail.code : undefined;
-      if (code === 'filesystem_policy_stale') {
-        await this.load('Namespace changed. Review the refreshed list before confirming deletion again.');
-        return;
-      }
-      this.message = (code && Object.hasOwn(deletionErrors, code) ? deletionErrors[code] : undefined)
-        ?? 'Could not delete shared namespace. Reload namespaces to check whether it was deleted.';
-    } finally {
-      if (!this.disposed && generation === this.generation) {
-        this.pending = false;
-        this.deletion = null;
-      }
-    }
+  deleted = (): void => {
+    if (!this.deletion || this.disposed) return;
+    void this.load('', this.deletion.namespace_id);
+  };
+
+  staleDeletion = (message: string): void => {
+    if (this.deletion) void this.load(message);
   };
 
   closeEditor = (): void => {

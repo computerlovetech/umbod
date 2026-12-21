@@ -53,7 +53,7 @@ class SetupPrivacyMiddleware:
             if replaced:
                 return
             if message["type"] == "http.response.start":
-                missing_target = message["status"] == 404 and scope.get("state", {}).get("group_not_found") is True
+                missing_target = message["status"] == 404 and scope.get("state", {}).get("review_target_not_found") is True
                 if message["status"] in {401, 403, 404, 307, 308} and not missing_target:
                     replaced = True
                     await not_found(scope, receive, send)

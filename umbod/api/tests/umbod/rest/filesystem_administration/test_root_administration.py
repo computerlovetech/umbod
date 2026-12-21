@@ -42,12 +42,12 @@ def test_nested_admin_filesystem_records_the_canonical_route_template(
 
     with TestClient(create_app(admin_settings, [])) as client:
         response = client.request(
-            "DELETE", f"/api/admin/filesystem/namespaces/{uuid4()}",
-            json={"expected_revision": 1, "expected_root_revision": 1},
+            "PUT", f"/api/admin/filesystem/namespaces/{uuid4()}",
+            json={},
         )
 
-    assert response.status_code == 404
-    assert response.json()["detail"]["code"] == "filesystem_namespace_not_found"
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "filesystem_policy_invalid"
     assert [sample.labels for sample in recorder.metric_samples() if sample.name == REQUEST_COUNT_METRIC] == [{
-        "method": "DELETE", "route": "/admin/filesystem/namespaces/{namespace_id}", "status_class": "4xx",
+        "method": "PUT", "route": "/admin/filesystem/namespaces/{namespace_id}", "status_class": "4xx",
     }]

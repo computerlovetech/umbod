@@ -16,7 +16,6 @@ from umbod.mcp.connector_setup import ConnectorSetup
 from .confirmation import AdministratorConfirmation
 from .downstream import DownstreamOperations
 from .grants import AdministratorGrantOperations
-from .namespace_deletion import AdministratorNamespaceDeletion
 from .group_operations import AdministratorGroupOperations
 from .internal_exposure import InternalExposureOperations
 from .personal_tools import PersonalToolOperations
@@ -57,6 +56,5 @@ class AdministratorServices:
     confirmation: AdministratorConfirmation
     grants: AdministratorGrantOperations
     provider_group_mappings: AdministratorProviderGroupMappings
-    namespace_deletion: AdministratorNamespaceDeletion
     skill_sources: SkillSourceOperations
     list_github_app_connections: ListGitHubAppConnections

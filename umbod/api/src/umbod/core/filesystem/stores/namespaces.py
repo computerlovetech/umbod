@@ -9,7 +9,7 @@ from umbod.proxies import Model
 from umbod.core.groups.models import GroupInstance
 from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.groups.stores.schema import GROUP_ID, GROUP_TABLE
-from umbod.core.persistence import AllFields, Database, DatabaseSession, DeleteQuery, Equals, Field, KeyCodec, NoFilter, PersistenceDecodingError, PydanticJsonCodec, Query, ReadSession, RowCodec, Table, TableIdentity, TextCodec, TransactionMode, Unordered, UpsertCommand
+from umbod.core.persistence import AllFields, Database, DatabaseSession, DeleteQuery, Equals, Field, KeyCodec, NoFilter, PersistenceDecodingError, PersistenceOperationError, PydanticJsonCodec, Query, ReadSession, RowCodec, Table, TableIdentity, TextCodec, TransactionMode, Unordered, UpsertCommand
 
 from ..errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable, StorageFailure
 from ..authorization import PermissionDenied
@@ -19,8 +19,8 @@ from ..models import Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, NoOwnersh
 from ..namespace import ROOT_ID, updated_details
 from ..namespaces.models import (
     CreateSharedNamespace,
-    DeleteSharedNamespace,
-    NamespaceDeletionResult,
+    NamespaceDeletionRejection,
+    PreparedNamespaceDeletion,
     NamespaceDetails,
     NamespaceGrant,
     NamespaceGroupAccess,
@@ -228,6 +228,12 @@ class DatabaseNamespaceGroupAccessPatcher:
         return "applied"
 
 
+def _details(policy: NamespacePolicy, root: Node) -> NamespaceDetails:
+    return NamespaceDetails(
+        policy=policy, description=root.metadata.attributes.get("description", ""), root_revision=root.revision,
+    )
+
+
 class DatabaseNamespaceRegistry:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -239,7 +245,7 @@ class DatabaseNamespaceRegistry:
             details: list[NamespaceDetails] = []
             for policy in policies:
                 root = await namespace.get_node(policy.root_node_id)
-                details.append(NamespaceDetails(policy=policy, description=root.metadata.attributes.get("description", ""), root_revision=root.revision))
+                details.append(_details(policy, root))
             return details
 
     async def provision_personal(self, user: Principal) -> NamespacePolicy:
@@ -336,25 +342,67 @@ class DatabaseNamespaceRegistry:
             await persist_policy(session, self._policy(view, issuer))
         return view
 
-    async def delete(
-        self, namespace_id: UUID, command: DeleteSharedNamespace, issuer: str,
-    ) -> NamespaceDeletionResult:
-        async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
-            policies = await namespace_policies(session)
-            policy = _find_shared_policy(policies, namespace_id, issuer, command.expected_revision)
-            if isinstance(policy, _SharedNamespaceMissing):
-                return NamespaceDeletionResult.NOT_FOUND
-            root = await verified_shared_root(SessionNamespace(session), policy, policies)
-            if root.revision != command.expected_root_revision:
-                raise PolicyRevisionConflict()
-            child = await session.find_one(
-                NODE_TABLE, Query(Equals(NODE_PARENT, str(root.id)), NODE_KEY_PROJECTION, Unordered()),
-            )
-            if child is not None:
-                return NamespaceDeletionResult.NOT_EMPTY
-            if await SessionUploads(session).has_active_destination(root.id, datetime.now(timezone.utc)):
-                return NamespaceDeletionResult.ACTIVE_UPLOADS
-            await session.delete(NAMESPACE_TABLE, DeleteQuery(Equals(NAMESPACE_ID, str(policy.id))))
-            await session.delete(NODE_TABLE, DeleteQuery(Equals(NODE_ID, str(root.id))))
-            await SessionAccessControl(session).clear_node(root.id)
-        return NamespaceDeletionResult.DELETED
+
+async def prepare_delete_namespace_in_session(
+    session: DatabaseSession, namespace_id: UUID, expected_revision: int, expected_root_revision: int, issuer: str,
+) -> PreparedNamespaceDeletion | NamespaceDeletionRejection:
+    if not issuer.strip():
+        return NamespaceDeletionRejection(code="namespace_unavailable")
+    try:
+        policies = await namespace_policies(session)
+        policy = _find_shared_policy(policies, namespace_id, issuer, expected_revision)
+        if isinstance(policy, _SharedNamespaceMissing):
+            return NamespaceDeletionRejection(code="namespace_not_found")
+        if type(expected_revision) is not int:
+            return NamespaceDeletionRejection(code="namespace_revision_conflict")
+        root = await verified_shared_root(SessionNamespace(session), policy, policies)
+        owner = await SessionAccessControl(session).find_owner(root.id)
+    except PolicyRevisionConflict:
+        return NamespaceDeletionRejection(code="namespace_revision_conflict")
+    except (PolicyUnavailable, PersistenceDecodingError):
+        return NamespaceDeletionRejection(code="namespace_unavailable")
+    if not isinstance(owner, Ownership) or owner.owner != SYSTEM_ROOT_OWNER:
+        return NamespaceDeletionRejection(code="namespace_unavailable")
+    if type(expected_root_revision) is not int or root.revision != expected_root_revision:
+        return NamespaceDeletionRejection(code="namespace_root_revision_conflict")
+    child = await session.find_one(
+        NODE_TABLE, Query(Equals(NODE_PARENT, str(root.id)), NODE_KEY_PROJECTION, Unordered()),
+    )
+    if child is not None:
+        return NamespaceDeletionRejection(code="namespace_not_empty")
+    if await SessionUploads(session).has_active_destination(root.id, datetime.now(timezone.utc)):
+        return NamespaceDeletionRejection(code="namespace_active_uploads")
+    return PreparedNamespaceDeletion(details=_details(policy, root))
+
+
+async def recheck_namespace_deletion_in_session(
+    session: DatabaseSession, target: PreparedNamespaceDeletion, issuer: str,
+) -> PreparedNamespaceDeletion | NamespaceDeletionRejection:
+    policy = target.details.policy
+    if policy.issuer != issuer:
+        return NamespaceDeletionRejection(code="namespace_unavailable")
+    current = await prepare_delete_namespace_in_session(
+        session, policy.id, policy.revision, target.details.root_revision, issuer,
+    )
+    if isinstance(current, NamespaceDeletionRejection):
+        return current
+    if current.details.policy.root_node_id != policy.root_node_id or current.details.description != target.details.description:
+        return NamespaceDeletionRejection(code="namespace_root_revision_conflict")
+    if current != target:
+        return NamespaceDeletionRejection(code="namespace_revision_conflict")
+    return current
+
+
+async def delete_prepared_namespace_in_session(
+    session: DatabaseSession, target: PreparedNamespaceDeletion, issuer: str,
+) -> Literal[True] | NamespaceDeletionRejection:
+    current = await recheck_namespace_deletion_in_session(session, target, issuer)
+    if isinstance(current, NamespaceDeletionRejection):
+        return current
+    policy = current.details.policy
+    if await session.delete(NAMESPACE_TABLE, DeleteQuery(Equals(NAMESPACE_ID, str(policy.id)))) != 1:
+        raise PersistenceOperationError("Failed to remove reviewed namespace policy")
+    if await session.delete(NODE_TABLE, DeleteQuery(Equals(NODE_ID, str(policy.root_node_id)))) != 1:
+        raise PersistenceOperationError("Failed to remove reviewed namespace root")
+    await SessionAccessControl(session).clear_node(policy.root_node_id)
+    return True

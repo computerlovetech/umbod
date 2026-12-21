@@ -10,8 +10,8 @@ description: Dashboard charts, agent reports, file previews, and feature composi
 
 ## Administrator deletion reviews
 
-- [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Administrator-only connector or group decision for an authenticated browser, workspace or trusted App.
-- [DeletionModal](../src/lib/components/deletion-review/DeletionModal.svelte) — Native workspace dialog for a saved group revision or connector identity. Callers own selection and refresh after verified deletion.
+- [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Administrator-only connector, group or shared namespace decision for an authenticated browser, workspace or trusted App.
+- [DeletionModal](../src/lib/components/deletion-review/DeletionModal.svelte) — Native workspace dialog for saved namespace or group revisions or a connector identity. Callers own selection and refresh after verified deletion.
 
 ## Dashboard visualizations
 

@@ -8,7 +8,8 @@ description: "Authenticated shared namespace management."
 
 - [__init__.py](./__init__.py) — Package exports.
 - [deps.py](./deps.py) — Request-local management composition with the configured backend issuer.
-- [routes.py](./routes.py) — No-store shared namespace listing, creation, revision-checked replacement, and empty namespace deletion.
+- [routes.py](./routes.py) — No-store shared namespace listing, creation, and revision-checked replacement.
+- [Action reviews](../action_reviews.py) — Authenticated deletion reviews for empty shared namespaces.
 
 # Architecture
 

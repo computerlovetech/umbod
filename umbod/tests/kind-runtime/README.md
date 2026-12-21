@@ -42,5 +42,5 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 - [Private MCP fixture run](./run.sh) — From the repo root: `UMBOD_TEST_MCP_PRIVATE_NETWORK=true bash umbod/tests/kind-runtime/run.sh` exercises the RFC1918 fixture alias.
 - [Personal OAuth execution live coverage](../../api/live_runtime_tests/personal/test_mcp_execution.py) — Shared confidential registrations and owner isolation across workers.
 - [S3 live coverage](../../api/live_runtime_tests/filesystem/test_s3.py) — Real-network multipart, publication, worker independence and immutable object checks.
-- [Administrator MCP live coverage](../../api/live_runtime_tests/mcp/test_administrator_hosting.py) — Verified admin access, public exclusion, member denial and cross-worker connector and group deletion receipts.
+- [Administrator MCP live coverage](../../api/live_runtime_tests/mcp/test_administrator_hosting.py) — Verified admin access, public exclusion, member denial and cross-worker deletion receipts for connectors, groups and shared namespaces.
 - [Analytics live coverage](../../api/live_runtime_tests/telemetry/test_telemetry_analytics.py) — Dashboard Activity over authenticated exports, normalization and exclusion of unowned records.

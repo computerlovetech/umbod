@@ -1,7 +1,7 @@
 import type { Preparation, Reference, Review, WorkspaceReviews } from '#lib/components/deletion-review/domain/review.js';
 import { ReviewRequestError } from '#lib/components/deletion-review/infrastructure/client.js';
 import { createReviewState } from './create-review-state.js';
-import { groupRejections, type ReviewState } from '#lib/components/deletion-review/review-state.svelte.js';
+import { rejections, type ReviewState } from '#lib/components/deletion-review/review-state.svelte.js';
 
 type Session = Reference & { state: ReviewState };
 
@@ -9,7 +9,7 @@ function preparationFailure(error: unknown): string {
   if (error instanceof ReviewRequestError) {
     if (error.code === 'connector_has_grants') return 'Remove all permission grants for this connector before deleting it.';
     if (error.code === 'connector_changed') return 'The connector changed. Inspect it before requesting deletion again.';
-    if (error.code) return groupRejections[error.code];
+    if (error.code) return rejections[error.code];
   }
   return 'Could not prepare the deletion review. Check your administrator access.';
 }
@@ -29,16 +29,23 @@ export class DeletionModalState {
   get error(): string | undefined { return this.#error; }
   get deciding(): boolean { return this.#session?.state.deciding ?? false; }
 
-  prepare = async (target: Preparation): Promise<void> => {
+  prepare = async (target: Preparation, onstale?: (message: string) => void): Promise<void> => {
     this.dispose();
     this.#error = undefined;
     this.#session = undefined;
     this.#request = new AbortController();
     const { signal } = this.#request;
-    const initial = await this.reviews.prepare(target, signal).catch(preparationFailure);
+    const initial = await this.reviews.prepare(target, signal).catch((error: unknown) => ({
+      message: preparationFailure(error), code: error instanceof ReviewRequestError ? error.code : undefined
+    }));
     if (signal.aborted) return;
-    if (typeof initial === 'string') {
-      this.#error = initial;
+    if ('message' in initial) {
+      if (onstale && (initial.code === 'namespace_revision_conflict' || initial.code === 'namespace_root_revision_conflict'
+        || initial.code === 'namespace_not_found')) {
+        onstale(initial.message);
+        return;
+      }
+      this.#error = initial.message;
       return;
     }
     this.#session = {
@@ -47,8 +54,9 @@ export class DeletionModalState {
       operation: initial.operation,
       state: createReviewState(this.reviews, {
         initial,
-        onfinish: (review: Review): void => {
+        onfinish: (review: Review, message: string): void => {
           if (signal.aborted) return;
+          if (review.status === 'stale') onstale?.(message);
           if (review.status === 'cancelled') this.dismiss();
           if (review.status === 'completed') {
             this.dispose();

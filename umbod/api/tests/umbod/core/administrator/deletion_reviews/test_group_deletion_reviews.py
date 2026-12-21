@@ -7,6 +7,7 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.administrator.deletion_reviews import (
     DeletionReviews, GroupReview, Reservation, ReviewActor, ReviewDecision, create_deletion_reviews,
 )
+from umbod.core.administrator.deletion_reviews.schema import ReviewRow
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.groups import GroupRevisionConflict, PreparedGroupDeletion, RegisterGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
@@ -17,6 +18,22 @@ from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
 _GROUP = RegisterGroupMetadata(group_id=" Team/One ", label="Team", description="Private metadata")
 _INITIATOR = ReviewActor("initiator", "issuer")
 _OTHER = ReviewActor("other", "issuer")
+
+
+def test_persisted_group_review_keeps_its_original_binding() -> None:
+    row = ReviewRow.model_validate_json("""
+        {"interaction_id":"cafecafe-0000-4000-8000-000000000001","expires_at":1893456000,"target_key":"group:Team",
+         "payload":{"purpose":"admin_delete_group:v1","source":"workspace","initiator":{"subject":"admin","issuer":"issuer"},
+         "client_id":"","challenge_digest":"","decision":"undecided","target":{"instance_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+         "group":{"group_id":"Team","label":"Team","revision":1,"description":""},"exposure_overrides":[]},
+         "review":{"interaction_id":"cafecafe-0000-4000-8000-000000000001","operation":"delete_group",
+         "mechanism":"browser_review","status":"pending","expires_at":"2030-01-01T00:00:00Z","mutation":"not_started",
+         "next_action":"await_decision","consequences":["This permanently deletes the Umbod group and its group exposure overrides.",
+         "The upstream identity provider group is not deleted."],"receipt":null,"target":{"group_id":"Team","label":"Team","revision":1}}}}
+    """)
+    assert isinstance(row.action.target, PreparedGroupDeletion)
+    assert row.action.target.instance_id == "a" * 32
+    assert isinstance(row.action.review, GroupReview) and row.action.review.status == "pending"
 
 
 @pytest_asyncio.fixture

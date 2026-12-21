@@ -1,10 +1,10 @@
 import type { z } from 'zod';
 import { HttpError, SchemaValidationError, type Transport, type TransportRequest } from '#lib/admin/infrastructure/http-transport.js';
-import { boundReview, conflictSchema, decisionSchema, prepareSchema, prepareGroupSchema, preparedReview, referenceSchema, type Preparation, type Decision, type Reference, type Review, type WorkspaceReviews } from '../domain/review.js';
+import { boundReview, conflictSchema, decisionSchema, prepareSchema, prepareActionSchema, preparedReview, inspectionSchema, referenceSchema, type Inspection, type Preparation, type Decision, type Reference, type Review, type WorkspaceReviews } from '../domain/review.js';
 
 export const reviewPaths = {
   delete_connector: '/admin/connector-deletion-reviews',
-  delete_group: '/admin/action-reviews'
+  action: '/admin/action-reviews'
 };
 
 export class ReviewRequestError extends Error {
@@ -13,33 +13,33 @@ export class ReviewRequestError extends Error {
   }
 }
 
-function reviewPath(reference: Reference): string {
-  const validated = referenceSchema.safeParse(reference);
+function reviewPath(reference: Inspection, schema: typeof inspectionSchema | typeof referenceSchema): string {
+  const validated = schema.safeParse(reference);
   if (!validated.success) throw new SchemaValidationError('outbound', validated.error.issues);
-  return `${reviewPaths[validated.data.operation]}/${validated.data.interactionId}`;
+  return `${validated.data.operation === 'delete_connector' ? reviewPaths.delete_connector : reviewPaths.action}/${validated.data.interactionId}`;
 }
 
 export class ReviewApi implements WorkspaceReviews {
   constructor(private readonly transport: Transport) {}
 
   prepare(target: Preparation, signal: AbortSignal): Promise<Review> {
-    const group = 'operation' in target;
+    const action = 'operation' in target;
     return this.request(signal, {
-      method: 'POST', path: group ? reviewPaths.delete_group : reviewPaths.delete_connector,
-      requestBody: { kind: 'json', value: target, schema: group ? prepareGroupSchema : prepareSchema },
+      method: 'POST', path: action ? reviewPaths.action : reviewPaths.delete_connector,
+      requestBody: { kind: 'json', value: target, schema: action ? prepareActionSchema : prepareSchema },
       outputSchema: preparedReview(target)
     });
   }
 
-  async inspect(reference: Reference, signal: AbortSignal): Promise<Review> {
+  async inspect(reference: Inspection, signal: AbortSignal): Promise<Review> {
     return this.request(signal, {
-      method: 'GET', path: reviewPath(reference), outputSchema: boundReview(reference)
+      method: 'GET', path: reviewPath(reference, inspectionSchema), outputSchema: boundReview(reference)
     });
   }
 
   async decide(reference: Reference, decision: Decision, signal: AbortSignal): Promise<Review> {
     return this.request(signal, {
-      method: 'POST', path: `${reviewPath(reference)}/decision`,
+      method: 'POST', path: `${reviewPath(reference, referenceSchema)}/decision`,
       requestBody: { kind: 'json', value: { decision }, schema: decisionSchema }, outputSchema: boundReview(reference)
     });
   }

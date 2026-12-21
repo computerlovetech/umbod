@@ -3,13 +3,14 @@
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import { createReviewState } from './create-review-state.js';
   import type { ReviewState } from './review-state.svelte.js';
-  import type { Reference } from './domain/review.js';
+  import type { Inspection } from './domain/review.js';
 
-  let { interactionId, operation, mechanism, state = createReviewState(), titleId }: Reference & {
+  let { interactionId, operation, mechanism, state = createReviewState(), titleId }: Inspection & {
     state?: ReviewState;
     titleId?: string;
   } = $props();
   const id = $props.id();
+  const resource = $derived((state.review?.operation ?? operation)?.replace('delete_', ''));
 
   $effect(() => {
     const reference = { interactionId, operation, mechanism };
@@ -34,13 +35,20 @@
   {#if !titleId}
     <header>
       <p>Umbod · Administration</p>
-      <h1 {id}>Review {operation === 'delete_group' ? 'group' : 'connector'} deletion</h1>
+      <h1 {id}>{resource ? `Review ${resource} deletion` : 'Review deletion'}</h1>
     </header>
   {/if}
   {#if state.review}
     {@const target = state.review.target}
     <div class="identity">
-      {#if 'group_id' in target}
+      {#if 'namespace_id' in target}
+        <h2><bdi>{target.name}</bdi></h2>
+        <dl>
+          <dt>Namespace ID</dt><dd><code>{target.namespace_id}</code></dd>
+          <dt>Policy revision</dt><dd>{target.revision}</dd>
+          <dt>Root revision</dt><dd>{target.root_revision}</dd>
+        </dl>
+      {:else if 'group_id' in target}
         <h2><bdi>{target.label}</bdi></h2>
         <dl>
           <dt>Group ID</dt><dd><code><bdi>{JSON.stringify(target.group_id)}</bdi></code></dd>
@@ -72,7 +80,7 @@
   {#if state.ready}
     <footer>
       <Button variant="secondary" onclick={() => state.decide('cancel')}>Cancel deletion</Button>
-      <Button variant="danger" onclick={() => state.decide('approve')}>Permanently delete {operation === 'delete_group' ? 'group' : 'connector'}</Button>
+      <Button variant="danger" onclick={() => state.decide('approve')}>Permanently delete {resource}</Button>
     </footer>
   {:else if state.canCheck}
     <footer><Button variant="secondary" onclick={state.check}>Check status</Button></footer>

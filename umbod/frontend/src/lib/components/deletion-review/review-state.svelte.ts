@@ -1,6 +1,6 @@
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { DecisionMarkers } from '../standalone-setup/decision-markers.js';
-import { matchesTarget, type Decision, type Reference, type Review, type Reviews } from './domain/review.js';
+import { matchesTarget, type Decision, type Inspection, type Review, type Reviews } from './domain/review.js';
 
 type Phase = 'loading' | 'ready' | 'submitting' | 'uncertain' | 'unavailable' | 'expired' | 'finished';
 
@@ -14,7 +14,13 @@ const outcomes = {
   indeterminate: 'Deletion could not be verified. Inspect the connector inventory before making another request.'
 };
 
-export const groupRejections = {
+export const rejections = {
+  namespace_not_found: 'This shared namespace no longer exists.',
+  namespace_revision_conflict: 'Namespace policy or group grants changed.',
+  namespace_root_revision_conflict: 'Namespace root or description changed.',
+  namespace_not_empty: 'This namespace still contains files or folders.',
+  namespace_active_uploads: 'This namespace has active uploads. Wait for them to finish or expire.',
+  namespace_unavailable: 'This namespace cannot be managed right now.',
   group_not_found: 'This group no longer exists.',
   group_revision_conflict: 'This group changed. Refresh the catalogue before requesting deletion again.',
   group_in_use: 'This group is in use. Remove its references before deleting it.',
@@ -30,6 +36,14 @@ const groupMessages = {
   indeterminate: 'Deletion could not be verified. Inspect the group catalogue before making another request.'
 };
 
+const namespaceMessages = {
+  ...outcomes,
+  completed: 'Shared namespace permanently deleted.',
+  expired: 'Review expired. Inspect the namespace before requesting deletion again.',
+  stale: 'The namespace changed. Inspect it and start a new request.',
+  indeterminate: 'Deletion could not be verified. Inspect the shared namespaces before making another request.'
+};
+
 const messages = {
   loading: 'Checking deletion status…',
   submitting: 'Recording your decision…',
@@ -41,13 +55,14 @@ const messages = {
 
 export interface PreparedReview {
   initial: Review;
-  onfinish: (review: Review) => void;
+  onfinish: (review: Review, message: string) => void;
 }
 
 export class ReviewState {
   #review = $state.raw<Review>();
   #phase = $state<Phase>('loading');
-  #reference?: Reference;
+  #reference?: Inspection;
+  #targets = new SvelteMap<string, Review['target']>();
   #request?: AbortController;
   #refresh?: ReturnType<typeof setTimeout>;
   #expiry?: ReturnType<typeof setTimeout>;
@@ -68,14 +83,15 @@ export class ReviewState {
   get message(): string {
     if (this.#phase !== 'finished') return messages[this.#phase];
     const status = this.#review?.status;
-    if (this.#review?.operation === 'delete_group' && status === 'stale' && this.#review.rejection) {
-      return `${groupRejections[this.#review.rejection]} A new request is required.`;
+    if (this.#review && 'rejection' in this.#review && status === 'stale' && this.#review.rejection) {
+      return `${rejections[this.#review.rejection]} A new request is required.`;
     }
-    const result = this.#review?.operation === 'delete_group' ? groupMessages : outcomes;
+    const result = this.#review?.operation === 'delete_namespace' ? namespaceMessages
+      : this.#review?.operation === 'delete_group' ? groupMessages : outcomes;
     return status && status !== 'pending' ? result[status] : messages.uncertain;
   }
 
-  open = (reference: Reference): void => {
+  open = (reference: Inspection): void => {
     this.close();
     this.#reference = reference;
     if (this.prepared && !this.#seeded) {
@@ -108,7 +124,7 @@ export class ReviewState {
       this.#reset('expired');
       return;
     }
-    const { expires_at } = this.#review;
+    const { expires_at, operation } = this.#review;
     this.#submitted.add(reference.interactionId);
     this.#reset('submitting');
     const signal = this.#begin();
@@ -122,10 +138,10 @@ export class ReviewState {
       await this.check();
       return;
     }
-    const result = await this.reviews.decide(reference, decision, signal).catch(() => undefined);
+    const result = await this.reviews.decide({ ...reference, operation }, decision, signal).catch(() => undefined);
     if (signal.aborted) return;
     this.#receive(reference, result);
-    if (!result || result.status === 'pending') await this.check();
+    if (this.canCheck) await this.check();
   };
 
   #begin(): AbortSignal {
@@ -145,17 +161,20 @@ export class ReviewState {
     clearTimeout(this.#expiry);
   }
 
-  #receive(reference: Reference, review: Review | undefined): void {
+  #receive(reference: Inspection, review: Review | undefined): void {
     const submitted = this.#submitted.has(reference.interactionId) || !!this.markers.pending(reference.interactionId);
-    if (!review || (this.prepared && !matchesTarget(review.target, this.prepared.initial.target))) {
+    const target = this.#targets.get(reference.interactionId);
+    if (!review || (target && !matchesTarget(review.target, target))) {
       this.#reset(submitted ? 'uncertain' : 'unavailable');
       return;
     }
+    if (!target) this.#targets.set(reference.interactionId, review.target);
+    this.#reference = { ...reference, operation: review.operation };
     this.#review = review;
     if (review.status !== 'pending') {
       this.#clearTimers();
       this.#phase = 'finished';
-      this.prepared?.onfinish(review);
+      this.prepared?.onfinish(review, this.message);
       return;
     }
     if (submitted) {

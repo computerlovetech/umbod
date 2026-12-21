@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from enum import Enum, StrEnum
+from enum import StrEnum
 from typing import Literal, Self
 from uuid import UUID
 
@@ -89,18 +89,6 @@ class SaveSharedNamespaceDescription(SaveSharedNamespace):
     expected_root_revision: int = Field(strict=True, ge=1, description="Current root_revision from namespace administration; protects against concurrent root metadata edits.")
 
 
-class DeleteSharedNamespace(NamespaceModel):
-    expected_revision: int = Field(strict=True, ge=1)
-    expected_root_revision: int = Field(strict=True, ge=1)
-
-
-class NamespaceDeletionResult(Enum):
-    DELETED = "deleted"
-    NOT_FOUND = "not_found"
-    NOT_EMPTY = "not_empty"
-    ACTIVE_UPLOADS = "active_uploads"
-
-
 class SharedNamespaceView(SharedNamespaceDefinition):
     description: str = Field(description="Current namespace root description; empty when absent.")
     root_revision: int = Field(ge=1, description="Current root node revision; send as expected_root_revision when updating the description.")
@@ -143,7 +131,7 @@ class NamespacePolicy(NamespaceModel):
     name: str
     kind: Literal["personal", "shared"]
     issuer: str
-    revision: int = Field(ge=1)
+    revision: int = Field(strict=True, ge=1)
     owners: frozenset[Principal]
     grants: tuple[NamespaceGrant, ...]
 
@@ -177,4 +165,24 @@ class NamespacePolicy(NamespaceModel):
 class NamespaceDetails(NamespaceModel):
     policy: NamespacePolicy
     description: str
-    root_revision: int = Field(ge=1)
+    root_revision: int = Field(strict=True, ge=1)
+
+
+class PreparedNamespaceDeletion(NamespaceModel):
+    details: NamespaceDetails
+
+    @model_validator(mode="after")
+    def require_shared(self) -> Self:
+        if self.details.policy.kind != "shared":
+            raise ValueError("Only shared namespaces can be deleted")
+        return self
+
+
+type NamespaceDeletionCode = Literal[
+    "namespace_not_found", "namespace_revision_conflict", "namespace_root_revision_conflict",
+    "namespace_not_empty", "namespace_active_uploads", "namespace_unavailable",
+]
+
+
+class NamespaceDeletionRejection(NamespaceModel):
+    code: NamespaceDeletionCode

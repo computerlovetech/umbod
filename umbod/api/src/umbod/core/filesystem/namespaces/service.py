@@ -5,7 +5,7 @@ from umbod.core.callers import CallerSnapshot
 from ..errors import PolicyUnavailable
 from ..authorization import FilesystemIdentityResolver, PermissionDenied, UnresolvedIdentity
 from ..models import Permission
-from .models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDeletionResult, NamespaceDetails, NamespaceGroupAccess, NamespaceSummary, NamespaceWriteResult, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView
+from .models import CreateSharedNamespace, NamespaceDetails, NamespaceGroupAccess, NamespaceSummary, NamespaceWriteResult, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView
 from .ports import NamespaceRegistry
 
 
@@ -52,6 +52,3 @@ class NamespaceManagementService:
 
     async def save(self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription) -> NamespaceWriteResult:
         return await self._registry.save(namespace_id, command, self._issuer)
-
-    async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace) -> NamespaceDeletionResult:
-        return await self._registry.delete(namespace_id, command, self._issuer)

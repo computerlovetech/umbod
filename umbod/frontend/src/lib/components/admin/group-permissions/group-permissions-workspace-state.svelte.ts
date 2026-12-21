@@ -48,7 +48,7 @@ export class GroupPermissionsWorkspaceState {
     return this.groupEntries.find((group) => group.id === this.selectedGroupId) ?? null;
   }
   get pendingSelection(): string | null { return this.pending; }
-  get busy(): boolean { return this.exposure?.saving === true || this.connectorState?.saving === true || this.skills.pending || this.namespaces.writing || this.namespaces.editorOpen || this.namespaces.confirmingDelete; }
+  get busy(): boolean { return this.exposure?.saving === true || this.connectorState?.saving === true || this.skills.pending || this.namespaces.writing || this.namespaces.editorOpen || !!this.namespaces.deleting; }
   get dirty(): boolean { return this.exposure?.dirty === true || this.connectorState?.hasUnsavedChanges === true || this.skills.hasUnsavedChanges || this.namespaces.hasUnsavedChanges; }
 
   activate = (tab: GroupPermissionsTab, requestedGroupId?: string | null): void => {

@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Administrator deletion review
-description: Shared workspace, browser and trusted App confirmation for group and connector deletion.
+description: Shared workspace, browser and trusted App confirmation for group, shared namespace and connector deletion.
 ---
 
 # Files
@@ -9,7 +9,7 @@ description: Shared workspace, browser and trusted App confirmation for group an
 - [Review contracts](./domain/review.ts) — Validates operation, target, progress and matching receipt for each kind of deletion.
 - [Review client](./infrastructure/client.ts) — Private same-origin preparation, inspection and decisions.
 - [Review composition](./create-review-state.ts) — Wires HTTP and browser decision markers.
-- [Review state](./review-state.svelte.ts) — Decision deadline, duplicate submission protection and read-only recovery.
+- [Review state](./review-state.svelte.ts) — Pinned review target, decision deadline, duplicate submission protection and read-only recovery.
 - [Review](./DeletionReview.svelte) — Displays the reviewed identity, consequences and available controls.
 - [Workspace dialog](./DeletionModal.svelte) — In-place review with navigation protection during submission.
 - [Dialog state](./deletion-modal-state.svelte.ts) — Seeds the workspace review from preparation and reports verified completion.

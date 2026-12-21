@@ -26,6 +26,8 @@ A new namespace has no group access until you finish steps 2 to 4.
 
 **Check:** sign in as a member of the group and find the namespace under **Files → Shared namespaces**.
 
+To delete an empty shared namespace, select it under **Administration → Access → Shared namespaces** and choose **Delete**. Check the name, ID and both revisions before approving. This permanently removes the root, description and all group grants. Cancel to leave them unchanged.
+
 | Permission | Allows |
 | --- | --- |
 | Read | Browse and read |
@@ -50,7 +52,7 @@ Permissions add up. Removing a share does not remove access the person has throu
 | Upload | One file at a time, 10 MiB by default. A name that already exists is rejected, not overwritten |
 | Preview | Markdown, PDF, and common image formats |
 | Rename and move | Within one namespace. Moving between namespaces is not supported |
-| Delete | Files only. Folders cannot be deleted. A shared namespace can be deleted when it is empty |
+| Delete | Files only. Folders cannot be deleted. An administrator can delete an empty shared namespace with no active uploads |
 
 ## Agents and files
 

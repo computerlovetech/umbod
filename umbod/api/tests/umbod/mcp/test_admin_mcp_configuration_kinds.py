@@ -158,7 +158,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         Mock(),
         Mock(),
         Mock(),
-        downstream=Mock(), setup=Mock(access=Mock(has_author=Mock(return_value=False))), bindings=Mock(), deletion=Mock(), confirmation=Mock(), grants=Mock(), skill_sources=Mock(), list_github_app_connections=Mock(), namespace_deletion=Mock(),
+        downstream=Mock(), setup=Mock(access=Mock(has_author=Mock(return_value=False))), bindings=Mock(), deletion=Mock(), confirmation=Mock(), grants=Mock(), skill_sources=Mock(), list_github_app_connections=Mock(),
         publication=PublicationOperations(ConnectorPublishers(publisher, publisher), publishing),
         provider_group_mappings=Mock(),
     )

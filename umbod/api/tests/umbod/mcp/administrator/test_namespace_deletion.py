@@ -1,7 +1,6 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
-from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -10,25 +9,16 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ElicitRequest, ElicitResult, InputRequiredResult
 from pydantic import ValidationError
 
-from umbod.core.administrator import AdministratorAccess, AdministratorAccessDenied
-from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.filesystem.errors import PolicyRevisionConflict
-from umbod.core.filesystem.namespaces import (
-    DeleteSharedNamespace,
-    NamespaceDeletionResult,
-    NamespaceManagement,
-    SharedNamespaceView,
-)
-from umbod.mcp.administrator.confirmation import AdministratorConfirmation
-from umbod.mcp.administrator.namespace_deletion import AdministratorNamespaceDeletion, DeleteNamespace
+from umbod.core.filesystem.namespaces import SharedNamespaceView
+from umbod.mcp.administrator.deletion_targets import DeleteNamespace
 from umbod.mcp.telemetry import McpTelemetryDependencies
-from umbod.mcp.tools.errors import BuiltinToolRejected
 
 from .test_application import application, application_settings, transport
 from .test_application import telemetry as telemetry
+from .test_connector_deletion import APPROVE, _unexpected_prompt
 
 
-_ADMIN = AdministratorPrincipal(memberships=("administrators",))
+_KEY = "admin_delete_namespace_approval"
 _TARGET = SharedNamespaceView(
     id=UUID(int=1), root_node_id=UUID(int=2), name="Shared", groups=[],
     revision=3, root_revision=7, description="",
@@ -51,73 +41,6 @@ def test_delete_rejects_invalid_revisions_and_agent_approval(invalid: dict[str, 
         DeleteNamespace.model_validate({**_request(_TARGET).model_dump(), **invalid})
 
 
-@pytest.fixture
-def namespaces() -> AsyncMock:
-    namespaces = AsyncMock(spec=NamespaceManagement)
-    namespaces.list.return_value = [_TARGET]
-    return namespaces
-
-
-@pytest.fixture
-def confirmation() -> AsyncMock:
-    confirmation = AsyncMock(spec=AdministratorConfirmation)
-    confirmation.require.return_value = _ADMIN
-    return confirmation
-
-
-@pytest.fixture
-def deletion(namespaces: AsyncMock, confirmation: AsyncMock) -> AdministratorNamespaceDeletion:
-    return AdministratorNamespaceDeletion(AdministratorAccess("administrators"), namespaces, confirmation)
-
-
-@pytest.mark.asyncio
-async def test_nonadministrator_cannot_inspect_prompt_or_delete(
-    deletion: AdministratorNamespaceDeletion, namespaces: AsyncMock, confirmation: AsyncMock,
-) -> None:
-    with pytest.raises(AdministratorAccessDenied):
-        await deletion.delete(AdministratorPrincipal(memberships=()), _request(_TARGET))
-    namespaces.list.assert_not_awaited()
-    confirmation.require.assert_not_awaited()
-    namespaces.delete.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("outcome", "code"), [
-    (NamespaceDeletionResult.NOT_FOUND, "namespace_not_found"),
-    (NamespaceDeletionResult.NOT_EMPTY, "namespace_not_empty"),
-    (NamespaceDeletionResult.ACTIVE_UPLOADS, "namespace_active_uploads"),
-])
-async def test_confirmed_deletion_rejects_blocked_commit(
-    deletion: AdministratorNamespaceDeletion, namespaces: AsyncMock, confirmation: AsyncMock,
-    outcome: NamespaceDeletionResult, code: str,
-) -> None:
-    namespaces.delete.return_value = outcome
-    request = _request(_TARGET)
-    with pytest.raises(BuiltinToolRejected) as rejected:
-        await deletion.delete(_ADMIN, request)
-    assert rejected.value.details.code == code
-    assert confirmation.require.await_args.args == (_ADMIN, request)
-    namespaces.delete.assert_awaited_once_with(
-        _TARGET.id, DeleteSharedNamespace(expected_revision=3, expected_root_revision=7),
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("field", "code"), [
-    ("revision", "namespace_revision_conflict"),
-    ("root_revision", "namespace_root_revision_conflict"),
-])
-async def test_change_during_confirmation_requires_new_review(
-    deletion: AdministratorNamespaceDeletion, namespaces: AsyncMock, field: str, code: str,
-) -> None:
-    namespaces.list.side_effect = [[_TARGET], [_TARGET.model_copy(update={field: 8})]]
-    namespaces.delete.side_effect = PolicyRevisionConflict
-    with pytest.raises(BuiltinToolRejected) as rejected:
-        await deletion.delete(_ADMIN, _request(_TARGET))
-    assert rejected.value.details.code == code
-    namespaces.delete.assert_awaited_once()
-
-
 async def _create(client: Client[Any], name: str) -> SharedNamespaceView:
     created = await client.call_tool("admin_apply", {"request": {
         "operation": "create_namespace", "namespace": {"name": name, "groups": []},
@@ -129,12 +52,10 @@ async def _create(client: Client[Any], name: str) -> SharedNamespaceView:
 @asynccontextmanager
 async def _client(telemetry: McpTelemetryDependencies) -> AsyncGenerator[Client[Any]]:
     settings = application_settings()
-    settings = settings.model_copy(update={
-        "oidc": settings.oidc.model_copy(update={"issuer_url": "https://issuer.example.test"}),
-    })
+    settings.oidc.issuer_url = "https://issuer.example.test"
     async with (
         application(settings, telemetry) as app,
-        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
     ):
         yield client
 
@@ -143,9 +64,6 @@ async def _list(client: Client[Any]) -> list[SharedNamespaceView]:
     listed = await client.call_tool("admin_discover", {"request": {"operation": "list_namespaces"}})
     assert listed.structured_content is not None
     return [SharedNamespaceView.model_validate(item) for item in listed.structured_content["result"]["result"]]
-
-
-_KEY = "admin_delete_namespace_approval"
 
 
 @pytest.mark.asyncio
@@ -165,7 +83,8 @@ async def test_only_explicit_approval_deletes_the_reviewed_namespace(
         assert str(target.id) in message and target.name in message
         assert f"policy revision {target.revision}" in message
         assert f"root revision {target.root_revision}" in message
-        assert "group grants" in message
+        assert "group grants" in message and "description" in message and "root" in message
+        assert "Review ID:" in message and str(target.root_node_id) not in message
         result = await client.session.call_tool(
             "admin_apply", request, request_state=pending.request_state,
             input_responses={_KEY: ElicitResult(action="accept", content={"value": approved})},
@@ -182,31 +101,89 @@ async def test_only_explicit_approval_deletes_the_reviewed_namespace(
 
 
 @pytest.mark.asyncio
-async def test_approval_cannot_be_redirected_to_another_namespace(
+async def test_root_revision_conflict_is_reported_before_prompting(telemetry: McpTelemetryDependencies) -> None:
+    async with _client(telemetry) as client:
+        target = await _create(client, "Shared")
+        request = _request(target).model_dump(mode="json")
+        request["expected_root_revision"] += 1
+        refused = await client.session.call_tool("admin_apply", {"request": request}, allow_input_required=True)
+        assert isinstance(refused, CallToolResult) and refused.is_error
+        guidance = refused.meta["computerlove.tech/umbod"]["guidance"]
+        assert guidance["operation_state"] == "not_started"
+        assert guidance["error"]["code"] == "namespace_root_revision_conflict"
+
+
+@pytest.mark.asyncio
+async def test_approval_cannot_be_redirected_to_another_namespace_or_revision(
     telemetry: McpTelemetryDependencies,
 ) -> None:
     async with _client(telemetry) as client:
         target = await _create(client, "Shared")
         other = await _create(client, "Team")
-        pending = await client.session.call_tool(
-            "admin_apply", {"request": _request(target).model_dump(mode="json")}, allow_input_required=True,
-        )
+        original = _request(target).model_dump(mode="json")
+        pending = await client.session.call_tool("admin_apply", {"request": original}, allow_input_required=True)
         assert isinstance(pending, InputRequiredResult)
-        with pytest.raises(MCPError, match="Invalid or expired requestState"):
-            await client.session.call_tool(
-                "admin_apply", {"request": _request(other).model_dump(mode="json")},
-                request_state=pending.request_state,
-                input_responses={_KEY: ElicitResult(action="accept", content={"value": True})},
-            )
+        for changed in (
+            _request(other).model_dump(mode="json"),
+            {**original, "expected_revision": target.revision + 1},
+            {**original, "expected_root_revision": target.root_revision + 1},
+        ):
+            with pytest.raises(MCPError, match="Invalid or expired requestState"):
+                await client.session.call_tool(
+                    "admin_apply", {"request": changed}, request_state=pending.request_state,
+                    input_responses={_KEY: APPROVE},
+                )
         assert await _list(client) == [target, other]
 
 
 @pytest.mark.asyncio
-async def test_client_without_elicitation_cannot_delete(
-    telemetry: McpTelemetryDependencies,
-) -> None:
+async def test_policy_change_during_confirmation_returns_the_terminal_refusal(telemetry: McpTelemetryDependencies) -> None:
     async with _client(telemetry) as client:
         target = await _create(client, "Shared")
-        with pytest.raises(MCPError, match="Elicitation not supported"):
-            await client.call_tool("admin_apply", {"request": _request(target).model_dump(mode="json")})
+        request = {"request": _request(target).model_dump(mode="json")}
+        pending = await client.session.call_tool("admin_apply", request, allow_input_required=True)
+        assert isinstance(pending, InputRequiredResult)
+        await client.call_tool("admin_apply", {"request": {
+            "operation": "update_namespace", "namespace_id": str(target.id),
+            "namespace": {"name": "Changed", "groups": [], "expected_revision": target.revision},
+        }})
+        refused = await client.session.call_tool(
+            "admin_apply", request, request_state=pending.request_state, input_responses={_KEY: APPROVE},
+        )
+        assert isinstance(refused, CallToolResult) and refused.is_error
+        guidance = refused.meta["computerlove.tech/umbod"]["guidance"]
+        assert guidance["operation_state"] == "not_started"
+        assert guidance["error"]["code"] == "namespace_revision_conflict"
+        assert guidance["recovery"]["retry"] == "never"
+        assert (await _list(client))[0].name == "Changed"
+
+
+@pytest.mark.asyncio
+async def test_browser_handoff_projects_only_the_reviewed_namespace(
+    telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = application_settings()
+    settings.oidc.issuer_url = "https://issuer.example.test"
+    monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: descriptor.marker)
+    async with (
+        application(settings, telemetry) as app,
+        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+    ):
+        target = await _create(client, "Shared")
+        request = {"request": _request(target).model_dump(mode="json")}
+        result = await client.call_tool("admin_apply", request)
+        repeated = await client.call_tool("admin_apply", request)
+        assert repeated.structured_content == result.structured_content
+        handoff = result.structured_content["result"]["result"]
+        identifier = handoff["interaction_id"]
+        assert handoff["review_url"].endswith(f"/api/admin/action-reviews/{identifier}/review")
+        inspected = await client.call_tool("admin_inspect", {"request": {
+            "operation": "read_interaction", "interaction_id": identifier,
+        }})
+        review = inspected.structured_content["result"]["result"]
+        assert review["operation"] == "delete_namespace" and review["status"] == "pending"
+        assert review["target"] == {
+            "namespace_id": str(target.id), "name": target.name,
+            "revision": target.revision, "root_revision": target.root_revision,
+        }
         assert await _list(client) == [target]

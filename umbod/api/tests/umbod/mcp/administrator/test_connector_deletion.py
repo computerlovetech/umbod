@@ -291,7 +291,10 @@ async def test_deletion_rejects_unauthorized_or_forged_requests_without_promptin
             {**DELETE, "approved": True},
             {**DELETE, "connector": {**DOWNSTREAM, "connector_kind": "native"}},
             {**DELETE, "connector": {**DOWNSTREAM, "endpoint_url": "https://invalid.example"}},
-        ] if administrator else [DELETE, binding]
+        ] if administrator else [
+            DELETE, binding,
+            {"operation": "delete_namespace", "namespace_id": str(uuid4()), "expected_revision": 1, "expected_root_revision": 1},
+        ]
         for request in requests:
             assert (await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)).is_error
         if administrator:

@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from umbod.hosting import review_host
-from umbod.review_descriptors import DELETION, PERSONAL_OAUTH
+from umbod.review_descriptors import ACTION_REVIEW, DELETION, PERSONAL_OAUTH
 from umbod.standalone_assets import standalone_asset
 
 
@@ -34,6 +34,11 @@ def test_browser_requires_the_requested_review_marker(tmp_path: Path, monkeypatc
     bundle.write_text(deletion, encoding="utf-8")
     assert review_host.browser_html(DELETION) == deletion
     assert review_host.browser_html(PERSONAL_OAUTH) is None
+    bundle.write_text('<meta name="umbod-action-review-v1" content="enabled" />', encoding="utf-8")
+    assert review_host.browser_html(ACTION_REVIEW) is None
+    action = '<meta name="umbod-action-review-v2" content="enabled" />'
+    bundle.write_text(action, encoding="utf-8")
+    assert review_host.browser_html(ACTION_REVIEW) == action
     bundle.write_bytes(b"\xff")
     assert review_host.browser_html(DELETION) is None
     bundle.write_text('<meta name="umbod-personal-oauth-review-v20" content="enabled" />', encoding="utf-8")

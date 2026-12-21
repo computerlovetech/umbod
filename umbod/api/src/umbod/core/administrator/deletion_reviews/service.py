@@ -2,11 +2,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import time
-from typing import Literal, cast, overload
+from typing import Literal, TypedDict, Unpack, cast, overload
 from uuid import UUID, uuid4
 
 from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletableKind, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.human_interaction import Mechanism
+from umbod.core.filesystem.namespaces import NamespaceDeletionRejection, PreparedNamespaceDeletion
+from umbod.core.filesystem.stores.namespaces import (
+    delete_prepared_namespace_in_session, prepare_delete_namespace_in_session, recheck_namespace_deletion_in_session,
+)
 from umbod.core.groups import (
     GroupDeleted, GroupDeletionRejection, PreparedGroupDeletion,
     delete_prepared_group_in_session, prepare_delete_group_in_session, recheck_group_deletion_in_session,
@@ -17,11 +21,11 @@ from umbod.core.persistence import Database, DatabaseSession, TransactionMode
 
 from . import store
 from .models import (
-    ActionReview, Attempt, GroupReview, GroupReviewTarget, PreparedDeletion, Reservation, Review, ReviewActor,
-    ReviewDecision, ReviewState, ReviewTarget, consequences,
+    ActionReview, Attempt, GroupReview, GroupReviewTarget, NamespaceReview, NamespaceReviewTarget, PreparedDeletion,
+    Reservation, Review, ReviewActor, ReviewDecision, ReviewState, ReviewTarget, consequences,
 )
 from .schema import (
-    ActionPayload, ConnectorPayload, GroupPayload, ProcessingClaim, RecordedDecision, ReviewOwner, ReviewRow,
+    ActionPayload, ConnectorPayload, GroupPayload, NamespacePayload, ProcessingClaim, RecordedDecision, ReviewOwner, ReviewRow,
 )
 
 
@@ -42,6 +46,14 @@ def _pending(target: PreparedDeletion, state: ReviewState, owner: ReviewOwner, d
                 **state.model_dump(), operation="delete_group", target=GroupReviewTarget.from_prepared(target), receipt=None,
             ),
         )
+    if isinstance(target, PreparedNamespaceDeletion):
+        return NamespacePayload(
+            purpose="admin_delete_namespace:v1", source=owner.source, initiator=owner.initiator,
+            client_id=owner.client_id, challenge_digest=digest, target=target, decision="undecided",
+            review=NamespaceReview(
+                **state.model_dump(), operation="delete_namespace", target=NamespaceReviewTarget.from_prepared(target), receipt=None,
+            ),
+        )
     return ConnectorPayload(
         purpose="admin_delete_connector:v1", source=owner.source, initiator=owner.initiator,
         client_id=owner.client_id, challenge_digest=digest, target=target, decision="undecided",
@@ -51,7 +63,9 @@ def _pending(target: PreparedDeletion, state: ReviewState, owner: ReviewOwner, d
     )
 
 
-async def _outcome(session: DatabaseSession, payload: ActionPayload, decision: ReviewDecision) -> ActionReview:
+async def _outcome(
+    session: DatabaseSession, payload: ActionPayload, decision: ReviewDecision, namespace_issuer: str,
+) -> ActionReview:
     review = payload.review
     if decision is not ReviewDecision.APPROVE:
         uncertain = decision is ReviewDecision.INDETERMINATE
@@ -59,14 +73,18 @@ async def _outcome(session: DatabaseSession, payload: ActionPayload, decision: R
             "status": _STOPPED[decision], "mutation": "unknown" if uncertain else "not_started",
             "next_action": "inspect_before_retry" if uncertain else "new_request",
         })
-    if isinstance(payload, GroupPayload):
-        result = await delete_prepared_group_in_session(group_catalogue_session(session), payload.target)
-        if not isinstance(result, GroupDeleted):
-            return payload.review.model_copy(update={
+    if isinstance(payload, ConnectorPayload):
+        if isinstance(await ConnectorDeletion.delete_in_session(session, payload.target), DeletionRejected):
+            return review.model_copy(update={"status": "stale", "next_action": "new_request"})
+    else:
+        if isinstance(payload, NamespacePayload):
+            result = await delete_prepared_namespace_in_session(session, payload.target, namespace_issuer)
+        else:
+            result = await delete_prepared_group_in_session(group_catalogue_session(session), payload.target)
+        if result is not True and not isinstance(result, GroupDeleted):
+            return review.model_copy(update={
                 "status": "stale", "next_action": "new_request", "rejection": result.code,
             })
-    elif isinstance(await ConnectorDeletion.delete_in_session(session, payload.target), DeletionRejected):
-        return review.model_copy(update={"status": "stale", "next_action": "new_request"})
     return review.model_copy(update={
         "status": "completed", "mutation": "completed", "next_action": "none",
         "receipt": payload.receipt(),
@@ -82,10 +100,11 @@ def _bound(payload: ActionPayload, digest: str, initiator: ReviewActor, client_i
 
 async def _finish(
     session: DatabaseSession, row: ReviewRow, actor: ReviewActor, decision: ReviewDecision, now: int,
+    namespace_issuer: str,
 ) -> ActionReview:
     if row.action.review.status != "pending" or row.expires_at <= now:
         return store.current_review(row, now)
-    outcome = await _outcome(session, row.action, decision)
+    outcome = await _outcome(session, row.action, decision, namespace_issuer)
     await store.record(session, row, outcome, RecordedDecision(actor=actor, decided_at=now, decision=decision))
     return outcome
 
@@ -95,6 +114,7 @@ class DeletionReviews:
     database: Database
     clock: Callable[[], float]
     new_id: Callable[[], UUID]
+    namespace_issuer: str = ""
 
     async def inspect(self, interaction_id: UUID) -> ActionReview | None:
         async with self.database.read_session() as session:
@@ -107,7 +127,7 @@ class DeletionReviews:
             if not row:
                 return None
             action = row.action
-            if isinstance(action, GroupPayload) and action.owner != ReviewOwner("mcp", initiator, client_id):
+            if not isinstance(action, ConnectorPayload) and action.owner != ReviewOwner("mcp", initiator, client_id):
                 return None
             return store.current_review(row, int(self.clock()))
 
@@ -125,6 +145,27 @@ class DeletionReviews:
             owner = ReviewOwner("workspace", actor, "")
             reservation = await self._reserve(session, target, owner, Mechanism.BROWSER_REVIEW, "")
             return cast(GroupReview, reservation.attempt.review)
+
+    async def prepare_namespace(
+        self, namespace_id: UUID, expected_revision: int, expected_root_revision: int,
+    ) -> PreparedNamespaceDeletion | NamespaceDeletionRejection:
+        async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            return await prepare_delete_namespace_in_session(
+                session, namespace_id, expected_revision, expected_root_revision, self.namespace_issuer,
+            )
+
+    async def prepare_workspace_namespace(
+        self, namespace_id: UUID, expected_revision: int, expected_root_revision: int, actor: ReviewActor,
+    ) -> NamespaceReview | NamespaceDeletionRejection:
+        async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            target = await prepare_delete_namespace_in_session(
+                session, namespace_id, expected_revision, expected_root_revision, self.namespace_issuer,
+            )
+            if isinstance(target, NamespaceDeletionRejection):
+                return target
+            owner = ReviewOwner("workspace", actor, "")
+            reservation = await self._reserve(session, target, owner, Mechanism.BROWSER_REVIEW, "")
+            return cast(NamespaceReview, reservation.attempt.review)
 
     async def pending(self, target: PreparedDeletion, initiator: ReviewActor, client_id: str) -> Attempt | None:
         async with self.database.read_session() as session:
@@ -151,14 +192,24 @@ class DeletionReviews:
         mechanism: Mechanism, challenge: str,
     ) -> Reservation | GroupDeletionRejection: ...
 
+    @overload
+    async def reserve(
+        self, target: PreparedNamespaceDeletion, initiator: ReviewActor, client_id: str,
+        mechanism: Mechanism, challenge: str,
+    ) -> Reservation | NamespaceDeletionRejection: ...
+
     async def reserve(
         self, target: PreparedDeletion, initiator: ReviewActor, client_id: str,
         mechanism: Mechanism, challenge: str,
-    ) -> Reservation | GroupDeletionRejection:
+    ) -> Reservation | GroupDeletionRejection | NamespaceDeletionRejection:
         async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             if isinstance(target, PreparedGroupDeletion):
                 current = await recheck_group_deletion_in_session(group_catalogue_session(session), target)
                 if not isinstance(current, PreparedGroupDeletion):
+                    return current
+            elif isinstance(target, PreparedNamespaceDeletion):
+                current = await recheck_namespace_deletion_in_session(session, target, self.namespace_issuer)
+                if isinstance(current, NamespaceDeletionRejection):
                     return current
             owner = ReviewOwner("mcp", initiator, client_id)
             return await self._reserve(session, target, owner, mechanism, challenge)
@@ -223,17 +274,17 @@ class DeletionReviews:
                 return store.current_review(row, now)
             if not await DatabaseApprovalNonceStore.consume_in_session(session, consumption):
                 return store.current_review(row, now)
-            return await _finish(session, row, initiator, decide(), now)
+            return await _finish(session, row, initiator, decide(), now, self.namespace_issuer)
 
     async def decide_gui(
         self, interaction_id: UUID, actor: ReviewActor, decision: ReviewDecision, *,
-        operation: Literal["delete_connector", "delete_group"],
+        operation: Literal["delete_connector", "delete_group", "delete_namespace"],
     ) -> ActionReview | None:
         async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             row = await store.lookup(session, interaction_id)
             if not row or row.action.review.operation != operation or row.action.review.mechanism == "form_confirmation":
                 return None
-            return await _finish(session, row, actor, decision, int(self.clock()))
+            return await _finish(session, row, actor, decision, int(self.clock()), self.namespace_issuer)
 
     async def decide_native(self, attempt: Attempt, decision: ReviewDecision) -> ActionReview | None:
         if attempt.mechanism is not Mechanism.FORM_CONFIRMATION or attempt.review.mechanism != "form_confirmation":
@@ -245,8 +296,12 @@ class DeletionReviews:
                 return None
             if row.action.target != attempt.target or row.action.review != attempt.review:
                 return None
-            return await _finish(session, row, row.action.initiator, decision, now)
+            return await _finish(session, row, row.action.initiator, decision, now, self.namespace_issuer)
 
 
-def create_deletion_reviews(database: Database) -> DeletionReviews:
-    return DeletionReviews(database, time, uuid4)
+class _ReviewOptions(TypedDict, total=False):
+    namespace_issuer: str
+
+
+def create_deletion_reviews(database: Database, **options: Unpack[_ReviewOptions]) -> DeletionReviews:
+    return DeletionReviews(database, time, uuid4, **options)

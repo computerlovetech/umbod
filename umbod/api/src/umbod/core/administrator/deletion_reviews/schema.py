@@ -5,14 +5,15 @@ from pydantic import ConfigDict, Field as DiscriminatorField, RootModel, UUID4, 
 
 from umbod.core.administrator.connector_deletion import PreparedConnectorDeletion
 from umbod.core.administrator.models import AdministratorModel
+from umbod.core.filesystem.namespaces import PreparedNamespaceDeletion
 from umbod.core.groups import PreparedGroupDeletion
 from umbod.core.persistence import (
     Field, IntegerCodec, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec,
 )
 
 from .models import (
-    Connector, GroupReceipt, GroupReview, GroupReviewTarget, PreparedDeletion, Receipt, Review,
-    ReviewActor, ReviewDecision, ReviewTarget,
+    Connector, GroupReceipt, GroupReview, GroupReviewTarget, NamespaceReceipt, NamespaceReview, NamespaceReviewTarget,
+    PreparedDeletion, Receipt, Review, ReviewActor, ReviewDecision, ReviewTarget,
 )
 
 
@@ -39,6 +40,8 @@ class ReviewOwner:
 def target_key(target: PreparedDeletion) -> str:
     if isinstance(target, PreparedGroupDeletion):
         return "group:" + target.group.group_id
+    if isinstance(target, PreparedNamespaceDeletion):
+        return f"namespace:{target.details.policy.id}"
     return target.connector_id
 
 
@@ -79,7 +82,19 @@ class GroupPayload(_Binding):
         return GroupReceipt(group_id=self.target.group.group_id, deleted=True)
 
 
-type ActionPayload = Annotated[ConnectorPayload | GroupPayload, DiscriminatorField(discriminator="purpose")]
+class NamespacePayload(_Binding):
+    purpose: Literal["admin_delete_namespace:v1"]
+    target: PreparedNamespaceDeletion
+    review: NamespaceReview
+
+    def matches_target(self) -> bool:
+        return self.review.target == NamespaceReviewTarget.from_prepared(self.target)
+
+    def receipt(self) -> NamespaceReceipt:
+        return NamespaceReceipt(namespace_id=self.target.details.policy.id, deleted=True)
+
+
+type ActionPayload = Annotated[ConnectorPayload | GroupPayload | NamespacePayload, DiscriminatorField(discriminator="purpose")]
 
 
 class ReviewPayload(RootModel[ActionPayload]):

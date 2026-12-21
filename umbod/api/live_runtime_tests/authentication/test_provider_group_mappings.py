@@ -9,7 +9,7 @@ import httpx2
 import pytest
 from fastmcp import Client
 
-from live_runtime_tests.support.deletion import delete_group
+from live_runtime_tests.support.deletion import delete_group, delete_namespace
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.filesystem.contracts import FILESYSTEM, checked_summary, tool_payload, wait_for_filesystem_tools
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN, caller_namespaces
@@ -30,12 +30,6 @@ def caller_api(resources: ExitStack, url: str, bearer: str) -> httpx2.Client:
     ))
 
 
-def delete_namespace(admin: httpx2.Client, namespace: dict[str, Any]) -> None:
-    checked(admin.request("DELETE", f"{NAMESPACE_ADMIN}/{namespace['id']}", json={
-        "expected_revision": namespace["revision"], "expected_root_revision": namespace["root_revision"],
-    }), 204)
-
-
 def prepare_membership_namespaces(
     resources: ExitStack, admin: httpx2.Client, test_id: str, group_ids: tuple[str, ...],
 ) -> dict[str, str]:
@@ -48,7 +42,7 @@ def prepare_membership_namespaces(
         namespace = checked(admin.post(NAMESPACE_ADMIN, json={
             "name": f"provider-{test_id}-{group_id}", "groups": [{"group_id": group_id, "access": "read"}],
         }), 201)
-        resources.callback(delete_namespace, admin, namespace)
+        resources.callback(delete_namespace, admin, namespace["id"])
         roots[group_id] = namespace["root_node_id"]
     return roots
 

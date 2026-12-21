@@ -58,7 +58,7 @@ def register_setup_app(
 
     @server.resource(
         SETUP_APP_URI, name="connector_setup_app", title="Administrator review",
-        description="Review group or connector deletion, personal OAuth or portable settings before explicitly approving a change.",
+        description="Review namespace, group or connector deletion, personal OAuth or portable settings before explicitly approving a change.",
         mime_type=UI_MIME_TYPE, auth=authorized,
     )
     def connector_setup_app() -> str:

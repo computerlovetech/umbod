@@ -31,6 +31,13 @@ export function groupReview(group_id: string, label: string, revision: number): 
   };
 }
 
+export function namespaceReview(namespace_id: string, name: string, revision: number, root_revision: number): Extract<Review, { operation: 'delete_namespace' }> {
+  return {
+    ...pending(), operation: 'delete_namespace', target: { namespace_id, name, revision, root_revision },
+    consequences: ['Permanently remove the root, description and all group grants.'], receipt: null
+  };
+}
+
 export function completed(): Extract<Review, { operation: 'delete_connector' }> {
   return {
     ...pending(), status: 'completed', mutation: 'completed', next_action: 'none',

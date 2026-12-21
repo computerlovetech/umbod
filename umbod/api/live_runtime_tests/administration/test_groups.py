@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
-from live_runtime_tests.support.deletion import delete_group, prepare_group_deletion, workspace_client
+from live_runtime_tests.support.deletion import delete_group, delete_namespace, prepare_group_deletion, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_signed_identity
@@ -149,10 +149,6 @@ def test_shared_group_registration_and_independent_filesystem_usage(
                 assert assignments.json() == {**query, "grants": []}
         finally:
             if namespace is not None:
-                current = next(item for item in client.get(namespace_path).json()["namespaces"] if item["id"] == namespace["id"])
-                cleared = client.put(namespace_path + "/" + str(namespace["id"]), json={
-                    "name": current["name"], "expected_revision": current["revision"], "groups": [],
-                })
-                assert cleared.status_code == 200, cleared.text
+                delete_namespace(client, str(namespace["id"]))
             delete_group(client, group_id)
         assert group_id not in [group["group_id"] for group in client.get(groups_path).json()["groups"]]

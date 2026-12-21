@@ -16,7 +16,7 @@ description: "Database-neutral namespace and access-policy persistence."
 - [group_usage.py](./group_usage.py) — Deletion guard for group assignments and separate ownership checks.
 - [homes.py](./homes.py) — Exact issuer/user home bindings and serialized namespace, ownership and binding transactions.
 - [namespace.py](./namespace.py) — Node persistence, revision-checked mutations and namespace boundary protection.
-- [namespaces.py](./namespaces.py) — Serialized registry, private shared-root containers, lazy legacy rename relocation, group policies and home adoption.
+- [namespaces.py](./namespaces.py) — Namespace registry, private shared roots, legacy relocation, home adoption and guarded deletion in the review transaction.
 - [schema.py](./schema.py) — Node and access-policy tables.
 - [session.py](./session.py) — Storage failure translation.
 - [sharing.py](./sharing.py) — Serialized sharing sessions with registered recipient and grant collaborators.

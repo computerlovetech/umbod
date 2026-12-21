@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { HttpTransport, SchemaValidationError, type TransportRequest } from '#lib/admin/infrastructure/http-transport.js';
 import { decisionSchema, prepareSchema } from './domain/review.js';
 import { ReviewApi, ReviewRequestError } from './infrastructure/client.js';
-import { completed, groupReview, pending, reference } from './review.test-support.js';
+import { completed, groupReview, namespaceReview, pending, reference } from './review.test-support.js';
 
 const connector = { connector_kind: 'downstream_mcp', connector_id: 'calendar' } as const;
 const root = '/admin/connector-deletion-reviews';
@@ -43,6 +43,21 @@ it('requires the selected group revision and an exact completion receipt', async
   const wrongReceipt = {
     ...review, status: 'completed', mutation: 'completed', next_action: 'none',
     receipt: { group_id: '/../', deleted: true }
+  };
+  await expect(respondingWith(wrongReceipt).decide({ ...reference, operation: request.operation }, 'approve', signal))
+    .rejects.toBeInstanceOf(SchemaValidationError);
+});
+
+it('binds both saved namespace revisions and the completed receipt to the selected UUID', async (): Promise<void> => {
+  const request = { operation: 'delete_namespace', namespace_id: crypto.randomUUID(), expected_revision: 2, expected_root_revision: 3 } as const;
+  const { signal } = new AbortController();
+  for (const [policy, root] of [[1, 3], [2, 4]]) {
+    const changed = namespaceReview(request.namespace_id, 'Research', policy, root);
+    await expect(respondingWith(changed).prepare(request, signal)).rejects.toBeInstanceOf(SchemaValidationError);
+  }
+  const wrongReceipt = {
+    ...namespaceReview(request.namespace_id, 'Research', 2, 3), status: 'completed', mutation: 'completed', next_action: 'none',
+    receipt: { namespace_id: crypto.randomUUID(), deleted: true }
   };
   await expect(respondingWith(wrongReceipt).decide({ ...reference, operation: request.operation }, 'approve', signal))
     .rejects.toBeInstanceOf(SchemaValidationError);

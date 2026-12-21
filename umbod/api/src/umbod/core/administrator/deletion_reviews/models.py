@@ -3,11 +3,12 @@ from enum import StrEnum
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import MISSING, AwareDatetime, UUID4, model_validator
+from pydantic import MISSING, AwareDatetime, Field, UUID4, field_validator, model_validator
 
 from umbod.core.administrator.connector_deletion import DeletableKind, PreparedConnectorDeletion
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.administrator.models import AdministratorModel
+from umbod.core.filesystem.namespaces import NamespaceDeletionCode, PreparedNamespaceDeletion
 from umbod.core.groups import GroupDeletionCode, GroupRevision, PreparedGroupDeletion
 
 
@@ -64,6 +65,31 @@ class GroupReceipt(AdministratorModel):
     deleted: Literal[True]
 
 
+class NamespaceReviewTarget(AdministratorModel):
+    namespace_id: UUID
+    name: str
+    revision: int = Field(strict=True, ge=1)
+    root_revision: int = Field(strict=True, ge=1)
+
+    @classmethod
+    def from_prepared(cls, target: PreparedNamespaceDeletion) -> Self:
+        details = target.details
+        policy = details.policy
+        return cls(namespace_id=policy.id, name=policy.name, revision=policy.revision, root_revision=details.root_revision)
+
+
+class NamespaceReceipt(AdministratorModel):
+    namespace_id: UUID
+    deleted: Literal[True]
+
+    @field_validator("deleted", mode="before")
+    @classmethod
+    def validate_deleted(cls, value: object) -> Literal[True]:
+        if value is not True:
+            raise ValueError("Deletion must be confirmed")
+        return True
+
+
 class ReviewState(AdministratorModel):
     interaction_id: UUID4
     mechanism: Literal["form_confirmation", "embedded_review", "browser_review"]
@@ -93,8 +119,21 @@ class GroupReview(ReviewState):
         return self
 
 
-type ActionReview = Review | GroupReview
-type PreparedDeletion = PreparedConnectorDeletion | PreparedGroupDeletion
+class NamespaceReview(ReviewState):
+    operation: Literal["delete_namespace"]
+    target: NamespaceReviewTarget
+    receipt: NamespaceReceipt | None
+    rejection: NamespaceDeletionCode | MISSING = MISSING
+
+    @model_validator(mode="after")
+    def validate_rejection(self) -> Self:
+        if self.rejection is not MISSING and self.status != "stale":
+            raise ValueError("Only stale namespace reviews can include a rejection")
+        return self
+
+
+type ActionReview = Review | GroupReview | NamespaceReview
+type PreparedDeletion = PreparedConnectorDeletion | PreparedGroupDeletion | PreparedNamespaceDeletion
 
 
 @dataclass(frozen=True)
@@ -117,6 +156,8 @@ def consequences(target: PreparedDeletion) -> tuple[str, ...]:
             "This permanently deletes the Umbod group and its group exposure overrides.",
             "The upstream identity provider group is not deleted.",
         )
+    if isinstance(target, PreparedNamespaceDeletion):
+        return ("This permanently deletes the shared namespace, its root, its description and all group grants.",)
     if target.connector_kind == "portable":
         effect = "This removes the managed deployment, HTTP bindings and saved authentication, not the source draft."
     elif target.personal:

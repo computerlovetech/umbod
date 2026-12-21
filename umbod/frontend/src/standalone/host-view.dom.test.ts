@@ -1,6 +1,6 @@
 import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
 import { afterEach, expect, test, vi } from 'vitest';
-import { completed, groupReview, pending, reference } from '#lib/components/deletion-review/review.test-support.js';
+import { completed, groupReview, namespaceReview, pending, reference } from '#lib/components/deletion-review/review.test-support.js';
 import type { SetupHost } from '#lib/components/standalone-setup/setup-host.js';
 import { HostView } from './host-view.js';
 
@@ -103,6 +103,23 @@ test('group handoffs reject connector responses and load only the matching embed
   expect(document.body.textContent).toContain('<img src=x>');
   expect(document.querySelector('img')).toBeNull();
   expect(send).toHaveBeenLastCalledWith(`/api/admin/action-reviews/${id}`, expect.objectContaining({ method: 'GET' }));
+  expect(execute).not.toHaveBeenCalled();
+});
+
+test('namespace handoffs reject a different operation and pin the target across remounts', async (): Promise<void> => {
+  const { send, execute } = start(location.origin);
+  const review = { ...namespaceReview(crypto.randomUUID(), 'Research', 3, 5), mechanism: 'embedded_review' };
+  const handoff = result(deletion, 'delete_namespace');
+  send.mockResolvedValueOnce(Response.json({ ...groupReview('team', 'Wrong', 3), mechanism: 'embedded_review' }));
+  view.show(handoff);
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Review unavailable'));
+  send.mockResolvedValueOnce(Response.json(review));
+  view.show(handoff);
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Permanently delete namespace'));
+  send.mockResolvedValueOnce(Response.json({ ...review, target: { ...review.target, root_revision: 6 } }));
+  view.show(handoff);
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Review unavailable'));
+  expect(document.body.textContent).not.toContain('Research');
   expect(execute).not.toHaveBeenCalled();
 });
 
