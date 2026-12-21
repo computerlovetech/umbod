@@ -4,9 +4,10 @@ from uuid import uuid4
 import httpx2
 
 from tests.support.connector_grant_http import patch_connector_grants, request_connector_grant_patch
+from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_signed_identity
 
 
 def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
@@ -24,7 +25,6 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
         assert created.status_code == 201
         connector = created.json()["connector"]
         connector_id = connector["connector_id"]
-        admin_url = f"/api/admin/connectors/mcp/{connector_id}"
         personal_url = f"/api/me/connectors/mcp/{connector_id}"
         try:
             assert connector["credential_configured"] is False
@@ -45,5 +45,5 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
             patch_connector_grants(client, "admin", {"connectors": [{
                 "connector_id": connector_id, "permission_status": "disabled",
             }]})
-            client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish")
-            client.delete(admin_url)
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200
+            delete_downstream(client, connector_id)

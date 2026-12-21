@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from umbod.core.administrator import AdministratorChanges, AdministratorDiscovery, AdministratorInspection
 
 from umbod.core.administrator.connector_deletion import ConnectorDeletion
+from umbod.core.administrator.deletion_reviews import DeletionReviews
+from umbod.core.administrator.human_interaction import HumanInteractionService
 
 from umbod.core.connectors.portable.managed.binding_management import BindingManagement
 from umbod.core.connectors.portable.managed.http_binding_management import HttpBindingMetadata as BindingMetadata
@@ -21,6 +23,7 @@ from .personal_tools import PersonalToolOperations
 from .portable import PortableOperations
 from .provider_group_mappings import AdministratorProviderGroupMappings
 from .publication import PublicationOperations
+from .review_delivery import ReviewDelivery
 from .skill_sources import SkillSourceOperations
 
 
@@ -31,6 +34,9 @@ type ListGitHubAppConnections = Callable[[], Awaitable[tuple[GitHubAppConnection
 class ConnectorDeletionServices:
     connectors: ConnectorDeletion
     confirmation: AdministratorConfirmation
+    reviews: DeletionReviews
+    interactions: HumanInteractionService
+    delivery: ReviewDelivery
 
 
 @dataclass(frozen=True, slots=True)

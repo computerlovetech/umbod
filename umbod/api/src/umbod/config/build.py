@@ -266,6 +266,7 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
             host=operator.mcp_administrator_host,
             port=operator.mcp_administrator_port,
             base_url=operator.mcp_administrator_base_url,
+            trusted_app_client_ids=operator.mcp_administrator_trusted_app_client_ids,
         ),
         oidc=_build_oidc(operator, auth_recipe),
         oauth_storage=OAuthStorageConfig(

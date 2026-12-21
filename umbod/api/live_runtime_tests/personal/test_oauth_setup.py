@@ -4,6 +4,7 @@ import httpx2
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_signed_identity
@@ -156,4 +157,4 @@ def test_saves_check_oauth_without_accepting_metadata_or_publishing_or_signing_i
         finally:
             patch_connector_grants(client, "admin", {"connectors": [{"connector_id": connector_id, "permission_status": "disabled"}]})
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200
-            assert client.delete(admin).status_code == 204
+            delete_downstream(client, connector_id)

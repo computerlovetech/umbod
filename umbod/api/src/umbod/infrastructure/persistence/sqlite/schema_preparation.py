@@ -34,6 +34,7 @@ SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=3, name="sqlite_subscription_grants"),
     Revision(version=4, name="sqlite_skill_source_setups"),
     Revision(version=5, name="sqlite_personal_tool_catalogue"),
+    Revision(version=6, name="sqlite_connector_deletion_reviews"),
 )
 
 
@@ -73,6 +74,21 @@ V5_DATA_MIGRATIONS = (
     'CREATE TABLE IF NOT EXISTS "data_migrations" ('
     '"migration_id" TEXT NOT NULL, "completed_at" TEXT NOT NULL, PRIMARY KEY ("migration_id"))'
 )
+
+
+V6_CONNECTOR_DELETION_REVIEWS = (
+    'CREATE TABLE IF NOT EXISTS "connector_deletion_reviews" ('
+    '"interaction_id" TEXT NOT NULL, "payload" TEXT NOT NULL, '
+    '"expires_at" INTEGER NOT NULL, "connector_id" TEXT NOT NULL, PRIMARY KEY ("interaction_id"))'
+)
+_REVIEW_CONNECTOR = BaselineIndex(
+    "connector_deletion_reviews_connector_idx", "connector_deletion_reviews", ("connector_id",), False
+)
+
+
+async def _create_connector_deletion_reviews(connection: Connection) -> None:
+    await connection.execute(V6_CONNECTOR_DELETION_REVIEWS)
+    await connection.execute(_REVIEW_CONNECTOR.statement)
 
 
 async def _create_personal_tool_catalogue(connection: Connection) -> None:
@@ -117,7 +133,7 @@ class SQLiteCurrentSchemaPreparation:
 
     async def _migrate_locked(self) -> tuple[Revision, ...]:
         async with self._database.schema_connection() as connection:
-            baseline, filesystem_lookup, subscriptions, setups, catalogue = SQLITE_REVISIONS
+            baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews = SQLITE_REVISIONS
             applied = await apply_migrations(
                 SQLiteMigrationHistory(connection),
                 (
@@ -130,10 +146,11 @@ class SQLiteCurrentSchemaPreparation:
                     ),
                     Migration(setups, lambda: _create_skill_source_setups(connection)),
                     Migration(catalogue, lambda: _create_personal_tool_catalogue(connection)),
+                    Migration(reviews, lambda: _create_connector_deletion_reviews(connection)),
                 ),
             )
             await validate_current_schema(
-                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY)
+                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY, _REVIEW_CONNECTOR)
             )
             await backfill_group_instance_reservations(connection)
         return applied

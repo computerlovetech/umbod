@@ -15,13 +15,6 @@ class Mechanism(Enum):
 
 
 @dataclass(frozen=True)
-class Eligibility:
-    form_confirmation: bool = False
-    embedded_review: bool = False
-    browser_review: bool = False
-
-
-@dataclass(frozen=True)
 class Direct:
     pass
 

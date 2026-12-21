@@ -1,5 +1,6 @@
 from aiosqlite import Connection
 
+from umbod.core.administrator.deletion_reviews.schema import DELETION_REVIEWS
 from umbod.core.group_grants.schema import GROUP_GRANT_TABLE
 from umbod.core.messaging.stores.subscription_grants import SUBSCRIPTION_GRANT_TABLE
 from umbod.core.persistence.runtime import PersistenceStartupError
@@ -13,7 +14,7 @@ from umbod.infrastructure.persistence.sqlite.schema_validation import (
 )
 
 
-async def _check_grant_key(
+async def _check_primary_key(
     connection: Connection, table_name: str, expected: tuple[str, ...]
 ) -> None:
     async with connection.execute(
@@ -50,7 +51,7 @@ async def validate_current_schema(
             raise PersistenceStartupError(
                 "SQLite application index is missing or incompatible"
             )
-    for grants in (GROUP_GRANT_TABLE, SUBSCRIPTION_GRANT_TABLE):
-        await _check_grant_key(
-            connection, grants.name, tuple(field.name for field in grants.key_codec.fields)
+    for table in (GROUP_GRANT_TABLE, SUBSCRIPTION_GRANT_TABLE, DELETION_REVIEWS):
+        await _check_primary_key(
+            connection, table.name, tuple(field.name for field in table.key_codec.fields)
         )

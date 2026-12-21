@@ -28,6 +28,7 @@ async def test_status_is_read_only_and_competing_commands_apply_once(
         "postgresql_subscription_grants",
         "postgresql_skill_source_setups",
         "postgresql_personal_tool_catalogue",
+        "postgresql_connector_deletion_reviews",
     ]
     cursor = await namespace.control.execute(
         "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = %s",

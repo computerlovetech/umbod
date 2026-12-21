@@ -51,4 +51,4 @@ async def test_form_confirmation_requires_negotiated_support_and_a_usable_transp
     server = FastMCP("eligibility")
     with bind_request_context(request):
         async with Context(server):
-            assert native_eligibility(ConfirmationCall.current()).form_confirmation is eligible
+            assert native_eligibility(ConfirmationCall.current()) is eligible

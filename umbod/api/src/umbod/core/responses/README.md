@@ -8,7 +8,7 @@ description: Immutable response guidance, schema-version-1 identity metadata, re
 
 - [Public API](__init__.py) — Exported metadata types and factory.
 - [Models](models.py) — Immutable guidance, bounded recovery/notices, conservative retry validation, and closed audience-specific extension DTOs.
-- [Factory](factory.py) — Metadata construction with caller-supplied request and server identity.
+- [Factory](factory.py) — Metadata for completed work, handoffs awaiting human action and failures with request and server identity.
 
 # Related links
 

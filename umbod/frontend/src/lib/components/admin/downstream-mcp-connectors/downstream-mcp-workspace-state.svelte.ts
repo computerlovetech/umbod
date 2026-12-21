@@ -29,7 +29,7 @@ export type DownstreamMcpWorkspaceBundle = {
   invocationPolicies?: InvocationPolicyTool[];
 };
 
-export type DownstreamMcpModal = 'choose' | 'personal' | 'personal-edit' | 'personal-setup' | 'create' | 'configure' | 'delete' | null;
+export type DownstreamMcpModal = 'choose' | 'personal' | 'personal-edit' | 'personal-setup' | 'create' | 'configure' | null;
 
 export interface DownstreamMcpCreateValues {
   displayName: string;
@@ -172,9 +172,7 @@ export class DownstreamMcpWorkspaceState {
     if (this.operations.locked) return;
     if (modal === 'configure' && connector && connector.authorization_mode !== 'shared') return;
     if ((modal === 'personal-edit' || modal === 'personal-setup') && (!connector || connector.authorization_mode !== 'personal')) return;
-    const menuTrigger = typeof trigger.closest === 'function' ? trigger.closest('[role="menu"]')?.parentElement?.querySelector<HTMLElement>('button[aria-haspopup="menu"]') : null;
-    this.returnFocus = this.modal === 'personal-setup' && this.returnFocus ? this.returnFocus : menuTrigger ?? trigger;
-    this.menuOpen = false;
+    this.rememberTrigger(trigger);
     this.authMode = connector?.auth_mode === 'static_bearer' ? 'static_bearer' : 'none';
     this.headerType = connector?.header_type ?? 'bearer';
     this.customHeaderName = connector?.custom_header_name ?? '';
@@ -188,6 +186,23 @@ export class DownstreamMcpWorkspaceState {
       this.toolNamePrefixEdited = true;
     }
     this.modal = modal;
+  };
+
+  private rememberTrigger(trigger: HTMLElement): void {
+    const menuTrigger = typeof trigger.closest === 'function' ? trigger.closest('[role="menu"]')?.parentElement?.querySelector<HTMLElement>('button[aria-haspopup="menu"]') : null;
+    this.returnFocus = this.modal === 'personal-setup' && this.returnFocus ? this.returnFocus : menuTrigger ?? trigger;
+    this.menuOpen = false;
+  }
+
+  requestDeletion = (id: string, trigger: HTMLElement): void => {
+    if (this.modal || this.operations.locked || this.operations.pending) return;
+    this.rememberTrigger(trigger);
+    this.operations.requestDeletion(id);
+  };
+
+  closeDeletion = (): void => {
+    this.operations.cancel();
+    this.close();
   };
 
   close = (): void => {
@@ -338,7 +353,7 @@ export class DownstreamMcpWorkspaceState {
   finishSubmit = (): void => { this.submitting = false; };
   failSubmit = (message: string): void => { this.submitError = message; this.submitting = false; };
   setMenuOpen = (open: boolean): void => { this.menuOpen = open; };
-  handleKeydown = (event: KeyboardEvent): void => { if (event.key === 'Escape' && this.modal !== 'choose' && this.modal !== 'personal' && this.modal !== 'personal-edit' && this.modal !== 'personal-setup') this.close(); };
+  handleKeydown = (event: KeyboardEvent): void => { if (event.key === 'Escape' && (this.modal === 'create' || this.modal === 'configure')) this.close(); };
 }
 
 async function loadDownstreamBundle(connectorId: string, signal?: AbortSignal): Promise<DownstreamMcpWorkspaceBundle> {

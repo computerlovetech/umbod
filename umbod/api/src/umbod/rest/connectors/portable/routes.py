@@ -1,7 +1,7 @@
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
@@ -15,8 +15,6 @@ from umbod.core.connectors.portable.managed.administration import (
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
-    ManagedConnectorDeletionResult,
-    ManagedConnectorDeletionUnconfirmed,
     ManagedConnectorNotFound,
 )
 
@@ -26,7 +24,7 @@ from umbod.core.connectors.portable.managed.revision_application import (
 
 
 from .dependencies import (
-    PortableAdministrationAccess, PortableApplyAuthor, PortableCatalogAccess, PortableDeletionAccess, PortableRevisionApplicationAccess,
+    PortableAdministrationAccess, PortableApplyAuthor, PortableCatalogAccess, PortableRevisionApplicationAccess,
     managed_id_from_path,
     PortableRevisionAuthoringAccess, PortableRevisionReviewAccess, PortableRevisionStatusAccess,
 )
@@ -128,19 +126,6 @@ router = APIRouter(
     tags=["portable connectors"],
     route_class=PortableCatalogRoute,
 )
-
-
-@router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_portable_connector(connector_id: str, deletion: PortableDeletionAccess) -> Response:
-    try:
-        result = await deletion.delete(managed_id_from_path(connector_id))
-    except ManagedConnectorDeletionUnconfirmed:
-        raise HTTPException(503, detail={"code": "portable_connector_deletion_unconfirmed"}) from None
-    if result is ManagedConnectorDeletionResult.DELETED:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-    if result is ManagedConnectorDeletionResult.HAS_GRANTS:
-        raise HTTPException(409, detail={"code": "portable_connector_has_grants"})
-    raise RuntimeError("Portable connector deletion returned an invalid result")
 
 
 @router.get("/{connector_id}/revision")

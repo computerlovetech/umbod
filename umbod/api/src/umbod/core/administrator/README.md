@@ -6,12 +6,14 @@ description: Transport-neutral administrator discovery, inspection and changes.
 
 # Modules
 
+- [Deletion reviews](./deletion_reviews/README.md) — Bind deletion attempts to one review, revalidate the target and recover the outcome.
+
 - [Human interaction](./human_interaction/README.md) — Recover administrator interactions and select a secure mechanism for fresh attempts.
 
 # Files
 
 - [__init__.py](./__init__.py) — Public core administrator contracts.
-- [connector_deletion.py](./connector_deletion.py) — Bind approval to the reviewed snapshot and call the same transactional deletion services as REST.
+- [connector_deletion.py](./connector_deletion.py) — Check all grants and bind workspace and MCP deletion to the reviewed connector snapshot.
 - [operations.py](./operations.py) — Authorized workspace discovery, public MCP registry search, inspection and exact grant changes.
 - [skill_setup.py](./skill_setup.py) — Identify verified source proposers and reviewers across REST and MCP.
 - [skill_discovery.py](./skill_discovery.py) — Filter and page approved skill metadata, optionally with one registration's direct grants.

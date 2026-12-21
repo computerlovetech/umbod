@@ -126,28 +126,36 @@ class ConnectorDeletion:
 
     async def prepare(self, kind: DeletableKind, connector_id: str) -> PreparedConnectorDeletion | DeletionRejected:
         async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            target = await _prepare(session, kind, connector_id)
-            if isinstance(target, PreparedConnectorDeletion) and await connector_grant_groups(session, connector_id, capabilities="all"):
-                return DeletionRejected.HAS_GRANTS
-            return target
+            return await self.prepare_in_session(session, kind, connector_id)
 
-    async def delete(self, target: PreparedConnectorDeletion) -> PreparedConnectorDeletion | DeletionRejected:
-        async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            current = await _prepare(session, target.connector_kind, target.connector_id)
-            if isinstance(current, DeletionRejected):
-                return current
-            if current != target:
-                return DeletionRejected.CHANGED
-            if target.connector_kind == "portable":
-                result = await DatabaseManagedConnectorDeletion.delete_in_session(
-                    session, managed_id_from_permission_id(target.connector_id), capabilities="all",
-                )
-                if result == ManagedConnectorDeletionResult.HAS_GRANTS:
-                    return DeletionRejected.HAS_GRANTS
-            else:
-                removed = await DownstreamConnectorDeleter.delete_in_session(session, target.connector_id, capabilities="all")
-                if isinstance(removed, DownstreamConnectorDeleteBlocked):
-                    return DeletionRejected.HAS_GRANTS
-                if isinstance(removed, ConnectorDefinitionMissing):
-                    return DeletionRejected.MISSING
+    @staticmethod
+    async def prepare_in_session(
+        session: DatabaseSession, kind: DeletableKind, connector_id: str,
+    ) -> PreparedConnectorDeletion | DeletionRejected:
+        target = await _prepare(session, kind, connector_id)
+        if isinstance(target, PreparedConnectorDeletion) and await connector_grant_groups(session, connector_id, capabilities="all"):
+            return DeletionRejected.HAS_GRANTS
+        return target
+
+    @staticmethod
+    async def delete_in_session(
+        session: DatabaseSession, target: PreparedConnectorDeletion,
+    ) -> PreparedConnectorDeletion | DeletionRejected:
+        current = await _prepare(session, target.connector_kind, target.connector_id)
+        if isinstance(current, DeletionRejected):
+            return current
+        if current != target:
+            return DeletionRejected.CHANGED
+        if target.connector_kind == "portable":
+            result = await DatabaseManagedConnectorDeletion.delete_in_session(
+                session, managed_id_from_permission_id(target.connector_id),
+            )
+            if result == ManagedConnectorDeletionResult.HAS_GRANTS:
+                return DeletionRejected.HAS_GRANTS
+        else:
+            removed = await DownstreamConnectorDeleter.delete_in_session(session, target.connector_id)
+            if isinstance(removed, DownstreamConnectorDeleteBlocked):
+                return DeletionRejected.HAS_GRANTS
+            if isinstance(removed, ConnectorDefinitionMissing):
+                return DeletionRejected.MISSING
         return target

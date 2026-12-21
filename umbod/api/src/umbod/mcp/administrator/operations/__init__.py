@@ -1,11 +1,12 @@
 from ..registry import OperationRegistry
-from . import bindings, connectors, deletion, discovery, downstream, exposure, github_apps, groups, namespaces, provider_group_mappings, revisions, skill_lifecycle, skill_setup, skill_sources
+from . import bindings, connectors, deletion, discovery, downstream, exposure, github_apps, groups, interactions, namespaces, provider_group_mappings, revisions, skill_lifecycle, skill_setup, skill_sources
 
 
 _OPERATIONS = (
     *discovery.OPERATIONS,
     *connectors.OPERATIONS,
     *deletion.OPERATIONS,
+    *interactions.OPERATIONS,
     *downstream.OPERATIONS,
     *exposure.OPERATIONS,
     *groups.OPERATIONS,

@@ -15,7 +15,8 @@ description: Domain handlers and registration for discovery, inspection and chan
 - [discovery.py](./discovery.py) — Connector and group inventory, permission targets, published skills, registry search, observed users and namespaces.
 - [connectors.py](./connectors.py) — Connector inspection, publication and configuration contracts, including portable tool policies and connector-wide description changes.
 - [bindings.py](./bindings.py) — Adds pinned binding readiness and setup requirements to configuration reads. Registers version-bound removal as a direct, human-confirmed configuration change.
-- [deletion.py](./deletion.py) — Direct, human-confirmed removal of downstream MCP and managed portable connectors.
+- [deletion.py](./deletion.py) — Direct deletion with native confirmation or one secure GUI handoff for downstream MCP and managed portable connectors.
+- [interactions.py](./interactions.py) — Administrator-only inspection of shared deletion review status and receipts.
 - [downstream.py](./downstream.py) — Downstream connectivity, authentication and shared discovery.
 - [exposure.py](./exposure.py) — Internal provider exposure and personal tool activation.
 - [provider_group_mappings.py](./provider_group_mappings.py) — Observed group discovery, mapping inspection, reversible updates and the direct-only reset variant.

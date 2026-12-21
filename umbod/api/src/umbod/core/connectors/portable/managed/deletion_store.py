@@ -1,4 +1,3 @@
-from typing import Literal
 from uuid import UUID
 
 from umbod.core.activation.stores.schema import (
@@ -14,20 +13,18 @@ from umbod.core.invocation.policy_store import delete_connector_invocation_polic
 from umbod.core.permissions.stores.connector_grants import connector_grant_groups
 from umbod.core.persistence import (
     AllOf,
-    Database,
     DatabaseSession,
     DeleteQuery,
     Equals,
     PersistenceBusyError,
     PersistenceDecodingError,
     PersistenceOperationError,
-    TransactionMode,
 )
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_TABLE
 
 from .binding_registry import BINDING_STORES
 from .pinned_source import read_managed_connector
-from .ports import ManagedCatalogUnavailable, ManagedConnectorDeletionResult, ManagedConnectorDeletionUnconfirmed
+from .ports import ManagedConnectorDeletionResult, ManagedConnectorDeletionUnconfirmed
 from .readiness_store import emit_discovery_change
 from .schema import (
     ACTIVE_REVISION_CONNECTOR_ID,
@@ -52,28 +49,13 @@ from .schema import (
 
 
 class DatabaseManagedConnectorDeletion:
-    def __init__(self, database: Database) -> None:
-        self._database = database
-
-    async def delete(self, connector_id: UUID) -> ManagedConnectorDeletionResult:
-        write_started = False
-        try:
-            async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                result = await self.delete_in_session(session, connector_id, capabilities="tools")
-                write_started = result == ManagedConnectorDeletionResult.DELETED
-        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
-            if write_started:
-                raise ManagedConnectorDeletionUnconfirmed() from None
-            raise ManagedCatalogUnavailable() from None
-        return result
-
     @staticmethod
     async def delete_in_session(
-        session: DatabaseSession, connector_id: UUID, *, capabilities: Literal["tools", "all"],
+        session: DatabaseSession, connector_id: UUID,
     ) -> ManagedConnectorDeletionResult:
         managed = await read_managed_connector(session, connector_id)
         permission_id = portable_permission_id(connector_id)
-        if await connector_grant_groups(session, permission_id, capabilities=capabilities):
+        if await connector_grant_groups(session, permission_id, capabilities="all"):
             return ManagedConnectorDeletionResult.HAS_GRANTS
         try:
             await _delete_shared_state(session, permission_id)

@@ -83,6 +83,7 @@ _CATALOG: tuple[ConfigurationCatalogEntry, ...] = (
             ("host", "Host", "Bind address for the separate administrator listener.", "string"),
             ("port", "Port", "Port for the separate administrator listener.", "integer"),
             ("base_url", "Base URL", "Public origin of the separate administrator listener.", "string"),
+            ("trusted_app_client_ids", "Trusted App client IDs", "Dedicated HTTPS client metadata URLs for secure embedded reviews.", "string_list"),
         )
     ),
     ConfigurationCatalogEntry(

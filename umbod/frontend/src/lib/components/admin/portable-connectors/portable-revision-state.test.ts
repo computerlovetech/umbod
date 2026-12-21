@@ -375,7 +375,6 @@ test('workspace interlocks an open publication confirmation and configuration ch
   const api: PortableConnectors = {
     ...revision,
     inventory: { get: async () => submittedConnector },
-    delete: vi.fn(),
     getRuntime: async () => ({ ...runtime, tools: [...runtime.tools] }),
     publication: { change: vi.fn() },
     capabilities: { get: vi.fn(), patch: vi.fn() },

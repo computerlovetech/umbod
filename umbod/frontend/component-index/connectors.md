@@ -38,6 +38,9 @@ description: Entry points for connector workspaces, setup fields, status and cap
 
 # Actor-owned workflows
 
+- [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Administrator review of connector identity, effects and a single decision for authenticated browser, workspace and trusted App entrypoints.
+- [ConnectorDeletionModal](../src/lib/components/admin/connectors/ConnectorDeletionModal.svelte) — Prepare an in-place deletion review for a raw MCP or Portable connector ID. The workspace owns selection and refresh after verified deletion.
+
 - [Personal MCP administration](../src/lib/components/admin/personal-mcp-servers/README.md) — Reviews tool revisions with shared cards, activation toggles and a save bar; connector access and tool grants belong to group permissions.
 - [Group permissions composition](../src/lib/components/admin/group-permissions/README.md) — One group selection across permission types; personal connector access and tool permissions are independent.
 - [Portable connector composition](../src/lib/components/admin/portable-connectors/README.md) — Owns the Portable setup wizard, publication, tool settings, revision upgrades, and deletion; reuse the shared controls, not this workflow.

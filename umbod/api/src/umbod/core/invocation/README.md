@@ -7,7 +7,7 @@ description: Transport-neutral invocation policy, failure assessment, evidence, 
 # Files
 
 - [__init__.py](./__init__.py) — Public invocation exports.
-- [approval_nonce_store.py](./approval_nonce_store.py) — Approval nonce storage and consumption.
+- [approval_nonce_store.py](./approval_nonce_store.py) — Consume approval nonces once, independently or inside a caller-owned transaction.
 - [diagnostics.py](./diagnostics.py) — Immutable failure diagnostics and downstream response evidence.
 - [events.py](./events.py) — Invocation policy change events.
 - [failure_assessment.py](./failure_assessment.py) — Shared failure classification, evidence precedence, and connector-origin selection.

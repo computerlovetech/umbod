@@ -10,6 +10,7 @@
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import CapabilityDescriptionOverrideModal from '../capability-descriptions/CapabilityDescriptionOverrideModal.svelte';
   import type { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
+  import ConnectorDeletionModal from '../connectors/ConnectorDeletionModal.svelte';
   import ConnectorCapabilities from '../connectors/ConnectorCapabilities.svelte';
   import ConnectorDetailItem from '#lib/components/domains/connectors/ConnectorDetailItem.svelte';
   import ConnectorDetailSummary from '#lib/components/domains/connectors/ConnectorDetailSummary.svelte';
@@ -101,8 +102,8 @@
     descriptionSelection.open(connectorId);
   }
 
-  async function deleteConnector(): Promise<void> {
-    const href = await state.confirmDeletion();
+  async function refreshAfterDeletion(): Promise<void> {
+    const href = state.completeDeletion();
     if (!href) return;
     try {
       await navigate(href, { invalidateAll: true, replaceState: true });
@@ -141,20 +142,10 @@
 {/if}
 
 {#if state.pendingDeletion}
-  <ModalShell title={`Delete ${state.pendingDeletion.name}?`} titleId={`${heading}-delete`}
-    descriptionId={`${heading}-delete-description`} close={() => { void focusActionMenu(state.cancelDeletion()); }}
-    closeDisabled={state.deleting} role="alertdialog" --modal-width="28rem" --modal-overflow="auto">
-    <p id={`${heading}-delete-description`} class="deletion-description">This permanently removes the connector and its saved configuration. Its source draft is kept.</p>
-    {#if state.deletionError}
-      <p class="error" role="alert">{state.deletionError}</p>
-    {/if}
-    <div class="deletion-actions">
-      <Button variant="secondary" data-dialog-cancel disabled={state.deleting}
-        onclick={() => { void focusActionMenu(state.cancelDeletion()); }}>Cancel</Button>
-      <LoadingButton variant="danger" label="Delete connector" loading={state.deleting} loadingLabel="Deleting connector"
-        onclick={deleteConnector} />
-    </div>
-  </ModalShell>
+  {#key state.pendingDeletion}
+    <ConnectorDeletionModal connectorKind="portable" connectorId={state.pendingDeletion}
+      onclose={() => { void focusActionMenu(state.closeDeletion()); }} ondeleted={refreshAfterDeletion} />
+  {/key}
 {/if}
 
 <UnifiedConnectorWorkspace
@@ -265,6 +256,4 @@
   .runtime-feedback { align-items: center; color: var(--admin-muted); display: flex; flex-wrap: wrap; font-size: .8125rem; gap: .75rem; margin-top: .75rem; }
   .portable-actions :global(.portable-delete[role='menuitem']) { color: var(--admin-danger-text); }
   .error { color: var(--admin-danger); }
-  .deletion-description { color: var(--admin-muted); }
-  .deletion-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin-top: 1.5rem; }
 </style>

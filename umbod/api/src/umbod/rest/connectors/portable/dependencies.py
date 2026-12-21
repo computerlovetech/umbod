@@ -23,14 +23,13 @@ from umbod.core.connectors.portable.managed.catalog import PortableConnectorCata
 from umbod.core.connectors.portable.managed.catalog_store import (
     DatabaseManagedConnectorCatalogStore,
 )
-from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.exposure import supports_portable_tools
 from umbod.core.connectors.portable.managed.factory import compose_managed_portable_administration
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader, PinnedTargetReader,
 )
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletion, ManagedConnectorNotFound
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.revision_application import (
     PortableRevisionApplication, RevisionApplyError, RevisionApplyErrorCode,
 )
@@ -123,13 +122,6 @@ def get_portable_http_authentication(
 PortableHttpAuthenticationAccess = Annotated[
     DatabasePortableHttpAuthenticationStore, Depends(get_portable_http_authentication)
 ]
-
-
-def get_portable_connector_deletion(database: PortableCatalogDatabase) -> ManagedConnectorDeletion:
-    return DatabaseManagedConnectorDeletion(database)
-
-
-PortableDeletionAccess = Annotated[ManagedConnectorDeletion, Depends(get_portable_connector_deletion)]
 
 
 type AdministrationFactory = Callable[[], Awaitable[ManagedPortableAdministration]]

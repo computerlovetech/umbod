@@ -222,7 +222,8 @@ async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submi
         overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
         key = ConnectorCapabilityDescriptionKey(kind="portable", connector_id=portable_permission_id(managed.connector_id))
         await overrides.set(SetCapabilityDescriptionOverride(key=key, description="Custom description", expected_revision=0))
-        deleted = await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            deleted = await DatabaseManagedConnectorDeletion.delete_in_session(session, managed.connector_id)
         assert (await overrides.get(key)).revision == 0
 
         assert deleted is ManagedConnectorDeletionResult.DELETED
@@ -270,7 +271,8 @@ async def test_managed_deletion_rolls_back_if_the_final_row_was_not_deleted(tmp_
             )
 
         with pytest.raises(ManagedConnectorDeletionUnconfirmed):
-            await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
+            async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+                await DatabaseManagedConnectorDeletion.delete_in_session(session, managed.connector_id)
 
         assert await store.find_submission(submission.revision) == managed
         assert await _read_submission_actor(database, submission.revision) == actor
@@ -294,7 +296,8 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
         overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
         settings = CapabilityMutation(database, overrides, ExposureDefaults())
 
-        await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await DatabaseManagedConnectorDeletion.delete_in_session(session, managed.connector_id)
 
         with pytest.raises(ManagedConnectorNotFound):
             await grants.update_group_permissions(permission_grants("group", (connector_id,), ()))

@@ -1,8 +1,6 @@
 import { App } from '@modelcontextprotocol/ext-apps';
-import { flushSync, mount, unmount } from 'svelte';
-import SetupApp from '#lib/components/standalone-setup/SetupApp.svelte';
-import { SetupSession } from '#lib/components/standalone-setup/setup-session.svelte.js';
-import { setupResponse, setupRequest, type Action, type Response, type SetupHost } from '#lib/components/standalone-setup/setup-host.js';
+import { setupResponse, type Action, type Response, type SetupHost } from '#lib/components/standalone-setup/setup-host.js';
+import { HostView } from './host-view.js';
 import '#lib/styles/theme.css';
 import './surface.css';
 
@@ -24,32 +22,22 @@ class McpHost implements SetupHost {
 
 function connect(target: HTMLElement): void {
   if (window.parent === window) {
-    target.textContent = 'Open a connector setup request in your MCP client.';
+    target.textContent = 'Open a connector review request in your MCP client.';
     return;
   }
-  const app = new App({ name: 'Umbod connector setup', version: '1.0.0' });
-  const host = new McpHost(app);
-  let current: ReturnType<typeof mount> | undefined;
-  function clear(): void {
-    if (current) void unmount(current);
-    current = undefined;
-    target.replaceChildren();
-  }
-  app.ontoolresult = (result): void => {
-    clear();
-    const request = setupRequest(result.structuredContent);
-    if (!request || result.isError) return;
-    const session = new SetupSession(request, host);
-    current = flushSync(() => mount(SetupApp, { target, props: { session } }));
-  };
-  app.ontoolcancelled = clear;
+  const app = new App({ name: 'Umbod connector review', version: '1.0.0' });
+  const view = new HostView(target, new McpHost(app), '__UMBOD_ADMIN_REVIEW_ORIGIN__');
+  app.ontoolinput = view.clear;
+  app.ontoolinputpartial = view.clear;
+  app.ontoolresult = view.show;
+  app.ontoolcancelled = view.clear;
   app.onteardown = (): Record<string, never> => {
-    clear();
+    view.clear();
     return {};
   };
   void app.connect().catch(() => {
-    clear();
-    target.textContent = 'Open the setup link in the conversation to continue.';
+    view.clear();
+    target.textContent = 'Connector review could not connect to your MCP client. Check the request status before trying again.';
   });
 }
 

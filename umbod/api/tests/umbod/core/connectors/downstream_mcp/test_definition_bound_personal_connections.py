@@ -7,10 +7,8 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.capabilities.descriptions import SystemConnectorCapabilityDescriptionOverrideStore
-from umbod.core.connectors.downstream_mcp.management import (
-    DeleteDownstreamConnectorAggregate,
-    DownstreamConnectorUnitOfWork,
-)
+from tests.support.downstream_mcp_aggregates import delete_aggregate
+from umbod.core.persistence import Database
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.connections import (
     Authorized,
@@ -38,20 +36,25 @@ from umbod.core.permissions.domain import GroupPermissionSet, GroupPermissionSum
 
 
 @pytest_asyncio.fixture
-async def stores() -> AsyncIterator[DownstreamMcpStores]:
+async def database() -> AsyncIterator[Database]:
     runtime = await prepared_inmemory_runtime()
     try:
-        bundle = await create_downstream_mcp_stores("bound-secret", runtime.database)
-        await bundle.definitions.save(SaveConnectorDefinition(definition=OAuthConnectorDefinition(
-            connector_id="personal",
-            display_name="Personal",
-            capability_description="Personal connector capabilities",
-            endpoint_url="https://personal.example/mcp",
-            authorization_mode="personal",
-        )))
-        yield bundle
+        yield runtime.database
     finally:
         await runtime.shutdown()
+
+
+@pytest_asyncio.fixture
+async def stores(database: Database) -> DownstreamMcpStores:
+    bundle = await create_downstream_mcp_stores("bound-secret", database)
+    await bundle.definitions.save(SaveConnectorDefinition(definition=OAuthConnectorDefinition(
+        connector_id="personal",
+        display_name="Personal",
+        capability_description="Personal connector capabilities",
+        endpoint_url="https://personal.example/mcp",
+        authorization_mode="personal",
+    )))
+    return bundle
 
 
 @pytest.fixture
@@ -65,12 +68,12 @@ def key() -> PersonalConnectionKey:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ("enable", "disable", "disconnect", "authorization"))
 async def test_factory_store_refuses_all_mutations_after_connector_deletion(
-    stores: DownstreamMcpStores, key: PersonalConnectionKey, operation: str
+    database: Database, stores: DownstreamMcpStores, key: PersonalConnectionKey, operation: str
 ) -> None:
     store: PersonalConnectionStore = stores.personal_connections
     current = await store.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=True))
     assert isinstance(current, PersonalConnection)
-    await stores.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id=key.connector_id))
+    await delete_aggregate(database, key.connector_id)
     if operation == "disconnect":
         with pytest.raises(PersonalConnectorUnavailable):
             await store.disconnect(key)
@@ -108,10 +111,10 @@ async def test_factory_store_rejects_shared_oauth_target(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("delete_first", (True, False))
 async def test_competing_mutation_and_aggregate_deletion_leave_no_personal_row(
-    stores: DownstreamMcpStores, key: PersonalConnectionKey, delete_first: bool
+    database: Database, stores: DownstreamMcpStores, key: PersonalConnectionKey, delete_first: bool
 ) -> None:
     mutation = stores.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=True))
-    deletion = stores.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id=key.connector_id))
+    deletion = delete_aggregate(database, key.connector_id)
     operations = (deletion, mutation) if delete_first else (mutation, deletion)
     results = await asyncio.gather(*operations, return_exceptions=True)
     assert all(
@@ -133,15 +136,15 @@ class GrantedGroups:
 
 
 class DeleteBeforeMutationStore:
-    def __init__(self, store: PersonalConnectionStore, unit_of_work: DownstreamConnectorUnitOfWork) -> None:
+    def __init__(self, store: PersonalConnectionStore, database: Database) -> None:
         self._store = store
-        self._unit_of_work = unit_of_work
+        self._database = database
 
     async def get(self, key: PersonalConnectionKey) -> PersonalConnectionState:
         return await self._store.get(key)
 
     async def set_enabled(self, command: SetPersonalConnectionEnabled) -> PersonalConnectionState:
-        await self._unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id=command.key.connector_id))
+        await delete_aggregate(self._database, command.key.connector_id)
         return await self._store.set_enabled(command)
 
     async def disconnect(self, key: PersonalConnectionKey) -> PersonalConnectionState:
@@ -156,12 +159,12 @@ class DeleteBeforeMutationStore:
 
 @pytest.mark.asyncio
 async def test_inventory_cannot_recreate_state_when_deleted_after_eligibility_check(
-    stores: DownstreamMcpStores, key: PersonalConnectionKey
+    database: Database, stores: DownstreamMcpStores, key: PersonalConnectionKey
 ) -> None:
     await stores.publishing.publish_connector(key.connector_id)
     connections = PersonalConnectionService(
         captured_personal_caller(key.principal, ()),
-        DeleteBeforeMutationStore(stores.personal_connections, stores.unit_of_work),
+        DeleteBeforeMutationStore(stores.personal_connections, database),
     )
     inventory = PersonalConnectorInventoryService(
         stores.definitions,

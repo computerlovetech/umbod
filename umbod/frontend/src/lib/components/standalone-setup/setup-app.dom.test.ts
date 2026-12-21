@@ -13,6 +13,14 @@ const proposal: Proposal = {
   configuration_fields: [{ name: 'region', label: 'Region', min_length: 1, max_length: 30, choices: [], required: true }]
 };
 
+const credentialProposal: Proposal = {
+  ...proposal,
+  http_targets: [{
+    target_id: 'search', description: 'Search', origin: 'https://search.example',
+    authentication_type: 'bearer', action: 'configure', token_headers: {}
+  }]
+};
+
 let component: ReturnType<typeof mount> | undefined;
 
 afterEach(async (): Promise<void> => {
@@ -77,10 +85,7 @@ test('settings save and publication require separate actions for the reviewed pi
 });
 
 test('credentials stay in the browser and finishing does not publish', async (): Promise<void> => {
-  const { execute, open } = await start({ ...proposal, http_targets: [{
-    target_id: 'search', description: 'Search', origin: 'https://search.example',
-    authentication_type: 'bearer', action: 'configure', token_headers: {}
-  }] });
+  const { execute, open } = await start(credentialProposal);
   expect(document.querySelector('input')).toBeNull();
   button('Open secure setup').click();
   expect(open).toHaveBeenCalledWith(request.url);
@@ -93,11 +98,38 @@ test('credentials stay in the browser and finishing does not publish', async ():
   expect(document.body.textContent).not.toContain('Publish connector');
 });
 
+test('a failed secure handoff does not suggest a link in the conversation', async (): Promise<void> => {
+  const { open } = await start(credentialProposal);
+  open.mockResolvedValueOnce(false);
+  button('Open secure setup').click();
+  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not open secure setup'));
+  expect(document.body.textContent).not.toContain('conversation');
+  expect(button('Open secure setup')).toBeDefined();
+  expect(button('Check status')).toBeDefined();
+});
+
+test('native setup lets the user reopen the same handoff after a failed open', async (): Promise<void> => {
+  const url = `https://umbod.example/setup/native/${id}`;
+  const open = vi.fn<SetupHost['open']>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const execute = vi.fn<SetupHost['execute']>();
+  const session = new SetupSession({ id, url, portable: false }, { open, execute });
+  component = mount(SetupApp, { target: document.body, props: { session } });
+  await tick();
+  button('Open secure setup').click();
+  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not open secure setup'));
+  expect(open).toHaveBeenCalledExactlyOnceWith(url);
+  button('Open secure setup').click();
+  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).toBeNull());
+  expect(open.mock.calls).toEqual([[url], [url]]);
+  expect(execute).not.toHaveBeenCalled();
+});
+
 test('stale or unconfirmed saves cannot publish', async (): Promise<void> => {
   const { execute } = await start();
   execute.mockResolvedValueOnce(undefined);
   button('Save settings').click();
   await vi.waitFor(() => expect(button('Check status')).toBeDefined());
+  expect(document.body.textContent).not.toContain('Open secure setup');
   execute.mockResolvedValueOnce({ status: 'ready', ...pin, active_revision_id: id });
   button('Check status').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('no longer current'));

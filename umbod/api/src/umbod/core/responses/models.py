@@ -84,7 +84,7 @@ class ToolSuccessGuidance(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     outcome: Literal["success"]
-    operation_state: Literal["completed"]
+    operation_state: Literal["completed", "not_started"]
     error: Literal[None]
     recovery: ToolSuccessRecovery
     notices: Annotated[tuple[ToolNotice, ...], Field(max_length=8)]

@@ -16,6 +16,7 @@ from mcp.types import TextContent, ToolListChangedNotification
 
 from tests.support.connector_grant_http import patch_connector_grants
 from umbod.core.identity.portable import managed_id_from_permission_id
+from live_runtime_tests.support.deletion import approve_deletion, prepare_deletion
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.exposure import Exposure, change_exposure, visible_search_matches
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
@@ -579,8 +580,8 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                 set_connector_grant(api, connector_id, "enabled")
                 set_grant(api, connector_id, "disabled")
                 await admin_tools.assert_pinned_result(tool_name)
-                blocked = api.delete(endpoint)
-                assert blocked.status_code == 409
+                blocked = prepare_deletion(api, "portable", submitted["connector_id"])
+                assert checked(blocked, 409)["detail"]["code"] == "connector_has_grants"
                 await second_worker_tools.assert_pinned_result(tool_name)
                 set_connector_grant(api, connector_id, "disabled")
                 await second_worker_tools.assert_denied(tool_name)
@@ -593,9 +594,10 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
             finally:
                 set_grant(api, connector_id, "disabled")
                 set_connector_grant(api, connector_id, "disabled")
+                checkpoint = _discovery_checkpoint(second_api)
+                pending = prepare_deletion(second_api, "portable", submitted["connector_id"])
+                approve_deletion(api, pending, "portable", submitted["connector_id"])
 
-            checkpoint = _discovery_checkpoint(second_api)
-            assert api.delete(endpoint).status_code == 204
             assert second_api.get(f"{endpoint}/configuration").status_code == 404
             assert any(
                 event["event"]["metadata"] == {"connector_kind": "portable", "connector_id": f"portable:{connector_id}"}

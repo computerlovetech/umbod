@@ -10,7 +10,7 @@ description: Built-in and portable MCP guidance rendering and versioned client m
 - [adapter.py](./adapter.py) — Shared result metadata and safe failures for built-in and portable tools; other connectors pass through.
 - [arguments.py](./arguments.py) — Schema-approved argument paths, bounded issues, and safe generic corrections.
 - [ports.py](./ports.py) — Response adaptation contract for observed tool execution.
-- [progress.py](./progress.py) — Invocation-local admission and completion evidence with nested scope restoration.
+- [progress.py](./progress.py) — Invocation-local admission, pending human handoffs and completion evidence with nested scope restoration.
 - [recovery.py](./recovery.py) — Approved operation-specific inspection and recovery instructions without reflecting submitted values.
 - [rendering.py](./rendering.py) — Deterministic DTO-to-text guidance and compatible serialized success payloads.
 - [validation.py](./validation.py) — Pre-admission argument validation before classified invocation failure publication.

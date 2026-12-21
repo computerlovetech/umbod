@@ -241,8 +241,8 @@ describe('personal registration and selected policy through administration port'
     expect(workspace.operations.locked).toBe(true);
     workspace.operations.request('publish', 'personal', 'Personal');
     expect(workspace.operations.pending).toBeNull();
-    workspace.operations.request('delete', 'personal', 'Personal');
-    expect(workspace.operations.pending).toBeNull();
+    workspace.operations.requestDeletion('personal');
+    expect(workspace.operations.deletionId).toBeNull();
     workspace.open('create', { focus() {} } as HTMLElement);
     expect(workspace.modal).toBeNull();
     workspace.openCapabilityDescription('shared', { focus() {} } as HTMLElement);

@@ -86,7 +86,7 @@
   },
   "src/lib/admin/portable-connectors/http-route.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 6
+      "count": 5
     }
   },
   "src/lib/admin/selected-detail-facade.test.ts": {
@@ -377,7 +377,7 @@
   },
   "src/lib/components/admin/portable-connectors/portable-connector-workspace.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 93
+      "count": 89
     }
   },
   "src/lib/components/admin/portable-connectors/portable-revision-state.test.ts": {

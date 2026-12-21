@@ -119,7 +119,8 @@ from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .downstream import DownstreamOperations
 from .grants import AdministratorGrantOperations
 from .group_operations import AdministratorGroupOperations
-from .human_interaction import NativeConfirmation
+from .review_delivery import ReviewDelivery
+from umbod.core.administrator.deletion_reviews import create_deletion_reviews
 from .namespace_deletion import AdministratorNamespaceDeletion
 from umbod.core.tool_exposure import BuiltinProvider, ExposureDefaults, ExposureMode
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
@@ -220,6 +221,7 @@ async def register_administrator_tools(
     list_github_app_connections: ListGitHubAppConnections,
     open_skill_reader: OpenSkillReader,
     workspace_origin: str,
+    delivery: ReviewDelivery,
     personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
     downstream_settings: DownstreamMcpInfrastructureSettings,
@@ -278,11 +280,14 @@ async def register_administrator_tools(
         downstream_settings=downstream_settings, require_public_ip=require_public_ip,
         personal_oauth_redirect_uri=personal_oauth_redirect_uri,
         tool_exposure_default_mode=tool_exposure_default_mode,
-        setup=ConnectorSetup(access, inspector, setup, workspace_origin),
+        setup=ConnectorSetup(access, inspector, setup, workspace_origin), delivery=delivery,
         portable_administration=portable_administration,
         authors=access, validation=draft_validation, http_store=http_store,
     )
-    register_setup_app(server, access)
+    register_setup_app(
+        server, access, delivery,
+        partial(current_administrator_is_authorized, identity.membership_claim, identity.required_membership),
+    )
     register_setup_actions(registrar, access, portable_setup, portable_administration)
     register_portable_drafts(
         server, registrar.for_provider(BuiltinProvider.PORTABLE_AUTHORING), database, access, draft_validation,
@@ -307,6 +312,7 @@ async def _register_administrator_operations(
     downstream_settings: DownstreamMcpInfrastructureSettings,
     require_public_ip: bool,
     setup: ConnectorSetup,
+    delivery: ReviewDelivery,
     authors: PortableDraftAccess,
     validation: PortableDraftValidationRuntime,
     http_store: DatabasePortableHttpAuthenticationStore,
@@ -430,10 +436,8 @@ async def _register_administrator_operations(
         InternalExposureOperations(access, InternalExposureSettings(database, tool_exposure_default_mode)),
         publication=PublicationOperations(publishers, publishing),
         deletion=ConnectorDeletionServices(
-            ConnectorDeletion(database),
-            AdministratorConfirmation(
-                access, NativeConfirmation(confirmation, HumanInteractionService()), identity.membership_claim,
-            ),
+            ConnectorDeletion(database), administrator_confirmation, create_deletion_reviews(database),
+            HumanInteractionService(), delivery,
         ),
         setup=setup,
         bindings=BindingManagement(database, MANAGED_TARGETS, find_pinned_targets, http_binding_management(http_store)),

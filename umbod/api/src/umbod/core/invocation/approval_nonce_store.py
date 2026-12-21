@@ -5,6 +5,7 @@ from pydantic import ConfigDict
 from umbod.proxies import Model
 from umbod.core.persistence import (
     Database,
+    DatabaseSession,
     Field,
     InsertCommand,
     IntegerCodec,
@@ -56,10 +57,11 @@ class DatabaseApprovalNonceStore:
 
     async def consume(self, consumption: ApprovalNonceConsumption) -> bool:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            return await session.insert(
-                APPROVAL_NONCE_TABLE,
-                InsertCommand(row=consumption),
-            )
+            return await self.consume_in_session(session, consumption)
+
+    @staticmethod
+    async def consume_in_session(session: DatabaseSession, consumption: ApprovalNonceConsumption) -> bool:
+        return await session.insert(APPROVAL_NONCE_TABLE, InsertCommand(row=consumption))
 
 
 __all__ = [

@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
 from fastapi.testclient import TestClient
+from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
 from tests.support.admin_applications import admin_application
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.capability_operations import activate, invocation_policy
@@ -48,10 +49,10 @@ def _probe(results: Sequence[DownstreamConnectorValidationResult], canonical_end
     return ScriptedDownstreamMcpProbe(tuple((ProbeFailed(code=result.code) if isinstance(result, DownstreamConnectorValidationFailed) else ProbeCapabilities(capabilities=capabilities, endpoint_url=canonical_endpoint_url) for result in results)))
 
 def _client(admin: bool=True, validation_results: Sequence[DownstreamConnectorValidationResult]=(DownstreamConnectorValidationSucceeded(),) * 20, canonical_endpoint_url: str='https://example.test/mcp', capabilities: DiscoveredCapabilities=DiscoveredCapabilities(tools=())) -> TestClient:
-    settings = APISettings(connector_store={'type': 'inmemory'}, admin_authentication={'mode': 'simulation', 'simulated_admin': admin}, rest={'metrics_enabled': False})
+    settings = APISettings(runtime={"profile": "local", "auth": "dev"}, connector_store={'type': 'inmemory'}, admin_authentication={'mode': 'simulation', 'simulated_admin': admin}, rest={'metrics_enabled': False})
     app = create_app(settings=settings, connector_registrations=[])
     _install_probe(app, _probe(validation_results, canonical_endpoint_url, capabilities))
-    return TestClient(app)
+    return TestClient(app, base_url=settings.endpoints.site_base_url)
 
 
 def _install_probe(app: FastAPI, probe: ScriptedDownstreamMcpProbe) -> None:
@@ -268,7 +269,8 @@ def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     assert response.status_code == 200
     paths = response.json()['paths']
     member_path = '/connectors/mcp/{connector_id}'
-    assert set(paths[member_path]) == {'patch', 'delete'}
+    assert set(paths[member_path]) == {'patch'}
+    assert set(paths["/connector-deletion-reviews"]) == {"post"}
     assert set(paths['/connectors/mcp']) == {'post'}
     assert set(paths['/connectors/inventory']) == {'get'}
     configuration = '/connectors/{connector_kind}/{connector_id}/configuration'
@@ -364,11 +366,11 @@ async def test_list_and_detail_discriminate_system_and_overridden_capability_des
     assert 'capability_description_override' not in connector_list['connectors'][0]
 
 def _deletion_client() -> tuple[TestClient, ConnectorApiDependencyFactories]:
-    settings = APISettings(connector_store={"type": "inmemory"}, admin_authentication={"mode": "simulation", "simulated_admin": True})
+    settings = APISettings(runtime={"profile": "local", "auth": "dev"}, connector_store={"type": "inmemory"}, admin_authentication={"mode": "simulation", "simulated_admin": True})
     factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), [])
     app = create_app_with_dependency_factories(factories)
     _install_probe(app, _probe((DownstreamConnectorValidationSucceeded(),), "https://example.test/mcp", DiscoveredCapabilities(tools=())))
-    return TestClient(app), factories
+    return TestClient(app, base_url=settings.endpoints.site_base_url), factories
 
 
 async def _grant(factories: ConnectorApiDependencyFactories, connector_id: str) -> None:
@@ -384,22 +386,15 @@ async def test_delete_with_permission_grants_preserves_connector_and_override() 
     created = client.post('/api/admin/connectors/mcp', json=_payload())
     assert created.status_code == 201
     connector_id = created.json()['connector_id']
-    connector_path = f'/api/admin/connectors/mcp/{connector_id}'
     override_path = f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=description'
     assert client.patch(override_path, json={'operations': [{
         'operation': 'set_capability_description', 'description': 'Keep this override', 'expected_revision': 0,
     }]}).status_code == 200
     await _grant(factories, connector_id)
-    deleted = client.delete(connector_path)
+    refused = DeletionReviewHttp(client, "downstream_mcp", connector_id, {}).prepare()
 
-    assert deleted.status_code == 409
-    assert deleted.json()['detail'] == {
-        'code': 'downstream_connector_grants_conflict',
-        'message': 'Remove connector permission grants before deletion.',
-        'phase': 'permission',
-        'retryable': False,
-        'context': {'connector_id': connector_id, 'affected_group_ids': ['operators']},
-    }
+    assert refused.status_code == 409
+    assert refused.json() == {"detail": {"code": "connector_has_grants"}}
     assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()['capability_description_override'] == {
         'state': 'overridden', 'description': 'Keep this override', 'revision': 1,
     }
@@ -407,7 +402,7 @@ async def test_delete_with_permission_grants_preserves_connector_and_override() 
 
 @pytest.mark.parametrize('connector_exists', [True, False])
 @pytest.mark.asyncio
-async def test_delete_cleans_override_on_success_or_not_found(connector_exists: bool) -> None:
+async def test_only_completed_deletion_removes_description_override(connector_exists: bool) -> None:
     client, factories = _deletion_client()
     connector_id = 'missing'
     if connector_exists:
@@ -418,9 +413,13 @@ async def test_delete_cleans_override_on_success_or_not_found(connector_exists: 
     overrides = await factories.connector_capability_description_override_store.create()
     key = ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=connector_id)
     await overrides.set(SetCapabilityDescriptionOverride(key=key, description="Delete this", expected_revision=0))
-    deleted = client.delete(f'/api/admin/connectors/mcp/{connector_id}')
-    assert deleted.status_code == (204 if connector_exists else 404)
-    assert (await overrides.get(key)).revision == 0
+    review = DeletionReviewHttp(client, "downstream_mcp", connector_id, {})
+    if connector_exists:
+        review.complete()
+        assert (await overrides.get(key)).revision == 0
+    else:
+        assert review.prepare().status_code == 404
+        assert (await overrides.get(key)).revision == 1
 
 
 @pytest.mark.asyncio
@@ -570,7 +569,8 @@ def test_crud_omitted_bearer_retains_credential() -> None:
         json={"configuration": {"auth_mode": "static_bearer", "endpoint_url": "https://example.test/mcp"}},
     )
     fetched = client.get(f'/api/admin/connectors/inventory/downstream_mcp/{connector_id}')
-    deleted = client.delete(f'/api/admin/connectors/mcp/{connector_id}')
+    assert client.delete(f"/api/admin/connectors/mcp/{connector_id}").status_code == 405
+    assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json() == fetched.json()
     assert 'secret' not in created.text
     assert updated.status_code == 200
     assert retained_credential.status_code == 200
@@ -586,7 +586,7 @@ def test_crud_omitted_bearer_retains_credential() -> None:
     assert fetched.json()['credential_configured'] is True
     assert fetched.json()['display_name'] == 'Updated'
     assert fetched.json()['capability_description'] == 'Update downstream records'
-    assert deleted.status_code == 204
+    DeletionReviewHttp(client, "downstream_mcp", connector_id, {}).complete()
     assert client.get(f'/api/admin/connectors/inventory/downstream_mcp/{connector_id}').status_code == 404
 
 @pytest.mark.parametrize('endpoint', ['http://example.test/mcp', 'https://user:pass@example.test/mcp', 'not-a-url'])
@@ -614,7 +614,7 @@ async def test_create_rejects_missing_bearer_and_missing_ids_return_not_found() 
     client = _client()
     assert client.post('/api/admin/connectors/mcp', json=_payload('')).status_code == 422
     assert client.get('/api/admin/connectors/inventory/downstream_mcp/missing').status_code == 404
-    assert client.delete('/api/admin/connectors/mcp/missing').status_code == 404
+    assert DeletionReviewHttp(client, "downstream_mcp", "missing", {}).prepare().status_code == 404
 
 def _oauth_payload() -> dict[str, Any]:
     return {'metadata': {'display_name': 'OAuth Alpha', 'capability_description': 'Authorize downstream tools', 'public_path': '/mcp/proxies/oauth-alpha'}, 'configuration': {'endpoint_url': 'https://oauth.example.test/mcp', 'auth_mode': 'mcp_oauth'}}

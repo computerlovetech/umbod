@@ -11,8 +11,10 @@
   },
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build && bun run build:setup",
+    "build": "vite build && bun run build:standalone",
+    "build:standalone": "bun run build:setup && bun run build:deletion-review",
     "build:setup": "vite build --config vite.setup.config.ts",
+    "build:deletion-review": "vite build --config vite.setup.config.ts --mode deletion-review",
     "dev:setup": "vite --config vite.setup.config.ts",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",

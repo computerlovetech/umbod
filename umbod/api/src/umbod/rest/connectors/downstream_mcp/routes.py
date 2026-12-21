@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from umbod.core.connectors.downstream_mcp.models import RegistrationSource
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupConflict
@@ -278,17 +278,6 @@ async def patch_connector(
         ValueError,
     ) as error:
         raise present_downstream_mcp_error(error) from error
-
-
-@router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_connector(connector_id: str, deleter: Deleter) -> Response:
-    try:
-        result = await deleter.delete(connector_id)
-    except DownstreamConnectorNotFoundError as error:
-        raise present_downstream_mcp_error(error) from error
-    if isinstance(result, DownstreamConnectorDeleteBlocked):
-        raise present_delete_blocked(result)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{connector_id}/discoveries", response_model=ConnectorResponse)

@@ -7,7 +7,6 @@ from tests.support.personal_runtime_cases import _create_runtime_case, install_a
 from tests.support.downstream_mcp_aggregates import _command, _database_harness
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
-from umbod.core.connectors.downstream_mcp.management.unit_of_work import DeleteDownstreamConnectorAggregate
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, CredentialMissing
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
@@ -20,6 +19,12 @@ from umbod.core.permissions import (
 from umbod.core.permissions.domain import ConnectorPermissionPatch, ConnectorPermissionPatchFailure
 from umbod.core.permissions.factories import create_existing_group_permission_patcher, create_group_permission_store
 from umbod.core.permissions.ports import ConnectorCapabilityPermissionCatalog
+from umbod.core.persistence import Database, TransactionMode
+
+
+async def _delete(database: Database, target: PreparedConnectorDeletion) -> PreparedConnectorDeletion | DeletionRejected:
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        return await ConnectorDeletion.delete_in_session(session, target)
 
 
 @pytest.mark.asyncio
@@ -35,7 +40,7 @@ async def test_commit_revalidates_exact_deletion_snapshot_and_emits_only_on_succ
         assert "secret-token" not in target.model_dump_json()
         assert "example.test" not in target.model_dump_json()
         if change == "recreate":
-            await harness.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="alpha"))
+            assert await _delete(runtime.database, target) == target
             await harness.unit_of_work.create(_command())
         elif change == "publication":
             await harness.publishing.publish_connector("alpha")
@@ -44,14 +49,14 @@ async def test_commit_revalidates_exact_deletion_snapshot_and_emits_only_on_succ
                 CapabilityRef("downstream_mcp", "alpha", "tool", "search"), ActivationStatus.ENABLED,
             )
         before = len(await harness.events.list_after(0, 100))
-        result = await service.delete(target)
+        result = await _delete(runtime.database, target)
         credentials = await harness.credentials.get(ConnectorIdQuery(connector_id="alpha"))
         after = len(await harness.events.list_after(0, 100))
         if change == "none":
             assert result == target
             assert isinstance(credentials, CredentialMissing)
             assert after == before + 1
-            assert await service.delete(target) == DeletionRejected.MISSING
+            assert await _delete(runtime.database, target) == DeletionRejected.MISSING
         else:
             assert result == DeletionRejected.CHANGED
             assert isinstance(credentials, CredentialFound)
@@ -83,7 +88,7 @@ async def test_personal_deletion_does_not_remove_new_authorizations_or_settings(
                 connector_id="personal", expected_revision=current.policy.revision,
                 settings=PersonalOAuthSettings(requested_scopes=("changed",), client=current.policy.client),
             ))
-        assert await service.delete(target) == DeletionRejected.CHANGED
+        assert await _delete(runtime.database, target) == DeletionRejected.CHANGED
         assert isinstance(await service.prepare("downstream_mcp", "personal"), PreparedConnectorDeletion)
     finally:
         await runtime.shutdown()
@@ -104,7 +109,7 @@ async def test_grant_validated_before_deletion_cannot_commit_afterward(existing_
         async def delete_after_lookup(connector_id: str) -> bool:
             target = await service.prepare("downstream_mcp", connector_id)
             assert isinstance(target, PreparedConnectorDeletion)
-            assert await service.delete(target) == target
+            assert await _delete(runtime.database, target) == target
             if recreate:
                 await harness.unit_of_work.create(_command())
             return True

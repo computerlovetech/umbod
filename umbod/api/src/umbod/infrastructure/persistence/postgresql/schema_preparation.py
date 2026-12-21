@@ -33,6 +33,7 @@ POSTGRESQL_REVISIONS: tuple[Revision, ...] = (
     Revision(version=3, name="postgresql_subscription_grants"),
     Revision(version=4, name="postgresql_skill_source_setups"),
     Revision(version=5, name="postgresql_personal_tool_catalogue"),
+    Revision(version=6, name="postgresql_connector_deletion_reviews"),
 )
 _FILESYSTEM_PARENT_HASH = ApplicationIndex(
     "__umbod_filesystem_parent_hash", "filesystem_nodes", ("parent_id",), False
@@ -92,6 +93,28 @@ V5_DATA_MIGRATIONS = (
 )
 
 
+V6_CONNECTOR_DELETION_REVIEWS = (
+    "connector_deletion_reviews",
+    sql.SQL(
+        '"interaction_id" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"payload" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"expires_at" BIGINT NOT NULL, '
+        '"connector_id" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_633ff9b01c0b6ce9cf8a3814bd835bce" PRIMARY KEY ("interaction_id")'
+    ),
+)
+_REVIEW_CONNECTOR = ApplicationIndex(
+    "__umbod_deletion_reviews_connector", "connector_deletion_reviews", ("connector_id",), False
+)
+
+
+async def _create_connector_deletion_reviews(
+    connection: AsyncConnection[DictRow], schema: str
+) -> None:
+    await connection.execute(create_table(schema, *V6_CONNECTOR_DELETION_REVIEWS))
+    await ensure_index(connection, schema, _REVIEW_CONNECTOR, method="btree", create=True)
+
+
 async def _create_personal_tool_catalogue(connection: AsyncConnection[DictRow], schema: str) -> None:
     await connection.execute(create_table(schema, *V5_PERSONAL_TOOL_CATALOGUE))
     await connection.execute(create_table(schema, *V5_DATA_MIGRATIONS))
@@ -112,7 +135,7 @@ async def migrate_postgresql_schema(
     database: PostgreSQLDatabase, schema: str
 ) -> tuple[Revision, ...]:
     async with database.schema_connection() as connection:
-        baseline, filesystem_lookup, subscriptions, setups, catalogue = POSTGRESQL_REVISIONS
+        baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews = POSTGRESQL_REVISIONS
         migrations = (
             Migration(
                 baseline, partial(ensure_baseline, connection, schema, create=True)
@@ -133,6 +156,7 @@ async def migrate_postgresql_schema(
             ),
             Migration(setups, partial(_create_skill_source_setups, connection, schema)),
             Migration(catalogue, partial(_create_personal_tool_catalogue, connection, schema)),
+            Migration(reviews, partial(_create_connector_deletion_reviews, connection, schema)),
         )
         applied = await apply_migrations(
             PostgreSQLMigrationHistory(connection, schema), migrations
@@ -141,6 +165,11 @@ async def migrate_postgresql_schema(
             connection, schema, V3_SUBSCRIPTION_GRANTS[0],
             ["publisher_issuer", "publisher_subject", "recipient_issuer", "recipient_subject"],
         )
+        await check_grant_key(
+            connection, schema, V6_CONNECTOR_DELETION_REVIEWS[0], ["interaction_id"]
+        )
+        if reviews not in applied:
+            await ensure_index(connection, schema, _REVIEW_CONNECTOR, method="btree", create=False)
         if setups not in applied:
             await ensure_index(connection, schema, _SETUP_KEY, method="btree", create=False)
         if baseline not in applied:

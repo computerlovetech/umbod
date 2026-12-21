@@ -71,9 +71,9 @@ def _operation[Request: Model, Payload](
     payload = hints["return"]
     if interaction == Interaction.CONFIRM:
         variants = get_args(payload)
-        if get_origin(payload) is not UnionType or len(variants) != 2 or InputRequiredResult not in variants:
+        if get_origin(payload) is not UnionType or len(variants) < 2 or InputRequiredResult not in variants:
             raise TypeError("Confirmed changes must support an elicitation continuation")
-        payload = next(item for item in variants if item is not InputRequiredResult)
+        payload = reduce(or_, (item for item in variants if item is not InputRequiredResult))
     elif InputRequiredResult in get_args(payload) or payload is InputRequiredResult:
         raise TypeError("Only confirmed changes may request elicitation")
     return Operation(tool, names[0], request, OperationResult[tag, payload], handler, guidance, interaction, recovery)

@@ -1,10 +1,14 @@
+import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 
-from fastmcp import FastMCP
-from fastmcp.server.dependencies import get_access_token
+from fastmcp import Context, FastMCP
+from fastmcp.server.auth.oauth_proxy import OAuthProxy
+from fastmcp.server.dependencies import get_access_token, get_http_request
+from joserfc.errors import JoseError
+from mcp.server.request_state import RequestStateSecurity
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -17,7 +21,7 @@ from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.permissions.factories import create_group_instance_permission_reader
 from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, CallerContext
+from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext
 from umbod.core.connectors.downstream_mcp.adapters.settings import downstream_mcp_infrastructure_settings_from_app_config
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DraftAuthorRequired, require_draft_author
@@ -27,13 +31,17 @@ from umbod.core.signals import SignalPublisher
 from umbod.core.skills.github_app_store import DatabaseGitHubAppConnections
 from umbod.infrastructure import create_github_app_private_key_store, open_github_skill_reader
 from umbod.core.system_settings import create_system_settings_service_with_defaults
+from umbod.hosting import deletion_review
 from umbod.hosting.config import validate_site_origin
 from umbod.core.persistence import PersistenceRuntime
 from umbod.http_metadata import HttpMetadataStarlette
 from umbod.core.connectors.downstream_mcp.stores.personal_tool_catalogue import import_personal_tool_catalogue
 from umbod.mcp.administrator.composition import AdministratorIdentityPolicy, register_administrator_tools
 from umbod.mcp.administrator.gateway import administrator_exposure, mount_administrator_gateways
+from umbod.mcp.administrator.review_delivery import ReviewDelivery
 from umbod.mcp.auth import MCPAuthProviderFactory
+from umbod.mcp.auth.agent_tokens import effective_oauth_provider
+from umbod.mcp.auth.caller import authentication_provenance_for_token
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.connectors.native.tools import install_tool_list_changed_notifier
 from umbod.mcp.messaging import RuntimeProjectionHealth
@@ -57,6 +65,52 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 
 
 ADMINISTRATOR_SENSITIVE_TOOL_NAMES = PORTABLE_DRAFT_TOOL_NAMES | {"connector_setup_action"}
+
+
+def _proxy_client_id(proxy: OAuthProxy) -> str:
+    try:
+        headers = get_http_request().headers.getlist("authorization")
+        if len(headers) != 1:
+            return ""
+        scheme, _, bearer = headers[0].partition(" ")
+        if scheme.lower() != "bearer" or not bearer:
+            return ""
+        payload = proxy.jwt_issuer.verify_token(bearer)
+    except (JoseError, ValueError, RuntimeError):
+        return ""
+    client = payload.get("client_id")
+    return client if isinstance(client, str) and client.strip() else ""
+
+
+def _client_id(context: Context) -> str:
+    token = get_access_token()
+    auth = context.fastmcp.auth
+    provider = effective_oauth_provider(auth, token)
+    if token is None or provider is None:
+        return ""
+    if isinstance(provider, OAuthProxy):
+        return _proxy_client_id(provider)
+    if authentication_provenance_for_token(auth, token) in {
+        AuthenticationProvenance.LOCAL_TEST, AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED,
+    }:
+        return token.client_id if token.client_id.strip() else ""
+    return ""
+
+
+def _trusted_downstream_host(context: Context, trusted: tuple[str, ...]) -> bool:
+    token = get_access_token()
+    auth = context.fastmcp.auth
+    if authentication_provenance_for_token(auth, token) is not AuthenticationProvenance.UPSTREAM_VERIFIED:
+        return False
+    proxy = effective_oauth_provider(auth, token)
+    if not isinstance(proxy, OAuthProxy):
+        return False
+    client = _proxy_client_id(proxy)
+    return bool(client) and client in trusted and client != proxy._upstream_client_id
+
+
+def _browser_available() -> bool:
+    return deletion_review.browser_html() is not None
 
 
 def _resolve_author(settings: MCPAppSettings, caller: CallerContext) -> AdministratorDraftAuthor:
@@ -99,6 +153,7 @@ async def register_configured_administrator_tools(
 
     storage = settings.oauth_storage
     connections = DatabaseGitHubAppConnections(database, create_github_app_private_key_store(storage.directory, storage.encryption_key))
+    origin = validate_site_origin(settings.endpoints.site_base_url)
     return await register_administrator_tools(
         server, publisher, runtime, database,
         list_github_app_connections=connections.list_connections,
@@ -108,7 +163,11 @@ async def register_configured_administrator_tools(
         require_public_ip=settings.mcp.require_public_ip,
         tool_exposure_default_mode=settings.mcp.tool_exposure_default_mode,
         personal_oauth_redirect_uri=settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback",
-        identity=identity, workspace_origin=validate_site_origin(settings.endpoints.site_base_url),
+        identity=identity, workspace_origin=origin,
+        delivery=ReviewDelivery(
+            workspace_origin=origin, trusted_app_client_ids=settings.mcp_administrator.trusted_app_client_ids,
+            host_verified=_trusted_downstream_host, browser_available=_browser_available, client_id=_client_id,
+        ),
         draft_settings=partial(
             create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings),
         ),
@@ -139,11 +198,19 @@ async def build_administrator_mcp(
         async with draft_validation.lifespan(authentication is not None):
             yield {}
 
+    approval_state_key = settings.connector_security.approval_state_key
+    if not approval_state_key:
+        if settings.admin_authentication.environment == "production":
+            raise ValueError("Connector approval state key is required in production")
+        approval_state_key = secrets.token_urlsafe(48)
     mcp = FastMCP(
         name=f'{settings.runtime.app_name} Administrator',
         version=UMBOD_RELEASE,
         auth=authentication,
         lifespan=lifespan,
+        request_state_security=RequestStateSecurity(
+            keys=[approval_state_key], ttl=300.0, audience=f"{settings.runtime.app_name}:administrator-approval",
+        ),
         middleware=[
             McpResponseMetadataMiddleware(),
             McpProtocolMetricsMiddleware(telemetry.metrics_recorder, time.monotonic, telemetry.application_failures),

@@ -5,7 +5,7 @@ import { HttpError, NetworkError } from './infrastructure/transport';
 const downstreamMcpErrorCodeSchema = z.enum([
   'endpoint_not_found', 'auth_rejected', 'unreachable', 'timeout', 'invalid_mcp_protocol',
   'unsafe_redirect', 'redirect_limit_exceeded', 'downstream_discovery_failed', 'connector_not_found', 'connector_identity_conflict', 'public_path_conflict',
-  'public_tool_name_conflict', 'downstream_connector_grants_conflict', 'credential_missing',
+  'public_tool_name_conflict', 'credential_missing',
   'connector_unavailable', 'connector_conflict', 'tool_not_found'
 ]);
 const downstreamMcpErrorDetailSchema = z.object({
@@ -33,7 +33,6 @@ const messages: Record<DownstreamMcpErrorCode, string> = {
   connector_identity_conflict: 'A connector with that identity already exists.',
   public_path_conflict: 'That dedicated public path is already assigned to another connector.',
   public_tool_name_conflict: 'Publication conflicts with an existing public tool name.',
-  downstream_connector_grants_conflict: 'Remove this connector from the affected permission groups before deleting it.',
   credential_missing: 'Configure connector credentials before trying again.',
   connector_unavailable: 'Complete successful discovery before publishing this connector.',
   connector_conflict: 'This operation conflicts with the existing connector configuration.',

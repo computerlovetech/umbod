@@ -11,7 +11,7 @@ from pydantic import SecretStr
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from tests.umbod.core.connectors.downstream_mcp.test_personal_authorization_health import DisconnectWriteFailureCipher
-from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
+from tests.support.downstream_mcp_aggregates import delete_aggregate
 from umbod.core.connectors.downstream_mcp.stores.personal_connections import EncryptedPersonalConnectionStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import ExpiringPersonalToken, PresentPersonalRefreshToken, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, RejectPersonalAuthorization
@@ -163,7 +163,7 @@ async def test_cleanup_clears_claim_and_ignores_late_failure(refresh_store: Pers
     if cleanup == "disconnect":
         await runtime_case.bundle.personal_connections.disconnect(runtime_case.query.key)
     else:
-        await runtime_case.bundle.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
+        await delete_aggregate(runtime_case.database, "personal")
     await refresh_store.fail(FailPersonalRefresh(**command(runtime_case).model_dump(), reason="refresh_uncertain"))
     with pytest.raises(PersonalRefreshChanged):
         await refresh_store.complete(completion(runtime_case))

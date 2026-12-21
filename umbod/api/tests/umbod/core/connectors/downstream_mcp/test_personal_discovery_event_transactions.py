@@ -11,7 +11,7 @@ from tests.support.personal_discovery_events import (
     rollback_snapshot,
     rollback_snapshot as snapshot,
 )
-from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
+from tests.support.downstream_mcp_aggregates import delete_aggregate
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized, ReplacePersonalAuthorization, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeUnavailable
@@ -125,7 +125,7 @@ async def test_unchanged_configuration_and_stale_rejection_publish_nothing(disco
 @pytest.mark.asyncio
 async def test_aggregate_delete_keeps_its_single_notification(discovery_runtime_case: RuntimeCase) -> None:
     before = await events(discovery_runtime_case.database)
-    await discovery_runtime_case.bundle.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
+    await delete_aggregate(discovery_runtime_case.database, "personal")
     assert_notification((await events(discovery_runtime_case.database))[len(before):])
 
 

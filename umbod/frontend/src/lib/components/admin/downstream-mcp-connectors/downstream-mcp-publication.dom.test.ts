@@ -1,27 +1,31 @@
 import { publicationChange } from '#lib/admin/connector-publication.test-support.js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { flushSync, mount, tick, unmount } from 'svelte';
+import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
 import { goto } from '$app/navigation';
 import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import * as adminApiModule from '#lib/admin/infrastructure/admin-api.js';
 import { overviewFixture, readyFixture, setupFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
 import { InMemoryPersonalServers } from '#lib/admin/personal-mcp-servers/in-memory.js';
-import { policyFixture, serverFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
+import { policyFixture, serverFixture, summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
 import { HttpError, NetworkError } from '#lib/admin/infrastructure/transport.js';
 import type { AvailableInventory } from '#lib/admin/connector-inventory.js';
-import type { DownstreamMcpConnectorsRoute } from '#lib/admin/downstream-mcp-connectors-api.js';
+import { stubDeletionReview } from '#lib/components/deletion-review/workspace.test-support.js';
 import type { UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+import ConnectorWorkspaceFrame from '../connectors/ConnectorWorkspaceFrame.svelte';
+import * as sidebarContext from '../connectors/connector-workspace-sidebar.svelte.js';
 import DownstreamMcpWorkspace from './DownstreamMcpWorkspace.svelte';
 import { DownstreamMcpMutationState } from './downstream-mcp-mutation-state.svelte';
 import { DownstreamMcpWorkspaceState, type DownstreamMcpWorkspaceBundle } from './downstream-mcp-workspace-state.svelte';
 
-const navigationPage = vi.hoisted(() => ({ shallow: null as { url: URL } | null }));
+const navigationPage = vi.hoisted(() => ({ data: { unifiedRows: [] as UnifiedConnectorRow[] }, shallow: null as { url: URL } | null }));
 vi.mock('$app/state', () => ({ page: {
+  data: navigationPage.data,
   url: new URL('http://localhost/admin/downstream-mcp-connectors?capability=tools'),
   get shallow(): { url: URL } | null { return navigationPage.shallow; }
 } }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), refreshAll: vi.fn() }));
-vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }) }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), refreshAll: vi.fn(), beforeNavigate: vi.fn() }));
+const success = vi.hoisted(() => vi.fn());
+vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({ success, error: vi.fn(), warning: vi.fn() }) }));
 
 function grafanaBundle(published: boolean): DownstreamMcpWorkspaceBundle {
   return {
@@ -49,18 +53,17 @@ function button(label: string, scope: ParentNode = document): HTMLButtonElement 
   return result;
 }
 
-type MutationApi = Pick<DownstreamMcpConnectorsRoute, 'delete'> & { list(): Promise<AvailableInventory<'downstream_mcp'>> } & adminApiModule.AdminApi['publication'];
+type MutationApi = { list(): Promise<AvailableInventory<'downstream_mcp'>> } & adminApiModule.AdminApi['publication'];
 
-function mutationApi(bundle: DownstreamMcpWorkspaceBundle): { [Key in keyof MutationApi]: ReturnType<typeof vi.fn<MutationApi[Key]>> } {
+function mutationApi(): { [Key in keyof MutationApi]: ReturnType<typeof vi.fn<MutationApi[Key]>> } {
   return {
     change: publicationChange(),
-
-    delete: vi.fn<MutationApi['delete']>().mockResolvedValue(undefined),
-    list: vi.fn<MutationApi['list']>().mockResolvedValue({ status: 'available', connectors: [bundle.connector] })
+    list: vi.fn<MutationApi['list']>().mockResolvedValue({ status: 'available', connectors: [summaryFixture('remaining')] })
   };
 }
 
 let component: ReturnType<typeof mount> | undefined;
+let frame: ReturnType<typeof mount> | undefined;
 let ownedOperations: DownstreamMcpMutationState | undefined;
 
 afterEach(async (): Promise<void> => {
@@ -68,17 +71,21 @@ afterEach(async (): Promise<void> => {
   ownedOperations = undefined;
   if (component) await unmount(component);
   component = undefined;
+  if (frame) await unmount(frame);
+  frame = undefined;
+  navigationPage.data.unifiedRows = [];
   document.body.replaceChildren();
   navigationPage.shallow = null;
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
 
 function renderWorkspace(published: boolean): { api: ReturnType<typeof mutationApi>; navigate: ReturnType<typeof vi.fn> } {
   const bundle = grafanaBundle(published);
-  const api = mutationApi(bundle);
+  const api = mutationApi();
   const navigate = vi.fn();
-  const operations = new DownstreamMcpMutationState({ downstreamMcpConnectors: api, publication: api, inventory: { listKind: api.list } }, navigate);
+  const operations = new DownstreamMcpMutationState({ publication: api, inventory: { listKind: api.list } }, navigate, navigate);
   ownedOperations = operations;
   const state = new DownstreamMcpWorkspaceState(undefined, undefined, bundle, undefined, undefined, undefined, undefined, undefined, operations);
   const target = document.createElement('div');
@@ -175,9 +182,9 @@ async function renderPersonalWorkspace(validated: boolean = true, name: string =
   vi.spyOn(composite.personalServers, 'check').mockImplementation((id, input) => personalApi.check(id, input));
   vi.spyOn(adminApiModule, 'adminApi').mockReturnValue(composite);
   const bundle: DownstreamMcpWorkspaceBundle = { mode: 'personal', connector };
-  const api = mutationApi(bundle);
+  const api = mutationApi();
   const navigate = vi.fn();
-  const operations = new DownstreamMcpMutationState({ downstreamMcpConnectors: api, publication: api, inventory: { listKind: api.list } }, navigate);
+  const operations = new DownstreamMcpMutationState({ publication: api, inventory: { listKind: api.list } }, navigate, navigate);
   ownedOperations = operations;
   const state = new DownstreamMcpWorkspaceState(undefined, undefined, bundle, undefined, undefined, undefined, undefined, undefined, operations);
   const target = document.createElement('div');
@@ -263,30 +270,25 @@ describe('personal MCP editing from the action menu', (): void => {
     await tick();
     expect(document.querySelector('dialog')).toBeNull();
     expect(api.change).not.toHaveBeenCalled();
-    expect(api.delete).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  test.each([
-    { action: 'Unpublish', published: true, confirm: 'Unpublish', message: 'After catalogue reload, withdrawal prevents new selection.' },
-    { action: 'Delete', published: false, confirm: 'Delete server', message: 'This permanently removes the server and saved local authorizations and policy.' }
-  ])('personal $action retains generic confirmation', async ({ action, published, confirm, message }): Promise<void> => {
-    const { api } = await renderPersonalWorkspace(true, 'Personal server', published);
+  test('personal unpublication retains generic confirmation', async (): Promise<void> => {
+    const { api } = await renderPersonalWorkspace(true, 'Personal server', true);
     button('Open actions for Personal server').click();
     await tick();
-    button(action, document.querySelector('[role="menu"]')!).click();
+    button('Unpublish', document.querySelector('[role="menu"]')!).click();
     await tick();
     const dialog = document.querySelector('dialog');
     if (!dialog) throw new Error('Mutation confirmation is missing');
-    expect(dialog.querySelector('h2')?.textContent).toBe(`${action} Personal server?`);
-    expect(dialog.textContent).toContain(message);
+    expect(dialog.querySelector('h2')?.textContent).toBe('Unpublish Personal server?');
+    expect(dialog.textContent).toContain('After catalogue reload, withdrawal prevents new selection.');
     expect(dialog.querySelector('details, button[aria-expanded]')).toBeNull();
-    expect(button(confirm, dialog).disabled).toBe(false);
+    expect(button('Unpublish', dialog).disabled).toBe(false);
     button('Cancel', dialog).click();
     await tick();
     expect(document.querySelector('dialog')).toBeNull();
     expect(api.change).not.toHaveBeenCalled();
-    expect(api.delete).not.toHaveBeenCalled();
   });
 
   test('unvalidated personal servers have no publication action', async (): Promise<void> => {
@@ -485,7 +487,6 @@ describe('personal MCP editing from the action menu', (): void => {
     for (const label of ['Edit', 'Publish', 'Delete']) expect(button(label, menu!).disabled).toBe(true);
     expect(composite.personalServers.replacePolicy).toHaveBeenCalledOnce();
     expect(api.change).not.toHaveBeenCalled();
-    expect(api.delete).not.toHaveBeenCalled();
 
     const saved = readyFixture();
     saved.policy.revision = 'r2';
@@ -528,13 +529,12 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(document.body.textContent).not.toContain('private replacement diagnostic');
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(button('Reload servers').disabled).toBe(false);
-    for (const action of ['publish', 'delete'] as const) {
-      operations.request(action, 'personal', 'Personal server');
-      expect(operations.pending).toBeNull();
-    }
+    operations.request('publish', 'personal', 'Personal server');
+    operations.requestDeletion('personal');
+    expect(operations.pending).toBeNull();
+    expect(operations.deletionId).toBeNull();
     expect(composite.personalServers.replacePolicy).toHaveBeenCalledOnce();
     expect(api.change).not.toHaveBeenCalled();
-    expect(api.delete).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
 
     button('Reload servers').click();
@@ -570,6 +570,91 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(state.modal).toBeNull();
     expect(replace).not.toHaveBeenCalled();
     expect(document.querySelector('article')?.textContent).toContain('Personal server');
+  });
+});
+
+async function openDeletionReview(name: string, label: string): Promise<HTMLButtonElement> {
+  const trigger = button(`Open actions for ${name}`);
+  trigger.click();
+  await tick();
+  button('Delete', document.querySelector('[role="menu"]')!).click();
+  await afterPendingUpdates(() => expect(button(label).disabled).toBe(false));
+  return trigger;
+}
+
+test('the persistent frame never restores a deleted connector while refreshing or after failure', async (): Promise<void> => {
+  const id = 'grafana';
+  const name = 'Grafana';
+  const { decide } = stubDeletionReview('downstream_mcp', id);
+  const inventory: UnifiedConnectorRow[] = [
+    { kind: 'mcp', id, name, status: 'Unpublished' },
+    { kind: 'portable', id: 'peer', name: 'Peer', configured: true, description: '' }
+  ];
+  navigationPage.data.unifiedRows = inventory;
+  const sidebar = new sidebarContext.ConnectorWorkspaceSidebarState();
+  vi.spyOn(sidebarContext, 'getConnectorWorkspaceSidebar').mockReturnValue(sidebar);
+  frame = mount(ConnectorWorkspaceFrame, { target: document.body, props: {
+    get active() { return sidebar.forInventory(inventory); },
+    unifiedRows: inventory,
+    capability: null,
+    detail: createRawSnippet(() => ({ render: (): string => '<div></div>' }))
+  } });
+  const { api, navigate } = renderWorkspace(false);
+  let failRefresh!: (reason: Error) => void;
+  api.list.mockImplementationOnce(() => new Promise((_resolve, reject) => { failRefresh = reject; }));
+  expect(document.querySelector('button[aria-pressed="true"]')?.textContent).toContain(name);
+  await openDeletionReview(name, 'Permanently delete connector');
+  button('Permanently delete connector').click();
+  await afterPendingUpdates(() => expect(api.list).toHaveBeenCalledOnce());
+
+  function assertDeletedRowAbsent(): void {
+    const list = document.querySelector('ul[aria-label="Connectors"]');
+    expect(list?.querySelector('a[href*="connector=peer"]')).toBeInstanceOf(HTMLAnchorElement);
+    expect(list?.querySelector(`a[href*="connector=${id}"]`)).toBeNull();
+    expect(list?.querySelector('button[aria-pressed]')).toBeNull();
+    expect(document.querySelector('article')).toBeNull();
+  }
+
+  assertDeletedRowAbsent();
+  failRefresh(new NetworkError(new Error('offline')));
+  await afterPendingUpdates(() => expect(button('Reload servers').disabled).toBe(false));
+  assertDeletedRowAbsent();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('was deleted');
+  expect(decide).toHaveBeenCalledExactlyOnceWith({ decision: 'approve' });
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+describe.each([
+  { id: 'personal', name: 'Personal server' },
+  { id: 'grafana', name: 'Grafana' }
+])('reviewed deletion of $name', ({ id, name }): void => {
+  test.each(['approve', 'cancel'] as const)('%s uses one review of the selected connector', async (decision): Promise<void> => {
+    const { prepare, decide } = stubDeletionReview('downstream_mcp', id);
+    const { api, navigate } = id === 'personal' ? await renderPersonalWorkspace() : renderWorkspace(false);
+    const label = decision === 'approve' ? 'Permanently delete connector' : 'Cancel deletion';
+    const trigger = await openDeletionReview(name, label);
+    expect(document.querySelectorAll('dialog')).toHaveLength(1);
+    expect(prepare).toHaveBeenCalledExactlyOnceWith({ connector_kind: 'downstream_mcp', connector_id: id });
+    expect(decide).not.toHaveBeenCalled();
+    expect(api.list).not.toHaveBeenCalled();
+    expect(ownedOperations?.locked).toBe(true);
+    button(label).click();
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(decide).toHaveBeenCalledExactlyOnceWith({ decision });
+    expect(api.change).not.toHaveBeenCalled();
+    if (decision === 'approve') {
+      expect(success).toHaveBeenCalled();
+      expect(api.list).toHaveBeenCalledExactlyOnceWith('downstream_mcp');
+      expect(navigate).toHaveBeenCalledExactlyOnceWith('remaining');
+    } else {
+      expect(success).not.toHaveBeenCalled();
+      expect(api.list).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/decision$/), expect.objectContaining({ method: 'POST' }));
+      expect(ownedOperations?.locked).toBe(false);
+      expect(document.querySelector('button[aria-pressed="true"]')?.textContent).toContain(name);
+      expect(document.activeElement).toBe(trigger);
+    }
   });
 });
 
@@ -665,7 +750,6 @@ describe('shared MCP publication from the action menu', (): void => {
     await tick();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'grafana', 'publish');
-    expect(api.delete).not.toHaveBeenCalled();
 
     complete(grafanaBundle(true).connector);
     await afterPendingUpdates(() => expect(Array.from(document.querySelectorAll('[role="status"]')).some((status) => status.textContent?.includes('Updating MCP connector'))).toBe(false));

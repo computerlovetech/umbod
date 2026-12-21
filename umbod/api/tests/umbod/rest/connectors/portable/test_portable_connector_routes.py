@@ -6,6 +6,7 @@ from hashlib import sha256
 from inspect import getsource
 from pathlib import Path
 from typing import Never
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -22,6 +23,7 @@ from tests.support.connector_permissions import permission_grants
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.messaging import reject_database_event_appends
 from tests.support.portable_admin_applications import portable_admin_application, set_portable_authoring
+from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
 from tests.support.system_settings import save_raw_settings
 from tests.umbod.infrastructure.portable_connectors.fixtures import configuration_probe
 from umbod.core.activation.factories import create_capability_activation_store
@@ -169,7 +171,7 @@ def _portable_admin_client(
         return
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
-    with TestClient(create_app_with_dependency_factories(factories)) as client:
+    with TestClient(create_app_with_dependency_factories(factories), base_url=settings.endpoints.site_base_url) as client:
         yield client, runtime
 
 
@@ -284,7 +286,6 @@ def portable_http_admin(settings: APISettings) -> Iterator[PortableAdmin]:
         ("GET", _PORTABLE_INVENTORY),
         ("GET", _BASE + "/{connector_id}/runtime"),
         ("GET", _BASE + "/{connector_id}/configuration"),
-        ("DELETE", _BASE + "/{connector_id}"),
     ],
 )
 def test_portable_catalog_readiness_failure_returns_sanitized_uncacheable_unavailability(
@@ -671,6 +672,7 @@ def test_openapi_documents_one_portable_configuration_resource(unseeded_admin: P
     document = unseeded_admin.client.get("/api/admin/openapi.json", headers=_headers("umbod-admins")).raise_for_status().json()
     paths = document["paths"]
     member = "/connectors/portable/{connector_id}"
+    assert "delete" not in paths.get(member, {})
     resource = paths[f"{member}/configuration"]
     assert set(resource) == {"get", "put"}
     assert f"{member}/configuration/changes" not in paths
@@ -1104,7 +1106,7 @@ def test_non_admin_is_denied_at_every_route(
     headers = _headers(group) if group else {}
 
     assert client.get(_PORTABLE_INVENTORY, headers=headers).status_code == status
-    assert client.delete(portable_admin.connector_url, headers=headers).status_code == status
+    assert _review(portable_admin, headers).prepare().status_code == 404
     assert client.get(portable_admin.url, headers=headers).status_code == status
     assert client.get(portable_admin.tools_url, headers=headers).status_code == status
     assert client.get(f"{portable_admin.connector_url}/runtime", headers=headers).status_code == status
@@ -1363,34 +1365,45 @@ def test_portable_exposure_is_saved_under_the_permission_id(portable_admin: Port
     assert state.model_dump() == expected
 
 
+@pytest.fixture
+def workspace_admin(settings: APISettings) -> Iterator[PortableAdmin]:
+    settings.admin_authentication.mode = "simulation"
+    settings.admin_authentication.simulated_admin = True
+    with _portable_admin(settings) as admin:
+        yield admin
+
+
+def _review(admin: PortableAdminTarget, headers: dict[str, str]) -> DeletionReviewHttp:
+    return DeletionReviewHttp(admin.client, "portable", portable_permission_id(admin.connector_id), headers)
+
+
 def test_delete_removes_a_configured_published_connector_without_drafts_or_mcp_auth(
-    portable_admin: PortableAdmin, settings: APISettings,
+    workspace_admin: PortableAdmin, settings: APISettings,
 ) -> None:
-    client = portable_admin.client
-    headers = _headers("umbod-admins")
-    assert client.put(portable_admin.url, json=_changes(portable_admin), headers=headers).status_code == 200
-    assert client.post(f"{portable_admin.connector_url}/publish", headers=headers).status_code == 200
-    saved = client.patch(f"{portable_admin.connector_url}/capabilities", headers=headers, json={"operations": [
+    client = workspace_admin.client
+    assert client.put(workspace_admin.url, json=_changes(workspace_admin)).status_code == 200
+    assert client.post(f"{workspace_admin.connector_url}/publish").status_code == 200
+    saved = client.patch(f"{workspace_admin.connector_url}/capabilities", json={"operations": [
         activate("tool", "probe", "enabled"), invocation_policy("probe", "ask", 0),
         {"operation": "set_capability_description", "description": "Curated probe", "expected_revision": 0},
     ]})
     assert saved.status_code == 200
     assert saved.json()["description"]["effective_description"] == "Curated probe"
     assert saved.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1)]
-    set_portable_authoring(client, False, headers)
+    set_portable_authoring(client, False, {})
     settings.mcp.auth_mode = "none"
 
-    deleted = client.delete(portable_admin.connector_url, headers=headers)
-
-    assert deleted.status_code == 204
-    assert deleted.content == b""
-    assert client.get(_PORTABLE_INVENTORY, headers=headers).json() == {"items": [{"kind": "portable", "status": "available", "connectors": []}]}
-    assert client.get(portable_admin.url, headers=headers).status_code == 404
-    missing = client.delete(portable_admin.connector_url, headers=headers)
+    assert client.delete(workspace_admin.connector_url).status_code in {404, 405}
+    assert client.get(workspace_admin.url).status_code == 200
+    review = _review(workspace_admin, {})
+    review.complete()
+    assert client.get(_PORTABLE_INVENTORY).json() == {"items": [{"kind": "portable", "status": "available", "connectors": []}]}
+    assert client.get(workspace_admin.url).status_code == 404
+    missing = review.prepare()
     assert missing.status_code == 404
-    assert missing.json() == {"detail": {"code": "portable_connector_not_found"}}
+    assert missing.json() == {"detail": {"code": "not_found"}}
     assert client.portal is not None
-    client.portal.call(_assert_shared_state_removed, portable_admin.runtime.database, portable_admin.connector_id)
+    client.portal.call(_assert_shared_state_removed, workspace_admin.runtime.database, workspace_admin.connector_id)
 
 
 async def _assert_shared_state_removed(database: Database, connector_id: UUID) -> None:
@@ -1407,64 +1420,55 @@ async def _assert_shared_state_removed(database: Database, connector_id: UUID) -
 
 
 def test_delete_returns_503_and_retains_connector_when_event_write_fails(
-    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+    workspace_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = portable_admin.client
-    headers = _headers("umbod-admins")
-    saved = client.put(portable_admin.url, json=_changes(portable_admin), headers=headers)
+    client = workspace_admin.client
+    saved = client.put(workspace_admin.url, json=_changes(workspace_admin))
     assert saved.status_code == 200
 
-    async def fail_event(_session: DatabaseSession, _connector_id: UUID) -> Never:
-        raise PersistenceOperationError("private storage details")
+    fail_event = AsyncMock(side_effect=PersistenceOperationError("private storage details"))
 
+    review = _review(workspace_admin, {})
+    path = review.pending_path()
     monkeypatch.setattr(deletion_store, "emit_discovery_change", fail_event)
-    refused = client.delete(portable_admin.connector_url, headers=headers)
+    refused = review.approve(path)
 
     assert refused.status_code == 503
-    assert refused.json() == {"detail": {"code": "portable_connector_deletion_unconfirmed"}}
-    assert client.get(portable_admin.url, headers=headers).json() == saved.json()
+    assert refused.json() == {"detail": {"code": "connector_setup_write_unconfirmed"}}
+    assert refused.headers["cache-control"] == "no-store"
+    assert refused.headers["referrer-policy"] == "no-referrer"
+    fail_event.assert_awaited()
+    reconciled = client.get(path, headers=review.headers).raise_for_status().json()
+    assert reconciled["status"] == "pending" and reconciled["mutation"] == "not_started"
+    assert client.get(workspace_admin.url).json() == saved.json()
+    assert review.prepare().raise_for_status().json() == reconciled
 
 
-def test_delete_does_not_confirm_an_unknown_result(
-    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def delete_without_result(
-        _deletion: deletion_store.DatabaseManagedConnectorDeletion, _connector_id: UUID,
-    ) -> None:
-        return None
-
-    monkeypatch.setattr(deletion_store.DatabaseManagedConnectorDeletion, "delete", delete_without_result)
-    with pytest.raises(RuntimeError, match="Portable connector deletion returned an invalid result"):
-        portable_admin.client.delete(portable_admin.connector_url, headers=_headers("umbod-admins"))
-
-
-def test_delete_returns_catalog_unavailable_when_connector_read_fails(
-    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+def test_prepare_returns_unavailable_when_connector_read_fails(
+    workspace_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def fail_connector_read(_session: DatabaseSession, _connector_id: UUID) -> Never:
         raise PersistenceOperationError("private storage details")
 
-    monkeypatch.setattr(deletion_store, "read_managed_connector", fail_connector_read)
-    client = portable_admin.client
-    headers = _headers("umbod-admins")
+    monkeypatch.setattr("umbod.core.administrator.connector_deletion.find_managed_connector", fail_connector_read)
+    client = workspace_admin.client
 
-    refused = client.delete(portable_admin.connector_url, headers=headers)
+    refused = _review(workspace_admin, {}).prepare()
 
     assert refused.status_code == 503
-    assert refused.json() == {"detail": {"code": "portable_connector_catalog_unavailable"}}
-    assert client.get(portable_admin.url, headers=headers).status_code == 200
+    assert refused.json() == {"detail": {"code": "connector_setup_unavailable"}}
+    assert client.get(workspace_admin.url).status_code == 200
 
 
 @pytest.mark.parametrize("failure", [PersistenceOperationError, OSError])
 def test_delete_rolls_back_state_and_outbox_when_transaction_exit_fails(
-    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch, failure: type[Exception],
+    workspace_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch, failure: type[Exception],
 ) -> None:
-    client = portable_admin.client
-    headers = _headers("umbod-admins")
-    saved = client.put(portable_admin.url, json=_changes(portable_admin), headers=headers)
+    client = workspace_admin.client
+    saved = client.put(workspace_admin.url, json=_changes(workspace_admin))
     assert saved.status_code == 200
     assert client.portal is not None
-    database = portable_admin.runtime.database
+    database = workspace_admin.runtime.database
     events = DatabaseEventStream(database)
     before = client.portal.call(events.list_after, 0, 100)
     original_session = database.session
@@ -1476,43 +1480,46 @@ def test_delete_rolls_back_state_and_outbox_when_transaction_exit_fails(
             yield session
             raise failure("private storage details")
 
+    review = _review(workspace_admin, {})
+    path = review.pending_path()
     with monkeypatch.context() as patch:
         patch.setattr(database, "session", failed_commit)
-        if failure is PersistenceOperationError:
-            refused = client.delete(portable_admin.connector_url, headers=headers)
-            assert refused.status_code == 503
-            assert refused.json() == {"detail": {"code": "portable_connector_deletion_unconfirmed"}}
-        else:
-            with pytest.raises(OSError, match="private storage details"):
-                client.delete(portable_admin.connector_url, headers=headers)
+        refused = review.approve(path)
+        assert refused.status_code == 503
+        assert refused.json() == {"detail": {"code": "connector_setup_write_unconfirmed"}}
 
-    assert client.get(portable_admin.url, headers=headers).json() == saved.json()
+    assert client.get(path, headers=review.headers).json()["status"] == "pending"
+
+    assert client.get(workspace_admin.url).json() == saved.json()
     assert client.portal.call(events.list_after, 0, 100) == before
 
 
-@pytest.mark.parametrize("grant_kind", ["connector", "tool"])
-def test_delete_rejects_existing_grants_without_removing_them(portable_admin: PortableAdmin, grant_kind: str) -> None:
-    client = portable_admin.client
-    headers = _headers("umbod-admins")
-    permission_id = portable_permission_id(portable_admin.connector_id)
+@pytest.mark.parametrize("grant_kind", ["connector", "tool", "prompt", "resource", "resource_template"])
+def test_delete_rejects_existing_grants_without_removing_them(workspace_admin: PortableAdmin, grant_kind: str) -> None:
+    client = workspace_admin.client
+    permission_id = portable_permission_id(workspace_admin.connector_id)
     permissions = GroupPermissionSet(
         group_id="operators",
         connector_ids=(permission_id,) if grant_kind == "connector" else (),
-        capabilities=(ConnectorCapabilityRef(permission_id, "tool", "probe"),) if grant_kind == "tool" else (),
+        capabilities=() if grant_kind == "connector" else (ConnectorCapabilityRef(permission_id, grant_kind, "probe"),),
     )
     assert client.portal is not None
-    database = portable_admin.runtime.database
-    client.portal.call(_enable_portable_grants, database, permissions)
-    saved = client.put(portable_admin.url, json=_changes(portable_admin), headers=headers)
+    database = workspace_admin.runtime.database
+    saved = client.put(workspace_admin.url, json=_changes(workspace_admin))
     assert saved.status_code == 200
     events = DatabaseEventStream(database)
+    review = _review(workspace_admin, {})
+    path = review.pending_path()
+    client.portal.call(_enable_portable_grants, database, permissions)
     before = client.portal.call(events.list_after, 0, 100)
-
-    refused = client.delete(portable_admin.connector_url, headers=headers)
+    refused = review.prepare()
 
     assert refused.status_code == 409
-    assert refused.json() == {"detail": {"code": "portable_connector_has_grants"}}
-    assert client.get(portable_admin.url, headers=headers).json() == saved.json()
+    assert refused.json() == {"detail": {"code": "connector_has_grants"}}
+    stale = review.approve(path).raise_for_status().json()
+    assert stale["status"] == "stale" and stale["mutation"] == "not_started"
+    assert stale["receipt"] is None
+    assert client.get(workspace_admin.url).json() == saved.json()
     assert client.portal.call(_read_portable_grant, database, permissions.group_id) == permissions
     assert client.portal.call(events.list_after, 0, 100) == before
 

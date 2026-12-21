@@ -19,11 +19,8 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     ReplacePersonalOAuthConfiguration,
 )
 
-from ..personal.tools import PersonalToolAccessStore, PersonalToolPolicyStore
-
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import CreatePersonalOAuthConnectorAggregate
 
-from umbod.core.connectors.downstream_mcp.personal.connections import PersonalConnectionStore
 from copy import deepcopy
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
@@ -57,7 +54,6 @@ from umbod.core.connectors.downstream_mcp.management import (
     CreateDownstreamConnectorAggregate,
     DeleteCatalog,
     DeleteCredential,
-    DeleteDownstreamConnectorAggregate,
     DeleteHealth,
     DeletePublication,
     DownstreamConnectorMutationFault,
@@ -91,10 +87,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
         activations: ActivationStore,
         publishing: ConnectorPublishingStore,
         fault: DownstreamConnectorMutationFault,
-        personal_connections: PersonalConnectionStore,
         personal_oauth_configurations: PersonalOAuthConfigurationStore,
-        personal_tool_policies: PersonalToolPolicyStore,
-        personal_tool_access: PersonalToolAccessStore,
         events: EventStream,
         personal_oauth_setup: PersonalOAuthSetupStore,
     ) -> None:
@@ -107,10 +100,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
         self._activations = activations
         self._publishing = publishing
         self._fault = fault
-        self._personal_connections = personal_connections
         self._personal_oauth_configurations = personal_oauth_configurations
-        self._personal_tool_policies = personal_tool_policies
-        self._personal_tool_access = personal_tool_access
         self._lock = asyncio.Lock()
         self._discovery_revisions: dict[str, int] = {}
 
@@ -251,31 +241,6 @@ class InMemoryDownstreamConnectorUnitOfWork:
 
         return await self._atomic(mutate, command.connector_id)
 
-    async def delete(self, command: DeleteDownstreamConnectorAggregate) -> None:
-        async def mutate() -> None:
-            query = ConnectorIdQuery(connector_id=command.connector_id)
-            self._phase("activation")
-            await self._activations.reconcile("downstream_mcp", command.connector_id, "tool", ())
-            self._phase("personal_tool_policy")
-            await self._personal_tool_policies.delete_connector(command.connector_id)
-            self._phase("personal_tool_observations")
-            self._phase("personal_oauth_configuration")
-            await self._personal_oauth_configurations.delete_connector(command.connector_id)
-            self._phase("personal_connections")
-            await self._personal_connections.delete_connector(command.connector_id)
-            self._phase("credential")
-            await self._credentials.delete(query)
-            self._phase("catalog")
-            await self._catalogs.delete(query)
-            self._phase("health")
-            await self._health.delete(query)
-            self._phase("definition")
-            await self._definitions.delete(query)
-            self._phase("publication")
-            await self._publishing.delete_connector(command.connector_id)
-
-        await self._atomic(mutate, command.connector_id)
-
     async def invalidate(self, command: InvalidateDownstreamConnectorAggregate) -> None:
         async def mutate() -> None:
             await self._replace(ReplaceDownstreamConnectorAggregate(
@@ -399,10 +364,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
             target
             for target in (
                 self._events,
-                self._personal_connections,
                 self._personal_oauth_configurations,
-                self._personal_tool_policies,
-                self._personal_tool_access,
                 self._definitions,
                 self._credentials,
                 self._catalogs,

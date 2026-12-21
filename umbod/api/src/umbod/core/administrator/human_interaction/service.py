@@ -1,7 +1,5 @@
-from collections.abc import Callable
-
-from .models import Blocked, Direct, Eligibility, Fresh, Present, Recovered, Requirement, Started
-from .ports import InteractionLifecycle
+from .models import Blocked, Direct, Fresh, Present, Recovered, Requirement, Started
+from .ports import EligibilityProbes, InteractionLifecycle
 from .selection import select
 
 
@@ -10,14 +8,13 @@ class HumanInteractionService:
         self,
         requirement: Requirement,
         lifecycle: InteractionLifecycle[T],
-        eligibility: Callable[[], Eligibility],
+        probes: EligibilityProbes,
     ) -> Direct | Blocked | Recovered[T] | Started[T]:
         attempt = await lifecycle.recover()
         if not isinstance(attempt, Fresh):
             return attempt
 
-        evidence = Eligibility() if requirement is Requirement.NONE else eligibility()
-        decision = select(requirement, evidence)
+        decision = select(requirement, probes)
         if isinstance(decision, Present):
             return Started(await lifecycle.start(decision.mechanism))
         return decision

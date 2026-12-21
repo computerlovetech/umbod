@@ -5,9 +5,8 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.messaging import reject_database_event_appends
-from tests.support.downstream_mcp_aggregates import _command, _database_harness
+from tests.support.downstream_mcp_aggregates import _command, _database_harness, delete_aggregate
 from umbod.core.persistence import Database
-from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 
 
@@ -32,9 +31,8 @@ async def test_database_event_append_failure_rolls_back_aggregate(database: Data
         with pytest.raises(RuntimeError, match="event append failed"):
             await harness.unit_of_work.create(create)
     else:
-        delete = DeleteDownstreamConnectorAggregate(connector_id="alpha")
         with pytest.raises(RuntimeError, match="event append failed"):
-            await harness.unit_of_work.delete(delete)
+            await delete_aggregate(database, "alpha")
     query = ConnectorIdQuery(connector_id="alpha")
     assert (await harness.definitions.get(query)).found == (mutation == "delete")
     assert (await harness.catalogs.get(query)).found == (mutation == "delete")

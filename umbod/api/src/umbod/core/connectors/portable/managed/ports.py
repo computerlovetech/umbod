@@ -54,10 +54,6 @@ class ManagedConnectorDeletionUnconfirmed(Exception):
     pass
 
 
-class ManagedConnectorDeletion(Protocol):
-    async def delete(self, connector_id: UUID) -> ManagedConnectorDeletionResult: ...
-
-
 class ManagedConnectorCatalogStore(Protocol):
     async def list_connectors(self) -> tuple[ManagedConnectorSummary, ...]: ...
 

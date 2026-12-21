@@ -1,6 +1,7 @@
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from functools import partial
+from enum import Enum
+from typing import Literal
 
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import get_access_token, get_context
@@ -62,18 +63,30 @@ class ConfirmationCall:
         return self.has_continuation_fields or self.request_state is not None or self.responses is not None
 
 
-type ConfirmationResult = ConfirmationDecision | InputRequiredToolResult
+class FormResponse(Enum):
+    ACCEPT = "accept"
+    DECLINE = "decline"
+    CANCEL = "cancel"
+    INVALID = "invalid"
+
+    def decision(self) -> ConfirmationDecision:
+        return ConfirmationDecision.APPROVED if self is FormResponse.ACCEPT else ConfirmationDecision.DENIED
 
 
-@dataclass(frozen=True, slots=True)
-class BoundConfirmation:
-    call: ConfirmationCall
-    client_id: str
-    confirm: Callable[[], Awaitable[ConfirmationResult]]
+def _form_response(action: object, value: object) -> FormResponse:
+    if action == "cancel":
+        return FormResponse.CANCEL
+    if action == "decline" or (action == "accept" and value is False):
+        return FormResponse.DECLINE
+    if action == "accept" and value is True:
+        return FormResponse.ACCEPT
+    return FormResponse.INVALID
 
 
-async def _direct(bound: BoundConfirmation) -> ConfirmationResult:
-    return await bound.confirm()
+@dataclass(frozen=True)
+class VerifiedResponse:
+    consumption: ApprovalNonceConsumption
+    answer: FormResponse
 
 
 class McpConfirmation:
@@ -86,26 +99,17 @@ class McpConfirmation:
     async def confirm(
         self, caller: CallerSnapshot, command: PydanticModel, *, operation: ConfirmationOperation, prompt: str,
     ) -> ConfirmationDecision | InputRequiredToolResult:
-        return await self.confirm_with_dispatch(
-            caller, command, operation=operation, prompt=prompt, dispatch=_direct,
-        )
-
-    async def confirm_with_dispatch(
-        self, caller: CallerSnapshot, command: PydanticModel, *, operation: ConfirmationOperation, prompt: str,
-        dispatch: Callable[[BoundConfirmation], Awaitable[ConfirmationResult]],
-    ) -> ConfirmationResult:
         call = ConfirmationCall.current()
         if not call.is_direct(operation):
             return ConfirmationDecision.DENIED
         access_token = get_access_token()
         if access_token is None or not access_token.client_id:
             raise ConfirmationUnavailable()
-        confirm = partial(
-            self.confirm_call, caller, command, operation=operation, prompt=prompt,
-            call=call, client_id=access_token.client_id, response_type=BooleanConfirmation,
-        )
         try:
-            return await dispatch(BoundConfirmation(call, access_token.client_id, confirm))
+            return await self.confirm_call(
+                caller, command, operation=operation, prompt=prompt,
+                call=call, client_id=access_token.client_id, response_type=BooleanConfirmation,
+            )
         except (MCPError, ValueError):
             raise ConfirmationUnavailable() from None
 
@@ -126,16 +130,25 @@ class McpConfirmation:
         if call.is_continuation():
             if not modern or call.request_state is None:
                 return ConfirmationDecision.DENIED
-            return await self._resume_modern(
-                caller, command, operation, client_id, call.request_state, call.responses or {},
+            verified = self.verify_modern(
+                caller, command, operation, client_id, call,
             )
+            if verified is ConfirmationDecision.DENIED or not await self._nonce_store.consume(verified.consumption):
+                return ConfirmationDecision.DENIED
+            return verified.answer.decision()
         if modern:
-            return self._request_modern(caller, command, operation, client_id, prompt)
-        return await self._confirm_legacy(call.context, prompt, response_type)
+            challenge = self.challenge(caller, command, operation, client_id)
+            return self.request_modern(challenge, operation, prompt)
+        response = await self.confirm_legacy(call.context, prompt, response_type)
+        return response.decision()
 
-    def _request_modern(
-        self, caller: CallerSnapshot, command: PydanticModel, operation: ConfirmationOperation, client_id: str, prompt: str,
-    ) -> InputRequiredToolResult:
+    def challenge(
+        self, caller: CallerSnapshot, command: PydanticModel, operation: ConfirmationOperation, client_id: str,
+    ) -> str:
+        return self._state_codec.mint(caller, command, client_id, operation)
+
+    @staticmethod
+    def request_modern(challenge: str, operation: ConfirmationOperation, prompt: str) -> InputRequiredToolResult:
         return InputRequiredToolResult(
             InputRequiredResult(
                 inputRequests={
@@ -150,55 +163,48 @@ class McpConfirmation:
                         )
                     )
                 },
-                requestState=self._state_codec.mint(caller, command, client_id, operation),
+                requestState=challenge,
             )
         )
 
-    async def _resume_modern(
+    def verify_modern(
         self,
         caller: CallerSnapshot,
         command: PydanticModel,
         operation: ConfirmationOperation,
         client_id: str,
-        request_state: str,
-        responses: InputResponses,
-    ) -> ConfirmationDecision:
+        call: ConfirmationCall,
+    ) -> VerifiedResponse | Literal[ConfirmationDecision.DENIED]:
         state = self._state_codec.verify(
-            request_state, caller, command, client_id, operation, state_type=ConfirmationState[type(command)],
+            call.request_state or "", caller, command, client_id, operation, state_type=ConfirmationState[type(command)],
         )
         if state is ConfirmationDecision.DENIED:
-            return state
-        if not await self._nonce_store.consume(
-            ApprovalNonceConsumption(nonce=state.nonce, expires_at=state.expires_at)
-        ):
             return ConfirmationDecision.DENIED
-        return ConfirmationDecision.APPROVED if self._accepted(responses, operation) else ConfirmationDecision.DENIED
-
-    @staticmethod
-    def _accepted(responses: InputResponses, operation: ConfirmationOperation) -> bool:
-        if not isinstance(responses, dict) or set(responses) != {operation.request_key}:
-            return False
-        response = responses[operation.request_key]
-        return (
-            isinstance(response, ElicitResult)
-            and response.action == "accept"
-            and response.content is not None
-            and response.content.get("value") is True
+        return VerifiedResponse(
+            ApprovalNonceConsumption(nonce=state.nonce, expires_at=state.expires_at),
+            self._classify(operation, call.responses or {}),
         )
 
     @staticmethod
-    async def _confirm_legacy(
+    def _classify(operation: ConfirmationOperation, responses: InputResponses) -> FormResponse:
+        if not isinstance(responses, dict) or set(responses) != {operation.request_key}:
+            return FormResponse.INVALID
+        response = responses[operation.request_key]
+        if not isinstance(response, ElicitResult):
+            return FormResponse.INVALID
+        content = response.content
+        if response.action == "accept" and (not isinstance(content, dict) or set(content) != {"value"}):
+            return FormResponse.INVALID
+        return _form_response(response.action, content.get("value") if content else None)
+
+    @staticmethod
+    async def confirm_legacy(
         context: Context, prompt: str, response_type: type[BooleanConfirmation],
-    ) -> ConfirmationDecision:
+    ) -> FormResponse:
         try:
             response = await context.elicit(prompt, response_type)
         except NoBackChannelError:
             raise ConfirmationUnavailable() from None
         confirmation = getattr(response, "data", None)
-        if (
-            getattr(response, "action", None) != "accept"
-            or not isinstance(confirmation, response_type)
-            or confirmation.value is not True
-        ):
-            return ConfirmationDecision.DENIED
-        return ConfirmationDecision.APPROVED
+        value = confirmation.value if isinstance(confirmation, response_type) else None
+        return _form_response(getattr(response, "action", None), value)

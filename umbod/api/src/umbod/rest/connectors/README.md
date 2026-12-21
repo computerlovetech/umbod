@@ -14,6 +14,7 @@ description: Connector administration and personal connection REST boundaries.
 - [Publication](./publication_routes.py) — Publishes or withdraws a connector by kind and ID without changing activation or access.
 - [Capabilities](./capabilities.py) — Reads selected tools, prompts, resources, descriptions and opt-in exposure policies and applies partial changes across connector kinds.
 - [Capability catalogue](./capability_catalog.py) — Composes request-scoped catalogue and settings readers.
+- [Deletion reviews](./deletion_reviews.py) — Prepare workspace deletion reviews, serve the private browser shell, inspect status and record administrator decisions.
 - [Connector proposals](./proposals.py) — Private review, approval and cancellation across connector kinds, plus corrections for shared downstream updates.
 - [Native setup](./native/setup_routes.py) — Filters native review settings and validates credential-sensitive approvals.
 - [Portable](./portable/README.md) — Configuration and revision management of portable handoffs.

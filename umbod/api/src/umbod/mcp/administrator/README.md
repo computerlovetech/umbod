@@ -14,7 +14,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [internal_exposure.py](./internal_exposure.py) — Administrator access and revision checks for filesystem and agent behaviour tool exposure.
 - [personal_tools.py](./personal_tools.py) — Administrator review and revision-checked activation of discovered personal MCP contracts.
 - [confirmation.py](./confirmation.py) — Caller-bound human approval and authorization recheck for direct administrator changes.
-- [human_interaction.py](./human_interaction.py) — Session form eligibility and continuation recovery for native connector deletion confirmation.
+- [human_interaction.py](./human_interaction.py) — Direct deletion admission, durable delivery selection and caller-bound native continuation recovery.
 - [downstream.py](./downstream.py) — Anonymous endpoint checks, local authentication status and guarded shared capability discovery.
 - [publication.py](./publication.py) — Publication readiness and native and downstream publication through the shared publishers.
 - [portable.py](./portable.py) — Combines portable readiness and publication with shared capability inspection and atomic tool, connector description and exposure changes.
@@ -31,7 +31,8 @@ description: Shared administrator tool composition, authorization and operation 
 - [envelopes.py](./envelopes.py) — Shared result envelopes for administrator operations and connector setup.
 - [operation_results.py](./operation_results.py) — Connector configuration and publication state shared by inspection and write results.
 - [gateway.py](./gateway.py) — Independent administrator and portable authoring providers with caller-specific setup schemas and private invocation handling.
-- [setup_app.py](./setup_app.py) — MCP Apps client negotiation and access to the bundled connector setup resource.
+- [setup_app.py](./setup_app.py) — Client negotiation and access to the shared connector setup and deletion review App.
+- [review_delivery.py](./review_delivery.py) — Trusted host eligibility for embedded deletion review and authenticated browser review URLs.
 - [setup_actions.py](./setup_actions.py) — App-only portable settings review, approval and publication of the approved revision.
 - [setup_tools.py](./setup_tools.py) — Merges creation, status and browser-reviewed configuration proposals into access-specific administrator schemas.
 - [operation_registration.py](./operation_registration.py) — Observed registration, authorization and agent-visible operation guidance.

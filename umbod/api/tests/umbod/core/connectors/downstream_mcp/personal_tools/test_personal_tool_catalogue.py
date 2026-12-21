@@ -6,7 +6,7 @@ import pytest
 from tests.support.personal_runtime_cases import RuntimeCase, create_runtime_case_with_cipher, install_authorization
 from umbod.core.activation import ActivationStatus
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
+from tests.support.downstream_mcp_aggregates import delete_aggregate
 from umbod.core.connectors.downstream_mcp.models import DiscoveredTool, OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
@@ -150,7 +150,7 @@ async def test_connector_deletion_clears_observations_and_candidates(discovery_r
     await discovery(case, (approved_tool("read"),)).discover(case.query)
     assert (await case.bundle.personal_tool_administration.review(REVIEW)).candidates
     if cleanup == "aggregate":
-        await case.bundle.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
+        await delete_aggregate(case.database, "personal")
         case = await create_runtime_case_with_cipher(case.database, AuthenticatedTextCipher("runtime-secret"))
     else:
         await case.bundle.personal_tool_policies.delete_connector("personal")

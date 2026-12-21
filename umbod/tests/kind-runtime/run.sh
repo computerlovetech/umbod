@@ -445,6 +445,10 @@ IFS= read -r UMBOD_TEST_BEARER_TOKEN < "${host_temporary_directory}/bearer-a"
 IFS= read -r UMBOD_TEST_BEARER_TOKEN_B < "${host_temporary_directory}/bearer-b"
 IFS= read -r UMBOD_TEST_MEMBER_BEARER_TOKEN < "${host_temporary_directory}/bearer-member"
 export UMBOD_TEST_BEARER_TOKEN UMBOD_TEST_BEARER_TOKEN_B UMBOD_TEST_MEMBER_BEARER_TOKEN
+UMBOD_TEST_PUBLIC_SITE_ORIGIN="$(kubectl --context "${kube_context}" get deployment/umbod-core \
+    -o 'jsonpath={.spec.template.spec.containers[?(@.name=="api")].env[?(@.name=="UMBOD_PUBLIC_SITE_ORIGIN")].value}')"
+[[ -n "${UMBOD_TEST_PUBLIC_SITE_ORIGIN}" ]]
+export UMBOD_TEST_PUBLIC_SITE_ORIGIN
 start_phase signed_identity_health
 start_shared_forwards
 start_forward mcp-b deployment/umbod-core "${UMBOD_TEST_MCP_B_PORT:-28013}:8013" "${UMBOD_TEST_MCP_B_URL%/mcp}/system/health"

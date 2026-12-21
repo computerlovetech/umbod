@@ -22,7 +22,7 @@ from umbod.mcp.tools.errors import (
 
 from .arguments import argument_diagnostics, argument_notices, generic_correction
 from .ports import ToolInvocation
-from .progress import operation_completed, operation_progress_context, operation_state
+from .progress import handoff_notices, operation_completed, operation_progress_context, operation_state
 from .recovery import recovery_instructions
 from .rendering import render_failure_guidance, render_response_guidance, serialized_payload_content
 
@@ -85,7 +85,7 @@ class GuidedToolResponseAdapter:
         state = operation_state()
         details, retry, notices = self._failure(error, state)
         if not isinstance(error, (BuiltinToolArgumentError, BuiltinToolAuthorizationDenied, GuidedToolError, ModelValidationError, ValidationError, ToolAuthorizationDenied)):
-            if state == OperationState.NOT_STARTED:
+            if state == OperationState.NOT_STARTED and not handoff_notices():
                 state = OperationState.UNKNOWN
         if state != OperationState.NOT_STARTED and retry not in {RetryAdvice.NEVER, RetryAdvice.INSPECT_BEFORE_RETRY}:
             retry = RetryAdvice.INSPECT_BEFORE_RETRY
@@ -121,6 +121,8 @@ class GuidedToolResponseAdapter:
                 request_id, error=details, operation_state=state, retry=RetryAdvice.INSPECT_BEFORE_RETRY, notices=(),
                 instructions=recovery_instructions(self._tool.name, arguments, details.code, state),
             )
+        elif notices := handoff_notices():
+            metadata = self._factory.waiting(request_id, notices=notices)
         else:
             metadata = self._factory.success(request_id, notices=())
         return self._attach(result, metadata)

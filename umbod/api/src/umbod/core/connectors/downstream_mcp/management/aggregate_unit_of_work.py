@@ -643,10 +643,6 @@ class DownstreamConnectorUnitOfWorkService:
             lambda session: _update_metadata(session, command, self._context), command.connector_id
         )
 
-    async def delete(self, command: DeleteDownstreamConnectorAggregate) -> None:
-        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            await delete_downstream_in_session(session, command, self._context.fault)
-
     async def invalidate(self, command: InvalidateDownstreamConnectorAggregate) -> None:
         async def mutate(session: DatabaseSession) -> None:
             self._context.fault("catalog")

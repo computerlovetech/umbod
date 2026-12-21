@@ -24,7 +24,7 @@ from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailab
 from umbod.core.mcp_registry import McpRegistry, RegistryEndpoint, RegistryPage, RegistrySearch, RegistryServer, RegistryUnavailable
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.tool_exposure import seed_provider_exposure
-from umbod.core.persistence import Database
+from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.logging import create_application_failure_signal
 from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposure
@@ -100,8 +100,9 @@ async def application(
     provision: Callable[[Database], Awaitable[None]] | None = None,
     provision_before_readiness: Callable[[Database], Awaitable[None]] | None = None,
     registrations: Sequence[Mapping[str, object]] = (),
+    shared_persistence: PersistenceRuntime | None = None,
 ) -> AsyncIterator[Starlette]:
-    persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
+    persistence = shared_persistence if shared_persistence is not None else ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
         if provision_before_readiness is not None:
             await provision_before_readiness(persistence.database)
@@ -114,7 +115,8 @@ async def application(
             yield app
         await persistence.readiness.ensure_ready()
     finally:
-        await persistence.shutdown()
+        if shared_persistence is None:
+            await persistence.shutdown()
 
 
 @pytest.mark.asyncio
@@ -460,6 +462,7 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "check_connector_connectivity", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "read_connector_authentication_status", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "read_setup", "setup_id": NAMESPACE_ID},
+            {"operation": "read_interaction", "interaction_id": NAMESPACE_ID},
             {"operation": "recover_setup", "idempotency_key": NAMESPACE_ID},
             {"operation": "read_connector_configuration", "connector": CONNECTOR},
             {"operation": "read_internal_tool_exposure", "provider": "filesystem"},

@@ -19,6 +19,7 @@ from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_sc
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import PERSONAL_OAUTH_ATTEMPT_TABLE
 
 from umbod.proxies import PydanticModel
+from umbod.core.administrator.deletion_reviews.schema import DELETION_REVIEWS
 from umbod.core.agent_behaviour.schema import AGENT_BEHAVIOUR_TABLES
 from umbod.core.agent_tokens.schema import AGENT_CREDENTIAL_TABLES
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
@@ -137,6 +138,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     SKILL_SOURCE_SETUP_TABLE,
     PERSONAL_TOOL_CATALOGUE_TABLE,
     DATA_MIGRATIONS_TABLE,
+    DELETION_REVIEWS,
 )
 
 def validate_application_columns(columns: set[tuple[str, str]]) -> None:

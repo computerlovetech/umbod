@@ -11,7 +11,7 @@ from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailab
 from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
-from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
+from umbod.mcp.responses.progress import handoff_notices, operation_completed, operation_rejected_before_work, operation_started
 from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, operation_rejected
 from umbod.proxies import Model
 
@@ -75,7 +75,7 @@ class AdministratorOperationFacade:
     async def _dispatch(self, registry: OperationRegistry, request: Model) -> OperationResult | InputRequiredResult:
         with self._operation() as principal:
             result = await registry.dispatch(self.services, principal, request)
-            if not isinstance(result, InputRequiredResult):
+            if not isinstance(result, InputRequiredResult) and not handoff_notices():
                 operation_completed()
             return result
 

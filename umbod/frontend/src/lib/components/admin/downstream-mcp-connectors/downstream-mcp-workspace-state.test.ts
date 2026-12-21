@@ -29,38 +29,31 @@ function createBundle(id: string, toolName = `${id}-tool`): Extract<DownstreamMc
 const sharedRows = ['a', 'b', 'orders'].map((connector_id) => ({ connector_id, authorization_mode: 'shared' as const }));
 
 describe('common MCP mutations through the generic administration port', () => {
-  function operations(): { api: { change: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn> }; state: DownstreamMcpMutationState; navigate: ReturnType<typeof vi.fn> } {
-    const api = { change: publicationChange(), delete: vi.fn(async () => {}), list: vi.fn(async () => ({ status: 'available' as const, connectors: [summaryFixture('remaining')] })) };
+  function operations(): { api: { change: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn> }; state: DownstreamMcpMutationState; navigate: ReturnType<typeof vi.fn> } {
+    const api = { change: publicationChange(), list: vi.fn(async () => ({ status: 'available' as const, connectors: [summaryFixture('remaining')] })) };
     const navigate = vi.fn();
-    return { api, state: new DownstreamMcpMutationState({ downstreamMcpConnectors: api, publication: api, inventory: { listKind: api.list } }, navigate), navigate };
+    return { api, state: new DownstreamMcpMutationState({ publication: api, inventory: { listKind: api.list } }, navigate, navigate), navigate };
   }
-  test.each(['publish', 'unpublish', 'delete'] as const)('%s is confirmed once, then selects the correct authoritative definition', async (action) => {
+  test.each(['publish', 'unpublish'] as const)('%s is confirmed once and reconciled in place', async (action): Promise<void> => {
     const { api, state, navigate } = operations();
     state.request(action, 'personal', 'Personal');
-    expect(api.delete).not.toHaveBeenCalled();
     expect(api.change).not.toHaveBeenCalled();
     await state.confirm();
     await state.confirm();
-    if (action === 'delete') {
-      expect(api.delete).toHaveBeenCalledExactlyOnceWith('personal');
-      expect(navigate).toHaveBeenCalledWith('remaining');
-      expect(state.locked).toBe(true);
-    } else {
-      expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'personal', action);
-      expect(navigate).not.toHaveBeenCalled();
-      expect(api.list).not.toHaveBeenCalled();
-      expect(state.publicationStatuses.get('personal')).toBe(action === 'publish' ? 'published' : 'unpublished');
-      expect(state.locked).toBe(false);
-    }
+    expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'personal', action);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(api.list).not.toHaveBeenCalled();
+    expect(state.publicationStatuses.get('personal')).toBe(action === 'publish' ? 'published' : 'unpublished');
+    expect(state.locked).toBe(false);
   });
-  test.each([new NetworkError(new Error('secret-sentinel')), new SchemaValidationError('inbound', []), new HttpError(503, '', {})])('uncertain mutation never replays or reintroduces stale inventory before explicit reload', async (error) => {
+  test.each([new NetworkError(new Error('secret-sentinel')), new SchemaValidationError('inbound', []), new HttpError(503, '', {})])('uncertain publication never replays before explicit reload', async (error): Promise<void> => {
     const { api, state, navigate } = operations();
-    api.delete.mockRejectedValueOnce(error);
-    state.request('delete', 'personal', 'Personal');
+    api.change.mockRejectedValueOnce(error);
+    state.request('publish', 'personal', 'Personal');
     await state.confirm();
-    state.request('delete', 'personal', 'Personal');
+    state.request('publish', 'personal', 'Personal');
     await state.confirm();
-    expect(api.delete).toHaveBeenCalledTimes(1);
+    expect(api.change).toHaveBeenCalledTimes(1);
     expect(api.list).not.toHaveBeenCalled();
     expect(state.blocked).toBe(true);
     expect(state.message).toContain('outcome is unknown');
@@ -69,29 +62,36 @@ describe('common MCP mutations through the generic administration port', () => {
     expect(navigate).toHaveBeenCalledOnce();
     expect(state.locked).toBe(true);
   });
-  test('grants conflict explains explicit cleanup without removal or retry', async () => {
-    const { api, state } = operations();
-    api.delete.mockRejectedValueOnce(new HttpError(409, '', { detail: { code: 'downstream_connector_grants_conflict' } }));
-    state.request('delete', 'personal', 'Personal');
-    await state.confirm();
-    expect(state.message).toContain('Permissions');
-    expect(state.message).toContain('not retried');
-    expect(api.delete).toHaveBeenCalledTimes(1);
-    expect(api.list).not.toHaveBeenCalled();
-  });
-  test.each(['authentication', 'disposal'] as const)('%s fences late common mutation success and authoritative reconciliation', async (reason) => {
+  test('a completed deletion cannot be retried after inventory refresh fails', async (): Promise<void> => {
     const { api, state, navigate } = operations();
-    const pending = deferred<void>();
-    api.delete.mockReturnValueOnce(pending.promise);
-    state.request('delete', 'personal', 'Personal');
-    const operation = state.confirm();
+    api.list.mockRejectedValueOnce(new NetworkError(new Error('private')));
+    state.requestDeletion('personal');
+    await state.refreshAfterDeletion('personal');
+    expect(state.message).toContain('was deleted');
+    expect(state.message).toContain('could not be refreshed');
+    expect(state.message).not.toContain('private');
+    expect(state.locked).toBe(true);
+    expect(state.busy).toBe(false);
+    state.requestDeletion('personal');
+    await state.refreshAfterDeletion('personal');
+    expect(api.list).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+    state.reload();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith();
+  });
+  test.each(['authentication', 'disposal'] as const)('%s fences late navigation after deletion', async (reason): Promise<void> => {
+    const { api, state, navigate } = operations();
+    const pending = deferred<{ status: 'available'; connectors: [] }>();
+    api.list.mockReturnValueOnce(pending.promise);
+    state.requestDeletion('personal');
+    const operation = state.refreshAfterDeletion('personal');
+    expect(state.locked).toBe(true);
     if (reason === 'authentication') state.loseAccess();
     else state.dispose();
-    pending.resolve();
+    pending.resolve({ status: 'available', connectors: [] });
     await operation;
-    expect(api.list).not.toHaveBeenCalled();
+    expect(api.list).toHaveBeenCalledOnce();
     expect(navigate).not.toHaveBeenCalled();
-    expect(state.pending).toBeNull();
     state.request('publish', 'personal', 'Personal');
     await state.confirm();
     expect(api.change).not.toHaveBeenCalled();

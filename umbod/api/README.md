@@ -29,3 +29,5 @@ See [backend tests](tests/README.md) for the full-suite command and shared persi
 The app distribution is `umbod`. It includes the built workspace and depends on `umbod-sdk`, which provides the `umbod_sdk` imports and the separate `umbod-sdk` command. Connector plugins are distributed separately.
 
 The release workflow builds the workspace before building the app wheel. A direct backend-only wheel build does not bundle the workspace.
+
+For separate REST and MCP deployments that only need the standalone review interfaces, run `bun run build:standalone` in `umbod/frontend`, then `UMBOD_STANDALONE_BUILD_DIR=../frontend/build uv build --wheel` in `umbod/api`. This packages only the connector setup App and browser deletion review HTML. It does not provide the workspace required by `umbod local serve`. Use `UMBOD_FRONTEND_BUILD_DIR` instead for a full workspace build.

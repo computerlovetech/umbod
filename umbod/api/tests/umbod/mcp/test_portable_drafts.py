@@ -424,7 +424,7 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         assert "set_connector_publication" in _request_operations(apply["input_schema"])
         assert "refresh_connector_discovery" in _request_operations(apply["input_schema"])
         inspection = (await _gateway_matches(client, _INSPECT))[_INSPECT]
-        assert {"check_connector_connectivity", "read_connector_authentication_status"} <= set(
+        assert {"check_connector_connectivity", "read_connector_authentication_status", "read_interaction"} <= set(
             _request_operations(inspection["input_schema"])
         )
         assert "update_group" in _request_operations(apply["input_schema"])

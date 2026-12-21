@@ -1,17 +1,15 @@
-from umbod.core.connectors.downstream_mcp.personal.connections import InMemoryPersonalConnectionStore
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorDeleteBlocked,
-    DeleteDownstreamConnectorAggregate,
     InMemoryDownstreamConnectorUnitOfWork,
 )
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, CONNECTOR_HEALTH_TABLE, ConnectorDefinitionStoreService, ConnectorHealthStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
 from tests.persistence_runtime import create_inmemory_runtime
 from datetime import UTC, datetime
 from typing import Any
-from tests.support.downstream_mcp_aggregates import _command, _database_harness
+from tests.support.downstream_mcp_aggregates import _command, _database_harness, delete_aggregate
 import pytest
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError, PublicToolNameValidator
 from umbod.core.activation import (
@@ -19,7 +17,7 @@ from umbod.core.activation import (
     CapabilityActivationState,
     CapabilityRef,
 )
-from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, StaticBearerCreateConnectorDefinition, NoAuthCredentialState, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
+from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, StaticBearerCreateConnectorDefinition, NoAuthCredentialState, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorUnavailableError
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorCreator, DownstreamConnectorDeleter, DownstreamConnectorPreparation, DownstreamConnectorQueries, DownstreamConnectorUpdater
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
@@ -31,6 +29,7 @@ from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionUpdate, UpdateGroupPermissionsRequest,
 )
 from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.persistence import TransactionMode
 
 class PublicToolIdentitySourceFake:
 
@@ -133,7 +132,6 @@ class DownstreamConnectorFixture:
         identity_source = PublicToolIdentitySourceFake(native_identities)
         self.updater = DownstreamConnectorUpdater(credentials, publishing, unit_of_work, preparation, self.queries, validator, identity_source)
         self.publisher = DownstreamConnectorPublisher(publishing, self.queries, unit_of_work, identity_source, "")
-        self.unit_of_work = unit_of_work
 
     async def create(self, request: Any) -> Any:
         return await self.creator.create(request)
@@ -144,11 +142,6 @@ class DownstreamConnectorFixture:
 
     async def publish(self, connector_id: str) -> None:
         await self.publisher.publish(connector_id)
-
-    async def delete(self, connector_id: str) -> ConnectorDefinition:
-        current = await self.get(connector_id)
-        await self.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id=connector_id))
-        return current
 
     async def get(self, connector_id: str) -> Any:
         return await self.queries.get(connector_id)
@@ -165,23 +158,17 @@ def definition(endpoint: str) -> StaticBearerConnectorDefinition:
 def service(definitions: Any, credentials: Any, catalogs: Any, health: Any, native_identities: tuple[Any, ...]=()) -> tuple[DownstreamConnectorFixture, Any, Any, Any, Any, ConnectorPublishingStoreService, EventStreamFake]:
     from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
 
-    from umbod.core.connectors.downstream_mcp.stores.personal_tool_policies import PersonalToolPolicyStoreService
-    from umbod.core.connectors.downstream_mcp.stores.personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy
-    from umbod.core.connectors.downstream_mcp.stores.personal_tool_access import EncryptedPersonalToolAccessStore
     from umbod.core.connectors.downstream_mcp.management import utc_clock
 
     from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import PersonalOAuthSetupStoreService
 
     personal_database = create_inmemory_runtime().database
     setup = PersonalOAuthSetupStoreService(personal_database, AuthenticatedTextCipher('phase-two-secret'), utc_clock)
-    personal_policies = PersonalToolPolicyStoreService(personal_database, utc_clock, lambda phase: None)
-    cipher = AuthenticatedTextCipher('phase-two-secret')
-    personal_access = EncryptedPersonalToolAccessStore(personal_database, cipher, SavedOAuthPersonalBindingPolicy(cipher))
     configurations = EncryptedPersonalOAuthConfigurationStore(create_inmemory_runtime().database, AuthenticatedTextCipher('phase-two-secret'))
     publishing = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
     events = EventStreamFake()
     activation = ActivationFake()
-    return (DownstreamConnectorFixture(definitions, credentials, catalogs, health, UnusedDiscovery(), activation, publishing, activation, FixedIdGenerator(), AvailableIdentities(), SuccessfulDownstreamMcpProbe(), InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activation, publishing, lambda phase: None, InMemoryPersonalConnectionStore(), configurations, personal_policies, personal_access, events, setup), native_identities), definitions, credentials, catalogs, health, publishing, events)
+    return (DownstreamConnectorFixture(definitions, credentials, catalogs, health, UnusedDiscovery(), activation, publishing, activation, FixedIdGenerator(), AvailableIdentities(), SuccessfulDownstreamMcpProbe(), InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activation, publishing, lambda phase: None, configurations, events, setup), native_identities), definitions, credentials, catalogs, health, publishing, events)
 
 def standard_service() -> tuple[DownstreamConnectorFixture, Any, Any, Any, Any, ConnectorPublishingStoreService, EventStreamFake]:
     return service(ConnectorDefinitionStoreService(create_inmemory_runtime().database, CONNECTOR_DEFINITION_TABLE), EncryptedCredentialStoreService(create_inmemory_runtime().database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('phase-two-secret')), ToolCatalogStoreService(create_inmemory_runtime().database, TOOL_CATALOG_TABLE), ConnectorHealthStoreService(create_inmemory_runtime().database, CONNECTOR_HEALTH_TABLE))
@@ -337,7 +324,7 @@ async def test_update_partial_failure_restores_definition_and_credential() -> No
     assert [event.event_type for event in events.events] == ['connector.discovery.changed']
 
 @pytest.mark.asyncio
-async def test_delete_reports_connector_and_tool_grants_before_mutating() -> None:
+async def test_delete_reports_connector_and_all_capability_grants_before_mutating() -> None:
     database = create_inmemory_runtime().database
     harness = await _database_harness(database, lambda phase: None)
     await harness.unit_of_work.create(_command())
@@ -345,37 +332,75 @@ async def test_delete_reports_connector_and_tool_grants_before_mutating() -> Non
     await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
         "z-connector", (ConnectorPermissionUpdate("alpha", "enabled"),), (),
     ))
-    for group, kind in (("a-tool", "tool"), ("unaffected", "prompt")):
+    for group, kind in (("a-tool", "tool"), ("b-prompt", "prompt")):
         grant = CapabilityPermissionUpdate(ConnectorCapabilityRef("alpha", kind, "search"), "enabled")
         await permissions.update_group_permissions(UpdateGroupPermissionsRequest(group, (), (grant,)))
-    result = await DownstreamConnectorDeleter(database).delete("alpha")
-    assert result == DownstreamConnectorDeleteBlocked("alpha", ("a-tool", "z-connector"))
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        result = await DownstreamConnectorDeleter.delete_in_session(session, "alpha")
+    assert result == DownstreamConnectorDeleteBlocked("alpha", ("a-tool", "b-prompt", "z-connector"))
+    assert (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
+
+
+@pytest.mark.asyncio
+async def test_creation_compensation_checks_tool_but_not_prompt_grants() -> None:
+    database = create_inmemory_runtime().database
+    harness = await _database_harness(database, lambda phase: None)
+    command = _command()
+    await harness.unit_of_work.create(command)
+    permissions = await create_group_permission_store(database)
+    for kind in ("tool", "prompt"):
+        grant = CapabilityPermissionUpdate(ConnectorCapabilityRef("alpha", kind, "search"), "enabled")
+        await permissions.update_group_permissions(UpdateGroupPermissionsRequest(kind, (), (grant,)))
+
+    result = await DownstreamConnectorDeleter(database).compensate_creation(command.definition)
+
+    assert result == DownstreamConnectorDeleteBlocked("alpha", ("tool",))
     assert (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
 
 
 @pytest.mark.asyncio
 async def test_delete_partial_failure_restores_all_already_mutated_state() -> None:
-    base_catalog = ToolCatalogStoreService(create_inmemory_runtime().database, TOOL_CATALOG_TABLE)
-    catalogs = FailOnceProxy(base_catalog, 'delete')
-    (connector_service, _, credentials, _, _, publishing, events) = service(ConnectorDefinitionStoreService(create_inmemory_runtime().database, CONNECTOR_DEFINITION_TABLE), EncryptedCredentialStoreService(create_inmemory_runtime().database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('phase-two-secret')), catalogs, ConnectorHealthStoreService(create_inmemory_runtime().database, CONNECTOR_HEALTH_TABLE))
-    await create_configured(connector_service)
-    await publishing.publish_connector('alpha')
-    with pytest.raises(RuntimeError, match='injected delete failure'):
-        await connector_service.delete('alpha')
-    assert await connector_service.get('alpha') == definition('https://example.test/mcp')
-    assert isinstance(await credentials.get(ConnectorIdQuery(connector_id='alpha')), CredentialFound)
-    assert await publishing.is_published('alpha') is True
-    assert [event.event_type for event in events.events] == ['connector.discovery.changed']
+    database = create_inmemory_runtime().database
+    harness = await _database_harness(database, lambda phase: None)
+    command = _command()
+    await harness.unit_of_work.create(command)
+    await harness.publishing.publish_connector("alpha")
+
+    def fail(phase: str) -> None:
+        if phase == "catalog":
+            raise RuntimeError("injected delete failure")
+
+    with pytest.raises(RuntimeError, match="injected delete failure"):
+        await delete_aggregate(database, "alpha", fail)
+
+    query = ConnectorIdQuery(connector_id="alpha")
+    assert (await harness.definitions.get(query)).definition == command.definition
+    assert isinstance(await harness.credentials.get(query), CredentialFound)
+    assert await harness.publishing.is_published("alpha")
+    assert [entry.event.event_type for entry in await harness.events.list_after(0, 10)] == [
+        "connector.discovery.changed", "connector.publication.changed",
+    ]
+
 
 @pytest.mark.asyncio
 async def test_complete_delete_allows_clean_recreation() -> None:
-    (connector_service, _, _, _, _, publishing, events) = standard_service()
-    await create_configured(connector_service)
-    await publishing.publish_connector('alpha')
-    assert await connector_service.delete('alpha') == definition('https://example.test/mcp')
-    await connector_service.create(StaticBearerCreateConnectorDefinition(display_name='Alpha', capability_description='Manage downstream tools', endpoint_url='https://example.test/mcp', public_path='/mcp/proxies/alpha', bearer_token='recreated'))
-    assert await publishing.is_published('alpha') is False
-    assert await publishing.was_previously_published('alpha') is False
-    assert (await connector_service.catalog('alpha')).found is True
-    assert (await connector_service.health('alpha')).found is True
-    assert [event.event_type for event in events.events] == ['connector.discovery.changed'] * 3
+    database = create_inmemory_runtime().database
+    harness = await _database_harness(database, lambda phase: None)
+    command = _command()
+    await harness.unit_of_work.create(command)
+    await harness.publishing.publish_connector("alpha")
+
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        removed = await DownstreamConnectorDeleter.delete_in_session(session, "alpha")
+
+    assert removed == command.definition
+    await harness.unit_of_work.create(command)
+    query = ConnectorIdQuery(connector_id="alpha")
+    assert not await harness.publishing.is_published("alpha")
+    assert not await harness.publishing.was_previously_published("alpha")
+    assert (await harness.catalogs.get(query)).found
+    assert (await harness.health.get(query)).found
+    assert [entry.event.event_type for entry in await harness.events.list_after(0, 10)] == [
+        "connector.discovery.changed", "connector.publication.changed",
+        "connector.discovery.changed", "connector.discovery.changed",
+    ]

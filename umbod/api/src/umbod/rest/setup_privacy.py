@@ -4,6 +4,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from umbod.rest.authentication.rest_paths import within_namespace
+from umbod.rest.connectors.deletion_reviews import DELETION_REVIEWS_PREFIX
 from umbod.rest.connectors.proposals import PROPOSALS_PREFIX
 from umbod.rest.skills.setup_routes import SKILL_SETUP_PREFIX
 
@@ -11,7 +12,9 @@ from umbod.rest.connectors.portable.setup_errors import setup_not_found
 from umbod.rest.connectors.portable.setup_routes import PORTABLE_SETUP_PREFIX
 
 
-_PRIVATE_SETUP_PREFIXES = (PORTABLE_SETUP_PREFIX, PROPOSALS_PREFIX, SKILL_SETUP_PREFIX, "/connectors/portable/http-setup")
+_PRIVATE_SETUP_PREFIXES = (
+    PORTABLE_SETUP_PREFIX, PROPOSALS_PREFIX, DELETION_REVIEWS_PREFIX, SKILL_SETUP_PREFIX, "/connectors/portable/http-setup",
+)
 
 
 class SetupPrivacyMiddleware:
@@ -29,14 +32,17 @@ class SetupPrivacyMiddleware:
 
     async def _protect_setup_response(self, scope: Scope, receive: Receive, send: Send) -> None:
         headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        deletion_review = within_namespace(get_route_path(scope), f"/api/admin{DELETION_REVIEWS_PREFIX}")
+        if deletion_review:
+            headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         error = setup_not_found()
         detail = (
             {"code": "not_found"}
-            if within_namespace(get_route_path(scope), f"/api/admin{SKILL_SETUP_PREFIX}")
+            if deletion_review or within_namespace(get_route_path(scope), f"/api/admin{SKILL_SETUP_PREFIX}")
             else error.detail
         )
         not_found = JSONResponse({"detail": detail}, status_code=error.status_code, headers=headers)
-        if get_route_path(scope).endswith("/"):
+        if get_route_path(scope).endswith("/") or (deletion_review and scope["query_string"]):
             await not_found(scope, receive, send)
             return
         replaced = False

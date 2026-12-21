@@ -13,6 +13,7 @@ import pytest
 from fastmcp import Client
 
 from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.exposure import change_exposure, visible_search_matches
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
@@ -34,7 +35,6 @@ def personal_clients(
         before = checked(fixture.get("/control"))
         created = checked(alice.post("/api/admin/connectors/mcp/personal-oauth", json={"metadata": {"display_name": "Controlled personal runtime", "capability_description": "Controlled TLS interoperability", "public_path": "/mcp/proxies/runtime-" + uuid4().hex[:20]}, "configuration": {"endpoint_url": ISSUER + "/mcp", "oauth_configuration": {"requested_scopes": ["read"], "client": client_configuration if client_configuration is not None else {"kind": "preconfigured_public", "issuer_url": ISSUER, "client_id": "kind-personal-client"}}}}), 201)
         connector_id = created["connector"]["connector_id"]
-        admin = f"/api/admin/connectors/mcp/{connector_id}"
         try:
             assert_validated_setup(created)
             checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish"))
@@ -49,7 +49,7 @@ def personal_clients(
                 "capabilities": tool_grants(connector_id, "disabled", (*INITIAL_TOOLS, "post_invoice")),
             })
             checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish"))
-            checked(alice.delete(admin), 204)
+            delete_downstream(alice, connector_id)
 
 
 def assert_validated_setup(overview: dict[str, Any]) -> None:

@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { resolve } from '$app/paths';
-  import { accessPaths } from '#lib/workspace/access-navigation.js';
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import { page } from '$app/state';
   import type { BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
@@ -19,7 +17,7 @@
   import { mcpRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
 
-  import ModalShell from '#lib/components/shared/ModalShell.svelte';
+  import ConnectorDeletionModal from '#lib/components/admin/connectors/ConnectorDeletionModal.svelte';
   import AdminSidebarActionMenu from '#lib/components/admin/shared/AdminSidebarActionMenu.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
@@ -36,9 +34,8 @@
   import PersonalOAuthSetupDialog from '../personal-mcp-servers/PersonalOAuthSetupDialog.svelte';
   import { useToast } from '#lib/components/feedback/index.js';
   let { connectors, selected: loadedDetail, catalog, promptCatalog, resourceCatalog, invocationPolicies = [], form, state, unifiedRows, unavailableKinds }: { unifiedRows?: readonly UnifiedConnectorRow[]; unavailableKinds?: readonly UnifiedConnectorKind[]; connectors: DownstreamMcpConnectorSummary[]; selected?: DownstreamMcpConnector; catalog?: DownstreamMcpToolList; promptCatalog?: PromptCatalogData; resourceCatalog?: ResourceCatalogData; invocationPolicies?: InvocationPolicyTool[]; form?: { message?: string; status?: string; mode?: string; values?: DownstreamMcpCreateValues }; state: DownstreamMcpWorkspaceState } = $props();
-  const confirmation = $derived(state.modal === 'delete');
   const toast = useToast();
-  const currentConnectors = $derived(connectors.map((connector) => ({ ...connector, publication_status: state.operations.publicationStatuses.get(connector.connector_id) ?? connector.publication_status })));
+  const currentConnectors = $derived(state.operations.deletionCompleted ? [] : connectors.map((connector) => ({ ...connector, publication_status: state.operations.publicationStatuses.get(connector.connector_id) ?? connector.publication_status })));
   const detailSelected = $derived(loadedDetail ? { ...loadedDetail, publication_status: state.operations.publicationStatuses.get(loadedDetail.connector_id) ?? loadedDetail.publication_status } : undefined);
   const selected = $derived(currentConnectors.find((connector) => connector.connector_id === state.selectedConnectorId) ?? currentConnectors[0]);
   const selectedDetailReady = $derived(detailSelected?.connector_id === selected?.connector_id && !state.detailLoading && !state.detailFailed);
@@ -55,29 +52,20 @@
     return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
 
-  function mutationSubmit(action: 'refresh' | 'delete', connectorName: string): SubmitFunction {
-    return ({ onComplete }) => {
-      onComplete(state.finishSubmit);
-      if (action === 'delete') state.beginSubmit();
-      return async ({ result, update }) => {
-        try {
-          if (result.type === 'redirect') {
-            if (action === 'delete') state.close();
-            toast.success(action === 'refresh' ? `Refreshed discovery for ${connectorName}` : `${connectorName} deleted`);
-          } else if (result.type === 'failure') {
-            if (!isRecord(result.data) || !['failed', 'network', 'stale', 'conflict', 'authentication', 'invalid', 'unhealthy'].includes(String(result.data.status)) || typeof result.data.message !== 'string') {
-              throw new Error(`Invalid ${action} MCP proxy connector result`);
-            }
-            if (result.data.status === 'unhealthy') toast.warning(result.data.message);
-            else if (result.data.status === 'failed' || result.data.status === 'network') toast.error(result.data.message);
-          } else {
-            throw new Error(`Unexpected ${action} MCP proxy connector result`);
-          }
-          await update();
-        } finally {
-          if (action === 'delete' && result.type !== 'redirect') state.finishSubmit();
+  function discoverySubmit(connectorName: string): SubmitFunction {
+    return () => async ({ result, update }): Promise<void> => {
+      if (result.type === 'redirect') {
+        toast.success(`Refreshed discovery for ${connectorName}`);
+      } else if (result.type === 'failure') {
+        if (!isRecord(result.data) || !['failed', 'network', 'stale', 'conflict', 'authentication', 'invalid', 'unhealthy'].includes(String(result.data.status)) || typeof result.data.message !== 'string') {
+          throw new Error('Invalid discovery MCP proxy connector result');
         }
-      };
+        if (result.data.status === 'unhealthy') toast.warning(result.data.message);
+        else if (result.data.status === 'failed' || result.data.status === 'network') toast.error(result.data.message);
+      } else {
+        throw new Error('Unexpected discovery MCP proxy connector result');
+      }
+      await update();
     };
   }
   const credentialNames = { bearer: 'Bearer token', basic: 'Basic auth credential', custom: 'Custom header credential' } as const;
@@ -105,30 +93,33 @@
 {:else}
 <PublicationConfirmationModal
   open={Boolean(state.operations.pending)}
-  title={state.operations.pending ? `${state.operations.pending.action === 'publish' ? 'Publish' : state.operations.pending.action === 'unpublish' ? 'Unpublish' : 'Delete'} ${state.operations.pending.name}?` : ''}
-  message={state.operations.pending && state.operations.pending.action !== 'delete' && connectors.find((connector) => connector.connector_id === state.operations.pending?.id)?.authorization_mode === 'shared' ? `Please confirm that you want to ${state.operations.pending.action} the MCP proxy connector ${state.operations.pending.name}.` : state.operations.pending?.action === 'delete' ? 'This permanently removes the server and saved local authorizations and policy. Existing connector and tool grants must be removed explicitly in Permissions first; deletion never removes grants automatically. Remote tokens are not revoked.' : 'After catalogue reload, withdrawal prevents new selection. It does not revoke remote tokens or disconnect owners.'}
-  confirmLabel={state.operations.pending?.action === 'delete' ? 'Delete server' : state.operations.pending?.action === 'unpublish' ? 'Unpublish' : 'Publish'}
+  title={state.operations.pending ? `${state.operations.pending.action === 'publish' ? 'Publish' : 'Unpublish'} ${state.operations.pending.name}?` : ''}
+  message={state.operations.pending && connectors.find((connector) => connector.connector_id === state.operations.pending?.id)?.authorization_mode === 'shared' ? `Please confirm that you want to ${state.operations.pending.action} the MCP proxy connector ${state.operations.pending.name}.` : 'After catalogue reload, withdrawal prevents new selection. It does not revoke remote tokens or disconnect owners.'}
+  confirmLabel={state.operations.pending?.action === 'unpublish' ? 'Unpublish' : 'Publish'}
   onconfirm={state.confirmPublication}
   oncancel={state.cancelPublication}
 />
 {/if}
-{#if confirmation && selected}
-  <ModalShell title="Delete connector?" titleId="confirm-title" descriptionId="confirm-description" close={state.close} closeDisabled={state.submitting} role="alertdialog" --modal-width="28rem" --modal-overflow="auto">
-    <p id="confirm-description" class="deletion-description">This permanently removes the connector and its discovered catalog.</p>
-    <form method="POST" data-operation={state.modal} use:browserSubmit={mutationSubmit('delete', selected.display_name)}>
-      <input type="hidden" name="connectorId" value={selected.connector_id} />
-      <footer class="deletion-actions">
-        <Button variant="secondary" type="button" data-dialog-cancel disabled={state.submitting} onclick={state.close}>Cancel</Button>
-        <Button type="submit" variant="danger" disabled={state.submitting}>{state.submitting ? 'Working…' : 'Confirm'}</Button>
-      </footer>
-    </form>
-  </ModalShell>
+{#if selected && state.operations.deletionId === selected.connector_id}
+  {@const target = selected}
+  {#key target.connector_id}
+    <ConnectorDeletionModal
+      connectorKind="downstream_mcp"
+      connectorId={target.connector_id}
+      onclose={state.closeDeletion}
+      ondeleted={() => {
+        toast.success(`${target.display_name} deleted`);
+        void state.operations.refreshAfterDeletion(target.connector_id);
+      }}
+    />
+  {/key}
 {/if}
 {#if form?.message && (form.status === 'stale' || form.status === 'conflict' || form.status === 'authentication' || form.status === 'invalid')}<p class="feedback" role="alert">{form.message}</p>{/if}
 {#if state.operations.busy}<p role="status" class="feedback">Updating MCP connector…</p>{/if}
-{#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href={resolve(accessPaths.connectors)}>Permissions</a></p>{/if}
-{#if state.operations.blocked}<Button onclick={state.operations.reload}>Reload servers</Button>{/if}
-{#if !state.operations.blocked}
+{#if state.operations.message}<p role="alert" class="feedback">{state.operations.message}</p>{/if}
+{#if state.operations.blocked && !state.operations.busy}<Button onclick={state.operations.reload}>Reload servers</Button>{/if}
+{:else}<p role="alert">Administration access was lost. Sign in again before reloading this page.</p>{/if}
+{#if state.operations.deletionCompleted || (!state.operations.blocked && !state.operations.authenticationLost)}
 <UnifiedConnectorWorkspace kind="mcp" items={sidebarConnectors} selectedId={selected?.connector_id} {unifiedRows} {unavailableKinds} detailLabel="Selected MCP connector detail" rowForItem={(item: UnifiedConnectorRow) => item} onselect={(connector) => state.selectConnector(connector.id)}>
    {#snippet actions(item)}
     {#if selected && item.id === selected.connector_id}
@@ -141,7 +132,7 @@
           {#if selected.authorization_mode === 'shared'}
             <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked} onclick={(event) => state.open('configure', event.currentTarget, detailSelected)}>Configure</Button>
             <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked} onclick={(event) => state.openCapabilityDescription(selected.connector_id, event.currentTarget)}>Edit capability description</Button>
-            <form method="POST" data-operation="refresh" use:browserSubmit={mutationSubmit('refresh', selected.display_name)}>
+            <form method="POST" data-operation="refresh" use:browserSubmit={discoverySubmit(selected.display_name)}>
               <input type="hidden" name="connectorId" value={selected.connector_id}/>
               <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="submit" disabled={state.operations.locked}>Refresh discovery</Button>
             </form>
@@ -149,11 +140,7 @@
           {#if selected.publication_status === 'published' || state.operations.canPublish(selected)}
             <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked} onclick={() => state.requestPublication(selected)}>{selected.publication_status === 'published' ? 'Unpublish' : 'Publish'}</Button>
           {/if}
-          {#if selected.authorization_mode === 'personal'}
-            <Button variant="unstyled" class="downstream-mcp-menu-item danger-text" role="menuitem" type="button" disabled={state.operations.locked} onclick={() => state.operations.request('delete', selected.connector_id, selected.display_name)}>Delete</Button>
-          {:else}
-            <Button variant="unstyled" class="downstream-mcp-menu-item danger-text" role="menuitem" type="button" disabled={state.operations.locked} onclick={(event) => state.open('delete', event.currentTarget)}>Delete</Button>
-          {/if}
+          <Button variant="unstyled" class="downstream-mcp-menu-item danger-text" role="menuitem" type="button" disabled={state.operations.locked} onclick={(event) => state.requestDeletion(selected.connector_id, event.currentTarget)}>Delete</Button>
         {/snippet}
       </AdminSidebarActionMenu>
     {/if}
@@ -256,13 +243,10 @@
  {/snippet}
 </UnifiedConnectorWorkspace>
 {/if}
-{:else}<p role="alert">Administration access was lost. Sign in again before reloading this page.</p>{/if}
 <style>
   :global(button.downstream-mcp-menu-item:not(:disabled)) { cursor: pointer; }
   :global(button.downstream-mcp-menu-item:disabled) { cursor: not-allowed; }
   .tools h3 { color: var(--admin-ink); font-size: 1rem; margin: 0 0 .875rem; }
-  .deletion-description { color: var(--admin-muted); font-size: 14px; line-height: 1.55; margin: 1rem 0 1.5rem; }
-  .deletion-actions { border-top: 1px solid var(--admin-border); display: flex; flex-wrap: wrap; gap: .7rem; justify-content: flex-end; padding-top: 1rem; }
   :global(.downstream-mcp-menu-item.danger-text[role='menuitem']) { color: var(--admin-danger-text); }
   .feedback { background: var(--admin-soft); border: 1px solid var(--admin-border); border-radius: var(--admin-radius); color: var(--admin-muted); font-size: 14px; line-height: 1.55; padding: 1rem; }
   .feedback[role='alert'] { background: var(--admin-danger-bg); border-color: var(--admin-danger-border); color: var(--admin-danger-text); }

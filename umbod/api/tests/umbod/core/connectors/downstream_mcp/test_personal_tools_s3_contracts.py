@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities.domain import CapabilityIdentity
-from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
+from tests.support.downstream_mcp_aggregates import delete_aggregate
 from umbod.core.connectors.downstream_mcp.models import DiscoveredTool, DiscoveredToolWithoutOutputSchema, ToolIdentity
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeTarget, PersonalRuntimeUnavailable, PersonalToolInventory
@@ -170,7 +170,7 @@ async def assert_stale_observation_save_rejects_revocation(runtime_case: Runtime
         async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.delete(CONNECTOR_PERMISSION_TABLE, DeleteQuery(NoFilter()))
     elif revocation == "delete":
-        await runtime_case.bundle.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
+        await delete_aggregate(runtime_case.database, "personal")
     else:
         from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import install_authorization
         from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
@@ -342,9 +342,6 @@ async def test_policy_concurrent_compare_and_swap_has_exactly_one_winner(runtime
 
 @pytest.mark.asyncio
 async def test_aggregate_delete_fault_restores_policy_and_owner_observation(runtime_case: RuntimeCase) -> None:
-    from umbod.core.configuration.persistence import AuthenticatedTextCipher
-    from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUnitOfWorkService
-
     policy = await replace_policy(runtime_case, (approved_tool("read"),))
     await enable_tool(runtime_case, "read")
     await save_matches(runtime_case, policy)
@@ -353,9 +350,8 @@ async def test_aggregate_delete_fault_restores_policy_and_owner_observation(runt
         if phase == "definition":
             raise RuntimeError("injected")
 
-    unit_of_work = DownstreamConnectorUnitOfWorkService(runtime_case.database, AuthenticatedTextCipher("runtime-secret"), fail, lambda: runtime_case.query.now)
     with pytest.raises(RuntimeError, match="injected"):
-        await unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
+        await delete_aggregate(runtime_case.database, "personal", fail)
     assert await runtime_case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal")) == policy
     assert len(await read_available(runtime_case.bundle, runtime_case.query)) == 1
 
@@ -426,25 +422,3 @@ async def test_personal_publication_checks_approved_names_but_allows_catalogue_f
     with pytest.raises(PublicToolNameConflictError):
         await publisher.publish("personal")
     assert not await bundle.publishing.is_published("personal")
-
-
-@pytest.mark.asyncio
-async def test_detached_inmemory_unit_of_work_snapshots_personal_tool_stores(runtime_case: RuntimeCase) -> None:
-    from umbod.core.connectors.downstream_mcp.management import InMemoryDownstreamConnectorUnitOfWork
-
-    bundle = runtime_case.bundle
-    policy = await replace_policy(runtime_case, (approved_tool("read"),))
-    await enable_tool(runtime_case, "read")
-    await save_matches(runtime_case, policy)
-
-    def fail(phase: str) -> None:
-        if phase == "definition":
-            raise RuntimeError("injected")
-
-    from umbod.core.messaging.stores.event_stream import DatabaseEventStream
-
-    unit_of_work = InMemoryDownstreamConnectorUnitOfWork(bundle.definitions, bundle.credentials, bundle.catalogs, bundle.health, bundle.activations, bundle.publishing, fail, bundle.personal_connections, bundle.personal_oauth_configurations, bundle.personal_tool_policies, bundle.personal_tool_access, DatabaseEventStream(runtime_case.database), bundle.personal_oauth_setup)
-    with pytest.raises(RuntimeError, match="injected"):
-        await unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
-    assert await bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal")) == policy
-    assert len(await read_available(bundle, runtime_case.query)) == 1

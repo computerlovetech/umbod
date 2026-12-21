@@ -88,6 +88,7 @@ from umbod.rest.connectors.portable import (
 )
 from umbod.rest.connectors.portable.diagnostics import install_portable_diagnostics
 from umbod.portable_runtime import open_admin_portable_runtime
+from umbod.rest.connectors.deletion_reviews import router as deletion_reviews_router
 from umbod.rest.connectors.proposals import router as proposals_router
 from umbod.rest.setup_privacy import SetupPrivacyMiddleware
 from umbod.rest.connectors.portable.setup_routes import router as portable_setup_router
@@ -217,6 +218,7 @@ def _mount_admin_app(
     admin_router.include_router(agent_behaviour_router)
     admin_router.include_router(admin_activity_router)
     admin_router.include_router(oauth_router)
+    admin_router.include_router(deletion_reviews_router)
     admin_router.include_router(proposals_router)
     admin_router.include_router(portable_setup_router)
     admin_router.include_router(downstream_mcp_connector_router)

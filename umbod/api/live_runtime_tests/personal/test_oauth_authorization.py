@@ -3,11 +3,11 @@ from uuid import uuid4
 
 import httpx2
 
+from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
 
-
+@pytest.mark.live_signed_identity
 def test_personal_setup_rejects_private_provider_before_publication(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
@@ -45,9 +45,10 @@ def test_personal_setup_rejects_private_provider_before_publication(
             assert client.post(personal_url + "/oauth/attempts", json={}).status_code == 404
             assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()["publication_status"] == "unpublished"
         finally:
-            assert client.delete(admin_url).status_code == 204
+            delete_downstream(client, connector_id)
 
 
+@pytest.mark.live_development
 def test_personal_authorization_callback_is_public_but_state_bound_and_secret_free(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:

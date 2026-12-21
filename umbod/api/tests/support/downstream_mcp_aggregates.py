@@ -7,7 +7,9 @@ from umbod.core.activation import ActivationStore, create_capability_activation_
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.management import (
     CreateDownstreamConnectorAggregate,
+    DeleteDownstreamConnectorAggregate,
     DownstreamConnectorUnitOfWork,
+    no_downstream_connector_mutation_fault,
     DownstreamConnectorUnitOfWorkService,
     PreservePublication,
     ReconcileActivation,
@@ -16,6 +18,7 @@ from umbod.core.connectors.downstream_mcp.management import (
     ReplaceHealth,
     utc_clock,
 )
+from umbod.core.connectors.downstream_mcp.management.aggregate_unit_of_work import delete_downstream_in_session
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorHealthy,
     StaticBearerConnectorDefinition,
@@ -49,9 +52,17 @@ from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import (
     PersonalOAuthSetupStoreService,
 )
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
-from umbod.core.persistence import Database
+from umbod.core.persistence import Database, TransactionMode
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.publishing.factories import create_connector_publishing_store
+
+
+async def delete_aggregate(
+    database: Database, connector_id: str,
+    fault: Callable[[str], None] = no_downstream_connector_mutation_fault,
+) -> None:
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await delete_downstream_in_session(session, DeleteDownstreamConnectorAggregate(connector_id=connector_id), fault)
 
 
 class AggregateHarness(Protocol):

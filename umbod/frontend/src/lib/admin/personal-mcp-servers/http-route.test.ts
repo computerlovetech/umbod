@@ -137,17 +137,12 @@ describe('personal server HTTP port contract', () => {
       configuration: { endpoint_url: settings.endpoint_url, auth_mode: settings.auth_mode, header_type: 'bearer' }
     });
   });
-  test.each(['shared', 'personal'] as const)('generic publication, withdrawal and deletion support %s through common endpoints', async (mode) => {
-    const { api, request } = harness((path, init) => {
-      if (init.method === 'POST') return { connector_id: mode, publication_status: path.endsWith('/publish') ? 'published' : 'unpublished' };
-      if (init.method === 'DELETE') return undefined;
-      return { ...serverFixture(mode), authorization_mode: mode, auth_mode: mode === 'personal' ? 'oauth' : 'none' };
-    });
+  test.each(['shared', 'personal'] as const)('generic publication and withdrawal support %s through common endpoints', async (mode) => {
+    const { api, request } = harness((path) => ({ connector_id: mode, publication_status: path.endsWith('/publish') ? 'published' : 'unpublished' }));
     await api.publication.change('downstream_mcp', mode, 'publish');
     await api.publication.change('downstream_mcp', mode, 'unpublish');
-    await api.downstreamMcpConnectors.delete(mode);
     const writes = request.mock.calls.filter(([, init]) => init?.method !== 'GET');
-    expect(writes.map(([path, init]) => [init?.method, path])).toEqual([['POST', `/api/admin/connectors/downstream_mcp/${mode}/publish`], ['POST', `/api/admin/connectors/downstream_mcp/${mode}/unpublish`], ['DELETE', `/api/admin/connectors/mcp/${mode}`]]);
+    expect(writes.map(([path, init]) => [init?.method, path])).toEqual([['POST', `/api/admin/connectors/downstream_mcp/${mode}/publish`], ['POST', `/api/admin/connectors/downstream_mcp/${mode}/unpublish`]]);
     expect(writes.every(([, init]) => init?.body === undefined)).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import httpx2
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 
@@ -45,7 +46,6 @@ def personal_policy_client(
         assert created.status_code == 201
         overview = created.json()
         connector_id = overview["connector"]["connector_id"]
-        admin_url = f"/api/admin/connectors/mcp/{connector_id}"
         try:
             assert CLIENT_SECRET not in created.text
             assert overview["connector"]["credential_configured"] is False
@@ -74,4 +74,4 @@ def personal_policy_client(
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             })
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200
-            assert client.delete(admin_url).status_code == 204
+            delete_downstream(client, connector_id)

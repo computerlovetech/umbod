@@ -1,10 +1,8 @@
 import { resolve } from '$app/paths';
 import type { ResolvedPathname } from '$app/types';
-import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { PortableRevisionPin } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { connectorWorkspaceHref, connectorWorkspaceRoutes, portableRow, type PortableConnectorRow, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
-import { portableAccessFailure } from './portable-runtime-feedback.js';
 import { PortableToolsState } from './portable-tools-state.svelte.js';
 import { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
 import { PortableConfigurationState } from './portable-configuration-state.svelte.js';
@@ -31,9 +29,7 @@ type PendingPublication = Readonly<{ connectorId: string; connectorName: string;
 export class PortableConnectorWorkspaceState {
   #actionMenuConnectorId = $state<string>();
   #pendingPublication = $state.raw<PendingPublication>();
-  #pendingDeletion = $state.raw<PortableConnectorRow>();
-  #deletionRequest = $state.raw<AbortController>();
-  #deletionError = $state<string>();
+  #pendingDeletion = $state<string>();
   #deletedId = $state<string>();
   readonly configuration: PortableConfigurationState | undefined;
   readonly configurationWizard: PortableConfigurationWizardState | undefined;
@@ -44,11 +40,9 @@ export class PortableConnectorWorkspaceState {
 
   get actionMenuConnectorId(): string | undefined { return this.#actionMenuConnectorId; }
   get pendingPublication(): PendingPublication | undefined { return this.#pendingPublication; }
-  get pendingDeletion(): PortableConnectorRow | undefined { return this.#pendingDeletion; }
-  get deleting(): boolean { return this.#deletionRequest !== undefined; }
-  get deletionError(): string | undefined { return this.#deletionError; }
+  get pendingDeletion(): string | undefined { return this.#pendingDeletion; }
   get canDelete(): boolean {
-    return this.selectedId !== undefined && !this.deleting && !this.#pendingPublication &&
+    return this.selectedId !== undefined && !this.#pendingDeletion && !this.#pendingPublication &&
       !this.configurationWizard?.saving && !this.#configurationBusy && !this.runtime?.writing && !this.revision?.busy;
   }
   get selectedId(): string | undefined {
@@ -161,40 +155,22 @@ export class PortableConnectorWorkspaceState {
   };
 
   requestDeletion = (row: PortableConnectorRow): void => {
-    if (!this.canDelete || this.#pendingDeletion || row.id !== this.selectedId) return;
-    this.#pendingDeletion = row;
+    if (!this.canDelete || row.id !== this.selectedId) return;
+    this.#pendingDeletion = row.id;
     this.closeActionMenu();
   };
 
-  cancelDeletion = (): string | undefined => {
-    if (this.deleting) return undefined;
-    const id = this.#pendingDeletion?.id;
+  closeDeletion = (): string | undefined => {
+    const id = this.#pendingDeletion;
     this.#pendingDeletion = undefined;
-    this.#deletionError = undefined;
     return id;
   };
 
-  confirmDeletion = async (): Promise<ResolvedPathname | undefined> => {
-    const pending = this.#pendingDeletion;
-    if (!pending || !this.canDelete) return undefined;
-    const request = new AbortController();
-    this.#deletionRequest = request;
-    this.#deletionError = undefined;
-    try {
-      await this.api.delete(pending.id, request.signal);
-    } catch (error) {
-      if (request.signal.aborted) return undefined;
-      if (!(error instanceof HttpError && error.status === 404)) {
-        this.#deletionError = deletionFailureMessage(error);
-        return undefined;
-      }
-    } finally {
-      this.#deletionRequest = undefined;
-    }
-    if (request.signal.aborted) return undefined;
-    this.cancelDeletion();
+  completeDeletion = (): ResolvedPathname | undefined => {
+    const id = this.closeDeletion();
+    if (!id || id !== this.selectedId) return undefined;
     for (const { editor } of this.editors) editor.close();
-    this.#deletedId = pending.id;
+    this.#deletedId = id;
     const next = this.items[0] ?? this.data.unifiedRows.find((row) => row.kind !== 'portable');
     return next ? connectorWorkspaceHref(next, this.requestedCapability) : resolve(connectorWorkspaceRoutes.portable);
   };
@@ -208,21 +184,11 @@ export class PortableConnectorWorkspaceState {
 
   dispose = (): void => {
     this.cancelPublication();
-    this.#deletionRequest?.abort();
+    this.closeDeletion();
     this.revision?.dispose();
     this.configuration?.dispose();
     this.runtime?.dispose();
     this.tools?.dispose();
     for (const { editor } of this.editors) editor.close();
   };
-}
-
-function deletionFailureMessage(error: unknown): string {
-  const accessFailure = portableAccessFailure(error);
-  if (accessFailure === 'expired') return 'Sign in again to delete this connector.';
-  if (accessFailure === 'denied') return 'You do not have permission to delete this connector.';
-  if (error instanceof HttpError && error.status === 409) {
-    return 'Remove this connector’s connector and tool grants in Permissions before deleting it.';
-  }
-  return 'Could not confirm deletion. Try again.';
 }

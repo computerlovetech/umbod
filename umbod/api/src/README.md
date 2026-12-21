@@ -18,6 +18,7 @@ description: API, MCP, CLI, and shared application services.
 - [Async lifecycle](umbod/async_lifecycle.py) — Cleanup completion under repeated task and AnyIO cancellation.
 - [Shared logging](umbod/logging.py) — Failure signal composition, logging receivers, and bounded JSON output.
 - [Log adapters](umbod/log_adapters.py) — Per-logger translation of dependency messages into structured events or protected omissions.
+- [Standalone assets](umbod/standalone_assets.py) — Resolves packaged review pages before source-checkout builds for browser and MCP App delivery.
 - [Hosting](umbod/hosting/README.md) — Service startup.
 - [Infrastructure](umbod/infrastructure/README.md) — External adapters.
 - [Messaging](messaging/README.md) — Events.

@@ -32,7 +32,7 @@ async def test_future_history_blocks_startup_without_schema_changes(
     await preparation.execute()
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
-            "INSERT INTO __umbod_migrations (version, name) VALUES (6, 'future')"
+            "INSERT INTO __umbod_migrations (version, name) VALUES (7, 'future')"
         )
         connection.execute("DROP TABLE messaging_checkpoints")
 
@@ -42,7 +42,7 @@ async def test_future_history_blocks_startup_without_schema_changes(
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute(
             "SELECT version FROM __umbod_migrations ORDER BY version"
-        ).fetchall() == [(1,), (2,), (3,), (4,), (5,), (6,)]
+        ).fetchall() == [(1,), (2,), (3,), (4,), (5,), (6,), (7,)]
         assert not connection.execute(
             "PRAGMA table_info(messaging_checkpoints)"
         ).fetchall()

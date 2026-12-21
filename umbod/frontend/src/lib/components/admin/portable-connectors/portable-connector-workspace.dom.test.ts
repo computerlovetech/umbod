@@ -4,6 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import { SvelteURL } from 'svelte/reactivity';
 import type { beforeNavigate } from '$app/navigation';
 import { afterEach, expect, test, vi } from 'vitest';
+import { stubDeletionReview } from '#lib/components/deletion-review/workspace.test-support.js';
 import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import type { ConnectorConfigurationCheckResult } from '#lib/admin/connectors.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
@@ -31,7 +32,8 @@ vi.mock('$app/navigation', () => ({
     if (navigation.url) navigation.url.search = new URL(target, navigation.url).search;
   }
 }));
-vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({ error: vi.fn() }) }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({ error: toastError }) }));
 
 const selected = portableRow(submittedConnector);
 const activeRevision = revisionPair.expected_active_revision_id;
@@ -84,6 +86,8 @@ afterEach(async (): Promise<void> => {
   component = undefined;
   document.body.replaceChildren();
   navigation.beforeNavigate.mockClear();
+  toastError.mockClear();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -141,7 +145,6 @@ function show(
         inspectRevision: async () => { throw new Error('Unexpected revision inspection'); },
         applyRevision: async () => { throw new Error('Unexpected revision write'); },
         publication: { change: async () => { throw new Error('Unexpected publication write'); } },
-        delete: async () => { throw new Error('Unexpected connector deletion'); },
         ...apiOverrides
       },
       data: {
@@ -1131,56 +1134,66 @@ async function requestDeletion(): Promise<void> {
   await openActions();
   expect(button('Delete')?.getAttribute('role')).toBe('menuitem');
   press('Delete');
-  await tick();
-  expect(element('dialog[open][role="alertdialog"] h2').textContent).toBe(`Delete ${selected.name}?`);
+  await afterPendingUpdates(() => expect(dialogButton('Permanently delete connector')).toBeDefined());
 }
 
 test('canceling portable connector deletion keeps the selected connector and restores focus', async (): Promise<void> => {
-  const remove = vi.fn<PortableConnectors['delete']>();
-  const { navigate } = show(async () => toolsResponse, 'tools', { delete: remove });
+  const { decide } = stubDeletionReview('portable', selected.id);
+  const { navigate } = show(() => Promise.resolve(toolsResponse));
   await requestDeletion();
-  expect(document.activeElement).toBe(button('Cancel'));
-  press('Cancel');
+  press('Cancel deletion');
   await afterPendingUpdates(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
-  expect(remove).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/decision$/), expect.objectContaining({ method: 'POST' }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith({ decision: 'cancel' });
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(element('ul[aria-label="Connectors"] [aria-pressed="true"]').textContent).toContain(selected.name);
   expect(navigate).not.toHaveBeenCalled();
 });
 
-test('confirmed deletion removes a configured portable connector and selects the next connector', async (): Promise<void> => {
-  const deletion = Promise.withResolvers<void>();
-  const remove = vi.fn<PortableConnectors['delete']>().mockReturnValue(deletion.promise);
-  const { navigate } = show(async () => toolsResponse, 'tools', { delete: remove }, { ...selected, configured: true });
+test('reviewed deletion removes a configured portable connector and selects the next connector', async (): Promise<void> => {
+  const { prepare, decide } = stubDeletionReview('portable', selected.id);
+  const { navigate } = show(() => Promise.resolve(toolsResponse), 'tools', {}, { ...selected, configured: true });
   await requestDeletion();
-  press('Delete connector');
-  await tick();
-  expect(button('Cancel')?.disabled).toBe(true);
-  expect(button('Delete connector')?.disabled).toBe(true);
+  expect(prepare).toHaveBeenCalledExactlyOnceWith({ connector_kind: 'portable', connector_id: `portable:${selected.id}` });
+  expect(decide).not.toHaveBeenCalled();
   expect(element('ul[aria-label="Connectors"] [aria-pressed="true"]').textContent).toContain('Portable · Configured');
-  expect(remove).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal));
-  deletion.resolve();
+  press('Permanently delete connector');
   await afterPendingUpdates(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=tools', { invalidateAll: true, replaceState: true }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith({ decision: 'approve' });
   expect(document.querySelector('dialog')).toBeNull();
   expect(document.querySelector('ul[aria-label="Connectors"]')?.textContent).not.toContain(selected.name);
 });
 
 test('returns to the prefixed portable workspace after removing its last connector', async (): Promise<void> => {
-  const remove = vi.fn<PortableConnectors['delete']>().mockResolvedValue(undefined);
-  const { navigate } = show((): Promise<PortableConnectorTools> => Promise.resolve(toolsResponse), 'tools', { delete: remove }, selected, [selected]);
+  stubDeletionReview('portable', selected.id);
+  const { navigate } = show(() => Promise.resolve(toolsResponse), 'tools', {}, selected, [selected]);
   await requestDeletion();
   const resolve = vi.spyOn(paths, 'resolve').mockReturnValueOnce('/embedded/admin/portable-connectors');
-  press('Delete connector');
+  press('Permanently delete connector');
   await afterPendingUpdates(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/embedded/admin/portable-connectors', { invalidateAll: true, replaceState: true }));
   expect(resolve).toHaveBeenCalledWith('admin/portable-connectors');
-  expect(remove).toHaveBeenCalledOnce();
 });
 
-test('a connector with grants remains selected when deletion is rejected', async (): Promise<void> => {
-  const remove = vi.fn<PortableConnectors['delete']>().mockRejectedValue(new HttpError(409, 'Conflict', { detail: { code: 'portable_connector_has_grants' } }));
-  const { navigate } = show(async () => toolsResponse, 'tools', { delete: remove });
+test('a failed refresh reports the completed deletion and keeps the removed connector out of the list', async (): Promise<void> => {
+  stubDeletionReview('portable', selected.id);
+  const { navigate } = show(() => Promise.resolve(toolsResponse));
+  navigate.mockRejectedValueOnce(new Error('Refresh failed'));
   await requestDeletion();
-  press('Delete connector');
-  await afterPendingUpdates(() => expect(element('dialog[open] [role="alert"]').textContent).toContain('in Permissions'));
+  press('Permanently delete connector');
+  await afterPendingUpdates(() => expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/deleted.*refresh/i)));
+  expect(document.querySelector('ul[aria-label="Connectors"]')?.textContent).not.toContain(selected.name);
+});
+
+test('a connector with grants remains selected when review preparation is rejected', async (): Promise<void> => {
+  const { prepare, decide } = stubDeletionReview('portable', selected.id);
+  prepare.mockResolvedValueOnce(Response.json({ detail: { code: 'connector_has_grants' } }, { status: 409 }));
+  const { navigate } = show(() => Promise.resolve(toolsResponse));
+  await openActions();
+  press('Delete');
+  await afterPendingUpdates(() => expect(element('dialog[open] [role="alert"]').textContent).toContain('permission grants'));
+  expect(dialogButton('Permanently delete connector')).toBeUndefined();
   expect(element('ul[aria-label="Connectors"] [aria-pressed="true"]').textContent).toContain(selected.name);
+  expect(decide).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
 });
 

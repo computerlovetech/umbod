@@ -19,6 +19,7 @@ def test_administrator_defaults_use_separate_hosting() -> None:
         "host": "127.0.0.1",
         "port": 8013,
         "base_url": "http://localhost:8013",
+        "trusted_app_client_ids": (),
     }
     assert AppConfig().mcp_administrator.model_dump() == expected
     assert load_app_config_without_env_file().mcp_administrator.model_dump() == expected
@@ -36,7 +37,8 @@ def test_administrator_environment_maps_and_exports_dedicated_settings(
     for field, value in expected.items():
         monkeypatch.setenv(f"UMBOD_MCP_ADMINISTRATOR_{field.upper()}", str(value))
     config = load_app_config_without_env_file()
-    assert config.mcp_administrator.model_dump() == expected
+    expected["trusted_app_client_ids"] = []
+    assert config.mcp_administrator.model_dump(mode="json") == expected
     assert safe_app_config_dump(config)["mcp_administrator"] == expected
     inspected = {
         entry.variable: entry.value
@@ -135,6 +137,19 @@ def test_environment_explicitly_opts_in_to_shared_hosting(monkeypatch: pytest.Mo
 def test_default_administrator_listener_rejects_public_port_collision() -> None:
     with pytest.raises(ValueError, match="MCP administrator port must be distinct"):
         AppConfig.model_validate({"mcp": {"port": 8013}})
+
+
+@pytest.mark.parametrize("hosting", ["shared", "separate"])
+def test_operator_can_trust_a_dedicated_app_client(monkeypatch: pytest.MonkeyPatch, hosting: str) -> None:
+    monkeypatch.setenv("UMBOD_MCP_ADMINISTRATOR_HOSTING", hosting)
+    monkeypatch.setenv("UMBOD_MCP_ADMINISTRATOR_TRUSTED_APP_CLIENT_IDS", '["https://host.example/client.json"]')
+    assert load_app_config_without_env_file().mcp_administrator.trusted_app_client_ids == ("https://host.example/client.json",)
+
+
+@pytest.mark.parametrize("client", ["", "shared-proxy", "http://localhost/client", "https://host.example", "https://host.example/c?secret"])
+def test_trusted_app_clients_require_metadata_urls(client: str) -> None:
+    with pytest.raises(ValueError, match="trusted_app_client_ids"):
+        McpAdministratorConfig(trusted_app_client_ids=(client,))
 
 
 def test_unknown_hosting_mode_is_rejected() -> None:

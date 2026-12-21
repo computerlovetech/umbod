@@ -22,9 +22,7 @@ from tests.support.personal_oauth_cases import (
 from tests.support.personal_oauth_setup import SETUP_CALLBACK, install_setup_validation
 from umbod.core.connectors.downstream_mcp.management import PublishDownstreamConnectorAggregate
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.connectors.downstream_mcp.management import (
-    DeleteDownstreamConnectorAggregate,
-)
+from tests.support.downstream_mcp_aggregates import delete_aggregate
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthSettings, DynamicPublicOAuthClient, PreconfiguredConfidentialOAuthClient,
@@ -303,9 +301,7 @@ async def withdraw(case: AttemptCase, change: str) -> None:
         ) as session:
             await session.delete(CONNECTOR_PERMISSION_TABLE, DeleteQuery(NoFilter()))
     elif change == "delete":
-        await case.bundle.unit_of_work.delete(
-            DeleteDownstreamConnectorAggregate(connector_id=case.query.key.connector_id)
-        )
+        await delete_aggregate(case.database, case.query.key.connector_id)
     else:
         definition = OAuthConnectorDefinition(
             connector_id="personal",
@@ -489,9 +485,7 @@ async def test_aggregate_deletion_racing_transition_leaves_no_orphans(
         if phase == "publish"
         else case.store.complete(completion(case))
     )
-    deletion = case.bundle.unit_of_work.delete(
-        DeleteDownstreamConnectorAggregate(connector_id=case.query.key.connector_id)
-    )
+    deletion = delete_aggregate(case.database, case.query.key.connector_id)
     results = await asyncio.gather(
         *((deletion, operation) if delete_first else (operation, deletion)),
         return_exceptions=True,
@@ -973,7 +967,7 @@ async def test_deleted_connector_configuration_cannot_be_recreated(case: Attempt
     configuration = await case.bundle.personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(
         connector_id="personal", expected_revision="legacy", settings=confidential_settings(),
     ))
-    await case.bundle.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
+    await delete_aggregate(case.database, "personal")
     with pytest.raises(PersonalOAuthConfigurationUnavailable):
         await case.bundle.personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(
             connector_id="personal", expected_revision=configuration.policy.revision, settings=confidential_settings(),

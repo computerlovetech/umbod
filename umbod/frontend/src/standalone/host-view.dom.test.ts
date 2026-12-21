@@ -1,0 +1,115 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { completed, pending, reference } from '#lib/components/deletion-review/review.test-support.js';
+import type { SetupHost } from '#lib/components/standalone-setup/setup-host.js';
+import { HostView } from './host-view.js';
+
+const id = reference.interactionId;
+const deletion = {
+  status: 'waiting_for_user', mechanism: 'embedded_review', interaction_id: id,
+  expires_at: '2099-12-01T10:00:00Z', resource_uri: 'ui://umbod/connector-setup/index.html'
+};
+
+function result(payload: unknown, operation = 'delete_connector'): { structuredContent: unknown } {
+  return { structuredContent: { result: { operation, result: payload } } };
+}
+
+let view: HostView;
+afterEach((): void => {
+  view.clear();
+  vi.unstubAllGlobals();
+});
+
+function start(pin: string): {
+  execute: ReturnType<typeof vi.fn<SetupHost['execute']>>;
+  send: ReturnType<typeof vi.fn<typeof fetch>>;
+} {
+  const execute = vi.fn<SetupHost['execute']>().mockResolvedValue(undefined);
+  const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...pending(), mechanism: 'embedded_review' }));
+  vi.stubGlobal('fetch', send);
+  vi.stubGlobal('origin', location.origin);
+  view = new HostView(document.body, { execute, open: vi.fn<SetupHost['open']>() }, pin);
+  return { execute, send };
+}
+
+test('replacing a portable handoff disposes its session and loads only the authoritative embedded review', async (): Promise<void> => {
+  const { execute, send } = start(location.origin);
+  view.show(result({
+    status: 'waiting_for_user', setup_id: id, review_url: `https://workspace.example/setup/${id}`
+  }, 'prepare_connector_setup'));
+  expect(execute).toHaveBeenCalledWith(id, { action: 'review' }, expect.any(AbortSignal));
+  const signal = execute.mock.calls[0][2];
+  expect(signal.aborted).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  view.show(result(deletion));
+  expect(signal.aborted).toBe(true);
+  await vi.waitFor(() => expect(document.body.textContent).toContain('calendar'));
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    `/api/admin/connector-deletion-reviews/${id}`, expect.objectContaining({ method: 'GET' })
+  );
+  expect(execute).toHaveBeenCalledTimes(1);
+  view.show(result(deletion, 'unrelated'));
+  expect(document.body.childElementCount).toBe(0);
+});
+
+test.each(['https://foreign.example', '__UMBOD_ADMIN_REVIEW_ORIGIN__'])('rejects a mismatched pin: %s', (pin): void => {
+  const { send } = start(pin);
+  view.show(result(deletion));
+  expect(send).not.toHaveBeenCalled();
+  expect(document.querySelector('button')).toBeNull();
+});
+
+test('rejects an opaque sandbox even with a matching document URL', (): void => {
+  const { send } = start(location.origin);
+  vi.stubGlobal('origin', 'null');
+  view.show(result(deletion));
+  expect(send).not.toHaveBeenCalled();
+});
+
+test.each([
+  { mechanism: 'browser_review' }, { interaction_id: '../other' }, { status: 'completed' },
+  { expires_at: '2099-12-01T10:00:00+05:00' }, { expires_at: 'tomorrow' },
+  { resource_uri: 'ui://other' }, { decision: 'approve' }
+])('does not open a malformed or non-embedded handoff: %j', (change): void => {
+  const { send, execute } = start(location.origin);
+  view.show(result({ ...deletion, ...change }));
+  expect(send).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  expect(document.body.childElementCount).toBe(0);
+});
+
+test('redelivery after an ambiguous decision and pending reconciliation remains read-only across unrelated results', async (): Promise<void> => {
+  const { send } = start(location.origin);
+  send.mockImplementation((_, options): Promise<Response> => {
+    if (options?.method === 'POST') return Promise.reject(new Error('Lost response'));
+    return Promise.resolve(Response.json({ ...pending(), mechanism: 'embedded_review' }));
+  });
+  view.show(result(deletion));
+  const approve = await vi.waitFor((): HTMLButtonElement => {
+    const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Permanently delete connector');
+    if (!button) throw new Error('Missing approval button');
+    return button;
+  });
+  approve.click();
+  await vi.waitFor(() => expect(document.querySelector('button')?.textContent).toMatch(/check status/i));
+  view.show(result(deletion, 'unrelated'));
+  view.show(result(deletion));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('calendar'));
+  const buttons = [...document.querySelectorAll('button')];
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0].textContent).toMatch(/check status/i);
+  send.mockResolvedValueOnce(Response.json({ ...completed(), mechanism: 'embedded_review' }));
+  buttons[0].click();
+  await vi.waitFor(() => expect(document.querySelector('[role=status]')?.textContent).toMatch(/deleted/i));
+  expect(send.mock.calls.filter(([, options]) => options?.method !== 'GET')).toMatchObject([
+    [`/api/admin/connector-deletion-reviews/${id}/decision`, { method: 'POST', body: JSON.stringify({ decision: 'approve' }) }]
+  ]);
+});
+
+test('a failed tool result clears the prior review without reloading it', (): void => {
+  const { send } = start(location.origin);
+  view.show(result(deletion));
+  expect(document.body.childElementCount).toBeGreaterThan(0);
+  view.show({ ...result(deletion), isError: true });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(document.body.childElementCount).toBe(0);
+});

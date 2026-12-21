@@ -28,10 +28,6 @@ export class PortableConnectorsRoute implements PortableConnectors {
     readonly inventory: PortableConnectors['inventory'] = new ConnectorInventoryRoute(transport)
   ) {}
 
-  delete(id: string, signal: AbortSignal): Promise<void> {
-    return this.transport.request({ method: 'DELETE', path: connectorPath(id), signal, expectedStatus: 204 });
-  }
-
   getActiveRevision(id: string, signal: AbortSignal): Promise<PortableActiveRevision> {
     return this.transport.request({
       method: 'GET', path: `${connectorPath(id)}/revision`, signal, outputSchema: portableActiveRevisionSchema

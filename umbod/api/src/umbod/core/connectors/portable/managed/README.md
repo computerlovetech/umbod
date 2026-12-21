@@ -37,7 +37,7 @@ description: Exact-revision submission, review, and application, administrator-o
 
 - [factory.py](./factory.py) — Checks readiness, authentication and any required setup receipt in the publication transaction.
 - [administration.py](./administration.py) — Keeps publication, activation, invocation policy and grants independent. Discards diagnostic results when the active revision or settings change.
-- [deletion_store.py](./deletion_store.py) — Removes the managed aggregate and its shared state atomically when no grants remain, without removing draft history.
+- [deletion_store.py](./deletion_store.py) — Checks all grants and removes managed and shared state in the review transaction, preserving draft history.
 - [catalog.py](./catalog.py) — Reads submitted connectors, configuration and active revisions, and validates settings.
 - [catalog_models.py](./catalog_models.py) — Administrator summaries, form descriptors, and saved or unconfigured state.
 - [capability_descriptions.py](./capability_descriptions.py) — Reads the authored capability description without loading pinned source.

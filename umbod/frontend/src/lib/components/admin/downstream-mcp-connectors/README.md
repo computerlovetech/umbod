@@ -7,11 +7,11 @@ description: Shared and personal MCP workspaces, confirmation-owned mutations, a
 # Files
 
 - [DownstreamMcpPageContent.svelte](./DownstreamMcpPageContent.svelte) — Page composition, registration, and mutation disposal.
-- [DownstreamMcpWorkspace.svelte](./DownstreamMcpWorkspace.svelte) — Connector selection, action menus, confirmation, and operation feedback.
+- [DownstreamMcpWorkspace.svelte](./DownstreamMcpWorkspace.svelte) — Selection, publication, and reviewed deletion for shared and personal connectors.
 - [downstream-mcp-workspace-state.svelte.ts](./downstream-mcp-workspace-state.svelte.ts) — Selects saved personal connectors in place and gates explicit publication on the current OAuth result.
 - [downstream-mcp-workspace-state.test.ts](./downstream-mcp-workspace-state.test.ts) — Selection, mutation gates, and confirmation state tests.
-- [downstream-mcp-mutation-state.svelte.ts](./downstream-mcp-mutation-state.svelte.ts) — Confirmed API mutations, in-place publication receipts, loading, safe failures, and deletion reloads.
-- [downstream-mcp-publication.dom.test.ts](./downstream-mcp-publication.dom.test.ts) — Mounted UI publication, retained filters, cancellation, competing-action locks, errors, and fixture-owned disposal.
+- [downstream-mcp-mutation-state.svelte.ts](./downstream-mcp-mutation-state.svelte.ts) — Publication receipts, mutation locks, and selection refresh after a completed deletion review.
+- [downstream-mcp-publication.dom.test.ts](./downstream-mcp-publication.dom.test.ts) — Shared and personal publication, deletion review decisions, retained filters, cancellation, competing actions and errors.
 - [MCP controls acceptance tests](../../../acceptance/admin-downstream-mcp-connector-controls.test.ts) — Runtime actor/form presentation and validated-adapter behavior; retained catalogue and page lifecycle wiring checks.
 - [MCP setup handoff](./mcp-handoff.ts) — Maps reviewed metadata and authentication suggestions into the wizard and rechecks configuration before submission.
 - [McpEndpointSetupWizard.svelte](./McpEndpointSetupWizard.svelte) — Source selection, registry search, editable endpoint review, cancellation and explicit access check.

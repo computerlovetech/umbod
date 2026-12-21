@@ -75,6 +75,7 @@ async def test_facade_schema_and_result_round_trip(
             "read_group_grants",
             "read_provider_group_mappings",
             "read_personal_tools",
+            "read_interaction",
             "read_skill_source",
             "read_skill_source_setup",
             "validate_skill_source",

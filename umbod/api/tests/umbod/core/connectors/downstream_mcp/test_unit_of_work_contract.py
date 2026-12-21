@@ -2,7 +2,6 @@ from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import Per
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from dataclasses import replace
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled, InMemoryPersonalConnectionStore
-from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import DiscoveryActivationConflict
@@ -22,6 +21,7 @@ from tests.support.downstream_mcp_aggregates import (
     Harness as Harness,
     _command,
     _database_harness,
+    delete_aggregate,
 )
 from umbod.core.persistence import Database
 import asyncio
@@ -37,14 +37,7 @@ from umbod.core.connectors.downstream_mcp.management import CreateDownstreamConn
 async def _inmemory(fault: Callable[[str], None]) -> AggregateHarness:
     from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
 
-    from umbod.core.connectors.downstream_mcp.stores.personal_tool_policies import PersonalToolPolicyStoreService
-    from umbod.core.connectors.downstream_mcp.stores.personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy
-    from umbod.core.connectors.downstream_mcp.stores.personal_tool_access import EncryptedPersonalToolAccessStore
-
     definition_database = create_inmemory_runtime().database
-    personal_policies = PersonalToolPolicyStoreService(definition_database, utc_clock, fault)
-    cipher = AuthenticatedTextCipher('unit-of-work-secret')
-    personal_access = EncryptedPersonalToolAccessStore(definition_database, cipher, SavedOAuthPersonalBindingPolicy(cipher))
     definitions = ConnectorDefinitionStoreService(definition_database, CONNECTOR_DEFINITION_TABLE)
     configurations = EncryptedPersonalOAuthConfigurationStore(definition_database, AuthenticatedTextCipher('unit-of-work-secret'))
     credentials = EncryptedCredentialStoreService(create_inmemory_runtime().database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('unit-of-work-secret'))
@@ -56,7 +49,7 @@ async def _inmemory(fault: Callable[[str], None]) -> AggregateHarness:
     personal = InMemoryPersonalConnectionStore()
     events = DatabaseEventStream(create_inmemory_runtime().database)
     setup = PersonalOAuthSetupStoreService(definition_database, AuthenticatedTextCipher('unit-of-work-secret'), utc_clock)
-    return Harness(InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activations, publishing, fault, personal, configurations, personal_policies, personal_access, events, setup), definitions, credentials, catalogs, health, publishing, activations, personal, events, setup)
+    return Harness(InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activations, publishing, fault, configurations, events, setup), definitions, credentials, catalogs, health, publishing, activations, personal, events, setup)
 
 async def _database_inmemory(fault: Callable[[str], None]) -> AggregateHarness:
     return await _database_harness((await prepared_inmemory_runtime()).database, fault)
@@ -100,33 +93,28 @@ async def test_create_failure_at_each_phase_rolls_back_all_state(factory: Callab
     assert (await harness.catalogs.get(query)).found is False
     assert (await harness.health.get(query)).found is False
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.parametrize("failed_phase", ("none", "credential", "definition", "publication"))
 @pytest.mark.asyncio
 async def test_connector_deletion_personal_cleanup_is_atomic(
-    factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
+    shared_database: Database,
     failed_phase: str,
 ) -> None:
-    deleting = False
-
     def fault(phase: str) -> None:
-        if deleting and phase == failed_phase:
+        if phase == failed_phase:
             raise RuntimeError("delete failed")
 
-    harness = await factory(fault)
+    harness = await _database_harness(shared_database, lambda phase: None)
     await harness.unit_of_work.create(_command())
     keys = tuple(PersonalConnectionKey(principal=CanonicalPrincipal(namespace="trusted", subject=owner), connector_id="alpha") for owner in ("one", "two"))
     before = tuple([await harness.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=True)) for key in keys])
-    deleting = True
-    command = DeleteDownstreamConnectorAggregate(connector_id="alpha")
     if failed_phase == "none":
-        await harness.unit_of_work.delete(command)
+        await delete_aggregate(shared_database, "alpha", fault)
         for key in keys:
             assert not (await harness.personal_connections.get(key)).enabled
         assert not (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
     else:
         with pytest.raises(RuntimeError, match="delete failed"):
-            await harness.unit_of_work.delete(command)
+            await delete_aggregate(shared_database, "alpha", fault)
         assert tuple([await harness.personal_connections.get(key) for key in keys]) == before
         assert (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
 
@@ -304,14 +292,13 @@ async def test_reconnect_preserves_tool_choices(
         assert await harness.activations.get_status(added) == ActivationStatus.DISABLED
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.parametrize("personal", (False, True), ids=("shared", "personal"))
 @pytest.mark.asyncio
 async def test_unpublished_create_and_delete_publish_discovery_events(
-    factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
+    shared_database: Database,
     personal: bool,
 ) -> None:
-    harness = await factory(lambda phase: None)
+    harness = await _database_harness(shared_database, lambda phase: None)
     command = _command()
     if personal:
         from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
@@ -322,42 +309,37 @@ async def test_unpublished_create_and_delete_publish_discovery_events(
             "credential": DeleteCredential(), "catalog": DeleteCatalog(), "health": DeleteHealth(),
         })
     await harness.unit_of_work.create(command)
-    await harness.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="alpha"))
+    await delete_aggregate(shared_database, "alpha")
     events = await harness.events.list_after(0, 100)
     assert [entry.event.event_type for entry in events] == ["connector.discovery.changed"] * 2
     assert all(entry.event.metadata == {"connector_kind": "downstream_mcp", "connector_id": "alpha"} for entry in events)
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.asyncio
 async def test_delete_event_failure_restores_unpublished_definition(
-    factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
+    shared_database: Database,
 ) -> None:
-    deleting = False
-
     def fault(phase: str) -> None:
-        if deleting and phase == "event":
+        if phase == "event":
             raise RuntimeError("event append failed")
 
-    harness = await factory(fault)
+    harness = await _database_harness(shared_database, lambda phase: None)
     await harness.unit_of_work.create(_command())
-    deleting = True
     with pytest.raises(RuntimeError, match="event append failed"):
-        await harness.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="alpha"))
+        await delete_aggregate(shared_database, "alpha", fault)
     assert (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
     assert len(await harness.events.list_after(0, 100)) == 1
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.asyncio
 async def test_stale_discovery_does_not_restore_deleted_connector(
-    factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
+    shared_database: Database,
 ) -> None:
-    harness = await factory(lambda phase: None)
+    harness = await _database_harness(shared_database, lambda phase: None)
     command = _command()
     await harness.unit_of_work.create(command)
     admission = await harness.unit_of_work.admit_discovery("alpha")
-    await harness.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="alpha"))
+    await delete_aggregate(shared_database, "alpha")
     from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError, DownstreamConnectorUnavailableError
 
     with pytest.raises((DownstreamConnectorNotFoundError, DownstreamConnectorUnavailableError)):

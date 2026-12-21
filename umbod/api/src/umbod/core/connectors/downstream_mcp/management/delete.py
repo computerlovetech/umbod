@@ -4,7 +4,6 @@ from typing import Literal
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
 from umbod.core.capabilities.descriptions.stores.schema import CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID, CAPABILITY_DESCRIPTION_OVERRIDE_TABLE
 from umbod.core.capabilities.descriptions.stores.service import ConnectorCapabilityDescriptionOverrideStoreService
-from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores.definitions import read_definition_in_session
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionFound, ConnectorDefinitionMissing
@@ -26,13 +25,6 @@ class DownstreamConnectorDeleteBlocked:
 class DownstreamConnectorDeleter:
     database: Database
 
-    async def delete(self, connector_id: str) -> ConnectorDefinition | DownstreamConnectorDeleteBlocked:
-        async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            result = await self.delete_in_session(session, connector_id, capabilities="tools")
-        if isinstance(result, ConnectorDefinitionMissing):
-            raise DownstreamConnectorNotFoundError(connector_id)
-        return result
-
     async def compensate_creation(
         self, created: ConnectorDefinition,
     ) -> DownstreamConnectorDeleteBlocked | Literal["removed", "changed"]:
@@ -46,23 +38,30 @@ class DownstreamConnectorDeleter:
             )
             if override is not None:
                 return "changed"
-            result = await self.delete_in_session(session, created.connector_id, capabilities="tools")
-            return result if isinstance(result, DownstreamConnectorDeleteBlocked) else "removed"
+            groups = await connector_grant_groups(session, created.connector_id, capabilities="tools")
+            if groups:
+                return DownstreamConnectorDeleteBlocked(created.connector_id, groups)
+            await _remove_aggregate(session, created.connector_id)
+            return "removed"
 
     @staticmethod
     async def delete_in_session(
-        session: DatabaseSession, connector_id: str, *, capabilities: Literal["tools", "all"],
+        session: DatabaseSession, connector_id: str,
     ) -> ConnectorDefinition | DownstreamConnectorDeleteBlocked | ConnectorDefinitionMissing:
         current = await read_definition_in_session(session, CONNECTOR_DEFINITION_TABLE, connector_id)
         if isinstance(current, ConnectorDefinitionFound):
-            groups = await connector_grant_groups(session, connector_id, capabilities=capabilities)
+            groups = await connector_grant_groups(session, connector_id, capabilities="all")
             if groups:
                 return DownstreamConnectorDeleteBlocked(connector_id, groups)
-            await delete_downstream_in_session(
-                session, DeleteDownstreamConnectorAggregate(connector_id=connector_id), no_downstream_connector_mutation_fault,
-            )
+            await _remove_aggregate(session, connector_id)
         await ConnectorCapabilityDescriptionOverrideStoreService.delete_in_session(
             session, CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
             ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=connector_id),
         )
         return current.definition if isinstance(current, ConnectorDefinitionFound) else current
+
+
+async def _remove_aggregate(session: DatabaseSession, connector_id: str) -> None:
+    await delete_downstream_in_session(
+        session, DeleteDownstreamConnectorAggregate(connector_id=connector_id), no_downstream_connector_mutation_fault,
+    )

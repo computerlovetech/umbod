@@ -1,0 +1,349 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+
+from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
+from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
+from umbod.core.administrator.deletion_reviews import (
+    DELETION_REVIEWS, DeletionReviews, Review, ReviewActor, ReviewDecision, create_deletion_reviews,
+)
+from umbod.core.administrator.deletion_reviews.schema import INTERACTION_ID, RecordedDecision, ReviewPayload
+from umbod.core.administrator.human_interaction import Mechanism
+from umbod.core.invocation import ApprovalNonceConsumption, DatabaseApprovalNonceStore
+from umbod.core.permissions import (
+    CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionUpdate, UpdateGroupPermissionsRequest,
+)
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.persistence import (
+    AllFields, Database, DatabaseSession, Equals, PersistenceOperationError, Query, TransactionMode, Unordered,
+)
+
+
+_INITIATOR = ReviewActor("initiator", "issuer")
+_ADMIN = ReviewActor("other-admin", "issuer")
+_CLIENT = "admin-client"
+_FORM = Mechanism.FORM_CONFIRMATION
+_BROWSER = Mechanism.BROWSER_REVIEW
+_APPROVE = ReviewDecision.APPROVE
+_CANCEL = ReviewDecision.CANCEL
+
+
+@dataclass(frozen=True)
+class Case:
+    database: Database
+    harness: AggregateHarness
+    target: PreparedConnectorDeletion
+    reviews: DeletionReviews
+
+
+async def _prepare(database: Database) -> Case:
+    harness = await _database_harness(database, lambda phase: None)
+    await harness.unit_of_work.create(_command())
+    target = await ConnectorDeletion(database).prepare("downstream_mcp", "alpha")
+    if isinstance(target, DeletionRejected):
+        pytest.fail(target.value)
+    return Case(database, harness, target, create_deletion_reviews(database))
+
+
+@pytest_asyncio.fixture
+async def case() -> AsyncIterator[Case]:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        yield await _prepare(runtime.database)
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_workspace_reserves_one_browser_review_per_actor_independently_of_mcp(case: Case) -> None:
+    service = case.reviews
+    first, second = await asyncio.gather(
+        service.prepare_workspace("downstream_mcp", "alpha", _INITIATOR),
+        create_deletion_reviews(case.database).prepare_workspace("downstream_mcp", "alpha", _INITIATOR),
+    )
+    assert isinstance(first, Review) and first == second
+    assert first.mechanism == "browser_review" and first.status == "pending"
+    assert await service.pending(case.target, _INITIATOR, "") is None
+    other = await service.prepare_workspace("downstream_mcp", "alpha", _ADMIN)
+    assert isinstance(other, Review) and other.interaction_id != first.interaction_id
+    native = await service.reserve(case.target, _INITIATOR, "", _FORM, "issued")
+    assert native.created and native.attempt.interaction_id != first.interaction_id
+    assert await service.prepare_workspace("downstream_mcp", "alpha", _INITIATOR) == first
+    assert await service.native("issued", _INITIATOR, "") == native.attempt
+
+
+@pytest.mark.asyncio
+async def test_legacy_browser_payload_without_source_belongs_to_mcp(case: Case) -> None:
+    attempt = (await case.reviews.reserve(case.target, _INITIATOR, "", _BROWSER, "")).attempt
+    async with case.database.read_session() as session:
+        row = await session.find_one(
+            DELETION_REVIEWS, Query(Equals(INTERACTION_ID, str(attempt.interaction_id)), AllFields(), Unordered()),
+        )
+    assert row
+    legacy = ReviewPayload.model_validate_json(row.payload.model_dump_json(exclude={"source"}))
+    assert legacy.source == "mcp" and legacy == row.payload
+
+
+@pytest.mark.asyncio
+async def test_workspace_cancel_and_expiry_require_new_reviews_before_deletion(case: Case) -> None:
+    service = replace(case.reviews, clock=lambda: 100)
+    first = await service.prepare_workspace("downstream_mcp", "alpha", _INITIATOR)
+    assert isinstance(first, Review)
+    cancelled = await service.decide_gui(first.interaction_id, _INITIATOR, _CANCEL)
+    assert cancelled and cancelled.status == "cancelled"
+    assert await service.decide_gui(first.interaction_id, _ADMIN, _APPROVE) == cancelled
+    second = await service.prepare_workspace("downstream_mcp", "alpha", _INITIATOR)
+    assert isinstance(second, Review) and second.interaction_id != first.interaction_id
+    later = replace(service, clock=lambda: 400)
+    expired = await later.decide_gui(second.interaction_id, _ADMIN, _APPROVE)
+    assert expired and expired.status == "expired"
+    fresh = await later.prepare_workspace("downstream_mcp", "alpha", _INITIATOR)
+    assert isinstance(fresh, Review) and fresh.interaction_id != second.interaction_id
+    completed = await later.decide_gui(fresh.interaction_id, _ADMIN, _APPROVE)
+    assert completed and completed.status == "completed" and completed.receipt
+    assert completed.receipt.connector.connector_id == "alpha"
+    assert await later.decide_gui(fresh.interaction_id, _ADMIN, _CANCEL) == completed
+    assert await later.prepare_workspace("downstream_mcp", "alpha", _INITIATOR) == DeletionRejected.MISSING
+
+
+@pytest.mark.asyncio
+async def test_workspace_rechecks_non_tool_grants_before_reuse_and_approval(case: Case) -> None:
+    review = await case.reviews.prepare_workspace("downstream_mcp", "alpha", _INITIATOR)
+    assert isinstance(review, Review)
+    store = await create_group_permission_store(case.database)
+    grant = CapabilityPermissionUpdate(ConnectorCapabilityRef("alpha", "prompt", "summarize"), "enabled")
+    await store.update_group_permissions(UpdateGroupPermissionsRequest("team", (), (grant,)))
+    assert await case.reviews.prepare_workspace("downstream_mcp", "alpha", _INITIATOR) == DeletionRejected.HAS_GRANTS
+    result = await case.reviews.decide_gui(review.interaction_id, _ADMIN, _APPROVE)
+    assert result and result.status == "stale" and result.mutation == "not_started"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_reservations_cannot_start_competing_mechanisms(case: Case) -> None:
+    requests = await asyncio.gather(
+        case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, ""),
+        create_deletion_reviews(case.database).reserve(case.target, _INITIATOR, _CLIENT, _FORM, "challenge"),
+    )
+    assert sum(request.created for request in requests) == 1
+    assert requests[0].attempt == requests[1].attempt
+    assert await case.reviews.pending(case.target, _INITIATOR, _CLIENT) == requests[0].attempt
+    assert await case.reviews.pending(case.target, _ADMIN, _CLIENT) is None
+    assert await case.reviews.pending(case.target, _INITIATOR, "other") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", [_CANCEL, _APPROVE])
+async def test_shared_gui_decisions_commit_one_outcome_with_actual_decider(case: Case, decision: ReviewDecision) -> None:
+    service = replace(case.reviews, clock=lambda: 100)
+    attempt = (await service.reserve(case.target, _INITIATOR, _CLIENT, Mechanism.EMBEDDED_REVIEW, "")).attempt
+    before = len(await case.harness.events.list_after(0, 100))
+    assert await service.decide_native(attempt, _APPROVE) is None
+    first, second = await asyncio.gather(
+        service.decide_gui(attempt.interaction_id, _ADMIN, decision),
+        replace(service).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE),
+    )
+    assert first == second == await service.inspect(attempt.interaction_id)
+    assert first and first.status in {"completed", "cancelled"}
+    if decision == _APPROVE:
+        assert first.status == "completed"
+    assert len(await case.harness.events.list_after(0, 100)) == before + (first.status == "completed")
+    async with case.database.read_session() as session:
+        row = await session.find_one(
+            DELETION_REVIEWS, Query(Equals(INTERACTION_ID, str(attempt.interaction_id)), AllFields(), Unordered()),
+        )
+    assert row and row.payload.initiator == _INITIATOR
+    assert isinstance(row.payload.decision, RecordedDecision)
+    assert row.payload.decision.actor == _ADMIN and row.payload.decision.decided_at == 100
+    assert row.payload.decision.decision == (_APPROVE if first.status == "completed" else _CANCEL)
+    assert not any(value in first.model_dump_json() for value in ("secret-token", "initiator", "other-admin", "revision", _CLIENT))
+
+
+@pytest.mark.asyncio
+async def test_native_lookup_requires_issued_challenge_and_bound_identity_and_has_one_winner(case: Case) -> None:
+    service = case.reviews
+    attempt = (await service.reserve(case.target, _INITIATOR, _CLIENT, _FORM, "issued")).attempt
+    assert await service.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE) is None
+    assert await service.native("issued ", _INITIATOR, _CLIENT) is None
+    assert await service.native("issued", ReviewActor("initiator", "other"), _CLIENT) is None
+    assert await service.native("issued", _ADMIN, _CLIENT) is None
+    assert await service.native("issued", _INITIATOR, "other") is None
+    assert await service.native("issued", _INITIATOR, _CLIENT) == attempt
+    assert await service.decide_native(attempt, _APPROVE) is None
+    nonce = ApprovalNonceConsumption(nonce="single-use", expires_at=int(attempt.review.expires_at.timestamp()))
+    approve = Mock(return_value=_APPROVE)
+    for challenge, actor, client in (("other", _INITIATOR, _CLIENT), ("issued", _ADMIN, _CLIENT), ("issued", _INITIATOR, "other")):
+        assert await service.decide_modern(attempt, challenge, actor, client, nonce, approve) is None
+    approve.assert_not_called()
+    results = await asyncio.gather(*(
+        reviews.decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, approve)
+        for reviews in (service, create_deletion_reviews(case.database))
+    ))
+    approve.assert_called_once_with()
+    assert not await DatabaseApprovalNonceStore(case.database).consume(nonce)
+    recovered = await create_deletion_reviews(case.database).native("issued", _INITIATOR, _CLIENT)
+    assert recovered and recovered.review in results
+    assert recovered.review.status == "completed"
+    assert await service.decide_native(recovered, _APPROVE) is None
+    assert await service.decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, approve) == recovered.review
+    approve.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_previously_consumed_nonce_cannot_authorize_an_existing_pending_review(case: Case) -> None:
+    service = replace(case.reviews, clock=lambda: 100)
+    attempt = (await service.reserve(case.target, _INITIATOR, _CLIENT, _FORM, "issued")).attempt
+    nonce = ApprovalNonceConsumption(nonce="consumed", expires_at=400)
+    assert await DatabaseApprovalNonceStore(case.database).consume(nonce)
+    approve = Mock(return_value=_APPROVE)
+    review = await service.decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, approve)
+    assert review and review.status == "indeterminate" and review.next_action == "inspect_before_retry"
+    assert await service.inspect(attempt.interaction_id) == review
+    approve.assert_not_called()
+    assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision,status", [
+    (_CANCEL, "cancelled"), (ReviewDecision.DECLINE, "declined"), (ReviewDecision.INVALID, "invalid"),
+])
+async def test_negative_modern_answer_consumes_nonce_and_prevents_reapproval(
+    case: Case, decision: ReviewDecision, status: str,
+) -> None:
+    service = replace(case.reviews, clock=lambda: 100)
+    attempt = (await service.reserve(case.target, _INITIATOR, _CLIENT, _FORM, "issued")).attempt
+    nonce = ApprovalNonceConsumption(nonce="negative", expires_at=400)
+    review = await service.decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, lambda: decision)
+    assert review and review.status == status and review.mutation == "not_started"
+    assert not await DatabaseApprovalNonceStore(case.database).consume(nonce)
+    assert await service.decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, lambda: _APPROVE) == review
+    assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
+
+
+@pytest.mark.asyncio
+async def test_interrupted_claim_survives_rollback_and_blocks_new_prompts_until_the_deadline(case: Case) -> None:
+    service = replace(case.reviews, clock=lambda: 100)
+    attempt = (await service.reserve(case.target, _INITIATOR, _CLIENT, _FORM, "issued")).attempt
+    nonce = ApprovalNonceConsumption(nonce="interrupted", expires_at=400)
+    before = await case.harness.events.list_after(0, 100)
+    approved = Mock(return_value=_APPROVE)
+
+    @asynccontextmanager
+    async def interrupt_final_commit(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        async with case.database.session(mode=mode) as session:
+            yield session
+            if approved.called:
+                raise PersistenceOperationError("transaction aborted")
+
+    failing = Mock(spec=Database)
+    failing.session.side_effect = interrupt_final_commit
+    with pytest.raises(PersistenceOperationError, match="transaction aborted"):
+        await replace(service, database=failing).decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, approved)
+    assert await case.harness.events.list_after(0, 100) == before
+    assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
+    review = await service.inspect(attempt.interaction_id)
+    assert review and review.status == "indeterminate" and review.receipt is None
+    assert review.mutation == "unknown" and review.next_action == "inspect_before_retry"
+    assert await service.decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, approved) == review
+    approved.assert_called_once_with()
+    assert await DatabaseApprovalNonceStore(case.database).consume(nonce)
+    blocked = await service.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")
+    assert not blocked.created and blocked.attempt.review == review
+    assert await service.pending(case.target, _INITIATOR, _CLIENT) == blocked.attempt
+    expired = replace(service, clock=lambda: 400)
+    assert await expired.inspect(attempt.interaction_id) == review
+    assert await expired.pending(case.target, _INITIATOR, _CLIENT) is None
+    assert (await expired.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")).created
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision,status", [
+    (_CANCEL, "cancelled"), (ReviewDecision.DECLINE, "declined"),
+    (ReviewDecision.INVALID, "invalid"), (ReviewDecision.INDETERMINATE, "indeterminate"),
+])
+async def test_stopped_native_decisions_cannot_be_overwritten(case: Case, decision: ReviewDecision, status: str) -> None:
+    attempt = (await case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _FORM, "")).attempt
+    assert await case.reviews.native("", _INITIATOR, _CLIENT) is None
+    result = await case.reviews.decide_native(attempt, decision)
+    assert result and result.status == status and result.receipt is None
+    assert result.mutation == ("unknown" if status == "indeterminate" else "not_started")
+    assert await case.reviews.decide_native(attempt, _APPROVE) is None
+    assert await case.reviews.inspect(attempt.interaction_id) == result
+    assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mechanism", list(Mechanism))
+async def test_exact_deadline_ends_review_without_extension_or_execution(case: Case, mechanism: Mechanism) -> None:
+    now = 120
+    service = replace(case.reviews, clock=lambda: now)
+    attempt = (await service.reserve(case.target, _INITIATOR, _CLIENT, mechanism, "")).attempt
+    now += 299
+    assert await service.inspect(attempt.interaction_id) == attempt.review
+    now += 1
+    assert await service.pending(case.target, _INITIATOR, _CLIENT) is None
+    expired = await service.inspect(attempt.interaction_id)
+    assert expired and expired.status == "expired" and expired.mutation == "not_started"
+    if mechanism is _FORM:
+        assert await service.decide_native(attempt, _APPROVE) == expired
+    else:
+        assert await service.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE) == expired
+    assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["grant", "publication"])
+async def test_changed_connector_is_permanently_stale(case: Case, change: str) -> None:
+    attempt = (await case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")).attempt
+    if change == "grant":
+        store = await create_group_permission_store(case.database)
+        grants = (ConnectorPermissionUpdate("alpha", "enabled"),)
+        await store.update_group_permissions(UpdateGroupPermissionsRequest("team", grants, ()))
+    else:
+        await case.harness.publishing.publish_connector("alpha")
+    result = await case.reviews.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE)
+    assert result and result.status == "stale" and result.mutation == "not_started"
+    assert await case.reviews.decide_gui(attempt.interaction_id, _ADMIN, _CANCEL) == result
+    assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") != DeletionRejected.MISSING
+
+
+@pytest.mark.asyncio
+async def test_rollback_restores_both_connector_and_pending_review(case: Case) -> None:
+    attempt = (await case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")).attempt
+
+    @asynccontextmanager
+    async def fail_before_commit(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        async with case.database.session(mode=mode) as session:
+            yield session
+            raise PersistenceOperationError("transaction aborted")
+
+    failing = Mock(spec=Database)
+    failing.session.side_effect = fail_before_commit
+    with pytest.raises(PersistenceOperationError, match="transaction aborted"):
+        await create_deletion_reviews(failing).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE)
+    assert await case.reviews.inspect(attempt.interaction_id) == attempt.review
+    assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
+
+
+@pytest.mark.asyncio
+async def test_new_services_recover_handoff_and_committed_receipt_without_deleting_replacement(case: Case) -> None:
+    attempt = (await case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")).attempt
+    deciding = create_deletion_reviews(case.database)
+    assert await deciding.inspect(attempt.interaction_id) == attempt.review
+    await deciding.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE)
+    replacement = await _prepare(case.database)
+    reviews = replacement.reviews
+    assert await reviews.inspect(uuid4()) is None
+    completed = await reviews.inspect(attempt.interaction_id)
+    assert completed and completed.status == "completed" and completed.mutation == "completed"
+    assert completed.receipt and completed.receipt.model_dump() == {
+        "connector": {"connector_kind": "downstream_mcp", "connector_id": "alpha"}, "deleted": True,
+    }
+    assert await reviews.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE) == completed
+    assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == replacement.target

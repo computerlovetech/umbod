@@ -1,7 +1,6 @@
 from .models import (
     Blocked,
     Direct,
-    Eligibility,
     Fresh,
     Mechanism,
     Present,
@@ -9,14 +8,14 @@ from .models import (
     Requirement,
     Started,
 )
-from .ports import InteractionLifecycle
+from .ports import EligibilityProbes, InteractionLifecycle
 from .selection import select
 from .service import HumanInteractionService
 
 __all__ = [
     "Blocked",
     "Direct",
-    "Eligibility",
+    "EligibilityProbes",
     "Fresh",
     "HumanInteractionService",
     "InteractionLifecycle",

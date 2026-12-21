@@ -14,7 +14,6 @@ from umbod.mcp.responses.progress import operation_rejected_before_work, operati
 from umbod.mcp.tools.errors import operation_rejected
 from umbod.proxies import PydanticModel
 
-from .human_interaction import NativeConfirmation
 from .principal import current_administrator_principal
 
 
@@ -33,8 +32,16 @@ def _caller(principal: AdministratorPrincipal) -> CallerSnapshot:
 @dataclass(frozen=True)
 class AdministratorConfirmation:
     access: AdministratorAccess
-    confirmation: McpConfirmation | NativeConfirmation
+    transport: McpConfirmation
     membership_claim: str
+
+    def caller(self, principal: AdministratorPrincipal) -> CallerSnapshot:
+        self.access.require(principal)
+        return _caller(principal)
+
+    def reauthorize(self, caller: CallerSnapshot) -> bool:
+        current = current_administrator_principal(self.membership_claim)
+        return self.caller(current).caller == caller.caller
 
     async def require(
         self, principal: AdministratorPrincipal, command: PydanticModel, *, operation: ConfirmationOperation,
@@ -45,7 +52,7 @@ class AdministratorConfirmation:
         operation_rejected_before_work()
         try:
             caller = _caller(principal)
-            decision = await self.confirmation.confirm(caller, command, operation=operation, prompt=prompt)
+            decision = await self.transport.confirm(caller, command, operation=operation, prompt=prompt)
             if isinstance(decision, InputRequiredToolResult):
                 return decision.input_required
             if decision is ConfirmationDecision.APPROVED:

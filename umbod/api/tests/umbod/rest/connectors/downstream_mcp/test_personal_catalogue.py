@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from pathlib import Path
+from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
 from tests.support.admin_applications import admin_application
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.connector_grant_http import patch_connector_grants
@@ -29,6 +30,7 @@ def _catalogue_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled
     deployment.write_text('{"connectors": []}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     return APISettings(
+        runtime={"profile": "local", "auth": "dev"},
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
         personal_connections={
@@ -42,7 +44,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixt
     settings = _catalogue_settings(tmp_path, monkeypatch, getattr(request, "param", True))
     app = create_app(settings=settings, connector_registrations=[])
     _forbid_probe(cast(FastAPI, next(route.app for route in app.routes if route.path == "/api/admin")))
-    return TestClient(app)
+    return TestClient(app, base_url=settings.endpoints.site_base_url)
 
 
 @pytest.fixture
@@ -158,4 +160,5 @@ def test_unsupported_edits_retain_definition_and_configuration(client: TestClien
     assert client.patch(url, json={"display_name": "Changed"}).status_code == 422
     assert client.put(f'/api/admin/connectors/downstream_mcp/{created["connector_id"]}/configuration', json={"configuration": {"auth_mode": "none", "endpoint_url": "https://changed.example/mcp"}}).status_code == 422
     assert client.get(f'/api/admin/connectors/inventory/downstream_mcp/{created["connector_id"]}').json() == created
-    assert client.delete(url).status_code == 204
+    DeletionReviewHttp(client, "downstream_mcp", created["connector_id"], {}).complete()
+    assert client.get(f'/api/admin/connectors/inventory/downstream_mcp/{created["connector_id"]}').status_code == 404

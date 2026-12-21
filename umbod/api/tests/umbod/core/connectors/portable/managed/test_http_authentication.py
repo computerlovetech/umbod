@@ -604,7 +604,8 @@ async def test_connector_deletion_removes_stored_authentication() -> None:
     fixture = await _prepare(runtime.database)
     authentication = DatabasePortableHttpAuthenticationStore(fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     await authentication.put(fixture.key, _AUTHENTICATION)
-    await DatabaseManagedConnectorDeletion(fixture.database).delete(fixture.connector_id)
+    async with fixture.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await DatabaseManagedConnectorDeletion.delete_in_session(session, fixture.connector_id)
 
     with pytest.raises(ManagedConnectorNotFound):
         await authentication.read(fixture.connector_id)

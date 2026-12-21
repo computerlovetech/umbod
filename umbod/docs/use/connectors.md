@@ -108,7 +108,13 @@ OAuth sign-ins need saved mappings for ordinary group access, even when a provid
 | --- | --- |
 | Remove a group grant or unpublish | Users lose the tools immediately. Their accounts on the server are not signed out |
 | Change OAuth settings on a Personal connector | Every user must sign in again |
-| Delete a connector | Remove its group grants first, or deletion is blocked |
+| Delete a connector | Permanently remove its saved configuration and credentials, including all users’ connections for a Personal connector |
+
+### Delete a connector
+
+Remove all group grants for the connector in **Administration → Access → Permissions**. Unpublishing alone does not remove grants.
+
+In **Administration → Connectors**, select the Shared, Personal or managed portable connector and choose **Delete**. Check the connector and the effects shown in the review. Only approval deletes the connector. If the connector changes or the review expires, start a new review. If the result is uncertain, check the review status before taking further action.
 
 ## When a user cannot see or use a tool
 

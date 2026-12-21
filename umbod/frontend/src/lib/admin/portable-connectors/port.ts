@@ -15,7 +15,6 @@ export interface PortableConnectors {
   readonly publication: ConnectorPublication;
   readonly capabilities: PortableCapabilities;
   readonly inventory: { get(kind: 'portable', id: string, signal: AbortSignal): Promise<PortableConnectorSummary> };
-  delete(id: string, signal: AbortSignal): Promise<void>;
   getActiveRevision(id: string, signal: AbortSignal): Promise<PortableActiveRevision>;
   getRevisionStatus(id: string, signal: AbortSignal): Promise<PortableRevisionStatus>;
   inspectRevision(id: string, pair: PortableRevisionPair, signal: AbortSignal): Promise<PortableRevisionReport>;

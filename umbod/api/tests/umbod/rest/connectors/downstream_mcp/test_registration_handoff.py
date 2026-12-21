@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
 from tests.support.personal_oauth_setup import enable_api_setup
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
 from umbod.core.connectors.downstream_mcp.discovery_evidence import DiscoveryFailureEvidence, DiscoveryHttpResponseEvidence
@@ -193,7 +194,7 @@ def test_handoff_rejects_separate_override_write_before_discovery(workspace: Wor
 def test_delete_closes_registered_setup(workspace: Workspace) -> None:
     client = workspace.client
     created = client.post(_PATH, json=_payload("shared")).json()
-    assert client.delete(f"{_PATH}/{created['connector_id']}").status_code == 204
+    DeletionReviewHttp(client, "downstream_mcp", created["connector_id"], {}).complete()
     receipt = client.portal.call(workspace.service.status_by_id, workspace.pending.setup_id)
     assert isinstance(receipt, ClosedDownstreamSetup)
     assert receipt.reason == "deleted"

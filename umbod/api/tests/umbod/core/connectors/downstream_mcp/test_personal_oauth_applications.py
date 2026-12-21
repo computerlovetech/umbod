@@ -14,7 +14,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.applications.models imp
     OAuthApplicationUnavailable, RegisteredApplicationReference, ResolveOAuthApplication,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings, DynamicConfidentialOAuthClient, ReplacePersonalOAuthConfiguration
-from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
+from tests.support.downstream_mcp_aggregates import delete_aggregate
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_applications import EncryptedPersonalOAuthApplicationStore
 
@@ -78,7 +78,7 @@ async def test_policy_mutation_cleans_secrets_and_fences_late_completion(mutatio
                 settings=PersonalOAuthSettings(requested_scopes=(), client=DynamicConfidentialOAuthClient(token_endpoint_auth_method="client_secret_basic")),
             ))
         else:
-            await stores.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id=binding.connector_id))
+            await delete_aggregate(runtime.database, binding.connector_id)
         async with runtime.database.read_session() as session:
             assert not await session.find_many(PERSONAL_OAUTH_APPLICATION_TABLE, query_all(NoFilter()))
         with pytest.raises(OAuthApplicationUnavailable):

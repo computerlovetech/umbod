@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Literal
 
 from .models import (
     AgentGuidanceExtensions,
@@ -40,6 +41,14 @@ class ToolResponseMetadataFactory:
     def success(
         self, request_id: str, *, notices: tuple[ToolNotice, ...]
     ) -> ToolSuccessMetadata:
+        return self._success(request_id, "completed", notices)
+
+    def waiting(self, request_id: str, *, notices: tuple[ToolNotice, ...]) -> ToolSuccessMetadata:
+        return self._success(request_id, "not_started", notices)
+
+    def _success(
+        self, request_id: str, state: Literal["completed", "not_started"], notices: tuple[ToolNotice, ...],
+    ) -> ToolSuccessMetadata:
         return ToolSuccessMetadata(
             schema_version=1,
             request_id=request_id,
@@ -47,7 +56,7 @@ class ToolResponseMetadataFactory:
             server_revision=self.server_revision,
             guidance=ToolSuccessGuidance(
                 outcome="success",
-                operation_state="completed",
+                operation_state=state,
                 error=None,
                 recovery=ToolSuccessRecovery(retry="not_needed", instructions=()),
                 notices=notices,

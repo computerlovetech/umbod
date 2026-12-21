@@ -6,7 +6,7 @@ description: Configuration, HTTP authentication, publication, tool invocation po
 
 # Workspace
 
-- [Portable connector workspace](./PortableConnectorWorkspace.svelte) — Shows capability tabs and runtime status. The row menu opens configuration, description, publication, and deletion dialogs.
+- [Portable connector workspace](./PortableConnectorWorkspace.svelte) — Shows capability tabs and runtime status. Opens shared deletion review and selects a remaining connector after completion.
 - [Description editor selection](./portable-capability-description-selection.svelte.ts) — Keeps the shared editor tied to the clicked row without changing the Tools deep link.
 - [Workspace state](./portable-connector-workspace-state.svelte.ts) — Coordinates selected connector state, local mutation interlocks, and in-place detail refresh.
 - [Configuration wizard](./PortableConnectorConfiguration.svelte) — Shows applicable connector setup steps with one final Save action.
@@ -21,7 +21,7 @@ description: Configuration, HTTP authentication, publication, tool invocation po
 - [Tools state](./portable-tools-state.svelte.ts) — Loads, filters, and pages the selected connector inventory across capability-tab changes.
 - [Runtime state](./portable-runtime-state.svelte.ts) — Reads bounded runtime diagnostics and reconciles publication and batched tool writes in place.
 - [Runtime feedback](./portable-runtime-feedback.ts) — Maps known checks and eligibility failures to host-owned copy.
-- [Workspace tests](./portable-connector-workspace.dom.test.ts) — Tool inventory, runtime controls, revision review, confirmed deletion, and connector navigation.
+- [Workspace tests](./portable-connector-workspace.dom.test.ts) — Tool inventory, runtime controls, revision review, reviewed deletion, and connector navigation.
 
 # Revision review
 

@@ -28,11 +28,6 @@ export class DownstreamMcpConnectorsRoute {
     return this.transport.request({ method: 'PATCH', path: `/admin/connectors/mcp/${encodeURIComponent(connectorId)}`, body, inputSchema: downstreamMcpConnectorMetadataPatchSchema, outputSchema: downstreamMcpConnectorSchema });
   }
 
-  async delete(connectorId: string): Promise<void> {
-    await this.inventory.get('downstream_mcp', connectorId);
-    return this.transport.request<void>({ method: 'DELETE', path: `/admin/connectors/mcp/${encodeURIComponent(connectorId)}` });
-  }
-
   async discover(connectorId: string): Promise<z.infer<typeof downstreamMcpConnectorSchema>> {
     await this.requireShared(connectorId);
     return this.transport.request({ method: 'POST', path: `/admin/connectors/mcp/${encodeURIComponent(connectorId)}/discoveries`, outputSchema: downstreamMcpConnectorSchema });

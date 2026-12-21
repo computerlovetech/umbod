@@ -85,15 +85,6 @@ test('uses the portable configuration operations with validated wire bodies', as
   ]);
 });
 
-test('deletes the connector resource and expects an empty 204 response', async (): Promise<void> => {
-  const request = async <T>(options: TransportRequest<T>): Promise<T> => {
-    expect(options).toEqual({ method: 'DELETE', path: '/admin/connectors/portable/connector%2Fid', signal, expectedStatus: 204 });
-    return undefined as T;
-  };
-  const { signal } = new AbortController();
-  await expect(portableApi({ request }).delete('connector/id', signal)).resolves.toBeUndefined();
-});
-
 test('validates OAuth2 metadata separately from Basic client credentials and author requirements', (): void => {
   const metadata = { origin: 'https://tracker.example', authentication_type: 'oauth2',
     token_endpoint: 'https://issuer.example/oauth2/token', scopes: ['read', 'files:write'] };

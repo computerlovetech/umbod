@@ -12,6 +12,7 @@ import httpx2
 import pytest
 from fastmcp import Client
 
+from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 
@@ -67,7 +68,7 @@ def shared_connector(runtime_endpoints: RuntimeEndpoints, provider: httpx2.Clien
         try:
             yield created
         finally:
-            admin.delete(f"{_CONNECTORS}/mcp/{created['connector_id']}").raise_for_status()
+            delete_downstream(admin, created["connector_id"])
 
 
 def test_failed_combined_save_keeps_original_metadata_and_connection(

@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import pytest
 from fastmcp import Client, Context
-from fastmcp.client.elicitation import ElicitResult
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolResult, ElicitRequest, ElicitResult as WireElicitResult, InputRequiredResult
@@ -14,7 +13,7 @@ from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import (
     CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, SaveConnectorDefinition,
 )
-from umbod.core.persistence import Database
+from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.hosting.administrator import build_administrator_mcp
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
@@ -44,6 +43,7 @@ async def test_client_without_elicitation_cannot_start_connector_deletion(
     telemetry: McpTelemetryDependencies, mode: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = application_settings()
+    monkeypatch.setattr("umbod.hosting.deletion_review.browser_html", lambda: None)
     elicit = AsyncMock(side_effect=AssertionError("Unexpected backchannel request"))
     monkeypatch.setattr(Context, "elicit", elicit)
     async with (
@@ -59,16 +59,18 @@ async def test_client_without_elicitation_cannot_start_connector_deletion(
         assert await _present(client, DOWNSTREAM)
 
 
-async def test_legacy_form_approval_deletes_connector_over_the_backchannel(
-    telemetry: McpTelemetryDependencies,
+@pytest.mark.parametrize("decision", ["approve", "invalid"])
+async def test_legacy_backchannel_never_offers_a_browser_after_dispatch(
+    telemetry: McpTelemetryDependencies, decision: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("umbod.hosting.deletion_review.browser_html", lambda: "<html></html>")
     settings = application_settings()
     persistence = await prepared_inmemory_runtime()
     prompts: list[str] = []
 
-    async def accept(message: str, *args: object) -> dict[str, bool]:
+    async def respond(message: str, *args: object) -> dict[str, bool | str]:
         prompts.append(message)
-        return {"value": True}
+        return {"value": True if decision == "approve" else "not a boolean"}
 
     try:
         runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
@@ -76,24 +78,33 @@ async def test_legacy_form_approval_deletes_connector_over_the_backchannel(
         await register_downstream(persistence.database)
         token = await server.auth.verify_token(settings.mcp.test_bearer_token)
         with auth_context_var.set(AuthenticatedUser(token)):
-            async with Client(server, mode="legacy", elicitation_handler=accept) as client:
-                result = await client.call_tool("admin_apply", {"request": DELETE})
+            async with Client(server, mode="legacy", elicitation_handler=respond) as client:
+                result = await client.call_tool("admin_apply", {"request": DELETE}, raise_on_error=False)
                 assert len(prompts) == 1 and '"Reports"' in prompts[0]
-                assert result.structured_content["result"]["result"] == {"connector": DOWNSTREAM, "deleted": True}
-                assert not await _present(client, DOWNSTREAM)
+                assert "review_url" not in repr(result)
+                if decision == "approve":
+                    assert result.structured_content["result"]["result"] == {"connector": DOWNSTREAM, "deleted": True}
+                    assert not await _present(client, DOWNSTREAM)
+                else:
+                    assert result.is_error and await _present(client, DOWNSTREAM)
     finally:
         await persistence.shutdown()
 
 
 @pytest.mark.parametrize("first_response", [
     pytest.param({KEY: WireElicitResult(action="decline")}, id="decline"),
+    pytest.param({KEY: WireElicitResult(action="cancel")}, id="cancel"),
+    pytest.param({KEY: WireElicitResult(action="accept", content={"value": False})}, id="false"),
+    pytest.param({KEY: WireElicitResult(action="accept", content={"value": "true"})}, id="non-boolean"),
     pytest.param({"other": APPROVE}, id="wrong-key"),
     pytest.param({}, id="empty"),
     pytest.param(None, id="state-only"),
 ])
 async def test_modern_deletion_denial_consumes_the_request_without_reselecting(
     telemetry: McpTelemetryDependencies, first_response: dict[str, WireElicitResult] | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("umbod.hosting.deletion_review.browser_html", lambda: "<html></html>")
     settings = application_settings()
 
     async with (
@@ -134,30 +145,23 @@ async def test_deletion_response_without_state_cannot_start_a_fresh_prompt(
         assert await _present(client, DOWNSTREAM)
 
 
-@pytest.mark.parametrize("decision", ["accept", "decline", "cancel", "false", "replace"])
+@pytest.mark.parametrize("decision", ["accept", "replace"])
 async def test_connector_deletion_binds_human_approval_to_saved_target(
     telemetry: McpTelemetryDependencies, decision: str,
+    shared_persistence: PersistenceRuntime,
 ) -> None:
     settings = application_settings()
     prompts: list[str] = []
-    databases: list[Database] = []
-
-    async def provision(database: Database) -> None:
-        databases.append(database)
-        await register_downstream(database)
-
     async with (
-        application(settings, telemetry, provision=provision) as app,
+        application(settings, telemetry, provision=register_downstream, shared_persistence=shared_persistence) as app,
         Client(transport(app, settings.mcp.test_bearer_token)) as observer,
     ):
-        async def elicit(message: str, *args: object) -> dict[str, bool] | ElicitResult[dict[str, bool]]:
+        async def elicit(message: str, *args: object) -> dict[str, bool]:
             prompts.append(message)
             assert await _present(observer, DOWNSTREAM)
             if decision == "replace":
-                await register_downstream(databases[0])
-            if decision in {"cancel", "decline"}:
-                return ElicitResult(action=decision)
-            return {"value": decision != "false"}
+                await register_downstream(shared_persistence.database)
+            return {"value": True}
 
         async with Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=elicit) as client:
             response = await client.call_tool("admin_apply", {"request": DELETE}, raise_on_error=False)
@@ -241,7 +245,12 @@ async def test_grants_block_deletion_even_if_added_during_approval(
         async with Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=elicit) as client:
             result = await client.call_tool("admin_apply", {"request": {**DELETE, "connector": connector}}, raise_on_error=False)
             assert result.is_error
-            assert result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "connector_has_grants"
+            code = result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"]
+            if when == "before":
+                assert code == "connector_has_grants"
+            else:
+                assert code == "connector_deletion_approval_denied"
+                assert "stale" in repr(result.content)
             assert len(prompts) == int(when == "during")
             assert await _present(observer, connector)
 

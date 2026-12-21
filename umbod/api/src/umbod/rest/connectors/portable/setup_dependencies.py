@@ -39,7 +39,7 @@ async def require_empty_body(request: Request) -> None:
         raise invalid_setup_request()
 
 
-def _is_workspace_caller(request: Request, caller: CallerContext, config: AppConfig) -> bool:
+def is_workspace_caller(request: Request, caller: CallerContext, config: AppConfig) -> bool:
     if is_verified_caller(caller):
         return True
     if "authorization" in request.headers or config.admin_authentication.jwt_header_name in request.headers:
@@ -76,7 +76,7 @@ def require_setup_access(
     config: Annotated[AppConfig, Depends(get_app_config)],
     caller: Annotated[CallerContext, Depends(get_caller_context)],
 ) -> None:
-    if not _is_workspace_caller(request, caller, config):
+    if not is_workspace_caller(request, caller, config):
         raise setup_not_found()
     _require_workspace_request(request, config)
 

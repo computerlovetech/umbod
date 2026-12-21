@@ -10,7 +10,7 @@ from tests.support.personal_discovery_events import events, rollback_snapshot
 from tests.support.personal_runtime_cases import SavedGrantRuntime
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate, DownstreamConnectorUnitOfWorkService, utc_clock
+from tests.support.downstream_mcp_aggregates import delete_aggregate
 from umbod.core.connectors.downstream_mcp.stores.personal_connections import EncryptedPersonalConnectionStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import PresentPersonalRefreshToken, UnknownPersonalTokenLifetime, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, PersonalAuthorizationHealthUnavailable, RejectPersonalAuthorization
@@ -45,9 +45,8 @@ async def test_cleanup_failure_rolls_back_marker_removal(runtime_case: RuntimeCa
         def failing_phase(phase: str) -> None:
             if phase == "credential":
                 raise RuntimeError("injected aggregate delete failure")
-        unit = DownstreamConnectorUnitOfWorkService(runtime_case.database, AuthenticatedTextCipher("runtime-secret"), failing_phase, utc_clock)
         with pytest.raises(RuntimeError, match="injected aggregate"):
-            await unit.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
+            await delete_aggregate(runtime_case.database, "personal", failing_phase)
     assert await runtime_case.bundle.personal_connections.get(runtime_case.query.key) == original
     assert (await runtime_case.bundle.personal_authorization_health.get(health_query(runtime_case))).state == "reconnect_required"
 
@@ -150,7 +149,7 @@ async def test_cleanup_removes_marker_and_late_reports_cannot_resurrect(runtime_
     if cleanup == "disconnect":
         await runtime_case.bundle.personal_connections.disconnect(runtime_case.query.key)
     else:
-        await runtime_case.bundle.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="personal"))
+        await delete_aggregate(runtime_case.database, "personal")
     await runtime_case.store.reject_authorization(command)
     async with runtime_case.database.session(mode=TransactionMode.READ_WRITE) as session:
         records = await session.find_many(PERSONAL_AUTHORIZATION_REJECTION_TABLE, Query(filter=NoFilter(), projection=AllFields(), ordering=Unordered()))

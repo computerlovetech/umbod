@@ -16,6 +16,7 @@ from umbod.infrastructure.persistence.sqlite.schema_preparation import (
     V4_SKILL_SOURCE_SETUPS,
     V5_DATA_MIGRATIONS,
     V5_PERSONAL_TOOL_CATALOGUE,
+    V6_CONNECTOR_DELETION_REVIEWS,
     SQLiteCurrentSchemaPreparation,
 )
 from umbod.infrastructure.persistence.sqlite.value_mapping import SQLiteValueMapper
@@ -34,7 +35,7 @@ def test_migrations_match_compiled_application_tables_except_sqlite_specific_def
         if table.name not in {"connector_capability_description_overrides", "messaging_checkpoints"}
     }
 
-    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS}
+    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, V6_CONNECTOR_DELETION_REVIEWS}
     assert generic <= statements
     assert len(statements) == len(generic) + 2
 
@@ -66,6 +67,7 @@ async def test_migrate_commits_all_application_tables_and_indexes_once(tmp_path:
         "mcp_permission_groups_instance_id_uq",
         "explicit_group_grants_resource_idx",
         "skill_source_setups_key_uq",
+        "connector_deletion_reviews_connector_idx",
     }
     assert await preparation.migrate() == ()
 
@@ -111,6 +113,19 @@ async def test_index_validation_checks_definition_instead_of_ddl_formatting(tmp_
         connection.execute("CREATE INDEX personal_usage_events_owner_day_idx ON personal_usage_events (day,owner_id)")
     with pytest.raises(PersistenceStartupError, match="index"):
         await preparation.migrate()
+
+
+@pytest.mark.asyncio
+async def test_migration_rejects_deletion_reviews_without_an_interaction_key(tmp_path: Path) -> None:
+    path = tmp_path / "reviews.sqlite"
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "CREATE TABLE connector_deletion_reviews (interaction_id TEXT NOT NULL, "
+            "payload TEXT NOT NULL, expires_at INTEGER NOT NULL, connector_id TEXT NOT NULL)"
+        )
+    database = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
+    with pytest.raises(PersistenceStartupError, match=r"connector_deletion_reviews.*primary key"):
+        await SQLiteCurrentSchemaPreparation(database).migrate()
 
 
 @pytest.mark.asyncio

@@ -48,16 +48,19 @@
     {:else}
       {#if session.phase === 'unconfirmed'}
         <p role="alert">Setup could not be confirmed. Check its status before trying again.</p>
+      {:else if session.linkFailed}
+        <p role="alert">Could not open secure setup. Select “Open secure setup” to try again.</p>
       {:else}
         <p>Complete this step in Umbod. Keep credentials out of the conversation.</p>
       {/if}
       <div class="actions">
-        <Button onclick={session.open}>Open secure setup</Button>
+        {#if session.phase === 'handoff'}
+          <Button onclick={session.open}>Open secure setup</Button>
+        {/if}
         {#if session.request.portable}
           <Button variant="secondary" onclick={session.check}>Check status</Button>
         {/if}
       </div>
-      {#if session.linkFailed}<p role="alert">Use the setup link in the conversation.</p>{/if}
     {/if}
   {/if}
 </section>

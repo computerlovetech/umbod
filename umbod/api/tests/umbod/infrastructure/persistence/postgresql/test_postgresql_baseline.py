@@ -20,6 +20,7 @@ from umbod.infrastructure.persistence.postgresql.schema_preparation import (
     V4_SKILL_SOURCE_SETUPS,
     V5_DATA_MIGRATIONS,
     V5_PERSONAL_TOOL_CATALOGUE,
+    V6_CONNECTOR_DELETION_REVIEWS,
     migrate_postgresql_schema,
 )
 from umbod.infrastructure.persistence.schema_preparation import (
@@ -31,7 +32,7 @@ def test_migrations_match_application_table_ddl() -> None:
     compiler = PostgreSQLCompiler("snapshot")
     assert tuple(
         create_table("snapshot", name, definition).as_string()
-        for name, definition in (*TABLE_DEFINITIONS, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS)
+        for name, definition in (*TABLE_DEFINITIONS, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, V6_CONNECTOR_DELETION_REVIEWS)
     ) == tuple(
         compiler.create_table(table).statement.as_string()
         for table in APPLICATION_PERSISTENCE_TABLES
@@ -96,6 +97,26 @@ async def test_recorded_baseline_refuses_to_recreate_missing_tables(
         "SELECT pg_catalog.to_regclass(%s)", (table.as_string(),)
     )
     assert await cursor.fetchone() == (None,)
+
+
+@pytest.mark.asyncio
+async def test_reopening_rejects_deletion_reviews_without_an_interaction_key(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    async with open_postgresql_database(namespace.dsn, schema=namespace.schema) as database:
+        await migrate_postgresql_schema(database, namespace.schema)
+        table = sql.Identifier(namespace.schema, "connector_deletion_reviews")
+        cursor = await namespace.control.execute(
+            "SELECT conname FROM pg_catalog.pg_constraint "
+            "WHERE conrelid = pg_catalog.to_regclass(%s) AND contype = 'p'",
+            (table.as_string(),),
+        )
+        [(constraint,)] = await cursor.fetchall()
+        await namespace.control.execute(
+            sql.SQL("ALTER TABLE {} DROP CONSTRAINT {}").format(table, sql.Identifier(constraint))
+        )
+        with pytest.raises(ValueError, match=r"connector_deletion_reviews.*primary key"):
+            await migrate_postgresql_schema(database, namespace.schema)
 
 
 @pytest.mark.asyncio

@@ -20,10 +20,8 @@ function publication(action: PublicationAction): BrowserOperation {
   };
 }
 
-function location(connectorId?: string): ResolvedPathname {
-  return connectorId
-    ? resolve(`admin/downstream-mcp-connectors?connector=${encodeURIComponent(connectorId)}`)
-    : resolve('/admin/(connector-workspace)/downstream-mcp-connectors');
+function location(connectorId: string): ResolvedPathname {
+  return resolve(`admin/downstream-mcp-connectors?connector=${encodeURIComponent(connectorId)}`);
 }
 
 function presentActionFailure(error: unknown, action: string) {
@@ -173,15 +171,5 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
   },
   publish: publication('publish'),
   unpublish: publication('unpublish'),
-  ...capabilityOperations('downstream_mcp'),
-  delete: async (api, data) => {
-    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
-    const id = formText(data, 'connectorId');
-    let nextConnectorId: string | undefined;
-    try {
-      await api.downstreamMcpConnectors.delete(id);
-      nextConnectorId = (await api.inventory.listKind('downstream_mcp')).connectors[0]?.connector_id;
-    } catch (error) { return presentActionFailure(error, 'Deletion'); }
-    return operationRedirect(location(nextConnectorId));
-  }
+  ...capabilityOperations('downstream_mcp')
 };
