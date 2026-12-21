@@ -121,6 +121,30 @@ async def test_sealed_confirmation_can_be_used_only_once(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("subject", "can_approve"), [("caller-1", False), ("caller-2", True)])
+async def test_state_only_continuation_consumes_only_the_bound_callers_approval(
+    harness: ConfirmationFixture, subject: str, can_approve: bool,
+) -> None:
+    async with Client(harness.server) as client:
+        pending = await _start(client)
+        original = harness.caller
+        harness.caller = _caller(subject)
+        denied = await client.session.call_tool(
+            _OPERATION.tool_name, {}, request_state=pending.request_state, allow_input_required=True,
+        )
+        assert isinstance(denied, CallToolResult)
+        assert denied.structured_content == {"result": False}
+
+        harness.caller = original
+        replay = await client.session.call_tool(
+            _OPERATION.tool_name, {}, request_state=pending.request_state, allow_input_required=True,
+            input_responses={_OPERATION.request_key: ElicitResult(action="accept", content={"value": True})},
+        )
+        assert isinstance(replay, CallToolResult)
+        assert replay.structured_content == {"result": can_approve}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("changed", ["group", "revision", "caller", "client", "operation", "key", "expiration", "decline"])
 async def test_continuation_does_not_authorize_changed_binding_or_decline(
     harness: ConfirmationFixture, changed: str,

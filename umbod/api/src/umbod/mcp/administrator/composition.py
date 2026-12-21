@@ -24,6 +24,7 @@ from umbod.core.administrator.connector_configuration.capability_mutation import
 from umbod.core.administrator.connector_configuration.mutation import CatalogAdministratorConfigurationMutation
 from umbod.core.administrator.connector_configuration.reader import CatalogAdministratorConnectorConfigurationReader
 from umbod.core.administrator.connector_deletion import ConnectorDeletion
+from umbod.core.administrator.human_interaction import HumanInteractionService
 from umbod.core.administrator.connector_inventory import CatalogConnectorInventory
 from umbod.core.administrator.grant_policy_changes import AdministratorGrantPolicyChanges, GroupGrantOperations
 from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader, ResourceAdministratorGrantWriter
@@ -118,6 +119,7 @@ from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .downstream import DownstreamOperations
 from .grants import AdministratorGrantOperations
 from .group_operations import AdministratorGroupOperations
+from .human_interaction import NativeConfirmation
 from .namespace_deletion import AdministratorNamespaceDeletion
 from umbod.core.tool_exposure import BuiltinProvider, ExposureDefaults, ExposureMode
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
@@ -125,7 +127,7 @@ from umbod.core.system_settings.provider_group_mappings import create_provider_g
 from .internal_exposure import InternalExposureOperations
 from .provider_group_mappings import AdministratorProviderGroupMappings
 from .operation_facade import AdministratorOperationFacade
-from .services import AdministratorServices, ListGitHubAppConnections
+from .services import AdministratorServices, ConnectorDeletionServices, ListGitHubAppConnections
 from .skill_sources import OpenSkillReader, SkillSourceOperations
 from .portable import PortableOperations
 from .revisions import RevisionOperations
@@ -427,7 +429,12 @@ async def _register_administrator_operations(
         ),
         InternalExposureOperations(access, InternalExposureSettings(database, tool_exposure_default_mode)),
         publication=PublicationOperations(publishers, publishing),
-        deletion=ConnectorDeletion(database),
+        deletion=ConnectorDeletionServices(
+            ConnectorDeletion(database),
+            AdministratorConfirmation(
+                access, NativeConfirmation(confirmation, HumanInteractionService()), identity.membership_claim,
+            ),
+        ),
         setup=setup,
         bindings=BindingManagement(database, MANAGED_TARGETS, find_pinned_targets, http_binding_management(http_store)),
         confirmation=administrator_confirmation,

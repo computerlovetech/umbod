@@ -16,6 +16,8 @@ Agents may prepare administrative changes. Humans must approve destructive actio
 
 The rules are cumulative. If a change also has destructive effects, the GUI may collect the required inputs and explicitly confirm those effects in the same workflow. Opening a form is not approval.
 
+Follow [ADR-021](ADR-021-human-interaction-priority-in-admin-mcp.md) when choosing how to request human interaction.
+
 ## Context and rationale
 
 An administrator's permission to perform an operation does not establish their intent to approve a particular change. Likewise, an agent can prepare a connector without seeing credentials or deciding how it authenticates. Separating preparation from these decisions keeps sensitive values out of the conversation and lets the human review the actual change.

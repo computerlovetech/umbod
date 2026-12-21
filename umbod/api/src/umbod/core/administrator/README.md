@@ -4,6 +4,10 @@ title: Core administrator operations
 description: Transport-neutral administrator discovery, inspection and changes.
 ---
 
+# Modules
+
+- [Human interaction](./human_interaction/README.md) — Recover administrator interactions and select a secure mechanism for fresh attempts.
+
 # Files
 
 - [__init__.py](./__init__.py) — Public core administrator contracts.

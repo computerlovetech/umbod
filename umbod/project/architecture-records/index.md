@@ -34,3 +34,4 @@ Records are accepted unless marked **Proposed**. Two records share the number AD
 - [ADR-018: Human control and trust boundaries in Admin MCP](./ADR-018-human-control-in-admin-mcp.md) — Approval safeguards and GUI-only secret entry. ADR-019 replaces rule 3 and ADR-020 replaces rule 1.
 - [ADR-019: Allow authentication prefill in Admin MCP](./ADR-019-authentication-prefill-in-admin-mcp.md) — Agents may prefill non-secret authentication settings; humans confirm the final configuration in the GUI.
 - [ADR-020: Reserve destructive-action approval for irreversible changes in Admin MCP](./ADR-020-reversible-admin-mcp-changes.md) — Reversible changes, including publication, unpublication and permission revocation, require no destructive-action approval.
+- [ADR-021: Human interaction priority in Admin MCP](./ADR-021-human-interaction-priority-in-admin-mcp.md) — Choose the highest-priority secure option for confirmation or GUI input.

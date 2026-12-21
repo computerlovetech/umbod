@@ -220,7 +220,7 @@ async def test_modern_concurrent_replay_has_one_winner(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("responses", [
-    {}, {"foreign": ElicitResult(action="accept", content={"value": True})},
+    None, {}, {"foreign": ElicitResult(action="accept", content={"value": True})},
     {"filesystem_delete_approval": {"action": "accept", "content": {"value": True}}},
     {"filesystem_delete_approval": ElicitResult(action="accept")},
     {"filesystem_delete_approval": ElicitResult(action="decline", content={"value": True})},
@@ -233,7 +233,7 @@ async def test_modern_concurrent_replay_has_one_winner(
      "extra": ElicitResult(action="cancel")},
 ])
 async def test_modern_rejects_invalid_responses_and_cannot_reuse_the_prompt(
-    approval: McpFilesystemDeletionApproval, responses: dict[str, Any]
+    approval: McpFilesystemDeletionApproval, responses: dict[str, Any] | None
 ) -> None:
     context = await _resumed(approval)
     original_responses = context.continuation_responses
@@ -244,16 +244,17 @@ async def test_modern_rejects_invalid_responses_and_cannot_reuse_the_prompt(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("missing", ["state", "responses"])
-async def test_modern_requires_paired_continuation(
-    approval: McpFilesystemDeletionApproval, missing: str
+@pytest.mark.parametrize("changes", [None, {"expires_at": True}, {"purpose": "connector_approval"}])
+async def test_modern_denies_missing_or_invalid_state_without_consuming_approval(
+    approval: McpFilesystemDeletionApproval, changes: dict[str, object] | None,
 ) -> None:
     context = await _resumed(approval)
-    if missing == "state":
-        context.continuation_state = None
-    else:
-        context.continuation_responses = None
+    original_state = context.continuation_state
+    assert original_state is not None
+    context.continuation_state = None if changes is None else json.dumps(json.loads(original_state) | changes)
     assert await _confirm(approval, context) is FileDeletionApproval.DENIED
+    context.continuation_state = original_state
+    assert await _confirm(approval, context) is FileDeletionApproval.APPROVED
 
 
 @pytest.mark.asyncio

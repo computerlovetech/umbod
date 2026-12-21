@@ -155,6 +155,48 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
 
 
 @pytest.mark.asyncio
+async def test_connector_deletion_without_elicitation_leaves_inventory_unchanged(
+    runtime_endpoints: RuntimeEndpoints,
+) -> None:
+    if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
+        pytest.skip("Requires the verified-user runtime stage")
+    url = runtime_endpoints.admin_mcp_url
+    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
+        token = proxy_token(url, runtime_endpoints.bearer_token, identity)
+    headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
+    path = "/api/admin/connectors/mcp"
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30) as rest:
+        created = rest.post(f"{path}/personal-oauth", json={
+            "metadata": {
+                "display_name": "Deletion test", "capability_description": "Deletion without approval",
+                "public_path": f"/mcp/proxies/deletion-{uuid4().hex}",
+            },
+            "configuration": {"endpoint_url": "https://deletion.invalid/mcp"},
+        }).raise_for_status().json()
+        connector_id = created["connector"]["connector_id"]
+        try:
+            async with mcp_client(url, token) as admin:
+                inventory = {"request": ADMINISTRATOR_REQUESTS["admin_discover"]}
+                before = await admin.call_tool("admin_discover", inventory)
+                assert before.structured_content is not None
+                connector = {"connector_kind": "downstream_mcp", "connector_id": connector_id}
+                assert connector in [entry["connector"] for entry in before.structured_content["result"]["result"]]
+                response = await admin.session.call_tool("admin_apply", {"request": {
+                    "operation": "delete_connector", "connector": connector,
+                }}, allow_input_required=True, read_timeout_seconds=30)
+                assert response.result_type == "complete"
+                assert response.is_error
+                guidance = response.meta["computerlove.tech/umbod"]["guidance"]
+                assert guidance["error"]["code"] == "connector_deletion_approval_unavailable"
+                assert guidance["operation_state"] == "not_started"
+                after = await admin.call_tool("admin_discover", inventory)
+                assert after.structured_content == before.structured_content
+        finally:
+            rest.delete(f"{path}/{connector_id}").raise_for_status()
+
+
+@pytest.mark.asyncio
 async def test_mcp_namespace_grant_uses_same_registration_and_policy_as_rest(runtime_endpoints: RuntimeEndpoints) -> None:
     if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
         pytest.skip("Requires the verified-user runtime stage")

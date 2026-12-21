@@ -28,6 +28,12 @@ type ListGitHubAppConnections = Callable[[], Awaitable[tuple[GitHubAppConnection
 
 
 @dataclass(frozen=True, slots=True)
+class ConnectorDeletionServices:
+    connectors: ConnectorDeletion
+    confirmation: AdministratorConfirmation
+
+
+@dataclass(frozen=True, slots=True)
 class AdministratorServices:
     discovery: AdministratorDiscovery
     inspection: AdministratorInspection
@@ -39,7 +45,7 @@ class AdministratorServices:
     internal: InternalExposureOperations
     publication: PublicationOperations
     downstream: DownstreamOperations
-    deletion: ConnectorDeletion
+    deletion: ConnectorDeletionServices
     setup: ConnectorSetup
     bindings: BindingManagement[BindingMetadata]
     confirmation: AdministratorConfirmation

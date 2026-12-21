@@ -14,6 +14,7 @@ from umbod.mcp.responses.progress import operation_rejected_before_work, operati
 from umbod.mcp.tools.errors import operation_rejected
 from umbod.proxies import PydanticModel
 
+from .human_interaction import NativeConfirmation
 from .principal import current_administrator_principal
 
 
@@ -32,7 +33,7 @@ def _caller(principal: AdministratorPrincipal) -> CallerSnapshot:
 @dataclass(frozen=True)
 class AdministratorConfirmation:
     access: AdministratorAccess
-    confirmation: McpConfirmation
+    confirmation: McpConfirmation | NativeConfirmation
     membership_claim: str
 
     async def require(

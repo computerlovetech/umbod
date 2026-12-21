@@ -18,6 +18,8 @@ Every host that enables Admin MCP must register the complete tool set through th
 
 Admin MCP may add only behaviour specific to the MCP interaction, such as request validation, mapping the authenticated caller to a principal, human elicitation, safe result formatting and recovery guidance. These steps must not replace or bypass core checks.
 
+Follow [ADR-021](ADR-021-human-interaction-priority-in-admin-mcp.md) when choosing how to request human interaction.
+
 ## Context and rationale
 
 The original [composition](../../api/src/umbod/mcp/administrator/composition.py) registered connector setup only for packaged Local with a particular OAuth provider and selected a different portable submission response. A single registration path lets each tool be defined once without requiring every host to opt in separately.

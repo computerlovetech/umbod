@@ -1,5 +1,6 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import get_access_token, get_context
@@ -61,6 +62,20 @@ class ConfirmationCall:
         return self.has_continuation_fields or self.request_state is not None or self.responses is not None
 
 
+type ConfirmationResult = ConfirmationDecision | InputRequiredToolResult
+
+
+@dataclass(frozen=True, slots=True)
+class BoundConfirmation:
+    call: ConfirmationCall
+    client_id: str
+    confirm: Callable[[], Awaitable[ConfirmationResult]]
+
+
+async def _direct(bound: BoundConfirmation) -> ConfirmationResult:
+    return await bound.confirm()
+
+
 class McpConfirmation:
     def __init__(
         self, nonce_store: ApprovalNonceStore, clock: Callable[[], float], random_token: Callable[[], str],
@@ -71,17 +86,26 @@ class McpConfirmation:
     async def confirm(
         self, caller: CallerSnapshot, command: PydanticModel, *, operation: ConfirmationOperation, prompt: str,
     ) -> ConfirmationDecision | InputRequiredToolResult:
+        return await self.confirm_with_dispatch(
+            caller, command, operation=operation, prompt=prompt, dispatch=_direct,
+        )
+
+    async def confirm_with_dispatch(
+        self, caller: CallerSnapshot, command: PydanticModel, *, operation: ConfirmationOperation, prompt: str,
+        dispatch: Callable[[BoundConfirmation], Awaitable[ConfirmationResult]],
+    ) -> ConfirmationResult:
         call = ConfirmationCall.current()
         if not call.is_direct(operation):
             return ConfirmationDecision.DENIED
         access_token = get_access_token()
         if access_token is None or not access_token.client_id:
             raise ConfirmationUnavailable()
+        confirm = partial(
+            self.confirm_call, caller, command, operation=operation, prompt=prompt,
+            call=call, client_id=access_token.client_id, response_type=BooleanConfirmation,
+        )
         try:
-            return await self.confirm_call(
-                caller, command, operation=operation, prompt=prompt, call=call,
-                client_id=access_token.client_id, response_type=BooleanConfirmation,
-            )
+            return await dispatch(BoundConfirmation(call, access_token.client_id, confirm))
         except (MCPError, ValueError):
             raise ConfirmationUnavailable() from None
 
@@ -100,9 +124,11 @@ class McpConfirmation:
             return ConfirmationDecision.DENIED
         modern = call.context._is_modern_protocol()
         if call.is_continuation():
-            if not modern or call.request_state is None or call.responses is None:
+            if not modern or call.request_state is None:
                 return ConfirmationDecision.DENIED
-            return await self._resume_modern(caller, command, operation, client_id, call.request_state, call.responses)
+            return await self._resume_modern(
+                caller, command, operation, client_id, call.request_state, call.responses or {},
+            )
         if modern:
             return self._request_modern(caller, command, operation, client_id, prompt)
         return await self._confirm_legacy(call.context, prompt, response_type)

@@ -43,6 +43,8 @@ Direct and deferred execution use the same portable response adapter and connect
 
 ## Confirmation and elicitation
 
+[ADR-021](ADR-021-human-interaction-priority-in-admin-mcp.md) sets interaction priority for Admin MCP only. It does not change filesystem confirmation policy.
+
 Follow [filesystem_delete_file](../../api/src/umbod/mcp/filesystem/deletion/tool.py) and its [approval adapter](../../api/src/umbod/mcp/filesystem/deletion/approval.py):
 
 1. Validate arguments, current eligibility, and expected revision before requesting confirmation. Describe the authorized target and irreversible effects; escape untrusted names. Deletion removes the namespace entry, ownership, and grants, not stored bytes; it has no trash or restore.

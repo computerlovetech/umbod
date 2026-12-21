@@ -13,6 +13,8 @@ Reversible state changes do not require this approval. **Publishing and unpublis
 
 Classify the full effect, not the operation name or database write. Removing a group's access is reversible by granting it again. Deleting the group and its grants requires reconstruction. If an operation combines both kinds of change, obtain approval before applying it.
 
+Follow [ADR-021](ADR-021-human-interaction-priority-in-admin-mcp.md) when choosing how to request human interaction.
+
 ## Context and rationale
 
 An administrator can restore access or republish a connector by changing the same resource's state. Recreating a deleted resource may require information that no longer exists. Human approval protects against that loss without interrupting routine administration.

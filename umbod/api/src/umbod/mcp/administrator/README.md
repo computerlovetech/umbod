@@ -14,6 +14,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [internal_exposure.py](./internal_exposure.py) — Administrator access and revision checks for filesystem and agent behaviour tool exposure.
 - [personal_tools.py](./personal_tools.py) — Administrator review and revision-checked activation of discovered personal MCP contracts.
 - [confirmation.py](./confirmation.py) — Caller-bound human approval and authorization recheck for direct administrator changes.
+- [human_interaction.py](./human_interaction.py) — Session form eligibility and continuation recovery for native connector deletion confirmation.
 - [downstream.py](./downstream.py) — Anonymous endpoint checks, local authentication status and guarded shared capability discovery.
 - [publication.py](./publication.py) — Publication readiness and native and downstream publication through the shared publishers.
 - [portable.py](./portable.py) — Combines portable readiness and publication with shared capability inspection and atomic tool, connector description and exposure changes.
@@ -37,4 +38,5 @@ description: Shared administrator tool composition, authorization and operation 
 
 # Related decisions
 
+- [ADR-021: Human interaction priority in Admin MCP](../../../../../project/architecture-records/ADR-021-human-interaction-priority-in-admin-mcp.md) — Eligibility and fallback rules for administrator interactions.
 - [ADR-015: Self-describing built-in MCP tool contracts](../../../../../project/architecture-records/ADR-015-self-describing-built-in-mcp-tool-contracts.md) — Administrator tool input schemas and agent-visible descriptions.

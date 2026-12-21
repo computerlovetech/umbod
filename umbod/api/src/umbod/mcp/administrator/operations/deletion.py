@@ -70,11 +70,12 @@ def _reject(reason: DeletionRejected) -> BuiltinToolRejected:
 async def delete(
     services: AdministratorServices, principal: AdministratorPrincipal, request: DeleteConnector,
 ) -> DeletedConnector | InputRequiredResult:
-    services.confirmation.access.require(principal)
+    deletion = services.deletion
+    deletion.confirmation.access.require(principal)
     operation_rejected_before_work()
     connector = request.connector
     try:
-        target = await services.deletion.prepare(connector.connector_kind, connector.connector_id)
+        target = await deletion.connectors.prepare(connector.connector_kind, connector.connector_id)
     except _STORAGE_ERRORS:
         raise operation_rejected(
             "connector_deletion_unavailable", "Could not verify the connector. Inspect inventory before retrying.",
@@ -82,7 +83,7 @@ async def delete(
         ) from None
     if isinstance(target, DeletionRejected):
         raise _reject(target)
-    decision = await services.confirmation.require(
+    decision = await deletion.confirmation.require(
         principal, target, operation=_CONFIRMATION, prompt=_prompt(target), error_prefix="connector_deletion",
         denial="Connector deletion requires fresh human approval. The connector was not deleted.",
         unavailable=CONFIRMATION_UNAVAILABLE_WITH_UI,
@@ -90,7 +91,7 @@ async def delete(
     if isinstance(decision, InputRequiredResult):
         return decision
     try:
-        result = await services.deletion.delete(target)
+        result = await deletion.connectors.delete(target)
     except (ManagedConnectorDeletionUnconfirmed, *_STORAGE_ERRORS):
         raise operation_rejected(
             "connector_deletion_unconfirmed", _RECOVERY, RetryAdvice.INSPECT_BEFORE_RETRY,

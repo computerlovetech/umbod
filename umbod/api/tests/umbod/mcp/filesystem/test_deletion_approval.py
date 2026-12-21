@@ -303,18 +303,18 @@ async def test_disabled_policy_does_not_authorize_invalid_continuation(
         pending = await client.session.call_tool(TOOL, arguments, allow_input_required=True)
         assert isinstance(pending, InputRequiredResult)
         await disable_approval(filesystem)
-        result = await client.session.call_tool(
-            TOOL, arguments,
-            request_state=pending.request_state,
-            input_responses=None if approval_response is None else {"filesystem_delete_approval": approval_response},
-        )
-
-    assert isinstance(result, CallToolResult)
-    assert result.is_error
-    guidance = result.meta["computerlove.tech/umbod"]["guidance"]
-    assert guidance["operation_state"] == "not_started"
-    assert guidance["error"]["code"] == "filesystem_delete_approval_denied"
-    assert guidance["recovery"]["retry"] == "never"
+        for response in (approval_response, WireElicitResult(action="accept", content={"value": True})):
+            result = await client.session.call_tool(
+                TOOL, arguments,
+                request_state=pending.request_state,
+                input_responses=None if response is None else {"filesystem_delete_approval": response},
+            )
+            assert isinstance(result, CallToolResult)
+            assert result.is_error
+            guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+            assert guidance["operation_state"] == "not_started"
+            assert guidance["error"]["code"] == "filesystem_delete_approval_denied"
+            assert guidance["recovery"]["retry"] == "never"
     assert await namespace.get_node(UUID(node_id)) == before
     assert await policies.get_owner(UUID(node_id)) == owner
     assert await policies.list_grants(UUID(node_id)) == []
