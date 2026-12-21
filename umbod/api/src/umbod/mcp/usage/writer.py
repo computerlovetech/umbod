@@ -9,7 +9,7 @@ from umbod.core.usage.otel import serialize_usage_otel
 from umbod.core.usage.ports import UsageWriter
 
 from .ports import MonotonicClock, UsageCollectionSettings, UsageSleeper
-from .statistics import UsageDropReason, UsageObservations, UsageStatistics
+from .statistics import UsageDropReason, UsageObservations, UsageStatistics, UsageWriteExhaustion, UsageWriteFailure
 
 
 class UsageWriteBehind:
@@ -126,11 +126,11 @@ class UsageWriteBehind:
                         except TimeoutError:
                             break
                     self._inflight.append(record)
-                persisted = await self._write(UsageBatch(records=tuple(self._inflight)))
-                if persisted:
+                exhaustion = await self._write(UsageBatch(records=tuple(self._inflight)))
+                if exhaustion is None:
                     self._observations.persist(len(self._inflight))
                 else:
-                    self._observations.drop(UsageDropReason.WRITE, len(self._inflight))
+                    self._observations.write_exhausted(exhaustion)
                 self._finish_inflight()
         finally:
             self._accepting = False
@@ -143,20 +143,44 @@ class UsageWriteBehind:
             self._queue.task_done()
         self._inflight.clear()
 
-    async def _write(self, batch: UsageBatch) -> bool:
-        for attempt in range(self._settings.max_retries + 1):
-            timeout = asyncio.timeout(self._settings.write_timeout_seconds)
+    async def _write(self, batch: UsageBatch) -> UsageWriteExhaustion | None:
+        max_retries = self._settings.max_retries
+        retries = 0
+        started = self._monotonic()
+        while True:
+            timeout_seconds = self._settings.write_timeout_seconds
+            timeout = asyncio.timeout(timeout_seconds)
             try:
                 async with timeout:
                     await self._writer.append_usage(batch)
             except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, TimeoutError) as error:
                 if isinstance(error, TimeoutError) and not timeout.expired():
                     raise
-                if attempt < self._settings.max_retries:
-                    await self._sleep(0.25 * 4**attempt)
+                if retries >= max_retries:
+                    elapsed = self._monotonic() - started
+                    return UsageWriteExhaustion(
+                        failure=_write_failure(error),
+                        batch_size=len(batch.records),
+                        attempts=retries + 1,
+                        elapsed_ms=max(0, round(1000 * elapsed)),
+                        timeout_ms=round(1000 * timeout_seconds),
+                    )
             else:
-                return True
-        return False
+                return None
+            await self._sleep(0.25 * 4**retries)
+            retries += 1
+
+
+def _write_failure(
+    error: PersistenceBusyError | PersistenceDecodingError | PersistenceOperationError | TimeoutError,
+) -> UsageWriteFailure:
+    if isinstance(error, PersistenceBusyError):
+        return UsageWriteFailure.BUSY
+    if isinstance(error, PersistenceDecodingError):
+        return UsageWriteFailure.DECODING
+    if isinstance(error, PersistenceOperationError):
+        return UsageWriteFailure.OPERATION
+    return UsageWriteFailure.TIMEOUT
 
 
 def _remaining(deadline: float) -> float:

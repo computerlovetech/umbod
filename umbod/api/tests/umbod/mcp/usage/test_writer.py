@@ -1,15 +1,18 @@
 import asyncio
+import json
 from typing import Literal
 from uuid import UUID
 
 import pytest
 
+from umbod.core.diagnostics import ApplicationFailureKind, NoFailureContext
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.usage.models import BuiltinUsageToolTarget, UsageBatch, UsageRecord, UsageTool
-from umbod.mcp.usage.statistics import UsageDropReason, UsageObservations
 from umbod.core.usage.otel import serialize_usage_otel
+from umbod.logging import OpenTelemetryJsonFormatter, create_application_failure_signal
 from umbod.mcp.usage import writer as writer_module
+from umbod.mcp.usage.statistics import UsageDropReason, UsageObservations
 from umbod.mcp.usage.writer import UsageWriteBehind
 
 from .conftest import FailureCollector, MemoryUsageWriter, UsageHarness
@@ -103,21 +106,65 @@ async def test_retry_keeps_identical_batch_and_uses_bounded_backoff(harness: Usa
     assert len(harness.writer.batches) == 4
     assert all(batch == harness.writer.batches[0] for batch in harness.writer.batches)
     assert harness.runtime.statistics.persisted == 1
+    assert dict(harness.runtime.statistics.dropped)[UsageDropReason.WRITE] == 0
+    assert harness.failures.events == []
 
 
 @pytest.mark.asyncio
-async def test_exhausted_write_drops_once_without_sensitive_failure_evidence(harness: UsageHarness, record: UsageRecord) -> None:
-    harness.writer.failures = [PersistenceOperationError('SECRET backend failure') for _ in range(10)]
-    harness.runtime.start()
-    harness.runtime.enqueue(record)
-    await harness.runtime.stop()
-    assert harness.runtime.statistics.persisted == 0
-    assert dict(harness.runtime.statistics.dropped)[UsageDropReason.WRITE] == 1
-    assert len(harness.writer.batches) == 4
-    failure_evidence = repr(harness.failures.events)
-    assert 'SECRET' not in failure_evidence
-    assert record.owner_id not in failure_evidence
-    assert 'exception.stacktrace' not in failure_evidence
+@pytest.mark.parametrize('final_error,category', [
+    (PersistenceBusyError('SECRET busy'), 'persistence_busy'),
+    (PersistenceDecodingError('usage', 'count', ValueError('SECRET invalid')), 'persistence_decoding'),
+    (PersistenceOperationError('SECRET backend failure'), 'persistence_operation'),
+])
+async def test_exhaustion_logs_only_the_final_failure_and_measured_batch_loss(
+    usage_settings: PersonalUsageConfig, usage_failures: FailureCollector, record: UsageRecord,
+    final_error: Exception, category: str, caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = 100.0
+    delays: list[float] = []
+
+    class TimedWriter(MemoryUsageWriter):
+        async def append_usage(self, batch: UsageBatch) -> None:
+            nonlocal now
+            now += 0.125
+            await super().append_usage(batch)
+
+    async def sleep(delay: float) -> None:
+        nonlocal now
+        delays.append(delay)
+        now += delay
+
+    usage_settings.write_timeout_seconds = 5
+    writer = TimedWriter()
+    writer.failures = [PersistenceBusyError(), PersistenceOperationError(), PersistenceBusyError(), final_error]
+    signal = create_application_failure_signal()
+    signal.connect('notifications', usage_failures.send)
+    runtime = UsageWriteBehind(usage_settings, writer, UsageObservations(signal, lambda: now), lambda: now, sleep)
+    runtime.start()
+    runtime.enqueue(record)
+    runtime.enqueue(record)
+    await runtime.stop()
+
+    assert delays == [0.25, 1.0, 4.0]
+    assert writer.batches == [UsageBatch(records=(record, record))] * 4
+    assert runtime.statistics.persisted == 0
+    assert dict(runtime.statistics.dropped)[UsageDropReason.WRITE] == 2
+    event, = usage_failures.events
+    assert event.kind is ApplicationFailureKind.USAGE_WRITE
+    assert event.correlation == NoFailureContext()
+    assert len(event.attributes) == 11
+    assert dict(event.attributes) == {
+        'event.name': 'application.failure', 'component': 'mcp_usage', 'operation': 'append',
+        'reason': 'retries_exhausted', 'outcome': 'failure', 'exception.type': type(final_error).__name__,
+        'usage.failure_category': category, 'usage.batch_size': 2, 'usage.attempts': 4,
+        'usage.elapsed_ms': 5750, 'usage.timeout_ms': 5000,
+    }
+    logged, = caplog.records
+    payload = json.loads(OpenTelemetryJsonFormatter('test').format(logged))
+    assert payload['body'] == 'MCP usage batch dropped'
+    assert payload['severity_text'] == 'ERROR'
+    assert payload['attributes'] == {**dict(event.attributes), 'logger.name': 'umbod.application.failure'}
+    assert 'SECRET' not in repr(payload)
 
 
 @pytest.mark.asyncio
@@ -148,6 +195,7 @@ async def test_unexpected_append_failure_surfaces_on_shutdown_without_retry(
     dropped = dict(harness.runtime.statistics.dropped)
     assert dropped[UsageDropReason.WRITE] == 0
     assert dropped[UsageDropReason.SHUTDOWN] == 4
+    assert [event.kind for event in harness.failures.events] == [ApplicationFailureKind.USAGE_SHUTDOWN]
 
 
 @pytest.mark.asyncio
@@ -196,6 +244,9 @@ async def test_shutdown_accounts_for_inflight_and_queued_records(harness: UsageH
     await asyncio.wait_for(harness.writer.attempted.wait(), timeout=1)
     await harness.runtime.stop()
     assert not harness.runtime.running
+    assert harness.delays == []
+    assert [event.kind for event in harness.failures.events] == [ApplicationFailureKind.USAGE_SHUTDOWN]
+    assert dict(harness.runtime.statistics.dropped)[UsageDropReason.WRITE] == 0
     assert dict(harness.runtime.statistics.dropped)[UsageDropReason.SHUTDOWN] == 4
     assert harness.runtime.statistics.persisted == 0
     await harness.runtime.stop()
@@ -210,7 +261,15 @@ async def test_attempt_timeout_retries_and_drops_without_stalling_shutdown(harne
     harness.runtime.enqueue(record)
     await harness.runtime.stop()
     assert len(harness.writer.batches) == 4
+    assert harness.runtime.statistics.persisted == 0
     assert dict(harness.runtime.statistics.dropped)[UsageDropReason.WRITE] == 1
+    event, = harness.failures.events
+    assert event.kind is ApplicationFailureKind.USAGE_WRITE
+    attributes = dict(event.attributes)
+    assert attributes['usage.failure_category'] == 'write_timeout'
+    assert attributes['exception.type'] == 'TimeoutError'
+    assert attributes['usage.attempts'] == 4
+    assert attributes['usage.timeout_ms'] == 10
 
 
 @pytest.mark.asyncio

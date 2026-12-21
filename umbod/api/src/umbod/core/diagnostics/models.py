@@ -108,6 +108,7 @@ FailureAttribute: TypeAlias = Literal[
     "discovery.reason", "discovery.stage", "discovery.elapsed_ms", "discovery.timeout_ms",
     "discovery.downstream.http.status_code", "failure_count",
     "collision.kind", "collision.identifier_hash", "collision.entry_count",
+    "usage.failure_category", "usage.batch_size", "usage.attempts", "usage.elapsed_ms", "usage.timeout_ms",
     "projection.phase", "projection.stage", "projection.last_applied_sequence",
 ]
 
