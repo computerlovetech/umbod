@@ -7,6 +7,8 @@ from umbod.core.administrator.connector_configuration import AdministratorPrinci
 from umbod.core.administrator.skill_setup import setup_owner
 from umbod.core.callers import AuthenticationProvenance, SubjectIdentity, UnavailableIssuer
 from umbod.mcp.auth.caller import authentication_provenance_for_token, get_caller_context, verified_author_context
+from umbod.mcp.auth.group_scope import AllMcpGroups
+from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 from umbod.mcp.auth.groups import capture_mcp_administrator_groups
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
 
@@ -41,7 +43,7 @@ def current_administrator_claims() -> Mapping[str, object]:
     if _connector_scoped():
         return {}
     token = get_access_token()
-    if token is None:
+    if token is None or (isinstance(token, GroupScopedAccessToken) and not isinstance(token.group_scope, AllMcpGroups)):
         return {}
     try:
         provider = get_server().auth

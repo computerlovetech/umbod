@@ -1,17 +1,15 @@
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastmcp import FastMCP
 from fastmcp.apps import UI_EXTENSION_ID, UI_MIME_TYPE
 from fastmcp.server.dependencies import get_context
-from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools import Tool
 from fastmcp.utilities.authorization import AuthContext
-from mcp.types import ListToolsRequest
 
 from umbod.mcp.portable_drafts import PortableDraftAccess
+from umbod.review_descriptors import SUPPORTED_REVIEWS, ReviewDescriptor
 from umbod.standalone_assets import standalone_asset
 
 
@@ -28,9 +26,13 @@ def _asset() -> Path:
     return standalone_asset(SETUP_APP_BUNDLE)
 
 
-def deletion_app_available() -> bool:
+def _supports(html: str, reviews: tuple[ReviewDescriptor, ...]) -> bool:
+    return html.count(_ORIGIN_PIN) == 1 and any(review.declared_in(html) for review in reviews)
+
+
+def review_app_available(*reviews: ReviewDescriptor) -> bool:
     try:
-        return _asset().read_text(encoding="utf-8").count(_ORIGIN_PIN) == 1
+        return _supports(_asset().read_text(encoding="utf-8"), reviews)
     except (OSError, UnicodeDecodeError):
         return False
 
@@ -42,45 +44,27 @@ def setup_app_available() -> bool:
         return False
 
 
-def with_setup_app(tools: Sequence[Tool]) -> Sequence[Tool]:
-    if not setup_app_available():
-        return tools
-    return [
-        tool.model_copy(update={"meta": {**(tool.meta or {}), "ui": {"resourceUri": SETUP_APP_URI}}})
-        if tool.name == "admin_apply" else tool
-        for tool in tools
-    ]
-
-
-class _DeletionAppVisibility(Middleware):
-    def __init__(self, eligible: Callable[[], bool]) -> None:
-        self._eligible = eligible
-
-    async def on_list_tools(
-        self, context: MiddlewareContext[ListToolsRequest], call_next: CallNext[ListToolsRequest, Sequence[Tool]],
-    ) -> Sequence[Tool]:
-        tools = await call_next(context)
-        return with_setup_app(tools) if self._eligible() else tools
-
-
 def register_setup_app(
     server: FastMCP, access: PortableDraftAccess, delivery: "ReviewDelivery", administrator_authorized: Callable[[], bool],
-) -> None:
-    def deletion_access() -> bool:
-        return administrator_authorized() and delivery.can_serve_app(get_context())
+) -> Callable[[], bool]:
+    def trusted_host() -> bool:
+        return administrator_authorized() and delivery.trusted_app_host(get_context())
+
+    def review_access() -> bool:
+        return trusted_host() and review_app_available(*SUPPORTED_REVIEWS)
 
     async def authorized(context: AuthContext) -> bool:
-        return setup_app_available() and (deletion_access() or await access.authorize_resource(context))
-
-    if delivery.trusted_app_client_ids:
-        server.add_middleware(_DeletionAppVisibility(deletion_access))
+        return setup_app_available() and (review_access() or await access.authorize_resource(context))
 
     @server.resource(
         SETUP_APP_URI, name="connector_setup_app", title="Connector review",
-        description="Review connector deletion or portable settings before explicitly approving a change.",
+        description="Review connector deletion, personal OAuth or portable settings before explicitly approving a change.",
         mime_type=UI_MIME_TYPE, auth=authorized,
     )
     def connector_setup_app() -> str:
-        origin = delivery.workspace_origin if deletion_access() else ""
+        html = _asset().read_text(encoding="utf-8")
+        origin = delivery.workspace_origin if trusted_host() and _supports(html, SUPPORTED_REVIEWS) else ""
         pin = json.dumps(origin)[1:-1].replace("<", "\\u003c").replace("'", "\\u0027")
-        return _asset().read_text(encoding="utf-8").replace(_ORIGIN_PIN, pin)
+        return html.replace(_ORIGIN_PIN, pin)
+
+    return review_access

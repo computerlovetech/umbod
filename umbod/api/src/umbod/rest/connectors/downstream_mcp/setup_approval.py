@@ -1,8 +1,9 @@
-from typing import Annotated
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request
-from pydantic import ConfigDict, Field, SecretStr, TypeAdapter
+from pydantic import ConfigDict, Field, SecretStr, TypeAdapter, field_validator
 from starlette.requests import ClientDisconnect
 
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
@@ -10,12 +11,18 @@ from umbod.core.capabilities.tools.names import ToolNamePrefix
 from umbod.core.connectors.downstream_mcp.errors import (
     DownstreamConnectorConflictError, DownstreamConnectorNotFoundError, DownstreamCredentialMissingError,
 )
+from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
+    PersonalOAuthConfigurationConflict, PersonalOAuthConfigurationStore, PersonalOAuthConfigurationUnavailable,
+    PersonalOAuthSettings, ReplacePersonalOAuthConfiguration,
+)
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedReplacement, SetupActor
 from umbod.core.connectors.downstream_mcp.probe import DownstreamConnectorValidationError
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorQueries, DownstreamConnectorUpdater
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, EndpointUrl, PublicPath
 from umbod.core.connectors.downstream_mcp.setup import (
-    DownstreamSetupConflict, DownstreamSetupEndpoint, DownstreamSetupName, PendingDownstreamUpdate, RegisteredDownstreamSetup,
+    ClosedDownstreamSetup, DownstreamSetupConflict, DownstreamSetupEndpoint, DownstreamSetupName,
+    PendingDownstreamUpdate, PendingPersonalCreation, PendingPersonalReplacement, RegisteredDownstreamSetup,
     ReprepareDownstreamSetup, ReviewVersion,
 )
 from umbod.core.connectors.downstream_mcp.setup.authentication import (
@@ -26,7 +33,10 @@ from umbod.proxies import Model
 from umbod.rest.connectors.portable.request_body import json_object
 from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
 
-from .dependencies import get_downstream_connector_queries, get_downstream_connector_updater
+from .dependencies import Factories, get_downstream_connector_queries, get_downstream_connector_updater, get_personal_oauth_configuration_store
+from .personal_oauth_setup import Administration, SaveResult
+from .personal_validation import require_confidential_encryption, require_personal_configuration_available
+from .review_access import ReviewActor
 from .errors import present_downstream_mcp_error, setup_conflict
 from .setup_routes import PendingUpdate, Registered, SetupAccess, review
 
@@ -74,18 +84,38 @@ class UpdateApproval(Model):
         return _DEFINITION.validate_python(fields)
 
 
-async def _submission[Submission: Model](request: Request, model: type[Submission]) -> Submission:
+class ReplacementApproval(Model):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, frozen=True)
+
+    review_version: int = Field(strict=True, ge=0, le=0)
+    expected_revision: str = Field(strict=True, pattern=r"^[0-9a-f]{64}$")
+    expected_policy_revision: str = Field(strict=True, min_length=1, max_length=128)
+    settings: PersonalOAuthSettings = Field(repr=False)
+    confirm_replacement: Literal[True]
+
+    @field_validator("confirm_replacement", mode="before")
+    @classmethod
+    def require_confirmation(cls, value: object) -> Literal[True]:
+        if value is not True:
+            raise ValueError("Replacement confirmation required")
+        return True
+
+
+async def _submission[Submission: Model](
+    request: Request, model: type[Submission], error_code: str,
+) -> Submission:
     try:
         if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
             raise ValueError("Expected JSON")
-        body = await json_object(request, 131072, too_large_code="invalid_downstream_setup")
+        body = await json_object(request, 131072, too_large_code=error_code)
         return model.model_validate(body)
     except (ClientDisconnect, RecursionError, ValueError):
-        raise HTTPException(422, detail={"code": "invalid_downstream_setup"}) from None
+        invalid = HTTPException(422, detail={"code": error_code})
+    raise invalid
 
 
 async def reprepare_downstream_update(identifier: UUID, request: Request, setup: SetupAccess) -> PendingUpdate:
-    correction = await _submission(request, ReprepareDownstreamSetup)
+    correction = await _submission(request, ReprepareDownstreamSetup, "invalid_downstream_setup")
     result = await setup.reprepare(identifier, correction)
     if isinstance(result, SetupFailure) and result.code == "configuration_failed":
         raise HTTPException(422, detail={"code": "invalid_downstream_setup"})
@@ -97,24 +127,77 @@ async def reprepare_downstream_update(identifier: UUID, request: Request, setup:
     return response
 
 
-async def approve_downstream_update(
-    identifier: UUID, request: Request, setup: SetupAccess,
+def _replacement_conflict() -> HTTPException:
+    return HTTPException(409, detail={"code": "personal_oauth_configuration_conflict"})
+
+
+async def _replace(
+    pending: PendingPersonalReplacement, request: Request, actor: SetupActor, factories: Factories,
+    store: PersonalOAuthConfigurationStore, administration: Administration,
+) -> SaveResult:
+    require_personal_configuration_available(factories)
+    body = await _submission(request, ReplacementApproval, "invalid_personal_oauth_configuration")
+    if (
+        body.review_version != pending.review_version or body.expected_revision != pending.expected_revision
+        or body.expected_policy_revision != pending.expected_policy_revision
+    ):
+        raise _replacement_conflict()
+    require_confidential_encryption(body.settings, factories)
+    command = ReplacePersonalOAuthConfiguration(
+        connector_id=pending.connector_id, expected_revision=body.expected_policy_revision, settings=body.settings,
+        review=ReviewedReplacement(
+            setup_id=pending.setup_id, actor=actor, expected_revision=body.expected_revision, review_version=body.review_version,
+        ),
+    )
+    try:
+        return await administration.replace(store, command)
+    except (DownstreamSetupConflict, PersonalOAuthConfigurationConflict, PersonalOAuthConfigurationUnavailable):
+        failure = _replacement_conflict()
+    except Exception:
+        failure = setup_write_unconfirmed()
+    raise failure
+
+
+DownstreamApproval = Callable[[UUID], Awaitable[Registered | SaveResult]]
+
+
+def get_downstream_approval(
+    request: Request, setup: SetupAccess, actor: ReviewActor, factories: Factories,
+    store: Annotated[PersonalOAuthConfigurationStore, Depends(get_personal_oauth_configuration_store)],
+    administration: Administration,
     queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)],
     updater: Annotated[DownstreamConnectorUpdater, Depends(get_downstream_connector_updater)],
+) -> DownstreamApproval:
+    async def approve(identifier: UUID) -> Registered | SaveResult:
+        pending = await setup.browser_review(identifier, actor=actor)
+        if isinstance(pending, PendingPersonalCreation):
+            raise setup_not_found()
+        if isinstance(pending, PendingPersonalReplacement):
+            if actor is None:
+                raise setup_not_found()
+            return await _replace(pending, request, actor, factories, store, administration)
+        if isinstance(pending, (ClosedDownstreamSetup, RegisteredDownstreamSetup)) and pending.mechanism:
+            raise _replacement_conflict()
+        if isinstance(pending, SetupFailure):
+            raise setup_not_found() if pending.code == "not_found" else setup_unavailable()
+        if isinstance(pending, RegisteredDownstreamSetup):
+            return Registered(status="registered", connector_id=pending.connector_id, authorization_mode=pending.authorization_mode)
+        if not isinstance(pending, PendingDownstreamUpdate):
+            raise setup_conflict()
+        return await _approve_shared(pending, request, queries, updater)
+
+    return approve
+
+
+async def _approve_shared(
+    pending: PendingDownstreamUpdate, request: Request, queries: DownstreamConnectorQueries, updater: DownstreamConnectorUpdater,
 ) -> Registered:
-    pending = await setup.browser_review(identifier)
-    if isinstance(pending, SetupFailure):
-        raise setup_not_found() if pending.code == "not_found" else setup_unavailable()
-    if isinstance(pending, RegisteredDownstreamSetup):
-        return Registered(status="registered", connector_id=pending.connector_id, authorization_mode=pending.authorization_mode)
-    if not isinstance(pending, PendingDownstreamUpdate):
-        raise setup_conflict()
     try:
-        approval = await _submission(request, UpdateApproval)
+        approval = await _submission(request, UpdateApproval, "invalid_downstream_setup")
         current = await queries.get(pending.connector_id)
         definition = approval.reviewed_definition(pending, current)
         await updater.update(
-            current, definition, approval.bearer_token.get_secret_value(), setup_id=identifier,
+            current, definition, approval.bearer_token.get_secret_value(), setup_id=pending.setup_id,
             review_version=approval.review_version,
         )
     except (DownstreamConnectorValidationError, DownstreamCredentialMissingError) as error:

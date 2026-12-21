@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import httpx2
 import pytest
+from fastmcp import Client
 from jsonschema import Draft202012Validator
 
 from live_runtime_tests.support.deletion import delete_downstream
@@ -85,6 +86,14 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
             assert state["can_publish"] is True and state["diagnostic"] == "ready"
 
 
+async def _read_setup(author: Client, setup_id: str) -> dict[str, Any]:
+    status = await author.call_tool("admin_inspect", {"request": {
+        "operation": "read_setup", "setup_id": setup_id,
+    }})
+    assert status.structured_content is not None
+    return status.structured_content["result"]["result"]
+
+
 @pytest.mark.asyncio
 async def test_another_administrator_can_review_and_register_downstream_setup(runtime_endpoints: RuntimeEndpoints) -> None:
     if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
@@ -112,29 +121,36 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
             assert prepared.structured_content["result"]["operation"] == "prepare_connector_setup"
             proposal = prepared.structured_content["result"]["result"]
             setup_id = proposal["setup_id"]
-            origin = proposal["review_url"].removesuffix(f"/setup/mcp/{setup_id}")
-            headers = {
-                "Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}', "Origin": origin,
-                "X-Umbod-Web-Request": "1", "Sec-Fetch-Site": "same-origin",
-            }
-            path = "/api/admin/connectors/mcp"
+            path = f"/api/admin/connector-proposals/{setup_id}"
+            assert proposal["mechanism"] == "browser_review"
+            assert proposal["review_url"].endswith(f"{path}/review")
+            headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
             with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
-                review = browser.get(f"/api/admin/connector-proposals/{setup_id}").raise_for_status().json()
+                navigation = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site"}
+                shell = browser.get(f"{path}/review", headers=navigation).raise_for_status()
+                assert shell.headers["content-type"].startswith("text/html")
+                assert "umbod-personal-oauth-review-v2" in shell.text
+                browser.headers.update({
+                    "Origin": proposal["review_url"].removesuffix(f"{path}/review"),
+                    "X-Umbod-Web-Request": "1", "Sec-Fetch-Site": "same-origin",
+                })
+                review = browser.get(path).raise_for_status().json()
                 assert review["endpoint_url"] == endpoint
                 assert review["authentication"] == {"auth_type": "oauth", "authorization_mode": "personal"}
-                created = browser.post(f"{path}/personal-oauth", headers={"X-Umbod-Setup-Id": setup_id}, json={
-                    "metadata": metadata, "configuration": {"endpoint_url": endpoint},
+                policy = {"requested_scopes": [], "client": {"kind": "dynamic_public"}}
+                created = browser.post("/api/admin/connectors/mcp/personal-oauth", headers={"X-Umbod-Setup-Id": setup_id}, json={
+                    "metadata": metadata, "configuration": {"endpoint_url": endpoint, "oauth_configuration": policy},
                 }).raise_for_status().json()
                 connector_id = created["connector"]["connector_id"]
                 try:
                     assert created["connector"]["publication_status"] == "unpublished"
                     assert created["setup"]["state"]["status"] == "failed"
-                    status = await author.call_tool("admin_inspect", {"request": {
-                        "operation": "read_setup", "setup_id": setup_id,
-                    }})
-                    assert status.structured_content is not None
-                    assert status.structured_content["result"]["result"]["status"] == "registered"
-                    assert status.structured_content["result"]["result"]["connector_id"] == connector_id
+                    receipt = await _read_setup(author, setup_id)
+                    assert receipt["status"] == "registered" and receipt["connector_id"] == connector_id
+                    assert receipt["saved_policy_revision"] == created["policy"]["revision"]
+                    oauth = receipt["personal_oauth"]
+                    assert oauth["observation"] == "current" and oauth["outcome"] == "failed"
+                    assert oauth["next_action"] == "retry_check"
                     inspected = await author.call_tool("admin_inspect", {"request": {
                         "operation": "read_connector_configuration",
                         "connector": {"connector_kind": "downstream_mcp", "connector_id": connector_id},
@@ -143,6 +159,35 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
                     state = inspected.structured_content["result"]["result"]
                     assert state["publication_state"] == "unpublished"
                     assert state["can_publish"] is False and state["diagnostic"] == "oauth_setup_required"
+                    setup = state["setup"]
+                    revision = setup["personal_oauth"]["policy"]["revision"]
+                    proposed = await author.call_tool("admin_apply", {"request": {
+                        "operation": "update_connector_configuration",
+                        "proposal": {
+                            "operation": "configure", "connector": state["connector"], "idempotency_key": str(uuid4()),
+                            "expected_revision": setup["revision"], "expected_policy_revision": revision,
+                            "configuration": {"personal_oauth": {"requested_scopes": ["read", "write"]}},
+                        },
+                    }})
+                    assert proposed.structured_content is not None
+                    edit = proposed.structured_content["result"]["result"]
+                    edit_path = f'/api/admin/connector-proposals/{edit["setup_id"]}'
+                    assert edit["review_url"].endswith(f"{edit_path}/review")
+                    review = browser.get(edit_path).raise_for_status().json()
+                    assert review["policy"]["revision"] == revision
+                    assert review["personal_oauth"]["prefill"]["requested_scopes"] == ["read", "write"]
+                    saved = browser.post(f"{edit_path}/approve", json={
+                        "review_version": review["review_version"], "expected_revision": review["expected_revision"],
+                        "expected_policy_revision": review["expected_policy_revision"], "confirm_replacement": True,
+                        "settings": {**policy, "requested_scopes": ["read"]},
+                    }).raise_for_status().json()
+                    assert saved["policy"]["requested_scopes"] == ["read"]
+                    assert saved["policy"]["revision"] != revision
+                    assert saved["connector"]["publication_status"] == "unpublished"
+                    updated = await _read_setup(author, edit["setup_id"])
+                    assert updated["status"] == "registered" and updated["connector_id"] == connector_id
+                    assert updated["saved_policy_revision"] == saved["policy"]["revision"]
+                    assert updated["personal_oauth"]["observation"] == "current"
                     auth = await author.call_tool("admin_inspect", {"request": {
                         "operation": "read_connector_authentication_status", "connector": state["connector"],
                     }})

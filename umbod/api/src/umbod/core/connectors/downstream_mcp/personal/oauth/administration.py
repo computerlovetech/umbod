@@ -67,19 +67,19 @@ class PersonalOAuthAdministration[Overview]:
     async def create(
         self, creator: DownstreamConnectorCreator, command: CreatePersonalOAuthConnectorDefinition,
     ) -> Overview | RefreshRequired:
-        definition, revision = await creator.create_personal_oauth_with_revision(command)
-        return await self._after_commit(definition.connector_id, revision)
+        definition, revision = await creator.create_personal_oauth(command)
+        return await self._after_commit(definition.connector_id, revision, installation_id="")
 
     async def replace(
         self, configurations: PersonalOAuthConfigurationStore, command: ReplacePersonalOAuthConfiguration,
     ) -> Overview | RefreshRequired:
         saved = await configurations.replace(command)
-        return await self._after_commit(command.connector_id, saved.policy.revision)
+        return await self._after_commit(command.connector_id, saved.policy.revision, saved.installation_id)
 
-    async def _after_commit(self, connector_id: str, revision: str) -> Overview | RefreshRequired:
+    async def _after_commit(self, connector_id: str, revision: str, installation_id: str) -> Overview | RefreshRequired:
         try:
             snapshot = await self._store.snapshot(self._query(connector_id))
-            if snapshot.policy.revision != revision:
+            if snapshot.policy.revision != revision or (installation_id and snapshot.installation_id != installation_id):
                 return RefreshRequired(connector_id=connector_id, saved_revision=revision)
             if isinstance(snapshot.setup, SetupUnavailable):
                 return await self._overview(snapshot)
@@ -102,7 +102,7 @@ class PersonalOAuthAdministration[Overview]:
             async with AsyncExitStack() as stack:
                 service = await self._open_service(stack, status.connector_id)
                 result = await service.check(
-                    status,
+                    status, expected_installation_id=snapshot.installation_id,
                     preconfigured=snapshot.policy.client.kind in {"preconfigured_public", "preconfigured_confidential"},
                 )
             return await self._overview(snapshot.model_copy(update={"setup": result}))

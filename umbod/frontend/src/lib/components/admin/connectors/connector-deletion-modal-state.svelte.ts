@@ -1,5 +1,5 @@
 import type { Connector, Reference, Review, WorkspaceReviews } from '#lib/components/deletion-review/domain/review.js';
-import { ReviewRequestError } from '#lib/components/deletion-review/infrastructure/private-transport.js';
+import { ReviewRequestError } from '#lib/components/deletion-review/infrastructure/client.js';
 import { ReviewState } from '#lib/components/deletion-review/review-state.svelte.js';
 
 type Session = Reference & { state: ReviewState };

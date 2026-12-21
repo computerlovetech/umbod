@@ -9,6 +9,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolResult, ElicitRequest, ElicitResult as WireElicitResult, InputRequiredResult
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import (
     CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, SaveConnectorDefinition,
@@ -43,7 +44,7 @@ async def test_client_without_elicitation_cannot_start_connector_deletion(
     telemetry: McpTelemetryDependencies, mode: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = application_settings()
-    monkeypatch.setattr("umbod.hosting.deletion_review.browser_html", lambda: None)
+    monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: None)
     elicit = AsyncMock(side_effect=AssertionError("Unexpected backchannel request"))
     monkeypatch.setattr(Context, "elicit", elicit)
     async with (
@@ -59,18 +60,24 @@ async def test_client_without_elicitation_cannot_start_connector_deletion(
         assert await _present(client, DOWNSTREAM)
 
 
-@pytest.mark.parametrize("decision", ["approve", "invalid"])
+@pytest.mark.parametrize("decision", ["approve", "invalid", "changed_caller"])
 async def test_legacy_backchannel_never_offers_a_browser_after_dispatch(
     telemetry: McpTelemetryDependencies, decision: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("umbod.hosting.deletion_review.browser_html", lambda: "<html></html>")
+    monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: descriptor.marker)
     settings = application_settings()
     persistence = await prepared_inmemory_runtime()
     prompts: list[str] = []
 
     async def respond(message: str, *args: object) -> dict[str, bool | str]:
         prompts.append(message)
-        return {"value": True if decision == "approve" else "not a boolean"}
+        if decision == "changed_caller":
+            other = CallerContext(
+                authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
+                subject=SubjectIdentity(issuer=DeclaredIssuer(value="issuer"), subject="another-administrator"),
+            )
+            monkeypatch.setattr("umbod.mcp.administrator.confirmation.get_caller_context", lambda server: other)
+        return {"value": "not a boolean" if decision == "invalid" else True}
 
     try:
         runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
@@ -104,7 +111,7 @@ async def test_modern_deletion_denial_consumes_the_request_without_reselecting(
     telemetry: McpTelemetryDependencies, first_response: dict[str, WireElicitResult] | None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("umbod.hosting.deletion_review.browser_html", lambda: "<html></html>")
+    monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: descriptor.marker)
     settings = application_settings()
 
     async with (

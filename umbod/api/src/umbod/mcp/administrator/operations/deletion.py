@@ -77,17 +77,17 @@ def _unconfirmed(review: Review) -> BuiltinToolRejected:
 
 
 def _handoff(interaction: DeletionInteraction, review: Review) -> BrowserReview | EmbeddedReview:
-    delivery = interaction.services.delivery
     reference = review.interaction_id
-    if review.mechanism == "embedded_review" and delivery.embedded_eligible(interaction.call):
+    destination = interaction.presentation.present(review.mechanism, reference)
+    if destination == SETUP_APP_URI:
         handoff = EmbeddedReview(
             status="waiting_for_user", interaction_id=reference, expires_at=review.expires_at,
-            mechanism="embedded_review", resource_uri=SETUP_APP_URI,
+            mechanism="embedded_review", resource_uri=destination,
         )
-    elif review.mechanism == "browser_review" and delivery.browser_eligible():
+    elif destination is not None:
         handoff = BrowserReview(
             status="waiting_for_user", interaction_id=reference, expires_at=review.expires_at,
-            mechanism="browser_review", review_url=delivery.review_url(reference),
+            mechanism="browser_review", review_url=destination,
         )
     else:
         raise operation_rejected(

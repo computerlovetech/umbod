@@ -513,10 +513,11 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
                 assert (await rest.get(path, headers={"Origin": "https://untrusted.example"})).status_code == 404
                 assert (await rest.get(path + "?prefill=external")).status_code == 422
                 assert (await rest.post(path + "/cancel", content=b"unexpected")).status_code == 422
-                created = (await rest.post("/api/admin/connectors/mcp/personal-oauth", json={
+                overview = (await rest.post("/api/admin/connectors/mcp/personal-oauth", json={
                     "metadata": metadata,
                     "configuration": {"endpoint_url": "https://corrected.example/mcp"},
-                }, headers={"X-Umbod-Setup-Id": setup_id})).raise_for_status().json()["connector"]
+                }, headers={"X-Umbod-Setup-Id": setup_id})).raise_for_status().json()
+                created = overview["connector"]
                 assert created["publication_status"] == "unpublished"
                 assert {field: created[field] for field in fields} == metadata
                 saved = {
@@ -527,9 +528,15 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
                 recovered = await agent.call_tool("admin_inspect", {
                     "request": {"operation": "recover_setup", "idempotency_key": key},
                 })
-                assert recovered.structured_content["result"]["result"] == {
+                receipt = recovered.structured_content["result"]["result"].copy()
+                oauth = receipt.pop("personal_oauth")
+                assert receipt == {
                     **saved, "setup_id": setup_id, "expires_at": proposal["expires_at"],
+                    "saved_policy_revision": overview["policy"]["revision"],
                 }
+                assert oauth["observation"] == "current" and oauth["outcome"] == "ready"
+                assert oauth["next_action"] == "review_publication"
+                assert oauth["setup"]["revision"] == overview["setup"]["revision"]
                 assert "corrected.example" not in str(recovered.content)
 
 

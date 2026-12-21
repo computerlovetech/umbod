@@ -3,6 +3,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
@@ -35,7 +37,10 @@ async def load_setup_receipt(session: ReadSession, connector_id: str) -> Persona
     row = await session.find_one(PERSONAL_OAUTH_SETUP_TABLE, Query(filter=Equals(PERSONAL_OAUTH_SETUP_CONNECTOR_ID, connector_id), projection=AllFields(), ordering=Unordered()))
     if row is None:
         return None
-    receipt = PersonalOAuthSetupReceipt.model_validate_json(row.document)
+    try:
+        receipt = PersonalOAuthSetupReceipt.model_validate_json(row.document)
+    except ValidationError:
+        raise PersonalOAuthConfigurationUnavailable("Personal OAuth setup unavailable") from None
     if receipt.binding.connector_id != connector_id:
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth setup unavailable")
     return receipt
@@ -74,21 +79,23 @@ class PersonalOAuthSetupStoreService:
         if receipt is None or receipt.binding != binding:
             revision = hashlib.sha256(binding.model_dump_json().encode()).hexdigest()
             receipt = PersonalOAuthSetupReceipt(binding=binding, revision=revision, state=SetupRequired())
-        return definition, StartedPersonalOAuthSetup(receipt=receipt, endpoint_url=definition.endpoint_url, policy=configuration.policy)
+        return definition, StartedPersonalOAuthSetup(
+            receipt=receipt, endpoint_url=definition.endpoint_url, policy=configuration.policy,
+            installation_id=configuration.installation_id,
+        )
 
     async def snapshot(self, query: PersonalOAuthSetupQuery | PersonalOAuthConfigurationQuery) -> PersonalOAuthSnapshot:
         async with self._database.read_session() as session:
             if isinstance(query, PersonalOAuthSetupQuery):
                 definition, current = await self._current(session, query)
-                policy = current.policy
                 status = _status(current.receipt, self._clock())
             else:
-                definition, configuration = await load_personal_oauth_connector(session, self._cipher, query.connector_id)
-                policy = configuration.policy
+                definition, current = await load_personal_oauth_connector(session, self._cipher, query.connector_id)
                 status = SetupUnavailable()
             return PersonalOAuthSnapshot(
                 definition=definition,
-                policy=PersonalOAuthConfigurationResponse.project(query.connector_id, policy),
+                installation_id=current.installation_id,
+                policy=PersonalOAuthConfigurationResponse.project(query.connector_id, current.policy),
                 setup=status,
             )
 
@@ -108,18 +115,26 @@ class PersonalOAuthSetupStoreService:
             _, current = await self._current(session, command)
             now = self._clock()
             state = current.receipt.state
-            if current.receipt.revision != command.expected_revision or (isinstance(state, SetupInProgress) and state.lease_expires_at > now):
+            if (
+                (command.expected_installation_id and current.installation_id != command.expected_installation_id)
+                or current.receipt.revision != command.expected_revision
+                or (isinstance(state, SetupInProgress) and state.lease_expires_at > now)
+            ):
                 raise PersonalOAuthSetupConflict("Personal OAuth setup revision conflict")
             receipt = PersonalOAuthSetupReceipt(binding=current.receipt.binding, revision=uuid4().hex, state=SetupInProgress(operation=command.operation, attempt_id=uuid4().hex, lease_expires_at=now + timedelta(seconds=90)))
             await _save(session, receipt)
-            return StartedPersonalOAuthSetup(receipt=receipt, endpoint_url=current.endpoint_url, policy=current.policy)
+            return current.model_copy(update={"receipt": receipt})
 
     async def complete(self, command: CompletePersonalOAuthSetup) -> PersonalOAuthSetupStatus:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             started = command.started
             _, current = await self._current(session, started.receipt.binding)
             state = current.receipt.state
-            if current.receipt != started.receipt or not isinstance(state, SetupInProgress) or state.lease_expires_at <= self._clock():
+            if (
+                (started.installation_id and current.installation_id != started.installation_id)
+                or current.receipt != started.receipt or not isinstance(state, SetupInProgress)
+                or state.lease_expires_at <= self._clock()
+            ):
                 raise PersonalOAuthSetupConflict("Personal OAuth setup result is stale")
             receipt = PersonalOAuthSetupReceipt(binding=current.receipt.binding, revision=uuid4().hex, state=command.state)
             await _save(session, receipt)

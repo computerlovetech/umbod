@@ -22,7 +22,7 @@ _SETTINGS = {"workspace": "private-review-workspace", "mode": "preview"}
 @pytest.fixture
 def setup_bundle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     asset = tmp_path / "index.html"
-    asset.write_text("<main>Review</main>", encoding="utf-8")
+    asset.write_text('<main data-origin="__UMBOD_ADMIN_REVIEW_ORIGIN__">Review</main>', encoding="utf-8")
     monkeypatch.setattr(setup_app, "SETUP_APP_BUNDLE", asset)
 
 
@@ -65,7 +65,7 @@ async def test_app_client_discovers_and_reads_the_bundled_review(monkeypatch: py
             assert tools[_ACTION].meta["ui"]["visibility"] == ["app"]
             resource, = await client.read_resource(setup_app.SETUP_APP_URI)
             assert resource.mime_type == UI_MIME_TYPE
-            assert resource.text == "<main>Review</main>"
+            assert resource.text == '<main data-origin="">Review</main>'
 
 
 async def test_setup_action_hidden_without_app_client(monkeypatch: pytest.MonkeyPatch) -> None:

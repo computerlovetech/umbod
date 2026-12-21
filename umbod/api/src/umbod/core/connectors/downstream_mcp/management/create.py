@@ -1,4 +1,6 @@
 from umbod.core.connectors.configuration_submission import submit_configuration
+from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupConflict
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedRegistration
 from umbod.core.identity import ConnectorIdentity
 from umbod.core.connectors.downstream_mcp.errors import (
     DownstreamConnectorConflictError,
@@ -57,6 +59,9 @@ class DownstreamConnectorCreator:
         self._unit_of_work = unit_of_work
 
     async def create(self, request: CreateConnectorDefinition) -> ConnectorDefinition:
+        if isinstance(request.registration_source, ReviewedRegistration):
+            raise DownstreamSetupConflict
+
         async def prepare() -> tuple[ConnectorDefinition, CredentialState]:
             connector_id = self._ids.new_id()
             await self._ensure_identity_available(connector_id)
@@ -74,12 +79,6 @@ class DownstreamConnectorCreator:
         return await submit_configuration(prepare=prepare, validate=validate, commit=commit)
 
     async def create_personal_oauth(
-        self, request: CreatePersonalOAuthConnectorDefinition
-    ) -> OAuthConnectorDefinition:
-        definition, _ = await self.create_personal_oauth_with_revision(request)
-        return definition
-
-    async def create_personal_oauth_with_revision(
         self, request: CreatePersonalOAuthConnectorDefinition
     ) -> tuple[OAuthConnectorDefinition, str]:
         connector_id = self._ids.new_id()

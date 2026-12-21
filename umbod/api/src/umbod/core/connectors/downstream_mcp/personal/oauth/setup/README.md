@@ -14,4 +14,4 @@ description: Nonsecret administrator setup discovery, validation leases and publ
 
 # Related links
 
-- [Receipt persistence](../../../stores/personal_oauth_setup.py) — Durable binding checks and compare-and-swap completion.
+- [Receipt persistence](../../../stores/personal_oauth_setup.py) — Installation and revision checks at lease acquisition and compare-and-swap completion.

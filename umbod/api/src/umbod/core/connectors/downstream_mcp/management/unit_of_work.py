@@ -13,6 +13,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     CredentialState,
     DomainModel,
     RegistrationSource,
+    UpdateSetupSource,
     ToolCatalogSnapshot,
     uses_personal_oauth,
 )
@@ -109,7 +110,7 @@ class CreatePersonalOAuthConnectorAggregate(DomainModel):
 
 
 class ReplaceDownstreamConnectorAggregate(DomainModel):
-    setup_id: RegistrationSource = "standalone"
+    setup_id: UpdateSetupSource = "standalone"
     review_version: int = 0
     native_identities: tuple[PublicToolIdentity, ...]
     definition: ConnectorDefinition

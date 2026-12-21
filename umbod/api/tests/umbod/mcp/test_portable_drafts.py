@@ -422,20 +422,20 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         }, raise_on_error=False)
         assert denied.is_error
         assert "set_connector_publication" in _request_operations(apply["input_schema"])
-        assert "refresh_connector_discovery" in _request_operations(apply["input_schema"])
+        assert {"refresh_connector_discovery", "check_connector_setup"} <= set(_request_operations(apply["input_schema"]))
         inspection = (await _gateway_matches(client, _INSPECT))[_INSPECT]
         assert {"check_connector_connectivity", "read_connector_authentication_status", "read_interaction"} <= set(
             _request_operations(inspection["input_schema"])
         )
         assert "update_group" in _request_operations(apply["input_schema"])
-        assert len(_proposal_operations(apply["input_schema"])["configure"]) == 2
+        assert len(_proposal_operations(apply["input_schema"])["configure"]) == 3
 
         await harness.set_enabled(True)
         assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
         enabled = await _gateway_matches(client, _APPLY)
         assert "apply_portable_revision" in _request_operations(enabled[_APPLY]["input_schema"])
         assert "set_connector_publication" in _request_operations(enabled[_APPLY]["input_schema"])
-        assert len(_proposal_operations(enabled[_APPLY]["input_schema"])["configure"]) == 3
+        assert len(_proposal_operations(enabled[_APPLY]["input_schema"])["configure"]) == 4
         drafts = await _gateway_matches(client, "portable_connector")
         assert _NAMES <= drafts.keys()
         assert "connector_setup_action" not in drafts
@@ -472,11 +472,7 @@ async def test_administrator_gateway_denies_unprivileged_and_scoped_callers(
             }, raise_on_error=False)
             assert denied.is_error
         async with harness.connect("scoped_admin") as scoped:
-            assert not _NAMES.intersection(await _gateway_matches(scoped, "portable_connector"))
-            restricted = await _gateway_matches(scoped, _APPLY)
-            assert "prepare_connector_setup" not in _request_operations(restricted[_APPLY]["input_schema"])
-            inspection = await _gateway_matches(scoped, _INSPECT)
-            assert _SETUP_INSPECTIONS.isdisjoint(_request_operations(inspection[_INSPECT]["input_schema"]))
+            assert {"search_tools", "execute_tool", "execute_code"}.isdisjoint(tool.name for tool in await scoped.list_tools())
             code = await scoped.call_tool("execute_code", {"code": f"{_LIST}()"}, raise_on_error=False)
             assert code.is_error
 
@@ -1885,7 +1881,7 @@ async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.Mon
         assert set(downstream["required"]) == set(downstream["properties"]) == set(_downstream_arguments())
         configuration = _resolve_schema(prepare.input_schema, downstream["properties"]["configuration"])
         assert not configuration.get("required")
-        assert set(configuration["properties"]) == set(_downstream_arguments()["configuration"]) | {"authentication"}
+        assert set(configuration["properties"]) == set(_downstream_arguments()["configuration"]) | {"authentication", "personal_oauth"}
         assert configuration["properties"]["endpoint_url"]["type"] == "string"
         assert configuration["properties"]["display_name"]["maxLength"] == 128
         assert downstream["properties"]["idempotency_key"]["format"] == "uuid"
@@ -1997,7 +1993,7 @@ async def test_setup_inspection_reports_downstream_requirements_and_only_safe_sa
         requirements = _payload(await client.call_tool(_INSPECT, new))["result"]["result"]
         assert requirements["prepare_operation"] == "create"
         assert requirements["required_fields"] == []
-        assert set(requirements["optional_fields"]) == set(_downstream_arguments()["configuration"]) | {"authentication"}
+        assert set(requirements["optional_fields"]) == set(_downstream_arguments()["configuration"]) | {"authentication", "personal_oauth"}
         assert requirements["browser_fields"] == ["credentials"]
         assert requirements["header_types"] == ["bearer", "basic", "custom"]
         assert requirements["oauth_modes"] == ["personal"]
@@ -2280,7 +2276,7 @@ async def _assert_admin_without_setup(client: Client) -> None:
     assert "read_group_permissions" in inspections
     assert "update_group_permissions" in changes
     assert _SETUP_INSPECTIONS.isdisjoint(inspections)
-    assert "prepare_connector_setup" not in changes
+    assert {"prepare_connector_setup", "check_connector_setup"}.isdisjoint(changes)
     assert "proposal" not in repr(changes["update_connector_configuration"])
 
 
@@ -2335,8 +2331,17 @@ async def test_packaged_setup_rejects_scoped_or_different_administrator(
         key_query = {"request": {"operation": "recover_setup", "idempotency_key": str(uuid4())}}
         missing = _failure(await client.call_tool(_INSPECT, key_query, raise_on_error=False))
         async with harness.connect(foreign_token) as denied:
-            await _assert_admin_without_setup(denied)
-            assert _failure(await denied.call_tool(_INSPECT, key_query, raise_on_error=False)) == missing
+            if foreign_token == "scoped_local_admin":
+                assert _ADMIN_TOOLS.isdisjoint(tool.name for tool in await denied.list_tools())
+                assert (await denied.call_tool(_INSPECT, key_query, raise_on_error=False)).is_error
+            else:
+                await _assert_admin_without_setup(denied)
+                assert _failure(await denied.call_tool(_INSPECT, key_query, raise_on_error=False)) == missing
+            rejected = await denied.call_tool(_APPLY, {"request": {
+                "operation": "check_connector_setup", "expected_revision": "opaque",
+                "connector": {"connector_kind": "downstream_mcp", "connector_id": "undisclosed"},
+            }}, raise_on_error=False)
+            assert rejected.is_error and "undisclosed" not in repr(rejected)
 
 
 async def test_downstream_handoff_recovers_without_portable_authoring(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -2376,7 +2381,6 @@ async def test_downstream_create_prefills_only_known_fields(
         service = DownstreamSetupService(harness.database, clock=utc_now)
         for configuration in (
             {}, {"display_name": "Tracker"}, {"authentication": {"auth_type": "none"}},
-            {"authentication": {"auth_type": "oauth", "authorization_mode": "personal"}},
             {"authentication": {"auth_type": "static_bearer", "header_type": "custom"}},
         ):
             arguments = _setup_request({**_downstream_arguments(), "configuration": configuration})
@@ -2449,6 +2453,7 @@ async def test_downstream_oauth_restricts_configuration(
             "operation": "read_connector_configuration", "connector": reference,
         }}))["result"]["result"]["setup"]
         assert inspected["credential_actions"] == (["preserve"] if mode == "shared" else [])
+        assert ("personal_oauth" in inspected) == (mode == "personal")
         for configuration in ({"display_name": "Renamed"}, {"credential_action": "remove", "authentication": {"auth_type": "none"}}):
             result = await client.call_tool(_APPLY, _setup_request({
                 "operation": "configure", "connector": reference, "expected_revision": inspected["revision"],
@@ -2506,7 +2511,7 @@ async def test_downstream_setup_rejects_invalid_auth_and_secrets_privately(monke
 
 
 @pytest.mark.parametrize("mode", ["shared", "personal"])
-async def test_downstream_status_reports_only_registration(
+async def test_generic_downstream_status_preserves_registration_without_live_evidence(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: Literal["shared", "personal"],
 ) -> None:
     async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
@@ -2515,12 +2520,19 @@ async def test_downstream_status_reports_only_registration(
         arguments = _setup_request(_downstream_arguments())
         pending = _payload(await client.call_tool(_APPLY, arguments))["result"]["result"]
         async with harness.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            await register_setup_in_session(session, UUID(pending["setup_id"]), "tracker", mode)
+            await register_setup_in_session(
+                session, UUID(pending["setup_id"]), "tracker", mode,
+                installation_id=str(uuid4()) if mode == "personal" else "",
+                saved_policy_revision="saved" if mode == "personal" else "",
+            )
         read = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}})
         assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(_payload(read))
         result = _payload(read)["result"]["result"]
         assert result["status"] == "registered"
         assert result["connector_id"] == "tracker" and result["authorization_mode"] == mode
+        if mode == "personal":
+            assert result["personal_oauth"] == {"observation": "unavailable", "next_action": "inspect_again"}
+            assert result["saved_policy_revision"] == "saved"
         assert "review_url" not in result
         assert "does not confirm OAuth completion, account connection, discovery or publication" in repr(read.content)
         assert _payload(await client.call_tool(_APPLY, arguments))["result"]["result"] == result

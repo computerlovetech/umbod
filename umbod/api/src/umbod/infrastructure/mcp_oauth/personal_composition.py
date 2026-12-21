@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 
 from umbod.config.app import AppConfig
@@ -14,9 +14,19 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
     PersonalConnectorInventory,
     PersonalConnectorInventoryService,
 )
+from umbod.core.connectors.downstream_mcp.personal.oauth.administration import PersonalOAuthAdministration, SetupOutcome
+from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationQuery
 from umbod.core.connectors.downstream_mcp.personal.oauth.diagnostics import PersonalOAuthFailureObserver
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh import PersonalRefreshService
+from umbod.core.connectors.downstream_mcp.personal.oauth.setup import (
+    PersonalOAuthSetupProvider,
+    PersonalOAuthSetupQuery,
+    PersonalOAuthSetupService,
+    PersonalOAuthSetupStore,
+)
+from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthSnapshot
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
+from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import setup_clock
 from umbod.core.diagnostics import CorrelatedFailureContext, NoFailureContext
 from umbod.core.permissions import GroupPermissionStore
 from umbod.tracing import current_trace
@@ -29,6 +39,31 @@ def oauth_correlation() -> CorrelatedFailureContext | NoFailureContext:
 
 def personal_callback_policy(settings: AppConfig) -> CallbackURLPolicy:
     return CallbackURLPolicy.LOCAL_DEVELOPMENT if local_personal_identity_enabled(personal_identity_policy_from_app_config(settings)) else CallbackURLPolicy.STRICT
+
+
+SetupProviderFactory = Callable[[], AbstractAsyncContextManager[PersonalOAuthSetupProvider]]
+
+
+def create_personal_oauth_administration[T](
+    *,
+    store: PersonalOAuthSetupStore,
+    enabled: bool,
+    redirect_uri: str,
+    provider: SetupProviderFactory,
+    failures: PersonalOAuthFailureObserver,
+    present: Callable[[PersonalOAuthSnapshot, SetupOutcome], Awaitable[T]],
+) -> PersonalOAuthAdministration[T]:
+    @asynccontextmanager
+    async def service() -> AsyncIterator[PersonalOAuthSetupService]:
+        async with provider() as opened:
+            yield PersonalOAuthSetupService(store, opened, failures, setup_clock)
+
+    def query(connector_id: str) -> PersonalOAuthSetupQuery | PersonalOAuthConfigurationQuery:
+        if not enabled:
+            return PersonalOAuthConfigurationQuery(connector_id=connector_id)
+        return PersonalOAuthSetupQuery(connector_id=connector_id, redirect_uri=redirect_uri)
+
+    return PersonalOAuthAdministration(store, service, failures, query, present)
 
 
 def create_personal_connector_inventory(

@@ -9,6 +9,7 @@ from starlette.routing import Mount
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
 from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp, REVIEWS as _PREFIX
+from tests.umbod.rest.connectors.review_workspace import WorkspaceVerifier, browser_html
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletableKind, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.deletion_reviews import Review, ReviewActor, ReviewDecision, create_deletion_reviews
@@ -16,8 +17,7 @@ from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, CredentialMissing
 from umbod.core.persistence import Database, PersistenceOperationError, PersistenceRuntime
 from umbod.core.persistence.runtime import PersistenceStartupError
-from umbod.hosting.deletion_review import browser_html
-from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
+from umbod.hosting import review_host
 from umbod.rest.connectors.deletion_reviews import get_reviews
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
@@ -31,23 +31,9 @@ _ADMIN = {"Authorization": "Bearer reviewer"}
 _EXTERNAL = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
 
 
-class WorkspaceVerifier:
-    def verify(self, token: str) -> JwtClaims:
-        if token not in {"reviewer", "revoked", "machine@clients", "anonymous"}:
-            raise JwtVerificationError("Invalid session")
-        return JwtClaims(claims={
-            "iss": "https://identity.example/", "sub": "" if token == "anonymous" else token,
-            "groups": [] if token == "revoked" else ["umbod-admins"],
-        })
-
-
 @pytest.fixture
 def runtime() -> PersistenceRuntime:
     return create_inmemory_runtime()
-
-
-def _shell() -> str:
-    return "<html>Review</html>"
 
 
 @pytest.fixture
@@ -69,8 +55,7 @@ def client(
     )
     factories = ConnectorApiDependencyFactories.from_settings(config, runtime, ())
     app = create_app_with_dependency_factories(factories, admin_verifier=None if local else WorkspaceVerifier())
-    admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
-    admin.dependency_overrides[browser_html] = _shell
+    monkeypatch.setattr(review_host, "browser_html", browser_html)
     with TestClient(app, base_url=_ORIGIN, headers={} if local else _ADMIN) as transport:
         yield transport
 
@@ -99,7 +84,7 @@ def test_external_navigation_opens_inert_private_shell_before_explicit_workspace
 ) -> None:
     path, harness = pending
     shell = client.get(path + "/review", headers=_EXTERNAL)
-    assert shell.status_code == 200 and shell.text == _shell()
+    assert shell.status_code == 200 and shell.text == "<html>Review</html>"
     assert shell.headers["content-type"].startswith("text/html")
     assert "frame-ancestors 'none'" in shell.headers["content-security-policy"]
     assert client.get(path + "/decision").status_code == 405

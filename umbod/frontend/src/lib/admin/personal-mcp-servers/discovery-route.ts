@@ -1,4 +1,4 @@
-import { HttpError, type Transport } from '../infrastructure/transport';
+import { HttpError, type Transport } from '../infrastructure/http-transport.js';
 import type { PersonalServerDiscovery } from './discovery-administration';
 import { EndpointResourceMismatchError, endpointResourceMismatchSchema, endpointDiscoveryRequestSchema, endpointDiscoveryResultForRequest, type EndpointDiscoveryRequest, type EndpointDiscoveryResult } from './domain/discovery';
 

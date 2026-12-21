@@ -6,7 +6,7 @@ description: Shared connector discovery and OAuth service assembly for hosts tha
 
 # Files
 
-- [personal_composition.py](./personal_composition.py) — Caller-bound inventory and renewal service composition shared by REST and MCP.
+- [personal_composition.py](./personal_composition.py) — Personal OAuth administration, caller-bound inventory and renewal service composition shared by REST and MCP.
 - [session.py](./session.py) — Disposable connector-wide authorization and refresh sessions.
 
 - [__init__.py](./__init__.py) — Public discovery and service assembly exports.

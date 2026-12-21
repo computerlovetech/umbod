@@ -28,6 +28,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthSettings,
     legacy_personal_oauth_settings,
 )
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedRegistration
 from umbod.core.identity.portable import NonPortableConnectorId
 
 
@@ -165,7 +166,8 @@ class ConnectorDefinitionModel(DomainModel):
         return migrated
 
 
-RegistrationSource = UUID | Literal["standalone"]
+UpdateSetupSource = UUID | Literal["standalone"]
+RegistrationSource = UpdateSetupSource | ReviewedRegistration
 
 
 class CreateConnectorDefinitionModel(DomainModel):

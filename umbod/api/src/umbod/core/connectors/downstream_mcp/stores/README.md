@@ -32,10 +32,10 @@ description: "Neutral encrypted stores, atomic lifecycle mutations and credentia
 - [personal_oauth_applications.py](./personal_oauth_applications.py) — Encrypted shared registrations, serialized claims and current-policy fencing.
 - [personal_oauth_application_schema.py](./personal_oauth_application_schema.py) — Neutral registration table keyed by immutable application identity.
 - [personal_oauth_attempts.py](./personal_oauth_attempts.py) — Durable OAuth attempts and atomic connection installation.
-- [personal_oauth_setup.py](./personal_oauth_setup.py) — Consistent definition, policy and receipt snapshots, recovery leases and stale-result rejection.
+- [personal_oauth_setup.py](./personal_oauth_setup.py) — Consistent snapshots of installation, definition, policy and check receipts, plus recovery leases and stale-result rejection.
 - [personal_oauth_setup_schema.py](./personal_oauth_setup_schema.py) — Neutral nonsecret setup receipt table.
 - [personal_oauth_schema.py](./personal_oauth_schema.py) — OAuth attempt table.
-- [personal_oauth_configurations.py](./personal_oauth_configurations.py) — OAuth policy lifecycle and owner invalidation.
+- [personal_oauth_configurations.py](./personal_oauth_configurations.py) — Assigns installation identity on creation and preserves it across policy changes that invalidate owner access.
 - [personal_oauth_configuration_schema.py](./personal_oauth_configuration_schema.py) — OAuth configuration table.
 - [personal_refresh.py](./personal_refresh.py) — Refresh state transitions, availability projection and atomic events.
 - [personal_refresh_records.py](./personal_refresh_records.py) — Encrypted refresh records and deadline semantics.

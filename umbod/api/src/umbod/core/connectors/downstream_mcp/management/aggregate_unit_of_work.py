@@ -20,6 +20,7 @@ from ..stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_
 
 from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
 from umbod.core.connectors.downstream_mcp import setup
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedRegistration
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import install_personal_oauth_configuration, load_personal_oauth_configuration
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import require_current_setup
@@ -372,13 +373,6 @@ async def _replace(
         await _validate_published_namespace(session, command.native_identities)
     if not isinstance(command.publication, PreservePublication):
         await _replace_publication(session, command, context.fault, context.clock)
-    if isinstance(command, CreateDownstreamConnectorAggregate) and command.registration_source != "standalone":
-        await setup.register_setup_in_session(
-            session,
-            command.registration_source,
-            command.definition.connector_id,
-            "personal" if uses_personal_oauth(command.definition) else "shared",
-        )
 
 
 async def _published_identities(
@@ -604,7 +598,15 @@ class DownstreamConnectorUnitOfWorkService:
             return await _admit_discovery(session, connector_id, self._context.cipher)
 
     async def create(self, command: CreateDownstreamConnectorAggregate) -> None:
-        await self._run(lambda session: _replace(session, command, self._context), command.definition.connector_id)
+        async def mutate(session: DatabaseSession) -> None:
+            source = command.registration_source
+            if isinstance(source, ReviewedRegistration) or (source != "standalone" and uses_personal_oauth(command.definition)):
+                raise setup.DownstreamSetupConflict
+            await _replace(session, command, self._context)
+            if isinstance(source, UUID):
+                await setup.register_setup_in_session(session, source, command.definition.connector_id, "shared")
+
+        await self._run(mutate, command.definition.connector_id)
 
     async def create_personal_oauth(self, command: CreatePersonalOAuthConnectorAggregate) -> str:
         async def mutate(session: DatabaseSession) -> str:
@@ -614,6 +616,15 @@ class DownstreamConnectorUnitOfWorkService:
             self._context.fault("personal_oauth_configuration")
             configuration = await install_personal_oauth_configuration(session, self._context.cipher, command.aggregate.definition.connector_id, command.configuration)
             self._context.fault("personal_oauth_configuration_saved")
+            source = command.aggregate.registration_source
+            if source != "standalone":
+                setup_id, actor = (source.setup_id, source.actor) if isinstance(source, ReviewedRegistration) else (source, None)
+                await setup.register_setup_in_session(
+                    session, setup_id, configuration.connector_id, "personal",
+                    actor=actor,
+                    installation_id=configuration.installation_id,
+                    saved_policy_revision=configuration.policy.revision,
+                )
             return configuration.policy.revision
 
         return await self._run(mutate, command.aggregate.definition.connector_id)

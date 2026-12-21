@@ -25,4 +25,5 @@ AUTHOR_INSPECT = OperationRegistry("admin_inspect", (*_OPERATIONS, revisions.STA
 INSPECT = OperationRegistry("admin_inspect", (*_OPERATIONS, revisions.STATUS, revisions.COMPARE), **_INSPECT_VARIANTS)
 _VARIANTS = {"delete_portable_target_binding": bindings.DELETE, "reset": provider_group_mappings.RESET}
 BASE_APPLY = OperationRegistry("admin_apply", _OPERATIONS, **_VARIANTS)
-APPLY = OperationRegistry("admin_apply", (*_OPERATIONS, revisions.APPLY), **_VARIANTS)
+AUTHOR_APPLY = OperationRegistry("admin_apply", (*_OPERATIONS, downstream.CHECK_SETUP), **_VARIANTS)
+APPLY = OperationRegistry("admin_apply", (*_OPERATIONS, downstream.CHECK_SETUP, revisions.APPLY), **_VARIANTS)

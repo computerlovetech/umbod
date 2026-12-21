@@ -18,7 +18,7 @@ from umbod.mcp.administrator.registry import Interaction, change, inspect
 from umbod.mcp.responses.progress import operation_rejected_before_work, operation_started
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.mcp.administrator.services import AdministratorServices
-from umbod.mcp.connector_setup_inspection import ExistingDownstreamSetup, NativeSetup
+from umbod.mcp.connector_setup_inspection import ExistingDownstreamSetup, NativeSetup, PersonalDownstreamSetup
 from umbod.core.connectors.setup import SetupFailure
 
 from . import bindings
@@ -108,9 +108,17 @@ async def read(
     state = await _inspect_installed(services, principal, request.connector)
     if not services.setup.access.has_author():
         return InstalledConfiguration(**dict(state), setup="not_available")
-    metadata = await services.setup.inspector.existing(state.connector)
+    metadata = await services.setup.inspector.existing(state.connector, services.setup.personal_oauth)
     if isinstance(metadata, SetupFailure):
         return InstalledConfiguration(**dict(state), setup="unavailable" if metadata.code == "unavailable" else "not_available")
+    if isinstance(metadata, PersonalDownstreamSetup) or metadata == "personal_setup_changed":
+        current = await _inspect_installed(services, principal, request.connector)
+        if (
+            metadata == "personal_setup_changed"
+            or current != state
+            or (current.can_publish and metadata.personal_oauth.outcome not in ("ready", "unavailable"))
+        ):
+            return InstalledConfiguration(**dict(current), setup="unavailable")
     return InstalledConfiguration(**dict(state), setup=metadata)
 
 

@@ -69,6 +69,7 @@ def test_legacy_receipt_failure_does_not_promise_completion_replay_will_repair_i
 
 @pytest.mark.parametrize("operation, inspection, state", [
     ("update_connector_configuration", "read_connector_configuration", OperationState.UNKNOWN),
+    ("check_connector_setup", "read_connector_configuration", OperationState.UNKNOWN),
     ("refresh_connector_discovery", "read_connector_authentication_status", OperationState.COMPLETED),
     ("delete_connector", "list_connectors", OperationState.UNKNOWN),
     ("update_personal_tools", "read_personal_tools", OperationState.COMPLETED),

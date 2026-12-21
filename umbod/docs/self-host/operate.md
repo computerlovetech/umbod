@@ -140,17 +140,19 @@ Administrators can manage Umbod from an agent through three tools: `admin_discov
 
 [Portable connector authoring](../reference/built-in-tools.md#portable-connector-authoring) is available on the administrator listener in `separate` mode and on the regular MCP endpoint in `shared` mode. It requires a verified administrator. In configured deployments it is off by default; change it under **Administration → System settings → Portable connectors**. The setting does not affect access to published portable tools.
 
+Administrators with connector setup access can [create personal OAuth connectors](../reference/built-in-tools.md#create-a-personal-oauth-connector), [edit policies](../reference/built-in-tools.md#edit-a-personal-oauth-policy) and [inspect and check setup](../reference/built-in-tools.md#check-personal-oauth-setup) without portable authoring. Enable personal connections for creation and edits. Only creation can fetch provider metadata during preparation; inspection and receipt reads are local. Checks require a working [personal connector deployment](#personal-connectors). A missing OAuth callback can leave a connector saved but not ready. Both confidential client types require configured encryption.
+
 Never add a public ingress for the private listener.
 
-### Enable embedded connector deletion review
+### Enable embedded connector review
 
-By default, administrators without native confirmation use an authenticated browser review. Enable embedded review only for a host you control and have verified. This setting does not enable portable authoring.
+Trust a host only if you control and have verified it. Trust covers deletion and personal OAuth creation and edits, not portable authoring. Deletion prefers native confirmation. Personal OAuth setup never uses elicitation: it requires a verified MCP client and selects the trusted App first, then an authenticated browser if the App is unavailable. Deploy matching review bundles on the administrator MCP and API services. Without an eligible destination, preparation does not start. Once selected, the channel cannot change.
 
 1. Configure OIDC on the MCP listener and sign in to the workspace as an administrator. Serve the workspace and its authenticated `/api` routes on the configured public site origin.
 2. Give the host its own HTTPS OAuth Client ID Metadata Document (CIMD) URL. Use only exact HTTPS redirect URIs controlled exclusively by that host, with no wildcards, shared callbacks, open redirects or loopback redirects. Protect the host's OAuth tokens from the agent. Do not use the upstream OIDC client ID or a shared proxy registration.
 3. Verify that the host isolates the App from the agent, renders the bundled resource at the workspace origin and supports authenticated same-origin REST requests. It must advertise `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app` in `mimeTypes`, and `tech.umbod/admin-review` with `{"version":1,"isolatedWorkspaceOrigin":true,"authenticatedSameOriginRest":true}`. Do not loosen workspace framing or CORS protections.
 4. Set `UMBOD_MCP_ADMINISTRATOR_TRUSTED_APP_CLIENT_IDS` on the process serving administrator tools to a JSON array of those metadata URLs. Restart the process and reconnect using the dedicated client. Umbod matches the downstream client ID in the signed MCP proxy access token, not a user claim or client name. Development tokens cannot enable this path.
-5. Check that a deletion request without native confirmation opens one review showing the intended connector. Cancel it and inspect the result. To withdraw trust, remove the URL and restart the process.
+5. Check that a personal OAuth setup request or a deletion request without native confirmation opens one review showing the intended connector. Cancel it and inspect the result. To withdraw trust, remove the URL and restart the process.
 
 ## GitHub App Skill Sources
 
@@ -229,6 +231,6 @@ API and MCP run in one Pod and share one data volume. The workspace runs separat
 
 ## Personal connectors
 
-Umbod allows private hostnames such as Tailscale services for the connector wizard’s endpoint check and for Personal sign-in and tool calls. Set `config.mcp.requirePublicIp: true` in Helm or `UMBOD_MCP_REQUIRE_PUBLIC_IP=true` for both the API and MCP processes to require public addresses. HTTPS and certificate checks still apply; loopback, link-local, and known cloud metadata addresses remain blocked. Use public-only mode if connector administrators or the OAuth servers they configure should not be trusted with private network access. Both services must be able to resolve and reach the connector, and users’ browsers must be able to reach its sign-in page.
+Umbod allows private hostnames such as Tailscale services for OAuth metadata discovery during administrator MCP preparation, the connector wizard’s endpoint check, personal sign-in and tool calls. Set `config.mcp.requirePublicIp: true` in Helm or `UMBOD_MCP_REQUIRE_PUBLIC_IP=true` for both the API and MCP processes to require public addresses. HTTPS and certificate checks still apply; loopback, link-local, and known cloud metadata addresses remain blocked. Use public-only mode if connector administrators or the OAuth servers they configure should not be trusted with private network access. Both services must be able to resolve and reach the connector, and users’ browsers must be able to reach its sign-in page.
 
 [Personal connectors](../use/connectors.md#add-an-mcp-server) need a stable identity namespace. Set `UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE` to the same value in `core.api.env` and `core.mcp.env`, and never change it: it decides who owns saved connections.

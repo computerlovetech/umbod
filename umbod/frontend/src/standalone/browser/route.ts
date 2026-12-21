@@ -1,7 +1,13 @@
-import { z } from 'zod';
+import type { mount } from 'svelte';
+import { createReviewResolver } from '../reviews.js';
 
-export function browserInteractionId(location: Pick<Location, 'pathname' | 'search' | 'hash'>): string | undefined {
-  if (location.search || location.hash) return;
-  const match = /^\/api\/admin\/connector-deletion-reviews\/([^/]+)\/review$/.exec(location.pathname);
-  return z.uuidv4().safeParse(match?.[1]).data;
+export function mountBrowserReview(
+  target: HTMLElement, location: Pick<Location, 'href' | 'origin' | 'pathname'>, topLevel: boolean
+): ReturnType<typeof mount> | undefined {
+  if (topLevel && location.href === location.origin + location.pathname) {
+    const resolve = createReviewResolver();
+    const render = resolve({ mechanism: 'browser_review', path: location.pathname });
+    if (render) return render(target);
+  }
+  target.textContent = 'This review link is invalid.';
 }

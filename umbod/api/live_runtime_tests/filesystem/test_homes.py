@@ -13,7 +13,7 @@ from live_runtime_tests.support.filesystem.contracts import (
     FILESYSTEM, file_resource_uri, checked_breadcrumbs, checked_summary, node_identity, tool_payload, wait_for_filesystem_tools,
 )
 from live_runtime_tests.support.filesystem.sharing import observed_recipient
-from live_runtime_tests.support.filesystem.transfers import assert_transfer_succeeded, transfer_upload
+from live_runtime_tests.support.filesystem.transfers import assert_transfer_succeeded, forwarded_mcp_transfer, transfer_upload
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN, HomeRuntime, caller_namespaces
 
 pytestmark = pytest.mark.live_signed_identity
@@ -109,8 +109,9 @@ async def test_personal_upload_preserves_receipt_bytes_and_owner_sharing(home_ru
         "parent_id": home["id"], "name": "strategy-" + uuid4().hex + ".md", "size_bytes": len(data),
         "expected_sha256": digest, "metadata": {"content_type": "application/octet-stream", "attributes": {}},
     }))
+    transfer = forwarded_mcp_transfer(begun, runtime.api.base_url)
     with httpx2.Client(timeout=30, follow_redirects=False) as anonymous:
-        assert_transfer_succeeded(transfer_upload(anonymous, begun["transfer"], data))
+        assert_transfer_succeeded(transfer_upload(anonymous, transfer, data))
     await wait_for_filesystem_tools(runtime.second_client, {"filesystem_complete_upload"})
     receipt = tool_payload(await runtime.second_client.call_tool("filesystem_complete_upload", {"upload_id": begun["upload_id"]}))
     file = receipt["node"]

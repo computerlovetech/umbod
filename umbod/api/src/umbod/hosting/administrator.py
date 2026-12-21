@@ -22,6 +22,7 @@ from umbod.core.permissions.factories import create_group_instance_permission_re
 from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext
+from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_setup_provider
 from umbod.core.connectors.downstream_mcp.adapters.settings import downstream_mcp_infrastructure_settings_from_app_config
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DraftAuthorRequired, require_draft_author
@@ -29,9 +30,10 @@ from umbod.core.connectors.portable.managed.exposure import supports_portable_to
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.signals import SignalPublisher
 from umbod.core.skills.github_app_store import DatabaseGitHubAppConnections
-from umbod.infrastructure import create_github_app_private_key_store, open_github_skill_reader
+from umbod.infrastructure import create_github_app_private_key_store, open_github_skill_reader, personal_callback_policy
 from umbod.core.system_settings import create_system_settings_service_with_defaults
-from umbod.hosting import deletion_review
+from umbod.hosting import review_host
+from umbod.review_descriptors import ReviewDescriptor
 from umbod.hosting.config import validate_site_origin
 from umbod.core.persistence import PersistenceRuntime
 from umbod.http_metadata import HttpMetadataStarlette
@@ -109,8 +111,8 @@ def _trusted_downstream_host(context: Context, trusted: tuple[str, ...]) -> bool
     return bool(client) and client in trusted and client != proxy._upstream_client_id
 
 
-def _browser_available() -> bool:
-    return deletion_review.browser_html() is not None
+def _browser_available(descriptor: ReviewDescriptor) -> bool:
+    return review_host.browser_html(descriptor) is not None
 
 
 def _resolve_author(settings: MCPAppSettings, caller: CallerContext) -> AdministratorDraftAuthor:
@@ -159,12 +161,17 @@ async def register_configured_administrator_tools(
         list_github_app_connections=connections.list_connections,
         open_skill_reader=partial(open_github_skill_reader, connections),
         personal_connections=settings.personal_connections,
+        setup_provider=partial(
+            configured_personal_oauth_setup_provider, personal_callback_policy(settings),
+            require_public_ip=settings.mcp.require_public_ip,
+        ),
         downstream_settings=downstream_mcp_infrastructure_settings_from_app_config(settings),
         require_public_ip=settings.mcp.require_public_ip,
         tool_exposure_default_mode=settings.mcp.tool_exposure_default_mode,
         personal_oauth_redirect_uri=settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback",
         identity=identity, workspace_origin=origin,
-        delivery=ReviewDelivery(
+        create_delivery=partial(
+            ReviewDelivery,
             workspace_origin=origin, trusted_app_client_ids=settings.mcp_administrator.trusted_app_client_ids,
             host_verified=_trusted_downstream_host, browser_available=_browser_available, client_id=_client_id,
         ),

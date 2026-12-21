@@ -13,6 +13,7 @@ description: Actor-owned registration, OAuth policy editing and pre-publication 
 - [personal-tool-state.svelte.ts](personal-tool-state.svelte.ts) — Stages one activation per tool and reconciles authoritative revisions.
 - [personal-tools.dom.test.ts](personal-tools.dom.test.ts) — Discovery, revision replacement, deactivation and conflict recovery.
 - [PersonalMcpDetails.svelte](PersonalMcpDetails.svelte) — Attaches to the selected overview without reloading successful saves.
+- [setup-guidance.ts](setup-guidance.ts) — Maps OAuth check failures to corrective guidance for both workspace setup and standalone review.
 - [personal-oauth-setup-state.svelte.ts](personal-oauth-setup-state.svelte.ts) — Fenced configuration checks, readiness outcomes, correction proposals and in-place publication reconciliation.
 - [personal-oauth-setup-state.test.ts](personal-oauth-setup-state.test.ts) — Readiness, no implicit policy writes, revision fencing, pending checks and safe recovery tests.
 - [personal-oauth-setup-dialog.dom.test.ts](personal-oauth-setup-dialog.dom.test.ts) — Minimal readiness results, corrective actions, callback reminders and refresh-only unknown outcomes.

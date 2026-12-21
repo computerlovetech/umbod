@@ -1,17 +1,21 @@
 ---
 type: Software Module
 title: Standalone connector review
-description: Shared MCP App for connector setup, portable publication and authenticated deletion review.
+description: Standalone App and browser entry points for connector setup, personal OAuth review and deletion.
 ---
 
 # Files
 
 - [Entry point](../../../standalone/main.ts) — MCP Apps handshake, app-only server calls, secure link opening and teardown.
-- [Host view](../../../standalone/host-view.ts) — Routes validated handoffs to setup or trusted deletion review and clears replaced sessions.
+- [Host view](../../../standalone/host-view.ts) — Routes validated handoffs to setup or trusted reviews and keeps decision state across remounts.
+- [Review registrations](../../../standalone/reviews.ts) — Pairs strict App handoffs and exact browser paths with Svelte components and lazy, host-scoped state.
+- [Browser entry](../../../standalone/browser/main.ts) — Mounts a top-level personal OAuth or deletion review after validating the browser route.
+- [Browser routes](../../../standalone/browser/route.ts) — Checks review paths and identifiers and rejects query strings and fragments.
+- [Personal OAuth review](../personal-oauth-review/README.md) — Administrator decisions and read-only recovery for personal connector creation and policy replacement.
 - [Deletion review](../deletion-review/DeletionReview.svelte) — Displays the target and consequences and collects an explicit decision.
 - [Document](../../../standalone/index.html) — Standalone build entry without workspace navigation or authentication.
 - [Surface](../../../standalone/surface.css) — Compact light and dark host styling.
-- [Setup host](./setup-host.ts) — Validated handoff, typed settings and revision-bound action contracts.
+- [Setup host](./setup-host.ts) — Isolates portable actions from link-only native and shared MCP handoffs.
 - [Setup session](./setup-session.svelte.ts) — Editable review, secure handoff, save confirmation and publication decisions.
 - [Setup app](./SetupApp.svelte) — Review and publication controls without credential inputs.
 - [Host tests](../../../standalone/host-view.dom.test.ts) — Handoff validation, origin checks, session replacement and uncertain decisions.

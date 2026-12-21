@@ -48,6 +48,14 @@ When reviewing an agent’s proposed update, you can correct the destination, au
 
 ### Personal
 
+If an agent [prepares a new connector](../reference/built-in-tools.md#create-a-personal-oauth-connector) or [proposes an OAuth change](../reference/built-in-tools.md#edit-a-personal-oauth-policy), Umbod opens a trusted embedded review when available. Otherwise, follow **Finish connector setup** to the authenticated workspace. Enter client IDs and secrets only there, never in chat. If the review is lost, resume it in the original app or browser. If a save result is uncertain, check status instead of saving again.
+
+An edit takes three agent calls: `read_connector_configuration` gets the connector and policy revisions (`setup.revision` and `setup.personal_oauth.policy.revision`), `update_connector_configuration` proposes the change, and `read_setup` checks the result once after you finish. An empty proposal (`personal_oauth: {}`) leaves the changes to you; `requested_scopes: []` proposes removing all scopes. Check the locked endpoint and compare the saved issuer, scopes and client with the proposed values. Correct them before confirming.
+
+**Replacing the policy unpublishes the connector. All connected users must sign in again.** Saving the same non-confidential settings preserves publication and connections. A saved change can still fail its automatic OAuth check. Resolve any issues before publishing again.
+
+To set up a connector yourself:
+
 1. Start adding an MCP server and choose **Personal**.
 2. Find the server in the MCP Registry or enter its name and endpoint URL. These cannot be changed later.
 3. Choose how Umbod registers with the server's OAuth provider:

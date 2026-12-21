@@ -21,6 +21,7 @@ class PersonalOAuthSetupQuery(SetupModel):
 
 
 class StartPersonalOAuthSetup(PersonalOAuthSetupQuery):
+    expected_installation_id: str = Field(default="", exclude=True)
     expected_revision: str = Field(min_length=1, max_length=128)
     operation: Literal["discovery", "validation"]
 
@@ -111,6 +112,7 @@ class SetupUnavailable(SetupModel):
 
 
 class PersonalOAuthSnapshot(SetupModel):
+    installation_id: str = Field(default="", exclude=True)
     definition: OAuthConnectorDefinition
     policy: PersonalOAuthConfigurationResponse
     setup: PersonalOAuthSetupStatus | SetupUnavailable
@@ -123,6 +125,7 @@ class PersonalOAuthSetupReceipt(SetupModel):
 
 
 class StartedPersonalOAuthSetup(SetupModel):
+    installation_id: str = Field(default="", exclude=True)
     receipt: PersonalOAuthSetupReceipt
     endpoint_url: str
     policy: PersonalOAuthPolicy

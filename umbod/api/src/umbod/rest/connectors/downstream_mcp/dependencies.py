@@ -16,7 +16,9 @@ from fastapi import Depends, Header, HTTPException, Request
 from umbod.config import AppConfig
 from umbod.core.callers import CallerContext
 from umbod.core.connectors.downstream_mcp.models import RegistrationSource
-from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService, PendingDownstreamSetup
+from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService, PendingDownstreamSetup, PendingPersonalCreation
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedRegistration
+from umbod.rest.connectors.downstream_mcp.review_access import ReviewActor
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.downstream_mcp.errors import setup_conflict
 from umbod.rest.connectors.downstream_mcp.setup_routes import get_downstream_setup_service
@@ -54,6 +56,7 @@ async def get_registration_source(
     request: Request,
     config: Annotated[AppConfig, Depends(get_app_config)],
     caller: Annotated[CallerContext, Depends(get_caller_context)],
+    actor: ReviewActor,
     service: Annotated[DownstreamSetupService, Depends(get_downstream_setup_service)],
     setup_header: Annotated[str, Header(alias="X-Umbod-Setup-Id", default_factory=str, json_schema_extra={"format": "uuid"})],
 ) -> RegistrationSource:
@@ -63,10 +66,22 @@ async def get_registration_source(
     if len(request.headers.getlist("X-Umbod-Setup-Id")) != 1:
         raise HTTPException(422, detail={"code": "invalid_setup_id"})
     setup_id = parse_setup_id(setup_header)
-    pending = await service.status_by_id(setup_id)
+    pending = await service.browser_review(setup_id, actor=actor)
+    if isinstance(pending, PendingPersonalCreation):
+        if actor is None or setup_id.version != 4:
+            raise setup_conflict()
+        return ReviewedRegistration(setup_id=setup_id, actor=actor)
     if not isinstance(pending, PendingDownstreamSetup) or pending.connector_id:
         raise setup_conflict()
     return setup_id
+
+
+def get_shared_registration_source(
+    source: Annotated[RegistrationSource, Depends(get_registration_source)],
+) -> RegistrationSource:
+    if isinstance(source, ReviewedRegistration):
+        raise setup_conflict()
+    return source
 
 
 class UuidDownstreamConnectorIdGenerator:

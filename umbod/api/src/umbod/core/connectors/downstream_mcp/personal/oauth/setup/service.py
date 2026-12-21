@@ -20,11 +20,11 @@ class PersonalOAuthSetupService:
         self._clock = clock
 
     async def check(
-        self, status: PersonalOAuthSetupStatus, *, preconfigured: bool,
+        self, status: PersonalOAuthSetupStatus, *, expected_installation_id: str, preconfigured: bool,
     ) -> PersonalOAuthSetupStatus:
         validation = StartPersonalOAuthSetup(
             connector_id=status.connector_id, redirect_uri=status.redirect_uri,
-            expected_revision=status.revision, operation="validation",
+            expected_installation_id=expected_installation_id, expected_revision=status.revision, operation="validation",
         )
         result = await self.run(validation)
         failure = result.state
@@ -32,10 +32,7 @@ class PersonalOAuthSetupService:
             preconfigured and isinstance(failure, SetupFailed)
             and failure.stage == "discovery" and failure.reason == "issuer_mismatch"
         ):
-            return await self.run(StartPersonalOAuthSetup(
-                connector_id=status.connector_id, redirect_uri=status.redirect_uri,
-                expected_revision=result.revision, operation="discovery",
-            ))
+            return await self.run(validation.model_copy(update={"expected_revision": result.revision, "operation": "discovery"}))
         return result
 
     async def run(self, command: StartPersonalOAuthSetup) -> PersonalOAuthSetupStatus:

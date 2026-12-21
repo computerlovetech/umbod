@@ -10,7 +10,7 @@
       endpoint_url: string;
     }>;
     endpointLocked: boolean;
-    onEndpointInput: (event: Event) => void;
+    onEndpointInput?: (event: Event) => void;
   } = $props();
 
   const id = $props.id();
@@ -19,5 +19,5 @@
 <ConfigurationField id={`${id}-name`} name="display_name" label="Display name" value={details.display_name} required />
 <ConfigurationField id={`${id}-prefix`} name="tool_name_prefix" label="Tool name prefix" value={details.tool_name_prefix} required />
 <ConfigurationField id={`${id}-description`} name="capability_description" label="Default capability description" value={details.capability_description} maxlength={300} required />
-<ConfigurationField id={`${id}-path`} name="public_path" label="Dedicated MCP path" value={details.public_path} required />
+<ConfigurationField id={`${id}-path`} name="public_path" label="Dedicated MCP path" placeholder="/mcp/proxies/calendar" value={details.public_path} required />
 <ConfigurationField id={`${id}-endpoint`} name="endpoint_url" type="url" label="Downstream endpoint" value={details.endpoint_url} readonly={endpointLocked} oninput={onEndpointInput} required />

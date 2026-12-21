@@ -31,6 +31,16 @@ def assert_s3_transfer(transfer: dict[str, Any]) -> None:
     assert {"host", "content-type", "content-length", "if-none-match"} <= set(query["X-Amz-SignedHeaders"][0].split(";"))
 
 
+def forwarded_mcp_transfer(begun: dict[str, Any], api_base_url: httpx2.URL) -> dict[str, Any]:
+    transfer = begun["transfer"]
+    if s3_runtime():
+        assert_s3_transfer(transfer)
+        return transfer
+    path = f"/api/filesystem/uploads/{begun['upload_id']}/transfer"
+    assert transfer["url"] == "https://umbod-runtime.kind.invalid" + path
+    return {**transfer, "url": str(api_base_url.join(path))}
+
+
 def raw_s3_request(transfer: dict[str, Any], content: bytes, method: str = "PUT") -> httpx2.Response:
     payload = json.dumps({"url": transfer["url"], "headers": transfer["headers"], "method": method,
                           "content_base64": base64.b64encode(content).decode("ascii")})

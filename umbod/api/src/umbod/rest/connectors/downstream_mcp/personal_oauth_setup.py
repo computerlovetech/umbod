@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -16,19 +16,15 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.administration import (
     AvailableOutcome, PersonalOAuthAdministration, PersonalOAuthSetupInitializationFailed, RefreshRequired, SetupOutcome,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.diagnostics import PersonalOAuthFailureObserver
-from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
-    PersonalOAuthConfigurationQuery, PersonalOAuthConfigurationUnavailable,
-)
+from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup import (
     PersonalOAuthSetupConflict,
     PersonalOAuthSetupProvider,
-    PersonalOAuthSetupQuery,
-    PersonalOAuthSetupService,
     PersonalOAuthSetupStatus,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthConfigurationResponse, PersonalOAuthSnapshot
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import setup_clock
+from umbod.infrastructure import SetupProviderFactory, create_personal_oauth_administration
 from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store
 from .dependencies import Factories, get_downstream_stores, get_downstream_connector_queries, get_public_mcp_base_url
 from .personal_connections.oauth_dependencies import get_personal_callback_policy, require_personal_oauth
@@ -54,7 +50,6 @@ class UnavailablePersonalOAuthOverview(Model):
 
 PersonalOAuthOverview = AvailablePersonalOAuthOverview | UnavailablePersonalOAuthOverview
 SaveResult = PersonalOAuthOverview | RefreshRequired
-SetupProviderFactory = Callable[[], AbstractAsyncContextManager[PersonalOAuthSetupProvider]]
 
 
 class SetupRequest(Model):
@@ -104,26 +99,20 @@ def get_administration(
     public_mcp_base_url: Annotated[str, Depends(get_public_mcp_base_url)],
     overrides: Annotated[ConnectorCapabilityDescriptionOverrideStore, Depends(get_connector_capability_description_override_store)],
 ) -> PersonalOAuthAdministration[PersonalOAuthOverview]:
-    @asynccontextmanager
-    async def service() -> AsyncIterator[PersonalOAuthSetupService]:
-        async with provider() as opened:
-            yield PersonalOAuthSetupService(stores.personal_oauth_setup, opened, failures, setup_clock)
-
-    def query(connector_id: str) -> PersonalOAuthSetupQuery | PersonalOAuthConfigurationQuery:
-        if not policy.enabled:
-            return PersonalOAuthConfigurationQuery(connector_id=connector_id)
-        return PersonalOAuthSetupQuery(
-            connector_id=connector_id,
-            redirect_uri=factories.settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback",
-        )
-
     async def present(snapshot: PersonalOAuthSnapshot, outcome: SetupOutcome) -> PersonalOAuthOverview:
         connector = await connector_response(queries, snapshot.definition, public_mcp_base_url, overrides)
         if outcome == "unavailable":
             return UnavailablePersonalOAuthOverview(connector=connector, policy=snapshot.policy, setup=None, outcome=outcome)
         return AvailablePersonalOAuthOverview(connector=connector, policy=snapshot.policy, setup=snapshot.setup, outcome=outcome)
 
-    return PersonalOAuthAdministration(stores.personal_oauth_setup, service, failures, query, present)
+    return create_personal_oauth_administration(
+        store=stores.personal_oauth_setup,
+        enabled=policy.enabled,
+        redirect_uri=factories.settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback",
+        provider=provider,
+        failures=failures,
+        present=present,
+    )
 
 
 Administration = Annotated[PersonalOAuthAdministration[PersonalOAuthOverview], Depends(get_administration)]

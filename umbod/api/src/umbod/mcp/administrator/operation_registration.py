@@ -6,7 +6,7 @@ from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_i
 from .authorization import administrator_authorization_check
 from .operation_facade import AdministratorOperationFacade
 from .operations import APPLY, DISCOVER, INSPECT
-from .setup_tools import AdminSetupTool, ConnectorAuthoringVisibility, application_description, inspection_description
+from .setup_tools import AdminSetupTool, application_description, inspection_description
 
 
 def register_administrator_operation_tools(
@@ -15,7 +15,7 @@ def register_administrator_operation_tools(
     setup: ConnectorSetup,
     membership_claim: str,
     required_membership: str,
-) -> ConnectorAuthoringVisibility:
+) -> None:
 
     authorization = administrator_authorization_check(membership_claim, required_membership)
     registrar.register(
@@ -41,4 +41,3 @@ def register_administrator_operation_tools(
             AdminSetupTool(admin, setup), result_is_error=tool_result_is_error,
             operation_names=frozenset(), builtin_response=True,
         )
-    return ConnectorAuthoringVisibility(setup.access, (inspect, apply))

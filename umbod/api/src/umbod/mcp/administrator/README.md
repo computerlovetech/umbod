@@ -7,11 +7,13 @@ description: Shared administrator tool composition, authorization and operation 
 # Files
 
 - [revisions.py](./revisions.py) — Author checks, safe revision comparisons, direct application and browser links pinned to the reviewed state.
-- [composition.py](./composition.py) — Administrator tools, request-scoped public MCP registry access and portable authoring for both hosting modes.
+- [composition.py](./composition.py) — Administrator tools, shared interaction service, request-scoped public MCP registry access and portable authoring.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.
 - [principal.py](./principal.py) — Authenticated administrator principal capture.
 - [internal_exposure.py](./internal_exposure.py) — Administrator access and revision checks for filesystem and agent behaviour tool exposure.
+- [personal_oauth.py](./personal_oauth.py) — Safe policy, setup evidence and next actions for personal OAuth inspection and checks.
+- [personal_oauth_operations.py](./personal_oauth_operations.py) — Matches local OAuth readiness to the registered installation and policy revision, guards explicit checks and guides recovery.
 - [personal_tools.py](./personal_tools.py) — Administrator review and revision-checked activation of discovered personal MCP contracts.
 - [confirmation.py](./confirmation.py) — Caller-bound human approval and authorization recheck for direct administrator changes.
 - [human_interaction.py](./human_interaction.py) — Direct deletion admission, durable delivery selection and caller-bound native continuation recovery.
@@ -31,8 +33,8 @@ description: Shared administrator tool composition, authorization and operation 
 - [envelopes.py](./envelopes.py) — Shared result envelopes for administrator operations and connector setup.
 - [operation_results.py](./operation_results.py) — Connector configuration and publication state shared by inspection and write results.
 - [gateway.py](./gateway.py) — Independent administrator and portable authoring providers with caller-specific setup schemas and private invocation handling.
-- [setup_app.py](./setup_app.py) — Client negotiation and access to the shared connector setup and deletion review App.
-- [review_delivery.py](./review_delivery.py) — Trusted host eligibility for embedded deletion review and authenticated browser review URLs.
+- [setup_app.py](./setup_app.py) — Client negotiation and access to the shared App for Portable setup, personal OAuth creation and policy replacement, and deletion.
+- [review_delivery.py](./review_delivery.py) — Descriptor-bound App and browser eligibility and same-channel delivery for new and recovered reviews.
 - [setup_actions.py](./setup_actions.py) — App-only portable settings review, approval and publication of the approved revision.
 - [setup_tools.py](./setup_tools.py) — Merges creation, status and browser-reviewed configuration proposals into access-specific administrator schemas.
 - [operation_registration.py](./operation_registration.py) — Observed registration, authorization and agent-visible operation guidance.

@@ -27,7 +27,7 @@ RECEIPT = {"connector": DOWNSTREAM, "deleted": True}
 
 @pytest.fixture
 def browser_settings(monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    monkeypatch.setattr("umbod.hosting.deletion_review.browser_html", lambda: "<html></html>")
+    monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: descriptor.marker)
     settings = application_settings()
     return settings.model_copy(update={
         "endpoints": settings.endpoints.model_copy(update={"site_base_url": ORIGIN}),

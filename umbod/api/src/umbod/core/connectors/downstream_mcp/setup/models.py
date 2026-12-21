@@ -7,6 +7,9 @@ from uuid import UUID
 from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
 from umbod.core.connectors.downstream_mcp.models import EndpointUrl
+from umbod.core.connectors.downstream_mcp.personal.oauth.proposal import PersonalOAuthPrefill, PersonalOAuthProposal, PersonalOAuthReplacement
+from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthConfigurationResponse
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewMechanism
 from umbod.core.connectors.portable.managed.http_authentication import canonical_http_origin
 from umbod.core.connectors.downstream_setup_schema import (
     BrowserCorrection, ConcreteAuthentication, CredentialAction, SetupAuthentication, StaticAuthentication,
@@ -78,6 +81,29 @@ class PrepareDownstreamSetup:
     credential_action: CredentialAction = "preserve"
     connector_id: str = ""
     expected_revision: str = ""
+    personal_oauth: PersonalOAuthPrefill | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparePersonalReplacement:
+    connector_id: str
+    expected_revision: str
+    expected_policy_revision: str
+    idempotency_key: UUID
+    personal_oauth: PersonalOAuthPrefill
+
+
+@dataclass(frozen=True, slots=True)
+class PendingPersonalReplacement(SetupReceipt):
+    connector_id: str
+    display_name: str
+    endpoint_url: str
+    expected_revision: str
+    expected_policy_revision: str
+    review_version: int
+    mechanism: ReviewMechanism
+    personal_oauth: PersonalOAuthReplacement
+    policy: PersonalOAuthConfigurationResponse | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +120,12 @@ class PendingDownstreamSetup(SetupReceipt):
 
 
 @dataclass(frozen=True, slots=True)
+class PendingPersonalCreation(PendingDownstreamSetup):
+    mechanism: ReviewMechanism
+    personal_oauth: PersonalOAuthProposal
+
+
+@dataclass(frozen=True, slots=True)
 class PendingDownstreamUpdate(PendingDownstreamSetup):
     review_version: int
     current_endpoint_url: str
@@ -104,14 +136,18 @@ class PendingDownstreamUpdate(PendingDownstreamSetup):
 class RegisteredDownstreamSetup(SetupReceipt):
     connector_id: str
     authorization_mode: Literal["personal", "shared"]
+    installation_id: str = ""
+    saved_policy_revision: str = ""
+    mechanism: ReviewMechanism | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ClosedDownstreamSetup(SetupReceipt):
     reason: Literal["expired", "cancelled", "deleted", "configuration_changed"]
+    mechanism: ReviewMechanism | None = None
 
 
-type DownstreamSetupResult = PendingDownstreamSetup | RegisteredDownstreamSetup | ClosedDownstreamSetup | SetupFailure
+type DownstreamSetupResult = PendingDownstreamSetup | PendingPersonalReplacement | RegisteredDownstreamSetup | ClosedDownstreamSetup | SetupFailure
 
 
 class DownstreamSetupConflict(Exception):

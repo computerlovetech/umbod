@@ -3,24 +3,27 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse
 from pydantic import TypeAdapter
 
-from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorQueries, DownstreamConnectorUpdater
 from umbod.core.connectors.downstream_mcp.setup import ReprepareDownstreamSetup
+from umbod.core.connectors.downstream_mcp.setup_identity import SetupActor
 from umbod.core.connectors.native.setup import NativePending
 from umbod.core.connectors.proposals import ProposalKind, resolve_proposal_kind
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.review_descriptors import PERSONAL_OAUTH
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.system_settings.dependencies import SystemSettingsAccess
 
 from .configuration import SubmissionRoute
 from .downstream_mcp import setup_routes as downstream
-from .downstream_mcp.dependencies import get_downstream_connector_queries, get_downstream_connector_updater
+from .downstream_mcp.review_access import ReviewActor, require_review_actor
+from .downstream_mcp.personal_oauth_setup import SaveResult
 from .downstream_mcp.errors import setup_conflict
 from .downstream_mcp.setup_approval import (
-    UpdateApproval, approve_downstream_update, reprepare_downstream_update,
+    DownstreamApproval, ReplacementApproval, UpdateApproval, get_downstream_approval, reprepare_downstream_update,
 )
 from .native import setup_routes as native
 from .portable import setup_routes as portable
@@ -30,16 +33,17 @@ from .portable.setup_dependencies import (
 )
 from .portable.setup_errors import setup_not_found, setup_unavailable
 from .portable.setup_models import SetupApproval, SetupResponse
+from .review_shell import browser_shell, require_shell_navigation
 
-PROPOSALS_PREFIX = "/connector-proposals"
+PROPOSALS_PREFIX = PERSONAL_OAUTH.prefix.removeprefix("/api/admin")
 router = APIRouter(
     prefix=PROPOSALS_PREFIX, tags=["connector proposals"], route_class=SubmissionRoute,
-    dependencies=[Depends(require_setup_access)],
 )
+api = APIRouter(route_class=SubmissionRoute, dependencies=[Depends(require_setup_access)])
 ProposalId = Annotated[UUID, Depends(parse_setup_id)]
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]
 Review = native.Review | downstream.Review | SetupResponse
-Approval = native.NativeApproval | UpdateApproval | SetupApproval
+Approval = native.NativeApproval | UpdateApproval | ReplacementApproval | SetupApproval
 
 
 async def get_proposal_kind(identifier: ProposalId, factories: Factories) -> ProposalKind:
@@ -65,15 +69,33 @@ async def require_proposal_access(
 AuthorizedKind = Annotated[ProposalKind, Depends(require_proposal_access)]
 
 
-@router.get("/{setup_id}")
+@router.get(
+    "/{setup_id}/review", response_class=HTMLResponse,
+    dependencies=[Depends(require_shell_navigation), Depends(require_empty_body)],
+)
+async def browser_review(
+    actor: Annotated[SetupActor, Depends(require_review_actor)], identifier: ProposalId,
+    kind: Annotated[ProposalKind, Depends(get_proposal_kind)], setup: downstream.SetupAccess,
+    shell: Annotated[HTMLResponse, Depends(browser_shell(PERSONAL_OAUTH))], factories: Factories,
+) -> HTMLResponse:
+    if identifier.version != 4 or kind != "downstream_mcp":
+        raise setup_not_found()
+    review = downstream.human_review(await setup.browser_review(identifier, actor=actor), factories)
+    if not isinstance(review, downstream.PersonalReference) or review.mechanism != "browser_review":
+        raise setup_not_found()
+    shell.headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    return shell
+
+
+@api.get("/{setup_id}", dependencies=[Depends(require_empty_body)])
 async def review_proposal(
-    identifier: ProposalId, kind: AuthorizedKind, native_setup: native.SetupAccess,
+    identifier: ProposalId, kind: AuthorizedKind, actor: ReviewActor, native_setup: native.SetupAccess, factories: Factories,
     downstream_setup: downstream.SetupAccess, portable_setup: PortableSetupAccess, cipher: native.ConfigurationCipher,
 ) -> Review:
     if kind == "native":
         return native.review(await native_setup.browser_review(identifier, cipher))
     if kind == "downstream_mcp":
-        return downstream.review(await downstream_setup.browser_review(identifier))
+        return downstream.human_review(await downstream_setup.browser_review(identifier, actor=actor), factories)
     return portable.review(await portable_setup.status_by_id(identifier))
 
 
@@ -89,7 +111,7 @@ def get_portable_approval(
     return approve
 
 
-@router.post("/{setup_id}/reprepare", openapi_extra={
+@api.post("/{setup_id}/reprepare", openapi_extra={
     "requestBody": {"required": True, "content": {"application/json": {"schema": {
         "$id": "urn:umbod:connector-proposal-reprepare", **ReprepareDownstreamSetup.model_json_schema(),
     }}}},
@@ -102,28 +124,27 @@ async def reprepare_proposal(
     return await reprepare_downstream_update(identifier, request, downstream_setup)
 
 
-@router.post("/{setup_id}/approve", openapi_extra={
+@api.post("/{setup_id}/approve", openapi_extra={
     "requestBody": {"required": True, "content": {"application/json": {"schema": {
         "$id": "urn:umbod:connector-proposal-approval", **TypeAdapter(Approval).json_schema(),
     }}}},
 })
 async def approve_proposal(
     identifier: ProposalId, kind: AuthorizedKind, request: Request,
-    native_setup: native.SetupAccess, downstream_setup: downstream.SetupAccess, cipher: native.ConfigurationCipher,
-    queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)],
-    updater: Annotated[DownstreamConnectorUpdater, Depends(get_downstream_connector_updater)],
+    native_setup: native.SetupAccess, cipher: native.ConfigurationCipher,
+    approve_downstream: Annotated[DownstreamApproval, Depends(get_downstream_approval)],
     approve_portable: Annotated[PortableApproval, Depends(get_portable_approval)],
-) -> Review:
+) -> Review | SaveResult:
     if kind == "native":
         return await native.approve_native_setup(identifier, request, native_setup, cipher)
     if kind == "downstream_mcp":
-        return await approve_downstream_update(identifier, request, downstream_setup, queries, updater)
+        return await approve_downstream(identifier)
     return await approve_portable()
 
 
-@router.post("/{setup_id}/cancel")
+@api.post("/{setup_id}/cancel")
 async def cancel_proposal(
-    identifier: ProposalId, kind: AuthorizedKind, request: Request, native_setup: native.SetupAccess,
+    identifier: ProposalId, kind: AuthorizedKind, actor: ReviewActor, request: Request, native_setup: native.SetupAccess,
     downstream_setup: downstream.SetupAccess, portable_setup: PortableSetupAccess,
 ) -> Review:
     await require_empty_body(request)
@@ -133,5 +154,8 @@ async def cancel_proposal(
             raise setup_unavailable()
         return native.review(cancelled)
     if kind == "downstream_mcp":
-        return downstream.review(await downstream_setup.cancel(identifier))
+        return downstream.review(await downstream_setup.cancel(identifier, actor=actor))
     return portable.review(await portable_setup.cancel(identifier))
+
+
+router.include_router(api)

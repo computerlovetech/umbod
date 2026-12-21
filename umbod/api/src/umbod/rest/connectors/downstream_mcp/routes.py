@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from umbod.core.connectors.downstream_mcp.models import RegistrationSource
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupConflict
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedRegistration
 from umbod.core.capabilities.descriptions import (
     ConnectorCapabilityDescriptionKey,
     ConnectorCapabilityDescriptionOverrideStore,
@@ -39,12 +40,11 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthConfigurationConflict,
     PersonalOAuthConfigurationStore,
     PersonalOAuthConfigurationUnavailable,
-    PersonalOAuthSettings,
-    PreconfiguredConfidentialOAuthClient,
-    DynamicConfidentialOAuthClient,
     ReplacePersonalOAuthConfiguration,
 )
-from umbod.rest.connectors.downstream_mcp.personal_validation import PersonalConfigurationValidationRoute
+from umbod.rest.connectors.downstream_mcp.personal_validation import (
+    PersonalConfigurationValidationRoute, require_confidential_encryption, require_personal_configuration_available,
+)
 from umbod.rest.connectors.downstream_mcp.personal_tools import router as personal_tools_router
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup import PersonalOAuthSetupConflict
 from umbod.rest.connectors.downstream_mcp.personal_oauth_setup import (
@@ -62,6 +62,7 @@ from umbod.rest.connectors.downstream_mcp.dependencies import (
     get_downstream_connector_catalog_lifecycle,
     get_downstream_connector_creator,
     get_registration_source,
+    get_shared_registration_source,
     get_downstream_connector_deleter,
     get_downstream_connector_queries,
     get_downstream_connector_updater,
@@ -142,7 +143,7 @@ def _create_definition(
 @router.post("", response_model=ConnectorResponse, status_code=status.HTTP_201_CREATED)
 async def create_connector(
     request: CreateConnectorRequest,
-    registration_source: Annotated[RegistrationSource, Depends(get_registration_source)],
+    registration_source: Annotated[RegistrationSource, Depends(get_shared_registration_source)],
     creator: Creator,
     queries: Queries,
     deleter: Deleter,
@@ -197,8 +198,10 @@ async def create_personal_oauth_connector(
     administration: Administration,
     factories: Factories,
 ) -> SaveResult:
-    _require_personal_configuration_available(factories)
-    _require_confidential_encryption(request.configuration.oauth_configuration, factories)
+    require_personal_configuration_available(factories)
+    if isinstance(registration_source, ReviewedRegistration) and "oauth_configuration" not in request.configuration.model_fields_set:
+        raise HTTPException(422, detail={"code": "invalid_personal_oauth_configuration"})
+    require_confidential_encryption(request.configuration.oauth_configuration, factories)
     command = CreatePersonalOAuthConnectorDefinition(
         registration_source=registration_source,
         **request.metadata.model_dump(), endpoint_url=request.configuration.endpoint_url,
@@ -214,26 +217,11 @@ async def create_personal_oauth_connector(
         raise HTTPException(status_code=422, detail={"code": "invalid_personal_oauth_configuration"}) from None
 
 
-def _require_personal_configuration_available(factories: ConnectorApiDependencyFactories) -> None:
-    if not factories.settings.personal_connections.enabled:
-        raise HTTPException(status_code=404, detail={"code": "personal_connections_unavailable"})
-
-
-def _require_confidential_encryption(
-    settings: PersonalOAuthSettings, factories: ConnectorApiDependencyFactories,
-) -> None:
-    if (
-        isinstance(settings.client, (PreconfiguredConfidentialOAuthClient, DynamicConfidentialOAuthClient))
-        and not factories.settings.connector_security.configuration_secret.strip()
-    ):
-        raise HTTPException(status_code=422, detail={"code": "personal_oauth_encryption_required"})
-
-
 @router.get("/{connector_id}/personal-oauth", response_model=PersonalOAuthOverview)
 async def get_personal_oauth_configuration(
     connector_id: str, administration: Administration, factories: Factories,
 ) -> PersonalOAuthOverview:
-    _require_personal_configuration_available(factories)
+    require_personal_configuration_available(factories)
     try:
         return await administration.get(connector_id)
     except PersonalOAuthConfigurationUnavailable:
@@ -247,8 +235,8 @@ async def replace_personal_oauth_configuration(
     connector_id: str, request: ReplacePersonalOAuthConfigurationRequest,
     store: ConfigurationStore, administration: Administration, factories: Factories,
 ) -> SaveResult:
-    _require_personal_configuration_available(factories)
-    _require_confidential_encryption(request.settings, factories)
+    require_personal_configuration_available(factories)
+    require_confidential_encryption(request.settings, factories)
     try:
         return await administration.replace(store, ReplacePersonalOAuthConfiguration(
             connector_id=connector_id, expected_revision=request.expected_revision,

@@ -6,34 +6,28 @@ from fastapi.responses import HTMLResponse
 from pydantic import ConfigDict, Field, model_validator
 from starlette.requests import ClientDisconnect
 
-from umbod.config import AppConfig
 from umbod.core.administrator.connector_deletion import DeletionRejected
 from umbod.core.administrator.deletion_reviews import (
     DeletionReviews, Review, ReviewActor, ReviewDecision, create_deletion_reviews,
 )
-from umbod.core.callers import CallerContext, DeclaredIssuer, SubjectIdentity
-from umbod.core.connectors.downstream_mcp.adapters.identity import machine_identity
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorDeletionUnconfirmed
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.core.persistence.runtime import PersistenceStartupError
-from umbod.hosting.deletion_review import browser_html
-from umbod.rest.authentication.authorization import JwtClaims
-from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims, is_workspace_origin
+from umbod.review_descriptors import DELETION
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.rest.proxies import Model
 from umbod.rest.system_settings.dependencies import require_settings_administrator
 
 from .portable.request_body import json_object
-from .portable.setup_dependencies import is_workspace_caller, parse_setup_id, require_empty_body
+from .portable.setup_dependencies import parse_setup_id, require_empty_body
 from .portable.setup_errors import invalid_setup_request, setup_not_found, setup_unavailable, setup_write_unconfirmed
+from .review_shell import Reviewer, browser_shell, require_shell_navigation, require_workspace_origin, workspace_reviewer
 
 
-DELETION_REVIEWS_PREFIX = "/connector-deletion-reviews"
+DELETION_REVIEWS_PREFIX = DELETION.prefix.removeprefix("/api/admin")
 _STORAGE_ERRORS = (OSError, PersistenceStartupError, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError)
-Config = Annotated[AppConfig, Depends(get_app_config)]
 
 
 class PrepareReview(Model):
@@ -59,19 +53,8 @@ class Decision(Model):
     decision: Literal["approve", "cancel"]
 
 
-def review_actor(
-    request: Request, config: Config,
-    caller: Annotated[CallerContext, Depends(get_caller_context)],
-    claims: Annotated[JwtClaims, Depends(get_verified_access_claims)],
-) -> ReviewActor:
-    if not is_workspace_caller(request, caller, config) or machine_identity(claims.claims):
-        raise setup_not_found()
-    subject = caller.subject
-    if not isinstance(subject, SubjectIdentity) or not isinstance(subject.issuer, DeclaredIssuer):
-        raise setup_not_found()
-    if not subject.subject.strip() or not subject.issuer.value.strip():
-        raise setup_not_found()
-    return ReviewActor(subject=subject.subject, issuer=subject.issuer.value)
+def review_actor(human: Annotated[Reviewer, Depends(workspace_reviewer)]) -> ReviewActor:
+    return ReviewActor(subject=human.subject, issuer=human.issuer)
 
 
 def review_id(interaction_id: str) -> UUID:
@@ -90,17 +73,6 @@ async def get_reviews(
     except _STORAGE_ERRORS:
         raise setup_unavailable() from None
     return create_deletion_reviews(runtime.database)
-
-
-def require_workspace_origin(request: Request, config: Config) -> None:
-    if not is_workspace_origin(request, config):
-        raise setup_not_found()
-
-
-def require_shell_navigation(request: Request, config: Config) -> None:
-    if "origin" not in request.headers and request.headers.getlist("sec-fetch-mode") == ["navigate"]:
-        return
-    require_workspace_origin(request, config)
 
 
 router = APIRouter(
@@ -126,11 +98,11 @@ async def gui_review(identifier: Identifier, reviews: Reviews) -> Review:
     dependencies=[Depends(require_shell_navigation), Depends(require_empty_body)],
 )
 async def browser_review(
-    review: Annotated[Review, Depends(gui_review)], html: Annotated[str | None, Depends(browser_html)],
+    review: Annotated[Review, Depends(gui_review)], shell: Annotated[HTMLResponse, Depends(browser_shell(DELETION))],
 ) -> HTMLResponse:
-    if review.mechanism != "browser_review" or html is None:
+    if review.mechanism != "browser_review":
         raise setup_not_found()
-    return HTMLResponse(html)
+    return shell
 
 
 @router.get("/{interaction_id}", dependencies=[Depends(require_workspace_origin), Depends(require_empty_body)])

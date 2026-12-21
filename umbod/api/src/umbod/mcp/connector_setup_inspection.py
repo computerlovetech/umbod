@@ -19,11 +19,13 @@ from umbod.proxies import Model
 
 from .portable_targets import TargetInspection, inspect_targets
 from .administrator.envelopes import OperationResult
+from .administrator.personal_oauth import OAuthOverview, UnavailableOAuthRead
+from .administrator.personal_oauth_operations import PersonalOAuthOperations
 from .connector_setup_contracts import DownstreamConfiguration, DownstreamReference, NativeReference, SetupContract, SetupRevision
 
 
 class InspectNew(SetupContract):
-    operation: Literal["inspect_new"] = Field(description="Discover the non-secret inputs for a new server before preparing browser review.")
+    operation: Literal["inspect_new"] = Field(description="Optionally inspect non-secret creation inputs. Not required before preparation.")
     connector_kind: Literal["downstream_mcp"]
 
 
@@ -38,14 +40,26 @@ class NewDownstreamSetup(SetupContract):
     oauth_modes: tuple[Literal["personal"], ...]
 
 
-class ExistingDownstreamSetup(SetupContract):
+class _DownstreamSetup(SetupContract):
     connector: DownstreamReference
     revision: SetupRevision
     credential_configured: bool
     credential_actions: tuple[CredentialAction, ...]
     header_type: StaticTokenHeaderType | Literal["not_applicable"]
+
+
+class SharedDownstreamSetup(_DownstreamSetup):
     authentication_type: Literal["none", "static_bearer", "oauth"]
-    authorization_mode: Literal["personal", "shared"]
+    authorization_mode: Literal["shared"]
+
+
+class PersonalDownstreamSetup(_DownstreamSetup):
+    authentication_type: Literal["oauth"]
+    authorization_mode: Literal["personal"]
+    personal_oauth: OAuthOverview | UnavailableOAuthRead
+
+
+type ExistingDownstreamSetup = SharedDownstreamSetup | PersonalDownstreamSetup
 
 
 class NativeSetup(SetupContract):
@@ -92,9 +106,11 @@ class ConnectorSetupInspector:
     async def portable[M: Model](self, identifier: UUID, bindings: BindingManagement[M]) -> PortableConfigurationSnapshot[M]:
         return await inspect_configuration(self.database, identifier, bindings)
 
-    async def existing(self, connector: ConnectorReference) -> ExistingDownstreamSetup | NativeSetup | SetupFailure:
+    async def existing(
+        self, connector: ConnectorReference, personal_oauth: PersonalOAuthOperations,
+    ) -> ExistingDownstreamSetup | NativeSetup | SetupFailure | Literal["personal_setup_changed"]:
         if connector.connector_kind == "downstream_mcp":
-            return await self._downstream(DownstreamReference.model_validate(dict(connector)))
+            return await self._downstream(DownstreamReference.model_validate(dict(connector)), personal_oauth)
         native = await self.native.inspect(connector.connector_id)
         if isinstance(native, SetupFailure):
             return native
@@ -103,22 +119,31 @@ class ConnectorSetupInspector:
             configuration_saved=native.configuration_saved, fields=native.fields,
         )
 
-    async def _downstream(self, connector: DownstreamReference) -> ExistingDownstreamSetup | SetupFailure:
+    async def _downstream(
+        self, connector: DownstreamReference, personal_oauth: PersonalOAuthOperations,
+    ) -> ExistingDownstreamSetup | SetupFailure | Literal["personal_setup_changed"]:
         snapshot = await inspect_downstream_setup(self.database, connector.connector_id)
         if isinstance(snapshot, SetupFailure):
             return snapshot
         definition = snapshot.definition
-        return ExistingDownstreamSetup(
+        if definition.is_personal:
+            overview = await personal_oauth.read(definition)
+            if await inspect_downstream_setup(self.database, connector.connector_id) != snapshot:
+                return "personal_setup_changed"
+            return PersonalDownstreamSetup(
+                connector=connector, revision=snapshot.revision, credential_configured=snapshot.credential_configured,
+                credential_actions=(), authentication_type="oauth", header_type="not_applicable",
+                authorization_mode="personal", personal_oauth=overview,
+            )
+        return SharedDownstreamSetup(
             connector=connector, revision=snapshot.revision, credential_configured=snapshot.credential_configured,
             credential_actions=_credential_actions(definition), authentication_type=definition.auth_type,
             header_type=definition.header_type if isinstance(definition, StaticBearerConnectorDefinition) else "not_applicable",
-            authorization_mode="personal" if definition.is_personal else "shared",
+            authorization_mode="shared",
         )
 
 
 def _credential_actions(definition: ConnectorDefinition) -> tuple[CredentialAction, ...]:
-    if definition.is_personal:
-        return ()
     if definition.auth_type == "oauth":
         return ("preserve",)
     if definition.auth_type == "none":
@@ -126,4 +151,11 @@ def _credential_actions(definition: ConnectorDefinition) -> tuple[CredentialActi
     return ("preserve", "replace", "remove")
 
 
-NEW_SETUP_GUIDANCE = "Use admin_apply with request.operation prepare_connector_setup and proposal.operation create, connector.connector_kind downstream_mcp and a fresh UUID proposal.idempotency_key. Prefill known non-secret optional_fields under configuration or provide {}. Leave credentials for browser review."
+NEW_SETUP_GUIDANCE = (
+    "Use admin_apply with request.operation prepare_connector_setup and proposal.operation create, "
+    "connector.connector_kind downstream_mcp and a fresh UUID proposal.idempotency_key. "
+    "Prefill known non-secret optional_fields under configuration or provide {}. "
+    "Only authentication with auth_type oauth and authorization_mode personal allows personal_oauth "
+    "(requested_scopes and client preferences) and requests advisory discovery for a supplied endpoint_url. "
+    "Leave credentials and client IDs for the human in the selected GUI."
+)

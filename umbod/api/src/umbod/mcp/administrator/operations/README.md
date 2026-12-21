@@ -17,7 +17,7 @@ description: Domain handlers and registration for discovery, inspection and chan
 - [bindings.py](./bindings.py) — Adds pinned binding readiness and setup requirements to configuration reads. Registers version-bound removal as a direct, human-confirmed configuration change.
 - [deletion.py](./deletion.py) — Direct deletion with native confirmation or one secure GUI handoff for downstream MCP and managed portable connectors.
 - [interactions.py](./interactions.py) — Administrator-only inspection of shared deletion review status and receipts.
-- [downstream.py](./downstream.py) — Downstream connectivity, authentication and shared discovery.
+- [downstream.py](./downstream.py) — Anonymous connectivity, local authentication status, personal OAuth setup checks and shared catalog refresh.
 - [exposure.py](./exposure.py) — Internal provider exposure and personal tool activation.
 - [provider_group_mappings.py](./provider_group_mappings.py) — Observed group discovery, mapping inspection, reversible updates and the direct-only reset variant.
 - [groups.py](./groups.py) — Membership-independent group metadata, grants and confirmed deletion.

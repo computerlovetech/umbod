@@ -13,11 +13,10 @@ from fastmcp import Client
 from mcp.shared.exceptions import MCPError
 from mcp.types import BlobResourceContents, TextResourceContents
 
-from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.filesystem.contracts import (
     FILESYSTEM, check_mcp_view_url, checked_summary, file_resource_link, file_resource_uri, tool_payload, wait_for_filesystem_tools,
 )
-from live_runtime_tests.support.filesystem.transfers import assert_s3_transfer, assert_transfer_succeeded, s3_runtime, transfer_upload
+from live_runtime_tests.support.filesystem.transfers import assert_transfer_succeeded, forwarded_mcp_transfer, s3_runtime, transfer_upload
 from live_runtime_tests.support.filesystem.uploads import NativeUploadRuntime
 
 pytestmark = pytest.mark.live_signed_identity
@@ -223,7 +222,7 @@ async def test_native_upload_cannot_write_another_callers_directory(
     b"", b"\x00\xff\x80\r\n" * 1000, b"x" * 10_485_761,
 ], ids=["empty", "binary", "above-inline-limit"])
 async def test_upload_session_transfers_original_bytes_without_oauth_credentials(
-    native_upload_runtime: NativeUploadRuntime, runtime_endpoints: RuntimeEndpoints, data: bytes,
+    native_upload_runtime: NativeUploadRuntime, data: bytes,
     filesystem_preview_max_bytes: int,
     other_upload_api: httpx2.Client,
 ) -> None:
@@ -235,13 +234,9 @@ async def test_upload_session_transfers_original_bytes_without_oauth_credentials
         "expected_sha256": digest,
         "metadata": {"content_type": "application/octet-stream", "attributes": {}},
     }))
-    transfer = begun["transfer"]
+    transfer = forwarded_mcp_transfer(begun, runtime.api.base_url)
     assert begun["complete_tool"] == "filesystem_complete_upload"
     assert transfer["method"] == "PUT"
-    if s3_runtime():
-        assert_s3_transfer(transfer)
-    else:
-        assert transfer["url"].startswith(runtime_endpoints.api_base_url + "/api/filesystem/uploads/")
     assert "Authorization" not in transfer["headers"]
     with httpx2.Client(timeout=60, follow_redirects=False) as anonymous:
         assert_transfer_succeeded(transfer_upload(anonymous, transfer, data))
@@ -278,7 +273,7 @@ async def test_upload_transfer_capability_does_not_authorize_other_operations_or
         "parent_id": runtime.directory_id, "name": "capability.bin", "size_bytes": 3,
         "metadata": {"content_type": "application/octet-stream", "attributes": {}},
     }))
-    transfer = begun["transfer"]
+    transfer = forwarded_mcp_transfer(begun, runtime.api.base_url)
     with httpx2.Client(timeout=30, follow_redirects=False) as anonymous:
         denied = anonymous.put(transfer["url"], content=b"abc", headers={"Content-Type": "application/octet-stream"})
         assert denied.status_code == 403
@@ -315,7 +310,7 @@ async def test_upload_checksum_mismatch_can_retry_without_publishing_bad_content
         "expected_sha256": hashlib.sha256(b"abc").hexdigest(),
         "metadata": {"content_type": "application/octet-stream", "attributes": {}},
     }))
-    transfer = begun["transfer"]
+    transfer = forwarded_mcp_transfer(begun, runtime.api.base_url)
     with httpx2.Client(timeout=30, follow_redirects=False) as anonymous:
         mismatch = anonymous.put(transfer["url"], content=b"xyz", headers=transfer["headers"])
         assert mismatch.status_code == 422

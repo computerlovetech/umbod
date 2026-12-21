@@ -1,8 +1,10 @@
 import re
 from typing import Annotated, Literal
 from urllib.parse import unquote, urlsplit
+from uuid import UUID
 
 from pydantic import (
+    MISSING,
     AfterValidator,
     ConfigDict,
     Field,
@@ -11,6 +13,7 @@ from pydantic import (
     field_validator,
 )
 
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedReplacement
 from umbod.proxies import Model
 
 
@@ -141,8 +144,16 @@ def legacy_personal_oauth_policy() -> PersonalOAuthPolicy:
 
 
 class PersonalOAuthConfiguration(OAuthConfigurationModel):
+    installation_id: str = ""
     connector_id: str = Field(min_length=1)
     policy: PersonalOAuthPolicy
+
+    @field_validator("installation_id")
+    @classmethod
+    def validate_installation_id(cls, value: str) -> str:
+        if value and str(UUID(value)) != value:
+            raise ValueError("Invalid OAuth installation identity")
+        return value
 
 
 class PersonalOAuthConfigurationQuery(OAuthConfigurationModel):
@@ -153,6 +164,7 @@ class ReplacePersonalOAuthConfiguration(OAuthConfigurationModel):
     connector_id: str = Field(min_length=1)
     expected_revision: str = Field(min_length=1, max_length=128)
     settings: PersonalOAuthSettings
+    review: ReviewedReplacement | MISSING = Field(default=MISSING, exclude=True, repr=False)
 
 
 class PersonalOAuthConfigurationUnavailable(ValueError):

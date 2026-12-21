@@ -54,6 +54,14 @@ test('only accepts matching setup handoffs and rejects insecure remote URLs', ()
     } } });
   }
   expect(parse(request.url)).toEqual(request);
+  expect(parse(` ${request.url}`)).toBeUndefined();
+  expect(parse(`${request.url} `)).toBeUndefined();
+  expect(parse(`https://umbod.example/other/../setup/${id}`)).toBeUndefined();
+  expect(parse(`https://umbod.example\\setup/${id}`)).toBeUndefined();
+  expect(parse(`https://um\tbod.example/setup/${id}`)).toBeUndefined();
+  expect(parse(`${request.url}?`)).toBeUndefined();
+  expect(parse(`${request.url}#`)).toBeUndefined();
+  expect(parse(`https://user@umbod.example/setup/${id}`)).toBeUndefined();
   expect(parse(`https://umbod.example/setup/native/${id}`)?.portable).toBe(false);
   expect(parse(`http://umbod.example/setup/${id}`)).toBeUndefined();
   expect(parse(`https://umbod.example/setup/${pin.connector_id}`)).toBeUndefined();

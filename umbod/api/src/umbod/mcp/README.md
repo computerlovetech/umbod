@@ -37,10 +37,11 @@ description: "MCP application composition, capability exposure, authentication a
 - [portable_drafts.py](./portable_drafts.py) — Administrator draft authoring, offline validation, and submission in shared and dedicated hosting modes.
 - [portable_draft_contracts.py](./portable_draft_contracts.py) — Draft, discovery, and submission schemas, receipts, and model-readable validation reports.
 - [portable_draft_names.py](./portable_draft_names.py) — Reserved names for portable authoring.
-- [connector_setup.py](./connector_setup.py) — Administrator setup operations, authoring visibility and browser handoff results.
+- [connector_setup.py](./connector_setup.py) — Administrator setup operations, authoring visibility and browser or embedded review delivery.
+- [connector_setup_base.py](./connector_setup_base.py) — Immutable contract base for setup and personal OAuth models that rejects extra fields and hides invalid input.
 - [connector_setup_contracts.py](./connector_setup_contracts.py) — Typed operation requests and results with agent-facing recovery guidance.
 - [connector_setup_inspection.py](./connector_setup_inspection.py) — Read-only setup requirements and safe metadata for installed native, downstream MCP and portable connectors.
-- [connector_setup_operations.py](./connector_setup_operations.py) — Dispatches preparation, status and recovery operations to setup services.
+- [connector_setup_operations.py](./connector_setup_operations.py) — Binds personal OAuth creation and policy replacement to the caller and client and recovers the original review before channel selection.
 - [portable_targets.py](./portable_targets.py) — Registers target-specific proposal, inspection, submission and revision mappings for Admin MCP.
 - [portable_http.py](./portable_http.py) — HTTP proposal fields, non-secret target summaries and browser setup guidance.
 - [portable_setup_submission.py](./portable_setup_submission.py) — Adds the active revision, declared target requirements and eligible target IDs to submission receipts.

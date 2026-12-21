@@ -30,6 +30,7 @@ from umbod.core.connectors.downstream_mcp.setup import (
     ReprepareDownstreamSetup,
 )
 from umbod.core.connectors.downstream_mcp.setup.authentication import NoAuthentication, StaticAuthentication
+from umbod.core.connectors.downstream_mcp.setup_identity import SetupActor
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
 from umbod.core.connectors.setup import SetupFailure
 from umbod.core.connectors import native_setup_schema as native
@@ -203,7 +204,7 @@ def test_delete_closes_registered_setup(workspace: Workspace) -> None:
 @pytest.mark.parametrize(("path", "mode"), [(_PATH, "shared"), (_PATH + "/personal-oauth", "personal")])
 def test_cancel_after_preflight_rolls_back_registration(workspace: Workspace, path: str, mode: str) -> None:
     class CancelDuringPreflight:
-        async def status_by_id(self, setup_id: UUID) -> PendingDownstreamSetup:
+        async def browser_review(self, setup_id: UUID, *, actor: SetupActor | None) -> PendingDownstreamSetup:
             await workspace.service.cancel(setup_id)
             return workspace.pending
 

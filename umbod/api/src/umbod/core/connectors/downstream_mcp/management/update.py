@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     OAuthConnectorDefinition,
     OAuthCredentialState,
     PreparedCatalogConnector,
-    RegistrationSource,
+    UpdateSetupSource,
     StaticBearerConnectorDefinition,
     StaticTokenHeader,
     StaticBearerCredentialState,
@@ -95,7 +95,7 @@ class DownstreamConnectorUpdater:
         definition: ConnectorDefinition,
         replacement_token: str,
         *,
-        setup_id: RegistrationSource,
+        setup_id: UpdateSetupSource,
         review_version: int,
     ) -> ConnectorDefinition:
         generation = await self._unit_of_work.configuration_generation(current.connector_id)
@@ -107,7 +107,7 @@ class DownstreamConnectorUpdater:
 
     async def _update(
         self, current: ConnectorDefinition, definition: ConnectorDefinition, replacement_token: str, *,
-        setup_id: RegistrationSource, generation: int, review_version: int,
+        setup_id: UpdateSetupSource, generation: int, review_version: int,
     ) -> ConnectorDefinition:
         if uses_personal_oauth(current) or uses_personal_oauth(definition):
             raise ValueError("Personal OAuth configuration is not supported yet")
@@ -228,7 +228,7 @@ class DownstreamConnectorUpdater:
         prepared: PreparedCatalogConnector,
         configuration_changed: bool,
         generation: int,
-        setup_id: RegistrationSource,
+        setup_id: UpdateSetupSource,
         review_version: int,
     ) -> None:
         catalog_mutation = ReplaceCatalog(snapshot=prepared.snapshot)

@@ -29,8 +29,8 @@ export class PolicyForm {
     this.kind = client.kind;
     if (client.kind === 'dynamic_confidential') this.method = client.token_endpoint_auth_method;
   };
-  constructor(private readonly changed: () => void = () => {}) {}
-  set = (field: 'scopes' | 'issuer' | 'clientId' | 'secret', value: string): void => { if (this[field] !== value) this.changed(); this[field] = value; };
+  constructor(private readonly changed: (field?: 'issuer' | 'clientId' | 'secret' | 'scopes' | 'method' | 'kind') => void = () => {}) {}
+  set = (field: 'scopes' | 'issuer' | 'clientId' | 'secret', value: string): void => { if (this[field] !== value) this.changed(field); this[field] = value; };
   setKind = (value: string): void => {
     if (value === 'automatic') {
       this.secret = '';
@@ -41,10 +41,10 @@ export class PolicyForm {
     }
     if (value !== 'dynamic_public' && value !== 'dynamic_confidential' && value !== 'preconfigured_public' && value !== 'preconfigured_confidential') return;
     this.secret = '';
-    this.changed();
+    this.changed('kind');
     this.kind = value;
   };
-  setMethod = (value: string): void => { if (value === 'client_secret_basic' || value === 'client_secret_post') { this.changed(); this.method = value; } };
+  setMethod = (value: string): void => { if (value === 'client_secret_basic' || value === 'client_secret_post') { this.changed('method'); this.method = value; } };
   clearSecret = (): void => { if (this.secret) this.changed(); this.secret = ''; };
   reset = (policy?: PersonalPolicy): void => {
     this.changed();

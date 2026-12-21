@@ -17,7 +17,9 @@ description: "Shared and personal downstream MCP connector coordination."
 - [errors.py](./errors.py) — Connector failures.
 - [management/](./management/) — Shared registration, discovery, publication readiness, creation compensation and grant-checked deletion in the review transaction.
 - [update.py](./management/update.py) — Shared connection saves merge metadata before probing once and replace the aggregate only at the captured generation.
-- [Setup](./setup/README.md) — Expiring browser reviews for shared and personal registration and shared connector edits.
+- [Setup](./setup/README.md) — Shared connector edits, registration and owner-bound personal OAuth reviews.
+- [setup_identity.py](./setup_identity.py) — Distinguishes the requesting MCP owner from the workspace administrator who decides a personal review.
+- [Personal registration](./management/aggregate_unit_of_work.py) — Installs the OAuth policy and records the reviewed registration in one transaction.
 - [models.py](./models.py) — Definitions and creation commands.
 - [oauth/](./oauth/README.md) — Shared authorization and injected session boundaries.
 - [permissions.py](./permissions.py) — Personal connector permission targets.

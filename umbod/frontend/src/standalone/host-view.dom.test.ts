@@ -9,6 +9,23 @@ const deletion = {
   expires_at: '2099-12-01T10:00:00Z', resource_uri: 'ui://umbod/connector-setup/index.html'
 };
 
+const personal = {
+  status: 'waiting_for_user', mechanism: 'embedded_review', setup_id: id,
+  expires_at: deletion.expires_at, resource_uri: deletion.resource_uri,
+  personal_oauth: {
+    impact: 'new_connector', prefill: { requested_scopes: ['untrusted-hint'] },
+    metadata: { kind: 'manual_required', reason: 'missing_endpoint' }
+  }
+};
+
+const replacement = {
+  ...personal,
+  personal_oauth: {
+    ...personal.personal_oauth, impact: 'replacement_unpublishes_and_requires_reauthorization',
+    metadata: { kind: 'manual_required', reason: 'not_requested' }
+  }
+};
+
 function result(payload: unknown, operation = 'delete_connector'): { structuredContent: unknown } {
   return { structuredContent: { result: { operation, result: payload } } };
 }
@@ -21,21 +38,24 @@ afterEach((): void => {
 
 function start(pin: string): {
   execute: ReturnType<typeof vi.fn<SetupHost['execute']>>;
+  open: ReturnType<typeof vi.fn<SetupHost['open']>>;
   send: ReturnType<typeof vi.fn<typeof fetch>>;
 } {
   const execute = vi.fn<SetupHost['execute']>().mockResolvedValue(undefined);
   const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...pending(), mechanism: 'embedded_review' }));
   vi.stubGlobal('fetch', send);
   vi.stubGlobal('origin', location.origin);
-  view = new HostView(document.body, { execute, open: vi.fn<SetupHost['open']>() }, pin);
-  return { execute, send };
+  const open = vi.fn<SetupHost['open']>().mockResolvedValue(true);
+  view = new HostView(document.body, { execute, open }, pin);
+  return { execute, send, open };
 }
 
 test('replacing a portable handoff disposes its session and loads only the authoritative embedded review', async (): Promise<void> => {
   const { execute, send } = start(location.origin);
   view.show(result({
-    status: 'waiting_for_user', setup_id: id, review_url: `https://workspace.example/setup/${id}`
-  }, 'prepare_connector_setup'));
+    status: 'waiting_for_user', setup_id: id, expires_at: deletion.expires_at,
+    review_url: `https://workspace.example/setup/${id}`
+  }, 'update_connector_configuration'));
   expect(execute).toHaveBeenCalledWith(id, { action: 'review' }, expect.any(AbortSignal));
   const signal = execute.mock.calls[0][2];
   expect(signal.aborted).toBe(false);
@@ -51,9 +71,63 @@ test('replacing a portable handoff disposes its session and loads only the autho
   expect(document.body.childElementCount).toBe(0);
 });
 
+test.each([
+  ['update_connector_configuration', 'native'],
+  ['update_connector_configuration', 'mcp'],
+  ['prepare_connector_setup', 'mcp']
+])('%s opens %s setup only as a link without a trusted pin', (operation, kind): void => {
+  const { execute, send, open } = start('');
+  const url = `https://Workspace.Example:443/setup/${kind}/${id}`;
+  view.show(result({
+    status: 'waiting_for_user', setup_id: id, expires_at: deletion.expires_at, review_url: url
+  }, operation));
+  const link = document.querySelector('button');
+  if (!link) throw new Error('Missing setup link');
+  link.click();
+  expect(open).toHaveBeenCalledExactlyOnceWith(url);
+  expect(execute).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('personal preparation and recovery use the private proposal route, never the setup bridge', async (): Promise<void> => {
+  const { send, execute } = start(location.origin);
+  send.mockImplementation((): Promise<Response> => Promise.resolve(Response.json({
+    status: 'registered', setup_id: id, mechanism: 'embedded_review', connector_id: 'calendar', authorization_mode: 'personal'
+  })));
+  for (const [payload, operation] of [
+    [personal, 'prepare_connector_setup'], [replacement, 'update_connector_configuration'],
+    [personal, 'recover_setup'], [replacement, 'recover_setup']
+  ] as const) {
+    view.show(result(payload, operation));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('calendar'));
+    expect(document.body.textContent).not.toContain('untrusted-hint');
+  }
+  const read = [`/api/admin/connector-proposals/${id}`, expect.objectContaining({ method: 'GET' })];
+  expect(send.mock.calls).toEqual([read, read, read, read]);
+  expect(execute).not.toHaveBeenCalled();
+});
+
+test('non-actionable personal references cannot load a review or fall through to portable setup', (): void => {
+  const { send, execute } = start(location.origin);
+  const link = { status: personal.status, setup_id: id, review_url: `https://workspace.example/setup/${id}` };
+  view.show(result({ ...link, mechanism: 'browser_review' }, 'update_connector_configuration'));
+  view.show(result(link, 'recover_setup'));
+  view.show(result(personal, 'read_setup'));
+  view.show(result(personal, 'update_connector_configuration'));
+  view.show(result(replacement, 'prepare_connector_setup'));
+  view.show(result({ ...personal, expires_at: '2000-01-01T00:00:00Z' }, 'recover_setup'));
+  view.show(result({ ...personal, review_url: `https://workspace.example/setup/${id}` }, 'prepare_connector_setup'));
+  view.show(result({
+    status: personal.status, mechanism: personal.mechanism, setup_id: id, expires_at: personal.expires_at, delivery: 'pending'
+  }, 'recover_setup'));
+  expect(send).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+});
+
 test.each(['https://foreign.example', '__UMBOD_ADMIN_REVIEW_ORIGIN__'])('rejects a mismatched pin: %s', (pin): void => {
   const { send } = start(pin);
   view.show(result(deletion));
+  view.show(result(personal, 'prepare_connector_setup'));
   expect(send).not.toHaveBeenCalled();
   expect(document.querySelector('button')).toBeNull();
 });
@@ -62,6 +136,7 @@ test('rejects an opaque sandbox even with a matching document URL', (): void => 
   const { send } = start(location.origin);
   vi.stubGlobal('origin', 'null');
   view.show(result(deletion));
+  view.show(result(personal, 'recover_setup'));
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -91,7 +166,11 @@ test('redelivery after an ambiguous decision and pending reconciliation remains 
   });
   approve.click();
   await vi.waitFor(() => expect(document.querySelector('button')?.textContent).toMatch(/check status/i));
-  view.show(result(deletion, 'unrelated'));
+  const other = 'a0cb9a25-f916-4976-a09c-b19449d1709c';
+  send.mockResolvedValueOnce(Response.json({ ...pending(), mechanism: 'embedded_review', interaction_id: other }));
+  view.show(result({ ...deletion, interaction_id: other }));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Permanently delete connector'));
+  view.clear();
   view.show(result(deletion));
   await vi.waitFor(() => expect(document.body.textContent).toContain('calendar'));
   const buttons = [...document.querySelectorAll('button')];

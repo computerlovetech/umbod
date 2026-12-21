@@ -2,12 +2,13 @@ import { z } from 'zod';
 import { portableSetupReviewSchema } from '#lib/admin/portable-connectors/domain/portable-setup.js';
 
 const pending = z.object({
-  result: z.object({
-    operation: z.literal('prepare_connector_setup'),
-    result: z.object({
+  result: z.strictObject({
+    operation: z.enum(['prepare_connector_setup', 'update_connector_configuration']),
+    result: z.strictObject({
       status: z.literal('waiting_for_user'),
       setup_id: z.uuid(),
-      review_url: z.url({ protocol: /^https?$/ })
+      expires_at: z.iso.datetime({ offset: true }).optional(),
+      review_url: z.string().regex(/^https?:\/\/[^/\\@?#\s\p{Cc}]+\/[^\\?#\s\p{Cc}]*$/iu).pipe(z.url({ protocol: /^https?$/ }))
     })
   })
 });
@@ -19,10 +20,10 @@ export function setupRequest(content: unknown): Request | undefined {
   if (!result.success) return;
   const { setup_id: id, review_url: url } = result.data.result.result;
   const link = new URL(url);
-  if (link.username || link.password || link.search || link.hash) return;
   if (link.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(link.hostname)) return;
-  const portable = link.pathname === `/setup/${id}`;
-  if (!portable && !['native', 'mcp'].some((kind) => link.pathname === `/setup/${kind}/${id}`)) return;
+  const path = url.slice(url.indexOf('/', link.protocol.length + 2));
+  const portable = path === `/setup/${id}`;
+  if (!portable && !['native', 'mcp'].some((kind) => path === `/setup/${kind}/${id}`)) return;
   return { id, url, portable };
 }
 

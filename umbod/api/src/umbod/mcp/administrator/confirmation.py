@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Literal
 
 from fastmcp.server.dependencies import get_server
 from fastmcp.tools import InputRequiredToolResult
@@ -22,13 +23,6 @@ CONFIRMATION_UNAVAILABLE_WITH_UI = (
 )
 
 
-def _caller(principal: AdministratorPrincipal) -> CallerSnapshot:
-    caller = get_caller_context(get_server())
-    if not isinstance(caller.subject, SubjectIdentity) or not caller.subject.subject.strip():
-        raise ConfirmationUnavailable()
-    return CallerSnapshot(caller=caller, groups=GroupMembership(group_ids=principal.memberships))
-
-
 @dataclass(frozen=True)
 class AdministratorConfirmation:
     access: AdministratorAccess
@@ -37,28 +31,29 @@ class AdministratorConfirmation:
 
     def caller(self, principal: AdministratorPrincipal) -> CallerSnapshot:
         self.access.require(principal)
-        return _caller(principal)
+        caller = get_caller_context(get_server())
+        if not isinstance(caller.subject, SubjectIdentity) or not caller.subject.subject.strip():
+            raise ConfirmationUnavailable()
+        return CallerSnapshot(caller=caller, groups=GroupMembership(group_ids=principal.memberships))
 
-    def reauthorize(self, caller: CallerSnapshot) -> bool:
+    def reauthorize(self, caller: CallerSnapshot) -> AdministratorPrincipal | Literal[False]:
         current = current_administrator_principal(self.membership_claim)
-        return self.caller(current).caller == caller.caller
+        return current if self.caller(current).caller == caller.caller else False
 
     async def require(
         self, principal: AdministratorPrincipal, command: PydanticModel, *, operation: ConfirmationOperation,
         prompt: str, error_prefix: str, denial: str,
         unavailable: str,
     ) -> AdministratorPrincipal | InputRequiredResult:
-        self.access.require(principal)
         operation_rejected_before_work()
         try:
-            caller = _caller(principal)
+            caller = self.caller(principal)
             decision = await self.transport.confirm(caller, command, operation=operation, prompt=prompt)
             if isinstance(decision, InputRequiredToolResult):
                 return decision.input_required
             if decision is ConfirmationDecision.APPROVED:
-                current = current_administrator_principal(self.membership_claim)
-                self.access.require(current)
-                if _caller(current).caller == caller.caller:
+                current = self.reauthorize(caller)
+                if current is not False:
                     operation_started()
                     return current
         except ConfirmationUnavailable:

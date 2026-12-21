@@ -9,7 +9,7 @@ from .personal_oauth_setup_schema import PERSONAL_OAUTH_SETUP_TABLE, PERSONAL_OA
 from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_CONNECTOR_ID
 from uuid import uuid4
 
-from pydantic import SecretStr, ValidationError
+from pydantic import MISSING, SecretStr, ValidationError
 
 from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
@@ -21,6 +21,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthPolicy, PersonalOAuthSettings,
     ReplacePersonalOAuthConfiguration, legacy_personal_oauth_policy,
 )
+from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthConfigurationResponse
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import (
     PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID, PERSONAL_OAUTH_CONFIGURATION_TABLE,
     PersonalOAuthConfigurationKey, PersonalOAuthConfigurationRecord,
@@ -80,14 +81,45 @@ async def load_personal_oauth_connector(
     return validated_definition, configuration
 
 
+def _require_revision(configuration: PersonalOAuthConfiguration, expected_revision: str) -> None:
+    if configuration.policy.revision != expected_revision:
+        raise PersonalOAuthConfigurationConflict("Personal OAuth configuration revision conflict")
+
+
+async def personal_review_policy_in_session(
+    session: DatabaseSession, cipher: TextCipher, connector_id: str, *, expected_policy_revision: str, assign_identity: bool,
+) -> tuple[str, PersonalOAuthConfigurationResponse]:
+    _, configuration = await load_personal_oauth_connector(session, cipher, connector_id)
+    _require_revision(configuration, expected_policy_revision)
+    if assign_identity and not configuration.installation_id:
+        configuration = configuration.model_copy(update={"installation_id": str(uuid4())})
+        await _upsert_configuration(session, cipher, configuration)
+    return configuration.installation_id, PersonalOAuthConfigurationResponse.project(connector_id, configuration.policy)
+
+
 async def install_personal_oauth_configuration(
     session: DatabaseSession, cipher: TextCipher, connector_id: str, settings: PersonalOAuthSettings
+) -> PersonalOAuthConfiguration:
+    return await _save_configuration(session, cipher, connector_id, settings, installation_id=str(uuid4()))
+
+
+async def _save_configuration(
+    session: DatabaseSession, cipher: TextCipher, connector_id: str, settings: PersonalOAuthSettings, *, installation_id: str
 ) -> PersonalOAuthConfiguration:
     await session.delete(PERSONAL_OAUTH_APPLICATION_TABLE, DeleteQuery(Equals(PERSONAL_OAUTH_APPLICATION_CONNECTOR_ID, connector_id)))
     configuration = PersonalOAuthConfiguration(
         connector_id=connector_id,
+        installation_id=installation_id,
         policy=PersonalOAuthPolicy(revision=uuid4().hex, requested_scopes=settings.requested_scopes, client=settings.client),
     )
+    await _upsert_configuration(session, cipher, configuration)
+    return configuration
+
+
+async def _upsert_configuration(
+    session: DatabaseSession, cipher: TextCipher, configuration: PersonalOAuthConfiguration,
+) -> None:
+    connector_id = configuration.connector_id
     await session.upsert(
         PERSONAL_OAUTH_CONFIGURATION_TABLE,
         UpsertCommand(
@@ -98,7 +130,6 @@ async def install_personal_oauth_configuration(
             ),
         ),
     )
-    return configuration
 
 
 async def _invalidate_connections(session: DatabaseSession, cipher: TextCipher, connector_id: str, rotate_unauthorized: bool) -> int:
@@ -159,17 +190,30 @@ class EncryptedPersonalOAuthConfigurationStore:
             return await load_personal_oauth_configuration(session, self._cipher, query.connector_id)
 
     async def replace(self, command: ReplacePersonalOAuthConfiguration) -> PersonalOAuthConfiguration:
+        from umbod.core.connectors.downstream_mcp import setup
+
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             current = await load_personal_oauth_configuration(session, self._cipher, command.connector_id)
-            if current.policy.revision != command.expected_revision:
-                raise PersonalOAuthConfigurationConflict("Personal OAuth configuration revision conflict")
-            if command.settings.client.kind not in ("preconfigured_confidential", "dynamic_confidential") and (
-                command.settings.requested_scopes == current.policy.requested_scopes and command.settings.client == current.policy.client
-            ):
-                return current
-            await _invalidate_setup(session, command.connector_id)
-            await session.delete(PERSONAL_OAUTH_ATTEMPT_TABLE, DeleteQuery(Equals(PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID, command.connector_id)))
-            await _invalidate_connections(session, self._cipher, command.connector_id, rotate_unauthorized=True)
-            configuration = await install_personal_oauth_configuration(session, self._cipher, command.connector_id, command.settings)
-            await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", command.connector_id))
-            return configuration
+            _require_revision(current, command.expected_revision)
+            if command.review is MISSING:
+                return await self._replace_policy(session, current, command.settings)
+            return await setup.replace_personal_in_session(
+                session, command.review, current, lambda: self._replace_policy(session, current, command.settings),
+            )
+
+    async def _replace_policy(
+        self, session: DatabaseSession, current: PersonalOAuthConfiguration, settings: PersonalOAuthSettings,
+    ) -> PersonalOAuthConfiguration:
+        if settings.client.kind not in ("preconfigured_confidential", "dynamic_confidential") and (
+            settings.requested_scopes == current.policy.requested_scopes and settings.client == current.policy.client
+        ):
+            return current
+        connector_id = current.connector_id
+        await _invalidate_setup(session, connector_id)
+        await session.delete(PERSONAL_OAUTH_ATTEMPT_TABLE, DeleteQuery(Equals(PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID, connector_id)))
+        await _invalidate_connections(session, self._cipher, connector_id, rotate_unauthorized=True)
+        configuration = await _save_configuration(
+            session, self._cipher, connector_id, settings, installation_id=current.installation_id or str(uuid4()),
+        )
+        await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", connector_id))
+        return configuration

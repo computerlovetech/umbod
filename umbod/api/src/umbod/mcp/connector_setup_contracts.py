@@ -1,12 +1,14 @@
-from typing import Any, Annotated, Literal
+from typing import Any, Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, AwareDatetime, ConfigDict, Field
+from pydantic import MISSING, UUID4, AfterValidator, AwareDatetime, ConfigDict, Field, model_validator
 
 from umbod.core.administrator.models import PortableReference
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.core.capabilities.tools.names import ToolNamePrefix
 from umbod.core.connectors.downstream_mcp.models import PublicPath
+from umbod.core.connectors.downstream_mcp.personal.oauth.proposal import PersonalOAuthPrefill, PersonalOAuthProposal, PersonalOAuthReplacement
+from umbod.core.connectors.downstream_mcp.setup_identity import ReviewMechanism
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupEndpoint, DownstreamSetupName
 from umbod.core.connectors.downstream_mcp.setup.authentication import (
     NoAuthentication, OAuthAuthentication, StaticAuthentication, UnspecifiedAuthentication,
@@ -15,17 +17,18 @@ from umbod.core.identity.portable import NonPortableConnectorId
 from umbod.core.connectors.portable.setup import AttentionReason
 from umbod.core.connectors.portable.setup.models import ConfigurationInput
 from umbod.mcp.administrator.envelopes import OperationResult
-from umbod.proxies import Model
+from umbod.mcp.administrator.personal_oauth import OAuthObservation
 
+from .connector_setup_base import SetupContract as SetupContract
 from .portable_targets import TARGET_LABELS, TargetConfiguration
 
 
 PRESENT_REVIEW_LINK = "Offer the user Umbod's returned review URL unchanged as Finish connector setup. Never ask for a token in chat."
 RECOVER_PREPARE = (
-    "If the prepare response is lost, call admin_inspect with request.operation recover_setup using the original idempotency_key first. "
-    "Retry only when that read confirms no record and less than 15 minutes have passed since the original attempt, "
-    "with the same key and identical inputs. Never retry while the read outcome is unknown. "
-    "After 15 minutes inspect the connector and ask before starting again with a fresh key."
+    "After a lost response call admin_inspect recover_setup using the original idempotency_key first. "
+    "For a pending App only rendered by admin_apply, replay the identical request and key. Never resubmit a decision. "
+    "Retry preparation only with confirmed absence, identical inputs and key, and less than 15 minutes elapsed. "
+    "Never retry while the read outcome is unknown. After 15 minutes inspect and ask before starting fresh."
 )
 
 
@@ -50,12 +53,8 @@ def private_configuration_call(name: str, arguments: dict[str, Any]) -> bool:
         is_setup_operation(name, arguments)
         or (name == "admin_inspect" and operation in ("read_connector_configuration", "read_skill_source", "validate_skill_source", "read_skill_source_setup"))
         or (name == "admin_discover" and operation in ("list_skill_sources", "list_github_app_connections"))
-        or (name == "admin_apply" and operation in ("preview_skill_source", "publish_skill_source", "delete_skill_source", "prepare_skill_source_setup"))
+        or (name == "admin_apply" and operation in ("check_connector_setup", "preview_skill_source", "publish_skill_source", "delete_skill_source", "prepare_skill_source_setup"))
     )
-
-
-class SetupContract(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
 
 class SetupRequest[Command](SetupContract):
@@ -132,12 +131,26 @@ class PersonalAuthentication(OAuthAuthentication):
 
 
 class DownstreamConfiguration(DownstreamMetadata):
+    model_config = ConfigDict(json_schema_extra={"dependentSchemas": {
+        "personal_oauth": {"required": ["authentication"], "properties": {"authentication": {
+            "const": {"auth_type": "oauth", "authorization_mode": "personal"},
+        }}},
+    }})
     authentication: Annotated[
         NoAuthentication | StaticAuthentication | PersonalAuthentication | UnspecifiedAuthentication,
         Field(discriminator="auth_type"),
     ] = Field(
-        default_factory=UnspecifiedAuthentication, description="Prefill non-secret authentication choices only. Omit unknown choices for browser review.",
+        default_factory=UnspecifiedAuthentication, description="Prefill non-secret authentication choices only. Omit unknown choices for human review.",
     )
+    personal_oauth: PersonalOAuthPrefill | MISSING = Field(
+        default=MISSING, description="Only for explicit OAuth with authorization_mode personal. Omit unknown settings; never send client IDs or secrets.",
+    )
+
+    @model_validator(mode="after")
+    def require_personal_authentication(self) -> Self:
+        if self.personal_oauth is not MISSING and not isinstance(self.authentication, PersonalAuthentication):
+            raise ValueError("Personal OAuth prefill requires personal OAuth authentication")
+        return self
 
 
 class PreserveCredentials(DownstreamMetadata):
@@ -173,8 +186,24 @@ class ConfigureDownstreamMcp(SetupProposal):
     )
 
 
+class PersonalOAuthConfiguration(SetupContract):
+    personal_oauth: PersonalOAuthPrefill = Field(
+        description="Use {} for GUI-only editing. Omit settings to preserve compatible values; requested_scopes: [] clears scopes. Never send client IDs, secrets or approvals.",
+    )
+
+
+class ConfigurePersonalOAuth(SetupProposal):
+    operation: Literal["configure"] = Field(description="Review personal OAuth policy only. Replacement unpublishes the connector and requires users to sign in again.")
+    connector: DownstreamReference
+    expected_revision: SetupRevision = Field(description="Copy setup.revision from read_connector_configuration.")
+    expected_policy_revision: str = Field(
+        strict=True, min_length=1, max_length=128, description="Copy setup.personal_oauth.policy.revision verbatim, not the setup evidence revision.",
+    )
+    configuration: PersonalOAuthConfiguration
+
+
 class PrepareDownstreamMcp(SetupProposal):
-    operation: Literal["create"] = Field(description="Request browser review of a new downstream MCP server. Prefill known non-secret fields or use an empty configuration for browser entry.")
+    operation: Literal["create"] = Field(description="Request human review of a new downstream MCP server. Prefill known non-secret fields or use an empty configuration for browser entry.")
     connector: NewDownstreamReference = Field(description="Set connector_kind to downstream_mcp. Creation assigns the ID.")
     configuration: DownstreamConfiguration
 
@@ -189,18 +218,18 @@ class RecoverSetup(SetupContract):
     idempotency_key: Annotated[UUID, Field(description="Original preparation UUID, useful after a lost response. Omit setup_id.")]
 
 
-ConfigureNonPortableInput = ConfigureDownstreamMcp | ConfigureNative
+ConfigureNonPortableInput = ConfigureDownstreamMcp | ConfigurePersonalOAuth | ConfigureNative
 ConfigureInput = PreparePortableHttp | ConfigureNonPortableInput
 PrepareSetupInput = PrepareDownstreamMcp | ConfigureInput
 
 
 class PrepareConnectorSetup(SetupContract):
-    operation: Literal["prepare_connector_setup"] = Field(description="Prepare browser review for a new downstream MCP server.")
+    operation: Literal["prepare_connector_setup"] = Field(description="Prepare human review for a new downstream MCP server.")
     proposal: PrepareDownstreamMcp
 
 
 class ConfigureConnector[Proposal](SetupContract):
-    operation: Literal["update_connector_configuration"] = Field(description="Prepare browser review without applying changes.")
+    operation: Literal["update_connector_configuration"] = Field(description="Prepare human review without applying changes.")
     proposal: Proposal
 
 
@@ -220,6 +249,28 @@ class WaitingOutput(SetupOutput):
     review_url: Annotated[str, Field(json_schema_extra={"format": "uri"}, description="Absolute Umbod workspace URL. Present it unchanged. It does not grant access.")]
 
 
+class _PersonalWaiting(SetupOutput):
+    setup_id: UUID4
+    status: Literal["waiting_for_user"]
+
+
+class PendingReview(_PersonalWaiting):
+    mechanism: ReviewMechanism
+    delivery: Literal["pending"]
+
+
+class EmbeddedReview[Proposal: PersonalOAuthProposal | PersonalOAuthReplacement](_PersonalWaiting):
+    mechanism: Literal["embedded_review"]
+    personal_oauth: Proposal
+    resource_uri: Literal["ui://umbod/connector-setup/index.html"]
+
+
+class BrowserReview[Proposal: PersonalOAuthProposal | PersonalOAuthReplacement](_PersonalWaiting):
+    mechanism: Literal["browser_review"]
+    personal_oauth: Proposal
+    review_url: Annotated[str, Field(json_schema_extra={"format": "uri"})]
+
+
 class ReadyOutput(SetupOutput):
     status: Literal["ready"]
 
@@ -233,7 +284,15 @@ class AttentionOutput(SetupOutput):
 class RegisteredOutput(SetupOutput):
     status: Literal["registered"]
     connector_id: str
-    authorization_mode: Literal["personal", "shared"]
+    authorization_mode: Literal["shared"]
+
+
+class PersonalRegistration(SetupOutput):
+    status: Literal["registered"]
+    connector_id: str
+    authorization_mode: Literal["personal"]
+    saved_policy_revision: Annotated[str, Field(min_length=1, max_length=128)] | MISSING = MISSING
+    personal_oauth: OAuthObservation
 
 
 class DownstreamAttentionOutput(SetupOutput):
@@ -248,11 +307,18 @@ class NativeAttentionOutput(SetupOutput):
     next_action: str
 
 
-SharedStatusOutput = WaitingOutput | RegisteredOutput | DownstreamAttentionOutput | ReadyOutput
-type SetupStatusOutput = SharedStatusOutput | NativeAttentionOutput | AttentionOutput
+DownstreamStatusOutput = WaitingOutput | RegisteredOutput | DownstreamAttentionOutput | ReadyOutput | PendingReview | PersonalRegistration
+CreationOutput = DownstreamStatusOutput | EmbeddedReview[PersonalOAuthProposal] | BrowserReview[PersonalOAuthProposal]
+ConfigurationOutput = DownstreamStatusOutput | EmbeddedReview[PersonalOAuthReplacement] | BrowserReview[PersonalOAuthReplacement] | NativeAttentionOutput
+type SetupStatusOutput = CreationOutput | ConfigurationOutput | AttentionOutput
 
-NON_PORTABLE_OUTPUT = OperationResult[Literal["update_connector_configuration"], SharedStatusOutput | NativeAttentionOutput]
-NON_PORTABLE_STATUS_OUTPUT = OperationResult[Literal["read_setup", "recover_setup"], SharedStatusOutput | NativeAttentionOutput]
-PREPARE_OUTPUT = OperationResult[Literal["prepare_connector_setup"], SharedStatusOutput]
-CONFIGURE_OUTPUT = OperationResult[Literal["update_connector_configuration"], SetupStatusOutput]
-STATUS_OUTPUT = OperationResult[Literal["read_setup", "recover_setup"], SetupStatusOutput]
+NON_PORTABLE_OUTPUT = OperationResult[Literal["update_connector_configuration"], ConfigurationOutput]
+NON_PORTABLE_STATUS_OUTPUT = (
+    OperationResult[Literal["read_setup"], DownstreamStatusOutput | NativeAttentionOutput]
+    | OperationResult[Literal["recover_setup"], CreationOutput | ConfigurationOutput]
+)
+PREPARE_OUTPUT = OperationResult[Literal["prepare_connector_setup"], CreationOutput]
+CONFIGURE_OUTPUT = OperationResult[Literal["update_connector_configuration"], ConfigurationOutput | AttentionOutput]
+READ_OUTPUT = OperationResult[Literal["read_setup"], DownstreamStatusOutput | NativeAttentionOutput | AttentionOutput]
+RECOVER_OUTPUT = OperationResult[Literal["recover_setup"], SetupStatusOutput]
+STATUS_OUTPUT = READ_OUTPUT | RECOVER_OUTPUT

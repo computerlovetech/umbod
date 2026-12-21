@@ -14,8 +14,12 @@ test.each(['build:setup', 'build:deletion-review'])('%s produces a single self-c
     expect(await readdir(output)).toEqual(['index.html']);
     const html = await readFile(join(output, 'index.html'), 'utf8');
     expect(html).toContain('<script type="module"');
-    expect(html).toContain('/api/admin/connector-deletion-reviews');
+    expect(html).toContain('<meta name="umbod-connector-deletion-review-v1" content="enabled" />');
+    expect(html).toContain('/admin/connector-deletion-reviews');
     expect(html).toContain('/decision');
+    expect(html).toContain('<meta name="umbod-personal-oauth-review-v2" content="enabled" />');
+    expect(html).toContain('/admin/connector-proposals');
+    expect(html).toContain('/admin/connectors/mcp/personal-oauth');
     expect(html).not.toMatch(/<script[^>]+\bsrc=|<link[^>]+\bhref=|\/_app\/|__sveltekit|app-config\.json/);
     if (script === 'build:setup') {
       expect(html.match(/__UMBOD_ADMIN_REVIEW_ORIGIN__/g)).toHaveLength(1);

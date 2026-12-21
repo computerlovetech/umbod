@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import cache
 from typing import Annotated, Any
 
@@ -22,9 +22,9 @@ from umbod.mcp.connector_setup_inspection import (
 )
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 
-from .operations import APPLY, AUTHOR_INSPECT, BASE_APPLY, BASE_INSPECT, INSPECT
+from .operations import APPLY, AUTHOR_APPLY, AUTHOR_INSPECT, BASE_APPLY, BASE_INSPECT, INSPECT
 from .registry import OperationRegistry
-from .setup_app import with_setup_app
+from .setup_app import SETUP_APP_URI, setup_app_available
 from .envelopes import AdminResponse
 
 
@@ -72,7 +72,7 @@ def _schemas(name: str, *, portable: bool) -> tuple[dict[str, Any], dict[str, An
         if portable:
             suffix += f" {PORTABLE_INSPECT_DESCRIPTION}"
     else:
-        registry = APPLY if portable else BASE_APPLY
+        registry = APPLY if portable else AUTHOR_APPLY
         request = _author_requests(registry, portable=portable, gateway=False)
         result = registry.response_type | PREPARE_OUTPUT | (CONFIGURE_OUTPUT if portable else NON_PORTABLE_OUTPUT)
         suffix = PREPARE_DESCRIPTION
@@ -89,8 +89,8 @@ def _author_requests(registry: OperationRegistry, *, portable: bool, gateway: bo
 
 @cache
 def gateway_parameters(*, author: bool, portable: bool) -> dict[str, Any]:
-    registry = APPLY if portable else BASE_APPLY
-    request = _author_requests(registry, portable=portable, gateway=True) if author else registry.requests(gateway=True)
+    registry = APPLY if portable else AUTHOR_APPLY
+    request = _author_requests(registry, portable=portable, gateway=True) if author else BASE_APPLY.requests(gateway=True)
     return _parameters(request)
 
 
@@ -107,29 +107,36 @@ def _base_schemas(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 class ConnectorAuthoringVisibility(Middleware):
-    def __init__(self, access: SetupAccess, admin_tools: Sequence[Tool]) -> None:
+    def __init__(self, access: SetupAccess, review_access: Callable[[], bool]) -> None:
         self._access = access
-        self._admin = frozenset(tool.name for tool in admin_tools)
+        self._review_access = review_access
 
     async def on_list_tools(
         self, context: MiddlewareContext[ListToolsRequest], call_next: CallNext[ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
         author = self._access.has_author()
-        if author and await self._access.discoverable():
-            return with_setup_app(tools)
-        return [self._restricted(tool, author) for tool in tools if tool.name not in PORTABLE_DRAFT_TOOL_NAMES]
+        portable = author and await self._access.discoverable()
+        if not portable:
+            tools = [self._restricted(tool, author) for tool in tools if tool.name not in PORTABLE_DRAFT_TOOL_NAMES]
+        if not setup_app_available() or not (portable or self._review_access()):
+            return tools
+        return [self._with_app(tool) if tool.name == APPLY.tool else tool for tool in tools]
+
+    @staticmethod
+    def _with_app(tool: Tool) -> Tool:
+        meta = tool.meta or {}
+        ui = {**meta.get("ui", {}), "resourceUri": SETUP_APP_URI}
+        return tool.model_copy(update={"meta": {**meta, "ui": ui}})
 
     def _restricted(self, tool: Tool, author: bool) -> Tool:
-        if tool.name not in self._admin:
+        if tool.name not in (INSPECT.tool, APPLY.tool):
             return tool
-        base = inspection_description(BASE_INSPECT) if tool.name == INSPECT.tool else application_description(BASE_APPLY)
         if author:
             parameters, output, suffix = _schemas(tool.name, portable=False)
-            if tool.name == INSPECT.tool:
-                base = inspection_description(AUTHOR_INSPECT)
+            base = inspection_description(AUTHOR_INSPECT) if tool.name == INSPECT.tool else application_description(AUTHOR_APPLY)
             description = f"{base} {suffix}"
         else:
             parameters, output = _base_schemas(tool.name)
-            description = base
+            description = inspection_description(BASE_INSPECT) if tool.name == INSPECT.tool else application_description(BASE_APPLY)
         return tool.model_copy(update={"parameters": parameters, "output_schema": output, "description": description})

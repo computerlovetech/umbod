@@ -1,5 +1,5 @@
 import { connectorProposalPath, type ProposalAction } from './infrastructure/connector-proposal-path.js';
-import { SchemaValidationError, type Transport } from './infrastructure/transport.js';
+import { SchemaValidationError, type Transport } from './infrastructure/http-transport.js';
 import { mcpConfigurationSchema, mcpCorrectionSchema, type McpConfiguration, type McpCorrection, mcpApprovalSchema, registeredSchema, type McpApproval, type McpRegistered, mcpSetupIdSchema, mcpSetupReviewSchema, type McpSetup, type McpSetupReview } from './mcp-setup.js';
 
 function setupPath(id: string, action: ProposalAction = ''): string {

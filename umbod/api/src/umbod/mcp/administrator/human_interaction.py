@@ -10,11 +10,13 @@ from umbod.core.administrator.connector_deletion import DeletableKind, DeletionR
 from umbod.core.administrator.deletion_reviews import Attempt, Review, ReviewActor, ReviewDecision, consequences
 from umbod.core.administrator.human_interaction import Fresh, Mechanism, Recovered, Requirement, Started
 from umbod.core.callers import CallerSnapshot, DeclaredIssuer, SubjectIdentity
+from umbod.review_descriptors import DELETION
 from umbod.mcp.auth.caller import verified_author_context
 from umbod.mcp.elicitation import ConfirmationOperation, ConfirmationUnavailable
 from umbod.mcp.elicitation.protocol import BooleanConfirmation, ConfirmationCall, FormResponse, VerifiedResponse
 from umbod.mcp.responses.progress import operation_started
 
+from .review_delivery import ReviewPresentation
 from .services import ConnectorDeletionServices
 
 
@@ -78,6 +80,7 @@ class DeletionInteraction:
     actor: ReviewActor
     client_id: str
     call: ConfirmationCall
+    presentation: ReviewPresentation
 
     @classmethod
     def current(cls, services: ConnectorDeletionServices, principal: AdministratorPrincipal) -> "DeletionInteraction":
@@ -93,16 +96,8 @@ class DeletionInteraction:
         if not isinstance(subject, SubjectIdentity) or not isinstance(subject.issuer, DeclaredIssuer) or not subject.issuer.value.strip():
             raise ConfirmationUnavailable()
         actor = ReviewActor(subject=subject.subject, issuer=subject.issuer.value)
-        return cls(services, caller, actor, client_id, call)
-
-    def form_confirmation(self) -> bool:
-        return native_eligibility(self.call)
-
-    def embedded_review(self) -> bool:
-        return self.services.delivery.embedded_eligible(self.call)
-
-    def browser_review(self) -> bool:
-        return self.services.delivery.browser_eligible()
+        presentation = ReviewPresentation(services.delivery, DELETION, call.context, lambda: native_eligibility(call))
+        return cls(services, caller, actor, client_id, call, presentation)
 
     async def begin(self, kind: DeletableKind, connector_id: str) -> Delivery | DeletionRejected:
         if self.call.is_continuation():
@@ -111,7 +106,7 @@ class DeletionInteraction:
         if isinstance(target, DeletionRejected):
             return target
         result = await self.services.interactions.begin(
-            Requirement.CONFIRMATION, _DeletionLifecycle(self, target), self,
+            Requirement.CONFIRMATION, _DeletionLifecycle(self, target), self.presentation,
         )
         if isinstance(result, (Recovered, Started)):
             return result.value

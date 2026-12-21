@@ -164,6 +164,8 @@ Use these administrator routes under `/api/admin/connectors/mcp`. Saving commits
 | `PUT /{connector_id}/personal-oauth` | Replace `settings` using `policy.revision` as `expected_revision`. |
 | `POST /{connector_id}/personal-oauth/check` | Recheck without saving. Send only `expected_revision`, using `setup.revision`. |
 
+For a [proposed policy edit](built-in-tools.md#edit-a-personal-oauth-policy), direct PUT does not complete the review. The authenticated review reads `GET /api/admin/connector-proposals/{setup_id}` and submits the returned `review_version`, `expected_revision` (connector) and `expected_policy_revision` with complete `settings` and `confirm_replacement: true` to `POST /api/admin/connector-proposals/{setup_id}/approve`. Do not send a setup header. After a conflict or uncertain result, read the proposal again without resubmitting.
+
 Except for preview, successful requests normally return `connector`, `policy`, `setup` and `outcome`. The client secret is write-only. Check `connector.publication_status` separately: `ready` means OAuth validated, not that the connector is published or that every publication requirement is met.
 
 - `changes_required`: review `setup.state`. Umbod does not automatically accept a discovered issuer or scopes.

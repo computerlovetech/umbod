@@ -15,7 +15,7 @@
   } = $props();
 
   const titleId = $props.id();
-  const modal = new ConnectorDeletionModalState(createReviewApi().reviews, () => onclose(), () => ondeleted());
+  const modal = new ConnectorDeletionModalState(createReviewApi(), () => onclose(), () => ondeleted());
 
   $effect(() => {
     const kind = connectorKind;

@@ -23,7 +23,7 @@ description: Entry points for connector workspaces, setup fields, status and cap
 
 # Setup and publication
 
-- [McpSetupReview](../src/lib/components/connector-setup/McpSetupReview.svelte) — Versioned shared MCP update review with public corrections, credential-loss consent and separate approval; creation opens the setup wizard.
+- [McpSetupReview](../src/lib/components/connector-setup/McpSetupReview.svelte) — Versioned shared MCP update review with public corrections, credential-loss consent and separate approval; generic creation opens the setup wizard.
 
 - [ConnectorConfigurationForm](../src/lib/components/admin/connectors/ConnectorConfigurationForm.svelte) — Native configuration review, optional checks and revision-aware saves with write-only credential fields.
 
@@ -37,6 +37,10 @@ description: Entry points for connector workspaces, setup fields, status and cap
 - [PortableHttpTokenFields](../src/lib/components/domains/connectors/portable/PortableHttpTokenFields.svelte) — Masked bearer, header and OAuth2 Basic credentials with token endpoint and scope fields for Portable setup, editing and revision review.
 
 # Actor-owned workflows
+
+- [Standalone connector reviews](../src/lib/components/standalone-setup/README.md) — Register REST-backed administrator reviews for both standalone hosts; keep legacy MCP setup actions separate.
+
+- [Personal OAuth review](../src/lib/components/personal-oauth-review/README.md) — Administrator creation and policy replacement in browser and trusted App hosts; keep one review state per host to prevent repeat decisions.
 
 - [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Administrator review of connector identity, effects and a single decision for authenticated browser, workspace and trusted App entrypoints.
 - [ConnectorDeletionModal](../src/lib/components/admin/connectors/ConnectorDeletionModal.svelte) — Prepare an in-place deletion review for a raw MCP or Portable connector ID. The workspace owns selection and refresh after verified deletion.

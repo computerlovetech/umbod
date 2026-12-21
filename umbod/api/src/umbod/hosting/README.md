@@ -12,7 +12,7 @@ description: "Supported composition boundary for REST, MCP, telemetry services a
 - [applications.py](./applications.py) — Application composition.
 - [contracts.py](./contracts.py) — Supported hosting contracts.
 - [_frontend_build_hook.py](./_frontend_build_hook.py) — Opt-in bundling of the static frontend when building a wheel.
-- [deletion_review.py](./deletion_review.py) — Loads the packaged or locally built standalone connector deletion review shell.
+- [review_host.py](./review_host.py) — Loads the standalone browser bundle and verifies support for the requested review.
 - [frontend.py](./frontend.py) — Serves the bundled workspace and public Local mode configuration beside REST.
 - [http_logging.py](./http_logging.py) — Configures outbound HTTP client logging for API, MCP and local servers.
 - [listener_sockets.py](./listener_sockets.py) — TCP socket reservation and actionable bind errors.

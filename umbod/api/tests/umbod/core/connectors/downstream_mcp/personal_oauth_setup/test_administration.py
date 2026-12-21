@@ -148,7 +148,7 @@ class TimeoutProvider(SuccessfulSetupProvider):
 
 @pytest.mark.asyncio
 async def test_timeout_after_replacement_is_retryable_without_resaving(stores: DownstreamMcpStores) -> None:
-    _, original = await creator(stores).create_personal_oauth_with_revision(command())
+    _, original = await creator(stores).create_personal_oauth(command())
     result = await administration(stores, TimeoutProvider()).replace(
         stores.personal_oauth_configurations,
         ReplacePersonalOAuthConfiguration(
@@ -265,10 +265,10 @@ async def test_superseded_creation_returns_committed_revision_without_validating
     revisions: list[str] = []
 
     class SupersededCreator(DownstreamConnectorCreator):
-        async def create_personal_oauth_with_revision(
+        async def create_personal_oauth(
             self, request: CreatePersonalOAuthConnectorDefinition,
         ) -> tuple[OAuthConnectorDefinition, str]:
-            definition, revision = await super().create_personal_oauth_with_revision(request)
+            definition, revision = await super().create_personal_oauth(request)
             revisions.append(revision)
             await stores.personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(
                 connector_id=definition.connector_id, expected_revision=revision,

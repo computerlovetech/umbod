@@ -41,6 +41,7 @@ from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcp
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle, StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.downstream_mcp.endpoint_access import McpEndpointAccessCheck
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorQueries
+from umbod.core.connectors.downstream_mcp.personal.oauth.administration import PersonalOAuthAdministration
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, create_downstream_mcp_stores
@@ -97,7 +98,9 @@ from umbod.core.skills.setup import SkillSourceSetup
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
+from umbod.core.diagnostics.oauth import PublishingOAuthFailureObserver
 from umbod.infrastructure import (
+    SetupProviderFactory, create_personal_oauth_administration, oauth_correlation,
     create_downstream_mcp_discovery, create_downstream_mcp_probe, create_filesystem_namespace_management,
     create_namespace_group_access_patcher, open_anonymous_mcp_initialization,
     open_official_mcp_registry, open_portable_draft_validator,
@@ -134,6 +137,8 @@ from .portable import PortableOperations
 from .revisions import RevisionOperations
 from umbod.core.connectors.portable.managed.http_revision_store import revision_targets
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore, DatabaseRevisionReviewStore
+from .personal_oauth import PresentedOAuth, present_oauth
+from .personal_oauth_operations import PersonalOAuthOperations
 from .personal_tools import PersonalToolOperations
 from .publication import ConnectorPublishers, PublicationOperations
 from .operation_registration import register_administrator_operation_tools
@@ -221,9 +226,10 @@ async def register_administrator_tools(
     list_github_app_connections: ListGitHubAppConnections,
     open_skill_reader: OpenSkillReader,
     workspace_origin: str,
-    delivery: ReviewDelivery,
+    create_delivery: Callable[[Callable[[], AdministratorDraftAuthor]], ReviewDelivery],
     personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
+    setup_provider: SetupProviderFactory,
     downstream_settings: DownstreamMcpInfrastructureSettings,
     require_public_ip: bool,
     draft_settings: Callable[[], PortableDraftSettings],
@@ -249,11 +255,13 @@ async def register_administrator_tools(
         build_validation=partial(_build_portable_draft_validation, database),
         application_failures=application_failures,
     )
+    administrator_authorized = partial(current_administrator_is_authorized, identity.membership_claim, identity.required_membership)
     access = PortableDraftAccess(
-        server, draft_settings,
-        partial(current_administrator_is_authorized, identity.membership_claim, identity.required_membership),
+        server, draft_settings, administrator_authorized,
         resolve_author=identity.resolve_author, application_failures=application_failures,
     )
+    delivery = create_delivery(access.require_author)
+    interactions = HumanInteractionService()
     http_store = create_portable_http_store(database, ciphers)
     native_setup = NativeSetupService(database, native, credential_encryption_available=ciphers.bearer_encryption_available, clock=utc_now)
 
@@ -270,30 +278,41 @@ async def register_administrator_tools(
     setup = ConnectorSetupOperations(
         native=native_setup,
         portable=portable_setup,
-        downstream=DownstreamSetupService(database, clock=utc_now),
+        downstream=DownstreamSetupService(database, clock=utc_now, cipher=ciphers.downstream_mcp),
         portable_access=access.check_access,
     )
+
+    def oauth_workflow() -> PersonalOAuthAdministration[PresentedOAuth]:
+        return create_personal_oauth_administration(
+            store=downstream.personal_oauth_setup,
+            enabled=personal_connections.enabled and personal_connections.oauth_enabled,
+            redirect_uri=personal_oauth_redirect_uri, provider=setup_provider,
+            failures=PublishingOAuthFailureObserver(application_failures, oauth_correlation(), operation="validate_setup"),
+            present=present_oauth,
+        )
+
     inspector = ConnectorSetupInspector(database, native_setup)
-    visibility = await _register_administrator_operations(
+    personal_oauth = PersonalOAuthOperations(personal_connections, oauth_workflow)
+    await _register_administrator_operations(
         registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
         personal_connections=personal_connections, open_skill_reader=open_skill_reader, list_github_app_connections=list_github_app_connections,
         downstream_settings=downstream_settings, require_public_ip=require_public_ip,
         personal_oauth_redirect_uri=personal_oauth_redirect_uri,
         tool_exposure_default_mode=tool_exposure_default_mode,
-        setup=ConnectorSetup(access, inspector, setup, workspace_origin), delivery=delivery,
+        setup=ConnectorSetup(
+            access, inspector, setup, workspace_origin, personal_oauth, delivery, interactions, require_public_ip,
+        ),
+        delivery=delivery, interactions=interactions,
         portable_administration=portable_administration,
         authors=access, validation=draft_validation, http_store=http_store,
     )
-    register_setup_app(
-        server, access, delivery,
-        partial(current_administrator_is_authorized, identity.membership_claim, identity.required_membership),
-    )
+    review_access = register_setup_app(server, access, delivery, administrator_authorized)
     register_setup_actions(registrar, access, portable_setup, portable_administration)
     register_portable_drafts(
         server, registrar.for_provider(BuiltinProvider.PORTABLE_AUTHORING), database, access, draft_validation,
         submission_presentation=submission_presentation(database),
     )
-    server.add_middleware(visibility)
+    server.add_middleware(ConnectorAuthoringVisibility(access, review_access))
     return draft_validation
 
 
@@ -313,13 +332,14 @@ async def _register_administrator_operations(
     require_public_ip: bool,
     setup: ConnectorSetup,
     delivery: ReviewDelivery,
+    interactions: HumanInteractionService,
     authors: PortableDraftAccess,
     validation: PortableDraftValidationRuntime,
     http_store: DatabasePortableHttpAuthenticationStore,
     personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
     portable_administration: Callable[[], AbstractAsyncContextManager[ManagedPortableAdministration]],
-) -> ConnectorAuthoringVisibility:
+) -> None:
     group_permissions = await create_group_permission_store(database)
     activations = await create_capability_activation_store(database)
     publishing = runtime.connector_publishing_store
@@ -421,7 +441,7 @@ async def _register_administrator_operations(
         ),
         AdministratorInspection(access, configuration, grant_reader),
         AdministratorChanges(access, configuration, permissions, namespaces),
-        AdministratorGroupOperations(access, groups, confirmation, identity.membership_claim),
+        AdministratorGroupOperations(access, groups, administrator_confirmation),
         identity.membership_claim,
         PortableOperations(
             access, portable_administration, capability_management,
@@ -437,7 +457,7 @@ async def _register_administrator_operations(
         publication=PublicationOperations(publishers, publishing),
         deletion=ConnectorDeletionServices(
             ConnectorDeletion(database), administrator_confirmation, create_deletion_reviews(database),
-            HumanInteractionService(), delivery,
+            interactions, delivery,
         ),
         setup=setup,
         bindings=BindingManagement(database, MANAGED_TARGETS, find_pinned_targets, http_binding_management(http_store)),
@@ -465,4 +485,4 @@ async def _register_administrator_operations(
         ),
     )
     facade = AdministratorOperationFacade(services)
-    return register_administrator_operation_tools(registrar, facade, setup, identity.membership_claim, identity.required_membership)
+    register_administrator_operation_tools(registrar, facade, setup, identity.membership_claim, identity.required_membership)

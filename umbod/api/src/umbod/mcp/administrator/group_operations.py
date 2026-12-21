@@ -24,7 +24,7 @@ from umbod.core.groups.models import (
 )
 from umbod.core.groups.service import GroupManagementService
 from umbod.core.responses import RetryAdvice
-from umbod.mcp.elicitation import ConfirmationOperation, McpConfirmation
+from umbod.mcp.elicitation import ConfirmationOperation
 from umbod.mcp.responses.progress import operation_rejected_before_work
 from umbod.mcp.tools.errors import BuiltinToolRejected, operation_rejected
 
@@ -95,12 +95,11 @@ class AdministratorGroupOperations:
         self,
         access: AdministratorAccess,
         groups: GroupManagementService,
-        confirmation: McpConfirmation,
-        membership_claim: str,
+        confirmation: AdministratorConfirmation,
     ) -> None:
         self._access = access
         self._groups = groups
-        self._confirmation = AdministratorConfirmation(access, confirmation, membership_claim)
+        self._confirmation = confirmation
 
     async def create(
         self, principal: AdministratorPrincipal, command: RegisterGroupMetadata

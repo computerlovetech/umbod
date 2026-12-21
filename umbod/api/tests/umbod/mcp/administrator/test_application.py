@@ -496,6 +496,8 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
                 "operation": "create", "connector": {"connector_kind": "downstream_mcp"},
                 "configuration": {}, "idempotency_key": NAMESPACE_ID,
             }},
+            {"operation": "check_connector_setup", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"},
+             "expected_revision": "evidence"},
             {"operation": "refresh_connector_discovery", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "set_connector_publication", "connector": CONNECTOR, "publication_state": "unpublished"},
             {"operation": "set_connector_publication", "connector": {
@@ -569,6 +571,7 @@ def test_tools_list_publishes_independently_usable_operation_branches(
     ("admin_inspect", "check_connector_connectivity"),
     ("admin_inspect", "read_connector_authentication_status"),
     ("admin_apply", "refresh_connector_discovery"),
+    ("admin_apply", "check_connector_setup"),
 ])
 def test_downstream_operations_accept_only_saved_downstream_references(
     descriptors: dict[str, Tool], tool: str, operation: str,
@@ -576,6 +579,10 @@ def test_downstream_operations_accept_only_saved_downstream_references(
     validator = Draft202012Validator(descriptors[tool].input_schema)
     connector = {"connector_kind": "downstream_mcp", "connector_id": "docs"}
     request = {"operation": operation, "connector": connector}
+    if operation == "check_connector_setup":
+        request["expected_revision"] = "evidence"
+        for invalid_revision in (None, 42, "", "x" * 129):
+            assert not validator.is_valid({"request": {**request, "expected_revision": invalid_revision}})
     validator.validate({"request": request})
     for invalid in (
         {"connector": CONNECTOR},
