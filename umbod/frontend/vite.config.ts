@@ -12,13 +12,11 @@ export default defineConfig({
   })],
   test: {
     pool: 'threads',
-    vmMemoryLimit: '256MB',
     projects: [
       {
         extends: true,
         test: {
           name: 'unit',
-          pool: 'vmThreads',
           include: ['src/**/*.{test,spec}.{js,ts}'],
           exclude: ['src/**/*.dom.test.ts']
         }
@@ -44,7 +42,7 @@ export default defineConfig({
       }
     ],
     coverage: {
-      provider: 'v8',
+      provider: 'istanbul',
       include: ['src/**/*.{js,ts,svelte}'],
       exclude: [
         'src/**/*.{test,spec}.{js,ts}',
