@@ -14,6 +14,7 @@ from tests.support.explicit_group_grants import (
 )
 from tests.support.skill_grant_persistence import publish_skills
 from tests.support.skill_snapshot_persistence import configure_skill_source
+from tests.umbod.infrastructure.persistence.legacy_sqlite import RESTORE_UNVERSIONED_SCHEMA
 from umbod.core.groups import GroupInUse
 from umbod.core.persistence import PersistenceDecodingError
 from umbod.core.persistence.runtime import PersistenceStartupError
@@ -42,7 +43,7 @@ async def test_sqlite_adds_shared_table_and_preserves_legacy_grants(
         await initial.shutdown()
     with closing(connect(path, autocommit=True)) as connection:
         connection.execute("DROP TABLE explicit_group_grants").close()
-        connection.execute("DROP TABLE __umbod_migrations").close()
+        connection.executescript(RESTORE_UNVERSIONED_SCHEMA).close()
 
     grant = ArtifactGrant(
         group_instance_id=group.instance_id,

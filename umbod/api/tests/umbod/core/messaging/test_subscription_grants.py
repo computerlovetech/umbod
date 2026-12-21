@@ -8,6 +8,8 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.explicit_group_grants import register_group_instance
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.callers import (
     AuthenticationProvenance,
     CallerContext,
@@ -17,7 +19,7 @@ from umbod.core.callers import (
     SubjectIdentity,
 )
 from umbod.core.groups import GroupInUse, GroupInstance
-from umbod.core.groups.stores.composition import create_group_management
+
 from umbod.core.identity_directory.models import IdentityObservation
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
 from umbod.core.identity_directory.user_models import SubjectUsersLookup
@@ -164,7 +166,7 @@ async def test_group_access_tracks_only_the_current_snapshot(
     assert not await service.can_subscribe(_VIEWER, _FEED)
     assert await service.can_subscribe(_snapshot("viewer", "team"), _FEED)
     assert not await service.can_subscribe(_snapshot("viewer", "team"), _OTHER)
-    assert await create_group_management(database).delete_group("team") == GroupInUse()
+    assert await delete_group(database, "team") == GroupInUse()
 
 
 async def test_repeated_revoke_preserves_other_feeds_and_recipients(
@@ -266,9 +268,8 @@ async def test_group_grant_serializes_with_deletion_and_cannot_target_replacemen
 ) -> None:
     group = await register_group_instance(database, "team")
     assignment = SubscriptionGrant(feed=_FEED, recipient=group)
-    groups = create_group_management(database)
     grant, deletion = await asyncio.gather(
-        service.grant(_OWNER, assignment), groups.delete_group("team")
+        service.grant(_OWNER, assignment), delete_group(database, "team")
     )
     if grant is SubscriptionGrantResult.APPLIED:
         assert deletion == GroupInUse()
@@ -277,10 +278,10 @@ async def test_group_grant_serializes_with_deletion_and_cannot_target_replacemen
                 await service.revoke(_OWNER, assignment)
                 is SubscriptionGrantResult.APPLIED
             )
-        assert await groups.delete_group("team") is None
+        assert await delete_group(database, "team") == GroupDeleted()
     else:
         assert grant is SubscriptionGrantResult.RECIPIENT_NOT_FOUND
-        assert deletion is None
+        assert deletion == GroupDeleted()
     replacement = await register_group_instance(database, "team")
     assert replacement != group
     assert (

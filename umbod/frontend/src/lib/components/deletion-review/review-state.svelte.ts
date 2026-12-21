@@ -1,5 +1,6 @@
 import { SvelteSet } from 'svelte/reactivity';
-import { matchesConnector, type Decision, type Reference, type Review, type Reviews } from './domain/review.js';
+import type { DecisionMarkers } from '../standalone-setup/decision-markers.js';
+import { matchesTarget, type Decision, type Reference, type Review, type Reviews } from './domain/review.js';
 
 type Phase = 'loading' | 'ready' | 'submitting' | 'uncertain' | 'unavailable' | 'expired' | 'finished';
 
@@ -13,16 +14,32 @@ const outcomes = {
   indeterminate: 'Deletion could not be verified. Inspect the connector inventory before making another request.'
 };
 
+export const groupRejections = {
+  group_not_found: 'This group no longer exists.',
+  group_revision_conflict: 'This group changed. Refresh the catalogue before requesting deletion again.',
+  group_in_use: 'This group is in use. Remove its references before deleting it.',
+  group_mapped: 'This group is mapped to an identity provider.',
+  group_deletion_check_unavailable: 'Group deletion checks are unavailable.'
+};
+
+const groupMessages = {
+  ...outcomes,
+  completed: 'Group permanently deleted.',
+  expired: 'Review expired. Inspect the group before requesting deletion again.',
+  stale: 'The group or its dependencies changed. Inspect the group and start a new request.',
+  indeterminate: 'Deletion could not be verified. Inspect the group catalogue before making another request.'
+};
+
 const messages = {
   loading: 'Checking deletion status…',
   submitting: 'Recording your decision…',
-  uncertain: 'Decision not confirmed. Check status and inspect the connector inventory before making another request.',
+  uncertain: 'Decision not confirmed. Check status before making another request.',
   unavailable: 'Review unavailable. Check your administrator access and the review link.',
   expired: 'Review deadline passed. Check status to verify the outcome.',
   ready: 'Deletion is permanent and cannot be undone.'
 };
 
-interface PreparedReview {
+export interface PreparedReview {
   initial: Review;
   onfinish: (review: Review) => void;
 }
@@ -37,7 +54,7 @@ export class ReviewState {
   #submitted = new SvelteSet<string>();
   #seeded = false;
 
-  constructor(private readonly reviews: Reviews, private readonly prepared?: PreparedReview) {}
+  constructor(private readonly reviews: Reviews, private readonly markers: DecisionMarkers, private readonly prepared?: PreparedReview) {}
 
   get deciding(): boolean {
     return this.#phase === 'submitting'
@@ -51,7 +68,11 @@ export class ReviewState {
   get message(): string {
     if (this.#phase !== 'finished') return messages[this.#phase];
     const status = this.#review?.status;
-    return status && status !== 'pending' ? outcomes[status] : messages.uncertain;
+    if (this.#review?.operation === 'delete_group' && status === 'stale' && this.#review.rejection) {
+      return `${groupRejections[this.#review.rejection]} A new request is required.`;
+    }
+    const result = this.#review?.operation === 'delete_group' ? groupMessages : outcomes;
+    return status && status !== 'pending' ? result[status] : messages.uncertain;
   }
 
   open = (reference: Reference): void => {
@@ -87,9 +108,20 @@ export class ReviewState {
       this.#reset('expired');
       return;
     }
+    const { expires_at } = this.#review;
     this.#submitted.add(reference.interactionId);
     this.#reset('submitting');
     const signal = this.#begin();
+    const marker = await this.markers.begin(reference.interactionId, expires_at, '', signal);
+    if (signal.aborted) {
+      if (marker) await this.markers.clear(reference.interactionId, marker);
+      return;
+    }
+    if (!marker) {
+      this.#reset('uncertain');
+      await this.check();
+      return;
+    }
     const result = await this.reviews.decide(reference, decision, signal).catch(() => undefined);
     if (signal.aborted) return;
     this.#receive(reference, result);
@@ -114,8 +146,8 @@ export class ReviewState {
   }
 
   #receive(reference: Reference, review: Review | undefined): void {
-    const submitted = this.#submitted.has(reference.interactionId);
-    if (!review || (this.prepared && !matchesConnector(review.target, this.prepared.initial.target))) {
+    const submitted = this.#submitted.has(reference.interactionId) || !!this.markers.pending(reference.interactionId);
+    if (!review || (this.prepared && !matchesTarget(review.target, this.prepared.initial.target))) {
       this.#reset(submitted ? 'uncertain' : 'unavailable');
       return;
     }
@@ -127,6 +159,7 @@ export class ReviewState {
       return;
     }
     if (submitted) {
+      this.#clearTimers();
       this.#phase = 'uncertain';
       return;
     }

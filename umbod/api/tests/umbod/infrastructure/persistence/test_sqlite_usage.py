@@ -7,6 +7,7 @@ import aiosqlite
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from tests.umbod.infrastructure.persistence.legacy_sqlite import RESTORE_UNVERSIONED_SCHEMA
 from umbod.core.persistence import PersistenceBusyError
 from tests.support.usage import usage_window
 from umbod.core.usage.models import BuiltinUsageToolTarget, UsageBatch, UsageKind, UsageOutcome, UsageRecord, UsageTool
@@ -59,7 +60,7 @@ async def test_readiness_adds_tool_aggregates_without_rewriting_legacy_usage(tmp
         await runtime.shutdown()
     async with aiosqlite.connect(path) as connection:
         await connection.execute("DROP TABLE personal_usage_tool_daily")
-        await connection.execute("DROP TABLE __umbod_migrations")
+        await connection.executescript(RESTORE_UNVERSIONED_SCHEMA)
         cursor = await connection.execute("SELECT otel_json FROM personal_usage_events")
         original = await cursor.fetchone()
         await cursor.close()

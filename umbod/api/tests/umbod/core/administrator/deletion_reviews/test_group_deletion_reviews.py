@@ -1,0 +1,95 @@
+from collections.abc import AsyncIterator
+
+import pytest
+import pytest_asyncio
+
+from tests.persistence_runtime import prepared_inmemory_runtime
+from umbod.core.administrator.deletion_reviews import (
+    DeletionReviews, GroupReview, Reservation, ReviewActor, ReviewDecision, create_deletion_reviews,
+)
+from umbod.core.administrator.human_interaction import Mechanism
+from umbod.core.groups import GroupRevisionConflict, PreparedGroupDeletion, RegisterGroupMetadata
+from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.system_settings.provider_exposure import InternalExposureSettings
+from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
+
+
+_GROUP = RegisterGroupMetadata(group_id=" Team/One ", label="Team", description="Private metadata")
+_INITIATOR = ReviewActor("initiator", "issuer")
+_OTHER = ReviewActor("other", "issuer")
+
+
+@pytest_asyncio.fixture
+async def reviews() -> AsyncIterator[DeletionReviews]:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        await create_group_management(runtime.database).create_group(_GROUP)
+        yield create_deletion_reviews(runtime.database)
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_group_lookup_and_decision_are_isolated_by_source_owner_and_operation(reviews: DeletionReviews) -> None:
+    target = await reviews.prepare_group(_GROUP.group_id, 1)
+    assert isinstance(target, PreparedGroupDeletion)
+    reservation = await reviews.reserve(target, _INITIATOR, "client", Mechanism.BROWSER_REVIEW, "")
+    assert isinstance(reservation, Reservation)
+    interaction_id = reservation.attempt.interaction_id
+    assert await reviews.inspect_mcp(interaction_id, _OTHER, "client") is None
+    assert await reviews.inspect_mcp(interaction_id, _INITIATOR, "other") is None
+    assert await reviews.decide_gui(interaction_id, _OTHER, ReviewDecision.APPROVE, operation="delete_connector") is None
+    assert await reviews.inspect_mcp(interaction_id, _INITIATOR, "client") == reservation.attempt.review
+    assert await reviews.prepare_group(_GROUP.group_id, 1) == target
+
+
+@pytest.mark.asyncio
+async def test_identical_replacement_invalidates_both_reservation_and_pending_approval(reviews: DeletionReviews) -> None:
+    target = await reviews.prepare_group(_GROUP.group_id, 1)
+    assert isinstance(target, PreparedGroupDeletion)
+    first = await reviews.prepare_workspace_group(_GROUP.group_id, 1, _INITIATOR)
+    assert isinstance(first, GroupReview)
+    assert await reviews.inspect_mcp(first.interaction_id, _INITIATOR, "") is None
+    assert first.target.model_dump() == {"group_id": _GROUP.group_id, "label": _GROUP.label, "revision": 1}
+    other = await reviews.prepare_workspace_group(_GROUP.group_id, 1, _OTHER)
+    assert isinstance(other, GroupReview)
+    completed = await reviews.decide_gui(other.interaction_id, _OTHER, ReviewDecision.APPROVE, operation="delete_group")
+    assert isinstance(completed, GroupReview) and completed.receipt
+    assert completed.receipt.model_dump() == {"group_id": _GROUP.group_id, "deleted": True}
+    catalogue = create_group_management(reviews.database)
+    assert await catalogue.create_group(_GROUP) == target.group
+
+    worker = create_deletion_reviews(reviews.database)
+    assert await worker.reserve(target, _INITIATOR, "client", Mechanism.FORM_CONFIRMATION, "challenge") == GroupRevisionConflict()
+    stale = await worker.decide_gui(first.interaction_id, _INITIATOR, ReviewDecision.APPROVE, operation="delete_group")
+    assert stale and stale.status == "stale" and stale.receipt is None
+    assert await reviews.inspect(first.interaction_id) == stale
+    assert await catalogue.list_groups() == (target.group,)
+
+
+_DIRECT = {_GROUP.group_id: Exposure(mode="direct")}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before,after", [
+    ({}, _DIRECT),
+    (_DIRECT, {_GROUP.group_id: Exposure(mode="deferred")}),
+    (_DIRECT, {}),
+])
+async def test_exposure_drift_invalidates_approval_without_removing_overrides(
+    reviews: DeletionReviews, before: dict[str, Exposure], after: dict[str, Exposure],
+) -> None:
+    settings = InternalExposureSettings(reviews.database, "direct")
+    original = await settings.update("filesystem", 0, ProviderExposure(groups=before), group_instance="all")
+    assert isinstance(original, ExposureState)
+    pending = await reviews.prepare_workspace_group(_GROUP.group_id, 1, _INITIATOR)
+    assert isinstance(pending, GroupReview) and "rejection" not in pending.model_dump()
+    changed = await settings.update("filesystem", original.revision, ProviderExposure(groups=after), group_instance="all")
+    assert isinstance(changed, ExposureState)
+
+    stale = await reviews.decide_gui(pending.interaction_id, _OTHER, ReviewDecision.APPROVE, operation="delete_group")
+    assert isinstance(stale, GroupReview) and stale.status == "stale" and stale.receipt is None
+    assert stale.rejection == "group_revision_conflict"
+    assert await reviews.inspect(pending.interaction_id) == stale
+    assert await settings.read("filesystem") == changed
+    assert isinstance(await reviews.prepare_group(_GROUP.group_id, 1), PreparedGroupDeletion)

@@ -5,20 +5,20 @@
   import type { ReviewState } from './review-state.svelte.js';
   import type { Reference } from './domain/review.js';
 
-  let { interactionId, mechanism, state = createReviewState(), titleId }: Reference & {
+  let { interactionId, operation, mechanism, state = createReviewState(), titleId }: Reference & {
     state?: ReviewState;
     titleId?: string;
   } = $props();
   const id = $props.id();
 
   $effect(() => {
-    const reference = { interactionId, mechanism };
+    const reference = { interactionId, operation, mechanism };
     untrack(() => state.open(reference));
     return state.close;
   });
 
   function resume(event: PageTransitionEvent): void {
-    if (event.persisted) state.open({ interactionId, mechanism });
+    if (event.persisted) state.open({ interactionId, operation, mechanism });
   }
 
   function deadline(value: string): string {
@@ -34,19 +34,27 @@
   {#if !titleId}
     <header>
       <p>Umbod · Administration</p>
-      <h1 {id}>Review connector deletion</h1>
+      <h1 {id}>Review {operation === 'delete_group' ? 'group' : 'connector'} deletion</h1>
     </header>
   {/if}
   {#if state.review}
     {@const target = state.review.target}
     <div class="identity">
-      <h2><bdi>{target.display_name || target.connector_id}</bdi></h2>
-      <dl>
-        <dt>Connector ID</dt><dd><code><bdi>{target.connector_id}</bdi></code></dd>
-        <dt>Type</dt><dd>{target.connector_kind === 'portable' ? 'Portable' : 'Downstream MCP'}</dd>
-        <dt>Access</dt><dd>{target.personal ? 'Personal' : 'Shared'}</dd>
-        <dt>Publication</dt><dd>{target.published ? 'Published' : 'Unpublished'}</dd>
-      </dl>
+      {#if 'group_id' in target}
+        <h2><bdi>{target.label}</bdi></h2>
+        <dl>
+          <dt>Group ID</dt><dd><code><bdi>{JSON.stringify(target.group_id)}</bdi></code></dd>
+          <dt>Revision</dt><dd>{target.revision}</dd>
+        </dl>
+      {:else}
+        <h2><bdi>{target.display_name || target.connector_id}</bdi></h2>
+        <dl>
+          <dt>Connector ID</dt><dd><code><bdi>{target.connector_id}</bdi></code></dd>
+          <dt>Type</dt><dd>{target.connector_kind === 'portable' ? 'Portable' : 'Downstream MCP'}</dd>
+          <dt>Access</dt><dd>{target.personal ? 'Personal' : 'Shared'}</dd>
+          <dt>Publication</dt><dd>{target.published ? 'Published' : 'Unpublished'}</dd>
+        </dl>
+      {/if}
     </div>
     {#if state.ready}
       <div>
@@ -64,7 +72,7 @@
   {#if state.ready}
     <footer>
       <Button variant="secondary" onclick={() => state.decide('cancel')}>Cancel deletion</Button>
-      <Button variant="danger" onclick={() => state.decide('approve')}>Permanently delete connector</Button>
+      <Button variant="danger" onclick={() => state.decide('approve')}>Permanently delete {operation === 'delete_group' ? 'group' : 'connector'}</Button>
     </footer>
   {:else if state.canCheck}
     <footer><Button variant="secondary" onclick={state.check}>Check status</Button></footer>
@@ -96,6 +104,7 @@
     border: 1px solid var(--admin-border);
   }
   dl { display: grid; grid-template-columns: auto 1fr; gap: .375rem 1rem; margin-top: .75rem; font-size: .9375rem; }
+  .identity bdi { white-space: pre-wrap; }
   code { font: .875rem var(--admin-mono); }
   ul { padding-inline-start: 1.25rem; }
   li { margin-top: .5rem; }

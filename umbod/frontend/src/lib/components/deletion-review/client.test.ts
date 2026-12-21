@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { HttpTransport, SchemaValidationError, type TransportRequest } from '#lib/admin/infrastructure/http-transport.js';
 import { decisionSchema, prepareSchema } from './domain/review.js';
 import { ReviewApi, ReviewRequestError } from './infrastructure/client.js';
-import { completed, pending, reference } from './review.test-support.js';
+import { completed, groupReview, pending, reference } from './review.test-support.js';
 
 const connector = { connector_kind: 'downstream_mcp', connector_id: 'calendar' } as const;
 const root = '/admin/connector-deletion-reviews';
@@ -33,6 +33,28 @@ it('binds private review routes and normalizes a nullable receipt', async (): Pr
   ]);
   controller.abort();
   expect(calls.every(({ signal }) => signal?.aborted)).toBe(true);
+});
+
+it('requires the selected group revision and an exact completion receipt', async (): Promise<void> => {
+  const request = { operation: 'delete_group', group_id: ' /../ ', expected_revision: 3 } as const;
+  const review = groupReview(request.group_id, 'Operators', 4);
+  const { signal } = new AbortController();
+  await expect(respondingWith(review).prepare(request, signal)).rejects.toBeInstanceOf(SchemaValidationError);
+  const wrongReceipt = {
+    ...review, status: 'completed', mutation: 'completed', next_action: 'none',
+    receipt: { group_id: '/../', deleted: true }
+  };
+  await expect(respondingWith(wrongReceipt).decide({ ...reference, operation: request.operation }, 'approve', signal))
+    .rejects.toBeInstanceOf(SchemaValidationError);
+});
+
+it('accepts a group rejection only on a stale review', async (): Promise<void> => {
+  const review = { ...groupReview('team', 'Operators', 3), rejection: 'group_mapped' };
+  const group = { ...reference, operation: review.operation };
+  const { signal } = new AbortController();
+  await expect(respondingWith(review).inspect(group, signal)).rejects.toBeInstanceOf(SchemaValidationError);
+  const stale = { ...review, status: 'stale', next_action: 'new_request' };
+  await expect(respondingWith(stale).inspect(group, signal)).resolves.toEqual(stale);
 });
 
 it('rejects unsafe ids before sending', async (): Promise<void> => {

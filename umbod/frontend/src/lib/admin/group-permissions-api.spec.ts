@@ -4,7 +4,6 @@ import { fetchUrl, parseJsonText } from './infrastructure/fetch.test-support';
 import { browserTransport, SchemaValidationError, type Transport, type TransportRequest } from './infrastructure/transport';
 import {
   GroupPermissionsApi,
-  deletePermissionGroup,
   loadGroupPermissions,
   registerPermissionGroup
 } from './group-permissions-api';
@@ -104,13 +103,12 @@ describe('GroupPermissionsApi route contracts', () => {
     await expect(result).rejects.toMatchObject({ direction: 'inbound' });
   });
 
-  test('register and delete carry the exact group id in JSON', async (): Promise<void> => {
+  test('registration carries the exact group id in JSON', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
     const api = new GroupPermissionsApi(transport);
-    await Promise.all([api.permissions.register('team a'), api.permissions.delete('team a')]);
+    await api.permissions.register('team a');
 
     expect(calls[0]).toMatchObject({ method: 'POST', path: '/admin/groups', body: { group_id: 'team a' } });
-    expect(calls[1]).toMatchObject({ method: 'DELETE', path: '/admin/groups', body: { group_id: 'team a' } });
   });
 
   test('patch sends a single atomic connector and capability update with the snapshot token', async (): Promise<void> => {
@@ -230,16 +228,6 @@ describe('registerPermissionGroup', () => {
       status: 'failed',
       groupId: 'g1',
       message: 'Permission group could not be registered'
-    });
-  });
-});
-
-describe('deletePermissionGroup', () => {
-  test('returns deleted on success', async () => {
-    const fetch = vi.fn(async () => jsonResponse({}));
-    await expect(deletePermissionGroup(apiFromFetch(fetch), 'g1')).resolves.toEqual({
-      status: 'deleted',
-      groupId: 'g1'
     });
   });
 });

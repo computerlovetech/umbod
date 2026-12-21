@@ -9,7 +9,7 @@ from .models import (
     GroupDeletionAllowed,
     GroupDeletionPolicyRejection,
     GroupInstance,
-    GroupInUse,
+    GroupDeleted,
     GroupNotFound,
     GroupRevision,
     GroupRevisionConflict,
@@ -54,7 +54,7 @@ class GroupCatalogueSession(Protocol):
 
     async def is_in_use(self, group_id: str) -> bool: ...
 
-    async def delete(self, group_id: str) -> GroupInUse | None: ...
+    async def remove(self, target: PreparedGroupDeletion) -> GroupDeleted | GroupNotFound: ...
 
 
 class GroupCatalogue(Protocol):

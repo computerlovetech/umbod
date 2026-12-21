@@ -8,7 +8,8 @@ from umbod.core.group_grants.store import (
     DatabaseGroupGrantReader,
     DatabaseGroupGrantStore,
 )
-from umbod.core.groups import GroupInstance, GroupInUse, RegisterGroup
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted, GroupDeletionRejection, GroupInstance, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.persistence import (
@@ -51,18 +52,17 @@ async def add_artifact_grant(database: Database, grant: ArtifactGrant) -> GrantA
 
 async def add_while_deleting_group(
     writer: Database, deleter: Database, group: GroupInstance, grant: ArtifactGrant
-) -> GroupInUse | None:
-    groups = create_group_management(deleter)
+) -> GroupDeleted | GroupDeletionRejection:
     started = asyncio.Event()
 
-    async def delete_group() -> GroupInUse | None:
+    async def delete() -> GroupDeleted | GroupDeletionRejection:
         started.set()
-        return await groups.delete_group(group.group_id)
+        return await delete_group(deleter, group.group_id)
 
     async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
         async with writer.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             assert await artifact_store(session).add(grant) is GrantAddition.STORED
-            deletion = tasks.create_task(delete_group())
+            deletion = tasks.create_task(delete())
             await started.wait()
     return deletion.result()
 

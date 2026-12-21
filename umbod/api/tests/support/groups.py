@@ -7,7 +7,8 @@ from umbod.core.groups.models import (
     Group,
     GroupAlreadyExists,
     GroupDeletionAllowed,
-    GroupInUse,
+    GroupDeleted,
+    GroupDeletionRejection,
     GroupNotFound,
     GroupRevision,
     GroupRevisionConflict,
@@ -15,7 +16,38 @@ from umbod.core.groups.models import (
     RegisterGroupMetadata,
     UpdateGroupMetadata,
 )
-from umbod.core.groups.ports import GroupCatalogueSession, GroupUsage
+from umbod.core.groups.ports import GroupCatalogue, GroupCatalogueSession, GroupUsage
+from umbod.core.groups import delete_prepared_group_in_session, prepare_delete_group_in_session
+from umbod.core.groups.stores.composition import create_group_catalogue
+from umbod.core.persistence import Database
+
+
+async def prepare_group(
+    catalogue: GroupCatalogue, group_id: str, expected_revision: int,
+) -> PreparedGroupDeletion | GroupDeletionRejection:
+    async with catalogue.write() as session:
+        return await prepare_delete_group_in_session(session, group_id, expected_revision)
+
+
+async def delete_prepared_group(
+    catalogue: GroupCatalogue, target: PreparedGroupDeletion,
+) -> GroupDeleted | GroupDeletionRejection:
+    async with catalogue.write() as session:
+        return await delete_prepared_group_in_session(session, target)
+
+
+async def delete_group_in_session(
+    session: GroupCatalogueSession, group_id: str, expected_revision: int,
+) -> GroupDeleted | GroupDeletionRejection:
+    target = await prepare_delete_group_in_session(session, group_id, expected_revision)
+    if not isinstance(target, PreparedGroupDeletion):
+        return target
+    return await delete_prepared_group_in_session(session, target)
+
+
+async def delete_group(database: Database, group_id: str, expected_revision: int = 1) -> GroupDeleted | GroupDeletionRejection:
+    async with create_group_catalogue(database).write() as session:
+        return await delete_group_in_session(session, group_id, expected_revision)
 
 
 class InMemoryGroupCatalogue:
@@ -80,8 +112,8 @@ class InMemoryGroupCatalogue:
     async def is_in_use(self, group_id: str) -> bool:
         return await self._usage.is_in_use(group_id)
 
-    async def delete(self, group_id: str) -> GroupInUse | None:
-        if await self.is_in_use(group_id):
-            return GroupInUse()
-        self._groups.pop(group_id, None)
-        return None
+    async def remove(self, target: PreparedGroupDeletion) -> GroupDeleted | GroupNotFound:
+        if self._groups.get(target.group.group_id) != target:
+            return GroupNotFound()
+        del self._groups[target.group.group_id]
+        return GroupDeleted()

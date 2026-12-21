@@ -10,7 +10,7 @@
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import CapabilityDescriptionOverrideModal from '../capability-descriptions/CapabilityDescriptionOverrideModal.svelte';
   import type { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
-  import ConnectorDeletionModal from '../connectors/ConnectorDeletionModal.svelte';
+  import DeletionModal from '#lib/components/deletion-review/DeletionModal.svelte';
   import ConnectorCapabilities from '../connectors/ConnectorCapabilities.svelte';
   import ConnectorDetailItem from '#lib/components/domains/connectors/ConnectorDetailItem.svelte';
   import ConnectorDetailSummary from '#lib/components/domains/connectors/ConnectorDetailSummary.svelte';
@@ -143,7 +143,7 @@
 
 {#if state.pendingDeletion}
   {#key state.pendingDeletion}
-    <ConnectorDeletionModal connectorKind="portable" connectorId={state.pendingDeletion}
+    <DeletionModal target={{ connector_kind: 'portable', connector_id: `portable:${state.pendingDeletion}` }}
       onclose={() => { void focusActionMenu(state.closeDeletion()); }} ondeleted={refreshAfterDeletion} />
   {/key}
 {/if}

@@ -9,7 +9,7 @@ import pytest
 from fastmcp import Client
 from jsonschema import Draft202012Validator
 
-from live_runtime_tests.support.deletion import delete_downstream
+from live_runtime_tests.support.deletion import delete_downstream, delete_group, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import mcp_client, proxy_token
 
@@ -225,8 +225,26 @@ def disposable_connector(runtime_endpoints: RuntimeEndpoints) -> Iterator[dict[s
                 delete_downstream(rest, connector_id)
 
 
-def _open_deletion_review(browser: httpx2.Client, handoff: dict[str, Any]) -> str:
-    path = f'/api/admin/connector-deletion-reviews/{handoff["interaction_id"]}'
+def _signed_admin(runtime_endpoints: RuntimeEndpoints) -> Client[Any]:
+    url = runtime_endpoints.admin_mcp_url
+    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
+        token = proxy_token(url, runtime_endpoints.bearer_token, identity)
+    return mcp_client(url, token)
+
+
+async def _browser_handoff(admin: Client[Any], request: dict[str, Any]) -> dict[str, Any]:
+    response = await admin.session.call_tool("admin_apply", request, allow_input_required=True, read_timeout_seconds=30)
+    assert response.result_type == "complete" and not response.is_error
+    assert response.structured_content is not None
+    handoff = response.structured_content["result"]["result"]
+    assert handoff["status"] == "waiting_for_user"
+    assert handoff["mechanism"] == "browser_review"
+    return handoff
+
+
+def _open_deletion_review(browser: httpx2.Client, handoff: dict[str, Any], collection: str) -> str:
+    path = f'/api/admin/{collection}/{handoff["interaction_id"]}'
     assert handoff["review_url"].endswith(f"{path}/review")
     navigation = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site"}
     shell = browser.get(f"{path}/review", headers=navigation).raise_for_status()
@@ -245,27 +263,18 @@ def _open_deletion_review(browser: httpx2.Client, handoff: dict[str, Any]) -> st
 async def test_connector_deletion_without_elicitation_uses_one_authenticated_browser_review(
     runtime_endpoints: RuntimeEndpoints, disposable_connector: dict[str, str], decision: str, status: str,
 ) -> None:
-    url = runtime_endpoints.admin_mcp_url
-    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
-        token = proxy_token(url, runtime_endpoints.bearer_token, identity)
-    async with mcp_client(url, token) as admin:
+    async with _signed_admin(runtime_endpoints) as admin:
         inventory = {"request": ADMINISTRATOR_REQUESTS["admin_discover"]}
         before = await admin.call_tool("admin_discover", inventory)
         assert before.structured_content is not None
         entries = before.structured_content["result"]["result"]
         assert disposable_connector in [entry["connector"] for entry in entries]
         request = {"request": {"operation": "delete_connector", "connector": disposable_connector}}
-        response = await admin.session.call_tool("admin_apply", request, allow_input_required=True, read_timeout_seconds=30)
-        assert response.result_type == "complete" and not response.is_error
-        assert response.structured_content is not None
-        handoff = response.structured_content["result"]["result"]
-        assert handoff["status"] == "waiting_for_user"
-        assert handoff["mechanism"] == "browser_review"
+        handoff = await _browser_handoff(admin, request)
         inspect = {"request": {"operation": "read_interaction", "interaction_id": handoff["interaction_id"]}}
         headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
         with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
-            path = _open_deletion_review(browser, handoff)
+            path = _open_deletion_review(browser, handoff, "connector-deletion-reviews")
             pending = browser.get(path).raise_for_status().json()
             assert pending["status"] == "pending" and pending["mutation"] == "not_started"
             assert pending["interaction_id"] == handoff["interaction_id"]
@@ -302,6 +311,39 @@ async def test_connector_deletion_without_elicitation_uses_one_authenticated_bro
         else:
             assert review["mutation"] == "not_started" and review.get("receipt") is None
             assert after.structured_content == before.structured_content
+
+
+@pytest.mark.asyncio
+async def test_group_deletion_receipt_crosses_signed_mcp_and_browser_workers(runtime_endpoints: RuntimeEndpoints) -> None:
+    groups = "/api/admin/groups"
+    group_id = f" review/{uuid4().hex} "
+    target = {"group_id": group_id, "label": "Browser review"}
+    async with _signed_admin(runtime_endpoints) as admin:
+        with workspace_client(runtime_endpoints) as rest:
+            rest.post(groups, json=target).raise_for_status()
+            try:
+                request = {"request": {"operation": "delete_group", "group_id": group_id, "expected_revision": 1}}
+                handoff = await _browser_handoff(admin, request)
+                headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
+                with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
+                    path = _open_deletion_review(browser, handoff, "action-reviews")
+                    pending = browser.get(path).raise_for_status().json()
+                    assert pending["operation"] == "delete_group" and pending["status"] == "pending"
+                    assert pending["target"] == {**target, "revision": 1}
+                    assert pending["mutation"] == "not_started" and pending["receipt"] is None
+                    outcome = browser.post(f"{path}/decision", json={"decision": "approve"}).raise_for_status().json()
+                inspected = await admin.call_tool("admin_inspect", {"request": {
+                    "operation": "read_interaction", "interaction_id": handoff["interaction_id"],
+                }})
+                assert inspected.structured_content is not None
+                review = inspected.structured_content["result"]["result"]
+                assert review["interaction_id"] == outcome["interaction_id"] == handoff["interaction_id"]
+                assert review["status"] == review["mutation"] == "completed"
+                assert review["receipt"] == outcome["receipt"] == {"group_id": group_id, "deleted": True}
+                assert group_id not in {item["group_id"] for item in rest.get(groups).raise_for_status().json()["groups"]}
+            finally:
+                if any(item["group_id"] == group_id for item in rest.get(groups).raise_for_status().json()["groups"]):
+                    delete_group(rest, group_id)
 
 
 @pytest.mark.asyncio
@@ -355,7 +397,7 @@ async def test_mcp_namespace_grant_uses_same_registration_and_policy_as_rest(run
                     "expected_revision": current["revision"], "expected_root_revision": current["root_revision"],
                 }).raise_for_status()
         finally:
-            rest.request("DELETE", groups, json=group).raise_for_status()
+            delete_group(rest, group["group_id"])
 
 
 @pytest.mark.asyncio

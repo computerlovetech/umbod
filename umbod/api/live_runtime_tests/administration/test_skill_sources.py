@@ -4,6 +4,7 @@ from uuid import uuid4
 import httpx2
 import pytest
 
+from live_runtime_tests.support.deletion import delete_group, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_unmapped_identity
@@ -143,8 +144,8 @@ async def test_running_skill_grant_token_can_be_used_by_admin_across_workers(
             assert denied.status_code == 403
             assert denied.headers["Cache-Control"] == "no-store"
         finally:
-            removed = await api.request("DELETE", groups, json=group, headers=admin)
-            assert removed.status_code == 204
+            with workspace_client(runtime_endpoints) as workspace:
+                delete_group(workspace, group_id)
 
         stale = await api.patch(
             secondary + grants,
@@ -239,4 +240,5 @@ async def test_running_group_patch_updates_shared_namespace_through_another_work
                 )
                 assert deleted.status_code == 204
         finally:
-            assert (await api.request("DELETE", groups, json=group)).status_code == 204
+            with workspace_client(runtime_endpoints) as workspace:
+                delete_group(workspace, group_id)

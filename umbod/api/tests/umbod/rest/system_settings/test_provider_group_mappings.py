@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import in_memory_app_settings
+from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
 from umbod.core.persistence import (
     DatabaseSession,
     PersistenceBusyError,
@@ -74,6 +75,19 @@ def jwt_settings() -> APISettings:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with _client() as transport:
+        yield transport
+
+
+@pytest.fixture
+def workspace_settings() -> APISettings:
+    settings = _settings("simulation")
+    settings.admin_authentication.simulated_admin = True
+    return settings
+
+
+@pytest.fixture
+def workspace(workspace_settings: APISettings) -> Iterator[TestClient]:
+    with TestClient(create_app(workspace_settings, [])) as transport:
         yield transport
 
 
@@ -269,22 +283,22 @@ def test_mounted_mapping_patch_redacts_private_fields(client: TestClient) -> Non
     assert all("input" not in issue for issue in response.json()["detail"])
 
 
-def test_deletion_rejects_live_mapping_targets(client: TestClient) -> None:
-    _register(client, "mapping-target")
-    saved = _set(client, {**_RULE, "group_id": "mapping-target"})
+def test_deletion_rejects_live_mapping_targets(workspace: TestClient) -> None:
+    _register(workspace, "mapping-target")
+    saved = _set(workspace, {**_RULE, "group_id": "mapping-target"})
 
-    response = client.request("DELETE", _GROUPS, json={"group_id": "mapping-target"}, headers=_ADMIN)
+    response = GroupDeletionHttp(workspace, "mapping-target").prepare()
 
     assert response.status_code == 409
-    assert "live provider group overrides" in response.json()["detail"]
-    assert client.get(_PATH, headers=_ADMIN).json() == saved
+    assert response.json() == {"detail": {"code": "group_mapped"}}
+    assert workspace.get(_PATH, headers=_ADMIN).json() == saved
 
 
 def test_group_deletion_fails_closed_when_transaction_is_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, workspace_settings: APISettings,
 ) -> None:
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(workspace_settings, runtime, [])
     open_session = runtime.database.session
 
     def fail_serialized_write(*, mode: TransactionMode) -> AbstractAsyncContextManager[DatabaseSession]:
@@ -296,20 +310,19 @@ def test_group_deletion_fails_closed_when_transaction_is_unavailable(
         _register(client, "mapping-target")
         monkeypatch.setattr(runtime.database, "session", fail_serialized_write)
 
-        response = client.request("DELETE", _GROUPS, json={"group_id": "mapping-target"}, headers=_ADMIN)
+        response = GroupDeletionHttp(client, "mapping-target").prepare()
         assert response.status_code == 503
-        assert response.json() == {"detail": "Could not check the provider group overrides."}
+        assert response.json() == {"detail": {"code": "group_deletion_check_unavailable"}}
         assert client.get(_GROUPS, headers=_ADMIN).json()["groups"][0]["group_id"] == "mapping-target"
 
 
-def test_reset_releases_mapping_target_for_deletion(client: TestClient) -> None:
-    _register(client, "mapping-target")
-    saved = _set(client, {**_RULE, "group_id": "mapping-target"})
+def test_reset_releases_mapping_target_for_deletion(workspace: TestClient) -> None:
+    _register(workspace, "mapping-target")
+    saved = _set(workspace, {**_RULE, "group_id": "mapping-target"})
     reset = {**_RESET, "expected_revision": saved["revision"]}
-    assert client.patch(_PATH, json=reset, headers=_ADMIN).status_code == 200
+    assert workspace.patch(_PATH, json=reset, headers=_ADMIN).status_code == 200
 
-    response = client.request("DELETE", _GROUPS, json={"group_id": "mapping-target"}, headers=_ADMIN)
-    assert response.status_code == 204
+    GroupDeletionHttp(workspace, "mapping-target").complete()
 
 
 def test_provider_claim_mapping_does_not_grant_admin_access(
@@ -430,18 +443,17 @@ def test_invalid_edit_identifies_input_index_without_mutation(
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
-def test_removing_last_pair_keeps_empty_override_and_releases_group(client: TestClient) -> None:
-    _register(client, _RULE["group_id"])
-    saved = _set(client, _RULE)
+def test_removing_last_pair_keeps_empty_override_and_releases_group(workspace: TestClient) -> None:
+    _register(workspace, _RULE["group_id"])
+    saved = _set(workspace, _RULE)
     command = {"operation": "edit", "expected_revision": saved["revision"], "remove": [_RULE]}
-    response = client.patch(_PATH, headers=_ADMIN, json=command)
+    response = workspace.patch(_PATH, headers=_ADMIN, json=command)
     assert response.status_code == 200
     assert response.json()["source"] == "admin_override"
     assert response.json()["mappings"] == []
     assert response.json()["revision"] != _DEFAULT["revision"]
-    assert client.get(_PATH, headers=_ADMIN).json() == response.json()
-    deletion = client.request("DELETE", _GROUPS, headers=_ADMIN, json={"group_id": _RULE["group_id"]})
-    assert deletion.status_code == 204
+    assert workspace.get(_PATH, headers=_ADMIN).json() == response.json()
+    GroupDeletionHttp(workspace, _RULE["group_id"]).complete()
 
 
 class UnavailableReadiness:

@@ -16,14 +16,14 @@ from tests.support.explicit_group_grants import (
     artifact_store,
     register_group_instance,
 )
+from tests.support.groups import delete_group
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from tests.umbod.infrastructure.persistence.postgresql.support import (
     PostgreSQLNamespace,
 )
 from umbod.config import PostgreSQLConnectorStoreConfig
-from umbod.core.groups import GroupInUse
-from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.groups import GroupDeleted, GroupInUse
 from umbod.core.messaging import DatabaseEventCheckpointStore, DatabaseEventStream
 from umbod.core.messaging.stores.subscription_grants import (
     DirectSubscriptionGrant,
@@ -57,7 +57,7 @@ async def test_independent_configured_runtimes_share_events_and_reopen_cleanly(
             )
         ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
         history = await namespace.control.execute(sql.SQL("SELECT version, name FROM {} ORDER BY version").format(ledger))
-        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants"), (4, "postgresql_skill_source_setups"), (5, "postgresql_personal_tool_catalogue"), (6, "postgresql_connector_deletion_reviews")]
+        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants"), (4, "postgresql_skill_source_setups"), (5, "postgresql_personal_tool_catalogue"), (6, "postgresql_connector_deletion_reviews"), (7, "postgresql_administrator_action_reviews")]
         appended = await DatabaseEventStream(first.database).append(
             MessagingEvent(
                 event_type="connector.publication.changed", subject="connector:shared"
@@ -95,7 +95,7 @@ async def test_future_revision_blocks_postgresql_readiness_without_creating_appl
 ) -> None:
     ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
     await namespace.control.execute(sql.SQL("CREATE TABLE {} (version INTEGER PRIMARY KEY, name TEXT)").format(ledger))
-    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'postgresql_skill_source_setups'), (5, 'postgresql_personal_tool_catalogue'), (6, 'postgresql_connector_deletion_reviews'), (7, 'future')").format(ledger))
+    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'postgresql_skill_source_setups'), (5, 'postgresql_personal_tool_catalogue'), (6, 'postgresql_connector_deletion_reviews'), (7, 'postgresql_administrator_action_reviews'), (8, 'future')").format(ledger))
     runtime = _configured_runtime(namespace.dsn, namespace.schema)
     try:
         with pytest.raises(RuntimeError, match="migration history is newer"):
@@ -130,7 +130,7 @@ async def test_configured_runtime_prepares_check_constraints_and_indexes(
             "__umbod_event_type_sequence",
             "__umbod_permission_group_instance",
             "__umbod_skill_source_setups_key",
-            "__umbod_deletion_reviews_connector",
+            "__umbod_action_reviews_target",
         } <= indexes
         with pytest.raises(CheckViolation):
             await namespace.control.execute(
@@ -174,15 +174,15 @@ async def test_configured_runtime_persists_and_prunes_skill_grants(
         await publish_skills(snapshots, source, "live", "triage", "review")
         ref = SkillRef(source_id=source.id, name="triage")
         grants = DatabaseSkillGrantService(database)
-        groups = create_group_management(database)
+
 
         assert await grants.grant(group, ref) is True
         assert await grants.grant(group, ref) is True
         assert await grants.list_for_group(group) == (ref,)
-        assert await groups.delete_group(group.group_id) == GroupInUse()
+        assert await delete_group(database, group.group_id) == GroupInUse()
         await publish_skills(snapshots, source, "remove", "review")
         assert await grants.list_for_group(group) == ()
-        assert await groups.delete_group(group.group_id) is None
+        assert await delete_group(database, group.group_id) == GroupDeleted()
     finally:
         await runtime.shutdown()
 
@@ -200,12 +200,12 @@ async def test_independent_runtimes_share_explicit_grants_and_group_deletion_gua
         resource = ArtifactResource(kind="artifact", collection="policies", name="Release")
         grant = ArtifactGrant(group_instance_id=group.instance_id, resource=resource, action="read")
         assert await add_while_deleting_group(first.database, second.database, group, grant) == GroupInUse()
-        groups = create_group_management(second.database)
+
         async with second.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             store = artifact_store(session)
             assert await store.list_for_group(group.instance_id) == (grant,)
             assert await store.revoke_resource(resource) == 1
-        assert await groups.delete_group(group.group_id) is None
+        assert await delete_group(second.database, group.group_id) == GroupDeleted()
     finally:
         await asyncio.gather(first.shutdown(), second.shutdown())
 

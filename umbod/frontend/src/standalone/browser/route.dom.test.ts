@@ -21,7 +21,7 @@ function open(input: string, topLevel: boolean): ReturnType<typeof vi.fn<typeof 
   return send;
 }
 
-test.each([path, proposal])('loads only the corresponding review for %s', (input): void => {
+test.each([path, proposal, `/api/admin/action-reviews/${id}/review`])('loads only the corresponding review for %s', (input): void => {
   expect(open(input, true)).toHaveBeenCalledExactlyOnceWith(
     input.replace('/review', ''), expect.objectContaining({ method: 'GET' })
   );

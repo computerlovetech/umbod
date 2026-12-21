@@ -1,8 +1,11 @@
 import type { z } from 'zod';
 import { HttpError, SchemaValidationError, type Transport, type TransportRequest } from '#lib/admin/infrastructure/http-transport.js';
-import { boundReview, conflictSchema, decisionSchema, prepareSchema, preparedReview, referenceSchema, type Connector, type Decision, type Reference, type Review, type WorkspaceReviews } from '../domain/review.js';
+import { boundReview, conflictSchema, decisionSchema, prepareSchema, prepareGroupSchema, preparedReview, referenceSchema, type Preparation, type Decision, type Reference, type Review, type WorkspaceReviews } from '../domain/review.js';
 
-const root = '/admin/connector-deletion-reviews';
+export const reviewPaths = {
+  delete_connector: '/admin/connector-deletion-reviews',
+  delete_group: '/admin/action-reviews'
+};
 
 export class ReviewRequestError extends Error {
   constructor(readonly code?: z.infer<typeof conflictSchema>['detail']['code']) {
@@ -13,15 +16,17 @@ export class ReviewRequestError extends Error {
 function reviewPath(reference: Reference): string {
   const validated = referenceSchema.safeParse(reference);
   if (!validated.success) throw new SchemaValidationError('outbound', validated.error.issues);
-  return `${root}/${validated.data.interactionId}`;
+  return `${reviewPaths[validated.data.operation]}/${validated.data.interactionId}`;
 }
 
 export class ReviewApi implements WorkspaceReviews {
   constructor(private readonly transport: Transport) {}
 
-  prepare(target: Connector, signal: AbortSignal): Promise<Review> {
+  prepare(target: Preparation, signal: AbortSignal): Promise<Review> {
+    const group = 'operation' in target;
     return this.request(signal, {
-      method: 'POST', path: root, requestBody: { kind: 'json', value: target, schema: prepareSchema },
+      method: 'POST', path: group ? reviewPaths.delete_group : reviewPaths.delete_connector,
+      requestBody: { kind: 'json', value: target, schema: group ? prepareGroupSchema : prepareSchema },
       outputSchema: preparedReview(target)
     });
   }
@@ -47,7 +52,7 @@ export class ReviewApi implements WorkspaceReviews {
       });
     } catch (error) {
       if (error instanceof SchemaValidationError) throw error;
-      const conflict = error instanceof HttpError && error.status === 409
+      const conflict = error instanceof HttpError && [404, 409, 503].includes(error.status)
         ? conflictSchema.safeParse(error.body).data : undefined;
       throw new ReviewRequestError(conflict?.detail.code);
     }

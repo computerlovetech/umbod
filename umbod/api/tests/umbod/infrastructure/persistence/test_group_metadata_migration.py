@@ -5,7 +5,8 @@ import aiosqlite
 import pytest
 
 from tests.persistence_runtime import create_sqlite_runtime, prepared_sqlite_runtime
-from umbod.core.groups import Group, GroupInstance, RegisterGroup, UpdateGroupMetadata
+from tests.support.groups import delete_group
+from umbod.core.groups import Group, GroupDeleted, GroupInstance, RegisterGroup, UpdateGroupMetadata
 from umbod.core.groups.stores import registration
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
@@ -151,7 +152,7 @@ async def test_deleted_backfilled_instance_id_cannot_be_reallocated(
         lookup = DatabaseGroupInstanceLookup(runtime.database)
         original = await lookup.find_group_instance("provider/team")
         assert original is not None
-        await groups.delete_group(original.group_id)
+        assert await delete_group(runtime.database, original.group_id) == GroupDeleted()
 
         replacement_id = uuid4()
         candidates = iter((UUID(hex=original.instance_id), replacement_id))

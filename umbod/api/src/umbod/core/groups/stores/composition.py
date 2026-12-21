@@ -8,7 +8,7 @@ from umbod.core.skills.grant_usage import SkillGrantGroupUsage
 from umbod.core.system_settings.provider_group_mappings.group_deletion import (
     ProviderMappingGroupDeletionPolicy,
 )
-from .service import DatabaseGroupCatalogue
+from .service import DatabaseGroupCatalogue, DatabaseGroupCatalogueSession
 
 
 class SharedGroupUsage:
@@ -33,10 +33,12 @@ def shared_group_usage(session: DatabaseSession) -> GroupUsage:
     )
 
 
+def group_catalogue_session(session: DatabaseSession) -> DatabaseGroupCatalogueSession:
+    return DatabaseGroupCatalogueSession(session, shared_group_usage(session), ProviderMappingGroupDeletionPolicy())
+
+
 def create_group_catalogue(database: Database) -> DatabaseGroupCatalogue:
-    return DatabaseGroupCatalogue(
-        database, shared_group_usage, ProviderMappingGroupDeletionPolicy(),
-    )
+    return DatabaseGroupCatalogue(database, group_catalogue_session)
 
 
 def create_group_management(database: Database) -> GroupManagementService:

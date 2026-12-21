@@ -4,7 +4,6 @@ from typing import Any
 import pytest
 from fastmcp import Client
 from fastmcp.client.elicitation import ElicitResult
-from mcp.shared.exceptions import MCPError
 from mcp.types import Tool, ToolAnnotations
 
 from umbod.core.activation import (
@@ -51,6 +50,10 @@ UPDATE = {
     "description": "",
 }
 DELETE = {"operation": "delete_group", "group_id": GROUP_ID, "expected_revision": 1}
+ASSIGN_NAMESPACE = {
+    "operation": "create_namespace",
+    "namespace": {"name": "Ops", "groups": [{"group_id": GROUP_ID, "access": "read"}]},
+}
 
 
 async def provision_operations_tools(database: Database) -> None:
@@ -303,12 +306,15 @@ async def test_update_group_uses_revision_and_preserves_exact_id(
 async def test_delete_group_requires_explicit_human_confirmation(
     telemetry: McpTelemetryDependencies,
     decision: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: None)
     settings = application_settings()
     prompts: list[str] = []
     async with application(settings, telemetry) as app:
         async with Client(transport(app, settings.mcp.test_bearer_token)) as observer:
             await observer.call_tool("admin_apply", {"request": CREATE})
+            await observer.call_tool("admin_apply", {"request": UPDATE})
 
             async def elicit(
                 message: str, *args: object
@@ -325,36 +331,30 @@ async def test_delete_group_requires_explicit_human_confirmation(
                 transport(app, settings.mcp.test_bearer_token),
                 elicitation_handler=None if decision == "no-handler" else elicit,
             ) as client:
-                if decision == "no-handler":
-                    with pytest.raises(MCPError, match="Elicitation not supported"):
-                        await client.call_tool(
-                            "admin_apply", {"request": DELETE}, raise_on_error=False
-                        )
-                else:
-                    result = await client.call_tool(
-                        "admin_apply", {"request": DELETE}, raise_on_error=False
-                    )
-                    assert result.is_error == (decision != "accept")
-                    if decision == "accept":
-                        assert result.structured_content == {
-                            "result": {
-                                "operation": "delete_group",
-                                "result": {"group_id": GROUP_ID, "deleted": True},
-                            }
+                result = await client.call_tool(
+                    "admin_apply", {"request": {**DELETE, "expected_revision": 2}}, raise_on_error=False
+                )
+                assert result.is_error == (decision != "accept")
+                if decision == "accept":
+                    assert result.structured_content == {
+                        "result": {
+                            "operation": "delete_group",
+                            "result": {"group_id": GROUP_ID, "deleted": True},
                         }
-                    else:
-                        assert (
-                            result.meta["computerlove.tech/umbod"]["guidance"][
-                                "operation_state"
-                            ]
-                            == "not_started"
-                        )
+                    }
+                else:
+                    guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+                    assert guidance["operation_state"] == "not_started"
+                    if decision == "no-handler":
+                        assert guidance["error"]["code"] == "group_deletion_approval_unavailable"
             assert [group["group_id"] for group in await groups(observer)] == (
                 [] if decision == "accept" else [GROUP_ID]
             )
     assert len(prompts) == (0 if decision == "no-handler" else 1)
     if prompts:
-        assert '"Operations"' in prompts[0]
+        assert '"Updated"' in prompts[0]
+        assert "revision 2" in prompts[0] and "Review ID:" in prompts[0]
+        assert "exposure overrides" in prompts[0] and "identity provider" in prompts[0]
         assert '" ops "' in prompts[0]
 
 
@@ -382,18 +382,7 @@ async def test_group_in_use_is_rejected_without_prompting(
         ) as client,
     ):
         await client.call_tool("admin_apply", {"request": CREATE})
-        await client.call_tool(
-            "admin_apply",
-            {
-                "request": {
-                    "operation": "create_namespace",
-                    "namespace": {
-                        "name": "Ops",
-                        "groups": [{"group_id": GROUP_ID, "access": "read"}],
-                    },
-                }
-            },
-        )
+        await client.call_tool("admin_apply", {"request": ASSIGN_NAMESPACE})
         rejected = await client.call_tool(
             "admin_apply", {"request": DELETE}, raise_on_error=False
         )
@@ -406,16 +395,21 @@ async def test_group_in_use_is_rejected_without_prompting(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("change", "code", "revision"), [
+    (UPDATE, "group_revision_conflict", 2),
+    (ASSIGN_NAMESPACE, "group_in_use", 1),
+])
 async def test_group_changed_during_elicitation_cannot_be_deleted(
-    telemetry: McpTelemetryDependencies,
+    telemetry: McpTelemetryDependencies, change: dict[str, object], code: str, revision: int,
 ) -> None:
     settings = application_settings()
+    settings.oidc.issuer_url = "https://issuer.example.test"
     async with application(settings, telemetry) as app:
         async with Client(transport(app, settings.mcp.test_bearer_token)) as observer:
             await observer.call_tool("admin_apply", {"request": CREATE})
 
             async def change_group(*args: object) -> dict[str, bool]:
-                await observer.call_tool("admin_apply", {"request": UPDATE})
+                await observer.call_tool("admin_apply", {"request": change})
                 return {"value": True}
 
             async with Client(
@@ -425,16 +419,10 @@ async def test_group_changed_during_elicitation_cannot_be_deleted(
                 result = await client.call_tool(
                     "admin_apply", {"request": DELETE}, raise_on_error=False
                 )
-            assert await groups(observer) == [
-                {
-                    "group_id": GROUP_ID,
-                    "label": "Updated",
-                    "description": "",
-                    "revision": 2,
-                }
-            ]
+            current, = await groups(observer)
+            assert current["group_id"] == GROUP_ID and current["revision"] == revision
     assert result.is_error
-    assert (
-        result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"]
-        == "group_revision_conflict"
-    )
+    guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+    assert guidance["error"]["code"] == code
+    assert guidance["operation_state"] == "not_started"
+    assert guidance["recovery"]["retry"] == "never"

@@ -8,6 +8,11 @@ description: Dashboard charts, agent reports, file previews, and feature composi
 
 - [Component index](../COMPONENT_INDEX.md) — Browse the other component categories.
 
+## Administrator deletion reviews
+
+- [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Administrator-only connector or group decision for an authenticated browser, workspace or trusted App.
+- [DeletionModal](../src/lib/components/deletion-review/DeletionModal.svelte) — Native workspace dialog for a saved group revision or connector identity. Callers own selection and refresh after verified deletion.
+
 ## Dashboard visualizations
 
 - [OutcomeRing](../src/lib/components/shared/dashboard/visualizations/OutcomeRing.svelte) — Tool-outcome ring and labelled counts from prepared projections; renders a neutral empty state, not an implied success rate.

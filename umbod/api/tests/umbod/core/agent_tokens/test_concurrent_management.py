@@ -6,6 +6,7 @@ from typing import Literal
 
 import pytest
 
+from tests.support.groups import delete_group
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.operations import AdministratorAccess
 from umbod.core.agent_tokens import (
@@ -223,6 +224,7 @@ async def test_stale_group_lookup_cannot_commit_issuance_for_a_replaced_group(
     store: DatabaseAgentCredentialStore,
     access: AdministratorAccess,
     administrator: AdministratorPrincipal,
+    database: Database,
     group_management: GroupManagementService,
     groups: MutableGroups,
     clock: MutableClock,
@@ -246,7 +248,7 @@ async def test_stale_group_lookup_cannot_commit_issuance_for_a_replaced_group(
     pending = asyncio.create_task(mutation)
     try:
         await asyncio.wait_for(paused_lookup.waiting.wait(), timeout=3)
-        await group_management.delete_group(create_request.group_id)
+        await delete_group(database, create_request.group_id)
         await group_management.register_group(
             RegisterGroup(group_id=create_request.group_id)
         )

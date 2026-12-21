@@ -5,6 +5,8 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.filesystem import (
     AccessGrant, NodeKind, NodeMetadata, Ownership, Permission, Principal, PrincipalType,
 )
@@ -165,7 +167,7 @@ async def test_deleted_recreated_and_foreign_group_instances_fail_before_namespa
     database = filesystem_runtime.database
     view, original = await _shared(database, "none")
     groups = create_group_management(database)
-    await groups.delete_group(original.group_id)
+    await delete_group(database, original.group_id)
     patcher = create_namespace_group_access_patcher(database=database, issuer=_ISSUER)
     command = _change(view, "read")
     events = DatabaseEventStream(database)
@@ -236,11 +238,10 @@ async def test_patch_rolls_back_policy_and_discovery_event_when_commit_fails(fil
 async def test_group_deletion_serializes_with_new_namespace_grant(filesystem_runtime: PersistenceRuntime) -> None:
     database = filesystem_runtime.database
     view, group = await _shared(database, "none")
-    groups = create_group_management(database)
     patcher = create_namespace_group_access_patcher(database=database, issuer=_ISSUER)
 
     patched, deleted = await asyncio.gather(
-        patcher.patch_group_access(group, _change(view, "read")), groups.delete_group(group.group_id),
+        patcher.patch_group_access(group, _change(view, "read")), delete_group(database, group.group_id),
     )
 
     if patched == "applied":
@@ -248,7 +249,7 @@ async def test_group_deletion_serializes_with_new_namespace_grant(filesystem_run
         assert await _instance(database, group.group_id) == group
     else:
         assert patched == NamespaceGroupAccessFailure.GROUP_INSTANCE_CHANGED
-        assert deleted is None
+        assert deleted == GroupDeleted()
         assert await DatabaseGroupInstanceLookup(database).find_group_instance(group.group_id) is None
     assert any(grant.principal.id == group.group_id for grant in (await _policy(database)).grants) == (patched == "applied")
 

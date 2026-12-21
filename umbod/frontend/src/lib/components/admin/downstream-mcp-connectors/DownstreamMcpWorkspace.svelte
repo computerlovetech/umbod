@@ -17,7 +17,7 @@
   import { mcpRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
 
-  import ConnectorDeletionModal from '#lib/components/admin/connectors/ConnectorDeletionModal.svelte';
+  import DeletionModal from '#lib/components/deletion-review/DeletionModal.svelte';
   import AdminSidebarActionMenu from '#lib/components/admin/shared/AdminSidebarActionMenu.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
@@ -103,9 +103,8 @@
 {#if selected && state.operations.deletionId === selected.connector_id}
   {@const target = selected}
   {#key target.connector_id}
-    <ConnectorDeletionModal
-      connectorKind="downstream_mcp"
-      connectorId={target.connector_id}
+    <DeletionModal
+      target={{ connector_kind: 'downstream_mcp', connector_id: target.connector_id }}
       onclose={state.closeDeletion}
       ondeleted={() => {
         toast.success(`${target.display_name} deleted`);

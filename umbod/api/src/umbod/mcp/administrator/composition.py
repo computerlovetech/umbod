@@ -131,7 +131,7 @@ from umbod.core.system_settings.provider_group_mappings import create_provider_g
 from .internal_exposure import InternalExposureOperations
 from .provider_group_mappings import AdministratorProviderGroupMappings
 from .operation_facade import AdministratorOperationFacade
-from .services import AdministratorServices, ConnectorDeletionServices, ListGitHubAppConnections
+from .services import AdministratorServices, DeletionServices, ListGitHubAppConnections
 from .skill_sources import OpenSkillReader, SkillSourceOperations
 from .portable import PortableOperations
 from .revisions import RevisionOperations
@@ -441,7 +441,7 @@ async def _register_administrator_operations(
         ),
         AdministratorInspection(access, configuration, grant_reader),
         AdministratorChanges(access, configuration, permissions, namespaces),
-        AdministratorGroupOperations(access, groups, administrator_confirmation),
+        AdministratorGroupOperations(access, groups),
         identity.membership_claim,
         PortableOperations(
             access, portable_administration, capability_management,
@@ -455,7 +455,7 @@ async def _register_administrator_operations(
         ),
         InternalExposureOperations(access, InternalExposureSettings(database, tool_exposure_default_mode)),
         publication=PublicationOperations(publishers, publishing),
-        deletion=ConnectorDeletionServices(
+        deletion=DeletionServices(
             ConnectorDeletion(database), administrator_confirmation, create_deletion_reviews(database),
             interactions, delivery,
         ),

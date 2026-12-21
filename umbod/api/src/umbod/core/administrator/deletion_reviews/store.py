@@ -1,16 +1,16 @@
 from hashlib import sha256
 from uuid import UUID
 
-from umbod.core.administrator.connector_deletion import PreparedConnectorDeletion
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.persistence import (
     AllFields, AllOf, DatabaseSession, Equals, GreaterThan, InsertCommand, PersistenceOperationError, Query, ReadSession,
     Unordered, UpsertCommand,
 )
 
-from .models import Attempt, Review, ReviewActor
+from .models import ActionReview, Attempt, PreparedDeletion
 from .schema import (
-    CONNECTOR_ID, DELETION_REVIEWS, EXPIRES_AT, INTERACTION_ID, ProcessingClaim, RecordedDecision, ReviewKey, ReviewPayload, ReviewRow, ReviewSource,
+    DELETION_REVIEWS, EXPIRES_AT, INTERACTION_ID, TARGET_KEY, ActionPayload, ProcessingClaim,
+    RecordedDecision, ReviewKey, ReviewOwner, ReviewPayload, ReviewRow, target_key,
 )
 
 
@@ -22,9 +22,9 @@ def challenge_id(digest: str) -> UUID:
     return UUID(hex=digest[:32], version=4)
 
 
-def current_review(row: ReviewRow, now: int) -> Review:
-    review = row.payload.review
-    if isinstance(row.payload.decision, ProcessingClaim):
+def current_review(row: ReviewRow, now: int) -> ActionReview:
+    review = row.action.review
+    if isinstance(row.action.decision, ProcessingClaim):
         return review.model_copy(update={
             "status": "indeterminate", "mutation": "unknown", "next_action": "inspect_before_retry",
         })
@@ -35,7 +35,7 @@ def current_review(row: ReviewRow, now: int) -> Review:
 
 def attempt_for(row: ReviewRow, now: int) -> Attempt:
     review = current_review(row, now)
-    return Attempt(review.interaction_id, row.payload.target, Mechanism(review.mechanism), review)
+    return Attempt(review.interaction_id, row.action.target, Mechanism(review.mechanism), review)
 
 
 async def lookup(session: ReadSession, interaction_id: UUID) -> ReviewRow | None:
@@ -45,35 +45,36 @@ async def lookup(session: ReadSession, interaction_id: UUID) -> ReviewRow | None
 
 
 async def pending_for(
-    session: ReadSession, target: PreparedConnectorDeletion, initiator: ReviewActor, client_id: str, source: ReviewSource, now: int,
+    session: ReadSession, target: PreparedDeletion, owner: ReviewOwner, now: int,
 ) -> Attempt | None:
     query = Query(AllOf((
-        Equals(CONNECTOR_ID, target.connector_id), GreaterThan(EXPIRES_AT, now),
+        Equals(TARGET_KEY, target_key(target)), GreaterThan(EXPIRES_AT, now),
     )), AllFields(), Unordered())
     for row in await session.find_many(DELETION_REVIEWS, query):
-        payload = row.payload
-        if (
-            payload.review.status == "pending" and payload.target == target
-            and payload.source == source and payload.initiator == initiator and payload.client_id == client_id
-        ):
+        payload = row.action
+        if payload.review.status == "pending" and payload.target == target and payload.owner == owner:
             return attempt_for(row, now)
     return None
 
 
-async def insert(session: DatabaseSession, payload: ReviewPayload) -> None:
+async def insert(session: DatabaseSession, payload: ActionPayload) -> None:
     row = ReviewRow(
-        interaction_id=str(payload.review.interaction_id), payload=payload,
-        expires_at=int(payload.review.expires_at.timestamp()), connector_id=payload.target.connector_id,
+        interaction_id=str(payload.review.interaction_id), payload=ReviewPayload(payload),
+        expires_at=int(payload.review.expires_at.timestamp()), target_key=target_key(payload.target),
     )
     if not await session.insert(DELETION_REVIEWS, InsertCommand(row=row)):
         raise PersistenceOperationError("Deletion interaction ID already reserved")
 
 
 async def record(
-    session: DatabaseSession, row: ReviewRow, review: Review, decision: ProcessingClaim | RecordedDecision,
-) -> ReviewPayload:
-    payload = row.payload.model_copy(update={"review": review, "decision": decision})
+    session: DatabaseSession, row: ReviewRow, review: ActionReview, decision: ProcessingClaim | RecordedDecision,
+) -> ActionPayload:
+    action = row.action.model_copy(update={"review": review, "decision": decision})
+    updated = ReviewRow(
+        interaction_id=row.interaction_id, payload=ReviewPayload(action),
+        expires_at=row.expires_at, target_key=row.target_key,
+    )
     await session.upsert(DELETION_REVIEWS, UpsertCommand(
-        key=ReviewKey(interaction_id=row.interaction_id), row=row.model_copy(update={"payload": payload}),
+        key=ReviewKey(interaction_id=row.interaction_id), row=updated,
     ))
-    return payload
+    return action

@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from tests.support.groups import delete_group, delete_group_in_session
+from umbod.core.groups import GroupDeleted, GroupDeletionRejection
 from umbod.core.filesystem import AccessGrant, RevisionConflict, StorageFailure
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.sharing import InvalidSharingPolicy, ReplaceNodePolicy, SharingService
@@ -53,9 +55,9 @@ async def test_sharing_first_blocks_group_deletion_until_reference_is_committed(
     sharing = asyncio.create_task(service.replace(caller(), context.node.id, ReplaceNodePolicy(recipient_type="group", expected_revision=before.revision, grants=group_commands((group("team"),)))))
     await asyncio.wait_for(checked.wait(), 5)
 
-    async def delete() -> GroupInUse | None:
+    async def delete() -> GroupDeleted | GroupDeletionRejection:
         started.set()
-        return await context.groups.delete_group("team")
+        return await delete_group(context.database, "team")
 
     deletion = asyncio.create_task(delete())
     await started.wait()
@@ -75,7 +77,7 @@ async def test_group_deletion_first_rejects_sharing_without_resurrection(context
 
     async def delete() -> None:
         async with catalogue.write() as session:
-            assert await session.delete("team") is None
+            assert await delete_group_in_session(session, "team", 1) == GroupDeleted()
             checked.set()
             await release.wait()
 

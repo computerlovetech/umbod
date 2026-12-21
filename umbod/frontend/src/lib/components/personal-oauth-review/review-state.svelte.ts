@@ -1,7 +1,8 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { PersonalSaveResult } from '#lib/admin/personal-mcp-servers/domain/setup.js';
 import { setupGuidance } from '../admin/personal-mcp-servers/setup-guidance.js';
-import { referenceSchema, type DecisionMarker, type DecisionMarkers, type PersonalReviews, type Reference, type Review, type Save } from './domain/review.js';
+import type { DecisionMarker, DecisionMarkers } from '../standalone-setup/decision-markers.js';
+import { referenceSchema, type PersonalReviews, type Reference, type Review, type Save } from './domain/review.js';
 import { ReviewForm } from './review-form.svelte.js';
 
 const outcomes = {

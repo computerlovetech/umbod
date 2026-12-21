@@ -8,6 +8,7 @@ import pytest
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
+from tests.umbod.infrastructure.persistence.legacy_sqlite import RESTORE_UNVERSIONED_SCHEMA
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.skills import SkillGrantFailure, SkillRef, SkillSourceState
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
@@ -30,7 +31,7 @@ async def test_sqlite_adds_empty_grant_table_without_changing_existing_groups_an
         await initial.shutdown()
     with closing(connect(path, autocommit=True)) as connection:
         connection.execute("DROP TABLE skill_group_grants").close()
-        connection.execute("DROP TABLE __umbod_migrations").close()
+        connection.executescript(RESTORE_UNVERSIONED_SCHEMA).close()
 
     prepared = await prepared_sqlite_runtime(path)
     try:

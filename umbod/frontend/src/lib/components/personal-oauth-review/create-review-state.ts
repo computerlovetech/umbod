@@ -1,5 +1,5 @@
 import { HttpTransport } from '#lib/admin/infrastructure/http-transport.js';
-import { BrowserDecisionMarkers } from './infrastructure/decision-markers.js';
+import { BrowserDecisionMarkers } from '../standalone-setup/decision-markers.js';
 import { PersonalReviewApi } from './infrastructure/client.js';
 import { PersonalReviewState } from './review-state.svelte.js';
 

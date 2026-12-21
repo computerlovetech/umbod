@@ -178,7 +178,7 @@ def test_cookie_mutations_reject_untrusted_requests_before_execution(
             "operation": "patch_connectors",
             "connectors": [{"connector_id": "unused", "permission_status": "disabled"}],
         }),
-        "DELETE": ("/api/admin/groups", {"group_id": "blocked"}),
+        "DELETE": ("/api/admin/filesystem/namespaces/00000000-0000-4000-8000-000000000001", {}),
     }[method]
     response = client.request(method, path, json=body, headers=headers)
     assert response.status_code == 403

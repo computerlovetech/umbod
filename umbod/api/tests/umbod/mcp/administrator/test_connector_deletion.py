@@ -60,7 +60,7 @@ async def test_client_without_elicitation_cannot_start_connector_deletion(
         assert await _present(client, DOWNSTREAM)
 
 
-@pytest.mark.parametrize("decision", ["approve", "invalid", "changed_caller"])
+@pytest.mark.parametrize("decision", ["approve", "invalid", "changed_caller", "machine"])
 async def test_legacy_backchannel_never_offers_a_browser_after_dispatch(
     telemetry: McpTelemetryDependencies, decision: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -71,6 +71,8 @@ async def test_legacy_backchannel_never_offers_a_browser_after_dispatch(
 
     async def respond(message: str, *args: object) -> dict[str, bool | str]:
         prompts.append(message)
+        if decision == "machine":
+            token.claims["grant_type"] = "client_credentials"
         if decision == "changed_caller":
             other = CallerContext(
                 authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,

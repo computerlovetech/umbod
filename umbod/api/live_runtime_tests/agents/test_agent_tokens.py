@@ -6,6 +6,7 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
+from live_runtime_tests.support.deletion import delete_group, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_unmapped_identity
@@ -177,6 +178,5 @@ def test_rest_agent_token_rotation_and_revocation_reach_public_mcp_workers(
             finally:
                 client.delete(secondary_api + agent_path, headers=admin)
         finally:
-            client.request(
-                "DELETE", primary_api + _GROUPS, headers=admin, json={"group_id": group_id}
-            )
+            with workspace_client(runtime_endpoints) as workspace:
+                delete_group(workspace, group_id)

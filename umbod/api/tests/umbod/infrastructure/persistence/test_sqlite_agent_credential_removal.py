@@ -4,6 +4,7 @@ import aiosqlite
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from tests.umbod.infrastructure.persistence.legacy_sqlite import RESTORE_UNVERSIONED_SCHEMA
 from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.agent_tokens import (
@@ -38,7 +39,7 @@ async def test_agent_credential_removal_survives_sqlite_upgrade_and_restart(
         await initial.shutdown()
 
     async with aiosqlite.connect(path) as connection:
-        await connection.execute("DROP TABLE __umbod_migrations")
+        await connection.executescript(RESTORE_UNVERSIONED_SCHEMA)
         await connection.execute("ALTER TABLE agent_credentials DROP COLUMN removed")
         await connection.commit()
 

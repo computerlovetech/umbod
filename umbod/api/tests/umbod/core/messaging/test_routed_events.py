@@ -6,6 +6,7 @@ import pytest_asyncio
 from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.groups import delete_group
 from umbod.core.callers.models import (
     AuthenticationProvenance,
     CallerContext,
@@ -213,7 +214,7 @@ async def test_recreated_group_does_not_inherit_the_previous_instances_channel_g
     await stream.publish(
         PublishRoutedEvent(event=_event(), destinations=frozenset({_CHANNEL}))
     )
-    await create_group_management(database).delete_group("ops")
+    await delete_group(database, "ops")
     replacement = await _group(database, "ops")
 
     reader = _reader(

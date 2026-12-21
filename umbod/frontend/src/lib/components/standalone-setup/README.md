@@ -1,7 +1,7 @@
 ---
 type: Software Module
-title: Standalone connector review
-description: Standalone App and browser entry points for connector setup, personal OAuth review and deletion.
+title: Standalone administrator reviews
+description: Standalone App and browser entry points for connector setup, personal OAuth review and group or connector deletion.
 ---
 
 # Files
@@ -12,7 +12,8 @@ description: Standalone App and browser entry points for connector setup, person
 - [Browser entry](../../../standalone/browser/main.ts) — Mounts a top-level personal OAuth or deletion review after validating the browser route.
 - [Browser routes](../../../standalone/browser/route.ts) — Checks review paths and identifiers and rejects query strings and fragments.
 - [Personal OAuth review](../personal-oauth-review/README.md) — Administrator decisions and read-only recovery for personal connector creation and policy replacement.
-- [Deletion review](../deletion-review/DeletionReview.svelte) — Displays the target and consequences and collects an explicit decision.
+- [Deletion review](../deletion-review/README.md) — Group and connector identity, consequences and authenticated decisions.
+- [Decision markers](./decision-markers.ts) — Web Locks and short-lived browser records guard uncertain decisions across tabs and remounts.
 - [Document](../../../standalone/index.html) — Standalone build entry without workspace navigation or authentication.
 - [Surface](../../../standalone/surface.css) — Compact light and dark host styling.
 - [Setup host](./setup-host.ts) — Isolates portable actions from link-only native and shared MCP handoffs.

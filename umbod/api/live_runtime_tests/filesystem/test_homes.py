@@ -9,6 +9,7 @@ import jwt
 import pytest
 from mcp.shared.exceptions import MCPError
 
+from live_runtime_tests.support.deletion import delete_group
 from live_runtime_tests.support.filesystem.contracts import (
     FILESYSTEM, file_resource_uri, checked_breadcrumbs, checked_summary, node_identity, tool_payload, wait_for_filesystem_tools,
 )
@@ -182,8 +183,7 @@ async def test_one_namespace_can_be_created_before_groups_and_shared_by_multiple
     finally:
         save_namespace(runtime.api, namespace, [])
         for group_id in registered:
-            response = runtime.api.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
-            assert response.status_code == 204, response.text
+            delete_group(runtime.api, group_id)
 
 
 @pytest.mark.asyncio
@@ -198,8 +198,7 @@ async def test_shared_namespace_policy_is_authoritative_across_workers_and_pendi
 
     def remove_created_group() -> None:
         if not group_existed:
-            removed = runtime.api.request("DELETE", "/api/admin/groups", json={"group_id": "admin"})
-            assert removed.status_code == 204, removed.text
+            delete_group(runtime.api, "admin")
 
     request.addfinalizer(remove_created_group)
     file_id: str | None = None

@@ -2,6 +2,8 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.filesystem.group_grants import (
     FilesystemNamespaceGroupGrant,
     FilesystemNamespaceResource,
@@ -173,7 +175,7 @@ async def test_retired_instance_cannot_read_assignments_for_recreated_group(
     groups = create_group_management(database)
     await groups.register_group(RegisterGroup(group_id="team"))
     retired_id = await _instance_id(database, "team")
-    assert await groups.delete_group("team") is None
+    assert await delete_group(database, "team") == GroupDeleted()
     await DatabaseAccessControl(database).add_grant(
         AccessGrant(
             node_id=uuid4(),

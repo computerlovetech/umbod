@@ -13,7 +13,7 @@ import pytest
 from fastmcp import Client
 
 from tests.support.connector_grant_http import patch_connector_grants
-from live_runtime_tests.support.deletion import delete_downstream
+from live_runtime_tests.support.deletion import delete_downstream, delete_group
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.exposure import change_exposure, visible_search_matches
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
@@ -385,10 +385,6 @@ def mapped_member(admin: httpx2.Client, connector_id: str) -> Iterator[tuple[htt
             headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]},
         ))
         yield member, group
-
-
-def delete_group(admin: httpx2.Client, group: str) -> None:
-    checked(admin.request("DELETE", "/api/admin/groups", json={"group_id": group}), 204)
 
 
 async def search(client: Client[Any], operation: str) -> set[str]:

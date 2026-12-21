@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 import pytest
 import pytest_asyncio
 
+from tests.support.groups import delete_group, delete_group_in_session
+from umbod.core.groups import GroupDeleted, GroupDeletionRejection
 from umbod.core.filesystem import AccessGrant, Permission, RevisionConflict, StorageFailure
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.sharing import (
@@ -16,7 +18,7 @@ from umbod.core.filesystem.sharing.ports import SharingSession, SharingTransacti
 from umbod.core.filesystem.stores.access_control import SessionAccessControl
 from umbod.core.filesystem.stores.sharing import DatabaseSharingSession, DatabaseSharingTransactions
 from umbod.core.groups import GroupInUse, RegisterGroup
-from umbod.core.groups.stores.composition import create_group_catalogue, create_group_management
+from umbod.core.groups.stores.composition import create_group_catalogue
 from umbod.core.persistence import Database, TransactionMode
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.umbod.core.filesystem.test_authorized_content import caller
@@ -92,9 +94,9 @@ async def test_additive_share_commits_before_independent_group_deletion(
     sharing = asyncio.create_task(gated.share(caller(), context.node.id, command("team", Permission.READ)))
     await asyncio.wait_for(checked.wait(), 5)
 
-    async def delete() -> GroupInUse | None:
+    async def delete() -> GroupDeleted | GroupDeletionRejection:
         started.set()
-        return await create_group_management(second).delete_group("team")
+        return await delete_group(second, "team")
 
     deletion = asyncio.create_task(delete())
     await started.wait()
@@ -117,7 +119,7 @@ async def test_independent_group_deletion_before_additive_share_prevents_resurre
 
     async def delete() -> None:
         async with catalogue.write() as session:
-            assert await session.delete("team") is None
+            assert await delete_group_in_session(session, "team", 1) == GroupDeleted()
             checked.set()
             await release.wait()
 

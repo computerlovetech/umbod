@@ -1,3 +1,4 @@
+import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import DeletionReview from './DeletionReview.svelte';
@@ -8,6 +9,7 @@ let instance: ReturnType<typeof mount>;
 
 function open(send: typeof fetch): void {
   vi.stubGlobal('fetch', send);
+  stubDecisionLocks();
   document.body.append(target);
   instance = flushSync(() => mount(DeletionReview, { target, props: reference }));
 }
@@ -21,6 +23,7 @@ function button(label: string): HTMLButtonElement {
 afterEach(async () => {
   await unmount(instance);
   target.remove();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 

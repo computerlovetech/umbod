@@ -1,7 +1,9 @@
+import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { InMemoryGroupCatalogue } from '#lib/admin/groups/in-memory.js';
 import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
+import { groupReview } from '#lib/components/deletion-review/review.test-support.js';
 import GroupsManager from './GroupsManager.svelte';
 import GroupsWorkspace from './GroupsWorkspace.svelte';
 import { GroupsState } from './groups-state.svelte';
@@ -13,6 +15,8 @@ afterEach(async (): Promise<void> => {
   if (component) await unmount(component);
   component = undefined;
   document.body.replaceChildren();
+  localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 function button(label: string): HTMLButtonElement {
@@ -60,11 +64,6 @@ describe('group management form wiring', () => {
     expect((document.getElementById('group-label') as HTMLInputElement).value).toBe(group.label);
     button('Cancel').click();
     await tick();
-    button('Delete Operators').click();
-    await tick();
-    const confirmation = document.querySelector('section[aria-label="Confirm group deletion"]');
-    expect(confirmation?.textContent).toContain('Delete group with ID');
-    expect(confirmation?.querySelector('code')?.textContent).toBe(group.group_id);
   });
 
   it('opens creation with a blank Group ID and no provider suggestions', async (): Promise<void> => {
@@ -185,14 +184,43 @@ describe('group management form wiring', () => {
     await vi.waitFor(() => expect(document.querySelector('form')).toBeNull());
     expect(await api.list()).toEqual([{ ...group, label: 'My draft', description: 'Preserved description', revision: 3 }]);
   });
-  it('dispatches deletion only after confirmation and keeps injected state ownership outside rendering', async (): Promise<void> => {
+  it.each(['cancel', 'approve'] as const)('reviews the exact saved group in place: %s', async (decision): Promise<void> => {
     const { api, state } = renderGroups();
-    const deleting = vi.spyOn(api, 'delete');
+    const refresh = vi.spyOn(api, 'list').mockRejectedValue(new Error('offline'));
+    stubDecisionLocks();
+    const review = groupReview(group.group_id, group.label, group.revision);
+    const outcome = decision === 'cancel'
+      ? { ...review, status: 'cancelled', next_action: 'new_request' }
+      : { ...review, status: 'completed', mutation: 'completed', next_action: 'none', receipt: { group_id: group.group_id, deleted: true } };
+    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(review)).mockResolvedValueOnce(Response.json(outcome));
+    vi.stubGlobal('fetch', send);
     button('Delete Operators').click();
-    await tick();
-    expect(deleting).not.toHaveBeenCalled();
-    button('Cancel').click();
-    await tick();
+    await vi.waitFor(() => button('Permanently delete group'));
+    const dialog = document.querySelector('dialog[open]');
+    expect(dialog?.querySelector('code')?.textContent).toBe(JSON.stringify(group.group_id));
+    expect(dialog?.textContent).toContain(group.label);
+    expect(dialog?.textContent).toContain('exposure overrides');
+    expect(button('Add Group').disabled).toBe(true);
+    const root = '/api/admin/action-reviews';
+    expect(send).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ operation: 'delete_group', group_id: group.group_id, expected_revision: group.revision })
+    }));
+    button(decision === 'cancel' ? 'Cancel deletion' : 'Permanently delete group').click();
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(send).toHaveBeenLastCalledWith(`${root}/${review.interaction_id}/decision`, expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ decision })
+    }));
+    expect(refresh).toHaveBeenCalledTimes(decision === 'cancel' ? 0 : 1);
+    expect(state.groups).toEqual(decision === 'cancel' ? [group] : []);
+    if (decision === 'approve') {
+      expect(document.body.textContent).toContain('Group deleted.');
+      expect(document.body.textContent).toContain('could not be refreshed');
+      expect(document.body.textContent).not.toContain(group.label);
+    }
+  });
+
+  it('keeps injected state ownership outside rendering', async (): Promise<void> => {
+    const { api, state } = renderGroups();
     button('Edit Operators').click();
     await tick();
     let complete!: (result: CatalogueGroup) => void;

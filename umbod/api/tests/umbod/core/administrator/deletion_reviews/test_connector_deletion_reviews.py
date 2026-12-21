@@ -88,7 +88,7 @@ async def test_legacy_browser_payload_without_source_belongs_to_mcp(case: Case) 
         )
     assert row
     legacy = ReviewPayload.model_validate_json(row.payload.model_dump_json(exclude={"source"}))
-    assert legacy.source == "mcp" and legacy == row.payload
+    assert legacy.root.source == "mcp" and legacy == row.payload
 
 
 @pytest.mark.asyncio
@@ -96,20 +96,20 @@ async def test_workspace_cancel_and_expiry_require_new_reviews_before_deletion(c
     service = replace(case.reviews, clock=lambda: 100)
     first = await service.prepare_workspace("downstream_mcp", "alpha", _INITIATOR)
     assert isinstance(first, Review)
-    cancelled = await service.decide_gui(first.interaction_id, _INITIATOR, _CANCEL)
+    cancelled = await service.decide_gui(first.interaction_id, _INITIATOR, _CANCEL, operation="delete_connector")
     assert cancelled and cancelled.status == "cancelled"
-    assert await service.decide_gui(first.interaction_id, _ADMIN, _APPROVE) == cancelled
+    assert await service.decide_gui(first.interaction_id, _ADMIN, _APPROVE, operation="delete_connector") == cancelled
     second = await service.prepare_workspace("downstream_mcp", "alpha", _INITIATOR)
     assert isinstance(second, Review) and second.interaction_id != first.interaction_id
     later = replace(service, clock=lambda: 400)
-    expired = await later.decide_gui(second.interaction_id, _ADMIN, _APPROVE)
+    expired = await later.decide_gui(second.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     assert expired and expired.status == "expired"
     fresh = await later.prepare_workspace("downstream_mcp", "alpha", _INITIATOR)
     assert isinstance(fresh, Review) and fresh.interaction_id != second.interaction_id
-    completed = await later.decide_gui(fresh.interaction_id, _ADMIN, _APPROVE)
+    completed = await later.decide_gui(fresh.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     assert completed and completed.status == "completed" and completed.receipt
     assert completed.receipt.connector.connector_id == "alpha"
-    assert await later.decide_gui(fresh.interaction_id, _ADMIN, _CANCEL) == completed
+    assert await later.decide_gui(fresh.interaction_id, _ADMIN, _CANCEL, operation="delete_connector") == completed
     assert await later.prepare_workspace("downstream_mcp", "alpha", _INITIATOR) == DeletionRejected.MISSING
 
 
@@ -121,7 +121,7 @@ async def test_workspace_rechecks_non_tool_grants_before_reuse_and_approval(case
     grant = CapabilityPermissionUpdate(ConnectorCapabilityRef("alpha", "prompt", "summarize"), "enabled")
     await store.update_group_permissions(UpdateGroupPermissionsRequest("team", (), (grant,)))
     assert await case.reviews.prepare_workspace("downstream_mcp", "alpha", _INITIATOR) == DeletionRejected.HAS_GRANTS
-    result = await case.reviews.decide_gui(review.interaction_id, _ADMIN, _APPROVE)
+    result = await case.reviews.decide_gui(review.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     assert result and result.status == "stale" and result.mutation == "not_started"
 
 
@@ -146,8 +146,8 @@ async def test_shared_gui_decisions_commit_one_outcome_with_actual_decider(case:
     before = len(await case.harness.events.list_after(0, 100))
     assert await service.decide_native(attempt, _APPROVE) is None
     first, second = await asyncio.gather(
-        service.decide_gui(attempt.interaction_id, _ADMIN, decision),
-        replace(service).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE),
+        service.decide_gui(attempt.interaction_id, _ADMIN, decision, operation="delete_connector"),
+        replace(service).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector"),
     )
     assert first == second == await service.inspect(attempt.interaction_id)
     assert first and first.status in {"completed", "cancelled"}
@@ -158,10 +158,10 @@ async def test_shared_gui_decisions_commit_one_outcome_with_actual_decider(case:
         row = await session.find_one(
             DELETION_REVIEWS, Query(Equals(INTERACTION_ID, str(attempt.interaction_id)), AllFields(), Unordered()),
         )
-    assert row and row.payload.initiator == _INITIATOR
-    assert isinstance(row.payload.decision, RecordedDecision)
-    assert row.payload.decision.actor == _ADMIN and row.payload.decision.decided_at == 100
-    assert row.payload.decision.decision == (_APPROVE if first.status == "completed" else _CANCEL)
+    assert row and row.action.initiator == _INITIATOR
+    assert isinstance(row.action.decision, RecordedDecision)
+    assert row.action.decision.actor == _ADMIN and row.action.decision.decided_at == 100
+    assert row.action.decision.decision == (_APPROVE if first.status == "completed" else _CANCEL)
     assert not any(value in first.model_dump_json() for value in ("secret-token", "initiator", "other-admin", "revision", _CLIENT))
 
 
@@ -169,7 +169,7 @@ async def test_shared_gui_decisions_commit_one_outcome_with_actual_decider(case:
 async def test_native_lookup_requires_issued_challenge_and_bound_identity_and_has_one_winner(case: Case) -> None:
     service = case.reviews
     attempt = (await service.reserve(case.target, _INITIATOR, _CLIENT, _FORM, "issued")).attempt
-    assert await service.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE) is None
+    assert await service.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector") is None
     assert await service.native("issued ", _INITIATOR, _CLIENT) is None
     assert await service.native("issued", ReviewActor("initiator", "other"), _CLIENT) is None
     assert await service.native("issued", _ADMIN, _CLIENT) is None
@@ -293,7 +293,7 @@ async def test_exact_deadline_ends_review_without_extension_or_execution(case: C
     if mechanism is _FORM:
         assert await service.decide_native(attempt, _APPROVE) == expired
     else:
-        assert await service.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE) == expired
+        assert await service.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector") == expired
     assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
 
 
@@ -307,9 +307,9 @@ async def test_changed_connector_is_permanently_stale(case: Case, change: str) -
         await store.update_group_permissions(UpdateGroupPermissionsRequest("team", grants, ()))
     else:
         await case.harness.publishing.publish_connector("alpha")
-    result = await case.reviews.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE)
+    result = await case.reviews.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     assert result and result.status == "stale" and result.mutation == "not_started"
-    assert await case.reviews.decide_gui(attempt.interaction_id, _ADMIN, _CANCEL) == result
+    assert await case.reviews.decide_gui(attempt.interaction_id, _ADMIN, _CANCEL, operation="delete_connector") == result
     assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") != DeletionRejected.MISSING
 
 
@@ -326,7 +326,7 @@ async def test_rollback_restores_both_connector_and_pending_review(case: Case) -
     failing = Mock(spec=Database)
     failing.session.side_effect = fail_before_commit
     with pytest.raises(PersistenceOperationError, match="transaction aborted"):
-        await create_deletion_reviews(failing).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE)
+        await create_deletion_reviews(failing).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     assert await case.reviews.inspect(attempt.interaction_id) == attempt.review
     assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
 
@@ -336,7 +336,7 @@ async def test_new_services_recover_handoff_and_committed_receipt_without_deleti
     attempt = (await case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")).attempt
     deciding = create_deletion_reviews(case.database)
     assert await deciding.inspect(attempt.interaction_id) == attempt.review
-    await deciding.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE)
+    await deciding.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     replacement = await _prepare(case.database)
     reviews = replacement.reviews
     assert await reviews.inspect(uuid4()) is None
@@ -345,5 +345,5 @@ async def test_new_services_recover_handoff_and_committed_receipt_without_deleti
     assert completed.receipt and completed.receipt.model_dump() == {
         "connector": {"connector_kind": "downstream_mcp", "connector_id": "alpha"}, "deleted": True,
     }
-    assert await reviews.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE) == completed
+    assert await reviews.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector") == completed
     assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == replacement.target

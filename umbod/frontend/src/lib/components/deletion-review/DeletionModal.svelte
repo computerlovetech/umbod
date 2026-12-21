@@ -1,26 +1,23 @@
 <script lang="ts">
   import { beforeNavigate } from '$app/navigation';
-  import { untrack } from 'svelte';
+  import { onMount } from 'svelte';
   import { createReviewApi } from '#lib/components/deletion-review/create-review-state.js';
   import DeletionReview from '#lib/components/deletion-review/DeletionReview.svelte';
-  import type { Connector } from '#lib/components/deletion-review/domain/review.js';
+  import type { Preparation } from '#lib/components/deletion-review/domain/review.js';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
-  import { ConnectorDeletionModalState } from './connector-deletion-modal-state.svelte.js';
+  import { DeletionModalState } from './deletion-modal-state.svelte.js';
 
-  let { connectorKind, connectorId, onclose, ondeleted }: {
-    connectorKind: Connector['connector_kind'];
-    connectorId: string;
+  let { target, onclose, ondeleted }: {
+    target: Preparation;
     onclose: () => void;
     ondeleted: () => void;
   } = $props();
 
   const titleId = $props.id();
-  const modal = new ConnectorDeletionModalState(createReviewApi(), () => onclose(), () => ondeleted());
+  const modal = new DeletionModalState(createReviewApi(), () => onclose(), () => ondeleted());
 
-  $effect(() => {
-    const kind = connectorKind;
-    const id = connectorId;
-    untrack(() => { void modal.prepare(kind, id); });
+  onMount(() => {
+    void modal.prepare(target);
     return modal.dispose;
   });
 
@@ -30,7 +27,7 @@
   });
 </script>
 
-<ModalShell title="Review connector deletion" {titleId} close={modal.dismiss}
+<ModalShell title={'group_id' in target ? 'Review group deletion' : 'Review connector deletion'} {titleId} close={modal.dismiss}
   closeDisabled={modal.deciding} --modal-overflow="auto" --modal-width="40rem">
   {#if modal.session}
     {#key modal.session}

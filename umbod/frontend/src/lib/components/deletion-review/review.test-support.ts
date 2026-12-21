@@ -2,10 +2,11 @@ import type { Reference, Review } from './domain/review.js';
 
 export const reference: Reference = {
   interactionId: '4a688e65-d0cd-4428-8082-7269a3e57a75',
+  operation: 'delete_connector',
   mechanism: 'browser_review'
 };
 
-export function pending(): Review {
+export function pending(): Extract<Review, { operation: 'delete_connector' }> {
   return {
     interaction_id: reference.interactionId,
     operation: 'delete_connector',
@@ -23,7 +24,14 @@ export function pending(): Review {
   };
 }
 
-export function completed(): Review {
+export function groupReview(group_id: string, label: string, revision: number): Extract<Review, { operation: 'delete_group' }> {
+  return {
+    ...pending(), operation: 'delete_group', target: { group_id, label, revision },
+    consequences: ['Permanently remove the Umbod group and its exposure overrides.'], receipt: null
+  };
+}
+
+export function completed(): Extract<Review, { operation: 'delete_connector' }> {
   return {
     ...pending(), status: 'completed', mutation: 'completed', next_action: 'none',
     receipt: { connector: { connector_kind: 'downstream_mcp', connector_id: 'calendar' }, deleted: true }

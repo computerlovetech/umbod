@@ -5,12 +5,11 @@ from pydantic import ConfigDict, model_validator
 
 from umbod.proxies import Model
 from umbod.core.groups import (
-    Group, GroupIdentifier, GroupInUse, GroupManagementService, RegisterGroup,
+    Group, GroupManagementService, RegisterGroup,
     RegisterGroupMetadata, UpdateGroupMetadata, GroupNotFound, GroupRevisionConflict,
 )
 from umbod.core.groups.models import GroupLabel, GroupDescription
 from umbod.rest.pagination import PAGE_PARAMETERS, PAGE_RESPONSES, CollectionPage, Complete, Paging
-from .deletion import delete_group_with_policy
 from .deps import get_group_management
 
 
@@ -81,14 +80,3 @@ async def update_group_request(
     if isinstance(result, GroupRevisionConflict):
         raise HTTPException(status_code=409, detail="Group metadata revision is stale")
     return result
-
-
-@router.delete("", status_code=204)
-async def delete_group_request(
-    request: GroupIdentifier,
-    management: Annotated[GroupManagementService, Depends(get_group_management)],
-) -> Response:
-    result = await delete_group_with_policy(request.group_id, management)
-    if isinstance(result, GroupInUse):
-        raise HTTPException(status_code=409, detail=result.message)
-    return Response(status_code=204)

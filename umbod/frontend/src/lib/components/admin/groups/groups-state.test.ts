@@ -142,29 +142,6 @@ describe('central group management', () => {
     state.dispose();
     expect(state.canSave).toBe(false);
   });
-  it('keeps in-use groups and reports conflicts without mutation', async (): Promise<void> => {
-    const api = new InMemoryGroupCatalogue([group]);
-    vi.spyOn(api, 'delete').mockRejectedValue(new HttpError(409, '', null));
-    const state = new GroupsState(api, [group]);
-    state.requestDelete(group.group_id);
-    await state.delete();
-    expect(state.error).toContain('in use');
-    expect(state.groups).toEqual([group]);
-    expect(state.pending).toBe(false);
-    expect(state.deleting).toBe(group.group_id);
-  });
-  it('deletes in place only after confirmation and allows cancelling', async (): Promise<void> => {
-    const api = new InMemoryGroupCatalogue([group]);
-    const state = new GroupsState(api, [group]);
-    state.requestDelete(group.group_id);
-    state.cancel();
-    await state.delete();
-    expect(await api.list()).toEqual([group]);
-    state.requestDelete(group.group_id);
-    await state.delete();
-    expect(state.groups).toEqual([]);
-    expect(await api.list()).toEqual([]);
-  });
   it('hides protected controls and catalogue when authorization is lost', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
     vi.spyOn(api, 'update').mockRejectedValue(new HttpError(403, '', null));

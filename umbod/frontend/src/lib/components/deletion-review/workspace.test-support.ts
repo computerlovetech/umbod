@@ -1,3 +1,4 @@
+import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
 import { vi } from 'vitest';
 import { decisionSchema, prepareSchema } from './domain/review.js';
 import { completed, pending } from './review.test-support.js';
@@ -6,6 +7,8 @@ export function stubDeletionReview(kind: 'downstream_mcp' | 'portable', rawId: s
   prepare: ReturnType<typeof vi.fn>;
   decide: ReturnType<typeof vi.fn>;
 } {
+  localStorage.clear();
+  stubDecisionLocks();
   const prior = globalThis.fetch;
   const path = '/api/admin/connector-deletion-reviews';
   const connector = { connector_kind: kind, connector_id: kind === 'portable' ? `portable:${rawId}` : rawId };
@@ -15,7 +18,7 @@ export function stubDeletionReview(kind: 'downstream_mcp' | 'portable', rawId: s
   const prepare = vi.fn<(body: unknown) => Promise<Response>>(() => Promise.resolve(Response.json(review)));
   const decide = vi.fn(({ decision }: { decision: string }): Promise<Response> => Promise.resolve(Response.json(
     decision === 'cancel'
-      ? { ...review, status: 'cancelled', next_action: 'none' }
+      ? { ...review, status: 'cancelled', next_action: 'new_request' }
       : { ...completed(), target: review.target, receipt: { connector, deleted: true } }
   )));
   vi.stubGlobal('fetch', vi.fn<typeof fetch>((url, options): Promise<Response> => {

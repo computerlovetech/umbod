@@ -11,6 +11,7 @@ from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.connector_permissions import connector_permissions_from_assignments, permission_grants
 from tests.support.connector_plugins import TestConnectorPlugin
+from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
 from umbod.core.permissions.domain import (
     ConnectorToolRef,
     GroupPermissionSet,
@@ -142,7 +143,7 @@ class ApplicationPermissionGroupsDsl:
         result = self.registry.deletion.delete_permission_group(group_id)
 
         assert result.status == "rejected"
-        assert result.message == "Remove group permissions and ownership before deleting this group."
+        assert result.message == "group_in_use"
         assert self.registry.reader.get_permission_group(group_id) == GroupPermissionSet(
             group_id=group_id, connector_ids=(connector_id,), capabilities=()
         )
@@ -156,7 +157,7 @@ class ApplicationPermissionGroupsDsl:
         result = self.registry.deletion.delete_permission_group(group_id)
 
         assert result.status == "rejected"
-        assert result.message == "Remove group permissions and ownership before deleting this group."
+        assert result.message == "group_in_use"
         assert self.registry.reader.get_permission_group(group_id) == GroupPermissionSet(
             group_id=group_id, connector_ids=(), capabilities=(tool.as_capability(),)
         )
@@ -214,12 +215,13 @@ class FastApiPermissionGroupDriver:
         return PermissionGroupChangeResult(status="applied", group_id=group_id, message=None)
 
     def delete_permission_group(self, group_id: str) -> PermissionGroupChangeResult:
-        response = self.client.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
+        review = GroupDeletionHttp(self.client, group_id)
+        response = review.prepare()
         if response.status_code >= 400:
             return PermissionGroupChangeResult(
-                status="rejected", group_id=group_id, message=response.json().get("detail")
+                status="rejected", group_id=group_id, message=response.json()["detail"]["code"]
             )
-        assert response.status_code == 204
+        review.approve(response)
         return PermissionGroupChangeResult(status="applied", group_id=group_id, message=None)
 
     def update_group_permissions(
@@ -255,8 +257,9 @@ class FastApiPermissionGroupAuthorizationDriver:
         )
 
     def non_admin_can_delete_permission_group(self, group_id: str) -> bool:
-        response = self.client.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
-        return response.status_code not in (401, 403)
+        response = GroupDeletionHttp(self.client, group_id).prepare()
+        assert response.json() == {"detail": {"code": "not_found"}}
+        return response.status_code != 404
 
 
 class FastApiMcpPermissionRuntimeDriver:

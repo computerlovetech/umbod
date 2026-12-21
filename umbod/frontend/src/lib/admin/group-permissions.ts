@@ -183,7 +183,6 @@ export type GroupPermissionsPageData = {
 
 export type GroupPermissionsActionResult =
   | { status: 'registered'; groupId: string }
-  | { status: 'deleted'; groupId: string }
   | { status: 'rejected'; groupId: string; message: string }
   | { status: 'failed'; groupId: string; message: string };
 

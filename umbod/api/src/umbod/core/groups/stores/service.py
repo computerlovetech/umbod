@@ -11,6 +11,7 @@ from umbod.core.persistence import (
     DeleteQuery,
     Equals,
     AllFields,
+    AllOf,
     UpsertCommand,
 )
 from umbod.core.groups.models import (
@@ -18,7 +19,7 @@ from umbod.core.groups.models import (
     GroupAlreadyExists,
     GroupDeletionAllowed,
     GroupDeletionPolicyRejection,
-    GroupInUse,
+    GroupDeleted,
     GroupNotFound,
     GroupRevision,
     GroupRevisionConflict,
@@ -28,18 +29,17 @@ from umbod.core.groups.models import (
 )
 from umbod.core.groups.ports import GroupCatalogueSession, GroupDeletionPolicy, GroupUsage
 from umbod.core.system_settings.provider_exposure import remove_group_exposures
-from .schema import GROUP_TABLE, GROUP_ID, PermissionGroupRecord, PermissionGroupKey
+from umbod.core.system_settings.store import read_settings_in_session
+from .schema import GROUP_TABLE, GROUP_ID, GROUP_INSTANCE_ID, GROUP_REVISION, PermissionGroupRecord, PermissionGroupKey
 from .registration import create_group_in_session, register_group_in_session
 
 
 class DatabaseGroupCatalogue:
     def __init__(
-        self, database: Database, usage_factory: Callable[[DatabaseSession], GroupUsage],
-        deletion_policy: GroupDeletionPolicy,
+        self, database: Database, session_factory: Callable[[DatabaseSession], GroupCatalogueSession],
     ) -> None:
         self._database = database
-        self._usage_factory = usage_factory
-        self._deletion_policy = deletion_policy
+        self._session_factory = session_factory
 
     async def list_groups(self) -> tuple[Group, ...]:
         async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
@@ -55,9 +55,7 @@ class DatabaseGroupCatalogue:
         async with self._database.session(
             mode=TransactionMode.SERIALIZED_WRITE
         ) as session:
-            yield DatabaseGroupCatalogueSession(
-                session, self._usage_factory(session), self._deletion_policy,
-            )
+            yield self._session_factory(session)
 
 
 class DatabaseGroupCatalogueSession:
@@ -99,7 +97,12 @@ class DatabaseGroupCatalogueSession:
         current = await self._find_group_at_revision(group_id, expected_revision)
         if not isinstance(current, PermissionGroupRecord):
             return current
-        return PreparedGroupDeletion(current.to_group(), current.instance_id)
+        settings = await read_settings_in_session(self._session)
+        overrides = tuple(sorted(
+            (key, state.policy.groups[group_id])
+            for key, state in settings.provider_exposure.items() if group_id in state.policy.groups
+        ))
+        return PreparedGroupDeletion(current.to_group(), current.instance_id, overrides)
 
     async def _find_group_at_revision(
         self, group_id: str, expected_revision: GroupRevision,
@@ -121,10 +124,13 @@ class DatabaseGroupCatalogueSession:
     async def is_in_use(self, group_id: str) -> bool:
         return await self._usage.is_in_use(group_id)
 
-    async def delete(self, group_id: str) -> GroupInUse | None:
-        if await self.is_in_use(group_id):
-            return GroupInUse()
-        deleted = await self._session.delete(GROUP_TABLE, DeleteQuery(Equals(GROUP_ID, group_id)))
-        if deleted:
-            await remove_group_exposures(self._session, group_id)
-        return None
+    async def remove(self, target: PreparedGroupDeletion) -> GroupDeleted | GroupNotFound:
+        group_id = target.group.group_id
+        deleted = await self._session.delete(GROUP_TABLE, DeleteQuery(AllOf((
+            Equals(GROUP_ID, group_id), Equals(GROUP_INSTANCE_ID, target.instance_id),
+            Equals(GROUP_REVISION, target.group.revision),
+        ))))
+        if not deleted:
+            return GroupNotFound()
+        await remove_group_exposures(self._session, group_id)
+        return GroupDeleted()

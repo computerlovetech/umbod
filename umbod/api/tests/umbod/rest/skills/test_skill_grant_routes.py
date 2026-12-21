@@ -18,6 +18,7 @@ from tests.support.skill_snapshot_persistence import (
     configure_skill_source,
     preview_skill_snapshot,
 )
+from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
 from umbod.config import AppConfig
 from umbod.core.persistence import Database, PersistenceBusyError, PersistenceRuntime
 from umbod.core.persistence.runtime import PersistenceStartupError
@@ -340,14 +341,14 @@ def test_recreated_group_does_not_inherit_grants_or_accept_stale_token(
         _GROUP_GRANTS, params=group, json=grant, headers=stale_headers
     )
     assert old_grant.status_code == 204
-    blocked = client.request("DELETE", _GROUPS, json=group, headers=admin)
+    review = GroupDeletionHttp(client, registered_group, admin)
+    blocked = review.prepare()
     assert blocked.status_code == 409
     revoked = client.patch(
         _GROUP_GRANTS, params=group, json=revoke, headers=stale_headers
     )
     assert revoked.status_code == 204
-    deleted = client.request("DELETE", _GROUPS, json=group, headers=admin)
-    assert deleted.status_code == 204
+    review.complete()
     assert client.post(_GROUPS, json=group, headers=admin).status_code == 204
     recreated = client.get(_GRANTS, params=group, headers=admin)
     current_token = recreated.headers[_GROUP_INSTANCE]

@@ -7,6 +7,8 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.messaging import reject_database_event_appends
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.groups import GroupInstance, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
@@ -112,7 +114,7 @@ async def test_patch_rejects_group_changed_during_eligibility_check(
     notifier = _Notifier()
 
     async def change_group() -> None:
-        await groups.delete_group(group.group_id)
+        await delete_group(database, group.group_id)
         if recreate:
             await groups.register_group(_GROUP)
 
@@ -308,7 +310,7 @@ async def test_deletion_removes_overrides_before_group_recreation_and_allows_oth
     original = ConnectorPermissionPatch((), (), (GroupExposureUpdate("workspace", 0, "deferred"),))
     assert await patcher.patch_existing_group(group, original) == "applied"
 
-    assert await groups.delete_group(group.group_id) is None
+    assert await delete_group(database, group.group_id) == GroupDeleted()
 
     assert await internal.read("filesystem") == ExposureState(
         revision=2, policy=ProviderExposure(mode="code_mode", groups={"other": Exposure(mode="deferred")}),

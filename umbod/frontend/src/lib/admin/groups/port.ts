@@ -7,5 +7,4 @@ export interface GroupCatalogue {
   create(group: CreateGroup): Promise<void>;
   update(group: UpdateGroup): Promise<CatalogueGroup>;
   register(groupId: string): Promise<void>;
-  delete(groupId: string): Promise<void>;
 }

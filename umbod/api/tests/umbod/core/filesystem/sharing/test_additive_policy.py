@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.groups import delete_group
 from umbod.core.filesystem import (
     AccessGrant, NodeKind, Ownership, Permission, Principal, PrincipalType,
     RevisionConflict, SYSTEM_ROOT_OWNER,
@@ -97,7 +98,7 @@ async def test_recipient_matching_does_not_trim_or_fold_case(context: SharingCon
 async def test_unknown_or_deleted_recipient_is_not_registered_or_granted(context: SharingContext, deleted: bool) -> None:
     if deleted:
         await context.groups.register_group(RegisterGroup(group_id="team"))
-        await context.groups.delete_group("team")
+        await delete_group(context.database, "team")
     before = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     with pytest.raises(InvalidSharingPolicy):
         await context.service.share(caller(), context.node.id, command("team", Permission.READ))

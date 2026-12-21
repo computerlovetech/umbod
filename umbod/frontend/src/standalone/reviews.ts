@@ -2,7 +2,8 @@ import { mount, type Component } from 'svelte';
 import { z } from 'zod';
 import DeletionReview from '#lib/components/deletion-review/DeletionReview.svelte';
 import { createReviewState } from '#lib/components/deletion-review/create-review-state.js';
-import { referenceSchema as deletion } from '#lib/components/deletion-review/domain/review.js';
+import { reviewPaths } from '#lib/components/deletion-review/infrastructure/client.js';
+import { referenceSchema as deletion, type Reference } from '#lib/components/deletion-review/domain/review.js';
 import PersonalOAuthReview from '#lib/components/personal-oauth-review/PersonalOAuthReview.svelte';
 import { createPersonalReviewState } from '#lib/components/personal-oauth-review/create-review-state.js';
 import { referenceSchema as personal } from '#lib/components/personal-oauth-review/domain/review.js';
@@ -41,19 +42,24 @@ function review<State extends object, Props extends Record<string, unknown>>(reg
   };
 }
 
+function deletionReview(operation: Reference['operation']): (input: Input) => Render | undefined {
+  return review({
+    handoff: z.strictObject({
+      operation: z.literal(operation),
+      result: embedded.extend({ interaction_id: deletion.shape.interactionId })
+    }).transform(({ result }) => result.interaction_id),
+    path: '/api' + reviewPaths[operation],
+    identifier: deletion.shape.interactionId,
+    component: DeletionReview,
+    createState: createReviewState,
+    props: (interactionId, mechanism, state) => ({ interactionId, operation, mechanism, state })
+  });
+}
+
 export function createReviewResolver(): (input: Input) => Render | undefined {
   const reviews = [
-    review({
-      handoff: z.strictObject({
-        operation: z.literal('delete_connector'),
-        result: embedded.extend({ interaction_id: deletion.shape.interactionId })
-      }).transform(({ result }) => result.interaction_id),
-      path: '/api/admin/connector-deletion-reviews',
-      identifier: deletion.shape.interactionId,
-      component: DeletionReview,
-      createState: createReviewState,
-      props: (interactionId, mechanism, state) => ({ interactionId, mechanism, state })
-    }),
+    deletionReview('delete_connector'),
+    deletionReview('delete_group'),
     review({
       handoff: z.strictObject({
         operation: z.enum(['prepare_connector_setup', 'update_connector_configuration', 'recover_setup']),

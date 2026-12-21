@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.umbod.infrastructure.persistence.review_upgrade import V6_REVIEWS, assert_reviews_preserved
+
 from umbod.infrastructure.persistence.schema_preparation import APPLICATION_PERSISTENCE_TABLES
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure.persistence.sqlite.baseline import V1_INDEXES, V1_TABLES
@@ -35,7 +37,10 @@ def test_migrations_match_compiled_application_tables_except_sqlite_specific_def
         if table.name not in {"connector_capability_description_overrides", "messaging_checkpoints"}
     }
 
-    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, V6_CONNECTOR_DELETION_REVIEWS}
+    reviews = V6_CONNECTOR_DELETION_REVIEWS.replace(
+        "connector_deletion_reviews", "administrator_action_reviews"
+    ).replace("connector_id", "target_key")
+    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, reviews}
     assert generic <= statements
     assert len(statements) == len(generic) + 2
 
@@ -67,9 +72,31 @@ async def test_migrate_commits_all_application_tables_and_indexes_once(tmp_path:
         "mcp_permission_groups_instance_id_uq",
         "explicit_group_grants_resource_idx",
         "skill_source_setups_key_uq",
-        "connector_deletion_reviews_connector_idx",
+        "administrator_action_reviews_target_idx",
     }
     assert await preparation.migrate() == ()
+
+
+@pytest.mark.asyncio
+async def test_v6_upgrade_preserves_connector_reviews(tmp_path: Path) -> None:
+    path = tmp_path / "reviews.sqlite"
+    database = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
+    preparation = SQLiteCurrentSchemaPreparation(database)
+    await preparation.migrate()
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("DELETE FROM __umbod_migrations WHERE version = 7")
+        connection.execute("DROP TABLE administrator_action_reviews")
+        connection.execute(V6_CONNECTOR_DELETION_REVIEWS)
+        connection.execute("CREATE INDEX connector_deletion_reviews_connector_idx ON connector_deletion_reviews(connector_id)")
+        connection.execute(V6_REVIEWS)
+        original = connection.execute("SELECT * FROM connector_deletion_reviews ORDER BY interaction_id").fetchall()
+
+    assert await preparation.migrate() == (SQLITE_REVISIONS[6],)
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute(
+            "SELECT interaction_id, payload, expires_at, target_key FROM administrator_action_reviews ORDER BY interaction_id"
+        ).fetchall() == original
+    await assert_reviews_preserved(database)
 
 
 @pytest.mark.asyncio
@@ -124,7 +151,7 @@ async def test_migration_rejects_deletion_reviews_without_an_interaction_key(tmp
             "payload TEXT NOT NULL, expires_at INTEGER NOT NULL, connector_id TEXT NOT NULL)"
         )
     database = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
-    with pytest.raises(PersistenceStartupError, match=r"connector_deletion_reviews.*primary key"):
+    with pytest.raises(PersistenceStartupError, match=r"administrator_action_reviews.*primary key"):
         await SQLiteCurrentSchemaPreparation(database).migrate()
 
 

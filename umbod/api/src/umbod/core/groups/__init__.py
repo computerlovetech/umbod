@@ -4,6 +4,7 @@ from .models import (
     GroupDeleted,
     GroupDeletionAllowed,
     GroupDeletionCheckUnavailable,
+    GroupDeletionCode,
     GroupDeletionPolicyRejection,
     GroupDeletionRejection,
     GroupMapped,
@@ -26,7 +27,10 @@ from .ports import (
     GroupInstanceLookup,
     GroupUsage,
 )
-from .service import GroupManagementService
+from .service import (
+    GroupManagementService, delete_prepared_group_in_session, prepare_delete_group_in_session,
+    recheck_group_deletion_in_session,
+)
 
 __all__ = [
     "Group",
@@ -34,6 +38,7 @@ __all__ = [
     "GroupDeleted",
     "GroupDeletionAllowed",
     "GroupDeletionCheckUnavailable",
+    "GroupDeletionCode",
     "GroupDeletionPolicy",
     "GroupDeletionPolicyRejection",
     "GroupDeletionRejection",
@@ -54,4 +59,7 @@ __all__ = [
     "GroupCatalogueSession",
     "GroupUsage",
     "GroupManagementService",
+    "delete_prepared_group_in_session",
+    "prepare_delete_group_in_session",
+    "recheck_group_deletion_in_session",
 ]

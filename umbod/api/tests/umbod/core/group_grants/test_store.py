@@ -16,13 +16,15 @@ from tests.support.explicit_group_grants import (
     artifact_store,
     register_group_instance,
 )
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.group_grants import GrantAddition, GrantResource, GroupGrant
 from umbod.core.group_grants.store import (
     DatabaseGroupGrantReader,
     DatabaseGroupGrantStore,
 )
 from umbod.core.groups import GroupInUse
-from umbod.core.groups.stores.composition import create_group_management
+
 from umbod.core.persistence import (
     AllFields,
     AllOf,
@@ -241,7 +243,6 @@ async def test_resource_cleanup_is_atomic_and_releases_groups(
 ) -> None:
     first = await register_group_instance(database, "first")
     second = await register_group_instance(database, "second")
-    groups = create_group_management(database)
     resource = ArtifactResource(kind="artifact", collection="alpha", name="β")
     remaining_resource = ArtifactResource(kind="artifact", collection="alpha", name="γ")
     await database.ensure_schema((_ARTIFACT_TABLE,))
@@ -267,11 +268,11 @@ async def test_resource_cleanup_is_atomic_and_releases_groups(
                 action="read",
             )
         )
-    assert await groups.delete_group(first.group_id) == GroupInUse()
+    assert await delete_group(database, first.group_id) == GroupInUse()
 
     with pytest.raises(CancelResourceRemoval):
         await rollback_resource_removal(database, resource)
-    assert await groups.delete_group(first.group_id) == GroupInUse()
+    assert await delete_group(database, first.group_id) == GroupInUse()
     async with database.read_session() as session:
         assert await artifact_exists(session, resource)
 
@@ -284,8 +285,8 @@ async def test_resource_cleanup_is_atomic_and_releases_groups(
         ) == (remaining_resource,)
     async with database.read_session() as session:
         assert not await artifact_exists(session, resource)
-    assert await groups.delete_group(first.group_id) is None
-    assert await groups.delete_group(second.group_id) == GroupInUse()
+    assert await delete_group(database, first.group_id) == GroupDeleted()
+    assert await delete_group(database, second.group_id) == GroupInUse()
 
 
 @pytest.mark.asyncio
@@ -293,8 +294,7 @@ async def test_recreated_group_does_not_inherit_grants_or_accept_a_stale_id(
     database: Database,
 ) -> None:
     old = await register_group_instance(database, "team")
-    groups = create_group_management(database)
-    assert await groups.delete_group(old.group_id) is None
+    assert await delete_group(database, old.group_id) == GroupDeleted()
     current = await register_group_instance(database, old.group_id)
     grant = ArtifactGrant(
         group_instance_id=old.instance_id,
@@ -315,7 +315,6 @@ async def test_concurrent_add_and_group_delete_cannot_leave_an_orphan(
     database: Database,
 ) -> None:
     group = await register_group_instance(database, "team")
-    groups = create_group_management(database)
     grant = ArtifactGrant(
         group_instance_id=group.instance_id,
         action="read",
@@ -323,7 +322,7 @@ async def test_concurrent_add_and_group_delete_cannot_leave_an_orphan(
     )
 
     deletion, addition = await asyncio.gather(
-        groups.delete_group(group.group_id),
+        delete_group(database, group.group_id),
         add_artifact_grant(database, grant),
     )
 
@@ -334,5 +333,5 @@ async def test_concurrent_add_and_group_delete_cannot_leave_an_orphan(
         assert listed == (grant,)
     else:
         assert addition is GrantAddition.GROUP_NOT_FOUND
-        assert deletion is None
+        assert deletion == GroupDeleted()
         assert listed == ()

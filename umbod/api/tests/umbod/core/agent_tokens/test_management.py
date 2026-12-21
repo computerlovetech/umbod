@@ -6,6 +6,8 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from tests.support.groups import delete_group
+from umbod.core.persistence import Database
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.operations import (
     AdministratorAccess,
@@ -261,11 +263,11 @@ async def test_rotating_a_non_expiring_credential_can_set_a_finite_expiry(
 async def test_rotation_rejects_a_deleted_group_but_metadata_remains_manageable(
     service: AgentCredentialService,
     administrator: AdministratorPrincipal,
-    group_management: GroupManagementService,
+    database: Database,
     issued: IssuedAgentCredential,
 ) -> None:
     metadata = issued.metadata
-    await group_management.delete_group(metadata.group_id)
+    await delete_group(database, metadata.group_id)
     with pytest.raises(AgentGroupNotFound):
         await service.rotate(
             administrator,
@@ -280,11 +282,12 @@ async def test_rotation_rejects_a_deleted_group_but_metadata_remains_manageable(
 async def test_rotation_cannot_rebind_an_agent_to_a_recreated_group(
     service: AgentCredentialService,
     administrator: AdministratorPrincipal,
+    database: Database,
     group_management: GroupManagementService,
     issued: IssuedAgentCredential,
 ) -> None:
     metadata = issued.metadata
-    await group_management.delete_group(metadata.group_id)
+    await delete_group(database, metadata.group_id)
     await group_management.register_group(RegisterGroup(group_id=metadata.group_id))
 
     with pytest.raises(AgentGroupNotFound):

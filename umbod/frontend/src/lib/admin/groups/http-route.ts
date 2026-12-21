@@ -1,5 +1,5 @@
 import { requestPage, type CollectionPage, type PageRequest } from '#lib/collection-page.js';
-import { catalogueGroupSchema, createGroupSchema, updateGroupSchema, groupCatalogueResponseSchema, registerGroupSchema, deleteGroupSchema, type CatalogueGroup, type CreateGroup, type UpdateGroup } from './domain/schemas';
+import { catalogueGroupSchema, createGroupSchema, updateGroupSchema, groupCatalogueResponseSchema, registerGroupSchema, type CatalogueGroup, type CreateGroup, type UpdateGroup } from './domain/schemas';
 import type { GroupCatalogue } from './port';
 import type { Transport } from '../infrastructure/transport';
 
@@ -21,8 +21,5 @@ export class GroupsRoute implements GroupCatalogue {
   }
   register(groupId: string): Promise<void> {
     return this.transport.request({ method: 'POST', path: '/admin/groups', body: { group_id: groupId }, inputSchema: registerGroupSchema });
-  }
-  delete(groupId: string): Promise<void> {
-    return this.transport.request({ method: 'DELETE', path: '/admin/groups', body: { group_id: groupId }, inputSchema: deleteGroupSchema });
   }
 }

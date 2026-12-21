@@ -3,10 +3,19 @@ from typing import Literal
 
 import httpx2
 
+from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked
 
 _REVIEWS = "/api/admin/connector-deletion-reviews"
+_ACTION_REVIEWS = "/api/admin/action-reviews"
 _Kind = Literal["downstream_mcp", "portable"]
+
+
+def workspace_client(runtime_endpoints: RuntimeEndpoints) -> httpx2.Client:
+    return httpx2.Client(
+        base_url=runtime_endpoints.api_base_url, timeout=30,
+        headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"},
+    )
 
 
 def _workspace_headers() -> dict[str, str]:
@@ -15,6 +24,27 @@ def _workspace_headers() -> dict[str, str]:
         "Sec-Fetch-Site": "same-origin",
         "X-Umbod-Web-Request": "1",
     }
+
+
+def prepare_group_deletion(client: httpx2.Client, group_id: str, revision: int) -> httpx2.Response:
+    return client.post(_ACTION_REVIEWS, headers=_workspace_headers(), json={
+        "operation": "delete_group", "group_id": group_id, "expected_revision": revision,
+    })
+
+
+def delete_group(client: httpx2.Client, group_id: str) -> None:
+    groups = checked(client.get("/api/admin/groups"))["groups"]
+    group, = (item for item in groups if item["group_id"] == group_id)
+    review = checked(prepare_group_deletion(client, group_id, group["revision"]))
+    assert review["operation"] == "delete_group" and review["status"] == "pending"
+    assert review["target"] == {key: group[key] for key in ("group_id", "label", "revision")}
+    interaction_id = review["interaction_id"]
+    result = checked(client.post(
+        f"{_ACTION_REVIEWS}/{interaction_id}/decision", headers=_workspace_headers(), json={"decision": "approve"},
+    ))
+    assert result["interaction_id"] == interaction_id
+    assert result["status"] == "completed" and result["mutation"] == "completed"
+    assert result["receipt"] == {"group_id": group_id, "deleted": True}
 
 
 def prepare_deletion(client: httpx2.Client, kind: _Kind, connector_id: str) -> httpx2.Response:

@@ -4,7 +4,8 @@ import { createFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-sup
 import { overviewFixture, setupFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
 import { InMemoryPersonalServerDiscovery } from '#lib/admin/personal-mcp-servers/discovery.test-support.js';
 import PersonalOAuthReview from './PersonalOAuthReview.svelte';
-import { BrowserDecisionMarkers } from './infrastructure/decision-markers.js';
+import { stubDecisionLocks } from '../standalone-setup/decision-locks.test-support.js';
+import { BrowserDecisionMarkers } from '../standalone-setup/decision-markers.js';
 import { createPersonalReviewState } from './create-review-state.js';
 import { PersonalReviewState } from './review-state.svelte.js';
 import { boundReview, type Pending, type PersonalReviews } from './domain/review.js';
@@ -65,12 +66,7 @@ async function show(state: PersonalReviewState): Promise<void> {
 }
 
 beforeEach((): void => {
-  vi.stubGlobal('navigator', { locks: {
-    request: (name: string, ...args: [LockGrantedCallback<unknown>] | [LockOptions, LockGrantedCallback<unknown>]): Promise<unknown> => {
-      const grant = args.length === 1 ? args[0] : args[1];
-      return Promise.resolve(grant({ name, mode: 'exclusive' }));
-    }
-  } });
+  stubDecisionLocks();
 });
 
 afterEach(async (): Promise<void> => {

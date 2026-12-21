@@ -1,9 +1,12 @@
-from umbod.review_descriptors import DELETION, PERSONAL_OAUTH, ReviewDescriptor
+from umbod.review_descriptors import ACTION_REVIEW, DELETION, PERSONAL_OAUTH, ReviewDescriptor
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
 
 
 def browser_html(descriptor: ReviewDescriptor) -> str:
-    return {DELETION: "<html>Review</html>", PERSONAL_OAUTH: "<html>Personal review</html>"}[descriptor]
+    return {
+        DELETION: "<html>Review</html>", PERSONAL_OAUTH: "<html>Personal review</html>",
+        ACTION_REVIEW: "<html>Action review</html>",
+    }[descriptor]
 
 
 class WorkspaceVerifier:

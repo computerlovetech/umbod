@@ -11,6 +11,7 @@ import pytest_asyncio
 from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 
+from live_runtime_tests.support.deletion import delete_group
 from live_runtime_tests.support.filesystem.contracts import (
     FILESYSTEM, STRUCTURAL_ROOT, checked_summary, file_resource_uri,
     sharing_write_payload, tool_payload, wait_for_filesystem_tools,
@@ -61,8 +62,7 @@ async def sharing_runtime(home_runtime: HomeRuntime) -> AsyncIterator[SharingRun
                 cleared = replace_access(runtime.api, node_id, recipient_type, [])
                 assert cleared.status_code == 200, cleared.text
         if not group_existed:
-            removed = runtime.api.request("DELETE", "/api/admin/groups", json={"group_id": "admin"})
-            assert removed.status_code == 204
+            delete_group(runtime.api, "admin")
 
 
 @pytest.mark.asyncio

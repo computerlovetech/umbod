@@ -35,6 +35,7 @@ SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=4, name="sqlite_skill_source_setups"),
     Revision(version=5, name="sqlite_personal_tool_catalogue"),
     Revision(version=6, name="sqlite_connector_deletion_reviews"),
+    Revision(version=7, name="sqlite_administrator_action_reviews"),
 )
 
 
@@ -91,6 +92,18 @@ async def _create_connector_deletion_reviews(connection: Connection) -> None:
     await connection.execute(_REVIEW_CONNECTOR.statement)
 
 
+_REVIEW_TARGET = BaselineIndex(
+    "administrator_action_reviews_target_idx", "administrator_action_reviews", ("target_key",), False
+)
+
+
+async def _migrate_action_reviews(connection: Connection) -> None:
+    await connection.execute("ALTER TABLE connector_deletion_reviews RENAME TO administrator_action_reviews")
+    await connection.execute("ALTER TABLE administrator_action_reviews RENAME COLUMN connector_id TO target_key")
+    await connection.execute("DROP INDEX connector_deletion_reviews_connector_idx")
+    await connection.execute(_REVIEW_TARGET.statement)
+
+
 async def _create_personal_tool_catalogue(connection: Connection) -> None:
     await connection.execute(V5_PERSONAL_TOOL_CATALOGUE)
     await connection.execute(V5_DATA_MIGRATIONS)
@@ -133,7 +146,7 @@ class SQLiteCurrentSchemaPreparation:
 
     async def _migrate_locked(self) -> tuple[Revision, ...]:
         async with self._database.schema_connection() as connection:
-            baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews = SQLITE_REVISIONS
+            baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions = SQLITE_REVISIONS
             applied = await apply_migrations(
                 SQLiteMigrationHistory(connection),
                 (
@@ -147,10 +160,11 @@ class SQLiteCurrentSchemaPreparation:
                     Migration(setups, lambda: _create_skill_source_setups(connection)),
                     Migration(catalogue, lambda: _create_personal_tool_catalogue(connection)),
                     Migration(reviews, lambda: _create_connector_deletion_reviews(connection)),
+                    Migration(actions, lambda: _migrate_action_reviews(connection)),
                 ),
             )
             await validate_current_schema(
-                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY, _REVIEW_CONNECTOR)
+                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY, _REVIEW_TARGET)
             )
             await backfill_group_instance_reservations(connection)
         return applied

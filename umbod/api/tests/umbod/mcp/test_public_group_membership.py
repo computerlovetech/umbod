@@ -418,7 +418,7 @@ async def test_public_mcp_uses_one_live_snapshot_across_access_adapters(
                 captured = downstream.capture()
                 assert captured.allows("connector", "read")
                 assert not captured.allows("connector", "other-claim")
-                await groups.delete_group("internal")
+                await set_mappings(settings_service, (ProviderGroupMapping(external_value="external", group_id="a-team"),))
                 await membership.on_message(context, check_nested_snapshot)
                 assert get_allowed_connector_tool_refs().allows(ConnectorToolRef("connector", "read"))
                 personal = await McpPersonalCallerProvider(settings, server).get_caller()
@@ -453,11 +453,11 @@ async def test_public_mcp_uses_one_live_snapshot_across_access_adapters(
 
             context = MiddlewareContext(message=None, method="tools/list")
             await membership.on_message(context, check_no_membership)
-            saved = await set_mappings(settings_service, (
+            await set_mappings(settings_service, (
                 _GROUP_RULE, ProviderGroupMapping(external_value="external", group_id="a-team"),
             ))
             await membership.on_message(context, check_snapshot)
-            await groups.delete_group("a-team")
+            saved = await set_mappings(settings_service, ())
             await membership.on_message(context, check_no_membership)
             await reset_mappings(settings_service, saved)
             await membership.on_message(context, check_no_membership)

@@ -2,6 +2,8 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.filesystem.models import (
     AccessGrant,
     Ownership,
@@ -67,11 +69,10 @@ async def test_group_acl_from_any_issuer_blocks_group_deletion_but_user_acl_does
             recursive=False,
         )
     )
-    groups = create_group_management(database)
 
-    assert await groups.delete_group("team") == GroupInUse()
+    assert await delete_group(database, "team") == GroupInUse()
     await access.remove_grant(node_id, group)
-    assert await groups.delete_group("team") is None
+    assert await delete_group(database, "team") == GroupDeleted()
 
 
 @pytest.mark.asyncio
@@ -86,7 +87,7 @@ async def test_group_ownership_alone_blocks_group_deletion(
         )
     )
 
-    assert await create_group_management(database).delete_group("team") == GroupInUse()
+    assert await delete_group(database, "team") == GroupInUse()
 
 
 @pytest.mark.asyncio
@@ -160,6 +161,6 @@ async def test_malformed_group_acl_aborts_deletion(
         await session.upsert(GRANT_TABLE, UpsertCommand(key=key, row=corrupt))
 
     with pytest.raises(PersistenceDecodingError):
-        await groups.delete_group("team")
+        await delete_group(database, "team")
 
     assert [group.group_id for group in await groups.list_groups()] == ["team"]

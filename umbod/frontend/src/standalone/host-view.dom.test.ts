@@ -1,5 +1,6 @@
+import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
 import { afterEach, expect, test, vi } from 'vitest';
-import { completed, pending, reference } from '#lib/components/deletion-review/review.test-support.js';
+import { completed, groupReview, pending, reference } from '#lib/components/deletion-review/review.test-support.js';
 import type { SetupHost } from '#lib/components/standalone-setup/setup-host.js';
 import { HostView } from './host-view.js';
 
@@ -33,6 +34,7 @@ function result(payload: unknown, operation = 'delete_connector'): { structuredC
 let view: HostView;
 afterEach((): void => {
   view.clear();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -42,6 +44,7 @@ function start(pin: string): {
   send: ReturnType<typeof vi.fn<typeof fetch>>;
 } {
   const execute = vi.fn<SetupHost['execute']>().mockResolvedValue(undefined);
+  stubDecisionLocks();
   const send = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...pending(), mechanism: 'embedded_review' }));
   vi.stubGlobal('fetch', send);
   vi.stubGlobal('origin', location.origin);
@@ -87,6 +90,20 @@ test.each([
   expect(open).toHaveBeenCalledExactlyOnceWith(url);
   expect(execute).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
+});
+
+test('group handoffs reject connector responses and load only the matching embedded group', async (): Promise<void> => {
+  const { send, execute } = start(location.origin);
+  view.show(result(deletion, 'delete_group'));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Review unavailable'));
+  expect(document.body.textContent).not.toContain('calendar');
+  send.mockResolvedValueOnce(Response.json({ ...groupReview('team', '<img src=x>', 7), mechanism: 'embedded_review' }));
+  view.show(result(deletion, 'delete_group'));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Permanently delete group'));
+  expect(document.body.textContent).toContain('<img src=x>');
+  expect(document.querySelector('img')).toBeNull();
+  expect(send).toHaveBeenLastCalledWith(`/api/admin/action-reviews/${id}`, expect.objectContaining({ method: 'GET' }));
+  expect(execute).not.toHaveBeenCalled();
 });
 
 test('personal preparation and recovery use the private proposal route, never the setup bridge', async (): Promise<void> => {
@@ -171,6 +188,7 @@ test('redelivery after an ambiguous decision and pending reconciliation remains 
   view.show(result({ ...deletion, interaction_id: other }));
   await vi.waitFor(() => expect(document.body.textContent).toContain('Permanently delete connector'));
   view.clear();
+  view = new HostView(document.body, { execute: vi.fn(), open: vi.fn() }, location.origin);
   view.show(result(deletion));
   await vi.waitFor(() => expect(document.body.textContent).toContain('calendar'));
   const buttons = [...document.querySelectorAll('button')];

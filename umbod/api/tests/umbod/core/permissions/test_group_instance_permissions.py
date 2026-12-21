@@ -2,6 +2,7 @@ import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.connector_permissions import permission_grants
+from tests.support.groups import delete_group
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
@@ -30,7 +31,7 @@ async def test_instance_reader_does_not_follow_permissions_to_a_replacement_grou
         await groups.register_group(register)
         original = await lookup.find_group_instance(group_id)
         assert original is not None
-        await groups.delete_group(group_id)
+        await delete_group(runtime.database, group_id)
         await groups.register_group(register)
         replacement = await lookup.find_group_instance(group_id)
         assert replacement is not None

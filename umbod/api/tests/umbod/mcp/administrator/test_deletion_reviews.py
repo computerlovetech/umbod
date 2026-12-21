@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastmcp import Client, Context
 from jsonschema import Draft202012Validator
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, InputRequiredResult
 
 from tests.support.tool_exposure import seed_provider_exposure
@@ -17,6 +18,7 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from .test_application import application, application_settings, telemetry as telemetry, transport
 from .test_connector_deletion import APPROVE, DELETE, KEY, _present, _unexpected_prompt
+from .test_group_operations import CREATE, DELETE as DELETE_GROUP, GROUP_ID, groups
 from .test_publication import DOWNSTREAM, configure_downstream, publication, register_downstream
 
 
@@ -92,13 +94,49 @@ async def test_browser_handoff_is_deduplicated_and_polling_only_reads_the_author
                 assert private not in repr((pending.content, pending.structured_content, result.model_dump_json()))
         assert await _present(client, DOWNSTREAM)
         reviews = create_deletion_reviews(shared_persistence.database)
-        await reviews.decide_gui(identifier, ReviewActor(subject="second-admin", issuer="example"), ReviewDecision.APPROVE)
+        await reviews.decide_gui(
+            identifier, ReviewActor(subject="second-admin", issuer="example"), ReviewDecision.APPROVE, operation="delete_connector",
+        )
         completed = await client.call_tool("admin_inspect", {"request": query})
         Draft202012Validator(schemas["admin_inspect"]).validate(completed.structured_content)
         outcome = completed.structured_content["result"]["result"]
         assert outcome["status"] == outcome["mutation"] == "completed"
         assert outcome["receipt"] == RECEIPT
         assert not await _present(client, DOWNSTREAM)
+
+
+async def test_group_continuation_rejects_another_purpose_or_revision_even_after_completion(
+    telemetry: McpTelemetryDependencies, browser_settings: AppConfig,
+) -> None:
+    key = "admin_delete_group_approval"
+    async with (
+        application(browser_settings, telemetry) as app,
+        Client(transport(app, browser_settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+    ):
+        await client.call_tool("admin_apply", {"request": CREATE})
+        pending = await client.session.call_tool("admin_apply", {"request": DELETE_GROUP}, allow_input_required=True)
+        assert isinstance(pending, InputRequiredResult) and pending.request_state
+        assert set(pending.input_requests) == {key}
+
+        async def resume(request: dict[str, Any]) -> CallToolResult:
+            response = await client.session.call_tool(
+                "admin_apply", {"request": request}, request_state=pending.request_state,
+                input_responses={key: APPROVE}, allow_input_required=True,
+            )
+            assert isinstance(response, CallToolResult)
+            return response
+
+        changed = {**DELETE_GROUP, "expected_revision": 2}
+        for mismatch in (DELETE, changed):
+            with pytest.raises(MCPError, match="Invalid or expired requestState"):
+                await resume(mismatch)
+        assert await groups(client)
+        approved = await resume(DELETE_GROUP)
+        assert approved.structured_content["result"]["result"] == {"group_id": GROUP_ID, "deleted": True}
+        assert not await groups(client)
+        with pytest.raises(MCPError, match="Invalid or expired requestState"):
+            await resume(changed)
+        assert (await resume(DELETE_GROUP)).structured_content == approved.structured_content
 
 
 async def test_native_pending_attempt_blocks_second_prompt_or_browser_and_replay_recovers_only_receipt(
@@ -192,6 +230,7 @@ async def test_interruption_after_nonce_consumption_never_authorizes_a_retry(
         review = inspected.structured_content["result"]["result"]
         assert review["status"] == "indeterminate" and review["mutation"] == "unknown"
         assert review["next_action"] == "inspect_before_retry" and not review.get("receipt")
+        assert identifier in repr(failed.content)
         assert len(inserted) == 1
         assert await DatabaseApprovalNonceStore(shared_persistence.database).consume(inserted[0])
         for response in (failed, replay, duplicate):

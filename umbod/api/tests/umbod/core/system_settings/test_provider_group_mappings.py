@@ -10,7 +10,8 @@ from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory
 from tests.support.provider_group_mappings import set_mappings
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
-from umbod.core.persistence import Database, TransactionMode
+from umbod.core.groups.stores.schema import GROUP_TABLE, GROUP_ID
+from umbod.core.persistence import Database, DeleteQuery, Equals, TransactionMode
 from umbod.core.system_settings import SettingsPermissionDenied, SettingsSource
 from umbod.core.system_settings.provider_group_mappings import (
     EditProviderGroupMappings,
@@ -105,7 +106,8 @@ async def test_unregistered_survivor_identified_by_original_index(
     service: ProviderGroupMappingsService, database: Database
 ) -> None:
     saved = await set_mappings(service, (_RULE, _SECOND))
-    await create_group_management(database).delete_group("other")
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        assert await session.delete(GROUP_TABLE, DeleteQuery(Equals(GROUP_ID, "other")))
     edit = EditProviderGroupMappings(
         operation="edit", expected_revision=saved.revision, remove=(_RULE,), add=(_THIRD,)
     )

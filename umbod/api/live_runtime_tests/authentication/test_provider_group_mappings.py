@@ -9,6 +9,7 @@ import httpx2
 import pytest
 from fastmcp import Client
 
+from live_runtime_tests.support.deletion import delete_group
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.filesystem.contracts import FILESYSTEM, checked_summary, tool_payload, wait_for_filesystem_tools
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN, caller_namespaces
@@ -27,10 +28,6 @@ def caller_api(resources: ExitStack, url: str, bearer: str) -> httpx2.Client:
     return resources.enter_context(httpx2.Client(
         base_url=url, headers={"Authorization": "Bearer " + bearer}, timeout=30,
     ))
-
-
-def delete_group(admin: httpx2.Client, group_id: str) -> None:
-    checked(admin.request("DELETE", GROUPS, json={"group_id": group_id}), 204)
 
 
 def delete_namespace(admin: httpx2.Client, namespace: dict[str, Any]) -> None:

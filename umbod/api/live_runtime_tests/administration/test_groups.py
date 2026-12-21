@@ -1,12 +1,12 @@
 from uuid import uuid4
 
-import httpx2
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.deletion import delete_group, prepare_group_deletion, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_signed_identity
 
 
 def registered_group(group_id: str) -> dict[str, object]:
@@ -17,7 +17,7 @@ def registered_group(group_id: str) -> dict[str, object]:
 def test_shared_group_dot_segment_ids_use_body_and_query_operations(
     runtime_endpoints: RuntimeEndpoints, group_id: str,
 ) -> None:
-    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with workspace_client(runtime_endpoints) as client:
         registered = client.post("/api/admin/groups", json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         try:
@@ -28,15 +28,14 @@ def test_shared_group_dot_segment_ids_use_body_and_query_operations(
             assert permissions.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
             patch_connector_grants(client, group_id, {"connectors": [{"connector_id": "unused", "permission_status": "disabled"}]})
         finally:
-            removed = client.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
-            assert removed.status_code == 204, removed.text
+            delete_group(client, group_id)
 
 
 def test_shared_catalogue_preserves_exact_group_ids_with_slashes(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = " shared/" + uuid4().hex + " "
-    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with workspace_client(runtime_endpoints) as client:
         registered = client.post("/api/admin/groups", json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         try:
@@ -45,15 +44,14 @@ def test_shared_catalogue_preserves_exact_group_ids_with_slashes(
             assert registered_group(group_id) in catalogue.json()["groups"]
             assert group_id.strip() not in [group["group_id"] for group in catalogue.json()["groups"]]
         finally:
-            removed = client.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
-            assert removed.status_code == 204, removed.text
+            delete_group(client, group_id)
 
 
 def test_shared_group_registration_rejects_untrusted_cookie_mutation(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = "shared-csrf-" + uuid4().hex
-    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with workspace_client(runtime_endpoints) as client:
         rejected = client.post("/api/admin/groups", json={"group_id": group_id}, headers={
             "Cookie": "web-session=runtime-test", "Origin": "https://untrusted.invalid",
         })
@@ -68,7 +66,7 @@ def test_shared_group_registration_and_independent_connector_usage(
 ) -> None:
     group_id = "shared-connector-" + uuid4().hex
     groups_path = "/api/admin/groups"
-    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with workspace_client(runtime_endpoints) as client:
         original_policy = client.get("/api/admin/filesystem/namespaces")
         assert original_policy.status_code == 200, original_policy.text
         target_path = "/api/admin/permissions/assignable-targets?include=exposure"
@@ -95,8 +93,8 @@ def test_shared_group_registration_and_independent_connector_usage(
             assert saved["policy"]["mode"] == "direct"
             assert saved["policy"]["groups"][group_id] == {"mode": "deferred"}
             assert saved["revision"] == revision + 1
-            blocked = client.request("DELETE", groups_path, json={"group_id": group_id})
-            assert blocked.status_code == 409, blocked.text
+            blocked = prepare_group_deletion(client, group_id, 1)
+            assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "group_in_use"
             policy = client.get("/api/admin/filesystem/namespaces")
             assert policy.status_code == 200, policy.text
             assert policy.json() == original_policy.json()
@@ -107,8 +105,7 @@ def test_shared_group_registration_and_independent_connector_usage(
                 "exposures": [{"connector_id": connector_id, "expected_revision": latest["revision"], "mode": "inherit"}],
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             })
-            removed = client.request("DELETE", groups_path, json={"group_id": group_id})
-            assert removed.status_code == 204, removed.text
+            delete_group(client, group_id)
 
 
 def test_shared_group_registration_and_independent_filesystem_usage(
@@ -117,7 +114,7 @@ def test_shared_group_registration_and_independent_filesystem_usage(
     group_id = "shared-group-" + uuid4().hex
     groups_path = "/api/admin/groups"
     namespace_path = "/api/admin/filesystem/namespaces"
-    with httpx2.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
+    with workspace_client(runtime_endpoints) as client:
         registered = client.post(groups_path, json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
         namespace: dict[str, object] | None = None
@@ -136,14 +133,16 @@ def test_shared_group_registration_and_independent_filesystem_usage(
             })
             assert created.status_code == 201, created.text
             namespace = created.json()
-            assert client.request("DELETE", groups_path, json={"group_id": group_id}).status_code == 409
+            blocked = prepare_group_deletion(client, group_id, 1)
+            assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "group_in_use"
             reduced = client.put(namespace_path + "/" + str(namespace["id"]), json={
                 "name": namespace["name"], "expected_revision": namespace["revision"],
                 "groups": [{"group_id": group_id, "access": "read"}],
             })
             assert reduced.status_code == 200, reduced.text
             namespace = reduced.json()
-            assert client.request("DELETE", groups_path, json={"group_id": group_id}).status_code == 409
+            blocked = prepare_group_deletion(client, group_id, 1)
+            assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "group_in_use"
             for query in (connector_query, capability_query):
                 assignments = client.get(grants_path, params=query)
                 assert assignments.status_code == 200
@@ -155,6 +154,5 @@ def test_shared_group_registration_and_independent_filesystem_usage(
                     "name": current["name"], "expected_revision": current["revision"], "groups": [],
                 })
                 assert cleared.status_code == 200, cleared.text
-            removed = client.request("DELETE", groups_path, json={"group_id": group_id})
-            assert removed.status_code == 204, removed.text
+            delete_group(client, group_id)
         assert group_id not in [group["group_id"] for group in client.get(groups_path).json()["groups"]]

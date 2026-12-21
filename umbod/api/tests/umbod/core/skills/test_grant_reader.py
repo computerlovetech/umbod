@@ -4,8 +4,10 @@ import pytest
 
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.group_grants import GroupGrant
-from umbod.core.groups.stores.composition import create_group_management
+
 from umbod.core.persistence import Database, TransactionMode, UpsertCommand
 from umbod.core.skills.grant_reader import resolve_skill_group_grant_reader
 from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE, SkillGroupGrantRow
@@ -63,7 +65,7 @@ async def test_legacy_reader_ignores_orphan_grants_for_unregistered_instances(
 ) -> None:
     source = await configure_skill_source(database)
     group = await register_skill_group(database, "team")
-    assert await create_group_management(database).delete_group(group.group_id) is None
+    assert await delete_group(database, group.group_id) == GroupDeleted()
     replacement = await register_skill_group(database, group.group_id)
     unregistered_ids = (group.instance_id, uuid4().hex)
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

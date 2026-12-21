@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from tests.support.groups import delete_group
 from umbod.core.filesystem import AccessGrant, NodeKind, NodeMetadata, Ownership, Permission, Principal, PrincipalType, SYSTEM_ROOT_OWNER
 from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable, StorageFailure
 from umbod.core.filesystem.authorization import AuthorizationService, PermissionDenied, VerifiedIdentityResolver
@@ -175,7 +176,7 @@ async def test_management_conflicts_and_management_is_not_content_access(filesys
         create_filesystem_namespace_management(database=database, issuer="")
     with pytest.raises(PolicyConflict):
         await management.create(CreateSharedNamespace(name=view.name, groups=[]))
-    assert await create_group_management(database).delete_group("team") == GroupInUse()
+    assert await delete_group(database, "team") == GroupInUse()
     command = SaveSharedNamespace(expected_revision=1, name="Changed", groups=[])
     results = await asyncio.gather(management.save(view.id, command), management.save(view.id, command), return_exceptions=True)
     assert sum(isinstance(result, PolicyRevisionConflict) for result in results) == 1

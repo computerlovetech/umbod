@@ -25,6 +25,7 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 - [OAuth failover](./verify_replica_oauth.py) — Starts Personal sign-in on one Pod, finishes on the survivor and checks replay rejection on the replacement.
 - [setup_s3_runtime.py](./setup_s3_runtime.py) — Test-only MinIO S3 storage, Secret, SDK bucket provisioning and in-cluster object inspection.
 - [setup_personal_runtime.py](./setup_personal_runtime.py) — Verified-user runtime setup.
+- [Workspace deletion helpers](../../api/live_runtime_tests/support/deletion.py) — Signed group and connector cleanup through authenticated review and approval.
 - [Live tool exposure](../../api/live_runtime_tests/support/exposure.py) — Changes connector discovery through the admin API and checks running MCP workers.
 - [values.yaml](./values.yaml) — Deploys the test suite with raw analytics archiving and a separate administrator endpoint.
 - [connector](./connector/) — Runtime connector fixture.
@@ -41,5 +42,5 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 - [Private MCP fixture run](./run.sh) — From the repo root: `UMBOD_TEST_MCP_PRIVATE_NETWORK=true bash umbod/tests/kind-runtime/run.sh` exercises the RFC1918 fixture alias.
 - [Personal OAuth execution live coverage](../../api/live_runtime_tests/personal/test_mcp_execution.py) — Shared confidential registrations and owner isolation across workers.
 - [S3 live coverage](../../api/live_runtime_tests/filesystem/test_s3.py) — Real-network multipart, publication, worker independence and immutable object checks.
-- [Administrator MCP live coverage](../../api/live_runtime_tests/mcp/test_administrator_hosting.py) — Verified admin success, public exclusion and member denial; UMBOD_TEST_ADMIN_MCP_URL overrides the default separate endpoint.
+- [Administrator MCP live coverage](../../api/live_runtime_tests/mcp/test_administrator_hosting.py) — Verified admin access, public exclusion, member denial and cross-worker connector and group deletion receipts.
 - [Analytics live coverage](../../api/live_runtime_tests/telemetry/test_telemetry_analytics.py) — Dashboard Activity over authenticated exports, normalization and exclusion of unowned records.

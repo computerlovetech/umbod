@@ -84,14 +84,6 @@ export function boundReview(reference: Reference): typeof review {
 
 export type Save = PersonalSaveResult | { outcome: 'rejected'; message: string };
 
-export type DecisionMarker = { target: string; value: string };
-
-export interface DecisionMarkers {
-  pending(setupId: string): DecisionMarker | undefined;
-  begin(setupId: string, expiresAt: string, target: string, signal: AbortSignal): Promise<DecisionMarker | undefined>;
-  clear(setupId: string, marker: DecisionMarker): Promise<boolean>;
-}
-
 export interface PersonalReviews {
   discovery: PersonalServerDiscovery;
   inspect(reference: Reference, signal: AbortSignal): Promise<Review>;

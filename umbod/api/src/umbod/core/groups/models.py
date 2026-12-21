@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import (
     ConfigDict,
@@ -9,6 +9,7 @@ from pydantic import (
     field_validator,
 )
 
+from umbod.core.tool_exposure import Exposure
 from umbod.proxies import Model
 
 
@@ -69,19 +70,25 @@ class UpdateGroupMetadata(Model):
     expected_revision: GroupRevision
 
 
+type GroupDeletionCode = Literal[
+    "group_not_found", "group_revision_conflict", "group_in_use", "group_mapped", "group_deletion_check_unavailable",
+]
+
+
 @dataclass(frozen=True, slots=True)
 class GroupInUse:
+    code: ClassVar[GroupDeletionCode] = "group_in_use"
     message: ClassVar[str] = "Remove group permissions and ownership before deleting this group."
 
 
 @dataclass(frozen=True, slots=True)
 class GroupNotFound:
-    pass
+    code: ClassVar[GroupDeletionCode] = "group_not_found"
 
 
 @dataclass(frozen=True, slots=True)
 class GroupRevisionConflict:
-    pass
+    code: ClassVar[GroupDeletionCode] = "group_revision_conflict"
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,11 +98,13 @@ class GroupAlreadyExists:
 
 @dataclass(frozen=True, slots=True)
 class GroupMapped:
+    code: ClassVar[GroupDeletionCode] = "group_mapped"
     message: ClassVar[str] = "Remove this group from the live provider group overrides before deleting it."
 
 
 @dataclass(frozen=True, slots=True)
 class GroupDeletionCheckUnavailable:
+    code: ClassVar[GroupDeletionCode] = "group_deletion_check_unavailable"
     message: ClassVar[str] = "Could not check the provider group overrides."
 
 
@@ -113,6 +122,7 @@ class GroupDeleted:
 class PreparedGroupDeletion:
     group: Group
     instance_id: GroupInstanceId = field(repr=False)
+    exposure_overrides: tuple[tuple[str, Exposure], ...] = field(default=(), repr=False)
 
 
 GroupDeletionPolicyRejection = GroupMapped | GroupDeletionCheckUnavailable

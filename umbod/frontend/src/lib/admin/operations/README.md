@@ -12,7 +12,7 @@ description: "Typed browser mutation dispatch for administration forms."
 - [connectors.ts](./connectors.ts) — Native saves and optional checks with separate revision-aware feedback.
 - [contracts.ts](./contracts.ts) — Operation results and failures.
 - [downstream-mcp-connectors.ts](./downstream-mcp-connectors.ts) — Saves shared MCP connection and metadata edits in one PUT, keeping metadata-only PATCH and discovery independent.
-- [group-permissions.ts](./group-permissions.ts) — Permission group registration and deletion forms.
+- [group-permissions.ts](./group-permissions.ts) — Permission group registration form.
 - [operation-state.svelte.ts](./operation-state.svelte.ts) — Submission feedback state.
 - [operation-state.test.ts](./operation-state.test.ts) — Feedback lifetime tests.
 - [operations.test.ts](./operations.test.ts) — Mutation handler tests.

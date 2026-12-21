@@ -11,6 +11,8 @@ from pydantic import TypeAdapter, ValidationError
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.administrator import (
     AdministratorAccess,
     AdministratorAccessDenied,
@@ -148,11 +150,10 @@ async def test_exact_grants_block_deletion_and_stale_group_instances_cannot_muta
     assignment = _skill_assignment(target)
     skills = DatabaseSkillGrantService(database)
     writer = ResourceAdministratorGrantWriter(skills)
-    management = create_group_management(database)
     assert await writer.grant(group, assignment) == "applied"
-    assert await management.delete_group(group.group_id) == GroupInUse()
+    assert await delete_group(database, group.group_id) == GroupInUse()
     assert await writer.revoke(group, assignment) == "applied"
-    assert await management.delete_group(group.group_id) is None
+    assert await delete_group(database, group.group_id) == GroupDeleted()
     replacement = await register_skill_group(database, group.group_id)
     assert replacement.instance_id != group.instance_id
     assert await skills.grant(replacement, target) is True

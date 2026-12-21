@@ -15,6 +15,7 @@ from umbod.core.filesystem.stores.access_control import DatabaseAccessControl
 from tests.support.admin_applications import admin_application
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
+from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp, REVIEWS
 from umbod.core.groups import Group, GroupManagementService
 from umbod.rest.groups import router as groups_router
 from umbod.rest.groups.deps import get_group_management
@@ -92,6 +93,8 @@ def test_complete_group_list_has_no_page_limit_or_redundant_reads(client: TestCl
 
 def test_admin_collection_openapi(client: TestClient) -> None:
     paths = client.get("/api/admin/openapi.json").json()["paths"]
+    assert "delete" not in paths["/groups"]
+    assert set(paths["/action-reviews"]) == {"post"}
     for path, legacy, item in (
         ("/groups", "GroupListResponse", "Group"),
         ("/skill-sources", "SkillSourceList", "SkillSourceResponse"),
@@ -156,10 +159,11 @@ def test_shared_registration_is_exact_and_idempotent(
     assert grants.json() == {"group_id": "team", "resource_kind": "all", "grants": []}
 
 
-def test_deleting_an_unknown_group_is_idempotent(client: TestClient) -> None:
-    response = client.request("DELETE", "/api/admin/groups", json={"group_id": "unknown"})
-    assert response.status_code == 204
-    assert response.content == b""
+def test_deleting_an_unknown_group_has_no_review(client: TestClient) -> None:
+    response = GroupDeletionHttp(client, "unknown").prepare()
+    assert response.status_code == 404
+    assert response.json() == {"detail": {"code": "group_not_found"}}
+    assert response.headers["cache-control"] == "no-store"
     assert client.get("/api/admin/groups").json() == {"groups": []}
 
 
@@ -185,12 +189,7 @@ def test_body_deletion_and_query_permissions_preserve_exact_identifiers(
     assert client.get("/api/admin/groups").json() == {
         "groups": [group_record(group_id)]
     }
-    assert (
-        client.request(
-            "DELETE", "/api/admin/groups", json={"group_id": group_id}
-        ).status_code
-        == 204
-    )
+    GroupDeletionHttp(client, group_id).complete()
     assert client.get("/api/admin/groups").json() == {"groups": []}
 
 
@@ -231,20 +230,42 @@ def test_observed_empty_identifier_supports_query_reads_and_body_deletion(
         "resource_kind": "all",
         "grants": [],
     }
-    assert (
-        client.request(
-            "DELETE", "/api/admin/groups", json={"group_id": ""}
-        ).status_code
-        == 409
-    )
+    assert GroupDeletionHttp(client, "").prepare().status_code == 409
     client.portal.call(policies.remove_grant, grant.node_id, grant.principal)
-    assert (
-        client.request(
-            "DELETE", "/api/admin/groups", json={"group_id": ""}
-        ).status_code
-        == 204
-    )
+    GroupDeletionHttp(client, "").complete()
     assert client.get("/api/admin/groups").json() == {"groups": []}
+
+
+def test_only_the_reviewed_revision_can_be_deleted(client: TestClient) -> None:
+    group = {"group_id": " Ops/ ", "label": "Team"}
+    client.post("/api/admin/groups", json=group).raise_for_status()
+    review = GroupDeletionHttp(client, group["group_id"])
+    bypass = client.request("DELETE", "/api/admin/groups", json={"group_id": group["group_id"]}, headers=review.headers)
+    assert bypass.status_code == 405
+    stale = review.prepare(revision=2)
+    assert stale.status_code == 409 and stale.json() == {"detail": {"code": "group_revision_conflict"}}
+    prepared = review.prepare().raise_for_status().json()
+    assert prepared["target"] == {**group, "revision": 1}
+    assert prepared["operation"] == "delete_group" and prepared["mechanism"] == "browser_review"
+    assert prepared["receipt"] is None and prepared["status"] == "pending"
+    path = f"{REVIEWS}/{prepared['interaction_id']}"
+    cancelled = client.post(path + "/decision", headers=review.headers, json={"decision": "cancel"}).json()
+    assert cancelled["status"] == "cancelled" and cancelled["receipt"] is None
+    assert client.post(path + "/decision", headers=review.headers, json={"decision": "approve"}).json() == cancelled
+    assert client.get(path).json() == cancelled
+    assert client.get("/api/admin/groups").json()["groups"] == [{**group, "description": "", "revision": 1}]
+
+
+def test_group_review_requires_a_strict_target_and_revision(client: TestClient) -> None:
+    review = GroupDeletionHttp(client, "team")
+    target = {"operation": "delete_group", "group_id": "team", "expected_revision": 1}
+    for change in (
+        {"expected_revision": True}, {"expected_revision": "1"}, {"expected_revision": 0},
+        {"operation": "delete_connector"}, {"instance_id": "private-value"}, {"decision": "approve"},
+    ):
+        response = client.post(REVIEWS, headers=review.headers, json={**target, **change})
+        assert response.status_code == 422
+        assert response.json() == {"detail": {"code": "invalid_action_review_request"}}
 
 
 def test_metadata_roundtrip_conflict_and_missing(client: TestClient) -> None:
@@ -324,11 +345,9 @@ def test_filesystem_reference_blocks_group_deletion(client: TestClient) -> None:
     )
     assert response.status_code == 201
     assert client.get("/api/admin/groups").json() == {"groups": [group_record("filesystem-only")]}
-    rejected = client.request("DELETE", "/api/admin/groups", json={"group_id": "filesystem-only"})
+    rejected = GroupDeletionHttp(client, "filesystem-only").prepare()
     assert rejected.status_code == 409
-    assert rejected.json() == {
-        "detail": "Remove group permissions and ownership before deleting this group."
-    }
+    assert rejected.json() == {"detail": {"code": "group_in_use"}}
     assert client.get("/api/admin/groups").json() == {"groups": [group_record("filesystem-only")]}
 
 
@@ -349,7 +368,6 @@ def test_stale_namespace_save_does_not_register_rejected_group(client: TestClien
     [
         ("post", "/api/admin/groups"),
         ("put", "/api/admin/groups"),
-        ("delete", "/api/admin/groups"),
         ("patch", "/api/admin/permissions/group-grants?group_id=."),
     ],
 )
@@ -385,12 +403,7 @@ def test_unauthenticated_group_routes_reject_requests() -> None:
             == 401
         )
         assert client.put("/api/admin/groups", json={}).status_code == 401
-        assert (
-            client.request(
-                "DELETE", "/api/admin/groups", json={"group_id": "."}
-            ).status_code
-            == 401
-        )
+        assert GroupDeletionHttp(client, ".").prepare().status_code == 404
         assert (
             client.get(
                 "/api/admin/permissions/group-grants", params={"group_id": "."}

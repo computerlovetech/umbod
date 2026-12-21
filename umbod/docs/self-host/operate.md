@@ -87,6 +87,10 @@ These commands use persistent SQLite or PostgreSQL. Exit code 2 indicates invali
 
 Revision 1 establishes the baseline for new and supported unversioned databases. Revision 2 indexes directory lookups without rewriting file records. SQLite indexes parent and name together. PostgreSQL uses a hash index on the parent ID so long filenames cannot exceed the index entry size limit. Building the index can block writes; allow time and disk space for the build before restarting services. Newer or divergent histories block migration. Do not edit migration history to bypass a failure. There is no downgrade command; restore the backup to roll back.
 
+**Revision 7 requires a coordinated upgrade.** Drain all old API and MCP workers before migrating SQLite or PostgreSQL. Do not mix revision 6 and 7 writers. Revision 7 renames the connector deletion review table to `administrator_action_reviews` and its lookup column to `target_key`. Existing connector review IDs, deadlines and receipts survive. Old group prompts without a stored review cannot resume; check the group and start a fresh review if still needed.
+
+Deploy the matching API, MCP, workspace and standalone review assets together before reopening traffic. The old direct group DELETE no longer works. Use the [group deletion review](../reference/rest-api.md#group-deletion) instead.
+
 ### Upgrading from 0.2.0-beta.2
 
 The standalone OpenAPI connector is no longer available. Before upgrading, record the operations and group grants you use. Recreate those operations as [portable HTTP connectors](../extend/portable-connector-http.md) and review their credentials and permissions before granting access. Umbod does not import the OpenAPI document or convert existing connectors.
@@ -101,6 +105,8 @@ The standalone OpenAPI connector is no longer available. Before upgrading, recor
 ## Map provider values to Umbod groups
 
 Create and manage Umbod groups in **Administration → Access → Groups**. A Group ID is an Umbod identifier and cannot be changed after creation.
+
+To delete a group, first check its grants, other uses and provider mappings. A mapped or in-use group cannot be deleted. Select the saved group, choose **Delete**, and check the exact ID, label and revision. Approval permanently removes the Umbod group and its tool exposure overrides, not the group at your identity provider. Cancel to leave it unchanged.
 
 OAuth sign-ins get ordinary group permissions only from saved mappings. After deploying without mappings, sign in as an administrator and open **System settings → Group mappings**. For each group whose access should be restored, type the claim value in **Provider value** or choose a suggested value observed at login. Select the corresponding **Umbod group** separately, then choose **Save mapping** in the dialog. A value identical to a Group ID still needs a mapping. Existing groups and their permissions do not need to be recreated.
 
@@ -146,7 +152,7 @@ Never add a public ingress for the private listener.
 
 ### Enable embedded connector review
 
-Trust a host only if you control and have verified it. Trust covers deletion and personal OAuth creation and edits, not portable authoring. Deletion prefers native confirmation. Personal OAuth setup never uses elicitation: it requires a verified MCP client and selects the trusted App first, then an authenticated browser if the App is unavailable. Deploy matching review bundles on the administrator MCP and API services. Without an eligible destination, preparation does not start. Once selected, the channel cannot change.
+Trust a host only if you control and have verified it. Trust covers connector and group deletion and personal OAuth creation and edits, not portable authoring. Deletion prefers native confirmation. Personal OAuth setup never uses elicitation: it requires a verified MCP client and selects the trusted App first, then an authenticated browser if the App is unavailable. Deploy matching review bundles on the administrator MCP and API services. Without an eligible destination, preparation does not start. Once selected, the channel cannot change.
 
 1. Configure OIDC on the MCP listener and sign in to the workspace as an administrator. Serve the workspace and its authenticated `/api` routes on the configured public site origin.
 2. Give the host its own HTTPS OAuth Client ID Metadata Document (CIMD) URL. Use only exact HTTPS redirect URIs controlled exclusively by that host, with no wildcards, shared callbacks, open redirects or loopback redirects. Protect the host's OAuth tokens from the agent. Do not use the upstream OIDC client ID or a shared proxy registration.

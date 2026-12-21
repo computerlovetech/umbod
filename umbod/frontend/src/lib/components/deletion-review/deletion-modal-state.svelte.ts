@@ -1,6 +1,7 @@
-import type { Connector, Reference, Review, WorkspaceReviews } from '#lib/components/deletion-review/domain/review.js';
+import type { Preparation, Reference, Review, WorkspaceReviews } from '#lib/components/deletion-review/domain/review.js';
 import { ReviewRequestError } from '#lib/components/deletion-review/infrastructure/client.js';
-import { ReviewState } from '#lib/components/deletion-review/review-state.svelte.js';
+import { createReviewState } from './create-review-state.js';
+import { groupRejections, type ReviewState } from '#lib/components/deletion-review/review-state.svelte.js';
 
 type Session = Reference & { state: ReviewState };
 
@@ -8,11 +9,12 @@ function preparationFailure(error: unknown): string {
   if (error instanceof ReviewRequestError) {
     if (error.code === 'connector_has_grants') return 'Remove all permission grants for this connector before deleting it.';
     if (error.code === 'connector_changed') return 'The connector changed. Inspect it before requesting deletion again.';
+    if (error.code) return groupRejections[error.code];
   }
-  return 'Could not prepare the deletion review. Check your administrator access and the connector inventory.';
+  return 'Could not prepare the deletion review. Check your administrator access.';
 }
 
-export class ConnectorDeletionModalState {
+export class DeletionModalState {
   #request?: AbortController;
   #session = $state.raw<Session>();
   #error = $state<string>();
@@ -27,13 +29,12 @@ export class ConnectorDeletionModalState {
   get error(): string | undefined { return this.#error; }
   get deciding(): boolean { return this.#session?.state.deciding ?? false; }
 
-  prepare = async (kind: Connector['connector_kind'], id: string): Promise<void> => {
+  prepare = async (target: Preparation): Promise<void> => {
     this.dispose();
     this.#error = undefined;
     this.#session = undefined;
     this.#request = new AbortController();
     const { signal } = this.#request;
-    const target = { connector_kind: kind, connector_id: kind === 'portable' ? `portable:${id}` : id };
     const initial = await this.reviews.prepare(target, signal).catch(preparationFailure);
     if (signal.aborted) return;
     if (typeof initial === 'string') {
@@ -43,7 +44,8 @@ export class ConnectorDeletionModalState {
     this.#session = {
       interactionId: initial.interaction_id,
       mechanism: initial.mechanism,
-      state: new ReviewState(this.reviews, {
+      operation: initial.operation,
+      state: createReviewState(this.reviews, {
         initial,
         onfinish: (review: Review): void => {
           if (signal.aborted) return;

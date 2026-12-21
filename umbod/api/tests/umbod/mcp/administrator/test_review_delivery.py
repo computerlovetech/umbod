@@ -11,6 +11,7 @@ from fastmcp.server.auth import AccessToken
 from fastmcp.server.auth.oauth_proxy.models import JTIMapping, UpstreamTokenSet
 from fastmcp.server.auth.providers.google import GoogleProvider
 from key_value.aio.stores.memory import MemoryStore
+from jsonschema import Draft202012Validator
 from mcp.client.extension import advertise
 
 from umbod.config import AppConfig
@@ -19,7 +20,7 @@ from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
 from umbod.hosting import review_host
-from umbod.review_descriptors import DELETION, PERSONAL_OAUTH, ReviewDescriptor
+from umbod.review_descriptors import ACTION_REVIEW, DELETION, PERSONAL_OAUTH, ReviewDescriptor
 from umbod.mcp.administrator import setup_app
 from umbod.mcp.auth import MCPAuthProviderFactory
 from umbod.mcp.telemetry import McpTelemetryDependencies
@@ -27,6 +28,7 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 from .test_application import _request_branches, application, application_settings, telemetry as telemetry, transport
 from .test_connector_deletion import DELETE, _unexpected_prompt
 from .test_deletion_reviews import RECEIPT, _challenge, _resume
+from .test_group_operations import CREATE, DELETE as DELETE_GROUP, GROUP_ID, groups
 from .test_publication import register_downstream
 
 
@@ -99,6 +101,27 @@ async def test_production_worker_requires_a_configured_approval_state_key(
             pytest.fail("A production worker must not use a process-local key")
 
 
+async def test_machine_credentials_can_handoff_but_cannot_consume_native_approval(
+    settings: AppConfig, proxy: GoogleProvider, telemetry: McpTelemetryDependencies,
+    install_browser: Callable[[ReviewDescriptor], None],
+) -> None:
+    install_browser(ACTION_REVIEW)
+    async with (
+        application(settings, telemetry, provision=register_downstream) as app,
+        Client(transport(app, await _bearer(proxy, "first")), elicitation_handler=_unexpected_prompt) as client,
+    ):
+        challenge = await _challenge(client)
+        claims = proxy._token_validator.verify_token.return_value.claims
+        claims["idtyp"] = "app"
+        assert (await _resume(client, challenge)).is_error
+        await client.call_tool("admin_apply", {"request": CREATE})
+        result = await client.call_tool("admin_apply", {"request": DELETE_GROUP})
+        assert result.structured_content["result"]["result"]["mechanism"] == "browser_review"
+        assert await groups(client)
+        del claims["idtyp"]
+        assert (await _resume(client, challenge)).structured_content["result"]["result"] == RECEIPT
+
+
 async def test_another_proxy_client_for_the_same_administrator_cannot_use_or_consume_the_challenge(
     settings: AppConfig, proxy: GoogleProvider, telemetry: McpTelemetryDependencies,
 ) -> None:
@@ -114,6 +137,45 @@ async def test_another_proxy_client_for_the_same_administrator_cannot_use_or_con
         assert not accepted.is_error
         assert accepted.structured_content["result"]["result"] == RECEIPT
         assert (await _resume(second, challenge)).is_error
+
+
+@pytest.mark.parametrize("embedded", [True, False])
+async def test_group_handoff_and_inspection_are_bound_to_the_originating_client(
+    settings: AppConfig, proxy: GoogleProvider, telemetry: McpTelemetryDependencies,
+    install_browser: Callable[[ReviewDescriptor], None], embedded: bool,
+) -> None:
+    install_browser(ACTION_REVIEW)
+    setup_app.SETUP_APP_BUNDLE.write_text(f"{ACTION_REVIEW.marker} __UMBOD_ADMIN_REVIEW_ORIGIN__", encoding="utf-8")
+    extensions = [advertise(UI_EXTENSION_ID, {"mimeTypes": [UI_MIME_TYPE]}), advertise(_EXTENSION, _CAPABILITIES)]
+    async with (
+        application(settings, telemetry) as app,
+        Client(transport(app, await _bearer(proxy, _HOST if embedded else "untrusted")), extensions=extensions) as client,
+        Client(transport(app, await _bearer(proxy, "other"))) as other,
+    ):
+        schemas = {tool.name: tool.output_schema for tool in await client.list_tools()}
+        await client.call_tool("admin_apply", {"request": CREATE})
+        result = await client.call_tool("admin_apply", {"request": DELETE_GROUP})
+        Draft202012Validator(schemas["admin_apply"]).validate(result.structured_content)
+        envelope = result.structured_content["result"]
+        assert envelope["operation"] == "delete_group"
+        handoff = envelope["result"]
+        identifier = handoff["interaction_id"]
+        assert handoff["status"] == "waiting_for_user" and "read_interaction" in repr(result.content)
+        if embedded:
+            assert handoff["mechanism"] == "embedded_review" and handoff["resource_uri"] == setup_app.SETUP_APP_URI
+            assert "review_url" not in handoff
+        else:
+            assert handoff["mechanism"] == "browser_review" and "resource_uri" not in handoff
+            assert handoff["review_url"] == f"{_SITE}/api/admin/action-reviews/{identifier}/review"
+        query = {"request": {"operation": "read_interaction", "interaction_id": identifier}}
+        forbidden = await other.call_tool("admin_inspect", query, raise_on_error=False)
+        assert forbidden.is_error and "Operations" not in repr(forbidden.content)
+        pending = await client.call_tool("admin_inspect", query)
+        Draft202012Validator(schemas["admin_inspect"]).validate(pending.structured_content)
+        review = pending.structured_content["result"]["result"]
+        assert review["status"] == "pending" and review["mutation"] == "not_started"
+        assert review["target"] == {"group_id": GROUP_ID, "label": "Operations", "revision": 1}
+        assert "instance_id" not in repr(pending.content) and await groups(client)
 
 
 async def test_dedicated_workers_can_resume_the_same_sealed_deletion_challenge(
@@ -157,7 +219,7 @@ async def test_verified_downstream_host_can_review_deletion_independently_of_por
         operations = {branch["properties"]["operation"]["const"] for branch in _request_branches(tools["admin_apply"].input_schema)}
         assert ("apply_portable_revision" in operations) == portable
         resources = {str(resource.uri): resource for resource in await client.list_resources()}
-        assert resources[setup_app.SETUP_APP_URI].title == "Connector review"
+        assert resources[setup_app.SETUP_APP_URI].title == "Administrator review"
         resource, = await client.read_resource(setup_app.SETUP_APP_URI)
         assert resource.text == f'{DELETION.marker}<script>const origin="{_SITE}"</script>'
         result = await client.call_tool("admin_apply", _DELETE)

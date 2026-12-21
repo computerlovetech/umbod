@@ -231,6 +231,16 @@ For a proposal prepared in Admin MCP, a verified administrator can review `GET /
 
 Clients should ignore unfamiliar operations and additional response fields. For an unknown source type, show its identity without interpreting its configuration or offering provider-specific actions.
 
+## Group deletion
+
+`DELETE /api/admin/groups` is retired. Group deletion requires a signed-in human administrator in the workspace. Use the same origin, send `X-Umbod-Web-Request: 1` and do not add query parameters.
+
+1. Read `GET /api/admin/groups`. Send `POST /api/admin/action-reviews` with `operation: delete_group`, the exact `group_id` and its positive integer `revision` as `expected_revision`. A pending review does not delete anything.
+2. Use `GET /api/admin/action-reviews/{interaction_id}` to check the review. The browser page is at the same path with `/review` appended. Check the target ID, label, revision and consequences before deciding. The review expires after five minutes.
+3. On an explicit human decision, send only `decision: approve` or `decision: cancel` to `POST /api/admin/action-reviews/{interaction_id}/decision`. Only `status: completed` with a matching `receipt` containing `group_id` and `deleted: true` confirms deletion. Otherwise the receipt is null. If the response is lost or uncertain, read the review by ID; do not resubmit.
+
+Preparation errors use `detail.code`: `404 group_not_found`, `409 group_revision_conflict`, `409 group_mapped`, `409 group_in_use` or `503 group_deletion_check_unavailable`. Invalid requests return `422`. Approval rechecks the registration and its dependencies. A stale, expired or cancelled review cannot be reused.
+
 ## Group grants
 
 Use `GET /api/admin/permissions/group-grants?group_id=…` to read stored grants for an exact, registered group. Use the same URL with `PATCH` and send the `Group-Instance` header from that response. On `409 group_instance_changed`, read the group again and review the change before submitting it. A successful PATCH returns `204 No Content`.

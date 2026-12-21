@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid4
 
 import pytest
@@ -10,15 +11,16 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
 from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp, REVIEWS as _PREFIX
 from tests.umbod.rest.connectors.review_workspace import WorkspaceVerifier, browser_html
+from tests.umbod.rest.groups.deletion_review_http import REVIEWS as _ACTIONS
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletableKind, DeletionRejected, PreparedConnectorDeletion
-from umbod.core.administrator.deletion_reviews import Review, ReviewActor, ReviewDecision, create_deletion_reviews
+from umbod.core.administrator.deletion_reviews import ActionReview, Review, ReviewActor, ReviewDecision, create_deletion_reviews
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, CredentialMissing
 from umbod.core.persistence import Database, PersistenceOperationError, PersistenceRuntime
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.hosting import review_host
-from umbod.rest.connectors.deletion_reviews import get_reviews
+from umbod.rest.action_reviews import get_reviews
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 
@@ -131,12 +133,14 @@ def test_unconfirmed_decision_uses_current_administrator_and_reconciles_by_read_
     actors: list[ReviewActor] = []
 
     class LostAcknowledgement:
-        async def decide_gui(self, identifier: UUID, actor: ReviewActor, decision: ReviewDecision) -> Review:
+        async def decide_gui(
+            self, identifier: UUID, actor: ReviewActor, decision: ReviewDecision, *, operation: Literal["delete_connector"],
+        ) -> Review:
             actors.append(actor)
-            await reviews.decide_gui(identifier, actor, decision)
+            await reviews.decide_gui(identifier, actor, decision, operation=operation)
             raise PersistenceOperationError("private-storage-information")
 
-        async def inspect(self, identifier: UUID) -> Review | None:
+        async def inspect(self, identifier: UUID) -> ActionReview | None:
             return await reviews.inspect(identifier)
 
     admin = next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/admin")
@@ -147,6 +151,33 @@ def test_unconfirmed_decision_uses_current_administrator_and_reconciles_by_read_
     assert result.headers["cache-control"] == "no-store"
     assert client.get(path).json()["status"] == "completed"
     assert actors == [ReviewActor(subject="reviewer", issuer="https://identity.example/")]
+
+
+def test_only_the_authorized_action_route_can_open_or_decide_a_review(
+    client: TestClient, pending: tuple[str, AggregateHarness],
+) -> None:
+    connector, _ = pending
+    client.post("/api/admin/groups", json={"group_id": "alpha"}).raise_for_status()
+    target = {"operation": "delete_group", "group_id": "alpha", "expected_revision": 1}
+    machine = {**_WEB, "Authorization": "Bearer machine@clients"}
+    assert client.post(_ACTIONS, headers=machine, json=target).status_code == 404
+    group = client.post(_ACTIONS, headers=_WEB, json=target).raise_for_status().json()
+    path = f"{_ACTIONS}/{group['interaction_id']}"
+    shell = client.get(path + "/review", headers=_EXTERNAL)
+    assert shell.text == "<html>Action review</html>"
+    assert "frame-ancestors 'none'" in shell.headers["content-security-policy"]
+    for wrong in (path.replace(_ACTIONS, _PREFIX), connector.replace(_PREFIX, _ACTIONS)):
+        assert client.get(wrong).status_code == 404
+        assert client.get(wrong + "/review").status_code == 404
+        assert client.post(wrong + "/decision", headers=_WEB, json=_APPROVE).status_code == 404
+    for headers in (machine, {**_WEB, "Origin": "https://other.example"}):
+        assert client.post(path + "/decision", headers=headers, json=_APPROVE).status_code == 404
+    assert client.post(path + "/decision?x=1", headers=_WEB, json=_APPROVE).status_code == 404
+    assert client.get(connector).json()["status"] == "pending"
+    assert client.get(path).json() == group
+    result = client.post(path + "/decision", headers=_WEB, json=_APPROVE).raise_for_status().json()
+    assert result["receipt"] == {"group_id": "alpha", "deleted": True}
+    assert client.get(path).json() == result
 
 
 def test_changed_publication_requires_new_intent(client: TestClient, pending: tuple[str, AggregateHarness]) -> None:

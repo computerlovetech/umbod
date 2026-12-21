@@ -21,17 +21,17 @@
   },
   "src/lib/admin/group-permissions-api.spec.ts": {
     "@typescript-eslint/require-await": {
-      "count": 10
+      "count": 9
     }
   },
   "src/lib/admin/groups/catalogue.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 9
+      "count": 7
     }
   },
   "src/lib/admin/groups/in-memory.ts": {
     "@typescript-eslint/require-await": {
-      "count": 5
+      "count": 4
     }
   },
   "src/lib/admin/infrastructure/public-configuration.ts": {
@@ -294,7 +294,7 @@
       "count": 3
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 9
+      "count": 8
     }
   },
   "src/lib/components/admin/personal-mcp-servers/PersonalOAuthSetupDialog.svelte": {

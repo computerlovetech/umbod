@@ -34,6 +34,7 @@ POSTGRESQL_REVISIONS: tuple[Revision, ...] = (
     Revision(version=4, name="postgresql_skill_source_setups"),
     Revision(version=5, name="postgresql_personal_tool_catalogue"),
     Revision(version=6, name="postgresql_connector_deletion_reviews"),
+    Revision(version=7, name="postgresql_administrator_action_reviews"),
 )
 _FILESYSTEM_PARENT_HASH = ApplicationIndex(
     "__umbod_filesystem_parent_hash", "filesystem_nodes", ("parent_id",), False
@@ -115,6 +116,32 @@ async def _create_connector_deletion_reviews(
     await ensure_index(connection, schema, _REVIEW_CONNECTOR, method="btree", create=True)
 
 
+_REVIEW_TARGET = ApplicationIndex(
+    "__umbod_action_reviews_target", "administrator_action_reviews", ("target_key",), False
+)
+
+
+async def _migrate_action_reviews(connection: AsyncConnection[DictRow], schema: str) -> None:
+    table = sql.Identifier(schema, _REVIEW_TARGET.table)
+    await connection.execute(
+        sql.SQL("ALTER TABLE {} RENAME TO {}").format(
+            sql.Identifier(schema, _REVIEW_CONNECTOR.table), sql.Identifier(_REVIEW_TARGET.table)
+        )
+    )
+    await connection.execute(sql.SQL("ALTER TABLE {} RENAME COLUMN connector_id TO target_key").format(table))
+    await connection.execute(
+        sql.SQL(
+            "ALTER TABLE {} RENAME CONSTRAINT __umbod_pk_633ff9b01c0b6ce9cf8a3814bd835bce "
+            "TO __umbod_pk_ac2f1d506c6e91ccc2f639f405c88960"
+        ).format(table)
+    )
+    await connection.execute(
+        sql.SQL("ALTER INDEX {} RENAME TO {}").format(
+            sql.Identifier(schema, _REVIEW_CONNECTOR.name), sql.Identifier(_REVIEW_TARGET.name)
+        )
+    )
+
+
 async def _create_personal_tool_catalogue(connection: AsyncConnection[DictRow], schema: str) -> None:
     await connection.execute(create_table(schema, *V5_PERSONAL_TOOL_CATALOGUE))
     await connection.execute(create_table(schema, *V5_DATA_MIGRATIONS))
@@ -135,7 +162,7 @@ async def migrate_postgresql_schema(
     database: PostgreSQLDatabase, schema: str
 ) -> tuple[Revision, ...]:
     async with database.schema_connection() as connection:
-        baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews = POSTGRESQL_REVISIONS
+        baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions = POSTGRESQL_REVISIONS
         migrations = (
             Migration(
                 baseline, partial(ensure_baseline, connection, schema, create=True)
@@ -157,6 +184,7 @@ async def migrate_postgresql_schema(
             Migration(setups, partial(_create_skill_source_setups, connection, schema)),
             Migration(catalogue, partial(_create_personal_tool_catalogue, connection, schema)),
             Migration(reviews, partial(_create_connector_deletion_reviews, connection, schema)),
+            Migration(actions, partial(_migrate_action_reviews, connection, schema)),
         )
         applied = await apply_migrations(
             PostgreSQLMigrationHistory(connection, schema), migrations
@@ -166,10 +194,9 @@ async def migrate_postgresql_schema(
             ["publisher_issuer", "publisher_subject", "recipient_issuer", "recipient_subject"],
         )
         await check_grant_key(
-            connection, schema, V6_CONNECTOR_DELETION_REVIEWS[0], ["interaction_id"]
+            connection, schema, _REVIEW_TARGET.table, ["interaction_id"]
         )
-        if reviews not in applied:
-            await ensure_index(connection, schema, _REVIEW_CONNECTOR, method="btree", create=False)
+        await ensure_index(connection, schema, _REVIEW_TARGET, method="btree", create=False)
         if setups not in applied:
             await ensure_index(connection, schema, _SETUP_KEY, method="btree", create=False)
         if baseline not in applied:

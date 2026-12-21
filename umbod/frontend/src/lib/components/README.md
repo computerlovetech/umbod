@@ -17,7 +17,8 @@ description: "Reusable and actor-owned Svelte presentation and interaction modul
 
 - [admin/](./admin/README.md) — Administration workspaces, permissions and shared controls.
 - [Connector setup](./connector-setup/README.md) — Browser approval, publication and recovery for connector handoffs.
-- [Standalone connector review](./standalone-setup/README.md) — App and browser hosts for connector setup and deletion review.
+- [Standalone reviews](./standalone-setup/README.md) — App and browser hosts for connector setup and deletion reviews.
+- [Deletion reviews](./deletion-review/README.md) — Group and connector decisions shared across the workspace, browser and trusted App.
 - [Personal OAuth review](./personal-oauth-review/README.md) — Administrator review of proposed personal MCP settings in either standalone host.
 - [Workspace frame](./workspace/README.md) — Route-group-owned sidebar, profile access and scoped page lifetimes.
 - [Dashboard and Connectors](./dashboard/README.md) — Account-scoped Dashboard composition, catalogue workspace, and standalone design preview.

@@ -13,6 +13,7 @@ from umbod.core.groups import (
     Group,
     GroupAlreadyExists,
     GroupDeleted,
+    GroupDeletionRejection,
     GroupCatalogue,
     GroupCatalogueSession,
     GroupInUse,
@@ -25,7 +26,9 @@ from umbod.core.groups import (
     GroupNotFound,
     GroupRevisionConflict,
 )
-from tests.support.groups import InMemoryGroupCatalogue
+from tests.support.groups import (
+    InMemoryGroupCatalogue, delete_group, delete_group_in_session, delete_prepared_group, prepare_group,
+)
 from umbod.core.groups.stores.composition import create_group_catalogue, create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.persistence import Database, PersistenceBusyError, TransactionMode
@@ -84,8 +87,8 @@ async def test_registration_is_exact_idempotent_and_grants_nothing(
         "a/b",
         "team",
     )
-    assert await management.delete_group("missing") is None
-    assert await management.delete_group("a/b") is None
+    async with catalogue.write() as session:
+        assert await delete_group_in_session(session, "a/b", 1) == GroupDeleted()
     assert "a/b" not in {group.group_id for group in await management.list_groups()}
 
 
@@ -110,12 +113,12 @@ async def test_prepared_delete_rejects_recreated_group_at_same_revision(
     groups = GroupManagementService(catalogue)
     registration = RegisterGroupMetadata(group_id="team", label="Team", description="")
     await groups.create_group(registration)
-    old_target = await groups.prepare_delete_group("team", 1)
+    old_target = await prepare_group(catalogue, "team", 1)
     assert isinstance(old_target, PreparedGroupDeletion)
-    await groups.delete_group("team")
+    assert await delete_prepared_group(catalogue, old_target) == GroupDeleted()
     replacement = await groups.create_group(registration)
 
-    assert await groups.delete_prepared_group(old_target) == GroupRevisionConflict()
+    assert await delete_prepared_group(catalogue, old_target) == GroupRevisionConflict()
     assert await groups.list_groups() == (replacement,)
 
 
@@ -125,13 +128,13 @@ async def test_prepared_delete_rejects_stale_metadata(
 ) -> None:
     groups = GroupManagementService(catalogue)
     await groups.register_group(RegisterGroup(group_id="team"))
-    target = await groups.prepare_delete_group("team", 1)
+    target = await prepare_group(catalogue, "team", 1)
     assert isinstance(target, PreparedGroupDeletion)
     updated = await groups.update_group_metadata(
         "team", UpdateGroupMetadata(label="Updated Team", description="", expected_revision=1),
     )
 
-    assert await groups.delete_prepared_group(target) == GroupRevisionConflict()
+    assert await delete_prepared_group(catalogue, target) == GroupRevisionConflict()
     assert await groups.list_groups() == (updated,)
 
 
@@ -142,12 +145,12 @@ async def test_prepare_checks_revision_without_deleting_target(
     groups = GroupManagementService(catalogue)
     await groups.register_group(RegisterGroup(group_id="team"))
 
-    assert await groups.prepare_delete_group("missing", 1) == GroupNotFound()
-    assert await groups.prepare_delete_group("team", 2) == GroupRevisionConflict()
-    prepared = await groups.prepare_delete_group("team", 1)
+    assert await prepare_group(catalogue, "missing", 1) == GroupNotFound()
+    assert await prepare_group(catalogue, "team", 2) == GroupRevisionConflict()
+    prepared = await prepare_group(catalogue, "team", 1)
     assert isinstance(prepared, PreparedGroupDeletion)
     assert await groups.list_groups() == (prepared.group,)
-    assert await groups.delete_prepared_group(prepared) == GroupDeleted()
+    assert await delete_prepared_group(catalogue, prepared) == GroupDeleted()
 
 
 @pytest.mark.parametrize("group_id", ["", " ", "\n\t"])
@@ -191,14 +194,14 @@ async def test_all_node_empty_or_recursive_grants_block_deletion(
     await policies.add_grant(grant)
     original = await instances.find_group_instance("shared")
     assert original is not None
-    assert await management.delete_group("shared") == GroupInUse()
+    assert await delete_group(database, "shared") == GroupInUse()
     assert await instances.find_group_instance("shared") == original
     assert await policies.list_grants(grant.node_id) == [grant]
     await policies.remove_grant(grant.node_id, grant.principal)
     assert tuple(group.group_id for group in await management.list_groups()) == (
         "shared",
     )
-    await management.delete_group("shared")
+    await delete_group(database, "shared")
     assert await instances.find_group_instance("shared") is None
     await policies.add_grant(grant)
     replacement = await instances.find_group_instance("shared")
@@ -210,16 +213,17 @@ async def test_all_node_empty_or_recursive_grants_block_deletion(
 
 @pytest.mark.asyncio
 async def test_prepared_delete_rechecks_usage_added_after_preparation(database: Database) -> None:
+    catalogue = create_group_catalogue(database)
     groups = create_group_management(database)
     await groups.register_group(RegisterGroup(group_id="team"))
-    target = await groups.prepare_delete_group("team", 1)
+    target = await prepare_group(catalogue, "team", 1)
     assert isinstance(target, PreparedGroupDeletion)
     await DatabaseAccessControl(database).set_owner(
         Ownership(node_id=uuid4(), owner=group_principal("team", "issuer"))
     )
 
-    assert await groups.prepare_delete_group("team", 1) == GroupInUse()
-    assert await groups.delete_prepared_group(target) == GroupInUse()
+    assert await prepare_group(catalogue, "team", 1) == GroupInUse()
+    assert await delete_prepared_group(catalogue, target) == GroupInUse()
     assert await groups.list_groups() == (target.group,)
 
 
@@ -245,7 +249,7 @@ async def test_same_group_across_issuers_shares_registration_not_grants(
         for group in await create_group_management(database).list_groups()
     ) == ("shared",)
     await policies.remove_grant(node_id, grants[0].principal)
-    assert await create_group_management(database).delete_group("shared") == GroupInUse()
+    assert await delete_group(database, "shared") == GroupInUse()
     assert await policies.list_grants(node_id) == [grants[1]]
 
 
@@ -266,10 +270,10 @@ async def test_ownership_registers_only_group_and_blocks_deletion(
         assert tuple(group.group_id for group in await management.list_groups()) == (
             "owner",
         )
-        assert await management.delete_group("owner") == GroupInUse()
+        assert await delete_group(database, "owner") == GroupInUse()
     else:
         assert await management.list_groups() == ()
-        await management.delete_group("owner")
+        assert await delete_group(database, "owner") == GroupNotFound()
 
 
 @pytest.mark.asyncio
@@ -304,8 +308,7 @@ async def test_connector_permissions_guard_shared_deletion(
     connector_ids = () if capability else ("orphan",)
     capabilities = (ConnectorCapabilityRef("orphan", "tool", "tool"),) if capability else ()
     await store.update_group_permissions(permission_grants("connector", connector_ids, capabilities))
-    management = create_group_management(database)
-    assert await management.delete_group_with_policy("connector") == GroupInUse()
+    assert await delete_group(database, "connector") == GroupInUse()
     await store.update_group_permissions(
         UpdateGroupPermissionsRequest(
             group_id="connector",
@@ -313,7 +316,7 @@ async def test_connector_permissions_guard_shared_deletion(
             capabilities=tuple(CapabilityPermissionUpdate(target, "disabled") for target in capabilities),
         )
     )
-    await management.delete_group_with_policy("connector")
+    await delete_group(database, "connector")
     assert await store.list_group_identifiers() == ()
 
 
@@ -336,9 +339,9 @@ async def test_grant_first_serializes_delete_and_rejects_it(database: Database) 
     )
     started = Event()
 
-    async def delete_after_grant_started() -> GroupInUse | None:
+    async def delete_after_grant_started() -> GroupDeleted | GroupDeletionRejection:
         started.set()
-        return await management.delete_group("racing")
+        return await delete_group(database, "racing")
 
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await SessionAccessControl(session).add_grant(grant)
@@ -370,7 +373,7 @@ async def test_delete_first_serializes_grant_and_later_grant_registers_again(
         await DatabaseAccessControl(database).add_grant(grant)
 
     async with catalogue.write() as session:
-        assert await session.delete("racing") is None
+        assert await delete_group_in_session(session, "racing", 1) == GroupDeleted()
         granting = create_task(grant_after_delete_started())
         await started.wait()
     await wait_for(granting, 5)
@@ -481,7 +484,7 @@ class CatalogueWithGatedExit:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["update", "delete", "delete-prepared"])
+@pytest.mark.parametrize("operation", ["update", "delete-prepared"])
 @pytest.mark.parametrize("failure_type", [PersistenceBusyError, RuntimeError, None])
 async def test_group_mutation_does_not_report_success_when_transaction_exit_fails(
     database: Database, operation: str, failure_type: type[Exception] | None
@@ -499,17 +502,15 @@ async def test_group_mutation_does_not_report_success_when_transaction_exit_fail
         if failure is not None:
             raise failure
 
-    gated = GroupManagementService(CatalogueWithGatedExit(catalogue, before_exit))
+    gated = CatalogueWithGatedExit(catalogue, before_exit)
     command = UpdateGroupMetadata(label="Updated", description="", expected_revision=1)
     mutation: Task[object]
     if operation == "update":
-        mutation = create_task(gated.update_group_metadata("team", command))
-    elif operation == "delete-prepared":
-        prepared = await groups.prepare_delete_group("team", 1)
-        assert isinstance(prepared, PreparedGroupDeletion)
-        mutation = create_task(gated.delete_prepared_group(prepared))
+        mutation = create_task(GroupManagementService(gated).update_group_metadata("team", command))
     else:
-        mutation = create_task(gated.delete_group("team"))
+        prepared = await prepare_group(catalogue, "team", 1)
+        assert isinstance(prepared, PreparedGroupDeletion)
+        mutation = create_task(delete_prepared_group(gated, prepared))
     try:
         await wait_for(exiting.wait(), 5)
         assert not mutation.done()

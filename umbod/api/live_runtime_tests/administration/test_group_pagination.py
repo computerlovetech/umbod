@@ -4,6 +4,7 @@ from uuid import uuid4
 import httpx2
 import pytest
 
+from live_runtime_tests.support.deletion import delete_group
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_unmapped_identity
@@ -41,7 +42,7 @@ def test_group_pages_cross_workers_and_expire_on_visible_changes(
                 else:
                     assert page["has_more"] is True and page["next_cursor"]
                     query["cursor"] = page["next_cursor"]
-            assert api.request("DELETE", _GROUPS, json={"group_id": created[-1]}).status_code == 204
+            delete_group(api, created[-1])
             created.pop()
             stale = api.get(secondary, params=query)
             assert stale.status_code == 422
@@ -49,4 +50,4 @@ def test_group_pages_cross_workers_and_expire_on_visible_changes(
             assert stale.json()["detail"]["issues"] == [{"path": "query.cursor", "code": "invalid_cursor"}]
         finally:
             for group_id in created:
-                assert api.request("DELETE", _GROUPS, json={"group_id": group_id}).status_code == 204
+                delete_group(api, group_id)

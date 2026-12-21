@@ -11,6 +11,8 @@ from tests.support.skill_grant_persistence import (
     register_skill_group,
 )
 from tests.support.skill_snapshot_persistence import configure_skill_source
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.groups import GroupInUse, UpdateGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import (
@@ -229,11 +231,10 @@ async def test_group_deletion_requires_revoke_and_old_instance_cannot_target_new
     service = DatabaseSkillGrantService(database)
     ref = SkillRef(source_id=source.id, name="triage")
     assert await service.grant(group, ref) is True
-    management = create_group_management(database)
 
-    assert await management.delete_group(group.group_id) == GroupInUse()
+    assert await delete_group(database, group.group_id) == GroupInUse()
     assert await service.revoke(group, ref) is True
-    assert await management.delete_group(group.group_id) is None
+    assert await delete_group(database, group.group_id) == GroupDeleted()
     replacement = await register_skill_group(database, group.group_id)
 
     assert replacement.instance_id != group.instance_id
@@ -368,7 +369,7 @@ async def test_grants_and_lifecycle_operations_have_only_serialized_outcomes(
                 await second_started.wait()
 
     config = DatabaseSkillSourceConfigurationStore(database)
-    groups = create_group_management(database)
+
     replacement = source.source.model_copy(
         update={"config": source.source.config.model_copy(update={"ref": "next"})}
     )
@@ -386,7 +387,7 @@ async def test_grants_and_lifecycle_operations_have_only_serialized_outcomes(
             case "delete_source":
                 return await config.delete(source.id, source.configuration_version)
             case "delete_group":
-                return await groups.delete_group(group.group_id)
+                return await delete_group(database, group.group_id)
 
     with monkeypatch.context() as coordinated:
         coordinated.setattr(database, "session", coordinated_session)
@@ -423,11 +424,11 @@ async def test_grants_and_lifecycle_operations_have_only_serialized_outcomes(
                 assert await service.list_for_group(group) == (ref,)
             else:
                 assert grant is SkillGrantFailure.GROUP_NOT_FOUND
-                assert lifecycle is None
+                assert lifecycle == GroupDeleted()
                 assert (
                     await service.list_for_group(group)
                     is SkillGrantFailure.GROUP_NOT_FOUND
                 )
             return
     assert await service.list_for_group(group) == ()
-    assert await groups.delete_group(group.group_id) is None
+    assert await delete_group(database, group.group_id) == GroupDeleted()

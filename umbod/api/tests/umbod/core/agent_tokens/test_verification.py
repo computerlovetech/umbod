@@ -4,6 +4,8 @@ from datetime import datetime, timedelta
 import pytest
 from pydantic import SecretStr
 
+from tests.support.groups import delete_group
+from umbod.core.persistence import Database
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.agent_tokens import (
     AgentCredentialService,
@@ -120,10 +122,11 @@ async def test_verification_denies_a_revoked_non_expiring_credential(
 
 async def test_verification_denies_when_group_id_is_deleted_even_with_same_label_present(
     service: AgentCredentialService,
+    database: Database,
     group_management: GroupManagementService,
     issued: IssuedAgentCredential,
 ) -> None:
-    await group_management.delete_group(issued.metadata.group_id)
+    await delete_group(database, issued.metadata.group_id)
     await group_management.register_group_metadata(
         RegisterGroupMetadata(group_id="unrelated", label="Agent group", description="")
     )
@@ -134,12 +137,13 @@ async def test_verification_denies_when_group_id_is_deleted_even_with_same_label
 async def test_recreating_the_group_does_not_reactivate_an_old_token(
     service: AgentCredentialService,
     administrator: AdministratorPrincipal,
+    database: Database,
     group_management: GroupManagementService,
     create_request: CreateAgent,
     issued: IssuedAgentCredential,
 ) -> None:
     original = await service.verify_for_public_mcp(issued.token)
-    await group_management.delete_group(original.group_id)
+    await delete_group(database, original.group_id)
     await group_management.register_group_metadata(
         RegisterGroupMetadata(
             group_id=original.group_id, label="Agent group", description=""

@@ -49,6 +49,7 @@ async def test_postgresql_v1_upgrade_preserves_data_and_history(
         "postgresql_skill_source_setups",
         "postgresql_personal_tool_catalogue",
         "postgresql_connector_deletion_reviews",
+        "postgresql_administrator_action_reviews",
     ]
     schema = sql.Identifier(namespace.schema)
     history = sql.SQL("SELECT * FROM {}.__umbod_migrations WHERE version=1").format(

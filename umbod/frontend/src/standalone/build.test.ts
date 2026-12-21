@@ -16,6 +16,8 @@ test.each(['build:setup', 'build:deletion-review'])('%s produces a single self-c
     expect(html).toContain('<script type="module"');
     expect(html).toContain('<meta name="umbod-connector-deletion-review-v1" content="enabled" />');
     expect(html).toContain('/admin/connector-deletion-reviews');
+    expect(html).toContain('<meta name="umbod-action-review-v1" content="enabled" />');
+    expect(html).toContain('/admin/action-reviews');
     expect(html).toContain('/decision');
     expect(html).toContain('<meta name="umbod-personal-oauth-review-v2" content="enabled" />');
     expect(html).toContain('/admin/connector-proposals');

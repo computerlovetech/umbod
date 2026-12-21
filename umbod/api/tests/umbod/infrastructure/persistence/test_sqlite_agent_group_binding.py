@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from tests.support.groups import delete_group
 from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.agent_tokens import (
@@ -13,7 +14,7 @@ from umbod.core.agent_tokens import (
     create_agent_credential_service,
     create_agent_credential_verifier,
 )
-from umbod.core.groups import RegisterGroup
+from umbod.core.groups import GroupDeleted, RegisterGroup
 from umbod.core.groups.stores import registration
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
@@ -51,9 +52,7 @@ async def test_recreated_group_from_another_runtime_does_not_revive_a_persisted_
         assert original.agent_id == issued.metadata.agent_id
         remover = await prepared_sqlite_runtime(path)
         try:
-            await create_group_management(remover.database).delete_group(
-                request.group_id
-            )
+            assert await delete_group(remover.database, request.group_id) == GroupDeleted()
         finally:
             await remover.shutdown()
 

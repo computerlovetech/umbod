@@ -5,6 +5,7 @@ import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.groups import delete_group
 from umbod.config import AppConfig
 from umbod.config.app import McpConfig, OidcConfig
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
@@ -121,27 +122,19 @@ async def test_reads_configured_labels_only_for_requested_groups(database: Datab
 
 
 @pytest.mark.asyncio
-async def test_deleted_target_does_not_grant_membership(database: Database) -> None:
-    groups = create_group_management(database)
-    await groups.register_group(RegisterGroup(group_id="team"))
-    config = _oidc_config()
-    source = ConfiguredGroupMembershipSource(config, database)
-    await set_mappings(create_provider_group_mappings_service(database), (_RULE,))
-    await groups.delete_group("team")
+async def test_missing_mapping_target_does_not_grant_membership(database: Database) -> None:
+    source = ConfiguredGroupMembershipSource(_oidc_config(), database)
+    await _write_raw_row(database, [_RULE.model_dump()])
 
     assert _resolved_groups(await source.capture()) == set()
 
 
 @pytest.mark.asyncio
-async def test_deleted_target_does_not_remove_other_targets_for_same_value(database: Database) -> None:
-    groups = create_group_management(database)
-    await groups.register_group(RegisterGroup(group_id="team"))
-    await groups.register_group(RegisterGroup(group_id="other"))
-    config = _oidc_config()
-    source = ConfiguredGroupMembershipSource(config, database)
+async def test_missing_mapping_target_preserves_other_targets_for_same_value(database: Database) -> None:
+    await create_group_management(database).register_group(RegisterGroup(group_id="other"))
+    source = ConfiguredGroupMembershipSource(_oidc_config(), database)
     other_rule = ProviderGroupMapping(external_value="staff", group_id="other")
-    await set_mappings(create_provider_group_mappings_service(database), (_RULE, other_rule))
-    await groups.delete_group("team")
+    await _write_raw_row(database, [_RULE.model_dump(), other_rule.model_dump()])
 
     assert _resolved_groups(await source.capture()) == {"other"}
 
@@ -169,7 +162,7 @@ async def test_unreadable_saved_rules_fail_closed_even_on_reset(
     source = ConfiguredGroupMembershipSource(config, database)
 
     assert await source.capture() is UNAVAILABLE_GROUP_MEMBERSHIP
-    assert await groups.delete_group_with_policy("team") == GroupDeletionCheckUnavailable()
+    assert await delete_group(database, "team") == GroupDeletionCheckUnavailable()
     assert tuple(group.group_id for group in await groups.list_groups()) == ("team",)
     with pytest.raises(SettingsStorageUnavailable):
         await admin.get(_ADMINISTRATOR)

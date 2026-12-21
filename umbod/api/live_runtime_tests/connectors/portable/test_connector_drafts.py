@@ -13,6 +13,7 @@ from mcp.types import TextResourceContents
 
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.identity.portable import managed_id_from_permission_id
+from live_runtime_tests.support.deletion import delete_group
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
@@ -319,7 +320,7 @@ async def _extend_published_items(
         patch_connector_grants(admin, group_id, {"capabilities": [
             {**item, "permission_status": "disabled"} for item in (capability, added)
         ]})
-        admin.request("DELETE", "/api/admin/groups", json={"group_id": group_id}).raise_for_status()
+        delete_group(admin, group_id)
 
 
 @pytest.mark.asyncio

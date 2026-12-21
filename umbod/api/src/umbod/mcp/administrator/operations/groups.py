@@ -1,6 +1,5 @@
 from typing import Annotated, Literal
 
-from mcp.types import InputRequiredResult
 from pydantic import ConfigDict, Field, WithJsonSchema, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
@@ -118,26 +117,11 @@ class UpdateGroup(UpdateGroupMetadata):
     expected_revision: GroupRevision = Field(description="Current revision from list_groups.")
 
 
-class DeleteGroup(OperationInput):
-    operation: Literal["delete_group"] = Field(
-        description="Delete one unused, unmapped group. Requires explicit human approval through MCP elicitation."
-    )
-    group_id: str = Field(description="Exact group ID from list_groups, without trimming.")
-    expected_revision: GroupRevision = Field(description="Current revision from list_groups.")
-
-
 class AppliedGroupPermissions(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     group_id: str
     status: Literal["applied"] = "applied"
-
-
-class DeletedGroup(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    group_id: str
-    deleted: Literal[True]
 
 
 async def read_grants(
@@ -188,15 +172,6 @@ async def update(services: AdministratorServices, principal: AdministratorPrinci
     )
 
 
-async def delete(
-    services: AdministratorServices, principal: AdministratorPrincipal, request: DeleteGroup,
-) -> DeletedGroup | InputRequiredResult:
-    deletion = await services.groups.delete(principal, request.group_id, request.expected_revision)
-    if isinstance(deletion, InputRequiredResult):
-        return deletion
-    return DeletedGroup(group_id=request.group_id, deleted=True)
-
-
 _GROUP_RECOVERY = "Call admin_discover with request.operation list_groups and inspect the group ID and revision before retrying."
 OPERATIONS = (
     inspect(read_grants, "Read stored grants, not effective access. Use the returned instance_id for patch_group_grant, "
@@ -216,7 +191,4 @@ OPERATIONS = (
            interaction=Interaction.REVERSIBLE, recovery=_GROUP_RECOVERY),
     change(update, "Use the exact ID and current revision from list_groups for metadata updates.",
            interaction=Interaction.REVERSIBLE, recovery=_GROUP_RECOVERY),
-    change(delete, "Use the exact ID and current revision from list_groups. Deletion always requires explicit human confirmation "
-           "through MCP elicitation; if the client cannot prompt, use the admin UI.",
-           interaction=Interaction.CONFIRM, recovery=_GROUP_RECOVERY),
 )

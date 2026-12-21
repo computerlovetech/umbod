@@ -2,7 +2,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { completed, pending, reference } from '#lib/components/deletion-review/review.test-support.js';
 import { stubDeletionReview } from '#lib/components/deletion-review/workspace.test-support.js';
-import ConnectorDeletionModal from './ConnectorDeletionModal.svelte';
+import DeletionModal from './DeletionModal.svelte';
 
 const { beforeNavigate } = vi.hoisted(() => ({
   beforeNavigate: vi.fn<(handler: (event: { cancel: () => void }) => void) => void>()
@@ -16,8 +16,8 @@ let instance: ReturnType<typeof mount>;
 function open(): { onclose: ReturnType<typeof vi.fn>; ondeleted: ReturnType<typeof vi.fn> } {
   const handlers = { onclose: vi.fn(), ondeleted: vi.fn() };
   document.body.append(target);
-  instance = flushSync(() => mount(ConnectorDeletionModal, {
-    target, props: { connectorKind: 'downstream_mcp', connectorId: 'calendar', ...handlers }
+  instance = flushSync(() => mount(DeletionModal, {
+    target, props: { target: { connector_kind: 'downstream_mcp', connector_id: 'calendar' }, ...handlers }
   }));
   return handlers;
 }

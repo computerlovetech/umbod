@@ -146,7 +146,7 @@ it('continues in-memory reads and invalidates cursors on visible changes', async
   const next = await api.listPage({ page_size: 1, cursor });
   expect([...first.items, ...next.items]).toEqual(await api.list());
   expect(next.page).toEqual(last);
-  await api.delete('other');
+  await api.update({ group_id: 'other', label: 'Updated', description: '', expected_revision: 1 });
   await expect(api.listPage({ page_size: 1, cursor })).rejects.toMatchObject({ status: 422, body: invalid });
 });
 

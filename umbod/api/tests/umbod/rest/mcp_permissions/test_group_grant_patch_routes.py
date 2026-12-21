@@ -11,6 +11,7 @@ from pydantic import JsonValue
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate
 from tests.support.connector_plugins import TestConnectorPlugin
+from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
 from umbod.config import AppConfig
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -30,7 +31,7 @@ class TestDeploymentVerifier:
     def verify(self, token: str) -> JwtClaims:
         if token != "test-grant-administrator":
             raise JwtVerificationError("Unexpected credential")
-        return JwtClaims(claims={"sub": "admin", "groups": ["umbod-admins"]})
+        return JwtClaims(claims={"iss": "https://identity.example/", "sub": "admin", "groups": ["umbod-admins"]})
 
 
 @pytest.fixture
@@ -283,10 +284,7 @@ def test_connector_patch_refuses_the_replaced_group_instance(
     group_headers: dict[str, str],
     provisioned_connector: str,
 ) -> None:
-    assert (
-        grant_client.request("DELETE", _GROUPS, json=_GROUP, headers=_ADMIN).status_code
-        == 204
-    )
+    GroupDeletionHttp(grant_client, _GROUP["group_id"], _ADMIN).complete()
     assert grant_client.post(_GROUPS, json=_GROUP, headers=_ADMIN).status_code == 204
 
     response = grant_client.patch(

@@ -4,6 +4,8 @@ import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.groups.models import GroupInstance, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
@@ -112,7 +114,7 @@ async def test_retired_instance_cannot_read_replacement_groups_legacy_assignment
     await groups.register_group(request)
     retired = await lookup.find_group_instance(request.group_id)
     assert retired is not None
-    assert await groups.delete_group(request.group_id) is None
+    assert await delete_group(database, request.group_id) == GroupDeleted()
     await groups.register_group(request)
     current = await lookup.find_group_instance(request.group_id)
     assert current is not None and current.instance_id != retired.instance_id

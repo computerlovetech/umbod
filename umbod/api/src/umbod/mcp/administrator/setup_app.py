@@ -57,8 +57,8 @@ def register_setup_app(
         return setup_app_available() and (review_access() or await access.authorize_resource(context))
 
     @server.resource(
-        SETUP_APP_URI, name="connector_setup_app", title="Connector review",
-        description="Review connector deletion, personal OAuth or portable settings before explicitly approving a change.",
+        SETUP_APP_URI, name="connector_setup_app", title="Administrator review",
+        description="Review group or connector deletion, personal OAuth or portable settings before explicitly approving a change.",
         mime_type=UI_MIME_TYPE, auth=authorized,
     )
     def connector_setup_app() -> str:

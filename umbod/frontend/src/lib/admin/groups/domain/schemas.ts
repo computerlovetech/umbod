@@ -8,6 +8,5 @@ export const updateGroupSchema = groupMetadataSchema.extend({ group_id: z.string
 export type CreateGroup = z.infer<typeof createGroupSchema>;
 export type UpdateGroup = z.infer<typeof updateGroupSchema>;
 export const groupCatalogueResponseSchema = z.object({ groups: z.array(catalogueGroupSchema) }).strict();
-export const deleteGroupSchema = z.object({ group_id: z.string() }).strict();
 export const registerGroupSchema = z.object({ group_id: groupIdSchema }).strict();
 export type CatalogueGroup = z.infer<typeof catalogueGroupSchema>;

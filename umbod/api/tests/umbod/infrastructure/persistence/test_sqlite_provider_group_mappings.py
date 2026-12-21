@@ -7,9 +7,10 @@ import aiosqlite
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from tests.support.groups import delete_prepared_group, prepare_group
 from tests.support.provider_group_mappings import set_mappings
 from umbod.core.groups import GroupDeleted, GroupMapped, PreparedGroupDeletion, RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.groups.stores.composition import create_group_catalogue, create_group_management
 from umbod.core.persistence import Database
 from umbod.core.system_settings import (
     SettingsSource,
@@ -136,13 +137,14 @@ async def test_sqlite_concurrent_delete_and_mapping_cannot_leave_dangling_pair(t
     async with _open_database(path) as first, _open_database(path) as second:
         groups = create_group_management(first)
         await groups.register_group(RegisterGroup(group_id="team"))
-        prepared = await groups.prepare_delete_group("team", 1)
+        catalogue = create_group_catalogue(first)
+        prepared = await prepare_group(catalogue, "team", 1)
         assert isinstance(prepared, PreparedGroupDeletion)
         service = create_provider_group_mappings_service(second)
         initial = await service.get(_ADMINISTRATOR)
         pair = ProviderGroupMapping(external_value="staff", group_id="team")
         edit = EditProviderGroupMappings(operation="edit", add=(pair,), expected_revision=initial.revision)
-        deletion, result = await gather(groups.delete_prepared_group(prepared), service.update(_ADMINISTRATOR, edit))
+        deletion, result = await gather(delete_prepared_group(catalogue, prepared), service.update(_ADMINISTRATOR, edit))
         if isinstance(deletion, GroupDeleted):
             assert result == UnregisteredMappingGroups(indexes=(0,), field="add")
             assert await service.get(_ADMINISTRATOR) == initial

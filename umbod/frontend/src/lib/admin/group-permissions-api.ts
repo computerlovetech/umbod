@@ -52,10 +52,6 @@ export class GroupPermissionsRoute {
     return this.groups.register(groupId);
   }
 
-  delete(groupId: string): Promise<void> {
-    return this.groups.delete(groupId);
-  }
-
   async patchConnectors(groupId: string, groupInstance: string, changes: UpdateGroupPermissionsRequest): Promise<ConnectorPermissionWriteResult> {
     try {
       await this.transport.request<void>({
@@ -123,15 +119,6 @@ export async function registerPermissionGroup(api: GroupPermissionsApi, groupId:
     return { status: 'registered', groupId };
   } catch (error) {
     return rejectableActionResult(error, groupId, [400, 409], 'Permission group could not be registered');
-  }
-}
-
-export async function deletePermissionGroup(api: GroupPermissionsApi, groupId: string): Promise<GroupPermissionsActionResult> {
-  try {
-    await api.permissions.delete(groupId);
-    return { status: 'deleted', groupId };
-  } catch (error) {
-    return rejectableActionResult(error, groupId, [400, 409], 'Permission group could not be deleted');
   }
 }
 

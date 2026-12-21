@@ -12,9 +12,11 @@ from tests.support.skill_snapshot_persistence import (
     preview_skill_snapshot,
     skill_source_snapshot,
 )
+from tests.support.groups import delete_group
+from umbod.core.groups import GroupDeleted
 from umbod.core.callers import GroupMembership
 from umbod.core.groups import GroupInstance
-from umbod.core.groups.stores.composition import create_group_management
+
 from umbod.core.persistence import (
     Database,
     PersistenceDecodingError,
@@ -171,7 +173,7 @@ async def test_does_not_inherit_grants_from_a_previous_group_instance(
     await publish_skills(DatabaseSkillSnapshotStore(database), source, "live", "triage")
     previous = await register_skill_group(database, "team")
     assert (
-        await create_group_management(database).delete_group(previous.group_id) is None
+        await delete_group(database, previous.group_id) == GroupDeleted()
     )
     await register_skill_group(database, previous.group_id)
     await _seed_stale_grants(

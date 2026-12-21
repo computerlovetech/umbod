@@ -7,6 +7,7 @@
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
   import { permissionEditorHref } from '#lib/workspace/access-navigation.js';
+  import DeletionModal from '#lib/components/deletion-review/DeletionModal.svelte';
   import GroupFormModal from './GroupFormModal.svelte';
   let { state }: { state: GroupsState } = $props();
 </script>
@@ -42,21 +43,14 @@
           <Button variant="secondary" iconOnly disabled={state.pending} aria-label={`Edit ${group.label}`} tooltip="Edit group" onclick={() => state.edit(group)}>
             <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14zM4 20h16" /></svg>
           </Button>
-          <Button variant="danger" iconOnly disabled={state.pending} aria-label={`Delete ${group.label}`} tooltip="Delete group" onclick={() => state.requestDelete(group.group_id)}>
+          <Button variant="danger" iconOnly disabled={state.pending} aria-label={`Delete ${group.label}`} tooltip="Delete group" onclick={() => state.requestDelete(group)}>
             <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
           </Button>
         {/snippet}
       </AdminRecordList>
       {#if state.formOpen}<GroupFormModal {state} />{/if}
-      {#if state.deleting !== null}
-        <section aria-label="Confirm group deletion">
-          <h3>Delete group?</h3>
-          <p>Delete group with ID <code>{state.deleting}</code>? Deletion is blocked while connector, capability or filesystem references remain.</p>
-          <div class="actions">
-            <Button variant="danger" disabled={state.pending} onclick={state.delete}>{state.pending ? 'Deleting…' : 'Confirm delete'}</Button>
-            <Button variant="secondary" disabled={state.pending} onclick={state.cancel}>Cancel</Button>
-          </div>
-        </section>
+      {#if state.deleting}
+        <DeletionModal target={state.deleting} onclose={state.cancel} ondeleted={state.afterDeletion} />
       {/if}
     {/if}
   </section>
@@ -68,12 +62,10 @@
   .group-identity > div { min-width: 0; }
   .group-icon { background: var(--admin-soft); border-radius: var(--admin-radius); color: var(--admin-muted); display: grid; flex: none; height: 2.25rem; place-items: center; width: 2.25rem; }
   .group-icon svg { display: block; height: 1.125rem; width: 1.125rem; }
-  .actions { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
   .permissions-link { color: var(--admin-muted); display: inline-block; font-size: .8125rem; margin-top: .25rem; }
   .group-description { margin: 4px 0 0; font-size: 14px; }
   .group-provider { display: grid; gap: 4px; font-size: 13px; }
   .group-provider span { color: var(--admin-muted); }
-  section section { padding: 20px; border: 1px solid var(--admin-border); border-radius: var(--admin-radius); }
   h3 { margin: 0; font-size: 15px; }
   p, code { overflow-wrap: anywhere; white-space: pre-wrap; }
   p { color: var(--admin-muted); }

@@ -3,11 +3,11 @@ from uuid import uuid4
 
 import httpx2
 
+from live_runtime_tests.support.deletion import delete_group
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
 
-
+@pytest.mark.live_development
 def test_authenticated_profile_returns_identity_and_capabilities(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
@@ -20,6 +20,7 @@ def test_authenticated_profile_returns_identity_and_capabilities(
     assert public_response.headers["cache-control"] == "no-store"
 
 
+@pytest.mark.live_development
 def test_native_bearer_client_can_read_public_api_contract(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
@@ -31,6 +32,7 @@ def test_native_bearer_client_can_read_public_api_contract(
     assert "/connectors/inventory" in paths
 
 
+@pytest.mark.live_signed_identity
 def test_native_bearer_client_can_register_permission_group(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
@@ -38,9 +40,9 @@ def test_native_bearer_client_can_register_permission_group(
     path = "/api/admin/groups"
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
+        response = client.post(path, json={"group_id": group_id})
+        assert response.status_code == 204
         try:
-            response = client.post(path, json={"group_id": group_id})
-            assert response.status_code == 204
             grants = client.get("/api/admin/permissions/group-grants", params={"group_id": group_id})
             assert grants.status_code == 200
             assert grants.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
@@ -48,10 +50,10 @@ def test_native_bearer_client_can_register_permission_group(
             assert groups.status_code == 200
             assert group_id in [group["group_id"] for group in groups.json()["groups"]]
         finally:
-            removed = client.request("DELETE", path, json={"group_id": group_id})
-            assert removed.status_code == 204, removed.text
+            delete_group(client, group_id)
 
 
+@pytest.mark.live_development
 def test_cookie_mutation_without_browser_csrf_header_is_rejected(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:

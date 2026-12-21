@@ -3,9 +3,17 @@ import type { Review, Reviews } from './domain/review.js';
 import { ReviewState } from './review-state.svelte.js';
 import { completed, pending, reference } from './review.test-support.js';
 
+function fakeMarkers() {
+  return {
+    pending: vi.fn().mockReturnValue(undefined),
+    begin: vi.fn().mockResolvedValue({ value: 'claimed', target: '' }),
+    clear: vi.fn().mockResolvedValue(true)
+  };
+}
+
 function setup(): { state: ReviewState; api: ReturnType<typeof fakeReviews> } {
   const api = fakeReviews();
-  return { state: new ReviewState(api), api };
+  return { state: new ReviewState(api, fakeMarkers()), api };
 }
 
 function fakeReviews() {
@@ -85,7 +93,7 @@ it('does not rearm a prepared review when a later read extends its original dead
   vi.useFakeTimers();
   const api = fakeReviews();
   const initial = { ...pending(), expires_at: new Date(Date.now() + 500).toISOString() };
-  const state = new ReviewState(api, { initial, onfinish: vi.fn() });
+  const state = new ReviewState(api, fakeMarkers(), { initial, onfinish: vi.fn() });
   state.open(reference);
   expect(state.ready).toBe(true);
   expect(api.inspect).not.toHaveBeenCalled();
@@ -102,7 +110,7 @@ it('disarms an open view when another administrator cancels', async () => {
   const { state, api } = setup();
   state.open(reference);
   await vi.advanceTimersByTimeAsync(0);
-  api.inspect.mockResolvedValue({ ...pending(), status: 'cancelled', next_action: 'none' });
+  api.inspect.mockResolvedValue({ ...pending(), status: 'cancelled', next_action: 'new_request' });
   await vi.advanceTimersByTimeAsync(10_000);
   expect(state.ready).toBe(false);
   expect(state.message).toMatch(/cancelled/);
