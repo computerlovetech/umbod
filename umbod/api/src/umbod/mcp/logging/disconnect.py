@@ -5,6 +5,7 @@ from hashlib import sha256
 from secrets import token_bytes
 from time import monotonic_ns
 
+from anyio import ClosedResourceError, WouldBlock
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp_types.version import KNOWN_PROTOCOL_VERSIONS
 from starlette.datastructures import Headers
@@ -91,6 +92,21 @@ def create_disconnect_signal(failures: SignalPublisher[ApplicationFailure]) -> S
     return signal
 
 
+def _predecessor(error: BaseException) -> BaseException | None:
+    if error.__cause__ is not None or error.__suppress_context__:
+        return error.__cause__
+    return error.__context__
+
+
+def _follows_client_disconnect(error: ClosedResourceError) -> bool:
+    previous = _predecessor(error)
+    if previous is None and isinstance(error.__context__, WouldBlock):
+        previous = error.__context__
+    if isinstance(previous, WouldBlock):
+        previous = _predecessor(previous)
+    return isinstance(previous, ClientDisconnect)
+
+
 class ObserveBodyDisconnect:
     def __init__(self, app: ASGIApp, disconnects: SignalPublisher[BodyDisconnect]) -> None:
         self._app = app
@@ -123,6 +139,9 @@ class ObserveBodyDisconnect:
             await self._app(scope, observe, send)
         except ClientDisconnect:
             if not _reported_request.get():
+                raise
+        except ClosedResourceError as error:
+            if not _reported_request.get() or not _follows_client_disconnect(error):
                 raise
         finally:
             _reported_request.reset(token)
