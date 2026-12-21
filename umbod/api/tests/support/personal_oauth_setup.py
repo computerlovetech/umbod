@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from datetime import UTC, datetime
 
 from fastapi import FastAPI
@@ -6,8 +7,9 @@ from fastapi.testclient import TestClient
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.models import DiscoverPersonalOAuthSetup, PersonalOAuthSetupDiscovery, PersonalOAuthSetupValidation, ValidatePersonalOAuthSetup, ValidatedPersonalOAuthSetup
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import CompletePersonalOAuthSetup, PersonalOAuthSetupQuery, SetupValidated, StartPersonalOAuthSetup
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
-from umbod.core.connectors.downstream_mcp.personal.oauth.setup.ports import PersonalOAuthSetupStore
-from umbod.rest.connectors.downstream_mcp.personal_oauth_setup import get_setup_provider
+from umbod.core.connectors.downstream_mcp.personal.oauth.setup.ports import PersonalOAuthSetupProvider, PersonalOAuthSetupStore
+from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import PersonalOAuthPolicy, get_personal_oauth_policy
+from umbod.rest.connectors.downstream_mcp.personal_oauth_setup import SetupProviderFactory, get_setup_provider
 
 
 SETUP_CALLBACK = "https://umbod.example/api/oauth/downstream-mcp/callback"
@@ -21,18 +23,28 @@ class SuccessfulSetupProvider:
         return ValidatedPersonalOAuthSetup(discovery=await self.discover(command), returned_scopes=(), scope_source="not_checked")
 
 
+def install_setup_provider(admin: FastAPI, provider: PersonalOAuthSetupProvider) -> None:
+    def provide() -> SetupProviderFactory:
+        return lambda: nullcontext(provider)
+
+    admin.dependency_overrides[get_setup_provider] = provide
+
+
+def enable_api_setup(admin: FastAPI) -> None:
+    def enabled() -> PersonalOAuthPolicy:
+        return PersonalOAuthPolicy(enabled=True)
+
+    admin.dependency_overrides[get_personal_oauth_policy] = enabled
+    install_setup_provider(admin, SuccessfulSetupProvider())
+
+
 def install_api_setup_validation(client: TestClient, headers: dict[str, str], connector_id: str) -> None:
-    app = client.app
-    if not isinstance(app, FastAPI):
-        raise TypeError("Expected API application")
-    admin = next(route.app for route in app.routes if getattr(route, "path", "") == "/api/admin")
-    admin.dependency_overrides[get_setup_provider] = SuccessfulSetupProvider
-    url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth/setup"
+    url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
     status = client.get(url, headers=headers)
     status.raise_for_status()
-    result = client.post(url + "/validation", headers=headers, json={"expected_revision": status.json()["revision"]})
+    result = client.post(url + "/check", headers=headers, json={"expected_revision": status.json()["setup"]["revision"]})
     result.raise_for_status()
-    if result.json()["state"]["status"] != "validated":
+    if result.json()["outcome"] != "ready":
         raise ValueError("Fixture setup validation failed")
 
 

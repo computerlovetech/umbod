@@ -43,17 +43,14 @@ def personal_policy_client(
             },
         })
         assert created.status_code == 201
-        assert CLIENT_SECRET not in created.text
-        assert created.json()["credential_configured"] is False
-        connector_id = created.json()["connector_id"]
+        overview = created.json()
+        connector_id = overview["connector"]["connector_id"]
         admin_url = f"/api/admin/connectors/mcp/{connector_id}"
         try:
-            setup_url = admin_url + "/personal-oauth/setup"
-            setup = client.get(setup_url).json()
-            validated = client.post(setup_url + "/validation", json={"expected_revision": setup["revision"]})
-            assert validated.status_code == 200
-            assert validated.json()["state"]["status"] == "validated"
-            assert CLIENT_SECRET not in validated.text
+            assert CLIENT_SECRET not in created.text
+            assert overview["connector"]["credential_configured"] is False
+            assert overview["outcome"] == "ready"
+            assert overview["setup"]["state"]["status"] == "validated"
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 200
             patch_connector_grants(client, "admin", {"connectors": [{
                 "connector_id": connector_id, "permission_status": "enabled",

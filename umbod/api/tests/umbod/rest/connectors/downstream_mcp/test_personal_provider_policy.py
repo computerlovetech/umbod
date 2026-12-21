@@ -60,11 +60,16 @@ def test_configured_policy_creation_projection_rotation_and_cas(client: TestClie
     created = client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(confidential_settings()))
     assert created.status_code == 201
     assert SECRET not in created.text
-    assert created.json()["credential_configured"] is False
-    policy_url = f'/api/admin/connectors/mcp/{created.json()["connector_id"]}/personal-oauth'
+    assert created.json()["connector"]["credential_configured"] is False
+    assert created.json()["outcome"] == "unavailable"
+    assert created.json()["setup"] is None
+    assert created.headers["Cache-Control"] == "no-store"
+    policy_url = f'/api/admin/connectors/mcp/{created.json()["connector"]["connector_id"]}/personal-oauth'
     current = client.get(policy_url)
     assert current.status_code == 200
-    current_body = current.json()
+    assert current.json() == created.json()
+    assert current.headers["Cache-Control"] == "no-store"
+    current_body = current.json()["policy"]
     assert current_body["requested_scopes"] == ["read", "write"]
     assert current_body["client"]["client_secret_configured"] is True
     assert "client_secret" not in current_body["client"]
@@ -72,11 +77,18 @@ def test_configured_policy_creation_projection_rotation_and_cas(client: TestClie
     unchanged_public = {"requested_scopes": ["read"], "client": {"kind": "dynamic_public"}}
     replaced = client.put(policy_url, json={"expected_revision": current_body["revision"], "settings": unchanged_public})
     assert replaced.status_code == 200
-    assert replaced.json()["client"] == {"kind": "dynamic_public"}
-    assert replaced.json()["revision"] != current_body["revision"]
-    assert client.put(policy_url, json={"expected_revision": current_body["revision"], "settings": confidential_settings()}).status_code == 409
-    same = client.put(policy_url, json={"expected_revision": replaced.json()["revision"], "settings": unchanged_public})
-    assert same.json()["revision"] == replaced.json()["revision"]
+    assert replaced.headers["Cache-Control"] == "no-store"
+    assert replaced.json()["outcome"] == "unavailable"
+    assert replaced.json()["setup"] is None
+    policy = replaced.json()["policy"]
+    assert policy["client"] == {"kind": "dynamic_public"}
+    assert policy["revision"] != current_body["revision"]
+    stale = client.put(policy_url, json={"expected_revision": current_body["revision"], "settings": confidential_settings()})
+    assert stale.status_code == 409
+    assert stale.json() == {"detail": {"code": "personal_oauth_configuration_conflict"}}
+    assert stale.headers["Cache-Control"] == "no-store"
+    same = client.put(policy_url, json={"expected_revision": policy["revision"], "settings": unchanged_public})
+    assert same.json()["policy"] == policy
 
 
 @pytest.mark.parametrize("scopes", [
@@ -124,6 +136,7 @@ def test_confidential_writes_require_encryption_before_creation(client: TestClie
     response = client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(confidential_settings()))
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "personal_oauth_encryption_required"
+    assert response.headers["Cache-Control"] == "no-store"
     assert SECRET not in response.text
     assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"] == []
 
@@ -136,14 +149,14 @@ def test_dynamic_confidential_configuration_has_safe_projection_and_explicit_rec
     }}
     created = client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(settings))
     assert created.status_code == 201
-    url = f'/api/admin/connectors/mcp/{created.json()["connector_id"]}/personal-oauth'
-    current = client.get(url).json()
+    url = f'/api/admin/connectors/mcp/{created.json()["connector"]["connector_id"]}/personal-oauth'
+    current = client.get(url).json()["policy"]
     assert current["client"] == settings["client"]
     assert "client_secret" not in current["client"]
     assert "client_id" not in current["client"]
     replaced = client.put(url, json={"expected_revision": current["revision"], "settings": settings})
     assert replaced.status_code == 200
-    assert replaced.json()["revision"] != current["revision"]
+    assert replaced.json()["policy"]["revision"] != current["revision"]
 
 
 @pytest.mark.parametrize("policy_settings", [""], indirect=True)
@@ -174,4 +187,5 @@ def test_public_clients_reject_secrets_and_personal_write_json_errors_are_saniti
     assert SECRET not in response.text
     malformed = client.post("/api/admin/connectors/mcp/personal-oauth", content='{"client_secret":"' + SECRET + '",', headers={"Content-Type": "application/json"})
     assert malformed.status_code == 422
+    assert malformed.headers["Cache-Control"] == "no-store"
     assert SECRET not in malformed.text

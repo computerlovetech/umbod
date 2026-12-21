@@ -126,7 +126,7 @@ For metadata alone, use `PATCH /api/admin/connectors/mcp/{connector_id}`. For co
 }
 ```
 
-Omit `metadata` for a connection-only change. Otherwise supply a nonempty subset of `display_name`, `capability_description`, `tool_name_prefix` and `public_path`. Do not send `expected_revision` for downstream saves. The metadata section is not accepted on native or portable saves or on diagnostics.
+Omit `metadata` for a connection-only change. Otherwise supply a nonempty subset of `display_name`, `capability_description`, `tool_name_prefix` and `public_path`. Do not send `expected_revision` for shared downstream saves. The metadata section is not accepted on native or portable saves or on diagnostics.
 
 Umbod checks the connection and discovers capabilities before saving both sections together. A rejection leaves the previous connector intact. The response describes the saved configuration; reload the connector to read its metadata. A downstream HTTP 503 produces HTTP 422 with `detail.code: unreachable` and `detail.retryable: true`. Retry later. If the save outcome is unknown, reload before submitting again.
 
@@ -151,6 +151,26 @@ In the administrator browser, read `GET /api/admin/connector-proposals/{setup_id
 Never include a token or metadata in this request. The response is a pending review with the same setup ID and expiry and a new version. It does not test the connection or change the connector. An unchanged proposal needs no correction.
 
 After confirmation, send the reviewed settings, latest `review_version` and all four metadata fields to `POST /api/admin/connector-proposals/{setup_id}/approve`. Supply a fresh `bearer_token` for `replace`; use an empty string for `preserve` or `remove`. On a stale review (HTTP 409) or an uncertain result, read the setup again before taking further action.
+
+## Personal downstream MCP OAuth
+
+Use these administrator routes under `/api/admin/connectors/mcp`. Saving commits the settings **before** checking OAuth. A failed check does not undo the save. Changing OAuth settings unpublishes the connector and requires users to sign in again.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /personal-oauth/discovery` | Preview provider metadata without saving or registering a client. |
+| `POST /personal-oauth` | Create an unpublished connector from `metadata` and `configuration` (HTTP 201). |
+| `GET /{connector_id}/personal-oauth` | Read the saved overview without contacting the provider. |
+| `PUT /{connector_id}/personal-oauth` | Replace `settings` using `policy.revision` as `expected_revision`. |
+| `POST /{connector_id}/personal-oauth/check` | Recheck without saving. Send only `expected_revision`, using `setup.revision`. |
+
+Except for preview, successful requests normally return `connector`, `policy`, `setup` and `outcome`. The client secret is write-only. Check `connector.publication_status` separately: `ready` means OAuth validated, not that the connector is published or that every publication requirement is met.
+
+- `changes_required`: review `setup.state`. Umbod does not automatically accept a discovered issuer or scopes.
+- `required` or `failed`: check the saved settings again. For `in_progress`, wait and read the overview again.
+- `unavailable`: OAuth is disabled and `setup` is null. Settings remain editable, but an explicit check returns HTTP 404.
+
+If a save returns `refresh_required` with `connector_id` and `saved_revision`, it **committed**. Read the overview using that ID; do not repeat the write. On HTTP 409 or an uncertain result, reload and review the current state before retrying or publishing.
 
 ## Portable connector configuration
 

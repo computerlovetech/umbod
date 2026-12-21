@@ -92,7 +92,7 @@
 {#if !state.operations.authenticationLost}
 <DownstreamMcpSetupModal {state} connector={state.modal === 'configure' ? detailSelected : undefined} message={form?.message} values={form?.mode === 'create' ? form.values : undefined} />
 {#if state.modal === 'personal-edit' && detailSelected?.authorization_mode === 'personal'}
-  <PersonalServerEditDialog connectorId={detailSelected.connector_id} close={state.close} accessLost={state.operations.loseAccess} lockChanged={state.operations.setFormLocked} reconciliationRequired={state.operations.requireReload} saved={state.personalSetup.policyChanged} proposal={state.personalSetup.editProposal} />
+  <PersonalServerEditDialog connectorId={detailSelected.connector_id} close={state.close} accessLost={state.operations.loseAccess} lockChanged={state.operations.setFormLocked} reconciliationRequired={state.operations.requireReload} saved={state.updatedPersonal} loaded={state.personalSetup.reconcile} proposal={state.personalSetup.editProposal} />
 {/if}
 {#if state.modal === 'personal-setup' && detailSelected?.authorization_mode === 'personal'}
   <PersonalOAuthSetupDialog state={state.personalSetup} close={state.close} edit={(trigger) => state.open('personal-edit', trigger, detailSelected)} published={detailSelected.publication_status === 'published'} publish={() => state.publishChecked(detailSelected)} />
@@ -135,8 +135,8 @@
       <AdminSidebarActionMenu open={state.menuOpen} label={`Open actions for ${item.name}`} tooltip="Connector actions" onopenchange={state.setMenuOpen}>
         {#snippet menu()}
           {#if selected.authorization_mode === 'personal'}
-            <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked || !selectedDetailReady} onclick={(event) => state.open('personal-edit', event.currentTarget, detailSelected)}>Edit</Button>
-            <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked || !selectedDetailReady} onclick={(event) => state.checkConfiguration(event.currentTarget, detailSelected)}>Check configuration</Button>
+            <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked || !selectedDetailReady || Boolean(state.personalSetup.pending)} onclick={(event) => state.open('personal-edit', event.currentTarget, detailSelected)}>Edit</Button>
+            <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked || !selectedDetailReady || !state.personalSetup.canCheck} onclick={(event) => state.checkConfiguration(event.currentTarget, detailSelected)}>Check configuration</Button>
           {/if}
           {#if selected.authorization_mode === 'shared'}
             <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked} onclick={(event) => state.open('configure', event.currentTarget, detailSelected)}>Configure</Button>

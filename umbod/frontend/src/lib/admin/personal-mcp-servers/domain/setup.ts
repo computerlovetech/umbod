@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { issuerSchema, scopesSchema } from './schemas';
+import { issuerSchema, personalServerSchema, policySchema, scopesSchema } from './schemas';
 
 export const setupRequestSchema = z.object({ expected_revision: z.string().min(1).max(128) }).strict();
 const setupDiscoverySchema = z.object({
@@ -20,6 +20,20 @@ const setupStateSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('failed'), ...completedFields, stage: z.enum(['discovery', 'registration', 'token_exchange', 'refresh']), reason: z.enum(['provider_rejected', 'timeout', 'invalid_response', 'network_failure', 'unexpected_failure', 'unsupported', 'scope_mismatch', 'resource_mismatch', 'issuer_mismatch', 'ambiguous_issuer', 'pkce_s256_required', 'authorization_code_required', 'code_response_required', 'client_auth_required', 'registration_unavailable', 'registration_contract_mismatch']) }).strict()
 ]);
 export const setupStatusSchema = z.object({ connector_id: z.string().min(1), revision: z.string().min(1), policy_revision: z.string().min(1), redirect_uri: z.string().url(), state: setupStateSchema }).strict();
+const overviewFields = { connector: personalServerSchema, policy: policySchema };
+export const overviewSchema = z.union([
+  z.object({ ...overviewFields, setup: setupStatusSchema, outcome: z.enum(['required', 'in_progress', 'ready', 'changes_required', 'failed']) }).strict(),
+  z.object({ ...overviewFields, setup: z.null(), outcome: z.literal('unavailable') }).strict()
+]).refine(({ connector, policy, setup }) =>
+  connector.connector_id === policy.connector_id &&
+  (!setup || setup.connector_id === connector.connector_id && setup.policy_revision === policy.revision)
+);
+export const saveResultSchema = z.union([
+  overviewSchema,
+  z.object({ connector_id: z.string().min(1), saved_revision: z.string().min(1).max(128), outcome: z.literal('refresh_required') }).strict()
+]);
+export type PersonalOverview = z.infer<typeof overviewSchema>;
+export type PersonalSaveResult = z.infer<typeof saveResultSchema>;
 export type SetupRequest = z.infer<typeof setupRequestSchema>;
 export type SetupStatus = z.infer<typeof setupStatusSchema>;
 export type SetupDiscovery = z.infer<typeof setupDiscoverySchema>;

@@ -14,7 +14,6 @@ from umbod.core.connectors.downstream_mcp.models import (
     StaticTokenHeader,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
-    OAuthIssuer,
     PersonalOAuthSettings,
     legacy_personal_oauth_settings,
 )
@@ -87,44 +86,6 @@ class PersonalOAuthConfigurationRequest(ApiModel):
 class ReplacePersonalOAuthConfigurationRequest(ApiModel):
     expected_revision: str = Field(min_length=1, max_length=128)
     settings: PersonalOAuthSettings
-
-
-class DynamicPublicClientResponse(ApiModel):
-    kind: Literal["dynamic_public"]
-    approved_issuers: tuple[OAuthIssuer, ...] = Field(default=(), max_length=1, exclude_if=lambda value: not value)
-
-
-class DynamicConfidentialClientResponse(ApiModel):
-    kind: Literal["dynamic_confidential"]
-    approved_issuers: tuple[OAuthIssuer, ...] = Field(default=(), max_length=1)
-    token_endpoint_auth_method: Literal["client_secret_basic", "client_secret_post"]
-
-
-class PreconfiguredPublicClientResponse(ApiModel):
-    kind: Literal["preconfigured_public"]
-    issuer_url: str
-    client_id: str
-
-
-class PreconfiguredConfidentialClientResponse(ApiModel):
-    kind: Literal["preconfigured_confidential"]
-    issuer_url: str
-    client_id: str
-    token_endpoint_auth_method: Literal["client_secret_basic", "client_secret_post"]
-    client_secret_configured: Literal[True]
-
-
-PersonalOAuthClientResponse = Annotated[
-    DynamicPublicClientResponse | DynamicConfidentialClientResponse | PreconfiguredPublicClientResponse | PreconfiguredConfidentialClientResponse,
-    Field(discriminator="kind"),
-]
-
-
-class PersonalOAuthConfigurationResponse(ApiModel):
-    connector_id: str
-    revision: str
-    requested_scopes: tuple[str, ...]
-    client: PersonalOAuthClientResponse
 
 
 class CreatePersonalOAuthConnectorRequest(ApiModel):

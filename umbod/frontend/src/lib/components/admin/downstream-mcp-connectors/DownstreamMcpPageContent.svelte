@@ -13,6 +13,7 @@
   import { connectorWorkspaceHref, connectorWorkspaceRoutes, resolveConnectorWorkspaceLocation, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
   import type { DownstreamMcpConnector, DownstreamMcpConnectorSummary, DownstreamMcpToolList } from '#lib/admin/downstream-mcp-connectors.js';
   import type { PromptCatalog, ResourceCatalog } from '#lib/admin/capability-catalogs.js';
+  import type { PersonalOverview } from '#lib/admin/personal-mcp-servers/domain/setup.js';
   import type { InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
   import type { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
   import { BrowserSelectionUrlAdapter } from '#lib/components/admin/shared/selection-url-port.js';
@@ -25,6 +26,7 @@
       connectors: DownstreamMcpConnectorSummary[];
       selectedConnectorId?: string;
       selectedDetail?: DownstreamMcpConnector;
+      personalOverview?: PersonalOverview;
       selectedDetailFailed: boolean;
       catalog?: DownstreamMcpToolList;
       promptCatalog?: PromptCatalog;
@@ -53,6 +55,8 @@
       replaceUrl: (url) => { void goto(resolveConnectorWorkspaceLocation(connectorWorkspaceRoutes.mcp, url), { shallow: true, replace: true, state: {} }).catch(() => toast.error('Could not update connector URL')); }
     })
   ] as const));
+  const initialOverview = untrack(() => data.personalOverview);
+  if (initialOverview && initialOverview.connector.connector_id === initialSelectionId) workspace.personalSetup.reconcile(initialOverview);
   const api = adminApi();
   const handoff = new McpHandoff(api.mcpSetup, (outcome) => {
     setup?.dispose();
@@ -63,8 +67,8 @@
       toast.error('Could not verify this setup request. Reopen the setup link to check its status.');
     } else if (outcome.reason === 'cancelled') toast.success(setupMessages.cancelled);
     else toast.error(setupMessages[outcome.reason]);
-  });
-  const registration = new PersonalServerFormState(api.personalServers, api.instanceConfiguration, null, api.personalServerDiscovery, async (id) => { workspace.close(); window.location.assign(`/admin/downstream-mcp-connectors?connector=${encodeURIComponent(id)}`); }, workspace.operations.loseAccess, workspace.operations.setRegistrationLocked);
+  }, workspace.operations.loseAccess);
+  const registration = new PersonalServerFormState(api.personalServers, api.instanceConfiguration, null, api.personalServerDiscovery, workspace.registeredPersonal, workspace.operations.loseAccess, workspace.operations.setRegistrationLocked);
   let setup = $state.raw<McpEndpointSetupState>();
   onMount(() => { if (initialSelectionId && initialSelectionId !== data.selectedConnectorId) workspace.selectConnector(initialSelectionId); void registration.reload(); return () => { handoff.dispose(); setup?.dispose(); registration.dispose(); workspace.personalSetup.dispose(); workspace.operations.dispose(); }; });
   onMount(() => addConnector.registerSetup({
@@ -97,15 +101,16 @@
     registration.close();
     workspace.returnToAccess();
   }
+  const registrationDialogOpen = $derived(workspace.modal === 'personal' && !workspace.operations.authenticationLost && (registration.creating || !registration.awaitingRegistration));
   function reloadRegistration(): void {
-    if (registration.busy || registration.authenticationLost) return;
-    if (registration.blocked) window.location.reload();
+    if (registration.busy || registration.loading || registration.authenticationLost) return;
+    if (registration.blocked && !registration.awaitingRegistration) window.location.reload();
     else void registration.reload();
   }
   function closeRegistration(): void {
-    if (registration.busy) return;
+    if (registration.busy || registration.loading) return;
     registration.close();
-    workspace.close();
+    if (!registration.awaitingRegistration) workspace.close();
   }
   function completeSetup(mode: McpSetupMode, draft: McpSetupDraft): void {
     if (mode !== 'personal') {
@@ -121,16 +126,19 @@
   }
 </script>
 
-{#if registration.blocked && workspace.modal !== 'personal'}
-  <p role="alert">{registration.message} All workspace changes remain blocked until a full server reload.</p>
-  <Button variant="secondary" disabled={registration.busy || registration.authenticationLost} onclick={reloadRegistration}>Reload servers</Button>
+{#if workspace.operations.authenticationLost && workspace.operations.registrationLocked}
+  <p role="alert">Administration access was lost. Sign in again before reloading this page.</p>
+{/if}
+{#if registration.blocked && !registrationDialogOpen && !workspace.operations.authenticationLost}
+  <p role="alert">{registration.message}{#if !registration.awaitingRegistration} All workspace changes remain blocked until a full server reload.{/if}</p>
+  <Button variant="secondary" disabled={registration.busy || registration.loading} onclick={reloadRegistration}>Reload servers</Button>
 {/if}
 {#if !workspace.operations.registrationLocked}
-<DownstreamMcpWorkspace connectors={data.connectors} unifiedRows={data.unifiedRows} unavailableKinds={data.unavailableKinds} selected={workspace.bundle?.connector} catalog={workspace.bundle?.catalog} promptCatalog={workspace.bundle?.promptCatalog} resourceCatalog={workspace.bundle?.resourceCatalog} invocationPolicies={workspace.bundle?.invocationPolicies ?? []} form={workspace.currentForm(form)} state={workspace} />
+<DownstreamMcpWorkspace connectors={[...data.connectors, ...workspace.registrations]} unifiedRows={data.unifiedRows} unavailableKinds={data.unavailableKinds} selected={workspace.bundle?.connector} catalog={workspace.bundle?.catalog} promptCatalog={workspace.bundle?.promptCatalog} resourceCatalog={workspace.bundle?.resourceCatalog} invocationPolicies={workspace.bundle?.invocationPolicies ?? []} form={workspace.currentForm(form)} state={workspace} />
 {/if}
 
 {#if workspace.modal === 'choose' && setup && !workspace.operations.locked}
   <McpEndpointSetupWizard state={setup} close={() => { handoff.stopPending(); workspace.close(); }} onbacktotype={() => addConnector.reopen('mcp')} />
-{:else if workspace.modal === 'personal' && !workspace.operations.authenticationLost}
+{:else if registrationDialogOpen}
   <PersonalServerRegistration state={registration} close={closeRegistration} reload={reloadRegistration} onback={setup ? backFromPersonalSetup : undefined} />
 {/if}

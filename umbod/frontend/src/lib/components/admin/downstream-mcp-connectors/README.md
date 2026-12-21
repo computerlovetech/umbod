@@ -8,7 +8,7 @@ description: Shared and personal MCP workspaces, confirmation-owned mutations, a
 
 - [DownstreamMcpPageContent.svelte](./DownstreamMcpPageContent.svelte) — Page composition, registration, and mutation disposal.
 - [DownstreamMcpWorkspace.svelte](./DownstreamMcpWorkspace.svelte) — Connector selection, action menus, confirmation, and operation feedback.
-- [downstream-mcp-workspace-state.svelte.ts](./downstream-mcp-workspace-state.svelte.ts) — Selection and setup state; publication requests retain connector identity, not menu forms.
+- [downstream-mcp-workspace-state.svelte.ts](./downstream-mcp-workspace-state.svelte.ts) — Selects saved personal connectors in place and gates explicit publication on the current OAuth result.
 - [downstream-mcp-workspace-state.test.ts](./downstream-mcp-workspace-state.test.ts) — Selection, mutation gates, and confirmation state tests.
 - [downstream-mcp-mutation-state.svelte.ts](./downstream-mcp-mutation-state.svelte.ts) — Confirmed API mutations, in-place publication receipts, loading, safe failures, and deletion reloads.
 - [downstream-mcp-publication.dom.test.ts](./downstream-mcp-publication.dom.test.ts) — Mounted UI publication, retained filters, cancellation, competing-action locks, errors, and fixture-owned disposal.

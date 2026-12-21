@@ -262,7 +262,7 @@ def _mount_admin_app(
             or request.url.path == portable_path
             or request.url.path.startswith(f"{portable_path}/")
             or "/agent-behaviour" in request.url.path
-            or "/personal-oauth/setup" in request.url.path
+            or "/personal-oauth" in request.url.path
         ):
             response.headers["Cache-Control"] = "no-store"
         return response

@@ -76,11 +76,17 @@ class DownstreamConnectorCreator:
     async def create_personal_oauth(
         self, request: CreatePersonalOAuthConnectorDefinition
     ) -> OAuthConnectorDefinition:
+        definition, _ = await self.create_personal_oauth_with_revision(request)
+        return definition
+
+    async def create_personal_oauth_with_revision(
+        self, request: CreatePersonalOAuthConnectorDefinition
+    ) -> tuple[OAuthConnectorDefinition, str]:
         connector_id = self._ids.new_id()
         await self._ensure_identity_available(connector_id)
         definition = OAuthConnectorDefinition(connector_id=connector_id, **request.model_dump(exclude={"oauth_configuration"}))
         await self._ensure_public_path_available(definition)
-        await self._unit_of_work.create_personal_oauth(
+        revision = await self._unit_of_work.create_personal_oauth(
             CreatePersonalOAuthConnectorAggregate(
                 configuration=request.oauth_configuration,
                 aggregate=CreateDownstreamConnectorAggregate(
@@ -94,7 +100,7 @@ class DownstreamConnectorCreator:
                 ),
             )
         )
-        return definition
+        return definition, revision
 
     async def _ensure_identity_available(self, connector_id: str) -> None:
         await self._identities.ensure_available(

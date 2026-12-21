@@ -89,6 +89,52 @@ function submitReview(): void {
 }
 
 describe('personal server OAuth editing', (): void => {
+  test.each(['dynamic_public', 'dynamic_confidential'] as const)('rediscovery for %s requires acceptance and sign-in impact confirmation', async (kind): Promise<void> => {
+    const automatic = kind === 'dynamic_public' ? { kind } : { kind, token_endpoint_auth_method: 'client_secret_post' as const };
+    const client = { ...automatic, approved_issuers: ['https://saved.test'] };
+    const api = new InMemoryPersonalServers([serverFixture()], [{ ...policyFixture(), requested_scopes: ['records:read'], client }]);
+    const replace = vi.spyOn(api, 'replacePolicy');
+    const proposed = { ...dinero('client_secret_post'), automatic_client: automatic, token_endpoint_auth_methods: kind === 'dynamic_public' ? ['none'] : ['client_secret_post'] };
+    const discovery = new InMemoryPersonalServerDiscovery([proposed]);
+    const { close } = await openEditor(api, undefined, discovery);
+    button('Rediscover issuer').click();
+    await vi.waitFor(() => expect(button('Use discovered issuer')).toBeDefined());
+    expect(discovery.requests).toEqual([{ endpoint_url: serverFixture().endpoint_url, issuer_selection: { kind: 'automatic' } }]);
+    expect(document.body.textContent).toContain('Saved issuer: https://saved.test');
+    expect(document.body.textContent).toContain(`Proposed issuer: ${proposed.issuer_url}`);
+    expect(button('Review changes').disabled).toBe(true);
+    submitReview();
+    await tick();
+    expect(document.body.textContent).not.toContain('Save OAuth settings?');
+    button('Use discovered issuer').click();
+    await tick();
+    expect(button('Review changes').disabled).toBe(false);
+    button('Review changes').click();
+    await tick();
+    expect(document.body.textContent).toContain('Changed settings disconnect all users');
+    expect(replace).not.toHaveBeenCalled();
+    button('Save settings').click();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(replace).toHaveBeenCalledExactlyOnceWith('personal', {
+      expected_revision: 'r1',
+      settings: { requested_scopes: ['records:read'], client: { ...automatic, approved_issuers: [proposed.issuer_url] } }
+    });
+  });
+  test('an incompatible confidential method cannot change the saved client or reach review', async (): Promise<void> => {
+    const client = { kind: 'dynamic_confidential' as const, token_endpoint_auth_method: 'client_secret_basic' as const, approved_issuers: ['https://saved.test'] };
+    const api = new InMemoryPersonalServers([serverFixture()], [{ ...policyFixture(), requested_scopes: ['records:read'], client }]);
+    const replace = vi.spyOn(api, 'replacePolicy');
+    await openEditor(api, undefined, new InMemoryPersonalServerDiscovery([dinero('client_secret_post')]));
+    button('Rediscover issuer').click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain('does not support this automatic client'));
+    expect(document.body.textContent).not.toContain('Use discovered issuer');
+    expect(button('Review changes').disabled).toBe(true);
+    submitReview();
+    await tick();
+    expect(document.body.textContent).not.toContain('Save OAuth settings?');
+    expect(replace).not.toHaveBeenCalled();
+    expect((await api.get('personal')).policy.client).toEqual(client);
+  });
   test.each(['client_secret_basic', 'client_secret_post'] as const)('editing automatic confidential policy preserves %s and exact issuer without credential fields', async (method): Promise<void> => {
     const client = { kind: 'dynamic_confidential' as const, approved_issuers: ['https://authz.dinero.dk/Exact/'], token_endpoint_auth_method: method };
     const api = new InMemoryPersonalServers([serverFixture()], [{ ...policyFixture(), requested_scopes: ['records:read'], client }]);
@@ -208,11 +254,9 @@ describe('personal server OAuth editing', (): void => {
   test('loads server identity as read-only and OAuth settings as editable fields', async (): Promise<void> => {
     const api = createApi();
     const get = vi.spyOn(api, 'get');
-    const policy = vi.spyOn(api, 'policy');
     await openEditor(api);
 
-    expect(get).toHaveBeenCalledWith('personal');
-    expect(policy).toHaveBeenCalledExactlyOnceWith('personal');
+    expect(get).toHaveBeenCalledExactlyOnceWith('personal');
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Edit MCP server with personal authorization');
     for (const [id, value] of Object.entries({
       'personal-name': 'Personal server', 'personal-endpoint': 'https://provider.test/mcp',
@@ -247,7 +291,7 @@ describe('personal server OAuth editing', (): void => {
     expect(replace).not.toHaveBeenCalled();
     button('Cancel').click();
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-    expect((await api.policy('personal')).requested_scopes).toEqual(['records:read']);
+    expect((await api.get('personal')).policy.requested_scopes).toEqual(['records:read']);
   });
 
   test('cancelling and reopening discards unsaved OAuth changes', async (): Promise<void> => {
@@ -267,7 +311,7 @@ describe('personal server OAuth editing', (): void => {
     expect(input('personal-edit-scopes').value).toBe('records:read');
     expect(input('personal-edit-issuer').value).toBe('https://issuer.test/Exact/');
     expect(input('personal-edit-client-id').value).toBe('existing-app');
-    expect((await api.policy('personal')).revision).toBe('r1');
+    expect((await api.get('personal')).policy.revision).toBe('r1');
   });
 
   test('reviews the invalidation warning in the same dialog before revision-checked replacement and closes on success', async (): Promise<void> => {
@@ -301,9 +345,9 @@ describe('personal server OAuth editing', (): void => {
         client: { kind: 'preconfigured_public', issuer_url: 'https://issuer.test/Exact/', client_id: 'updated-app' }
       }
     });
-    const saved = await api.policy('personal');
+    const { policy: saved } = await api.get('personal');
     expect(saved.requested_scopes).toEqual(['records:read', 'records:write']);
     expect(saved.revision).not.toBe('r1');
-    expect(await api.get('personal')).toEqual(serverFixture());
+    expect((await api.get('personal')).connector).toEqual(serverFixture());
   });
 });

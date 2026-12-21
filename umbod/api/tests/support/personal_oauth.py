@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from starlette.routing import Mount
 
+from tests.support.personal_oauth_setup import enable_api_setup
 from umbod.rest.authentication.authorization import JwtVerifier
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback_app import create_personal_oauth_callback_app
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import PersonalOAuthPolicy, get_personal_oauth_policy
@@ -11,6 +12,8 @@ from umbod.rest.main import create_app_with_dependency_factories
 
 def create_personal_oauth_app(factories: ConnectorApiDependencyFactories, user_verifier: JwtVerifier) -> FastAPI:
     app = create_app_with_dependency_factories(factories, user_verifier=user_verifier)
+    admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
+    enable_api_setup(admin)
     policy = PersonalOAuthPolicy(enabled=True)
 
     def provide_policy() -> PersonalOAuthPolicy:

@@ -22,22 +22,24 @@ def test_personal_setup_rejects_private_provider_before_publication(
             "configuration": {"endpoint_url": "https://127.0.0.1/mcp"},
         })
         assert created.status_code == 201
-        connector_id = created.json()["connector_id"]
+        overview = created.json()
+        connector_id = overview["connector"]["connector_id"]
         admin_url = f"/api/admin/connectors/mcp/{connector_id}"
-        setup_url = admin_url + "/personal-oauth/setup"
+        check_url = admin_url + "/personal-oauth/check"
         personal_url = f"/api/me/connectors/mcp/{connector_id}"
         try:
-            policy = client.get(admin_url + "/personal-oauth").json()
-            assert client.get(setup_url).json()["state"]["status"] == "required"
+            setup = overview["setup"]
+            assert setup["state"]["status"] == "failed"
+            assert "127.0.0.1" not in repr(setup)
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
-            blocked = client.post(setup_url + "/validation", headers={
+            blocked = client.post(check_url, headers={
                 "Cookie": "session=runtime", "Origin": "https://untrusted.invalid",
-            }, json={"expected_revision": policy["revision"]})
+            }, json={"expected_revision": setup["revision"]})
             assert blocked.status_code == 403
-            failed = client.post(setup_url + "/validation", json={"expected_revision": client.get(setup_url).json()["revision"]})
+            failed = client.post(check_url, json={"expected_revision": setup["revision"]})
             assert failed.status_code == 200
-            assert failed.json()["state"]["status"] == "failed"
-            assert "127.0.0.1" not in failed.text
+            assert failed.json()["setup"]["state"]["status"] == "failed"
+            assert "127.0.0.1" not in repr(failed.json()["setup"])
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
             assert client.get(personal_url).status_code == 404
             assert client.post(personal_url + "/oauth/attempts", json={}).status_code == 404

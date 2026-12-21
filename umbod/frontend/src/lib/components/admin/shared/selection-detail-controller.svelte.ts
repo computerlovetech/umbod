@@ -54,6 +54,14 @@ export class SelectionDetailController<Item, Detail> {
     this.url.replaceSelection(selectedId);
   };
 
+  selectCreated = (item: Item, detail: Detail): void => {
+    const id = this.itemId(item);
+    this.items = [...this.items.filter((existing) => this.itemId(existing) !== id), item];
+    this.onSelectionChange?.(id);
+    this.detailProxy.select(id, detail);
+    this.url.replaceSelection(id);
+  };
+
   retry = (): void => this.detailProxy.retry();
 
   fetch = (selectedId: string): Promise<Detail | null> => {

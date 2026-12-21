@@ -1,3 +1,4 @@
+import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import { downstreamMcpPublicPathPrefix } from '#lib/admin/downstream-mcp-connectors.js';
 import { mcpSetupIdSchema, type McpProposal, type McpSetup, type McpSetupReview } from '#lib/admin/mcp-setup.js';
 
@@ -41,7 +42,8 @@ export class McpHandoff {
 
   constructor(
     private readonly api: Pick<McpSetup, 'get' | 'cancel'>,
-    private readonly finish: (outcome: Outcome) => void
+    private readonly finish: (outcome: Outcome) => void,
+    private readonly accessLost?: () => void
   ) {}
 
   dispose(): void { this.#controller.abort(); }
@@ -64,7 +66,10 @@ export class McpHandoff {
     if (!mcpSetupIdSchema.safeParse(id).success) { this.finish({ status: 'failed' }); return; }
     this.stopPending();
     const { signal } = this.#controller;
-    const result = await this.api[action](id, signal).catch(() => undefined);
+    const result = await this.api[action](id, signal).catch((cause: unknown) => {
+      if (!signal.aborted && (cause instanceof AuthenticationRequiredError || cause instanceof HttpError && [401, 403].includes(cause.status))) this.accessLost?.();
+      return undefined;
+    });
     if (signal.aborted) return;
     if (result?.status === 'waiting_for_user') {
       if (Date.parse(result.expires_at) > Date.now()) return result;

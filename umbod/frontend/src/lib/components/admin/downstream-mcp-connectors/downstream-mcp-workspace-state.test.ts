@@ -1,9 +1,9 @@
 import { publicationChange } from '#lib/admin/connector-publication.test-support.js';
 import { DownstreamMcpMutationState } from './downstream-mcp-mutation-state.svelte';
 import { AuthenticationRequiredError, HttpError, NetworkError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
-import { policyFixture, serverFixture, summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
-import { InMemoryPersonalOAuthSetup } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
-import type { SetupStatus } from '#lib/admin/personal-mcp-servers/domain/setup.js';
+import { serverFixture, summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
+import { overviewFixture, readyFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
+import type { PersonalOverview } from '#lib/admin/personal-mcp-servers/domain/setup.js';
 import * as adminApiModule from '#lib/admin/infrastructure/admin-api.js';
 import { describe, expect, test, vi } from 'vitest';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
@@ -319,10 +319,17 @@ describe('DownstreamMcpWorkspaceState', () => {
 
   test('accepts personal details through the same selector but refuses shared configuration', async () => {
     const personal: DownstreamMcpWorkspaceBundle = { mode: 'personal', connector: { ...createBundle('personal').connector, authorization_mode: 'personal', auth_mode: 'oauth' } };
-    const loader = vi.fn(async () => personal);
+    const loader = vi.fn<(id: string) => Promise<DownstreamMcpWorkspaceBundle>>();
+    const api = new adminApiModule.AdminApi({ request: vi.fn().mockRejectedValue(new Error('Unexpected transport request')) });
+    const get = vi.spyOn(api.personalServers, 'get').mockResolvedValue(readyFixture());
+    const apiFactory = vi.spyOn(adminApiModule, 'adminApi').mockReturnValue(api);
     const state = new DownstreamMcpWorkspaceState(undefined, undefined, createBundle('a'), loader, undefined, undefined, [...sharedRows, personal.connector]);
+    apiFactory.mockRestore();
     state.selectConnector('personal');
     await vi.waitFor(() => expect(state.bundle?.mode).toBe('personal'));
+    expect(loader).not.toHaveBeenCalled();
+    expect(state.personalSetup.validated).toBe(true);
+    expect(get).toHaveBeenCalledExactlyOnceWith('personal');
     expect(state.selectedConnectorId).toBe('personal');
     expect(state.bundle?.catalog).toBeUndefined();
     state.open('configure', { focus() {} } as unknown as HTMLElement, personal.connector);
@@ -387,16 +394,34 @@ describe('DownstreamMcpWorkspaceState', () => {
     expect(state.operations.pending).toBeNull();
   });
 
+  test('a create selects the returned overview without inventory or check preflight', (): void => {
+    const loader = vi.fn<(id: string) => Promise<DownstreamMcpWorkspaceBundle>>();
+    const state = new DownstreamMcpWorkspaceState(undefined, undefined, createBundle('a'), loader);
+    state.open('personal', { focus: vi.fn() } as unknown as HTMLElement);
+    const saved = readyFixture();
+    state.registeredPersonal(saved);
+    expect(state.selectedConnectorId).toBe('personal');
+    expect(state.bundle?.connector).toEqual(saved.connector);
+    expect(state.modal).toBe('personal-setup');
+    state.personalSetup.attach('personal');
+    expect(state.personalSetup.validated).toBe(true);
+    expect(state.operations.canPublish(saved.connector)).toBe(true);
+    expect(state.operations.pending).toBeNull();
+    expect(loader).not.toHaveBeenCalled();
+    state.selectConnector('a');
+    state.updatedPersonal(saved);
+    expect(state.selectedConnectorId).toBe('a');
+    expect(state.personalSetup.policy).toBeNull();
+    expect(state.operations.canPublish(saved.connector)).toBe(false);
+  });
+
   test('personal readiness reads leave creation available and preserve independent mutation locks', async (): Promise<void> => {
     const connector = serverFixture();
-    const setup = new InMemoryPersonalOAuthSetup();
-    const status = deferred<SetupStatus>();
-    const validation = deferred<SetupStatus>();
+    const status = deferred<PersonalOverview>();
+    const validation = deferred<PersonalOverview>();
     const api = new adminApiModule.AdminApi({ request: vi.fn().mockRejectedValue(new Error('Unexpected transport request')) });
-    vi.spyOn(api.personalServers, 'policy').mockResolvedValue(policyFixture());
-    vi.spyOn(api.personalServers, 'get').mockResolvedValue(connector);
-    vi.spyOn(api.personalOAuthSetup, 'status').mockReturnValue(status.promise);
-    vi.spyOn(api.personalOAuthSetup, 'validate').mockReturnValue(validation.promise);
+    vi.spyOn(api.personalServers, 'get').mockReturnValue(status.promise);
+    vi.spyOn(api.personalServers, 'check').mockReturnValue(validation.promise);
     const apiFactory = vi.spyOn(adminApiModule, 'adminApi').mockReturnValue(api);
     const state = new DownstreamMcpWorkspaceState(undefined, undefined, { mode: 'personal', connector });
     apiFactory.mockRestore();
@@ -411,7 +436,7 @@ describe('DownstreamMcpWorkspaceState', () => {
     state.close();
 
     state.operations.setFormLocked(true);
-    status.resolve(setup.current);
+    status.resolve(overviewFixture());
     await loading;
     expect(state.operations.locked).toBe(true);
     expect(state.operations.canPublish(connector)).toBe(false);
@@ -423,7 +448,7 @@ describe('DownstreamMcpWorkspaceState', () => {
     state.operations.setFormLocked(false);
     expect(state.operations.locked).toBe(true);
     state.operations.setFormLocked(true);
-    validation.resolve(setup.validation);
+    validation.resolve(readyFixture());
     await checking;
     expect(state.operations.locked).toBe(true);
 
@@ -431,6 +456,62 @@ describe('DownstreamMcpWorkspaceState', () => {
     expect(state.operations.locked).toBe(false);
     state.requestPublication(connector);
     expect(state.operations.pending?.action).toBe('publish');
+  });
+
+  test.each([
+    ['published', 'unpublish', 'unpublished', 'publish'],
+    ['unpublished', 'publish', 'published', 'unpublish']
+  ] as const)('a late %s overview cannot undo %s but a fresh read can reconcile it', async (initial, action, committed, next): Promise<void> => {
+    const connector = { ...serverFixture(), publication_status: initial };
+    const overview = { ...readyFixture(), connector };
+    const pending = deferred<PersonalOverview>();
+    const api = new adminApiModule.AdminApi({ request: vi.fn().mockRejectedValue(new Error('Unexpected transport request')) });
+    vi.spyOn(api.personalServers, 'get').mockReturnValueOnce(pending.promise).mockResolvedValue(overview);
+    const change = vi.spyOn(api.publication, 'change').mockImplementation(publicationChange());
+    const apiFactory = vi.spyOn(adminApiModule, 'adminApi').mockReturnValue(api);
+    const state = new DownstreamMcpWorkspaceState(undefined, undefined, { mode: 'personal', connector });
+    apiFactory.mockRestore();
+
+    state.personalSetup.reconcile(overview);
+    if (action === 'publish') state.requestPublication(connector);
+    const publishing = action === 'publish' ? state.confirmPublication() : undefined;
+    const loading = state.personalSetup.refresh();
+    if (action === 'unpublish') state.requestPublication(connector);
+    await (publishing ?? state.confirmPublication());
+    expect(change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', connector.connector_id, action);
+
+    pending.resolve(overview);
+    await loading;
+    expect(state.personalSetup.validated).toBe(true);
+    const status = state.operations.publicationStatuses.get(connector.connector_id);
+    expect(status).toBe(committed);
+    state.requestPublication({ ...connector, publication_status: status ?? initial });
+    expect(state.operations.pending?.action).toBe(next);
+    state.cancelPublication();
+
+    await state.personalSetup.refresh();
+    expect(state.operations.publicationStatuses.get(connector.connector_id)).toBe(initial);
+  });
+
+  test('a late selection overview still loads setup without reversing unpublication', async (): Promise<void> => {
+    const connector = { ...serverFixture(), publication_status: 'published' as const };
+    const pending = deferred<PersonalOverview>();
+    const api = new adminApiModule.AdminApi({ request: vi.fn().mockRejectedValue(new Error('Unexpected transport request')) });
+    const get = vi.spyOn(api.personalServers, 'get').mockReturnValue(pending.promise);
+    vi.spyOn(api.publication, 'change').mockImplementation(publicationChange());
+    const apiFactory = vi.spyOn(adminApiModule, 'adminApi').mockReturnValue(api);
+    const state = new DownstreamMcpWorkspaceState(undefined, undefined, createBundle('a'), undefined, undefined, undefined, [...sharedRows, connector]);
+    apiFactory.mockRestore();
+
+    state.selectConnector(connector.connector_id);
+    expect(get).toHaveBeenCalledExactlyOnceWith(connector.connector_id);
+    state.requestPublication(connector);
+    await state.confirmPublication();
+    pending.resolve({ ...readyFixture(), connector });
+
+    await vi.waitFor(() => expect(state.bundle?.mode).toBe('personal'));
+    expect(state.personalSetup.validated).toBe(true);
+    expect(state.operations.publicationStatuses.get(connector.connector_id)).toBe('unpublished');
   });
 
   test('personal publication requires current validation while published servers remain withdrawable', (): void => {

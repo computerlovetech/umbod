@@ -20,8 +20,10 @@
       {#if !state.editing}<SetupProgress {steps} current={steps.length} />{/if}
       {#if state.message}<p role="alert">{state.message}</p>{/if}
       {#if state.blocked}<Button variant="secondary" disabled={state.busy || state.loading} onclick={reload}>{state.editing ? "Reload OAuth settings" : "Reload servers"}</Button>{/if}
-      {#if state.loading}<p role="status">Loading OAuth settings…</p>{/if}
-      {#if state.confirmation}
+      {#if state.loading && !state.awaitingRegistration}<p role="status">Loading OAuth settings…</p>{/if}
+      {#if state.awaitingRegistration}
+        <Button variant="secondary" disabled={state.busy || state.loading} onclick={close}>Close</Button>
+      {:else if state.confirmation}
         <section aria-labelledby="personal-confirm-title">
           <h3 id="personal-confirm-title" tabindex="-1" {@attach (element: HTMLHeadingElement): void => element.focus()}>Save OAuth settings?</h3>
           <p>Changed settings disconnect all users, cancel pending sign-ins and unpublish the server. Remote tokens are not revoked. Confidential saves rotate the secret.</p>
@@ -44,8 +46,14 @@
             <h3>OAuth application</h3>
           </div>
           {#if state.editing}
-            <PolicyFields form={state.form} {proposal} idPrefix="personal-edit" onClientSelection={state.selectClient} />
+            <PolicyFields form={state.form} proposal={state.form.automatic ? undefined : proposal} idPrefix="personal-edit" onClientSelection={state.selectClient} />
             {#if state.form.automatic}
+              {#if state.savedAutomaticClient}
+                <p>Saved issuer: <code>{state.savedAutomaticClient.approved_issuers?.[0] ?? 'Not set'}</code></p>
+                {#if !state.discovery.failed && !state.discovery.automaticRegistrationUnavailable}
+                  <Button variant="secondary" disabled={state.discovery.pending} onclick={state.rediscover}>Rediscover issuer</Button>
+                {/if}
+              {/if}
               {#if state.discovery.pending}<p role="status">Discovering automatic application settings…</p>
               {:else if state.discovery.failed}
                 <p role="alert">{state.discovery.failureMessage}</p>
@@ -55,8 +63,13 @@
               {:else if state.discovery.automaticRegistrationUnavailable}
                 <p role="status">Automatic setup is unsupported. Choose an existing client option instead.</p>
                 <Button variant="secondary" onclick={state.discovery.retry}>Retry discovery</Button>
-              {:else if state.automaticEditIssuer}
-                <p>Automatic registration issuer: <code>{state.automaticEditIssuer}</code></p>
+              {:else if state.discovery.result && !state.compatibleIssuer}
+                <p role="alert">The discovered issuer does not support this automatic client configuration.</p>
+              {:else if state.compatibleIssuer && state.savedAutomaticClient}
+                <p>Proposed issuer: <code>{state.compatibleIssuer}</code></p>
+                <Button variant="secondary" disabled={state.discovery.approved} onclick={(): void => state.discovery.approve(true)}>{state.discovery.approved ? 'Issuer accepted' : 'Use discovered issuer'}</Button>
+              {:else if state.compatibleIssuer}
+                <p>Automatic registration issuer: <code>{state.compatibleIssuer}</code></p>
               {/if}
             {/if}
           {:else}

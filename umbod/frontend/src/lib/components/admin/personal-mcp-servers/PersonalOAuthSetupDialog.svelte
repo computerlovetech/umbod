@@ -19,6 +19,8 @@
     changes_required: 'Changes required',
     failed: 'Check failed',
     required: 'Check required',
+    unavailable: 'Check unavailable',
+    in_progress: 'Checking configuration',
     unknown: 'Check result unavailable',
     denied: 'Admin access required'
   };
@@ -27,14 +29,14 @@
 <ModalShell title="Configuration check" titleId="personal-oauth-setup-title" {close} closeDisabled={Boolean(state.pending)} --modal-width="30rem" --modal-overflow="auto">
   <div class="setup">
     <section class={['result', `result--${state.outcome}`]} role={state.outcome === 'changes_required' || state.outcome === 'failed' || state.outcome === 'denied' ? 'alert' : 'status'}>
-      <h3>{state.outcome === 'ready' && !published ? 'Ready to publish' : titles[state.outcome]}</h3>
+      <h3>{titles[state.outcome]}</h3>
       {#if state.outcome === 'required'}
         <p>Check the saved configuration before publishing.</p>
       {:else if state.outcome !== 'ready' && state.message}
         <p>{state.message}</p>
       {:else if state.outcome === 'changes_required'}
         <p>Review the server settings, then check again.</p>
-      {:else if state.outcome === 'unknown'}
+      {:else if state.outcome === 'in_progress'}
         <p>A check is still running. Refresh its status before starting another.</p>
       {/if}
     </section>
@@ -66,14 +68,14 @@
         {/if}
       {:else}
         <Button variant="secondary" data-dialog-cancel disabled={Boolean(state.pending)} onclick={close}>Close</Button>
-        {#if !state.accessDenied}
+        {#if !state.accessDenied && state.outcome !== 'unavailable'}
           {#if state.requiresRefresh}
             <LoadingButton label="Refresh status" loadingLabel="Refreshing status" loading={state.pending === 'loading'} disabled={Boolean(state.pending)} onclick={state.refresh} />
           {:else if state.outcome === 'changes_required'}
             <Button variant="secondary" disabled={!state.canCheck} onclick={state.check}>Check again</Button>
             <Button disabled={state.locked} onclick={(event) => edit(event.currentTarget)}>Edit settings</Button>
           {:else}
-            <LoadingButton label={state.outcome === 'failed' ? 'Check again' : 'Check configuration'} loadingLabel="Checking configuration" loading={state.pending === 'validation' || state.pending === 'discovery'} disabled={!state.canCheck} onclick={state.check} />
+            <LoadingButton label={state.outcome === 'failed' ? 'Check again' : 'Check configuration'} loadingLabel="Checking configuration" loading={state.pending === 'check'} disabled={!state.canCheck} onclick={state.check} />
           {/if}
         {/if}
       {/if}

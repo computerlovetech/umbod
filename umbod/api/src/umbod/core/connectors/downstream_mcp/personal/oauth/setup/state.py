@@ -4,7 +4,14 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureReason, OAuthFailureStage
-from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthPolicy
+from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
+from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
+    DynamicConfidentialOAuthClient,
+    DynamicPublicOAuthClient,
+    PersonalOAuthPolicy,
+    PreconfiguredConfidentialOAuthClient,
+    PreconfiguredPublicOAuthClient,
+)
 from .models import PersonalOAuthSetupDiscovery, PersonalOAuthSetupScopeMismatch, SetupModel, ValidatedPersonalOAuthSetup
 
 
@@ -69,6 +76,44 @@ class PersonalOAuthSetupStatus(SetupModel):
     policy_revision: str
     redirect_uri: str
     state: SetupState
+
+
+class ConfidentialClientSummary(SetupModel):
+    kind: Literal["preconfigured_confidential"]
+    issuer_url: str
+    client_id: str
+    token_endpoint_auth_method: Literal["client_secret_basic", "client_secret_post"]
+    client_secret_configured: Literal[True]
+
+
+class PersonalOAuthConfigurationResponse(SetupModel):
+    connector_id: str
+    revision: str
+    requested_scopes: tuple[str, ...]
+    client: Annotated[
+        DynamicPublicOAuthClient | DynamicConfidentialOAuthClient | PreconfiguredPublicOAuthClient | ConfidentialClientSummary,
+        Field(discriminator="kind"),
+    ]
+
+    @classmethod
+    def project(cls, connector_id: str, policy: PersonalOAuthPolicy) -> "PersonalOAuthConfigurationResponse":
+        client = policy.client
+        if isinstance(client, PreconfiguredConfidentialOAuthClient):
+            client = ConfidentialClientSummary(
+                kind=client.kind, issuer_url=client.issuer_url, client_id=client.client_id,
+                token_endpoint_auth_method=client.token_endpoint_auth_method, client_secret_configured=True,
+            )
+        return cls(connector_id=connector_id, revision=policy.revision, requested_scopes=policy.requested_scopes, client=client)
+
+
+class SetupUnavailable(SetupModel):
+    status: Literal["unavailable"] = "unavailable"
+
+
+class PersonalOAuthSnapshot(SetupModel):
+    definition: OAuthConnectorDefinition
+    policy: PersonalOAuthConfigurationResponse
+    setup: PersonalOAuthSetupStatus | SetupUnavailable
 
 
 class PersonalOAuthSetupReceipt(SetupModel):

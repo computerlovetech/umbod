@@ -18,9 +18,12 @@ export type CommonMcpAction = PublicationAction | 'delete';
 export class DownstreamMcpMutationState {
   pending = $state<{ action: CommonMcpAction; id: string; name: string } | null>(null);
   readonly publicationStatuses = new SvelteMap<string, DownstreamMcpConnectorSummary['publication_status']>();
+  private readonly publicationGenerations = new SvelteMap<string, number>();
+  publicationGeneration = (id: string): number => this.publicationGenerations.get(id) ?? 0;
   private readonly personalValidation = new SvelteMap<string, boolean>();
   canPublish = (connector: DownstreamMcpConnectorSummary): boolean => connector.authorization_mode !== 'personal' || this.personalValidation.get(connector.connector_id) === true;
   setPersonalValidation = (id: string, validated: boolean): void => {
+    if (this.disposed || this.authenticationLost) return;
     this.personalValidation.set(id, validated);
     if (!validated && this.pending?.action === 'publish' && this.pending.id === id) this.pending = null;
   };
@@ -47,6 +50,8 @@ export class DownstreamMcpMutationState {
   cancel = (): void => { if (!this.busy) this.pending = null; };
   loseAccess = (): void => {
     this.authenticationLost = true;
+    this.personalValidation.clear();
+    this.publicationStatuses.clear();
     this.pending = null;
     this.message = 'Administration access was lost. Sign in again before reloading this page.';
   };
@@ -60,6 +65,8 @@ export class DownstreamMcpMutationState {
     try {
       if (action !== 'delete') {
         const publication = await this.api.publication.change('downstream_mcp', id, action);
+        if (this.disposed || this.authenticationLost) return;
+        this.publicationGenerations.set(publication.connector_id, this.publicationGeneration(publication.connector_id) + 1);
         this.reconcilePublication(publication.connector_id, publication.publication_status);
         return;
       }

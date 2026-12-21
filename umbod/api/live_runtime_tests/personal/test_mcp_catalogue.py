@@ -13,7 +13,7 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
+    with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client:
         created = client.post("/api/admin/connectors/mcp/personal-oauth", json={
             "metadata": {
                 "display_name": "Personal runtime", "capability_description": "Runtime personal catalogue verification",
@@ -22,12 +22,13 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
             "configuration": {"endpoint_url": "https://personal-oauth-runtime.invalid/mcp"},
         })
         assert created.status_code == 201
-        connector_id = created.json()["connector_id"]
+        connector = created.json()["connector"]
+        connector_id = connector["connector_id"]
         admin_url = f"/api/admin/connectors/mcp/{connector_id}"
         personal_url = f"/api/me/connectors/mcp/{connector_id}"
         try:
-            assert created.json()["credential_configured"] is False
-            assert created.json()["health"]["status"] == "unknown"
+            assert connector["credential_configured"] is False
+            assert connector["health"]["status"] == "unknown"
             assert client.get(personal_url).status_code == 404
             publication = client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish")
             assert publication.status_code == 409

@@ -123,9 +123,10 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
                 created = browser.post(f"{path}/personal-oauth", headers={"X-Umbod-Setup-Id": setup_id}, json={
                     "metadata": metadata, "configuration": {"endpoint_url": endpoint},
                 }).raise_for_status().json()
-                connector_id = created["connector_id"]
+                connector_id = created["connector"]["connector_id"]
                 try:
-                    assert created["publication_status"] == "unpublished"
+                    assert created["connector"]["publication_status"] == "unpublished"
+                    assert created["setup"]["state"]["status"] == "failed"
                     status = await author.call_tool("admin_inspect", {"request": {
                         "operation": "read_setup", "setup_id": setup_id,
                     }})

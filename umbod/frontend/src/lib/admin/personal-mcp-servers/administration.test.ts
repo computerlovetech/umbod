@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'vitest';
-import type { PersonalServerAdministration } from './administration';
 import { InMemoryPersonalServers } from './in-memory';
 import { clientRequestSchema, clientResponseSchema, issuerSchema, parseScopeText, policySchema, scopesSchema, settingsSchema, type PersonalSettings } from './domain/schemas';
 import { createFixture, policyFixture, serverFixture } from './fixtures.test-support';
@@ -13,44 +12,43 @@ const clients: PersonalSettings['client'][] = [
 
 describe('personal server administration port', () => {
   test.each(clients)('creates unpublished with a nonsecret policy for $kind', async (client) => {
-    const api: PersonalServerAdministration = new InMemoryPersonalServers();
+    const api = new InMemoryPersonalServers();
     const input = createFixture();
     input.configuration.oauth_configuration = { requested_scopes: ['z', 'A'], client };
-    const server = await api.create(input);
+    const { connector: server, policy } = await api.create(input);
     expect(server.publication_status).toBe('unpublished');
     expect(server.health.status).toBe('unknown');
     expect(server.credential_configured).toBe(false);
-    const policy = await api.policy(server.connector_id);
     expect(policy.requested_scopes).toEqual(['A', 'z']);
     expect(JSON.stringify([server, policy, await api.get(server.connector_id)])).not.toContain('sentinel');
     if (client.kind === 'preconfigured_confidential') expect(policy.client).toMatchObject({ client_secret_configured: true, token_endpoint_auth_method: client.token_endpoint_auth_method });
   });
   test('effective policy replacement unpublishes the server', async () => {
-    const api: PersonalServerAdministration = new InMemoryPersonalServers([{ ...serverFixture(), publication_status: 'published' }], [policyFixture()]);
+    const api = new InMemoryPersonalServers([{ ...serverFixture(), publication_status: 'published' }], [policyFixture()]);
     const next = await api.replacePolicy('personal', { expected_revision: 'r1', settings: { requested_scopes: ['read'], client: { kind: 'dynamic_public' } } });
-    expect(next.revision).not.toBe('r1');
-    expect((await api.get('personal')).publication_status).toBe('unpublished');
+    expect(next.policy.revision).not.toBe('r1');
+    expect((await api.get('personal')).connector.publication_status).toBe('unpublished');
   });
   test('unchanged policy preserves existing publication', async (): Promise<void> => {
-    const api: PersonalServerAdministration = new InMemoryPersonalServers([{ ...serverFixture(), publication_status: 'published' }], [policyFixture()]);
+    const api = new InMemoryPersonalServers([{ ...serverFixture(), publication_status: 'published' }], [policyFixture()]);
     const next = await api.replacePolicy('personal', { expected_revision: 'r1', settings: { requested_scopes: [], client: { kind: 'dynamic_public' } } });
-    expect(next.revision).toBe('r1');
-    expect((await api.get('personal')).publication_status).toBe('published');
+    expect(next.policy.revision).toBe('r1');
+    expect((await api.get('personal')).connector.publication_status).toBe('published');
   });
   test('rejects stale concurrent policies without overwriting the winner', async () => {
-    const api: PersonalServerAdministration = new InMemoryPersonalServers([serverFixture()], [policyFixture()]);
+    const api = new InMemoryPersonalServers([serverFixture()], [policyFixture()]);
     const results = await Promise.allSettled(['read', 'write'].map((scope) => api.replacePolicy('personal', { expected_revision: 'r1', settings: { requested_scopes: [scope], client: { kind: 'dynamic_public' } } })));
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
-    expect((await api.policy('personal')).requested_scopes).toEqual(['read']);
+    expect((await api.get('personal')).policy.requested_scopes).toEqual(['read']);
   });
   test('unchanged public settings are a no-op and confidential saves rotate', async () => {
-    const api: PersonalServerAdministration = new InMemoryPersonalServers([serverFixture()], [policyFixture()]);
+    const api = new InMemoryPersonalServers([serverFixture()], [policyFixture()]);
     const unchanged = await api.replacePolicy('personal', { expected_revision: 'r1', settings: { requested_scopes: [], client: { kind: 'dynamic_public' } } });
-    expect(unchanged.revision).toBe('r1');
+    expect(unchanged.policy.revision).toBe('r1');
     const rotated = await api.replacePolicy('personal', { expected_revision: 'r1', settings: { requested_scopes: [], client: clients[2] } });
-    const again = await api.replacePolicy('personal', { expected_revision: rotated.revision, settings: { requested_scopes: [], client: clients[2] } });
-    expect(again.revision).not.toBe(rotated.revision);
+    const again = await api.replacePolicy('personal', { expected_revision: rotated.policy.revision, settings: { requested_scopes: [], client: clients[2] } });
+    expect(again.policy.revision).not.toBe(rotated.policy.revision);
   });
 
 });

@@ -24,11 +24,9 @@ def publish(api: httpx2.Client) -> str:
             },
         },
     }).raise_for_status().json()
-    connector = created['connector_id']
-    admin = f'{ADMIN}/{connector}'
-    setup = admin + '/personal-oauth/setup'
-    revision = api.get(setup).raise_for_status().json()['revision']
-    api.post(setup + '/validation', json={'expected_revision': revision}).raise_for_status()
+    assert created['outcome'] == 'ready'
+    assert created['connector']['publication_status'] == 'unpublished'
+    connector = created['connector']['connector_id']
     api.post(f'/api/admin/connectors/downstream_mcp/{connector}/publish').raise_for_status()
     grants = '/api/admin/permissions/group-grants?group_id=admin'
     instance = api.get(grants).raise_for_status().headers['Group-Instance']
@@ -59,6 +57,10 @@ def start(api: httpx2.Client) -> None:
 
 def finish(api: httpx2.Client, replay: bool) -> None:
     attempt = json.load(sys.stdin)
+    connector = attempt['personal'].rsplit('/', 1)[1]
+    overview = api.get(f'{ADMIN}/{connector}/personal-oauth').raise_for_status().json()
+    assert overview['outcome'] == 'ready'
+    assert overview['setup']['policy_revision'] == overview['policy']['revision']
     if not replay:
         invalid = api.get('/api/oauth/downstream-mcp/callback', params={
             'state': 'wrong-state', 'code': 'wrong-code', 'iss': ISSUER,

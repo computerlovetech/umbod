@@ -32,8 +32,12 @@ export class MountedDetailProxy<Detail> {
     this.failed = options.initialDetailFailed ?? false;
   }
 
-  select = (id: string): void => {
+  select = (id: string, detail?: Detail): void => {
     this.selectedId = id;
+    if (detail !== undefined) {
+      this.requestVersions.set(id, (this.requestVersions.get(id) ?? 0) + 1);
+      this.cache.set(id, detail);
+    }
     const cached = this.cache.get(id);
     if (cached !== undefined) {
       this.cancelActiveRequest();

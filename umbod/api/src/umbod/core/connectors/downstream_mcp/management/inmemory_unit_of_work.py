@@ -145,17 +145,18 @@ class InMemoryDownstreamConnectorUnitOfWork:
     async def create(self, command: CreateDownstreamConnectorAggregate) -> None:
         await self._atomic(lambda: self._replace(command), command.definition.connector_id)
 
-    async def create_personal_oauth(self, command: CreatePersonalOAuthConnectorAggregate) -> None:
-        async def mutate() -> None:
+    async def create_personal_oauth(self, command: CreatePersonalOAuthConnectorAggregate) -> str:
+        async def mutate() -> str:
             await self._replace(command.aggregate)
             self._phase("personal_oauth_configuration")
-            await self._personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(
+            configuration = await self._personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(
                 connector_id=command.aggregate.definition.connector_id,
                 expected_revision="legacy", settings=command.configuration,
             ))
             self._phase("personal_oauth_configuration_saved")
+            return configuration.policy.revision
 
-        await self._atomic(mutate, command.aggregate.definition.connector_id)
+        return await self._atomic(mutate, command.aggregate.definition.connector_id)
 
     async def replace(self, command: ReplaceDownstreamConnectorAggregate) -> None:
         connector_id = command.definition.connector_id

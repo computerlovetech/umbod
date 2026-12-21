@@ -5,6 +5,7 @@ import { browserTransport, SchemaValidationError } from '../infrastructure/trans
 import { InMemoryPublicConfigurationProvider } from '../infrastructure/public-configuration';
 import type { PersonalServerAdministration } from './administration';
 import { createFixture, policyFixture, serverFixture, inventorySummaryFixture } from './fixtures.test-support';
+import { overviewFixture } from './setup.test-support';
 import type { PersonalSettings } from './domain/schemas';
 
 function harness(response: (path: string, init: RequestInit) => unknown): { api: AdminApi; request: ReturnType<typeof vi.fn<typeof fetch>> } {
@@ -34,12 +35,10 @@ describe('personal server HTTP port contract', () => {
   });
 
   test('composes selected personal definition and policy with API base once', async () => {
-    const { api, request } = harness((path) => path.endsWith('/personal-oauth') ? policyFixture() : serverFixture());
+    const { api, request } = harness(() => overviewFixture());
     const port: PersonalServerAdministration = api.personalServers;
-    expect(await port.get('personal')).toEqual(serverFixture());
-    expect(await port.policy('personal')).toEqual(policyFixture());
-    expect(request.mock.calls.every(([path]) => fetchUrl(path).startsWith('/api/admin/'))).toBe(true);
-    expect(request.mock.calls.some(([path]) => fetchUrl(path).includes('/api/api'))).toBe(false);
+    expect(await port.get('personal')).toEqual(overviewFixture());
+    expect(request.mock.calls.map(([url]) => fetchUrl(url))).toEqual(['/api/admin/connectors/mcp/personal/personal-oauth']);
   });
   test.each<PersonalSettings['client']>([
     { kind: 'dynamic_public' },
@@ -47,7 +46,7 @@ describe('personal server HTTP port contract', () => {
     { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'id', token_endpoint_auth_method: 'client_secret_basic', client_secret: 'fresh-secret' },
     { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'id', token_endpoint_auth_method: 'client_secret_post', client_secret: 'fresh-secret' }
   ])('creates only through dedicated personal route with exact $kind settings', async (client) => {
-    const { api, request } = harness(() => serverFixture());
+    const { api, request } = harness(() => overviewFixture());
     const input = createFixture();
     input.configuration.oauth_configuration = { requested_scopes: ['z', 'A'], client };
     await api.personalServers.create(input);
@@ -58,37 +57,38 @@ describe('personal server HTTP port contract', () => {
     expect(parseJsonText(init?.body)).toEqual({ ...input, configuration: { ...input.configuration, oauth_configuration: { requested_scopes: ['A', 'z'], client } } });
   });
   test('sends a complete revision-checked policy replacement with an encoded identifier', async () => {
-    const { api, request } = harness((path) => path.endsWith('/personal-oauth') ? { ...policyFixture('a b'), revision: 'r2' } : { ...serverFixture(), connector_id: 'a b' });
+    const { api, request } = harness(() => ({ connector_id: 'a b', saved_revision: 'r2', outcome: 'refresh_required' }));
     await api.personalServers.replacePolicy('a b', { expected_revision: 'r1', settings: { requested_scopes: ['read'], client: { kind: 'dynamic_public' } } });
+    expect(request).toHaveBeenCalledOnce();
     const writes = request.mock.calls.filter(([, init]) => init?.method !== 'GET');
     expect(writes.map(([path, init]) => [init?.method, path])).toEqual([['PUT', '/api/admin/connectors/mcp/a%20b/personal-oauth']]);
     expect(parseJsonText(writes[0][1]?.body)).toEqual({ expected_revision: 'r1', settings: { requested_scopes: ['read'], client: { kind: 'dynamic_public' } } });
   });
   test.each(['https://user:secret@provider.test/mcp', 'https://@provider.test/mcp', 'https://provider.test/mcp#fragment', 'https://provider.test:0/mcp'])('invalid endpoint %s fails before network', async (endpoint) => {
-    const { api, request } = harness(() => serverFixture());
+    const { api, request } = harness(() => overviewFixture());
     const input = createFixture();
     input.configuration.endpoint_url = endpoint;
     await expect(api.personalServers.create(input)).rejects.toMatchObject({ direction: 'outbound' });
     expect(request).not.toHaveBeenCalled();
   });
   test('invalid create bodies and confidential omission fail before network', async () => {
-    const { api, request } = harness(() => serverFixture());
+    const { api, request } = harness(() => overviewFixture());
     const input = createFixture();
     input.configuration.oauth_configuration.requested_scopes = ['read', 'read'];
     await expect(api.personalServers.create(input)).rejects.toMatchObject({ direction: 'outbound' });
     await expect(api.personalServers.replacePolicy('personal', { expected_revision: 'r1', settings: { requested_scopes: [], client: { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'id', token_endpoint_auth_method: 'client_secret_basic' } } } as never)).rejects.toThrow();
     expect(request).not.toHaveBeenCalled();
   });
-  test.each(['policy', 'replacePolicy'] as const)('guards personal ownership before %s', async (operation) => {
-    const { api, request } = harness(() => ({ ...serverFixture(), authorization_mode: 'shared' }));
+  test.each(['get', 'replacePolicy'] as const)('guards personal ownership in %s', async (operation) => {
+    const { api, request } = harness(() => ({ ...overviewFixture(), connector: { ...serverFixture(), authorization_mode: 'shared' } }));
     const result = operation === 'replacePolicy' ? api.personalServers.replacePolicy('personal', { expected_revision: 'r1', settings: { requested_scopes: [], client: { kind: 'dynamic_public' } } }) : api.personalServers[operation]('personal');
     await expect(result).rejects.toBeInstanceOf(SchemaValidationError);
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request.mock.calls[0][1]?.method).toBe('GET');
+    expect(request.mock.calls[0][1]?.method).toBe(operation === 'get' ? 'GET' : 'PUT');
   });
   test('rejects response plaintext, masking placeholders and malformed ownership', async () => {
-    const { api } = harness((path) => path.endsWith('/personal-oauth') ? { ...policyFixture(), client: { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'id', token_endpoint_auth_method: 'client_secret_basic', client_secret_configured: true, client_secret: '********' } } : serverFixture());
-    await expect(api.personalServers.policy('personal')).rejects.toMatchObject({ direction: 'inbound' });
+    const { api } = harness(() => ({ ...overviewFixture(), policy: { ...policyFixture(), client: { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'id', token_endpoint_auth_method: 'client_secret_basic', client_secret_configured: true, client_secret: '********' } } }));
+    await expect(api.personalServers.get('personal')).rejects.toMatchObject({ direction: 'inbound' });
     const { id, display_name, icon_url, auth_mode, publication_status, health } = inventorySummaryFixture();
     const missingOwnership = { id, display_name, icon_url, auth_mode, publication_status, health };
     const malformed = harness(() => ({ items: [{ kind: 'downstream_mcp', status: 'available', connectors: [missingOwnership] }] }));

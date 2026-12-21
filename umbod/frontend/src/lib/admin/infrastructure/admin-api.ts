@@ -9,7 +9,6 @@ import { GroupsRoute } from '../groups/http-route';
 import { PersonalToolRoute } from '../personal-mcp-servers/tool-route';
 import { PersonalServersRoute } from '../personal-mcp-servers/http-route';
 import { PersonalServerDiscoveryRoute } from '../personal-mcp-servers/discovery-route';
-import { PersonalOAuthSetupRoute } from '../personal-mcp-servers/setup-route';
 import { ConnectorCapabilitiesRoute } from '../connector-capabilities-api';
 import type { ConnectorConfiguration } from '../connector-configuration';
 import { ConnectorConfigurationRoute } from '../connector-configuration-api';
@@ -55,7 +54,6 @@ export class AdminApi {
   readonly personalTools: PersonalToolRoute;
   readonly personalServers: PersonalServersRoute;
   readonly personalServerDiscovery: PersonalServerDiscoveryRoute;
-  readonly personalOAuthSetup: PersonalOAuthSetupRoute;
   readonly capabilities: ConnectorCapabilitiesRoute;
   readonly configuration: ConnectorConfiguration;
   readonly groupPermissions: GroupPermissionsApi;
@@ -84,9 +82,8 @@ export class AdminApi {
     this.groups = new GroupsRoute(transport);
     this.inventory = new ConnectorInventoryRoute(transport);
     this.personalTools = new PersonalToolRoute(transport);
-    this.personalServers = new PersonalServersRoute(transport, this.inventory);
+    this.personalServers = new PersonalServersRoute(transport);
     this.personalServerDiscovery = new PersonalServerDiscoveryRoute(transport);
-    this.personalOAuthSetup = new PersonalOAuthSetupRoute(transport);
     this.publication = new ConnectorPublicationRoute(transport);
     this.capabilities = new ConnectorCapabilitiesRoute(transport);
     this.groupPermissions = new GroupPermissionsApi(transport, this.groups);

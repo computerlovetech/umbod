@@ -6,6 +6,7 @@ description: OAuth policy, authorization and refresh for owner-scoped downstream
 
 # Files
 
+- [administration.py](./administration.py) — Saved policy overviews, automatic checks, explicit retries and recovery after a confirmed write.
 - [applications/](./applications/README.md) — Shared confidential registrations and immutable personal grant references.
 - [authorization/](./authorization/README.md) — Durable authorization attempts and orchestration.
 - [configuration/](./configuration/README.md) — Personal OAuth policy, separate from shared connector authority.

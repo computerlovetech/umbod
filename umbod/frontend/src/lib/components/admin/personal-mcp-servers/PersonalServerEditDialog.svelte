@@ -7,9 +7,9 @@
   import PersonalServerRegistration from './PersonalServerRegistration.svelte';
   import { PersonalServerFormState } from './personal-server-form-state.svelte';
 
-  import type { DownstreamMcpConnector } from '#lib/admin/downstream-mcp-connectors.js';
+  import type { PersonalOverview } from '#lib/admin/personal-mcp-servers/domain/setup.js';
   import type { PolicyProposal } from './policy-form.svelte';
-  let { connectorId, close, api, configuration, accessLost, lockChanged, reconciliationRequired, saved, proposal, discovery }: {
+  let { connectorId, close, api, configuration, accessLost, lockChanged, reconciliationRequired, saved, loaded, proposal, discovery }: {
     connectorId: string;
     close: () => void;
     api?: PersonalServerAdministration;
@@ -18,14 +18,15 @@
     accessLost: () => void;
     lockChanged: (locked: boolean) => void;
     reconciliationRequired: (message: string) => void;
-    saved?: (connector: DownstreamMcpConnector) => void;
+    saved?: (result: PersonalOverview) => void;
+    loaded?: (result: PersonalOverview) => void;
     proposal?: PolicyProposal;
   } = $props();
   const dependencies = untrack(() => {
     const composite = api && configuration && discovery ? null : adminApi();
     return { api: api ?? composite!.personalServers, configuration: configuration ?? composite!.instanceConfiguration, discovery: discovery ?? composite!.personalServerDiscovery };
   });
-  const state = new PersonalServerFormState(dependencies.api, dependencies.configuration, untrack(() => connectorId), dependencies.discovery, async (_id, connector) => { if (connector) saved?.(connector); close(); }, untrack(() => accessLost), untrack(() => lockChanged));
+  const state = new PersonalServerFormState(dependencies.api, dependencies.configuration, untrack(() => connectorId), dependencies.discovery, (result) => { if (saved) saved(result); else close(); }, untrack(() => accessLost), untrack(() => lockChanged), untrack(() => loaded));
   onMount(() => { void state.reload(); return state.dispose; });
 
   function closeEditor(): void {

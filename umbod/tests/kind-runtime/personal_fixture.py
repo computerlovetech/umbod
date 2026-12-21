@@ -26,7 +26,7 @@ codes: dict[str, dict[str, str]] = {}
 tokens: dict[str, tuple[str, float]] = {}
 refresh_tokens: dict[str, dict[str, str]] = {}
 registered_clients: dict[str, dict[str, Any]] = {}
-counters: dict[str, int] = {"resource_requests": 0, "calls": 0, "forwarded": 0, "exchanges": 0, "token_requests": 0, "refreshes": 0, "unauthorized": 0, "discoveries": 0, "registrations": 0, "authorizations": 0}
+counters: dict[str, int] = {"metadata_requests": 0, "resource_requests": 0, "calls": 0, "forwarded": 0, "exchanges": 0, "token_requests": 0, "refreshes": 0, "unauthorized": 0, "discoveries": 0, "registrations": 0, "authorizations": 0}
 modes: dict[str, str] = {}
 refresh_release: dict[str, asyncio.Event] = {}
 
@@ -90,6 +90,7 @@ async def metadata(request: Request) -> Response:
             return JSONResponse({"issuer": issuer, "jwks_uri": issuer + ".well-known/jwks.json", "authorization_endpoint": issuer + "authorize", "token_endpoint": issuer + "oauth/token", "response_types_supported": ["code"], "subject_types_supported": ["public"], "id_token_signing_alg_values_supported": ["RS256"], "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"], "code_challenge_methods_supported": ["S256"]})
         return JSONResponse({"error": "not_found"}, status_code=404)
     if "oauth-protected-resource" in request.url.path:
+        counters["metadata_requests"] += 1
         return JSONResponse({"resource": RESOURCE, "authorization_servers": [ISSUER], "scopes_supported": ["read"], "bearer_methods_supported": ["header"]})
     if modes.get("metadata") == "preview_openid" and request.url.path == "/.well-known/oauth-authorization-server":
         return JSONResponse({"error": "not_found"}, status_code=404)

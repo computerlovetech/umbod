@@ -4,7 +4,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { goto } from '$app/navigation';
 import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import * as adminApiModule from '#lib/admin/infrastructure/admin-api.js';
-import { InMemoryPersonalOAuthSetup, setupFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
+import { overviewFixture, readyFixture, setupFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
 import { InMemoryPersonalServers } from '#lib/admin/personal-mcp-servers/in-memory.js';
 import { policyFixture, serverFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
 import { HttpError, NetworkError } from '#lib/admin/infrastructure/transport.js';
@@ -170,13 +170,9 @@ async function renderPersonalWorkspace(validated: boolean = true, name: string =
   const composite = new adminApiModule.AdminApi({ request: vi.fn().mockRejectedValue(new Error('Unexpected transport request')) });
   vi.spyOn(composite.personalTools, 'get').mockResolvedValue({ connector_id: connector.connector_id, revision: 'unconfigured', tools: [], candidates: [] });
   vi.spyOn(composite.personalServers, 'get').mockImplementation((id) => personalApi.get(id));
-  vi.spyOn(composite.personalServers, 'policy').mockImplementation((id) => personalApi.policy(id));
   vi.spyOn(composite.personalServers, 'replacePolicy').mockImplementation((id, input) => personalApi.replacePolicy(id, input));
-  const setup = new InMemoryPersonalOAuthSetup();
-  if (validated) setup.current = setup.validation;
-  vi.spyOn(composite.personalOAuthSetup, 'status').mockImplementation((id) => setup.status(id));
-  vi.spyOn(composite.personalOAuthSetup, 'validate').mockImplementation((id, input) => setup.validate(id, input));
-  vi.spyOn(composite.personalOAuthSetup, 'discover').mockImplementation((id, input) => setup.discover(id, input));
+  if (validated) await personalApi.check('personal', { expected_revision: 'setup-1' });
+  vi.spyOn(composite.personalServers, 'check').mockImplementation((id, input) => personalApi.check(id, input));
   vi.spyOn(adminApiModule, 'adminApi').mockReturnValue(composite);
   const bundle: DownstreamMcpWorkspaceBundle = { mode: 'personal', connector };
   const api = mutationApi(bundle);
@@ -298,8 +294,8 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(document.querySelector('[aria-label="Personal OAuth setup"]')).toBeNull();
     expect(document.querySelector('dialog')).toBeNull();
     expect(document.querySelector('[aria-label="Managed by admins"]')?.textContent).toContain('Check required');
-    expect(composite.personalOAuthSetup.status).toHaveBeenCalledExactlyOnceWith('personal');
-    expect(composite.personalOAuthSetup.validate).not.toHaveBeenCalled();
+    expect(composite.personalServers.get).toHaveBeenCalledExactlyOnceWith('personal');
+    expect(composite.personalServers.check).not.toHaveBeenCalled();
     button('Open actions for Personal server').click();
     await tick();
     const menu = document.querySelector('[role="menu"]');
@@ -328,9 +324,8 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(dialog.textContent).not.toContain('Validate setup');
     await afterPendingUpdates(() => expect(adminCard.textContent).toContain('Configuration ready'));
     expect(sidebarMetadata?.textContent).toBe('MCP · Unpublished');
-    expect(dialog.textContent).toContain('Ready to publish');
-    expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
-    expect(composite.personalOAuthSetup.discover).not.toHaveBeenCalled();
+    expect(dialog.textContent).toContain('Configuration ready');
+    expect(composite.personalServers.check).toHaveBeenCalledOnce();
     expect(api.change).not.toHaveBeenCalled();
     button('Close', dialog).click();
     await tick();
@@ -339,10 +334,10 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(adminCard.textContent).toContain('User sign-in not tested');
     button('View check', adminCard).click();
     await tick();
-    expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
+    expect(composite.personalServers.check).toHaveBeenCalledOnce();
     button('Close', document.querySelector('dialog')!).click();
     await tick();
-    expect(composite.personalOAuthSetup.status).toHaveBeenCalledTimes(1);
+    expect(composite.personalServers.get).toHaveBeenCalledTimes(1);
     button('Open actions for Personal server').click();
     await tick();
     expect(button('Publish', document.querySelector('[role="menu"]')!).disabled).toBe(false);
@@ -354,8 +349,8 @@ describe('personal MCP editing from the action menu', (): void => {
     trigger.click();
     await tick();
     button('Check configuration', document.querySelector('[role="menu"]')!).click();
-    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Ready to publish'));
-    expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Configuration ready'));
+    expect(composite.personalServers.check).toHaveBeenCalledOnce();
     button('Publish', document.querySelector('dialog')!).click();
     await tick();
     expect(document.querySelectorAll('dialog')).toHaveLength(1);
@@ -370,26 +365,27 @@ describe('personal MCP editing from the action menu', (): void => {
     trigger.click();
     await tick();
     button('Check configuration', document.querySelector('[role="menu"]')!).click();
-    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Ready to publish'));
-    expect(composite.personalOAuthSetup.validate).toHaveBeenCalledTimes(2);
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Configuration ready'));
+    expect(composite.personalServers.check).toHaveBeenCalledTimes(2);
     button('Publish', document.querySelector('dialog')!).click();
     await tick();
     button('Publish connector', document.querySelector('dialog')!).click();
     await afterPendingUpdates(() => expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'personal', 'publish'));
     await afterPendingUpdates(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
     expect(document.querySelector('dialog')).toBeNull();
+    vi.mocked(composite.personalServers.check).mockResolvedValueOnce({ ...readyFixture(), connector: { ...serverFixture(), publication_status: 'published' } });
     trigger.click();
     await tick();
     button('Check configuration', document.querySelector('[role="menu"]')!).click();
     await afterPendingUpdates(() => expect(document.querySelector('dialog')?.textContent).toContain('Configuration ready'));
     expect(button('Done', document.querySelector('dialog')!).disabled).toBe(false);
-    expect(composite.personalOAuthSetup.validate).toHaveBeenCalledTimes(3);
-    expect(composite.personalOAuthSetup.status).toHaveBeenCalledOnce();
+    expect(composite.personalServers.check).toHaveBeenCalledTimes(3);
+    expect(composite.personalServers.get).toHaveBeenCalledOnce();
   });
 
   test.each([false, true])('a failed explicit check blocks publication even when previously validated=%s', async (validated): Promise<void> => {
     const { composite, api } = await renderPersonalWorkspace(validated);
-    vi.mocked(composite.personalOAuthSetup.validate).mockRejectedValueOnce(new NetworkError(new Error('private-provider-response')));
+    vi.mocked(composite.personalServers.check).mockRejectedValueOnce(new NetworkError(new Error('private-provider-response')));
     button('Open actions for Personal server').click();
     await tick();
     button('Check configuration', document.querySelector('[role="menu"]')!).click();
@@ -397,7 +393,7 @@ describe('personal MCP editing from the action menu', (): void => {
     const dialog = document.querySelector('[role="dialog"]');
     if (!dialog) throw new Error('Configuration check dialog is missing');
     await afterPendingUpdates(() => expect(dialog.textContent).toContain('Check result unavailable'));
-    expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
+    expect(composite.personalServers.check).toHaveBeenCalledOnce();
     expect(dialog.textContent).not.toContain('private-provider-response');
     expect(button('Refresh status', dialog).disabled).toBe(false);
     button('Close', dialog).click();
@@ -410,7 +406,7 @@ describe('personal MCP editing from the action menu', (): void => {
 
   test('reviews a failed configuration without rerunning it and restores focus after editing', async (): Promise<void> => {
     const { composite } = await renderPersonalWorkspace(false);
-    vi.mocked(composite.personalOAuthSetup.validate).mockResolvedValueOnce(setupFixture({ status: 'failed', checked_at: '2026-01-01T00:00:00Z', stage: 'discovery', reason: 'registration_unavailable' }));
+    vi.mocked(composite.personalServers.check).mockResolvedValueOnce(overviewFixture('changes_required', setupFixture({ status: 'failed', checked_at: '2026-01-01T00:00:00Z', stage: 'discovery', reason: 'registration_unavailable' })));
     const trigger = button('Open actions for Personal server');
     trigger.click();
     await tick();
@@ -426,7 +422,7 @@ describe('personal MCP editing from the action menu', (): void => {
     review.click();
     await tick();
     const setupDialog = document.querySelector('dialog')!;
-    expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
+    expect(composite.personalServers.check).toHaveBeenCalledOnce();
     button('Edit settings', setupDialog).click();
     await afterPendingUpdates(() => expect(document.querySelector<HTMLInputElement>('#personal-name')?.value).toBe('Personal server'));
     const editor = document.querySelector('[role="dialog"]');
@@ -491,9 +487,15 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(api.change).not.toHaveBeenCalled();
     expect(api.delete).not.toHaveBeenCalled();
 
-    complete({ ...policyFixture(), revision: 'r2', requested_scopes: ['records:read'] });
-    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
-    expect(state.modal).toBeNull();
+    const saved = readyFixture();
+    saved.policy.revision = 'r2';
+    saved.policy.requested_scopes = ['records:read'];
+    if (saved.setup) saved.setup.policy_revision = 'r2';
+    complete(saved);
+    await afterPendingUpdates(() => expect(state.modal).toBe('personal-setup'));
+    expect(state.personalSetup.policy?.revision).toBe('r2');
+    expect(composite.personalServers.get).toHaveBeenCalledTimes(2);
+    expect(composite.personalServers.check).not.toHaveBeenCalled();
     expect(operations.locked).toBe(false);
     expect(composite.personalServers.replacePolicy).toHaveBeenCalledOnce();
   });
@@ -544,10 +546,9 @@ describe('personal MCP editing from the action menu', (): void => {
 
   test('opens the selected personal server editor and dismisses it without changing the server', async (): Promise<void> => {
     const { composite, state } = await renderPersonalWorkspace();
-    const { get, policy, replacePolicy: replace } = composite.personalServers;
+    const { get, replacePolicy: replace } = composite.personalServers;
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     vi.mocked(get).mockClear();
-    vi.mocked(policy).mockClear();
     button('Open actions for Personal server').click();
     await tick();
     const menu = document.querySelector('[role="menu"]');
@@ -561,7 +562,6 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Edit MCP server with personal authorization');
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(get).toHaveBeenCalledExactlyOnceWith('personal');
-    expect(policy).toHaveBeenCalledExactlyOnceWith('personal');
 
     button('Cancel', document.querySelector('[role="dialog"]')!).click();
     await tick();

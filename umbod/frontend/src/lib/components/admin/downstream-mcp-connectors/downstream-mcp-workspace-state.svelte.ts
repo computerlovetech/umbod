@@ -1,3 +1,4 @@
+import type { PersonalOverview } from '#lib/admin/personal-mcp-servers/domain/setup.js';
 import { tick } from 'svelte';
 import { PersonalOAuthSetupState } from '../personal-mcp-servers/personal-oauth-setup-state.svelte';
 import type { McpSetupDraft, McpSetupMode } from './mcp-endpoint-setup-state.svelte';
@@ -71,6 +72,8 @@ export class DownstreamMcpWorkspaceState {
   readonly personalSetup: PersonalOAuthSetupState;
   #createDraft = $state.raw<McpSetupDraft>();
   #previousForm = $state.raw<DownstreamMcpWorkspaceForm>();
+  private registered = $state.raw<DownstreamMcpConnectorSummary[]>([]);
+  get registrations(): readonly DownstreamMcpConnectorSummary[] { return this.registered; }
   private publicationFromCheck = false;
 
   get createDraft(): Readonly<McpSetupDraft> | undefined { return this.#createDraft; }
@@ -84,10 +87,10 @@ export class DownstreamMcpWorkspaceState {
   get detailFailed(): boolean { return this.selection.failed; }
   get selectedConnectorId(): string | null { return this.selection.selectedId; }
 
-  constructor(failedMode?: string, values?: DownstreamMcpCreateValues, initialBundle?: DownstreamMcpWorkspaceBundle, bundleLoader: DownstreamBundleLoader = loadDownstreamBundle, initialConnectorId?: string, initialDetailFailed?: boolean, connectors: { connector_id: string }[] = initialBundle ? [initialBundle.connector] : [], selectionUrl: SelectionUrlPort = new InMemorySelectionUrlAdapter(), readonly operations: DownstreamMcpMutationState = new DownstreamMcpMutationState()) {
+  constructor(failedMode?: string, values?: DownstreamMcpCreateValues, initialBundle?: DownstreamMcpWorkspaceBundle, bundleLoader: DownstreamBundleLoader = loadDownstreamBundle, initialConnectorId?: string, initialDetailFailed?: boolean, connectors: { connector_id: string; authorization_mode?: string }[] = initialBundle ? [initialBundle.connector] : [], selectionUrl: SelectionUrlPort = new InMemorySelectionUrlAdapter(), readonly operations: DownstreamMcpMutationState = new DownstreamMcpMutationState()) {
     const api = adminApi();
     this.personalTools = api.personalTools;
-    this.personalSetup = new PersonalOAuthSetupState(api.personalOAuthSetup, api.personalServers, this.operations.setPersonalValidation, this.operations.reconcilePublication, this.operations.loseAccess, this.operations.setSetupLocked, () => !this.operations.locked);
+    this.personalSetup = new PersonalOAuthSetupState(api.personalServers, this.operations.setPersonalValidation, this.operations.reconcilePublication, this.operations.loseAccess, this.operations.setSetupLocked, () => !this.operations.locked, this.operations.publicationGeneration);
     this.selection = new SelectionDetailController({
       items: connectors,
       itemId: (connector) => connector.connector_id,
@@ -95,9 +98,17 @@ export class DownstreamMcpWorkspaceState {
       initialDetail: initialBundle,
       initialDetailFailed,
       loadDetail: async (id, signal) => {
-        try { return await bundleLoader(id, signal); }
+        try {
+          if (connectors.find((item) => item.connector_id === id)?.authorization_mode === 'personal') {
+            const generation = this.operations.publicationGeneration(id);
+            const result = await api.personalServers.get(id);
+            if (!signal?.aborted && !this.operations.authenticationLost) this.personalSetup.reconcile(result, generation);
+            return { mode: 'personal', connector: result.connector };
+          }
+          return await bundleLoader(id, signal);
+        }
         catch (error) {
-          if (error instanceof AuthenticationRequiredError || error instanceof HttpError && [401, 403].includes(error.status)) this.operations.loseAccess();
+          if (!signal?.aborted && (error instanceof AuthenticationRequiredError || error instanceof HttpError && [401, 403].includes(error.status))) this.operations.loseAccess();
           throw error instanceof BrowserRequestError ? error : new BrowserRequestError(error instanceof HttpError ? error.status : undefined, error);
         }
       },
@@ -201,8 +212,28 @@ export class DownstreamMcpWorkspaceState {
     this.returnFocus?.focus();
   };
 
+  registeredPersonal = (result: PersonalOverview): void => {
+    if (this.modal !== 'personal' || this.operations.authenticationLost) return;
+    const { connector } = result;
+    this.registered = [...this.registered, connector];
+    this.selection.selectCreated(connector, { mode: 'personal', connector });
+    this.showSaved(result);
+  };
+
+  updatedPersonal = (result: PersonalOverview): void => {
+    if (this.modal !== 'personal-edit' || this.operations.authenticationLost || this.selectedConnectorId !== result.connector.connector_id) return;
+    this.selection.updateDetail(result.connector.connector_id, () => ({ mode: 'personal', connector: result.connector }));
+    this.showSaved(result);
+  };
+
+  private showSaved(result: PersonalOverview): void {
+    this.personalSetup.reconcile(result);
+    this.menuOpen = false;
+    this.modal = 'personal-setup';
+  }
+
   checkConfiguration = (trigger: HTMLElement, connector: DownstreamMcpConnector | undefined): void => {
-    if (!connector || this.operations.locked || connector.authorization_mode !== 'personal' || this.selectedConnectorId !== connector.connector_id) return;
+    if (!connector || !this.personalSetup.canCheck || this.operations.locked || connector.authorization_mode !== 'personal' || this.selectedConnectorId !== connector.connector_id) return;
     this.open('personal-setup', trigger, connector);
     void this.personalSetup.check();
   };
@@ -307,7 +338,7 @@ export class DownstreamMcpWorkspaceState {
   finishSubmit = (): void => { this.submitting = false; };
   failSubmit = (message: string): void => { this.submitError = message; this.submitting = false; };
   setMenuOpen = (open: boolean): void => { this.menuOpen = open; };
-  handleKeydown = (event: KeyboardEvent): void => { if (event.key === 'Escape' && this.modal !== 'choose' && this.modal !== 'personal-edit' && this.modal !== 'personal-setup') this.close(); };
+  handleKeydown = (event: KeyboardEvent): void => { if (event.key === 'Escape' && this.modal !== 'choose' && this.modal !== 'personal' && this.modal !== 'personal-edit' && this.modal !== 'personal-setup') this.close(); };
 }
 
 async function loadDownstreamBundle(connectorId: string, signal?: AbortSignal): Promise<DownstreamMcpWorkspaceBundle> {

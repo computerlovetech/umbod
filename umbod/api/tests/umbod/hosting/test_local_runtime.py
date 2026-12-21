@@ -3,7 +3,6 @@ import socket
 from base64 import urlsafe_b64encode
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager, nullcontext
-from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
@@ -14,6 +13,7 @@ from uuid import uuid4
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastmcp import Client, FastMCP
 from fastmcp.client.transports import StreamableHttpTransport
@@ -21,6 +21,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 from pytest import MonkeyPatch
 
+from tests.support.personal_oauth_setup import SuccessfulSetupProvider, install_setup_provider
 from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
 from umbod.config import AppConfig, defaults
 from umbod.mcp import runtime_adapters
@@ -182,10 +183,15 @@ async def _running_local_http_runtime(
                 data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled=False, log_level="warning",
             )
             monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(prepare_local_connectors(data_dir)))
-            mount = partial(
-                mount_frontend, assets_directory=assets, mcp_origin=settings.endpoints.mcp_base_url,
-                filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
-            )
+
+            def mount(app: FastAPI) -> None:
+                admin = next(route.app for route in app.routes if getattr(route, "path", "") == "/api/admin")
+                install_setup_provider(admin, SuccessfulSetupProvider())
+                mount_frontend(
+                    app, assets_directory=assets, mcp_origin=settings.endpoints.mcp_base_url,
+                    filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
+                )
+
             ready = asyncio.Event()
             try:
                 async with asyncio.TaskGroup() as test_tasks:
@@ -510,7 +516,7 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
                 created = (await rest.post("/api/admin/connectors/mcp/personal-oauth", json={
                     "metadata": metadata,
                     "configuration": {"endpoint_url": "https://corrected.example/mcp"},
-                }, headers={"X-Umbod-Setup-Id": setup_id})).raise_for_status().json()
+                }, headers={"X-Umbod-Setup-Id": setup_id})).raise_for_status().json()["connector"]
                 assert created["publication_status"] == "unpublished"
                 assert {field: created[field] for field in fields} == metadata
                 saved = {

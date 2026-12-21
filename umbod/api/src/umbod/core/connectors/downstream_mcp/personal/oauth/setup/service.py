@@ -9,7 +9,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.authorization import Pe
 from umbod.core.invocation.diagnostics import NoDownstreamResponse
 from .models import DiscoverPersonalOAuthSetup, PersonalOAuthSetupDiscovery, PersonalOAuthSetupValidation, PersonalOAuthSetupScopeMismatch, ValidatePersonalOAuthSetup
 from .ports import PersonalOAuthSetupProvider, PersonalOAuthSetupStore
-from .state import CompletePersonalOAuthSetup, PersonalOAuthSetupQuery, PersonalOAuthSetupStatus, SetupCompletion, SetupDiscovered, SetupFailed, SetupScopeMismatch, SetupValidated, StartPersonalOAuthSetup
+from .state import CompletePersonalOAuthSetup, PersonalOAuthSetupStatus, SetupCompletion, SetupDiscovered, SetupFailed, SetupScopeMismatch, SetupValidated, StartPersonalOAuthSetup
 
 
 class PersonalOAuthSetupService:
@@ -19,8 +19,24 @@ class PersonalOAuthSetupService:
         self._failures = failures
         self._clock = clock
 
-    async def get(self, query: PersonalOAuthSetupQuery) -> PersonalOAuthSetupStatus:
-        return await self._store.get(query)
+    async def check(
+        self, status: PersonalOAuthSetupStatus, *, preconfigured: bool,
+    ) -> PersonalOAuthSetupStatus:
+        validation = StartPersonalOAuthSetup(
+            connector_id=status.connector_id, redirect_uri=status.redirect_uri,
+            expected_revision=status.revision, operation="validation",
+        )
+        result = await self.run(validation)
+        failure = result.state
+        if (
+            preconfigured and isinstance(failure, SetupFailed)
+            and failure.stage == "discovery" and failure.reason == "issuer_mismatch"
+        ):
+            return await self.run(StartPersonalOAuthSetup(
+                connector_id=status.connector_id, redirect_uri=status.redirect_uri,
+                expected_revision=result.revision, operation="discovery",
+            ))
+        return result
 
     async def run(self, command: StartPersonalOAuthSetup) -> PersonalOAuthSetupStatus:
         started = await self._store.start(command)

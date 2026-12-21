@@ -1,9 +1,10 @@
-import { describe, expect, test, vi } from 'vitest';
+import { type Mock, describe, expect, test, vi } from 'vitest';
 import { AuthenticationRequiredError, HttpError, NetworkError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import type { PersonalServerAdministration } from '#lib/admin/personal-mcp-servers/administration.js';
 import { InMemoryPersonalServers } from '#lib/admin/personal-mcp-servers/in-memory.js';
 import { policyFixture, serverFixture, summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
-import type { PersonalPolicy } from '#lib/admin/personal-mcp-servers/domain/schemas.js';
+import type { PersonalOverview } from '#lib/admin/personal-mcp-servers/domain/setup.js';
+import { overviewFixture, readyFixture, setupFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
 import { DownstreamMcpWorkspaceState } from '../downstream-mcp-connectors/downstream-mcp-workspace-state.svelte';
 import { PersonalServerFormState } from './personal-server-form-state.svelte';
 import type { InstanceConfigurationRoute } from '#lib/admin/instance-configuration-api.js';
@@ -12,13 +13,19 @@ import type { PersonalServerDiscovery } from '#lib/admin/personal-mcp-servers/di
 import type { EndpointDiscoveryResult } from '#lib/admin/personal-mcp-servers/domain/discovery.js';
 import { configurationFixture } from '#lib/admin/personal-mcp-servers/availability.test-support.js';
 
-function setup(targetId: string | null = 'personal', lockChanged: (locked: boolean) => void = () => {}): { api: PersonalServerAdministration; configuration: InstanceConfigurationRoute; state: PersonalServerFormState; completed: ReturnType<typeof vi.fn>; lost: ReturnType<typeof vi.fn> } {
+type ServerMock = { [K in keyof PersonalServerAdministration]: Mock<PersonalServerAdministration[K]> };
+type ConfigurationMock = { get: Mock<InstanceConfigurationRoute['get']> };
+
+function setup(targetId: string | null = 'personal', lockChanged: (locked: boolean) => void = () => {}): { api: ServerMock; configuration: ConfigurationMock; state: PersonalServerFormState; completed: ReturnType<typeof vi.fn<(result: PersonalOverview) => Promise<void>>>; lost: ReturnType<typeof vi.fn> } {
   const memory: PersonalServerAdministration = new InMemoryPersonalServers([serverFixture()], [policyFixture()]);
-  const api: PersonalServerAdministration = {
-    get: vi.fn((id) => memory.get(id)), policy: vi.fn((id) => memory.policy(id)), create: vi.fn((input) => memory.create(input)), replacePolicy: vi.fn((id, input) => memory.replacePolicy(id, input))
+  const api: ServerMock = {
+    get: vi.fn(memory.get.bind(memory)),
+    check: vi.fn(memory.check.bind(memory)),
+    create: vi.fn(memory.create.bind(memory)),
+    replacePolicy: vi.fn(memory.replacePolicy.bind(memory))
   };
-  const configuration: InstanceConfigurationRoute = { get: vi.fn(async () => configurationFixture()) };
-  const completed = vi.fn(async () => {});
+  const configuration: ConfigurationMock = { get: vi.fn<InstanceConfigurationRoute['get']>().mockResolvedValue(configurationFixture()) };
+  const completed = vi.fn<(result: PersonalOverview) => Promise<void>>().mockResolvedValue(undefined);
   const lost = vi.fn();
   return { api, configuration, state: new PersonalServerFormState(api, configuration, targetId, null, completed, lost, lockChanged), completed, lost };
 }
@@ -89,6 +96,40 @@ describe('personal registration and selected policy through administration port'
       expect(state.readyForPolicyReview).toBe(true);
       state.requestConfirmation('policy');
       expect(state.confirmation).toBe('policy');
+    } finally { state.dispose(); }
+  });
+  test('rediscovery invalidates approval and confirmation and ignores proposals returned after cancel', async (): Promise<void> => {
+    const { api, configuration } = setup();
+    const proposal: EndpointDiscoveryResult = {
+      kind: 'discovered', endpoint_url: serverFixture().endpoint_url, issuer_url: 'https://candidate.test',
+      automatic_client: { kind: 'dynamic_public' }, automatic_registration: 'available', token_endpoint_auth_methods: ['none'],
+      available_scopes: [], scope_source: 'unavailable'
+    };
+    const pending = deferred<EndpointDiscoveryResult>();
+    const discover = vi.fn<PersonalServerDiscovery['discover']>().mockResolvedValueOnce(proposal).mockReturnValueOnce(pending.promise);
+    const state = new PersonalServerFormState(api, configuration, 'personal', { discover });
+    try {
+      await state.reload();
+      await state.rediscover();
+      expect(state.form.issuer).toBe('');
+      expect(state.readyForPolicyReview).toBe(false);
+      state.discovery.approve(true);
+      state.form.set('scopes', 'read');
+      expect(state.readyForPolicyReview).toBe(false);
+      state.discovery.approve(true);
+      state.requestConfirmation('policy');
+      expect(state.confirmation).toBe('policy');
+      const retry = state.rediscover();
+      expect(state.confirmation).toBeNull();
+      expect(state.readyForPolicyReview).toBe(false);
+      await state.confirm();
+      state.close();
+      pending.resolve(proposal);
+      await retry;
+      await state.confirm();
+      expect(state.discovery.result).toBeNull();
+      expect(state.form.issuer).toBe('');
+      expect(api.replacePolicy).not.toHaveBeenCalled();
     } finally { state.dispose(); }
   });
   test('suggests identifiers from the server name without guessing provider settings', async () => {
@@ -245,7 +286,7 @@ describe('personal registration and selected policy through administration port'
     pending.resolve(configurationFixture());
     await operation;
     expect(state.canRegister).toBe(true);
-    for (const read of [api.get, api.policy]) expect(read).not.toHaveBeenCalled();
+    for (const read of [api.get, api.check]) expect(read).not.toHaveBeenCalled();
   });
   test.each(['disabled', 'missing', 'mistyped', 'failed'] as const)('%s availability blocks personal registration', async (mode) => {
     const { api, configuration, state } = setup(null);
@@ -278,9 +319,9 @@ describe('personal registration and selected policy through administration port'
     await metadata(state);
     await state.create();
     expect(api.create).toHaveBeenCalledTimes(1);
-    expect(completed).toHaveBeenCalledWith('new');
+    expect(completed.mock.calls[0][0]).toMatchObject({ connector: { connector_id: 'new' }, outcome: 'ready' });
     expect(state.creating).toBe(false);
-    for (const operation of [api.policy, api.replacePolicy]) expect(operation).not.toHaveBeenCalled();
+    for (const operation of [api.get, api.check, api.replacePolicy]) expect(operation).not.toHaveBeenCalled();
   });
   test.each(['personal_connections_unavailable', 'proxy_not_found'] as const)('registration 404 %s requires explicit reconciliation', async (code) => {
     const { api, state } = setup(null);
@@ -318,12 +359,72 @@ describe('personal registration and selected policy through administration port'
     expect(state.canRegister).toBe(false);
     expect(api.create).toHaveBeenCalledTimes(1);
   });
+  test('a committed create refreshes the exact saved ID once without resubmitting', async (): Promise<void> => {
+    const { state, api, completed } = setup(null);
+    await state.reload();
+    state.openCreate();
+    await metadata(state);
+    api.create.mockResolvedValueOnce({ outcome: 'refresh_required', connector_id: 'personal', saved_revision: 'r1' });
+    await state.create();
+    await state.create();
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('personal');
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.check).not.toHaveBeenCalled();
+    expect(completed).toHaveBeenCalledOnce();
+    expect(state.creating).toBe(false);
+  });
+
+  test.each(['denied', 'disposed'] as const)('a %s committed registration cannot complete or replay a write', async (outcome): Promise<void> => {
+    const { state, api, completed, lost } = setup(null);
+    await state.reload();
+    state.openCreate();
+    await metadata(state);
+    confidential(state);
+    const pending = deferred<PersonalOverview>();
+    api.create.mockResolvedValueOnce({ outcome: 'refresh_required', connector_id: 'personal', saved_revision: 'r1' });
+    api.get.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(pending.promise);
+    await state.create();
+    expect(state.form.secret).toBe('');
+    expect(state.awaitingRegistration).toBe(true);
+    const reload = state.reload();
+    if (outcome === 'disposed') {
+      state.dispose();
+      pending.resolve(overviewFixture());
+    } else {
+      pending.reject(new HttpError(403, 'private', null));
+    }
+    await reload;
+    await state.reload();
+    await state.create();
+    expect(state.awaitingRegistration).toBe(false);
+    expect(lost).toHaveBeenCalledTimes(outcome === 'denied' ? 1 : 0);
+    expect(completed).not.toHaveBeenCalled();
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.get.mock.calls).toEqual([['personal'], ['personal']]);
+    expect(api.check).not.toHaveBeenCalled();
+  });
+
+  test('a save with a failed provider check reconciles directly without reloading or retrying', async (): Promise<void> => {
+    const { state, api, completed } = setup();
+    await state.reload();
+    confidential(state);
+    const failed = overviewFixture('failed', setupFixture({ status: 'failed', stage: 'discovery', reason: 'timeout', checked_at: '2026-01-01T00:00:00Z' }));
+    api.replacePolicy.mockResolvedValueOnce(failed);
+    state.requestConfirmation('policy');
+    await state.confirm();
+    expect(completed).toHaveBeenCalledExactlyOnceWith(failed);
+    expect(api.get).toHaveBeenCalledOnce();
+    expect(api.check).not.toHaveBeenCalled();
+    expect(state.form.secret).toBe('');
+    expect(state.blocked).toBe(false);
+  });
+
   test('selected policy reads only its fixed definition and policy, never an inventory', async () => {
     const { api, configuration, state } = setup();
     await state.reload();
     expect(configuration.get).not.toHaveBeenCalled();
     expect(api.get).toHaveBeenCalledWith('personal');
-    expect(api.policy).toHaveBeenCalledWith('personal');
+    expect(api.get).toHaveBeenCalledTimes(1);
     expect(state.policy?.revision).toBe('r1');
   });
   test('explicit confirmation precedes one revision-checked replacement and clears secrets immediately', async () => {
@@ -334,7 +435,7 @@ describe('personal registration and selected policy through administration port'
     state.form.setMethod('client_secret_post');
     state.requestConfirmation('policy');
     expect(api.replacePolicy).not.toHaveBeenCalled();
-    const pending = deferred<PersonalPolicy>();
+    const pending = deferred<PersonalOverview>();
     vi.mocked(api.replacePolicy).mockReturnValueOnce(pending.promise);
     const operation = state.confirm();
     expect(state.form.secret).toBe('');
@@ -343,7 +444,7 @@ describe('personal registration and selected policy through administration port'
     await state.reload();
     await state.confirm();
     expect(api.replacePolicy).toHaveBeenCalledTimes(1);
-    pending.resolve(policyFixture());
+    pending.resolve(readyFixture());
     await operation;
     expect(state.form.secret).toBe('');
   });
@@ -358,7 +459,7 @@ describe('personal registration and selected policy through administration port'
   });
   test('confidential reads never prefill secrets and saving requires a fresh secret', async () => {
     const { api, state } = setup();
-    vi.mocked(api.policy).mockResolvedValue({ ...policyFixture(), client: { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'app', token_endpoint_auth_method: 'client_secret_basic', client_secret_configured: true } });
+    vi.mocked(api.get).mockResolvedValue({ ...overviewFixture(), policy: { ...policyFixture(), client: { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'app', token_endpoint_auth_method: 'client_secret_basic', client_secret_configured: true } } });
     await state.reload();
     expect(state.form.configured).toBe(true);
     expect(state.form.secret).toBe('');
@@ -400,13 +501,13 @@ describe('personal registration and selected policy through administration port'
     const { api, state } = setup();
     await state.reload();
     confidential(state);
-    const pending = deferred<PersonalPolicy>();
+    const pending = deferred<PersonalOverview>();
     let operation: Promise<void>;
-    if (mode === 'read') { vi.mocked(api.policy).mockReturnValueOnce(pending.promise); operation = state.reload(); }
+    if (mode === 'read') { vi.mocked(api.get).mockReturnValueOnce(pending.promise); operation = state.reload(); }
     else { vi.mocked(api.replacePolicy).mockReturnValueOnce(pending.promise); state.requestConfirmation('policy'); operation = state.confirm(); }
     await Promise.resolve();
     state.dispose();
-    pending.resolve(policyFixture());
+    pending.resolve(readyFixture());
     await operation;
     expect(state.selected).toBeNull();
     expect(state.policy).toBeNull();
@@ -417,7 +518,7 @@ describe('personal registration and selected policy through administration port'
     await state.reload();
     confidential(state);
     if (mode === 'configuration') { vi.mocked(configuration.get).mockRejectedValueOnce(new AuthenticationRequiredError()); await state.reload(); }
-    else if (mode === 'read') { vi.mocked(api.policy).mockRejectedValueOnce(new AuthenticationRequiredError()); await state.reload(); }
+    else if (mode === 'read') { vi.mocked(api.get).mockRejectedValueOnce(new AuthenticationRequiredError()); await state.reload(); }
     else { vi.mocked(api.replacePolicy).mockRejectedValueOnce(new AuthenticationRequiredError()); state.requestConfirmation('policy'); await state.confirm(); }
     expect(state.authenticationLost).toBe(true);
     expect(lost).toHaveBeenCalledTimes(1);

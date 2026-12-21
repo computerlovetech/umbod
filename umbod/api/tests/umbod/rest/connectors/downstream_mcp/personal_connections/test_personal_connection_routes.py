@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.config import AppConfig
-from tests.support.personal_oauth_setup import install_api_setup_validation
+from tests.support.personal_oauth_setup import enable_api_setup
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
 from umbod.core.connectors.downstream_mcp.probe import ProbeResult
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
@@ -62,9 +62,7 @@ def _create_connector(client: TestClient, headers: dict[str, str], slug: str) ->
         "configuration": {"endpoint_url": "https://tools.example/mcp"},
     })
     response.raise_for_status()
-    connector_id = response.json()["connector_id"]
-    install_api_setup_validation(client, headers, connector_id)
-    return connector_id
+    return response.json()["connector"]["connector_id"]
 
 
 @contextmanager
@@ -85,6 +83,7 @@ def _unseeded_personal_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> I
     app = create_app(settings, [], user_verifier=UserVerifier())
     admin_app = next(route.app for route in app.routes if getattr(route, "path", "") == "/api/admin")
     personal_app = next(route.app for route in app.routes if getattr(route, "path", "") == "/api/me")
+    enable_api_setup(admin_app)
     admin_app.dependency_overrides[get_downstream_connector_probe] = ForbiddenProbe
     admin_headers = {"X-Access": json.dumps({
         "signature": "trusted", "claims": {"sub": "admin", "groups": ["admins"]},

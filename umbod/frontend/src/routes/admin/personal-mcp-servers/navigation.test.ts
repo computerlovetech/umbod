@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { load as personalLoad } from './+page';
 import { load as workspaceLoad } from '../(connector-workspace)/downstream-mcp-connectors/+page';
+import { overviewFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
 import { serverFixture, summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
 
-const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), capabilities: { get: vi.fn() } }));
+const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), overview: vi.fn(), capabilities: { get: vi.fn() } }));
 vi.mock('#lib/admin/infrastructure/admin-api.js', () => ({ adminApi: () => ({
-  inventory: api, capabilities: api.capabilities
+  inventory: api, personalServers: { get: api.overview }, capabilities: api.capabilities
 }) }));
 beforeEach(() => vi.clearAllMocks());
 
@@ -17,10 +18,12 @@ describe('unified MCP administration navigation', () => {
   });
   test('deep-links personal details without requesting shared catalogues or activations', async () => {
     api.list.mockResolvedValue({ native: { status: 'available', connectors: [] }, portable: { status: 'available', connectors: [] }, downstream_mcp: { status: 'available', connectors: [summaryFixture(), { ...summaryFixture('shared'), authorization_mode: 'shared', auth_mode: 'none' }] } });
-    api.get.mockResolvedValue(serverFixture());
+    api.overview.mockResolvedValue(overviewFixture());
     const result = await workspaceLoad({ url: new URL('https://umbod.test/admin/downstream-mcp-connectors?connector=personal'), fetch: vi.fn() } as never);
     expect(result).toMatchObject({ selectedConnectorId: 'personal', selectedDetail: serverFixture(), connectors: [summaryFixture(), { connector_id: 'shared' }] });
-    expect(api.get).toHaveBeenCalledWith('downstream_mcp', 'personal');
+    expect(result).toMatchObject({ personalOverview: overviewFixture() });
+    expect(api.overview).toHaveBeenCalledExactlyOnceWith('personal');
+    expect(api.get).not.toHaveBeenCalled();
     expect(api.capabilities.get).not.toHaveBeenCalled();
   });
 });

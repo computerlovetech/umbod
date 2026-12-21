@@ -606,16 +606,17 @@ class DownstreamConnectorUnitOfWorkService:
     async def create(self, command: CreateDownstreamConnectorAggregate) -> None:
         await self._run(lambda session: _replace(session, command, self._context), command.definition.connector_id)
 
-    async def create_personal_oauth(self, command: CreatePersonalOAuthConnectorAggregate) -> None:
-        async def mutate(session: DatabaseSession) -> None:
+    async def create_personal_oauth(self, command: CreatePersonalOAuthConnectorAggregate) -> str:
+        async def mutate(session: DatabaseSession) -> str:
             if not uses_personal_oauth(command.aggregate.definition):
                 raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable")
             await _replace(session, command.aggregate, self._context)
             self._context.fault("personal_oauth_configuration")
-            await install_personal_oauth_configuration(session, self._context.cipher, command.aggregate.definition.connector_id, command.configuration)
+            configuration = await install_personal_oauth_configuration(session, self._context.cipher, command.aggregate.definition.connector_id, command.configuration)
             self._context.fault("personal_oauth_configuration_saved")
+            return configuration.policy.revision
 
-        await self._run(mutate, command.aggregate.definition.connector_id)
+        return await self._run(mutate, command.aggregate.definition.connector_id)
 
     async def replace(self, command: ReplaceDownstreamConnectorAggregate) -> None:
         connector_id = command.definition.connector_id

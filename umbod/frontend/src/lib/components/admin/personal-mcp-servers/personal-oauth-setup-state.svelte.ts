@@ -1,7 +1,6 @@
 import type { PersonalServerAdministration } from '#lib/admin/personal-mcp-servers/administration.js';
-import type { PersonalOAuthSetupAdministration } from '#lib/admin/personal-mcp-servers/setup-administration.js';
 import type { PersonalPolicy } from '#lib/admin/personal-mcp-servers/domain/schemas.js';
-import type { SetupDiscovery, SetupStatus } from '#lib/admin/personal-mcp-servers/domain/setup.js';
+import type { PersonalOverview, SetupDiscovery, SetupStatus } from '#lib/admin/personal-mcp-servers/domain/setup.js';
 import type { DownstreamMcpConnector } from '#lib/admin/downstream-mcp-connectors.js';
 import { AuthenticationRequiredError, HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 
@@ -27,9 +26,8 @@ const compatibilityGuidance: Record<Extract<SetupStatus['state'], { status: 'fai
 };
 
 export class PersonalOAuthSetupState {
-  private currentStatus = $state.raw<SetupStatus | null>(null);
-  private currentPolicy = $state.raw<PersonalPolicy | null>(null);
-  private pendingOperation = $state<'loading' | 'discovery' | 'validation' | null>(null);
+  private overview = $state.raw<PersonalOverview | null>(null);
+  private pendingOperation = $state<'loading' | 'check' | null>(null);
   private feedback = $state('');
   private blocked = $state(false);
   private denied = $state(false);
@@ -37,36 +35,38 @@ export class PersonalOAuthSetupState {
   private epoch = 0;
   private disposed = false;
   constructor(
-    private readonly setup: PersonalOAuthSetupAdministration,
-    private readonly servers: PersonalServerAdministration,
+    private readonly servers: Pick<PersonalServerAdministration, 'get' | 'check'>,
     private readonly validationChanged: (id: string, validated: boolean) => void,
     private readonly publicationChanged: (id: string, status: DownstreamMcpConnector['publication_status']) => void,
     private readonly accessLost: () => void,
     private readonly mutationLockChanged: (locked: boolean) => void,
-    private readonly available: () => boolean = () => true
+    private readonly available: () => boolean = () => true,
+    private readonly publicationGeneration: (id: string) => number = () => 0
   ) {}
+  private get currentStatus(): SetupStatus | null { return this.overview?.setup ?? null; }
+  private get currentPolicy(): PersonalPolicy | null { return this.overview?.policy ?? null; }
   get status(): SetupSnapshot<SetupStatus> | null { return this.currentStatus; }
   get policy(): SetupSnapshot<PersonalPolicy> | null { return this.currentPolicy; }
   get pending(): string | null { return this.pendingOperation; }
   get message(): string { return this.feedback; }
   get accessDenied(): boolean { return this.denied; }
-  get requiresRefresh(): boolean { return this.blocked || this.currentStatus?.state.status === 'in_progress'; }
-  get locked(): boolean { return this.disposed || this.denied || this.blocked || this.pendingOperation !== null || !this.available() || this.currentStatus?.state.status === 'in_progress'; }
-  get canCheck(): boolean { return !this.locked && this.id !== null && this.currentPolicy !== null && this.currentStatus !== null; }
+  get requiresRefresh(): boolean { return this.blocked || this.overview?.outcome === 'in_progress'; }
+  get locked(): boolean { return this.disposed || this.denied || this.requiresRefresh || this.pendingOperation !== null || !this.available(); }
+  get canCheck(): boolean { return !this.locked && this.currentStatus !== null; }
   sidebarLabel(connectorId: string): string {
-    if (this.id !== connectorId || this.disposed || this.denied || this.blocked) return 'Check unavailable';
-    if (this.pendingOperation === 'loading') return 'Loading check';
-    if (this.pendingOperation === 'validation' || this.pendingOperation === 'discovery' || this.currentStatus?.state.status === 'in_progress') return 'Checking configuration';
-    if (!this.currentPolicy || !this.currentStatus) return 'Check unavailable';
-    switch (this.currentStatus.state.status) {
-      case 'validated': return this.validated ? 'Configuration ready' : 'Check required';
-      case 'discovered':
-      case 'scope_mismatch': return 'Changes required';
-      case 'failed': return this.outcome === 'changes_required' ? 'Changes required' : 'Check failed';
-      default: return 'Check required';
+    if (this.id !== connectorId || this.disposed) return 'Check unavailable';
+    switch (this.outcome) {
+      case 'loading': return 'Loading check';
+      case 'in_progress':
+      case 'checking': return 'Checking configuration';
+      case 'ready': return 'Configuration ready';
+      case 'changes_required': return 'Changes required';
+      case 'failed': return 'Check failed';
+      case 'required': return 'Check required';
+      default: return 'Check unavailable';
     }
   }
-  get validated(): boolean { return this.currentStatus?.state.status === 'validated' && this.currentStatus.policy_revision === this.currentPolicy?.revision; }
+  get validated(): boolean { return this.outcome === 'ready'; }
   get discovery(): SetupSnapshot<SetupDiscovery> | null {
     const state = this.currentStatus?.state;
     return state?.status === 'discovered' ? state.discovery : state?.status === 'validated' || state?.status === 'scope_mismatch' ? state.result.discovery : null;
@@ -80,78 +80,70 @@ export class PersonalOAuthSetupState {
     const discovery = state.status === 'discovered' ? state.discovery : state.result.discovery;
     return { issuer: discovery.issuer_url, scopes: this.currentPolicy.requested_scopes };
   }
-  get outcome(): 'loading' | 'checking' | 'ready' | 'changes_required' | 'failed' | 'required' | 'unknown' | 'denied' {
+  get outcome(): PersonalOverview['outcome'] | 'loading' | 'checking' | 'unknown' | 'denied' {
     if (this.denied) return 'denied';
     if (this.pendingOperation === 'loading') return 'loading';
-    if (this.pendingOperation !== null) return 'checking';
-    if (this.requiresRefresh) return 'unknown';
-    if (this.validated) return 'ready';
-    const state = this.currentStatus?.state;
-    if (state?.status === 'discovered' || state?.status === 'scope_mismatch') return 'changes_required';
-    if (state?.status === 'failed') return ['timeout', 'network_failure', 'unexpected_failure'].includes(state.reason) ? 'failed' : 'changes_required';
-    return 'required';
+    if (this.pendingOperation === 'check') return 'checking';
+    return this.overview?.outcome ?? 'unknown';
   }
   private current(token: number): boolean { return !this.disposed && !this.denied && this.epoch === token; }
   private invalidate(): void {
     if (this.id) this.validationChanged(this.id, false);
-    this.currentStatus = null;
+    this.overview = null;
   }
-  private accept(status: SetupStatus): void {
-    if (!this.currentPolicy || status.connector_id !== this.id || status.policy_revision !== this.currentPolicy.revision) throw new SchemaValidationError('inbound', []);
-    this.currentStatus = status;
-    this.validationChanged(status.connector_id, this.validated);
+  private accept(result: PersonalOverview, generation: number): void {
+    const { connector, policy, setup, outcome } = result;
+    if (connector.connector_id !== this.id || policy.connector_id !== this.id || setup && (setup.connector_id !== this.id || setup.policy_revision !== policy.revision)) throw new SchemaValidationError('inbound', []);
+    this.overview = result;
+    if (generation === this.publicationGeneration(connector.connector_id)) this.publicationChanged(connector.connector_id, connector.publication_status);
+    this.validationChanged(connector.connector_id, outcome === 'ready');
     this.blocked = false;
-    if (status.state.status === 'failed') this.feedback = compatibilityGuidance[status.state.reason];
-    if (status.state.status === 'scope_mismatch') this.feedback = compatibilityGuidance.scope_mismatch;
+    this.feedback = '';
+    const state = setup?.state;
+    if (state?.status === 'failed') this.feedback = compatibilityGuidance[state.reason];
+    if (state?.status === 'scope_mismatch') this.feedback = compatibilityGuidance.scope_mismatch;
+    if (state?.status === 'discovered') this.feedback = 'Review the authorization provider in settings.';
+    if (outcome === 'unavailable') this.feedback = 'OAuth is disabled in this deployment.';
   }
+  attach = (id: string): void => {
+    if (this.id !== id) void this.load(id);
+  };
+  reconcile = (result: PersonalOverview, generation = this.publicationGeneration(result.connector.connector_id)): void => {
+    if (this.disposed || this.denied || this.id && this.id !== result.connector.connector_id) return;
+    this.epoch++;
+    this.finish();
+    this.id = result.connector.connector_id;
+    this.accept(result, generation);
+  };
   load = async (id: string): Promise<void> => {
     if (this.disposed || this.denied || this.pendingOperation && id === this.id) return;
-    this.finish();
-    this.invalidate();
+    if (this.id !== id) this.detach();
     this.id = id;
-    this.currentPolicy = null;
-    const token = ++this.epoch;
-    this.pendingOperation = 'loading';
-    this.feedback = '';
-    try {
-      const [policy, status, connector] = await Promise.all([this.servers.policy(id), this.setup.status(id), this.servers.get(id)]);
-      if (!this.current(token)) return;
-      if (policy.connector_id !== id || connector.connector_id !== id) throw new SchemaValidationError('inbound', []);
-      this.publicationChanged(id, connector.publication_status);
-      this.currentPolicy = policy;
-      this.accept(status);
-    } catch (error) { if (this.current(token)) this.fail(error, false); }
-    finally { if (this.current(token)) this.finish(); }
+    await this.run('loading', id, () => this.servers.get(id));
   };
   refresh = async (): Promise<void> => { if (this.id) await this.load(this.id); };
   check = async (): Promise<void> => {
-    if (!this.canCheck || !this.id || !this.currentPolicy || !this.currentStatus) return;
-    const id = this.id;
-    const revision = this.currentStatus.revision;
-    const token = this.epoch;
+    if (!this.canCheck || !this.currentStatus) return;
+    const { connector_id, revision } = this.currentStatus;
+    await this.run('check', connector_id, () => this.servers.check(connector_id, { expected_revision: revision }));
+  };
+  private async run(operation: 'loading' | 'check', id: string, request: () => Promise<PersonalOverview>): Promise<void> {
+    const token = ++this.epoch;
+    const generation = this.publicationGeneration(id);
     this.invalidate();
-    this.pendingOperation = 'validation';
-    this.mutationLockChanged(true);
+    this.pendingOperation = operation;
+    if (operation === 'check') this.mutationLockChanged(true);
     this.feedback = '';
     try {
-      const status = await this.setup.validate(id, { expected_revision: revision });
-      if (!this.current(token) || this.id !== id) return;
-      this.accept(status);
-      if (!this.current(token) || this.id !== id) return;
-      if (status.state.status !== 'failed' || status.state.stage !== 'discovery' || status.state.reason !== 'issuer_mismatch' || !(this.currentPolicy?.client.kind === 'preconfigured_public' || this.currentPolicy?.client.kind === 'preconfigured_confidential')) return;
-      this.pendingOperation = 'discovery';
-      const discovered = await this.setup.discover(id, { expected_revision: status.revision });
-      if (!this.current(token) || this.id !== id) return;
-      this.accept(discovered);
-      if (discovered.state.status === 'discovered') this.feedback = 'The server requires a different authorization provider. Review the issuer in settings.';
-    } catch (error) { if (this.current(token)) this.fail(error, true); }
+      const result = await request();
+      if (this.current(token)) this.accept(result, generation);
+    } catch (error) { if (this.current(token)) this.fail(error, operation === 'check'); }
     finally { if (this.current(token)) this.finish(); }
-  };
+  }
   private fail(error: unknown, mutation: boolean): void {
     this.invalidate();
     if (error instanceof AuthenticationRequiredError || error instanceof HttpError && [401, 403].includes(error.status)) {
       this.denied = true;
-      this.currentPolicy = null;
       this.epoch++;
       this.finish();
       this.accessLost();
@@ -168,20 +160,13 @@ export class PersonalOAuthSetupState {
   private finish(): void {
     const operation = this.pendingOperation;
     this.pendingOperation = null;
-    if (operation === 'validation' || operation === 'discovery') this.mutationLockChanged(false);
+    if (operation === 'check') this.mutationLockChanged(false);
   }
-  policyChanged = (connector: DownstreamMcpConnector): void => {
-    if (this.id !== connector.connector_id || this.disposed) return;
-    this.epoch++;
-    this.finish();
-    this.invalidate();
-    this.publicationChanged(connector.connector_id, connector.publication_status);
-    void this.load(connector.connector_id);
-  };
   detach = (): void => {
     this.epoch++;
     this.invalidate();
-    this.currentPolicy = null;
+    this.blocked = false;
+    this.feedback = '';
     this.id = null;
     this.finish();
   };

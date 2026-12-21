@@ -15,21 +15,25 @@ def test_personal_oauth_policy_rotation_is_revision_bound_and_secret_free(
     personal_url = f"/api/me/connectors/mcp/{connector_id}"
     initial = client.get(policy_url)
     assert initial.status_code == 200
-    assert initial.json()["requested_scopes"] == ["documents.read"]
-    assert initial.json()["client"]["client_secret_configured"] is True
-    assert "client_secret" not in initial.json()["client"]
+    policy = initial.json()["policy"]
+    assert policy["requested_scopes"] == ["documents.read"]
+    assert policy["client"]["client_secret_configured"] is True
+    assert "client_secret" not in policy["client"]
     assert CLIENT_SECRET not in initial.text
     assert client.put(personal_url + "/enablement", json={"enabled": True}).status_code == 200
     rotated = client.put(policy_url, json={
-        "expected_revision": initial.json()["revision"],
+        "expected_revision": policy["revision"],
         "settings": _confidential_settings(ROTATED_CLIENT_SECRET),
     })
     assert rotated.status_code == 200
-    assert rotated.json()["revision"] != initial.json()["revision"]
+    updated = rotated.json()
+    assert updated["outcome"] == "ready"
+    assert updated["policy"]["revision"] != policy["revision"]
+    assert updated["setup"]["policy_revision"] == updated["policy"]["revision"]
     assert CLIENT_SECRET not in rotated.text
     assert ROTATED_CLIENT_SECRET not in rotated.text
     stale = client.put(policy_url, json={
-        "expected_revision": initial.json()["revision"],
+        "expected_revision": policy["revision"],
         "settings": {"requested_scopes": [], "client": {"kind": "dynamic_public"}},
     })
     assert stale.status_code == 409
@@ -37,11 +41,11 @@ def test_personal_oauth_policy_rotation_is_revision_bound_and_secret_free(
     assert selection.status_code == 404
     assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()["publication_status"] == "unpublished"
     public = client.put(policy_url, json={
-        "expected_revision": rotated.json()["revision"],
+        "expected_revision": updated["policy"]["revision"],
         "settings": {"requested_scopes": [], "client": {"kind": "dynamic_public"}},
     })
     assert public.status_code == 200
-    assert public.json()["client"] == {"kind": "dynamic_public"}
+    assert public.json()["policy"]["client"] == {"kind": "dynamic_public"}
 
 
 def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secrets(
@@ -51,10 +55,11 @@ def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secre
     policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
     initial = client.get(policy_url)
     assert initial.status_code == 200
+    revision = initial.json()["policy"]["revision"]
     settings = _confidential_settings(ROTATED_CLIENT_SECRET)
     settings["unapproved_field"] = CLIENT_SECRET
     invalid = client.put(policy_url, json={
-        "expected_revision": initial.json()["revision"], "settings": settings,
+        "expected_revision": revision, "settings": settings,
     })
     assert invalid.status_code == 422
     assert CLIENT_SECRET not in invalid.text
@@ -62,7 +67,7 @@ def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secre
     blocked = client.put(policy_url, headers={
         "Cookie": "session=runtime", "Origin": "https://untrusted.invalid",
     }, json={
-        "expected_revision": initial.json()["revision"],
+        "expected_revision": revision,
         "settings": _confidential_settings(ROTATED_CLIENT_SECRET),
     })
     assert blocked.status_code == 403
@@ -85,10 +90,16 @@ def test_scoped_configured_client_validation_does_not_authorize_an_account_or_ac
     })
     assert overrides.status_code == 422
     assert CLIENT_SECRET not in overrides.text
-    validated = client.post(f"/api/admin/connectors/mcp/{connector_id}/personal-oauth/setup/validation", json={"expected_revision": client.get(f"/api/admin/connectors/mcp/{connector_id}/personal-oauth/setup").json()["revision"]})
+    policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
+    overview = client.get(policy_url).raise_for_status().json()
+    validated = client.post(policy_url + "/check", json={"expected_revision": overview["setup"]["revision"]})
     assert validated.status_code == 200
-    assert validated.json()["state"]["status"] == "validated"
-    assert validated.json()["state"]["result"]["scope_source"] == "not_checked"
+    result = validated.json()
+    assert result["outcome"] == "ready"
+    assert result["policy"] == overview["policy"]
+    assert result["setup"]["revision"] != overview["setup"]["revision"]
+    assert result["setup"]["state"]["status"] == "validated"
+    assert result["setup"]["state"]["result"]["scope_source"] == "not_checked"
     assert CLIENT_SECRET not in validated.text
     selection = client.get(personal_url)
     assert selection.status_code == 200

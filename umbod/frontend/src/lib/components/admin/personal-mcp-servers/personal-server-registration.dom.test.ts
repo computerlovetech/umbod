@@ -5,6 +5,10 @@ import { InMemoryPersonalServers } from '#lib/admin/personal-mcp-servers/in-memo
 import { InMemoryPersonalServerDiscovery } from '#lib/admin/personal-mcp-servers/discovery.test-support.js';
 import { configurationFixture } from '#lib/admin/personal-mcp-servers/availability.test-support.js';
 import type { EndpointDiscoveryResult } from '#lib/admin/personal-mcp-servers/domain/discovery.js';
+import type { InstanceConfigurationRoute } from '#lib/admin/instance-configuration-api.js';
+import type { PersonalServerAdministration } from '#lib/admin/personal-mcp-servers/administration.js';
+import { readyFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
+import { DownstreamMcpWorkspaceState } from '../downstream-mcp-connectors/downstream-mcp-workspace-state.svelte';
 import PersonalServerRegistration from './PersonalServerRegistration.svelte';
 import { PersonalServerFormState } from './personal-server-form-state.svelte';
 
@@ -80,6 +84,56 @@ async function blurEndpoint(): Promise<void> {
   await tick();
 }
 describe('personal MCP registration interaction', (): void => {
+  test('Reload retries only the committed server until both overview IDs match and opens setup once', async (): Promise<void> => {
+    const workspace = new DownstreamMcpWorkspaceState();
+    workspace.open('personal', document.createElement('button'));
+    const completed = vi.fn(workspace.registeredPersonal);
+    const saved = readyFixture();
+    const api = {
+      create: vi.fn<PersonalServerAdministration['create']>().mockResolvedValue({ outcome: 'refresh_required', connector_id: 'personal', saved_revision: 'r1' }),
+      get: vi.fn<PersonalServerAdministration['get']>()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ ...saved, connector: { ...saved.connector, connector_id: 'other' } })
+        .mockResolvedValueOnce({ ...saved, policy: { ...saved.policy, connector_id: 'other' } })
+        .mockResolvedValueOnce(saved),
+      check: vi.fn<PersonalServerAdministration['check']>(), replacePolicy: vi.fn<PersonalServerAdministration['replacePolicy']>()
+    };
+    const configuration = { get: vi.fn<InstanceConfigurationRoute['get']>().mockResolvedValue(configurationFixture()) };
+    state = new PersonalServerFormState(api, configuration, null, new InMemoryPersonalServerDiscovery([result()]), completed, workspace.operations.loseAccess, workspace.operations.setRegistrationLocked);
+    await state.reload();
+    state.openCreate();
+    component = mount(PersonalServerRegistration, { target: document.body, props: { state, close: state.close, reload: state.reload } });
+    flushSync();
+    await fill('personal-endpoint', result().endpoint_url);
+    await blurEndpoint();
+    await fill('personal-name', 'Personal');
+    await fill('personal-description', 'Search records');
+    await check('Approve issuer');
+    button('Register unpublished server').click();
+    for (let reads = 1; reads <= 3; reads++) {
+      await vi.waitFor(() => {
+        expect(api.get).toHaveBeenCalledTimes(reads);
+        expect(button('Reload servers').disabled).toBe(false);
+      });
+      expect(document.body.textContent).toContain('Settings saved.');
+      expect(workspace.operations.locked).toBe(true);
+      expect(completed).not.toHaveBeenCalled();
+      button('Reload servers').click();
+      button('Reload servers').click();
+      await tick();
+    }
+    await vi.waitFor(() => expect(workspace.operations.locked).toBe(false));
+    expect(completed).toHaveBeenCalledExactlyOnceWith(saved);
+    expect(workspace.modal).toBe('personal-setup');
+    expect(workspace.selectedConnectorId).toBe('personal');
+    expect(api.get).toHaveBeenCalledTimes(4);
+    expect(api.get.mock.calls).toEqual(Array.from({ length: 4 }, () => ['personal']));
+    expect(configuration.get).toHaveBeenCalledOnce();
+    expect(api.create).toHaveBeenCalledOnce();
+    expect(api.check).not.toHaveBeenCalled();
+    workspace.personalSetup.dispose();
+    workspace.operations.dispose();
+  });
   test.each(['client_secret_basic', 'client_secret_post'] as const)('Dinero automatic setup submits backend-proposed %s without administrator credentials', async (method): Promise<void> => {
     const metadata = result({ endpoint_url: 'https://mcp.dinero.dk/', issuer_url: 'https://authz.dinero.dk', token_endpoint_auth_methods: ['client_secret_basic', 'client_secret_post'], automatic_client: { kind: 'dynamic_confidential', token_endpoint_auth_method: method } });
     const { api } = await open([metadata]);
@@ -106,7 +160,8 @@ describe('personal MCP registration interaction', (): void => {
       metadata: { display_name: 'Dinero', tool_name_prefix: 'Dinero', capability_description: 'Manage accounts', public_path: '/mcp/proxies/dinero' },
       configuration: { endpoint_url: metadata.endpoint_url, oauth_configuration: { requested_scopes: ['read'], client: { kind: 'dynamic_confidential', approved_issuers: [metadata.issuer_url], token_endpoint_auth_method: method } } }
     });
-    expect((await api.policy('dinero')).client).toEqual({ kind: 'dynamic_confidential', approved_issuers: [metadata.issuer_url], token_endpoint_auth_method: method });
+    await create.mock.results[0].value;
+    expect((await api.get('dinero')).policy.client).toEqual({ kind: 'dynamic_confidential', approved_issuers: [metadata.issuer_url], token_endpoint_auth_method: method });
   });
   test('manual selection survives confidential automatic discovery and refresh, returning to automatic uses the latest proposal and revokes approval', async (): Promise<void> => {
     const basic = result({ token_endpoint_auth_methods: ['client_secret_basic', 'client_secret_post'], automatic_client: { kind: 'dynamic_confidential', token_endpoint_auth_method: 'client_secret_basic' } });

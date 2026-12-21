@@ -164,11 +164,10 @@ describe('durable dynamic issuer approval', (): void => {
     const servers = new InMemoryPersonalServers();
     const input = createFixture();
     input.configuration.oauth_configuration.client = { kind: 'dynamic_public', approved_issuers: ['https://issuer.test'] };
-    const server = await servers.create(input);
-    const policy = await servers.policy(server.connector_id);
+    const { connector: server, policy } = await servers.create(input);
     expect(policy.client).toEqual(input.configuration.oauth_configuration.client);
     const settings = { requested_scopes: [], client: { kind: 'dynamic_public' as const, approved_issuers: ['https://other.test'] } };
-    expect((await servers.replacePolicy(server.connector_id, { expected_revision: policy.revision, settings })).client).toEqual(settings.client);
-    expect((await servers.policy(server.connector_id)).client).toEqual(settings.client);
+    expect((await servers.replacePolicy(server.connector_id, { expected_revision: policy.revision, settings })).policy.client).toEqual(settings.client);
+    expect((await servers.get(server.connector_id)).policy.client).toEqual(settings.client);
   });
 });

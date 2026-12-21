@@ -15,7 +15,7 @@
     ? 'Provider metadata checked. User sign-in not tested.'
     : startCheck ? 'Check saved OAuth settings before publishing.' : state.message);
   const lifetime = untrack(() => ({ state, connectorId }));
-  onMount(() => { void lifetime.state.load(lifetime.connectorId); return lifetime.state.detach; });
+  onMount(() => { lifetime.state.attach(lifetime.connectorId); });
 </script>
 
 <PersonalServerPolicyPanel

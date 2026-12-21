@@ -67,19 +67,20 @@ def test_unsaved_discovery_reads_metadata_without_registration_or_inventory_chan
                 "automatic_registration": automatic_registration,
                 "token_endpoint_auth_methods": methods,
             }
-            assert provider.get("/control").json() == before
+            assert provider.get("/control").json() == {**before, "metadata_requests": before["metadata_requests"] + 1}
             after_inventory = {connector["id"] for connector in client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"]}
             assert after_inventory == before_inventory
         finally:
             assert provider.post("/control", json={"owner": "metadata", "mode": "normal"}).status_code == 200
 
 
-def test_default_scopes_are_approved_and_validated_before_publication_without_login(
+def test_saves_check_oauth_without_accepting_metadata_or_publishing_or_signing_in(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     provider = personal_provider
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client:
+        before = provider.get("/control").raise_for_status().json()
         created = client.post("/api/admin/connectors/mcp/personal-oauth", json={
             "metadata": {
                 "display_name": "Controlled setup validation",
@@ -92,41 +93,37 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
             },
         })
         assert created.status_code == 201
-        connector_id = created.json()["connector_id"]
+        overview = created.json()
+        connector_id = overview["connector"]["connector_id"]
         admin = f"/api/admin/connectors/mcp/{connector_id}"
         policy_url = admin + "/personal-oauth"
-        setup = policy_url + "/setup"
         personal = f"/api/me/connectors/mcp/{connector_id}"
         try:
-            before = provider.get("/control").json()
-            policy = client.get(policy_url).json()
-            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
-            discovered = client.post(setup + "/discovery", json={"expected_revision": client.get(setup).json()["revision"]})
-            assert discovered.status_code == 200
-            assert discovered.json()["state"]["discovery"]["available_scopes"] == ["read"]
-            assert provider.get("/control").json()["registrations"] == before["registrations"]
-            unapproved = client.post(setup + "/validation", json={"expected_revision": client.get(setup).json()["revision"]})
-            assert unapproved.status_code == 200
-            assert unapproved.json()["state"]["status"] == "validated"
-            assert unapproved.json()["state"]["result"]["scope_source"] == "not_checked"
-            assert unapproved.json()["state"]["result"]["returned_scopes"] == []
-            assert "kind-personal-client" not in unapproved.text
-            assert client.get(policy_url).json()["requested_scopes"] == []
-            assert provider.get("/control").json() == before
+            assert created.headers["cache-control"] == "no-store"
+            assert overview["outcome"] == "ready"
+            assert overview["connector"]["publication_status"] == "unpublished"
+            assert overview["policy"]["requested_scopes"] == []
+            assert overview["policy"]["client"] == {"kind": "dynamic_public"}
+            state = overview["setup"]["state"]
+            assert state["status"] == "validated"
+            assert state["result"]["discovery"]["available_scopes"] == ["read"]
+            assert state["result"]["scope_source"] == "not_checked"
+            assert state["result"]["returned_scopes"] == []
+            assert "kind-personal-client" not in created.text
+            assert client.get(policy_url).json()["setup"] == overview["setup"]
+            assert provider.get("/control").json() == {**before, "metadata_requests": before["metadata_requests"] + 1}
             approved = client.put(policy_url, json={
-                "expected_revision": policy["revision"],
+                "expected_revision": overview["policy"]["revision"],
                 "settings": {"requested_scopes": ["read"], "client": {"kind": "dynamic_public", "approved_issuers": [ISSUER]}},
             })
             assert approved.status_code == 200
-            assert client.get(policy_url).json()["client"] == {"kind": "dynamic_public", "approved_issuers": [ISSUER]}
-            required = client.get(setup).json()
-            assert required["state"]["status"] == "required"
-            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
-            validated = client.post(setup + "/validation", json={"expected_revision": required["revision"]})
-            assert validated.status_code == 200
-            assert validated.json()["state"]["status"] == "validated"
-            assert validated.json()["state"]["result"]["scope_source"] == "not_checked"
-            assert validated.json()["state"]["result"]["returned_scopes"] == []
+            saved = approved.json()
+            assert saved["outcome"] == "ready"
+            assert saved["policy"]["client"] == {"kind": "dynamic_public", "approved_issuers": [ISSUER]}
+            assert saved["setup"]["policy_revision"] == saved["policy"]["revision"]
+            stale = client.post(policy_url + "/check", json={"expected_revision": overview["setup"]["revision"]})
+            assert stale.status_code == 409
+            assert stale.json()["detail"]["code"] == "personal_oauth_setup_conflict"
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 200
             patch_connector_grants(client, "admin", {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]})
             selected = client.get(personal)
@@ -137,12 +134,22 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
             assert enabled.status_code == 200
             assert enabled.json()["has_authorization"] is False
             after = provider.get("/control").json()
-            assert after == before
+            assert after == {**before, "metadata_requests": before["metadata_requests"] + 2}
+            wrong_issuer = ISSUER + "/other"
             changed = client.put(policy_url, json={
-                "expected_revision": approved.json()["revision"],
-                "settings": {"requested_scopes": [], "client": {"kind": "dynamic_public"}},
+                "expected_revision": saved["policy"]["revision"],
+                "settings": {"requested_scopes": [], "client": {
+                    "kind": "preconfigured_public", "issuer_url": wrong_issuer, "client_id": "review-client",
+                }},
             })
             assert changed.status_code == 200
+            review = changed.json()
+            assert review["outcome"] == "changes_required"
+            assert review["policy"]["client"]["issuer_url"] == wrong_issuer
+            assert review["setup"]["state"]["status"] == "discovered"
+            assert review["setup"]["state"]["discovery"]["issuer_url"] == ISSUER
+            assert client.get(policy_url).json()["setup"] == review["setup"]
+            assert provider.get("/control").json() == {**after, "metadata_requests": after["metadata_requests"] + 2}
             assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()["publication_status"] == "unpublished"
             assert client.get(personal).status_code == 404
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409

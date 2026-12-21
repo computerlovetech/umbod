@@ -180,16 +180,16 @@ describe('personal server administration presentation', () => {
     expect(page).toContain('workspace.operations.loseAccess, workspace.operations.setRegistrationLocked');
     expect(page).toContain("workspace.modal === 'personal' && !workspace.operations.authenticationLost");
     expect(page).not.toContain("workspace.modal === 'personal' && !workspace.operations.locked");
-    expect(page).toContain("{#if registration.blocked && workspace.modal !== 'personal'}");
+    expect(page).toContain('{#if registration.blocked && !registrationDialogOpen');
     expect(page).toContain('All workspace changes remain blocked until a full server reload');
     expect(page).toContain('{#if !workspace.operations.registrationLocked}');
-    expect(page).toContain('if (registration.blocked) window.location.reload()');
+    expect(page).toContain('if (registration.blocked && !registration.awaitingRegistration) window.location.reload()');
     expect(page).toContain('disabled: () => workspace.operations.locked');
   });
   test('the consolidated workspace and navigation do not link to the retired personal-server route', () => {
     const workspace = readFileSync('src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpPageContent.svelte', 'utf8');
     const shell = readFileSync('src/lib/components/admin/AdminShell.svelte', 'utf8');
-    expect(workspace).not.toContain('/admin/personal-mcp-servers');
+    expect(workspace).not.toMatch(/['"`]\/admin\/personal-mcp-servers/);
     expect(shell).not.toContain('personalMcpServers');
   });
 });

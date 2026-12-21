@@ -12,7 +12,7 @@ description: Actor-owned registration, OAuth policy editing and pre-publication 
 - [PersonalToolCatalog.svelte](PersonalToolCatalog.svelte) — Adds revision details, availability and activation controls to the shared tool catalogue.
 - [personal-tool-state.svelte.ts](personal-tool-state.svelte.ts) — Stages one activation per tool and reconciles authoritative revisions.
 - [personal-tools.dom.test.ts](personal-tools.dom.test.ts) — Discovery, revision replacement, deactivation and conflict recovery.
-- [PersonalMcpDetails.svelte](PersonalMcpDetails.svelte) — Personal detail lifecycle loads saved setup status independently of check dialogs.
+- [PersonalMcpDetails.svelte](PersonalMcpDetails.svelte) — Attaches to the selected overview without reloading successful saves.
 - [personal-oauth-setup-state.svelte.ts](personal-oauth-setup-state.svelte.ts) — Fenced configuration checks, readiness outcomes, correction proposals and in-place publication reconciliation.
 - [personal-oauth-setup-state.test.ts](personal-oauth-setup-state.test.ts) — Readiness, no implicit policy writes, revision fencing, pending checks and safe recovery tests.
 - [personal-oauth-setup-dialog.dom.test.ts](personal-oauth-setup-dialog.dom.test.ts) — Minimal readiness results, corrective actions, callback reminders and refresh-only unknown outcomes.
@@ -22,7 +22,7 @@ description: Actor-owned registration, OAuth policy editing and pre-publication 
 - [personal-server-registration.dom.test.ts](personal-server-registration.dom.test.ts) — Endpoint discovery, automatic confidential proposals, exact no-secret payloads, approval invalidation and manual fallback tests.
 - [PersonalServerRegistration.svelte](PersonalServerRegistration.svelte) — Registration and policy edit forms with immutable server identity.
 - [PersonalServerEditDialog.svelte](PersonalServerEditDialog.svelte) — Menu-opened policy editor with injectable metadata discovery and in-place save reconciliation.
-- [personal-server-form-state.svelte.ts](personal-server-form-state.svelte.ts) — Registration eligibility, automatic edit discovery, fail-closed policy review and revision-safe settings changes.
+- [personal-server-form-state.svelte.ts](personal-server-form-state.svelte.ts) — Registration eligibility, policy review, secret clearing and reconciliation of committed saves without resubmission.
 - [personal-server-form-state.test.ts](personal-server-form-state.test.ts) — Registration and policy mutation behavior tests.
 - [personal-server-edit-dialog.dom.test.ts](personal-server-edit-dialog.dom.test.ts) — Automatic edit discovery, pending/failure gates, backend-proposed methods, manual retention and explicit save tests.
 - [PolicyFields.svelte](PolicyFields.svelte) — OAuth application settings and explicit discovered-setting acceptance.

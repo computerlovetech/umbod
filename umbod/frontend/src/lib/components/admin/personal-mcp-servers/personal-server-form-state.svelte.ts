@@ -2,8 +2,9 @@ import { downstreamMcpProxySlugSchema, type DownstreamMcpConnector } from '#lib/
 import type { McpSetupDraft } from '../downstream-mcp-connectors/mcp-endpoint-setup-state.svelte.js';
 import type { McpRegistration } from '../downstream-mcp-connectors/mcp-handoff.js';
 import { suggestedConnectorId, suggestedToolNamePrefix } from '../shared/connector-name-suggestions';
+import type { PersonalOverview, PersonalSaveResult } from '#lib/admin/personal-mcp-servers/domain/setup.js';
 import type { PersonalServerAdministration } from '#lib/admin/personal-mcp-servers/administration.js';
-import { createPersonalServerSchema, type PersonalServerCreate, type PersonalSettings, type PersonalPolicy } from '#lib/admin/personal-mcp-servers/domain/schemas.js';
+import { createPersonalServerSchema, parseScopeText, type PersonalServerCreate, type PersonalSettings, type PersonalPolicy } from '#lib/admin/personal-mcp-servers/domain/schemas.js';
 import { AuthenticationRequiredError, HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { PolicyForm } from './policy-form.svelte';
 import type { InstanceConfigurationRoute } from '#lib/admin/instance-configuration-api.js';
@@ -12,6 +13,10 @@ import { personalServerAvailability, type PersonalServerAvailability } from '#li
 import type { AutomaticClient } from '#lib/admin/personal-mcp-servers/domain/discovery.js';
 import type { PersonalServerDiscovery } from '#lib/admin/personal-mcp-servers/discovery-administration.js';
 import { PersonalServerDiscoveryState } from './personal-server-discovery-state.svelte';
+
+function accessDenied(error: unknown): boolean {
+  return error instanceof AuthenticationRequiredError || error instanceof HttpError && (error.status === 401 || error.status === 403);
+}
 
 export type Confirmation = 'policy';
 export class PersonalServerFormState {
@@ -25,6 +30,8 @@ export class PersonalServerFormState {
   availability = $state.raw<PersonalServerAvailability>({ registration: 'unknown', authorization: 'unknown' });
   message = $state('');
   creating = $state(false);
+  private pendingRegistration = $state<string | null>(null);
+  get awaitingRegistration(): boolean { return this.pendingRegistration !== null; }
   confirmation = $state<Confirmation | null>(null);
   metadata = $state({ name: '', prefix: '', description: '', path: '', endpoint: '' });
   readonly discovery: PersonalServerDiscoveryState;
@@ -33,29 +40,49 @@ export class PersonalServerFormState {
   private pathEdited = false;
   private epoch = 0;
   private disposed = false;
-  constructor(private readonly api: PersonalServerAdministration, private readonly configuration: InstanceConfigurationRoute, private readonly targetId: string | null, discovery: PersonalServerDiscovery | null, private readonly completed: (id: string, connector?: DownstreamMcpConnector) => Promise<void> = async () => {}, private readonly accessLost: () => void = () => {}, private readonly lockChanged: (locked: boolean) => void = () => {}) { this.discovery = new PersonalServerDiscoveryState(discovery, (error) => { this.fail(error, false); this.lockChanged(this.locked); }, this.acceptAutomaticClient); }
+  constructor(private readonly api: PersonalServerAdministration, private readonly configuration: InstanceConfigurationRoute, private readonly targetId: string | null, discovery: PersonalServerDiscovery | null, private readonly completed: (result: PersonalOverview) => void | Promise<void> = () => {}, private readonly accessLost: () => void = () => {}, private readonly lockChanged: (locked: boolean) => void = () => {}, private readonly loaded: (result: PersonalOverview) => void = () => {}) { this.discovery = new PersonalServerDiscoveryState(discovery, (error) => { this.fail(error, false); this.lockChanged(this.locked); }, this.acceptAutomaticClient); }
   private acceptAutomaticClient = (client: AutomaticClient | null): void => {
-    this.form.setAutomaticProposal(client);
-    this.pinAutomaticIssuer();
+    if (!this.savedAutomaticClient) this.form.setAutomaticProposal(client);
   };
-  private pinAutomaticIssuer(): void {
-    if (this.editing && this.form.automatic && this.form.automaticResolved && this.discovery.result) this.form.set('issuer', this.discovery.result.issuer_url);
+  get savedAutomaticClient(): Exclude<AutomaticClient, { kind: 'unavailable' }> | null {
+    const client = this.policy?.client;
+    return client?.kind === 'dynamic_public' || client?.kind === 'dynamic_confidential' ? client : null;
   }
-  get readyForPolicyReview(): boolean {
-    if (this.locked || !this.selected || !this.policy) return false;
-    if (!this.form.automatic) return true;
-    return this.form.automaticResolved && !this.discovery.pending && !this.discovery.failed && (!this.discovery.attempted || !!this.discovery.result && this.discovery.result.automatic_client.kind === this.form.kind);
+  get compatibleIssuer(): string {
+    const result = this.discovery.result;
+    if (!result || result.automatic_registration !== 'available' || result.endpoint_url !== this.metadata.endpoint) return '';
+    const proposed = result.automatic_client;
+    if (proposed.kind !== this.form.kind) return '';
+    if (proposed.kind === 'dynamic_confidential' && proposed.token_endpoint_auth_method !== this.form.method) return '';
+    return result.issuer_url;
   }
-  get automaticEditIssuer(): string { return this.form.automatic && this.readyForPolicyReview ? this.form.issuer : ''; }
-  selectClient = async (value: string): Promise<void> => {
-    if (this.locked || !this.selected || !this.policy) return;
-    this.form.setKind(value);
-    if (!this.editing || !this.form.automatic) return;
-    if (this.form.automaticResolved) { this.pinAutomaticIssuer(); return; }
-    if (this.discovery.pending) return;
+  rediscover = async (): Promise<void> => {
+    if (this.locked || !this.policy || !this.form.automatic || this.discovery.pending) return;
+    this.confirmation = null;
     this.discovery.reset(true);
     this.discovery.setEndpoint(this.metadata.endpoint);
     await this.discovery.retry();
+  };
+  get readyForPolicyReview(): boolean {
+    if (this.locked || !this.selected || !this.policy) return false;
+    if (!this.form.automatic) return true;
+    if (!this.form.automaticResolved || this.discovery.pending || this.discovery.failed) return false;
+    if (!this.discovery.attempted) return true;
+    return !!this.compatibleIssuer && (!this.savedAutomaticClient || this.discovery.approved);
+  }
+  selectClient = async (value: string): Promise<void> => {
+    if (this.locked || !this.selected || !this.policy) return;
+    this.form.setKind(value);
+    if (!this.form.automatic) {
+      this.discovery.reset(false);
+      return;
+    }
+    if (this.savedAutomaticClient) {
+      this.form.setAutomaticProposal(this.savedAutomaticClient);
+      this.form.set('issuer', this.savedAutomaticClient.approved_issuers?.[0] ?? '');
+      return;
+    }
+    await this.rediscover();
   };
   get canSaveCreation(): boolean { return this.canRegister && this.discovery.canSave(this.form.kind); }
   get creationBlocker(): string {
@@ -67,13 +94,14 @@ export class PersonalServerFormState {
   private async readAvailability(token: number): Promise<PersonalServerAvailability> {
     try { return personalServerAvailability(await this.configuration.get()); }
     catch (error) {
-      if (this.current(token) && (error instanceof AuthenticationRequiredError || error instanceof HttpError && (error.status === 401 || error.status === 403))) this.fail(error, false);
+      if (this.current(token) && accessDenied(error)) this.fail(error, false);
       return { registration: 'unknown', authorization: 'unknown' };
     }
   }
   get locked(): boolean { return this.busy || this.loading || this.blocked || this.authenticationLost || this.unavailable; }
   private current(token: number): boolean { return !this.disposed && token === this.epoch; }
   private clear(): void {
+    this.pendingRegistration = null;
     this.discovery.reset(false);
     this.availability = { registration: 'unknown', authorization: 'unknown' };
     this.selected = null;
@@ -85,7 +113,7 @@ export class PersonalServerFormState {
   }
   private fail(error: unknown, mutation: boolean): void {
     this.form.clearSecret();
-    if (error instanceof AuthenticationRequiredError || error instanceof HttpError && (error.status === 401 || error.status === 403)) {
+    if (accessDenied(error)) {
       this.epoch++;
       this.clear();
       this.authenticationLost = true;
@@ -104,7 +132,7 @@ export class PersonalServerFormState {
         this.availability = { registration: 'unknown', authorization: 'unknown' };
         this.message = 'This server or its personal OAuth policy is unavailable. Reload to reconcile the inventory and check registration availability.';
       }
-    } else if (code === 'personal_oauth_configuration_conflict') {
+    } else if (error instanceof HttpError && error.status === 409) {
       this.blocked = true;
       this.message = 'OAuth settings changed elsewhere. Reload authoritative settings before saving again. Your change was not replayed.';
     } else if (mutation && !(error instanceof HttpError && error.status >= 400 && error.status < 500) && !(error instanceof SchemaValidationError && error.direction === 'outbound')) {
@@ -115,7 +143,12 @@ export class PersonalServerFormState {
     }
   }
   reload = async (): Promise<void> => {
-    if (this.busy || this.disposed || this.authenticationLost || !this.targetId && this.blocked) return;
+    if (this.busy || this.disposed || this.authenticationLost) return;
+    if (this.pendingRegistration) {
+      if (!this.loading) await this.refreshRegistration(this.pendingRegistration, ++this.epoch);
+      return;
+    }
+    if (!this.targetId && this.blocked) return;
     const token = ++this.epoch;
     this.loading = true;
     if (this.editing) this.lockChanged(true);
@@ -126,14 +159,10 @@ export class PersonalServerFormState {
     this.policy = null;
     try {
       if (this.targetId) {
-        const selected = await this.api.get(this.targetId);
-        const policy = await this.api.policy(this.targetId);
+        const result = await this.api.get(this.targetId);
         if (!this.current(token)) return;
-        if (selected.connector_id !== this.targetId || policy.connector_id !== this.targetId) throw new SchemaValidationError('inbound', []);
-        this.selected = selected;
-        this.policy = policy;
-        this.metadata = { name: selected.display_name, prefix: selected.tool_name_prefix, description: selected.capability_description, path: selected.public_path.replace(/^\/mcp\/proxies\//, ''), endpoint: selected.endpoint_url };
-        this.form.reset(policy);
+        this.apply(result);
+        this.loaded(result);
       } else {
         const availability = await this.readAvailability(token);
         if (!this.current(token)) return;
@@ -145,6 +174,13 @@ export class PersonalServerFormState {
     } catch (error) { if (this.current(token)) { this.blocked = true; this.fail(error, false); } }
     finally { if (this.current(token) || this.authenticationLost) { this.loading = false; this.lockChanged(this.locked); } }
   };
+  private apply({ connector, policy }: PersonalOverview): void {
+    if (connector.connector_id !== this.targetId || policy.connector_id !== this.targetId) throw new SchemaValidationError('inbound', []);
+    this.selected = connector;
+    this.policy = policy;
+    this.metadata = { name: connector.display_name, prefix: connector.tool_name_prefix, description: connector.capability_description, path: connector.public_path.replace(/^\/mcp\/proxies\//, ''), endpoint: connector.endpoint_url };
+    this.form.reset(policy);
+  }
   #handoff?: McpRegistration;
 
   openCreate = (draft?: McpSetupDraft): void => {
@@ -209,9 +245,8 @@ export class PersonalServerFormState {
     this.form.clearSecret();
     await this.mutate(async () => {
       const handoff = this.#handoff;
-      if (handoff && !await handoff.current()) return null;
-      const server = handoff ? await this.api.create(input, handoff.id) : await this.api.create(input);
-      return server.connector_id;
+      if (handoff && (!await handoff.current() || this.disposed)) return null;
+      return handoff ? this.api.create(input, handoff.id) : this.api.create(input);
     });
   };
   confirm = async (): Promise<void> => {
@@ -221,8 +256,8 @@ export class PersonalServerFormState {
     this.confirmation = null;
     let settings: PersonalSettings;
     try {
-      this.pinAutomaticIssuer();
-      settings = this.form.settings();
+      const issuer = this.form.automatic && this.compatibleIssuer;
+      settings = this.form.settings(issuer ? { issuer, scopes: parseScopeText(this.form.scopes) } : undefined);
     }
     catch {
       this.form.clearSecret();
@@ -230,39 +265,70 @@ export class PersonalServerFormState {
       return;
     }
     this.form.clearSecret();
-    await this.mutate(async () => {
-      await this.api.replacePolicy(id, { expected_revision: revision, settings });
-      return id;
-    });
+    await this.mutate(() => this.api.replacePolicy(id, { expected_revision: revision, settings }));
   };
-  private async mutate(operation: () => Promise<string | null>): Promise<void> {
-    const token = this.epoch;
+  private async refreshRegistration(id: string, token: number): Promise<void> {
+    this.pendingRegistration = id;
+    this.message = 'Settings saved. Loading the current configuration…';
+    this.loading = true;
+    try {
+      const overview = await this.api.get(id);
+      if (!this.current(token)) return;
+      if (overview.connector.connector_id !== id || overview.policy.connector_id !== id) throw new SchemaValidationError('inbound', []);
+      this.pendingRegistration = null;
+      this.creating = false;
+      await this.completed(overview);
+      if (!this.current(token)) return;
+      this.blocked = false;
+      this.unavailable = false;
+      this.message = '';
+    } catch (error) {
+      if (!this.current(token)) return;
+      this.savedButUnavailable(error);
+    } finally {
+      if (this.current(token) || this.authenticationLost) {
+        this.loading = false;
+        if (!this.busy) this.lockChanged(this.locked);
+      }
+    }
+  }
+  private savedButUnavailable(error: unknown): void {
+    if (accessDenied(error)) return this.fail(error, false);
+    this.blocked = true;
+    this.message = 'Settings saved. Reload to see the current configuration before making further changes.';
+  }
+  private async mutate(operation: () => Promise<PersonalSaveResult | null>): Promise<void> {
+    const token = ++this.epoch;
     this.busy = true;
     this.lockChanged(true);
     this.message = '';
-    let completed = false;
-    let selectedId: string | null = null;
+    let committed = false;
     try {
-      selectedId = await operation();
-      completed = true;
-    } catch (error) { if (this.current(token)) this.fail(error, true); }
-    finally { if (!this.disposed) { this.busy = completed && !this.targetId; this.lockChanged(this.locked); } }
-    if (completed && this.current(token)) {
+      const result = await operation();
+      if (!this.current(token)) return;
       this.discovery.reset(false);
-      this.creating = false;
       this.form.reset();
-      if (selectedId && !this.targetId) {
-        try { await this.completed(selectedId); }
-        catch { if (this.current(token)) { this.blocked = true; this.message = 'Registration completed, but inventory could not be reconciled. Reload before making further changes.'; } }
-      } else {
-        await this.reload();
-        if (selectedId && !this.blocked && !this.disposed && !this.authenticationLost) await this.completed(selectedId, this.selected ?? undefined);
+      this.#handoff = undefined;
+      if (!this.editing && result?.outcome === 'refresh_required') {
+        await this.refreshRegistration(result.connector_id, token);
+        return;
       }
-      if (!this.selected && this.blocked) this.message = 'The change completed, but state could not be reconciled. Reload before making further changes.';
-    }
-    if (this.current(token)) {
-      this.busy = false;
-      this.lockChanged(this.locked);
+      this.creating = false;
+      if (!result) return;
+      committed = true;
+      const overview = result.outcome === 'refresh_required' ? await this.api.get(result.connector_id) : result;
+      if (!this.current(token)) return;
+      if (this.targetId) this.apply(overview);
+      await this.completed(overview);
+    } catch (error) {
+      if (!this.current(token)) return;
+      if (committed) this.savedButUnavailable(error);
+      else this.fail(error, true);
+    } finally {
+      if (this.current(token) || this.authenticationLost) {
+        this.busy = false;
+        this.lockChanged(this.locked);
+      }
     }
   }
   dispose = (): void => {

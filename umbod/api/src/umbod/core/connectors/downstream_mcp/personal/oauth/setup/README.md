@@ -9,8 +9,8 @@ description: Nonsecret administrator setup discovery, validation leases and publ
 - [__init__.py](./__init__.py) — Public setup service and provider contracts.
 - [models.py](./models.py) — Provider discovery, validation and scope candidates without authorization artifacts.
 - [ports.py](./ports.py) — Injected setup provider and receipt persistence boundaries.
-- [state.py](./state.py) — Revision-bound setup states, leases and completion commands.
-- [service.py](./service.py) — Explicit bounded discovery and validation with safe diagnostic observation.
+- [state.py](./state.py) — Secret-free policy projections, bound snapshots, setup states, leases and completion commands.
+- [service.py](./service.py) — Bounded validation, conditional issuer discovery and sanitized failure observation.
 
 # Related links
 

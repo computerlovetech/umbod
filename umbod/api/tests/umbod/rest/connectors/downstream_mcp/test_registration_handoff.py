@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.personal_oauth_setup import enable_api_setup
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
 from umbod.core.connectors.downstream_mcp.discovery_evidence import DiscoveryFailureEvidence, DiscoveryHttpResponseEvidence
 from umbod.core.connectors.downstream_mcp.probe import (
@@ -83,6 +84,7 @@ def workspace(settings: APISettings) -> Iterator[Workspace]:
     def get_probe() -> ScriptedDownstreamMcpProbe:
         return probe
 
+    enable_api_setup(admin)
     admin.dependency_overrides[get_downstream_connector_probe] = get_probe
     service = DownstreamSetupService(runtime.database, clock=utc_now)
     with TestClient(app, base_url=_ORIGIN, headers={"Origin": _ORIGIN, "X-Umbod-Web-Request": "1"}) as client:
@@ -121,6 +123,9 @@ def test_registration_associates_corrected_endpoint_without_publishing(
     created = client.post(path, json=_payload(mode))
     assert created.status_code == 201
     body = created.json()
+    if mode == "personal":
+        assert body["outcome"] == "ready"
+        body = body["connector"]
     assert body["endpoint_url"] == _ENDPOINT
     assert body["publication_status"] == "unpublished"
     receipt = client.portal.call(workspace.service.status_by_id, workspace.pending.setup_id)

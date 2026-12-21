@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests.support.personal_oauth_metadata import InMemoryPersonalOAuthMetadataProvider
-from tests.support.personal_oauth_setup import install_api_setup_validation
+from tests.support.personal_oauth_setup import enable_api_setup
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.metadata import DiscoveredPersonalOAuthMetadataProvider
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport import InMemoryOAuthHttpTransport, OAuthHttpResponse
 from umbod.core.connectors.downstream_mcp.personal.oauth.metadata import DiscoveredPersonalOAuthMetadata
@@ -117,30 +117,31 @@ def test_preview_returns_only_sanitized_failure_evidence(client: TestClient, sta
     assert "private-secret" not in result.text
 
 
-def test_approved_issuer_roundtrip_noop_and_replacement_invalidates_setup(client: TestClient) -> None:
+def test_approved_issuer_roundtrip_noop_and_replacement_rechecks_new_policy(client: TestClient) -> None:
+    enable_api_setup(admin_app(client))
     body = payload()
     body["configuration"]["oauth_configuration"] = {"requested_scopes": [], "client": {"kind": "dynamic_public", "approved_issuers": ["https://issuer.example"]}}
     created = client.post("/api/admin/connectors/mcp/personal-oauth", json=body)
     assert created.status_code == 201
-    connector_id = created.json()["connector_id"]
+    connector_id = created.json()["connector"]["connector_id"]
     url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
-    initial = client.get(url).json()
+    initial = client.get(url).json()["policy"]
     assert initial["client"] == {"kind": "dynamic_public", "approved_issuers": ["https://issuer.example"]}
     settings = {"requested_scopes": initial["requested_scopes"], "client": initial["client"]}
     unchanged = client.put(url, json={"expected_revision": initial["revision"], "settings": settings})
-    assert unchanged.json() == initial
-    install_api_setup_validation(client, {}, connector_id)
-    setup_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth/setup"
-    assert client.get(setup_url).json()["state"]["status"] == "validated"
+    assert unchanged.json()["policy"] == initial
+    assert unchanged.json()["outcome"] == "ready"
     settings["client"] = {"kind": "dynamic_public", "approved_issuers": ["https://replacement.example"]}
     replaced = client.put(url, json={"expected_revision": initial["revision"], "settings": settings})
     assert replaced.status_code == 200
-    assert replaced.json()["revision"] != initial["revision"]
-    assert client.get(url).json()["client"] == settings["client"]
-    assert client.get(setup_url).json()["state"]["status"] == "required"
+    revision = replaced.json()["policy"]["revision"]
+    assert revision != initial["revision"]
+    assert replaced.json()["setup"]["policy_revision"] == revision
+    assert replaced.json()["setup"]["revision"] != unchanged.json()["setup"]["revision"]
+    assert client.get(url).json()["policy"]["client"] == settings["client"]
 
 
 def test_legacy_dynamic_client_response_keeps_unbound_shape(client: TestClient) -> None:
     created = client.post("/api/admin/connectors/mcp/personal-oauth", json=payload()).json()
-    result = client.get(f'/api/admin/connectors/mcp/{created["connector_id"]}/personal-oauth')
-    assert result.json()["client"] == {"kind": "dynamic_public"}
+    result = client.get(f'/api/admin/connectors/mcp/{created["connector"]["connector_id"]}/personal-oauth')
+    assert result.json()["policy"]["client"] == {"kind": "dynamic_public"}

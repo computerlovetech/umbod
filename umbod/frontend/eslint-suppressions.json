@@ -79,19 +79,9 @@
       "count": 1
     }
   },
-  "src/lib/admin/personal-mcp-servers/in-memory.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 2
-    }
-  },
   "src/lib/admin/personal-mcp-servers/setup-route.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
-    }
-  },
-  "src/lib/admin/personal-mcp-servers/setup.test-support.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 2
     }
   },
   "src/lib/admin/portable-connectors/http-route.test.ts": {
@@ -214,22 +204,12 @@
       "count": 3
     }
   },
-  "src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpPageContent.svelte": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 13
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 8
-    }
-  },
-  "src/lib/components/admin/downstream-mcp-connectors/downstream-mcp-publication.dom.test.ts": {
-    "@typescript-eslint/unbound-method": {
-      "count": 24
     }
   },
   "src/lib/components/admin/downstream-mcp-connectors/downstream-mcp-workspace-state.svelte.ts": {
@@ -239,7 +219,7 @@
   },
   "src/lib/components/admin/downstream-mcp-connectors/downstream-mcp-workspace-state.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 6
+      "count": 5
     }
   },
   "src/lib/components/admin/downstream-mcp-connectors/mcp-endpoint-setup-state.svelte.ts": {
@@ -325,11 +305,6 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/personal-mcp-servers/PersonalServerEditDialog.svelte": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/personal-mcp-servers/PersonalServerPolicyPanel.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -373,14 +348,8 @@
     }
   },
   "src/lib/components/admin/personal-mcp-servers/personal-server-form-state.test.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 5
-    },
     "@typescript-eslint/require-await": {
-      "count": 2
-    },
-    "@typescript-eslint/unbound-method": {
-      "count": 40
+      "count": 1
     }
   },
   "src/lib/components/admin/personal-mcp-servers/personal-server-registration.dom.test.ts": {

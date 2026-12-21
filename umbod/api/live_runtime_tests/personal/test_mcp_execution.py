@@ -31,17 +31,17 @@ def personal_clients(
     ) as alice, httpx2.Client(
         base_url=endpoints.api_base_url, headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}, timeout=90,
     ) as bob:
+        before = checked(fixture.get("/control"))
         created = checked(alice.post("/api/admin/connectors/mcp/personal-oauth", json={"metadata": {"display_name": "Controlled personal runtime", "capability_description": "Controlled TLS interoperability", "public_path": "/mcp/proxies/runtime-" + uuid4().hex[:20]}, "configuration": {"endpoint_url": ISSUER + "/mcp", "oauth_configuration": {"requested_scopes": ["read"], "client": client_configuration if client_configuration is not None else {"kind": "preconfigured_public", "issuer_url": ISSUER, "client_id": "kind-personal-client"}}}}), 201)
-        connector_id = created["connector_id"]
+        connector_id = created["connector"]["connector_id"]
         admin = f"/api/admin/connectors/mcp/{connector_id}"
         try:
-            before = checked(fixture.get("/control"))
-            validate_setup(alice, connector_id)
+            assert_validated_setup(created)
             checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish"))
             grant_connector(alice, connector_id, "enabled")
             for client in (alice, bob):
                 checked(client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": True}))
-            assert checked(fixture.get("/control")) == before
+            assert checked(fixture.get("/control")) == {**before, "metadata_requests": before["metadata_requests"] + 1}
             yield alice, bob, connector_id
         finally:
             patch_connector_grants(alice, "admin", {
@@ -52,9 +52,10 @@ def personal_clients(
             checked(alice.delete(admin), 204)
 
 
-def validate_setup(client: httpx2.Client, connector_id: str) -> None:
-    policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
-    result = checked(client.post(policy_url + "/setup/validation", json={"expected_revision": client.get(policy_url + "/setup").json()["revision"]}))
+def assert_validated_setup(overview: dict[str, Any]) -> None:
+    assert overview["outcome"] == "ready"
+    assert overview["setup"]["policy_revision"] == overview["policy"]["revision"]
+    result = overview["setup"]
     assert result["state"]["status"] == "validated"
     assert result["state"]["result"]["scope_source"] == "not_checked"
     assert result["state"]["result"]["returned_scopes"] == []
@@ -737,10 +738,10 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
         initial = checked(fixture.post("/control", json={"owner": "metadata", "mode": metadata_mode}))
         try:
             with personal_clients(runtime_endpoints, fixture, configuration) as (alice, bob, connector_id):
-                assert checked(fixture.get("/control")) == initial
+                assert checked(fixture.get("/control")) == {**initial, "metadata_requests": initial["metadata_requests"] + 1}
                 personal = f"/api/me/connectors/mcp/{connector_id}"
                 policy = checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"))
-                assert policy["client"] == configuration
+                assert policy["policy"]["client"] == configuration
                 checked(fixture.post("/control", json={"owner": "alice", "mode": "short_lived"}))
                 alice_client_id = authorize(alice_worker_b, fixture, connector_id, "alice", callback_client=alice)
                 after_alice = checked(fixture.get("/control"))
@@ -787,7 +788,7 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
                 assert final["registrations"] == initial["registrations"] + 1
                 assert final["exchanges"] == initial["exchanges"] + 3
                 assert final["refreshes"] == initial["refreshes"] + 1
-                for path in (personal, personal + "/authorization", f"/api/admin/connectors/mcp/{connector_id}/personal-oauth", f"/api/admin/connectors/mcp/{connector_id}/personal-oauth/setup"):
+                for path in (personal, personal + "/authorization", f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"):
                     response = alice.get(path)
                     checked(response)
                     assert "kind-personal-dcr-secret-" not in response.text
@@ -930,14 +931,14 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             discover(bob, connector_id)
             await owner_result(b, name, "bob")
             policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
-            policy = checked(alice.get(policy_url))
+            policy = checked(alice.get(policy_url))["policy"]
             settings = {"requested_scopes": [], "client": {"kind": "preconfigured_public", "issuer_url": ISSUER, "client_id": "kind-personal-client"}}
             rotated = checked(alice.put(policy_url, json={"expected_revision": policy["revision"], "settings": settings}))
             await denied(b, name, fixture)
             await wait_until_tool_hidden(b, name)
             settings["requested_scopes"] = ["read"]
-            checked(alice.put(policy_url, json={"expected_revision": rotated["revision"], "settings": settings}))
-            validate_setup(alice, connector_id)
+            restored = checked(alice.put(policy_url, json={"expected_revision": rotated["policy"]["revision"], "settings": settings}))
+            assert_validated_setup(restored)
             checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish"))
             authorize(bob, fixture, connector_id, "bob")
             discover(bob, connector_id)

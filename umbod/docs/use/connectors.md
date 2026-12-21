@@ -60,8 +60,8 @@ When reviewing an agent’s proposed update, you can correct the destination, au
 
     With an existing client, register the callback URI Umbod shows you with the provider.
 
-4. Publish the connector.
-5. In **Administration → Access → Permissions**, grant the group access to the connector. This lets members connect, but does not grant any tools.
+4. Save the settings. Umbod checks OAuth automatically without signing anyone in. Review any suggested issuer or scopes before changing the settings. If the provider times out, check again without saving or re-entering the secret. If Umbod asks you to refresh, reload the saved connector instead of submitting it again.
+5. Once OAuth is ready, publish the connector. In **Administration → Access → Permissions**, grant the group access to the connector. This lets members connect, but does not grant any tools.
 6. Have a group member open **Connectors**, choose **Enable access**, and sign in. Umbod discovers tools through that member's account. You do not need your own account on the server to review them.
 7. In **Administration → Connectors**, review the tools discovered across accounts and activate the ones you want to offer. New tools start disabled.
 8. In **Administration → Access → Permissions**, grant each group the tools it may use. A tool grant does not replace the connector grant.
