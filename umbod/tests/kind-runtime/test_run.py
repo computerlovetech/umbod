@@ -84,6 +84,9 @@ if [[ "$1" == create ]]; then
 fi
 if [[ "$1" == load && "$FAIL_LOAD" == true ]]; then sleep "$LOAD_DELAY"; exit 41; fi''',
         "kubectl": '''if [[ "$3" == port-forward ]]; then exec sleep 15; fi
+if [[ "$3" == get && "$4" == deployment/umbod-core && "$6" == *UMBOD_PUBLIC_SITE_ORIGIN* ]]; then
+    printf '%s' 'https://umbod.test'
+fi
 if [[ "$3" == exec ]]; then printf '%s\\n' "$*" >> "$COMMAND_LOG"; fi''',
         "helm": 'printf "helm %s\\n" "$*" >> "$COMMAND_LOG"\n'
         'if [[ "$3" == test ]]; then exit 43; fi',
