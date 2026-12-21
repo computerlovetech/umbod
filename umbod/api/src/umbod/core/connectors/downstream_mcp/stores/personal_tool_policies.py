@@ -27,6 +27,8 @@ from ..personal.tools import (
 from .catalogs import find_catalog_record, replace_catalog
 from .queries import query_all as _query
 from .personal_tools_schema import (
+    PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID,
+    PERSONAL_TOOL_CATALOGUE_TABLE,
     PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID,
     PERSONAL_TOOL_OBSERVATION_TABLE,
     PERSONAL_TOOL_POLICY_CONNECTOR_ID,
@@ -151,5 +153,6 @@ class PersonalToolPolicyStoreService:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             removed = await session.delete(PERSONAL_TOOL_POLICY_TABLE, DeleteQuery(Equals(PERSONAL_TOOL_POLICY_CONNECTOR_ID, connector_id)))
             removed += await session.delete(PERSONAL_TOOL_OBSERVATION_TABLE, DeleteQuery(Equals(PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID, connector_id)))
+            removed += await session.delete(PERSONAL_TOOL_CATALOGUE_TABLE, DeleteQuery(Equals(PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID, connector_id)))
             if removed:
                 await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", connector_id))

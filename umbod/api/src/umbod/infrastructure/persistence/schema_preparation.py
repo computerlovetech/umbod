@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.stores.personal_refresh_schema import 
 
 from umbod.core.connectors.downstream_mcp.stores.personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
 
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_OBSERVATION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_CATALOGUE_TABLE
 
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import PERSONAL_OAUTH_CONFIGURATION_TABLE
 
@@ -71,6 +71,7 @@ from umbod.core.filesystem.stores.schema import NODE_TABLE, OWNER_TABLE, GRANT_T
 from umbod.core.filesystem.stores.uploads import UPLOAD_TABLE
 from umbod.core.filesystem.stores.homes import HOME_TABLE
 from umbod.core.filesystem.stores.namespaces import NAMESPACE_TABLE, adopt_existing_homes
+from umbod.core.persistence.data_migrations import DATA_MIGRATIONS_TABLE
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.persistence import Database, Table
 from umbod.core.messaging import CHECKPOINT_TABLE, EVENT_TABLE
@@ -134,6 +135,8 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     *ROUTED_EVENT_TABLES,
     SUBSCRIPTION_GRANT_TABLE,
     SKILL_SOURCE_SETUP_TABLE,
+    PERSONAL_TOOL_CATALOGUE_TABLE,
+    DATA_MIGRATIONS_TABLE,
 )
 
 def validate_application_columns(columns: set[tuple[str, str]]) -> None:

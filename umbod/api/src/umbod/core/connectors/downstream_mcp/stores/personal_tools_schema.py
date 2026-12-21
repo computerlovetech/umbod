@@ -80,3 +80,42 @@ PERSONAL_TOOL_OBSERVATION_TABLE = Table(
     KeyCodec(PersonalToolObservationRecordKey, _PERSONAL_TOOL_OBSERVATION_KEY_FIELDS),
 )
 
+
+class PersonalToolCatalogueScope(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    connector_id: str
+    namespace: str
+    configuration_revision: str
+    endpoint_digest: str
+
+
+class PersonalToolCatalogueKey(PersonalToolCatalogueScope):
+    fingerprint: str
+
+
+class PersonalToolCatalogueRecord(PersonalToolCatalogueKey):
+    document: str
+
+
+_CATALOGUE = TableIdentity("downstream_mcp_personal_tool_catalogue")
+PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID = Field[PersonalToolCatalogueRecord, str](_CATALOGUE, "connector_id", TextCodec())
+PERSONAL_TOOL_CATALOGUE_NAMESPACE = Field[PersonalToolCatalogueRecord, str](_CATALOGUE, "namespace", TextCodec())
+PERSONAL_TOOL_CATALOGUE_REVISION = Field[PersonalToolCatalogueRecord, str](_CATALOGUE, "configuration_revision", TextCodec())
+PERSONAL_TOOL_CATALOGUE_ENDPOINT = Field[PersonalToolCatalogueRecord, str](_CATALOGUE, "endpoint_digest", TextCodec())
+_CATALOGUE_KEY_FIELDS = cast(
+    tuple[Field[PersonalToolCatalogueRecord, object], ...],
+    (
+        PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID,
+        PERSONAL_TOOL_CATALOGUE_NAMESPACE,
+        PERSONAL_TOOL_CATALOGUE_REVISION,
+        PERSONAL_TOOL_CATALOGUE_ENDPOINT,
+        Field(_CATALOGUE, "fingerprint", TextCodec()),
+    ),
+)
+PERSONAL_TOOL_CATALOGUE_TABLE = Table(
+    _CATALOGUE,
+    RowCodec(PersonalToolCatalogueRecord, (*_CATALOGUE_KEY_FIELDS, Field(_CATALOGUE, "document", TextCodec()))),
+    KeyCodec(PersonalToolCatalogueKey, _CATALOGUE_KEY_FIELDS),
+)
+

@@ -22,6 +22,7 @@ from umbod.core.connectors.downstream_mcp.models import DiscoveredTool, Discover
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeTarget, PersonalRuntimeUnavailable, PersonalToolInventory
 from umbod.core.connectors.downstream_mcp.personal.tools import AdmitPersonalTool, MissingInventoryRevision, PersonalToolDiscoveryService, PersonalToolObservation, PresentInventoryRevision, SavePersonalToolObservation
+from umbod.core.connectors.downstream_mcp.personal.tools.activation import PersonalToolReview
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE, PersonalToolObservationRecord, PersonalToolObservationRecordKey
 from umbod.core.persistence import AllFields, DatabaseSession, NoFilter, PersistenceDecodingError, PersistenceOperationError, Query, Table, TransactionMode, Unordered, UpsertCommand
@@ -105,12 +106,15 @@ async def test_overlapping_discoveries_cannot_overwrite_completed_inventory(runt
     pending = asyncio.create_task(service.discover(runtime_case.query))
     await blocked.started.wait()
     await discovery(runtime_case, (approved_tool("newer"),)).discover(runtime_case.query)
+    review = PersonalToolReview(connector_id="personal", namespace="trusted")
+    catalogue = await runtime_case.bundle.personal_tool_administration.review(review)
     winner = await read_available(runtime_case.bundle, runtime_case.query)
     blocked.release.set()
     with pytest.raises(PersonalRuntimeUnavailable):
         await pending
     assert await read_available(runtime_case.bundle, runtime_case.query) == winner
     assert winner[0].tool.identity.downstream_name == "newer"
+    assert await runtime_case.bundle.personal_tool_administration.review(review) == catalogue
 
 
 @pytest.mark.asyncio
@@ -118,6 +122,8 @@ async def test_overlapping_discoveries_cannot_overwrite_completed_inventory(runt
 async def test_failed_discovery_preserves_previous_inventory(runtime_case: RuntimeCase, failure: str) -> None:
     await discovery(runtime_case, (approved_tool("initial"),)).discover(runtime_case.query)
     before = await read_available(runtime_case.bundle, runtime_case.query)
+    review = PersonalToolReview(connector_id="personal", namespace="trusted")
+    catalogue = await runtime_case.bundle.personal_tool_administration.review(review)
     blocked = BlockingInventory((approved_tool("replacement"),))
     service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now, renewal=UnsupportedRenewal())
     pending = asyncio.create_task(service.discover(runtime_case.query))
@@ -132,6 +138,7 @@ async def test_failed_discovery_preserves_previous_inventory(runtime_case: Runti
         with pytest.raises(PersonalRuntimeUnavailable):
             await pending
     assert await read_available(runtime_case.bundle, runtime_case.query) == before
+    assert await runtime_case.bundle.personal_tool_administration.review(review) == catalogue
 
 
 @pytest.mark.asyncio
@@ -227,6 +234,8 @@ async def test_failed_inventory_transaction_leaves_observation_and_events_unchan
     failure: Literal["entry", "lookup", "decoding", "exit"],
 ) -> None:
     await discovery(runtime_case, (approved_tool("initial"),)).discover(runtime_case.query)
+    review = PersonalToolReview(connector_id="personal", namespace="trusted")
+    catalogue = await runtime_case.bundle.personal_tool_administration.review(review)
     previous_row = await observation_row(runtime_case)
     previous_events = await events(runtime_case.database)
     original_session = runtime_case.database.session
@@ -262,6 +271,7 @@ async def test_failed_inventory_transaction_leaves_observation_and_events_unchan
     assert failure_info.value.__context__ is None
     assert await observation_row(runtime_case) == previous_row
     assert await events(runtime_case.database) == previous_events
+    assert await runtime_case.bundle.personal_tool_administration.review(review) == catalogue
 
 
 @pytest.mark.asyncio

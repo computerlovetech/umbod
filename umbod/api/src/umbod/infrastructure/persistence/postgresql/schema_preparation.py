@@ -32,6 +32,7 @@ POSTGRESQL_REVISIONS: tuple[Revision, ...] = (
     Revision(version=2, name="postgresql_filesystem_parent_hash"),
     Revision(version=3, name="postgresql_subscription_grants"),
     Revision(version=4, name="postgresql_skill_source_setups"),
+    Revision(version=5, name="postgresql_personal_tool_catalogue"),
 )
 _FILESYSTEM_PARENT_HASH = ApplicationIndex(
     "__umbod_filesystem_parent_hash", "filesystem_nodes", ("parent_id",), False
@@ -66,6 +67,36 @@ _SETUP_KEY = ApplicationIndex(
 )
 
 
+V5_PERSONAL_TOOL_CATALOGUE = (
+    "downstream_mcp_personal_tool_catalogue",
+    sql.SQL(
+        '"connector_id" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"namespace" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"configuration_revision" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"endpoint_digest" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"fingerprint" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"document" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_b69ec73006f3adf5d8e70787e4d037a3" '
+        'PRIMARY KEY ("connector_id", "namespace", "configuration_revision", "endpoint_digest", "fingerprint")'
+    ),
+)
+
+
+V5_DATA_MIGRATIONS = (
+    "data_migrations",
+    sql.SQL(
+        '"migration_id" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"completed_at" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_c2f4adf8b001dc0b0a7212fab64ca4a2" PRIMARY KEY ("migration_id")'
+    ),
+)
+
+
+async def _create_personal_tool_catalogue(connection: AsyncConnection[DictRow], schema: str) -> None:
+    await connection.execute(create_table(schema, *V5_PERSONAL_TOOL_CATALOGUE))
+    await connection.execute(create_table(schema, *V5_DATA_MIGRATIONS))
+
+
 async def _create_skill_source_setups(connection: AsyncConnection[DictRow], schema: str) -> None:
     await connection.execute(create_table(schema, *V4_SKILL_SOURCE_SETUPS))
     await ensure_index(connection, schema, _SETUP_KEY, method="btree", create=True)
@@ -81,7 +112,7 @@ async def migrate_postgresql_schema(
     database: PostgreSQLDatabase, schema: str
 ) -> tuple[Revision, ...]:
     async with database.schema_connection() as connection:
-        baseline, filesystem_lookup, subscriptions, setups = POSTGRESQL_REVISIONS
+        baseline, filesystem_lookup, subscriptions, setups, catalogue = POSTGRESQL_REVISIONS
         migrations = (
             Migration(
                 baseline, partial(ensure_baseline, connection, schema, create=True)
@@ -101,6 +132,7 @@ async def migrate_postgresql_schema(
                 subscriptions, partial(_create_subscription_grants, connection, schema)
             ),
             Migration(setups, partial(_create_skill_source_setups, connection, schema)),
+            Migration(catalogue, partial(_create_personal_tool_catalogue, connection, schema)),
         )
         applied = await apply_migrations(
             PostgreSQLMigrationHistory(connection, schema), migrations

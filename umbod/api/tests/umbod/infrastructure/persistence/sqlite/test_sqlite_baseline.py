@@ -14,6 +14,8 @@ from umbod.infrastructure.persistence.sqlite.schema_preparation import (
     SQLITE_REVISIONS,
     V3_SUBSCRIPTION_GRANTS,
     V4_SKILL_SOURCE_SETUPS,
+    V5_DATA_MIGRATIONS,
+    V5_PERSONAL_TOOL_CATALOGUE,
     SQLiteCurrentSchemaPreparation,
 )
 from umbod.infrastructure.persistence.sqlite.value_mapping import SQLiteValueMapper
@@ -32,7 +34,7 @@ def test_migrations_match_compiled_application_tables_except_sqlite_specific_def
         if table.name not in {"connector_capability_description_overrides", "messaging_checkpoints"}
     }
 
-    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS}
+    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS}
     assert generic <= statements
     assert len(statements) == len(generic) + 2
 

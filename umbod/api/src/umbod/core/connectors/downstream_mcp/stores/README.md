@@ -24,9 +24,10 @@ description: "Neutral encrypted stores, atomic lifecycle mutations and credentia
 - [personal_connector_admission.py](./personal_connector_admission.py) — Shared publication and group access checks before authorization binding.
 - [personal_binding_policy.py](./personal_binding_policy.py) — Token-free authorization binding, inventory projection and credential strategy contracts.
 - [personal_runtime_credentials.py](./personal_runtime_credentials.py) — Shared admission revalidation before operation-scoped credential acquisition.
+- [personal_tool_catalogue.py](./personal_tool_catalogue.py) — Import historical observations once per schema and retain new encrypted contracts from live discovery by endpoint, configuration and namespace.
 - [personal_tool_administration.py](./personal_tool_administration.py) — Credential-free candidate review and atomic activation of discovered revisions.
 - [personal_tool_policies.py](./personal_tool_policies.py) — Administrator tool contracts.
-- [personal_tools_schema.py](./personal_tools_schema.py) — Private observations and administrator policy tables.
+- [personal_tools_schema.py](./personal_tools_schema.py) — Private observations, administrator catalogue and policy tables.
 - [personal_runtime_authorizations.py](./personal_runtime_authorizations.py) — Saved OAuth binding, health, projected availability and credential acquisition.
 - [personal_oauth_applications.py](./personal_oauth_applications.py) — Encrypted shared registrations, serialized claims and current-policy fencing.
 - [personal_oauth_application_schema.py](./personal_oauth_application_schema.py) — Neutral registration table keyed by immutable application identity.

@@ -51,6 +51,7 @@ from ..personal.oauth.refresh import PersonalRefreshSuccessor
 from ..personal.tools.runtime_models import RenewedInventoryPending
 from .personal_refresh_records import RefreshedInventory, load_refresh_record, save_refresh
 from .personal_binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
+from .personal_tool_catalogue import save_catalogue_entries
 from .personal_tool_policies import load_personal_tool_policy
 from .personal_connector_admission import bind_admitted_personal_connector
 from .queries import query_all as _query
@@ -170,6 +171,7 @@ class EncryptedPersonalToolAccessStore:
                         ))
                 key = PersonalToolObservationRecordKey(namespace=binding.key.principal.namespace, subject=binding.key.principal.subject, connector_id=binding.key.connector_id)
                 await session.upsert(PERSONAL_TOOL_OBSERVATION_TABLE, UpsertCommand(key=key, row=PersonalToolObservationRecord(**key.model_dump(), document=self._cipher.encrypt(observation.model_dump_json()))))
+                await save_catalogue_entries(session, self._cipher, observation, binding.endpoint_url, known_keys=set())
                 await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", binding.key.connector_id))
         except (PersistenceBusyError, PersistenceOperationError, PersistenceDecodingError, ConnectorConfigurationDecryptionError, ValidationError):
             unavailable = PersonalRuntimeUnavailable("Personal inventory unavailable")

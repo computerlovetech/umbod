@@ -57,7 +57,7 @@ async def test_independent_configured_runtimes_share_events_and_reopen_cleanly(
             )
         ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
         history = await namespace.control.execute(sql.SQL("SELECT version, name FROM {} ORDER BY version").format(ledger))
-        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants"), (4, "postgresql_skill_source_setups")]
+        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants"), (4, "postgresql_skill_source_setups"), (5, "postgresql_personal_tool_catalogue")]
         appended = await DatabaseEventStream(first.database).append(
             MessagingEvent(
                 event_type="connector.publication.changed", subject="connector:shared"
@@ -95,7 +95,7 @@ async def test_future_revision_blocks_postgresql_readiness_without_creating_appl
 ) -> None:
     ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
     await namespace.control.execute(sql.SQL("CREATE TABLE {} (version INTEGER PRIMARY KEY, name TEXT)").format(ledger))
-    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'postgresql_skill_source_setups'), (5, 'future')").format(ledger))
+    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'postgresql_skill_source_setups'), (5, 'postgresql_personal_tool_catalogue'), (6, 'future')").format(ledger))
     runtime = _configured_runtime(namespace.dsn, namespace.schema)
     try:
         with pytest.raises(RuntimeError, match="migration history is newer"):

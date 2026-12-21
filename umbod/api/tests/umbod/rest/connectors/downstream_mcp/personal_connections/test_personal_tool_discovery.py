@@ -82,7 +82,7 @@ async def stores_with_grants(api: DiscoveryApi) -> DownstreamMcpStores:
     return stores
 
 
-def test_activation_selects_a_current_revision_and_retains_it_when_unavailable(discovery_api: DiscoveryApi) -> None:
+def test_activation_can_select_a_previous_revision_after_empty_rediscovery(discovery_api: DiscoveryApi) -> None:
     api = discovery_api
     api.client.portal.call(stores_with_grants, api)
     transport = InMemoryPersonalMcpTransport()
@@ -113,6 +113,10 @@ def test_activation_selects_a_current_revision_and_retains_it_when_unavailable(d
     assert initial.json()["tools"] == []
     operation = {"capability_key": "lookup", "fingerprint": candidate["fingerprint"], "activation_status": "enabled"}
     body = {"expected_revision": initial.json()["revision"], "operations": [operation]}
+    non_admin = {"X-Access": '{"signature":"trusted","claims":{"sub":"alice","groups":["team"]}}'}
+    assert api.client.get(url, headers=non_admin).status_code == 403
+    assert api.client.put(url, headers=non_admin, json=body).status_code == 403
+    assert api.client.get(url, headers=api.admin_headers).json() == initial.json()
     checkpoint = api.client.get("/system/events?after_sequence=0&limit=100").json()[-1]["sequence"]
     saved = api.client.put(url, headers=api.admin_headers, json=body)
     assert saved.status_code == 200
@@ -137,18 +141,16 @@ def test_activation_selects_a_current_revision_and_retains_it_when_unavailable(d
     new, = [item for item in pending["candidates"] if item["activation_status"] == "disabled"]
     operation["fingerprint"] = new["fingerprint"]
     discover("bob")
-    assert api.client.put(url, headers=api.admin_headers, json=body).status_code == 409
-    discover("bob", tool.model_copy(update={"execution": {"taskSupport": "optional"}}))
+    assert api.client.get(url, headers=api.admin_headers).json() == pending
+    discovery_count = len(transport.list_requests)
     switched = api.client.put(url, headers=api.admin_headers, json=body).json()
     assert switched["tools"] == [new["contract"]]
     active, = [item for item in switched["candidates"] if item["activation_status"] == "enabled"]
     assert active["fingerprint"] == new["fingerprint"]
-    discover("bob")
+    assert active["available"] is True
     retained = api.client.get(url, headers=api.admin_headers).json()
-    assert {**active, "available": False} in retained["candidates"]
-    discover("bob", tool.model_copy(update={"execution": {"taskSupport": "optional"}}))
-    assert api.client.get(url, headers=api.admin_headers).json() == switched
-    discover("bob")
+    assert retained == switched
+    assert len(transport.list_requests) == discovery_count
     operation["activation_status"] = "disabled"
     body["expected_revision"] = retained["revision"]
     disabled = api.client.put(url, headers=api.admin_headers, json=body).json()

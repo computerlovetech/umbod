@@ -338,9 +338,9 @@ async def test_rediscovery_restores_unavailable_tool_without_new_approval_or_gra
         await owner_result(b, name, "bob")
         checked(bob.delete(f"/api/me/connectors/mcp/{connector_id}/authorization"), 204)
         await denied(b, name, fixture)
-        missing, = [item for item in candidates(alice, connector_id) if candidate_name(item) == "echo_owner"]
-        assert missing["available"] is False
-        assert missing["activation_status"] == "enabled"
+        retained, = [item for item in candidates(alice, connector_id) if candidate_name(item) == "echo_owner"]
+        assert retained["available"] is True
+        assert retained["activation_status"] == "enabled"
         checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
         discover(alice, connector_id)
         assert await find_tool(a, "echo_owner") == name

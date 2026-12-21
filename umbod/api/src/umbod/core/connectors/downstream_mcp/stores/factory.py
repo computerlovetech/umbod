@@ -112,7 +112,7 @@ async def create_downstream_mcp_stores(
         personal_refresh=EncryptedPersonalRefreshStore(database, cipher, utc_clock),
         personal_authorization_health=EncryptedPersonalAuthorizationHealthStore(database, cipher),
         personal_tool_policies=policies,
-        personal_tool_administration=PersonalToolAdministrationStore(database, cipher, personal_binding_policy, policies, utc_clock),
+        personal_tool_administration=PersonalToolAdministrationStore(database, cipher, personal_binding_policy, policies),
         personal_tool_access=personal_tool_access,
         personal_tool_discovery=PersonalToolDiscoveryStore(database, cipher, personal_binding_policy),
         personal_runtime_credentials=RevalidatedPersonalCredentialSource(

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
+from ..stores.personal_tools_schema import PERSONAL_TOOL_CATALOGUE_TABLE, PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID
 from ..stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
 
 from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
@@ -530,6 +531,7 @@ async def delete_downstream_in_session(
     for phase, table, field in (
         ("activation", CAPABILITY_ACTIVATION_STATE_TABLE, CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID),
         ("personal_tool_policy", PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID),
+        ("personal_tool_catalogue", PERSONAL_TOOL_CATALOGUE_TABLE, PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID),
         ("personal_tool_observations", PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID),
         ("personal_refresh", PERSONAL_REFRESH_TABLE, PERSONAL_REFRESH_CONNECTOR_ID),
         ("personal_authorization_rejections", PERSONAL_AUTHORIZATION_REJECTION_TABLE, PERSONAL_AUTHORIZATION_REJECTION_CONNECTOR_ID),

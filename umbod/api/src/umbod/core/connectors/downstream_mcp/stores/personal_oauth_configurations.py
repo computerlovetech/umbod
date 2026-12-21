@@ -13,7 +13,7 @@ from pydantic import SecretStr, ValidationError
 
 from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
-from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
+from umbod.core.connectors.downstream_mcp.models import ConnectorDefinitionModel, uses_personal_oauth
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalConnection, Unauthorized
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthConfiguration, PersonalOAuthConfigurationConflict,
@@ -34,7 +34,7 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
 )
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import AllFields, Database, DatabaseSession, DeleteQuery, Equals, Query, TransactionMode, Unordered, UpsertCommand
+from umbod.core.persistence import AllFields, Database, DatabaseSession, DeleteQuery, Equals, Query, ReadSession, TransactionMode, Unordered, UpsertCommand
 
 
 def _serialize_secret(value: object) -> str:
@@ -44,8 +44,15 @@ def _serialize_secret(value: object) -> str:
 
 
 async def load_personal_oauth_configuration(
-    session: DatabaseSession, cipher: TextCipher, connector_id: str
+    session: ReadSession, cipher: TextCipher, connector_id: str
 ) -> PersonalOAuthConfiguration:
+    _, configuration = await load_personal_oauth_connector(session, cipher, connector_id)
+    return configuration
+
+
+async def load_personal_oauth_connector(
+    session: ReadSession, cipher: TextCipher, connector_id: str
+) -> tuple[ConnectorDefinitionModel, PersonalOAuthConfiguration]:
     definition = await session.find_one(
         CONNECTOR_DEFINITION_TABLE,
         Query(filter=Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, connector_id), projection=AllFields(), ordering=Unordered()),
@@ -56,21 +63,21 @@ async def load_personal_oauth_configuration(
         validated_definition = CONNECTOR_DEFINITION_ADAPTER.validate_python(definition.document)
     except ValidationError:
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable") from None
-    if not uses_personal_oauth(validated_definition):
+    if validated_definition.connector_id != connector_id or not uses_personal_oauth(validated_definition):
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable")
     row = await session.find_one(
         PERSONAL_OAUTH_CONFIGURATION_TABLE,
         Query(filter=Equals(PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID, connector_id), projection=AllFields(), ordering=Unordered()),
     )
     if row is None:
-        return PersonalOAuthConfiguration(connector_id=connector_id, policy=legacy_personal_oauth_policy())
+        return validated_definition, PersonalOAuthConfiguration(connector_id=connector_id, policy=legacy_personal_oauth_policy())
     try:
         configuration = PersonalOAuthConfiguration.model_validate_json(cipher.decrypt(row.document))
     except (ConnectorConfigurationDecryptionError, ValidationError):
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable") from None
     if configuration.connector_id != connector_id or configuration.policy.revision != row.revision or row.connector_id != connector_id:
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable") from None
-    return configuration
+    return validated_definition, configuration
 
 
 async def install_personal_oauth_configuration(

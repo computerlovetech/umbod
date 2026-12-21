@@ -27,6 +27,7 @@ from umbod.core.configuration.persistence.factories import create_encrypted_conn
 from umbod.core.publishing.factories import ConfiguredConnectorPublishingStoreFactory
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.activation import ActivationStatus, CapabilityRef
+from umbod.core.connectors.downstream_mcp.stores.personal_tool_catalogue import import_personal_tool_catalogue
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.infrastructure import (
     ConfiguredPersistenceRuntimeProvider,
@@ -169,6 +170,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
     auth_provider = fastmcp_authentication_provider(authentication)
     (requested_tool_state, group_permission_runtime_state) = _resolve_runtime_state(runtime_state)
     await persistence_runtime.readiness.ensure_ready()
+    await import_personal_tool_catalogue(persistence_runtime.database, ciphers.downstream_mcp)
     connector_tool_runtime_state_store = requested_tool_state if requested_tool_state is not None else _default_connector_tool_runtime_state_store(runtime)
     audit_recorder = telemetry.audit_recorder
     metrics_recorder = telemetry.metrics_recorder

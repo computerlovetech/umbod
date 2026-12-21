@@ -26,6 +26,7 @@ async def test_sqlite_v1_upgrade_preserves_data_and_history(v1_database: Path) -
         "sqlite_filesystem_parent_name",
         "sqlite_subscription_grants",
         "sqlite_skill_source_setups",
+        "sqlite_personal_tool_catalogue",
     ]
     with closing(sqlite3.connect(v1_database)) as connection:
         history = connection.execute("SELECT * FROM __umbod_migrations").fetchone()

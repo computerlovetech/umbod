@@ -30,6 +30,7 @@ from umbod.core.system_settings import create_system_settings_service_with_defau
 from umbod.hosting.config import validate_site_origin
 from umbod.core.persistence import PersistenceRuntime
 from umbod.http_metadata import HttpMetadataStarlette
+from umbod.core.connectors.downstream_mcp.stores.personal_tool_catalogue import import_personal_tool_catalogue
 from umbod.mcp.administrator.composition import AdministratorIdentityPolicy, register_administrator_tools
 from umbod.mcp.administrator.gateway import administrator_exposure, mount_administrator_gateways
 from umbod.mcp.auth import MCPAuthProviderFactory
@@ -156,10 +157,12 @@ async def build_administrator_mcp(
         ],
     )
     await persistence_runtime.readiness.ensure_ready()
+    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+    await import_personal_tool_catalogue(persistence_runtime.database, ciphers.downstream_mcp)
     publisher = McpInvocationPublisher(signals)
     draft_validation = await register_configured_administrator_tools(
         mcp, publisher, settings, runtime, persistence_runtime,
-        ciphers=ConnectorCiphers.from_settings(settings.connector_security),
+        ciphers=ciphers,
         application_failures=telemetry.application_failures,
     )
     if draft_validation is not None:

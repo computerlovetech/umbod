@@ -42,6 +42,7 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
             query=query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision,
             tools=(tool,), expires_at=admission.binding.inventory_expires_at,
         ), lambda: now)
+        await case.bundle.personal_connections.disconnect(query.key)
 
     async with application(settings, telemetry, provision=provision) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         inspect = {"request": {"operation": "read_personal_tools", "connector_id": "personal"}}

@@ -33,6 +33,7 @@ SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=2, name="sqlite_filesystem_parent_name"),
     Revision(version=3, name="sqlite_subscription_grants"),
     Revision(version=4, name="sqlite_skill_source_setups"),
+    Revision(version=5, name="sqlite_personal_tool_catalogue"),
 )
 
 
@@ -57,6 +58,26 @@ V4_SKILL_SOURCE_SETUPS = (
 _SETUP_KEY = BaselineIndex(
     "skill_source_setups_key_uq", "skill_source_setups", ("idempotency_key",), True
 )
+
+
+V5_PERSONAL_TOOL_CATALOGUE = (
+    'CREATE TABLE IF NOT EXISTS "downstream_mcp_personal_tool_catalogue" ('
+    '"connector_id" TEXT NOT NULL, "namespace" TEXT NOT NULL, '
+    '"configuration_revision" TEXT NOT NULL, "endpoint_digest" TEXT NOT NULL, '
+    '"fingerprint" TEXT NOT NULL, "document" TEXT NOT NULL, '
+    'PRIMARY KEY ("connector_id", "namespace", "configuration_revision", "endpoint_digest", "fingerprint"))'
+)
+
+
+V5_DATA_MIGRATIONS = (
+    'CREATE TABLE IF NOT EXISTS "data_migrations" ('
+    '"migration_id" TEXT NOT NULL, "completed_at" TEXT NOT NULL, PRIMARY KEY ("migration_id"))'
+)
+
+
+async def _create_personal_tool_catalogue(connection: Connection) -> None:
+    await connection.execute(V5_PERSONAL_TOOL_CATALOGUE)
+    await connection.execute(V5_DATA_MIGRATIONS)
 
 
 async def _create_skill_source_setups(connection: Connection) -> None:
@@ -96,7 +117,7 @@ class SQLiteCurrentSchemaPreparation:
 
     async def _migrate_locked(self) -> tuple[Revision, ...]:
         async with self._database.schema_connection() as connection:
-            baseline, filesystem_lookup, subscriptions, setups = SQLITE_REVISIONS
+            baseline, filesystem_lookup, subscriptions, setups, catalogue = SQLITE_REVISIONS
             applied = await apply_migrations(
                 SQLiteMigrationHistory(connection),
                 (
@@ -108,6 +129,7 @@ class SQLiteCurrentSchemaPreparation:
                         subscriptions, lambda: _create_subscription_grants(connection)
                     ),
                     Migration(setups, lambda: _create_skill_source_setups(connection)),
+                    Migration(catalogue, lambda: _create_personal_tool_catalogue(connection)),
                 ),
             )
             await validate_current_schema(

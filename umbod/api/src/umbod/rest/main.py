@@ -1,3 +1,4 @@
+from umbod.core.connectors.downstream_mcp.stores.personal_tool_catalogue import import_personal_tool_catalogue
 from umbod.core.connectors.downstream_mcp.oauth.service import OAuthService
 from umbod.rest.connectors.downstream_mcp.oauth import get_oauth_service, router as oauth_router
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
@@ -344,7 +345,7 @@ def _mount_system_app(
 
 def _create_configured_lifespan(
     metrics_server: RestMetricsServer,
-    persistence_runtime: PersistenceRuntime,
+    factories: ConnectorApiDependencyFactories,
     settings: APISettings,
     metrics_enabled: bool,
     analytics_runtime: TelemetryAnalyticsRuntime,
@@ -354,6 +355,7 @@ def _create_configured_lifespan(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[dict[str, object]]:
+        persistence_runtime = factories.persistence_runtime
         resolver = (
             CachedSigningKeyResolver(
                 JwksSigningKeySetSource(
@@ -368,6 +370,7 @@ def _create_configured_lifespan(
         )
         try:
             await persistence_runtime.readiness.ensure_ready()
+            await import_personal_tool_catalogue(persistence_runtime.database, factories.connector_ciphers.downstream_mcp)
             if manage_analytics:
                 await analytics_runtime.ensure_ready()
             try:
@@ -478,7 +481,7 @@ def _assemble_application(
     app = LifespanRootApiAppFactory(
         app_settings,
         lifespan=_create_configured_lifespan(
-            metrics_server, persistence_runtime, app_settings, app_settings.rest.metrics_enabled,
+            metrics_server, dependency_factories, app_settings, app_settings.rest.metrics_enabled,
             analytics_runtime, manage_analytics, manage_persistence,
         ),
     ).create()
