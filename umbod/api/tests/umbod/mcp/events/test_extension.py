@@ -223,7 +223,7 @@ async def test_poll_revalidates_mapped_membership_and_replays_on_another_replica
         schema = next(item["payloadSchema"] for item in catalogue["events"] if item["name"] == _CREATED)
         Draft202012Validator(schema, format_checker=FormatChecker()).validate(event["data"])
         assert (await _poll(client, node, cursor=cursor))["result"]["events"] == [event]
-        await reset_mappings(mappings, saved)
+        await reset_mappings(persistence.database, saved)
         assert (await _poll(client, node, cursor=cursor))["error"]["code"] == -32024
 
 

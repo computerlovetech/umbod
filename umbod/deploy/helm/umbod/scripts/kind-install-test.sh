@@ -193,6 +193,8 @@ test "$("${kube[@]}" get deployment "${release_name}-core" -o jsonpath='{.spec.r
 fixture 'import sqlite3
 with sqlite3.connect("/app/data/umbod.sqlite3") as db:
     assert db.execute("SELECT name FROM __umbod_migrations ORDER BY version DESC LIMIT 1").fetchone() == ("future",)
+    assert db.execute("SELECT COUNT(*) FROM administrator_action_reviews").fetchone() == (0,)
+    db.execute("DROP TABLE administrator_action_reviews")
     db.execute("DELETE FROM __umbod_migrations WHERE version > 1")
     db.execute("DROP INDEX filesystem_nodes_parent_name_idx")'
 helm --kube-context "${kube_context}" upgrade "${release_name}" "${chart_directory}" \

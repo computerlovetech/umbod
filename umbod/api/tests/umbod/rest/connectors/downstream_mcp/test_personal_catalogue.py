@@ -31,6 +31,7 @@ def _catalogue_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     return APISettings(
         runtime={"profile": "local", "auth": "dev"},
+        rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
         personal_connections={
