@@ -1,6 +1,6 @@
-from typing import cast
+from typing import Literal, cast
 
-from pydantic import ConfigDict, RootModel
+from pydantic import UUID4, ConfigDict, RootModel
 
 from umbod.proxies import Model
 from umbod.core.persistence import (
@@ -16,8 +16,23 @@ from umbod.core.persistence import (
 from .models import ProviderGroupMappings
 
 
-class StoredProviderGroupMappings(RootModel[ProviderGroupMappings]):
+class MappingOverride(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    generation: UUID4
+    mappings: ProviderGroupMappings
+
+
+class StoredProviderGroupMappings(RootModel[MappingOverride | ProviderGroupMappings]):
     model_config = ConfigDict(frozen=True)
+
+    @property
+    def mappings(self) -> ProviderGroupMappings:
+        return self.root.mappings if isinstance(self.root, MappingOverride) else self.root
+
+    @property
+    def generation(self) -> UUID4 | Literal["legacy"]:
+        return self.root.generation if isinstance(self.root, MappingOverride) else "legacy"
 
 
 class ProviderGroupMappingsKey(Model):

@@ -10,7 +10,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthentication, PortableHttpAuthenticationKey,
     PortableHttpAuthenticationSnapshot, PortableHttpAuthorizationUnavailable, UnauthenticatedPortableHttp,
 )
-from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore, remove_http_in_session
 from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.pinned_source import EffectivePortablePin, PinnedTargets
 from umbod.core.connectors.portable.managed.http_binding_store import HTTP_BINDINGS
@@ -18,7 +18,7 @@ from umbod.core.connectors.portable.managed.schema import (
     HTTP_BINDING_GENERATIONS, MANAGED_HTTP_AUTHENTICATION_TABLE, MANAGED_HTTP_TARGET_TABLE,
     ManagedHttpAuthenticationRow, ManagedTargetKey,
 )
-from umbod.core.persistence import AllFields, Database, InsertCommand, NoFilter, Query, TransactionMode, Unordered
+from umbod.core.persistence import AllFields, Database, InsertCommand, NoFilter, PersistenceOperationError, Query, TransactionMode, Unordered
 
 pytestmark = pytest.mark.asyncio
 
@@ -125,7 +125,10 @@ async def test_removing_a_binding_rotates_only_its_revision_and_preserves_the_de
     version = str(previous.configured[_TARGET.target_id].version)
     async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         assert await HTTP_BINDINGS.generation(session, key) == version
-        await HTTP_BINDINGS.remove(session, key)
+        await remove_http_in_session(session, key)
+    with pytest.raises(PersistenceOperationError):
+        async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await remove_http_in_session(session, key)
     async with catalog_database.read_session() as session:
         revoked = await HTTP_BINDINGS.generation(session, key)
         assert revoked not in ("initial", version)

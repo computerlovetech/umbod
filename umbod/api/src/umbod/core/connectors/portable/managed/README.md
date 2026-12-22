@@ -48,8 +48,10 @@ description: Exact-revision submission, review, and application, administrator-o
 - [target_readiness.py](./target_readiness.py) — Requires every target kind to agree on the active revision and report ready bindings; intersects batch results for discovery.
 - [readiness_ports.py](./readiness_ports.py) — Contracts for binding evidence, single and batch readiness readers, configuration checks and preparation.
 - [http_authentication.py](./http_authentication.py) — Checks canonical origins, credential types and approved scopes against HTTP requirements.
-- [binding_management.py](./binding_management.py) — Reads registered bindings against one pinned inventory and routes exact, versioned removal by target kind.
-- [http_binding_management.py](./http_binding_management.py) — Projects HTTP authentication methods without destinations or secrets and delegates guarded removal to the credential store.
+- [binding_management.py](./binding_management.py) — Reads registered bindings against one pinned inventory and identifies exact, versioned selections.
+- [http_binding_management.py](./http_binding_management.py) — Projects HTTP authentication methods without destinations or secrets.
+- [binding_deletion.py](./binding_deletion.py) — Rechecks the pinned HTTP declaration, version and generation before removing a reviewed binding in the caller's transaction.
+- [binding_batch.py](./binding_batch.py) — Binds a workspace review to the exact settings and HTTP edits and stages their atomic application.
 - [http_authentication_store.py](./http_authentication_store.py) — Encrypts versioned credentials, rebinds compatible credentials during revision switches and records provider changes without secrets.
 - [configuration_schema.py](./configuration_schema.py) — Admits the supported noncredential schema subset and projects pinned field descriptors.
 - [ports.py](./ports.py) — Persistence contracts and safe failure states for submission and administration.

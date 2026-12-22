@@ -1,7 +1,8 @@
 import type { ConnectorPublication } from '../connector-publication';
 import type { ConnectorConfiguration } from '../connector-configuration';
 import type { Capabilities, CapabilityPatch } from '../capability-contract';
-import type { PortableConnectorSummary, PortableConnectorRuntime } from './domain/schemas.js';
+import type { BindingBatchReview } from '#lib/components/deletion-review/domain/binding-batch.js';
+import type { PortableConfigurationChanges, PortableConnectorSummary, PortableConnectorRuntime } from './domain/schemas.js';
 
 import type { PortableActiveRevision, PortableRevisionApply, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from './domain/revision.js';
 
@@ -11,7 +12,14 @@ export interface PortableCapabilities {
   patch(kind: 'portable', id: string, body: CapabilityPatch, include: readonly ['tools'], signal: AbortSignal): Promise<Capabilities<'tools'>>;
 }
 
+export interface BindingReviews {
+  prepare(id: string, changes: PortableConfigurationChanges, signal: AbortSignal): Promise<BindingBatchReview>;
+  inspect(interaction: string, signal: AbortSignal): Promise<BindingBatchReview>;
+  decide(review: BindingBatchReview, changes: PortableConfigurationChanges | 'cancel', signal: AbortSignal): Promise<BindingBatchReview>;
+}
+
 export interface PortableConnectors {
+  readonly bindingReviews: BindingReviews;
   readonly publication: ConnectorPublication;
   readonly capabilities: PortableCapabilities;
   readonly inventory: { get(kind: 'portable', id: string, signal: AbortSignal): Promise<PortableConnectorSummary> };

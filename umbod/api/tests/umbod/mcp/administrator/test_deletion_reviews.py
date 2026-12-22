@@ -10,7 +10,7 @@ from mcp.types import CallToolResult, InputRequiredResult
 
 from tests.support.tool_exposure import seed_provider_exposure
 from umbod.config import AppConfig
-from umbod.core.administrator.deletion_reviews import ReviewActor, ReviewDecision, create_deletion_reviews
+from umbod.core.administrator.action_reviews import ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.invocation import ApprovalNonceConsumption, DatabaseApprovalNonceStore
 from umbod.core.persistence import Database, DatabaseSession, PersistenceOperationError, PersistenceRuntime
 from umbod.core.tool_exposure import Exposure, ProviderExposure
@@ -93,7 +93,7 @@ async def test_browser_handoff_is_deduplicated_and_polling_only_reads_the_author
             for private in ("private.example.test", "nonce", "caller@example.test"):
                 assert private not in repr((pending.content, pending.structured_content, result.model_dump_json()))
         assert await _present(client, DOWNSTREAM)
-        reviews = create_deletion_reviews(shared_persistence.database)
+        reviews = create_action_reviews(shared_persistence.database)
         await reviews.decide_gui(
             identifier, ReviewActor(subject="second-admin", issuer="example"), ReviewDecision.APPROVE, operation="delete_connector",
         )

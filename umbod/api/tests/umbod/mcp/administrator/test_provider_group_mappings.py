@@ -27,6 +27,7 @@ from .test_application import application, application_settings, transport
 from .test_application import descriptor_snapshot as descriptor_snapshot
 from .test_application import descriptors as descriptors
 from .test_application import telemetry as telemetry
+from .test_connector_deletion import _unexpected_prompt
 
 
 SEARCH = "search_observed_groups"
@@ -67,7 +68,7 @@ async def client_with_groups(telemetry: McpTelemetryDependencies) -> AsyncIterat
     settings = application_settings()
     async with (
         application(settings, telemetry, provision=register) as app,
-        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
     ):
         yield client
 

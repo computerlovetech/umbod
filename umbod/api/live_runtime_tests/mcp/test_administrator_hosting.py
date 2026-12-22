@@ -9,7 +9,15 @@ import pytest
 from fastmcp import Client
 from jsonschema import Draft202012Validator
 
-from live_runtime_tests.support.deletion import delete_downstream, delete_group, delete_namespace, workspace_client
+from live_runtime_tests.support.deletion import (
+    assert_action_receipt,
+    browser_handoff,
+    delete_downstream,
+    delete_group,
+    delete_namespace,
+    open_deletion_review,
+    workspace_client,
+)
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN
 from live_runtime_tests.support.mcp import mcp_client, proxy_token
@@ -234,31 +242,6 @@ def _signed_admin(runtime_endpoints: RuntimeEndpoints) -> Client[Any]:
     return mcp_client(url, token)
 
 
-async def _browser_handoff(admin: Client[Any], request: dict[str, Any]) -> dict[str, Any]:
-    response = await admin.session.call_tool("admin_apply", request, allow_input_required=True, read_timeout_seconds=30)
-    assert response.result_type == "complete" and not response.is_error
-    assert response.structured_content is not None
-    handoff = response.structured_content["result"]["result"]
-    assert handoff["status"] == "waiting_for_user"
-    assert handoff["mechanism"] == "browser_review"
-    return handoff
-
-
-def _open_deletion_review(browser: httpx2.Client, handoff: dict[str, Any], collection: str) -> str:
-    path = f'/api/admin/{collection}/{handoff["interaction_id"]}'
-    assert handoff["review_url"].endswith(f"{path}/review")
-    navigation = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site"}
-    shell = browser.get(f"{path}/review", headers=navigation).raise_for_status()
-    assert shell.headers["content-type"].startswith("text/html")
-    assert shell.headers["cache-control"] == "no-store"
-    assert "<script" in shell.text
-    browser.headers.update({
-        "Origin": handoff["review_url"].removesuffix(f"{path}/review"),
-        "X-Umbod-Web-Request": "1", "Sec-Fetch-Site": "same-origin",
-    })
-    return path
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("decision", "status"), [("approve", "completed"), ("cancel", "cancelled")])
 async def test_connector_deletion_without_elicitation_uses_one_authenticated_browser_review(
@@ -271,11 +254,11 @@ async def test_connector_deletion_without_elicitation_uses_one_authenticated_bro
         entries = before.structured_content["result"]["result"]
         assert disposable_connector in [entry["connector"] for entry in entries]
         request = {"request": {"operation": "delete_connector", "connector": disposable_connector}}
-        handoff = await _browser_handoff(admin, request)
+        handoff = await browser_handoff(admin, request)
         inspect = {"request": {"operation": "read_interaction", "interaction_id": handoff["interaction_id"]}}
         headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
         with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
-            path = _open_deletion_review(browser, handoff, "connector-deletion-reviews")
+            path = open_deletion_review(browser, handoff, "connector-deletion-reviews")
             pending = browser.get(path).raise_for_status().json()
             assert pending["status"] == "pending" and pending["mutation"] == "not_started"
             assert pending["interaction_id"] == handoff["interaction_id"]
@@ -314,28 +297,6 @@ async def test_connector_deletion_without_elicitation_uses_one_authenticated_bro
             assert after.structured_content == before.structured_content
 
 
-async def _assert_action_receipt(
-    admin: Client[Any], request: dict[str, Any], target: dict[str, Any], identity: dict[str, str],
-) -> None:
-    handoff = await _browser_handoff(admin, {"request": request})
-    headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
-    with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
-        path = _open_deletion_review(browser, handoff, "action-reviews")
-        pending = browser.get(path).raise_for_status().json()
-        assert pending["operation"] == request["operation"] and pending["status"] == "pending"
-        assert pending["target"] == target
-        assert pending["mutation"] == "not_started" and pending["receipt"] is None
-        outcome = browser.post(f"{path}/decision", json={"decision": "approve"}).raise_for_status().json()
-    inspected = await admin.call_tool("admin_inspect", {"request": {
-        "operation": "read_interaction", "interaction_id": handoff["interaction_id"],
-    }})
-    assert inspected.structured_content is not None
-    review = inspected.structured_content["result"]["result"]
-    assert review["interaction_id"] == outcome["interaction_id"] == handoff["interaction_id"]
-    assert review["status"] == review["mutation"] == "completed"
-    assert review["receipt"] == outcome["receipt"] == {**identity, "deleted": True}
-
-
 @pytest.mark.asyncio
 async def test_namespace_deletion_receipt_crosses_signed_mcp_and_browser_workers(runtime_endpoints: RuntimeEndpoints) -> None:
     async with _signed_admin(runtime_endpoints) as admin:
@@ -345,7 +306,7 @@ async def test_namespace_deletion_receipt_crosses_signed_mcp_and_browser_workers
             }).raise_for_status().json()
             identity = {"namespace_id": namespace["id"]}
             try:
-                await _assert_action_receipt(admin, {
+                await assert_action_receipt(admin, {
                     "operation": "delete_namespace", **identity,
                     "expected_revision": namespace["revision"], "expected_root_revision": namespace["root_revision"],
                 }, {
@@ -368,7 +329,7 @@ async def test_group_deletion_receipt_crosses_signed_mcp_and_browser_workers(run
         with workspace_client(runtime_endpoints) as rest:
             rest.post(groups, json=target).raise_for_status()
             try:
-                await _assert_action_receipt(admin, {
+                await assert_action_receipt(admin, {
                     "operation": "delete_group", "group_id": group_id, "expected_revision": 1,
                 }, {**target, "revision": 1}, {"group_id": group_id})
                 assert group_id not in {item["group_id"] for item in rest.get(groups).raise_for_status().json()["groups"]}

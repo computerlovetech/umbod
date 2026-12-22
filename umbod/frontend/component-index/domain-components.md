@@ -10,8 +10,9 @@ description: Dashboard charts, agent reports, file previews, and feature composi
 
 ## Administrator deletion reviews
 
-- [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Administrator-only connector, group or shared namespace decision for an authenticated browser, workspace or trusted App.
-- [DeletionModal](../src/lib/components/deletion-review/DeletionModal.svelte) — Native workspace dialog for saved namespace or group revisions or a connector identity. Callers own selection and refresh after verified deletion.
+- [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Review deletion of connectors, groups, shared namespaces, skill sources or portable HTTP bindings, or reset provider group mappings.
+- [BindingConsequences](../src/lib/components/deletion-review/BindingConsequences.svelte) — Removal effects shared by the single-binding review and the portable configuration wizard.
+- [DeletionModal](../src/lib/components/deletion-review/DeletionModal.svelte) — Workspace dialog for connector, group, namespace or skill source deletion and provider mapping reset. Callers own selection and refresh.
 
 ## Dashboard visualizations
 
@@ -40,7 +41,7 @@ description: Dashboard charts, agent reports, file previews, and feature composi
 
 - [SkillSourceIdentity](../src/lib/components/admin/skill-sources/SkillSourceIdentity.svelte) — GitHub icon, name, and repository reference for skill source rows.
 - [SkillSourceRevision](../src/lib/components/admin/skill-sources/SkillSourceRevision.svelte) — GitHub provider and configuration revision for skill source rows.
-- [Skill source administration](../src/lib/admin/skill-sources/README.md) — Owns source setup, configuration editing, and standalone snapshot review; reuse the indexed dialog and controls.
+- [Skill source administration](../src/lib/admin/skill-sources/README.md) — Owns source setup, configuration editing, deletion selection and standalone snapshot review; reuse the indexed dialog and controls.
 - [Namespace administration composition](../src/lib/components/admin/filesystem/README.md) — Feature-owned namespace inventory, metadata dialogs, and a separate group access editor; reuse the indexed controls, not the workflows.
 - [Agent behaviour composition](../src/lib/components/admin/agent-behaviour/README.md) — Feature-owned pattern editing, global reporting switch, and report inspection; reuse the indexed controls, not the administrator workflows.
 - [Activity composition](../src/lib/components/dashboard/activity/README.md) — Scoped operation drill-downs, receipt diagnostics and separate MCP charts; reuse dashboard panels and neutral visualizations.

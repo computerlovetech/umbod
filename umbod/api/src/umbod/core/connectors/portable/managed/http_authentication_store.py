@@ -186,22 +186,18 @@ class DatabasePortableHttpAuthenticationStore:
                 raise PortableHttpAuthorizationUnavailable()
         await self._install_binding(session, target, authentication, declaration)
 
-    async def delete_version(self, key: PortableHttpAuthenticationKey, expected_version: UUID) -> None:
-        async with self._locked_target(key) as (session, target, _):
-            row = await HTTP_BINDINGS.credentials.find(session, target)
-            if row is None or row.version != str(expected_version):
-                raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.STALE)
-            await self._remove_in_session(session, target)
-
-    async def _remove_in_session(self, session: DatabaseSession, target: ManagedTargetKey) -> None:
-        await HTTP_BINDINGS.remove(session, target)
-        await emit_provider_change(session, UUID(target.connector_id), providers=(), revoked=(target.target_id,))
-
     def changes(
+        self, edits: Mapping[str, PortableHttpAuthentication], expected_versions: Mapping[str, UUID],
+    ) -> BindingChange:
+        if any(value is None or value is RemoveBinding.REMOVE for value in edits.values()):
+            raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TYPE_MISMATCH)
+        return self.reviewed_changes(edits, expected_versions)
+
+    def reviewed_changes(
         self, edits: Mapping[str, PortableHttpAuthentication | RemoveBinding], expected_versions: Mapping[str, UUID],
     ) -> BindingChange:
         return binding_changes(
-            HTTP_INVENTORY, edits, self.save_in_session, self._remove_in_session,
+            HTTP_INVENTORY, edits, self.save_in_session, remove_http_in_session,
             lambda: PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED),
             expected_versions, _binding_versions, HTTP_BINDINGS.revision_generations, _validate_authentication,
         )
@@ -254,7 +250,7 @@ class DatabasePortableHttpAuthenticationStore:
         raise failure from None
 
     def _describe(self, row: ManagedHttpAuthenticationRow, declaration: ManagedHttpTargetDeclaration) -> VersionedPortableHttpAuthentication:
-        metadata, version = _decode_metadata(row)
+        metadata, version = decode_http_metadata(row)
         if metadata.authentication_type == "none":
             available = not row.encrypted_bearer_token and accepts_metadata(declaration, metadata)
         else:
@@ -335,6 +331,11 @@ class DatabasePortableHttpAuthenticationStore:
             raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED) from None
 
 
+async def remove_http_in_session(session: DatabaseSession, key: ManagedTargetKey) -> None:
+    await HTTP_BINDINGS.remove(session, key)
+    await emit_provider_change(session, UUID(key.connector_id), providers=(), revoked=(key.target_id,))
+
+
 def _validate_authentication(declaration: ManagedHttpTargetDeclaration, authentication: PortableHttpAuthentication) -> None:
     if not accepts_credentials(declaration, authentication):
         raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.TYPE_MISMATCH)
@@ -342,7 +343,7 @@ def _validate_authentication(declaration: ManagedHttpTargetDeclaration, authenti
 
 async def _binding_versions(session: ReadSession, connector_id: UUID, revision_id: UUID) -> dict[str, UUID]:
     rows = await HTTP_BINDINGS.credentials.for_revision(session, connector_id, revision_id)
-    return {row.target_id: _decode_metadata(row)[1] for row in rows}
+    return {row.target_id: decode_http_metadata(row)[1] for row in rows}
 
 
 async def _read_credential(
@@ -382,9 +383,12 @@ async def _inventories(session: ReadSession, identifiers: tuple[str, ...]) -> di
     }
 
 
-def _decode_metadata(row: ManagedHttpAuthenticationRow) -> tuple[PortableHttpAuthenticationMetadata, UUID]:
+def decode_http_metadata(row: ManagedHttpAuthenticationRow) -> tuple[PortableHttpAuthenticationMetadata, UUID]:
     try:
-        return PortableHttpAuthenticationMetadata(origin=row.origin, authentication_type=row.authentication_type), UUID(row.version)
+        version = UUID(row.version)
+        if str(version) != row.version:
+            raise ValueError()
+        return PortableHttpAuthenticationMetadata(origin=row.origin, authentication_type=row.authentication_type), version
     except ValueError:
         failure = PersistenceDecodingError(MANAGED_HTTP_AUTHENTICATION_TABLE.name, "metadata", ValueError("Invalid stored authentication metadata"))
     raise failure from None

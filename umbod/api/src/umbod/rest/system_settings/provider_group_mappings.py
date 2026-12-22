@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from umbod.core.system_settings.provider_group_mappings import (
     EffectiveProviderGroupMappings,
     InvalidProviderGroupMappingsEdit,
+    ProviderGroupMappingsChange,
     ProviderGroupMappingsRevisionConflict,
     ProviderGroupMappingsService,
     UnregisteredMappingGroups,
-    UpdateProviderGroupMappings,
 )
 
 from .dependencies import AuthorizedSettings, get_authorized_provider_group_mappings
@@ -31,7 +31,7 @@ async def get_provider_group_mappings(
 
 @router.patch("")
 async def patch_provider_group_mappings(
-    body: UpdateProviderGroupMappings,
+    body: ProviderGroupMappingsChange,
     access: MappingsAccess,
 ) -> EffectiveProviderGroupMappings:
     await access.ensure_ready()

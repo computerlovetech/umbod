@@ -16,5 +16,5 @@ class ReviewDescriptor:
 
 DELETION = ReviewDescriptor("/api/admin/connector-deletion-reviews", "umbod-connector-deletion-review-v1")
 PERSONAL_OAUTH = ReviewDescriptor("/api/admin/connector-proposals", "umbod-personal-oauth-review-v2")
-ACTION_REVIEW = ReviewDescriptor("/api/admin/action-reviews", "umbod-action-review-v2")
+ACTION_REVIEW = ReviewDescriptor("/api/admin/action-reviews", "umbod-action-review-v5")
 SUPPORTED_REVIEWS = (DELETION, PERSONAL_OAUTH, ACTION_REVIEW)

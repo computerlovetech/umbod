@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import BindingConsequences from '#lib/components/deletion-review/BindingConsequences.svelte';
   import PortableConfigurationFields from '#lib/components/domains/connectors/portable/PortableConfigurationFields.svelte';
   import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
@@ -17,7 +18,7 @@
     if (wizard.busy) return;
     const previousStep = wizard.step;
     await wizard.advance();
-    await focusStep(wizard.step !== previousStep || state.checkStatus === 'rejected' || state.checkStatus === 'failed');
+    await focusStep(!!wizard.bindings.pending || wizard.step !== previousStep || state.checkStatus === 'rejected' || state.checkStatus === 'failed');
   }
 
   async function check(): Promise<void> {
@@ -47,10 +48,54 @@
 
 <section aria-labelledby={`${id}-connector`}>
   <h3 id={`${id}-connector`}>{state.connector.name}</h3>
-  {#if state.status === 'loading'}
+  {#if wizard.bindings.pending}
+    {@const { review, changes } = wizard.bindings.pending}
+    <h4 id={`${id}-step`} tabindex="-1">Review configuration changes</h4>
+    <p>Connector <code>{review.target.connector_id}</code></p>
+    <p>Active revision <code>{review.target.active_revision_id}</code></p>
+    {#if changes.configuration === undefined}
+      <p>Keep existing settings</p>
+    {:else}
+      <p>Replace settings:</p>
+      {#each Object.entries(changes.configuration) as [name, value] (name)}
+        <div><bdi>{name}</bdi>: <code class="setting"><bdi>{state.reviewValue(name, value)}</bdi></code></div>
+      {:else}
+        <p>Empty configuration</p>
+      {/each}
+    {/if}
+    {#each review.target.removed as target (target)}
+      <p>Remove HTTP binding <strong>{target}</strong> · version <code>{changes.expected_http_versions?.[target]}</code></p>
+    {/each}
+    {#each review.target.updated as target (target)}
+      {@const update = changes.http_targets[target]}
+      {#if update}
+        <p>Update <strong>{target}</strong> · {update.origin} · {update.authentication_type}
+          {#if update.authentication_type === 'oauth2'}
+            <br />Token endpoint: {update.token_endpoint}
+            <br />Scopes: {update.scopes.join(' ') || 'None'}
+          {/if}
+        </p>
+      {/if}
+    {/each}
+    <BindingConsequences consequences={review.consequences} />
+    {#if wizard.bindings.error}
+      <p class="error" role="alert">{wizard.bindings.error}</p>
+    {/if}
+    <div class="footer">
+      <Button variant="secondary" disabled={wizard.saving} onclick={wizard.cancel}>Back to edit</Button>
+      <Button disabled={wizard.saving} onclick={wizard.confirm}>Confirm and save</Button>
+    </div>
+  {:else if wizard.bindings.uncertain}
+    {#if wizard.saving}
+      <p role="status">{wizard.bindings.cancelling ? 'Checking cancellation…' : 'Checking save status…'}</p>
+    {:else}
+      <p role="alert">{wizard.bindings.cancelling ? 'Could not confirm cancellation.' : 'Could not confirm the save.'} Check the review status before making changes.</p>
+      <Button variant="secondary" onclick={wizard.inspect}>Check status</Button>
+    {/if}
+  {:else if state.status === 'loading'}
     <p role="status">Loading configuration…</p>
   {:else if state.status === 'load-error'}
-    <p role="alert">Could not load the portable connector configuration.</p>
+    <p role="alert">{wizard.committed ? 'Configuration saved, but the configuration could not be refreshed.' : 'Could not load the portable connector configuration.'}</p>
     <Button variant="secondary" onclick={wizard.reloadConfiguration}>Reload configuration</Button>
   {:else}
     {#if wizard.steps.length > 1}
@@ -80,7 +125,10 @@
         <p class="error" role="alert">{message ? `Nothing was saved. ${message}` : 'Nothing was saved.'}</p>
       {/if}
 
-      {#if state.saveStatus === 'saved'}
+      {#if wizard.bindings.error}
+        <span class="error" role="alert">{wizard.bindings.error}</span>
+        <div><Button variant="secondary" disabled={wizard.saving} onclick={wizard.reloadConfiguration}>Reload configuration</Button></div>
+      {:else if state.saveStatus === 'saved'}
         <span role="status">Configuration saved.</span>
       {:else if state.saveStatus === 'write-unconfirmed' || state.saveStatus === 'stale'}
         <span class="error" role="alert">{state.saveStatus === 'stale' ? 'The configuration or effective revision changed.' : 'Could not confirm the save.'} Reload the saved configuration before trying again.</span>
@@ -115,7 +163,8 @@
 </section>
 
 <style>
-  section { padding-top: 1rem; }
+  section { padding-top: 1rem; overflow-wrap: anywhere; }
+  .setting { white-space: pre-wrap; }
   h3 { font-size: 1.125rem; margin: 0 0 .875rem; }
   h4 { font-size: 1rem; margin: 0 0 .875rem; }
   ol { border-bottom: 1px solid var(--admin-border); display: flex; flex-wrap: wrap; gap: .5rem 1rem; list-style: none; margin: 0 0 1rem; padding: 0 0 .875rem; }

@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import httpx2
 import pytest
 
+from live_runtime_tests.support.deletion import assert_action_receipt, delete_skill_source, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import mcp_client, proxy_token
 
@@ -91,10 +92,26 @@ def skill_source() -> Iterator[SourcePosition]:
         finally:
             for item in rest.get(_SOURCES).raise_for_status().json()["items"]:
                 if item["name"] == name:
-                    rest.delete(
-                        f"{_SOURCES}/{item['id']}",
-                        params={"expected_configuration_version": item["configuration_version"]},
-                    ).raise_for_status()
+                    delete_skill_source(rest, item["id"], item["configuration_version"])
+
+
+@pytest.mark.asyncio
+async def test_skill_source_deletion_receipt_crosses_signed_mcp_and_browser_workers(
+    runtime_endpoints: RuntimeEndpoints, administrator_token: str, skill_source: SourcePosition,
+) -> None:
+    source, _, _ = skill_source
+    identity = {"source_id": source["id"]}
+    version = source["configuration_version"]
+    async with mcp_client(runtime_endpoints.admin_mcp_url, administrator_token) as admin:
+        await assert_action_receipt(admin, {
+            "operation": "delete_skill_source", **identity, "expected_configuration_version": version,
+        }, {
+            **identity, "name": source["name"], "configuration_version": version,
+            "publication_version": 0, "pending": "none", "grant_count": 0,
+        }, identity)
+    with workspace_client(runtime_endpoints) as rest:
+        sources = rest.get(_SOURCES).raise_for_status().json()["items"]
+        assert source["id"] not in {item["id"] for item in sources}
 
 
 @pytest.mark.asyncio

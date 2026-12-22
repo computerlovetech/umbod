@@ -12,13 +12,14 @@ type Row = Readonly<{ id: number; mapping: Readonly<ProviderGroupMapping> }>;
 type MappingForm = Readonly<(
   { kind: 'add' } | { kind: 'edit'; id: number }
 ) & { mapping: Readonly<ProviderGroupMapping> }>;
-type Interaction = MappingForm | { kind: 'remove'; target: Row };
+type Override = Extract<ProviderGroupMappings, { source: 'admin_override' }>;
+type Interaction = { kind: 'reset'; target: Override } | MappingForm | { kind: 'remove'; target: Row };
 type Proposal = { kind: 'valid'; rows: readonly Row[] } | { kind: 'invalid'; message: string } | { kind: 'incomplete' };
 type Request = { kind: 'read' } | { kind: 'write'; rows: readonly Row[] };
 type GroupOption = { value: string; label: string; disabled?: boolean };
 type Catalogue = { kind: 'loading' | 'failed' } | { kind: 'ready'; options: GroupOption[]; ids: ReadonlySet<string> };
 type Failure = { kind: 'read' | 'write' | 'conflict' | 'access'; message: string };
-type Saved = { revision: string; rows: readonly Row[] };
+type Saved = { snapshot: ProviderGroupMappings; rows: readonly Row[] };
 type Response = { snapshot: ProviderGroupMappings; conflict: boolean };
 
 function mappingKey(mapping: ProviderGroupMapping): string {
@@ -66,8 +67,12 @@ export class ProviderGroupMappingsState {
   get success(): string | undefined { return this.#success; }
   get canRetry(): boolean { return this.#failure?.kind === 'read'; }
   get catalogueStatus(): Catalogue['kind'] { return this.#catalogue.kind; }
-  get editable(): boolean { return this.ready && !this.#pending && this.#catalogue.kind === 'ready'; }
+  get editable(): boolean { return this.ready && !this.#pending && !this.resetTarget && this.#catalogue.kind === 'ready'; }
   get rows(): readonly Row[] { return this.#saved?.rows ?? []; }
+  get hasOverride(): boolean { return this.#saved?.snapshot.source === 'admin_override'; }
+  get resetTarget(): Override | undefined {
+    return this.#interaction?.kind === 'reset' ? this.#interaction.target : undefined;
+  }
   get removalTarget(): Row | undefined {
     return this.#interaction?.kind === 'remove' ? this.#interaction.target : undefined;
   }
@@ -154,6 +159,19 @@ export class ProviderGroupMappingsState {
     if (this.#failure?.kind === 'write') this.#failure = undefined;
   }
 
+  requestReset = (): void => {
+    const target = this.#saved?.snapshot;
+    if (target?.source !== 'admin_override' || this.#interaction || this.#pending) return;
+    this.#success = undefined;
+    this.#interaction = { kind: 'reset', target };
+  };
+
+  refreshAfterReview = async (message?: string): Promise<void> => {
+    this.closeInteraction();
+    this.#saved = undefined;
+    if (await this.#request({ kind: 'read' })) this.#success = message;
+  };
+
   requestRemoval(id: number): void {
     if (!this.editable || this.#interaction) return;
     const target = this.rows.find((row): boolean => row.id === id);
@@ -195,7 +213,7 @@ export class ProviderGroupMappingsState {
 
   #proposedRows(): readonly Row[] | undefined {
     const interaction = this.#interaction;
-    if (!interaction) return undefined;
+    if (!interaction || interaction.kind === 'reset') return undefined;
     if (interaction.kind === 'remove') return this.rows.filter(({ id }): boolean => id !== interaction.target.id);
     if (!providerGroupMappingListSchema.safeParse([interaction.mapping]).success) return undefined;
     if (interaction.kind === 'add') return [...this.rows, { id: this.#nextRowId, mapping: interaction.mapping }];
@@ -215,7 +233,7 @@ export class ProviderGroupMappingsState {
       const known = operation.kind === 'write' && !conflict ? operation.rows : this.rows;
       const ids = new SvelteMap(known.map(({ id, mapping }) => [mappingKey(mapping), id]));
       this.#saved = {
-        revision: snapshot.revision,
+        snapshot,
         rows: snapshot.mappings.map((mapping): Row => ({ id: ids.get(mappingKey(mapping)) ?? this.#nextRowId++, mapping }))
       };
       if (conflict) {
@@ -235,7 +253,7 @@ export class ProviderGroupMappingsState {
   }
 
   async #send(operation: Request, signal: AbortSignal): Promise<Response | undefined> {
-    const baseline = this.#saved;
+    const baseline = this.#saved?.snapshot;
     if (operation.kind === 'read') return { snapshot: await this.settings.get(signal), conflict: false };
     if (!baseline) return undefined;
     if (this.#unconfirmed) {

@@ -1,5 +1,5 @@
 from ..registry import OperationRegistry
-from . import bindings, connectors, deletion, discovery, downstream, exposure, github_apps, groups, interactions, namespaces, provider_group_mappings, revisions, skill_lifecycle, skill_setup, skill_sources
+from . import connectors, deletion, discovery, downstream, exposure, github_apps, groups, interactions, namespaces, provider_group_mappings, revisions, skill_lifecycle, skill_setup, skill_sources
 
 
 _OPERATIONS = (
@@ -23,7 +23,7 @@ _INSPECT_VARIANTS = {"idempotency_key": skill_setup.RECOVER}
 BASE_INSPECT = OperationRegistry("admin_inspect", _OPERATIONS, **_INSPECT_VARIANTS)
 AUTHOR_INSPECT = OperationRegistry("admin_inspect", (*_OPERATIONS, revisions.STATUS), **_INSPECT_VARIANTS)
 INSPECT = OperationRegistry("admin_inspect", (*_OPERATIONS, revisions.STATUS, revisions.COMPARE), **_INSPECT_VARIANTS)
-_VARIANTS = {"delete_portable_target_binding": bindings.DELETE, "reset": provider_group_mappings.RESET}
+_VARIANTS = {"delete_portable_target_binding": deletion.DELETE_BINDING, "reset": deletion.RESET}
 BASE_APPLY = OperationRegistry("admin_apply", _OPERATIONS, **_VARIANTS)
 AUTHOR_APPLY = OperationRegistry("admin_apply", (*_OPERATIONS, downstream.CHECK_SETUP), **_VARIANTS)
 APPLY = OperationRegistry("admin_apply", (*_OPERATIONS, downstream.CHECK_SETUP, revisions.APPLY), **_VARIANTS)

@@ -131,7 +131,7 @@ async def test_native_authority_rechecks_oidc_mapping_for_the_same_token(
     )
     async with persistence.database.read_session() as session:
         assert await authority.allows(session, token, ref, allow_connector_grant=False)
-    await reset_mappings(mapping, saved)
+    await reset_mappings(persistence.database, saved)
     async with persistence.database.read_session() as session:
         assert not await authority.allows(session, token, ref, allow_connector_grant=False)
 
@@ -292,7 +292,7 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
             assert (await client.complete(ref, {"name": "topic", "value": ""})).values == ["suggestion"]
             _assert_wire_resolution(counts, "completion/complete", 1)
 
-        await reset_mappings(mapping, saved)
+        await reset_mappings(persistence.database, saved)
         visible_tools = {tool.name for tool in await client.list_tools()}
         assert not {"connector_read", "weather_forecast"} & visible_tools
         assert "get_filesystem_node" in visible_tools
@@ -459,7 +459,7 @@ async def test_public_mcp_uses_one_live_snapshot_across_access_adapters(
             await membership.on_message(context, check_snapshot)
             saved = await set_mappings(settings_service, ())
             await membership.on_message(context, check_no_membership)
-            await reset_mappings(settings_service, saved)
+            await reset_mappings(persistence.database, saved)
             await membership.on_message(context, check_no_membership)
             assert filesystem.capture().groups.group_ids == ()
     finally:

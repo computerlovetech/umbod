@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import in_memory_app_settings
-from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
+from tests.umbod.rest.groups.deletion_review_http import REVIEWS, GroupDeletionHttp
+from umbod.config.defaults import PUBLIC_SITE_ORIGIN
 from umbod.core.persistence import (
     DatabaseSession,
     PersistenceBusyError,
@@ -32,7 +33,9 @@ _DEFAULT = {
     "mappings": [],
     "revision": "26b32c57f25fc6fa8254313a10b28e788c23e9377f03ea62c0252c608faefa74",
 }
-_RESET = {"operation": "reset", "expected_revision": _DEFAULT["revision"]}
+_EMPTY = {"operation": "set", "mappings": [], "expected_revision": _DEFAULT["revision"]}
+_RESET = {"operation": "reset_provider_group_mappings", "expected_revision": _DEFAULT["revision"]}
+_WEB = {"Origin": PUBLIC_SITE_ORIGIN, "X-Umbod-Web-Request": "1"}
 _UNAVAILABLE = {"detail": {"code": "system_settings_unavailable"}}
 
 
@@ -120,17 +123,39 @@ def test_admin_route_returns_uncached_built_in_default(client: TestClient) -> No
     assert response.json() == _DEFAULT
 
 
-def test_registered_groups_are_not_suggested_before_save_or_after_reset(client: TestClient) -> None:
-    group_id = " Team / Read "
-    _register(client, group_id)
-    assert client.get(_PATH, headers=_ADMIN).json() == _DEFAULT
+@pytest.mark.parametrize("override", [False, True])
+def test_patch_reset_is_rejected_without_changing_source(client: TestClient, override: bool) -> None:
+    current = _set(client) if override else _DEFAULT
+    command = {"operation": "reset", "expected_revision": current["revision"]}
+    response = client.patch(_PATH, json=command, headers=_ADMIN)
 
-    saved = _set(client, {"external_value": "external helpdesk group", "group_id": group_id})
-    reset = client.patch(_PATH, json={**_RESET, "expected_revision": saved["revision"]}, headers=_ADMIN)
-    assert reset.status_code == 200
-    assert reset.headers["Cache-Control"] == "no-store"
-    assert reset.json() == _DEFAULT
-    assert client.get(_PATH, headers=_ADMIN).json() == reset.json()
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert current["revision"] not in response.text
+    assert client.get(_PATH, headers=_ADMIN).json() == current
+
+
+def test_reset_preparation_returns_default_only_for_matching_revision(workspace: TestClient) -> None:
+    _register(workspace, " Team / Read ")
+    response = workspace.post(REVIEWS, json=_RESET, headers=_WEB)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == _DEFAULT
+
+    saved = _set(workspace)
+    stale = workspace.post(REVIEWS, json=_RESET, headers=_WEB)
+    assert stale.status_code == 409
+    assert stale.json() == {"detail": {"code": "provider_group_mappings_revision_conflict"}}
+    assert workspace.get(_PATH, headers=_ADMIN).json() == saved
+
+
+@pytest.mark.parametrize("invalid", [{"expected_revision": "A" * 64}, {"mappings": [_RULE]}])
+def test_reset_preparation_rejects_invalid_revision_or_supplied_pairs(
+    workspace: TestClient, invalid: dict[str, object],
+) -> None:
+    response = workspace.post(REVIEWS, json={**_RESET, **invalid}, headers=_WEB)
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_action_review_request"}}
 
 
 def test_top_level_patch_contract_is_discriminated_in_admin_openapi(
@@ -140,7 +165,12 @@ def test_top_level_patch_contract_is_discriminated_in_admin_openapi(
     path = schema["paths"]["/system-settings/provider-group-mappings"]
     request = path["patch"]["requestBody"]["content"]["application/json"]["schema"]
     assert request["discriminator"]["propertyName"] == "operation"
-    assert set(request["discriminator"]["mapping"]) == {"set", "edit", "reset"}
+    assert set(request["discriminator"]["mapping"]) == {"set", "edit"}
+    reviews = schema["paths"]["/action-reviews"]["post"]
+    commands = reviews["requestBody"]["content"]["application/json"]["schema"]["oneOf"]
+    reset = next(item for item in commands if item["properties"]["operation"]["const"] == _RESET["operation"])
+    assert set(reset["required"]) == set(_RESET)
+    assert reset["additionalProperties"] is False
     schemas = schema["components"]["schemas"]
     mapping = schemas["ProviderGroupMapping"]
     assert set(mapping["required"]) == set(mapping["properties"]) == {"external_value", "group_id"}
@@ -210,9 +240,8 @@ def test_invalid_patches_are_sanitized_and_preserve_override(
         ("truncated", b"{"),
         ("invalid-utf8", b'{"operation":"set","mappings":"\xff"}'),
         ("null", b"null"),
-        ("missing-revision", b'{"operation":"reset"}'),
+        ("missing-revision", b'{"operation":"set","mappings":[]}'),
         ("unknown-edit-key", json.dumps({"operation": "edit", "remove": [_RULE], "extra": 1})),
-        ("reset-with-mappings", '{"operation":"reset","mappings":[]}'),
         ("missing-mappings", '{"operation":"set"}'),
         ("object-mappings", '{"operation":"set","mappings":{}}'),
         ("null-mappings", '{"operation":"set","mappings":null}'),
@@ -274,7 +303,7 @@ def test_structural_errors_give_safe_guidance_without_disclosing_pairs(
 
 
 def test_mounted_mapping_patch_redacts_private_fields(client: TestClient) -> None:
-    response = client.patch(_PATH, json={**_RESET, "private-field": "private-value"}, headers=_ADMIN)
+    response = client.patch(_PATH, json={**_EMPTY, "private-field": "private-value"}, headers=_ADMIN)
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
     assert "private-value" not in response.text
@@ -320,7 +349,16 @@ def test_reset_releases_mapping_target_for_deletion(workspace: TestClient) -> No
     _register(workspace, "mapping-target")
     saved = _set(workspace, {**_RULE, "group_id": "mapping-target"})
     reset = {**_RESET, "expected_revision": saved["revision"]}
-    assert workspace.patch(_PATH, json=reset, headers=_ADMIN).status_code == 200
+    prepared = workspace.post(REVIEWS, json=reset, headers=_WEB).raise_for_status().json()
+    assert prepared["target"] == saved
+    assert "generation" not in prepared
+    assert workspace.get(_PATH, headers=_ADMIN).json() == saved
+    path = f"{REVIEWS}/{prepared['interaction_id']}"
+    response = workspace.post(f"{path}/decision", headers=_WEB, json={"decision": "approve"})
+    assert response.raise_for_status().json()["receipt"] == _DEFAULT
+    assert response.headers["Cache-Control"] == "no-store"
+    assert workspace.get(path, headers=_WEB).json() == response.json()
+    assert workspace.get(_PATH, headers=_ADMIN).json() == _DEFAULT
 
     GroupDeletionHttp(workspace, "mapping-target").complete()
 
@@ -332,14 +370,14 @@ def test_provider_claim_mapping_does_not_grant_admin_access(
     methods = ("GET", "PATCH")
     for method in methods:
         with subtests.test(method=method, phase="before mapping"):
-            assert client.request(method, _PATH, json=_RESET, headers=user).status_code == 403
+            assert client.request(method, _PATH, json=_EMPTY, headers=user).status_code == 403
 
     _register(client, _RULE["group_id"])
     saved = _set(client, {**_RULE, "external_value": "provider-staff"})
 
     for method in methods:
         with subtests.test(method=method, phase="after mapping"):
-            assert client.request(method, _PATH, json=_RESET, headers=user).status_code == 403
+            assert client.request(method, _PATH, json=_EMPTY, headers=user).status_code == 403
             assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
@@ -352,7 +390,7 @@ def test_non_authenticated_or_disabled_mode_cannot_use_resource(
     with _client(mode) as client:
         for method in ("GET", "PATCH"):
             with subtests.test(method=method, mode=mode):
-                response = client.request(method, _PATH, json=_RESET, headers=headers)
+                response = client.request(method, _PATH, json=_EMPTY, headers=headers)
                 assert response.status_code == 401
 
 
@@ -374,13 +412,12 @@ def test_database_read_failure_does_not_return_built_in_default(
     assert response.headers["Cache-Control"] == "no-store"
 
 
-@pytest.mark.parametrize("body", [{"operation": "set", "mappings": []}, _RESET])
+@pytest.mark.parametrize("reset", [False, True])
 def test_write_failure_before_commit_preserves_saved_override(
-    monkeypatch: pytest.MonkeyPatch,
-    body: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch, workspace_settings: APISettings, reset: bool,
 ) -> None:
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(workspace_settings, runtime, [])
     open_session = runtime.database.session
 
     @asynccontextmanager
@@ -394,7 +431,10 @@ def test_write_failure_before_commit_preserves_saved_override(
         _register(client, _RULE["group_id"])
         saved = _set(client, _RULE)
         monkeypatch.setattr(runtime.database, "session", fail_before_commit)
-        response = client.patch(_PATH, json={**body, "expected_revision": saved["revision"]}, headers=_ADMIN)
+        if reset:
+            response = client.post(REVIEWS, json={**_RESET, "expected_revision": saved["revision"]}, headers=_WEB)
+        else:
+            response = client.patch(_PATH, json={**_EMPTY, "expected_revision": saved["revision"]}, headers=_ADMIN)
 
         assert response.status_code == 503
         assert response.json() == _UNAVAILABLE
@@ -404,14 +444,13 @@ def test_write_failure_before_commit_preserves_saved_override(
 
 @pytest.mark.parametrize("revision", [None, 42, "a" * 63, "a" * 65, "A" * 64, "g" * 64, "a" * 64 + "\n"])
 def test_malformed_revision_is_not_a_conflict(client: TestClient, revision: object) -> None:
-    response = client.patch(_PATH, json={**_RESET, "expected_revision": revision}, headers=_ADMIN)
+    response = client.patch(_PATH, json={**_EMPTY, "expected_revision": revision}, headers=_ADMIN)
     assert response.status_code == 422
 
 
 @pytest.mark.parametrize("command", [
     {"operation": "set", "mappings": []},
     {"operation": "edit", "remove": [_RULE]},
-    {"operation": "reset"},
 ])
 def test_stale_command_conflicts_before_validation(client: TestClient, command: dict[str, object]) -> None:
     saved = _set(client)
@@ -467,7 +506,7 @@ def test_request_time_readiness_failure_is_sanitized() -> None:
     )
     factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
-        response = client.patch(_PATH, json=_RESET, headers=_ADMIN)
+        response = client.patch(_PATH, json=_EMPTY, headers=_ADMIN)
 
     assert response.status_code == 503
     assert response.json() == _UNAVAILABLE

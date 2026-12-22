@@ -16,9 +16,11 @@ test.each(['build:setup', 'build:deletion-review'])('%s produces a single self-c
     expect(html).toContain('<script type="module"');
     expect(html).toContain('<meta name="umbod-connector-deletion-review-v1" content="enabled" />');
     expect(html).toContain('/admin/connector-deletion-reviews');
-    expect(html).toContain('<meta name="umbod-action-review-v2" content="enabled" />');
+    expect(html).toContain('<meta name="umbod-action-review-v5" content="enabled" />');
     expect(html).toContain('/admin/action-reviews');
     expect(html).toContain('/decision');
+    expect(html).toContain('delete_portable_target_binding');
+    expect(html).not.toContain('save_portable_bindings');
     expect(html).toContain('<meta name="umbod-personal-oauth-review-v2" content="enabled" />');
     expect(html).toContain('/admin/connector-proposals');
     expect(html).toContain('/admin/connectors/mcp/personal-oauth');

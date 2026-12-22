@@ -38,6 +38,14 @@ export function namespaceReview(namespace_id: string, name: string, revision: nu
   };
 }
 
+export function sourceReview(source_id: string, name: string): Extract<Review, { operation: 'delete_skill_source' }> {
+  return {
+    ...pending(), operation: 'delete_skill_source',
+    target: { source_id, name, configuration_version: 1, publication_version: 0, pending: crypto.randomUUID(), grant_count: 2 },
+    consequences: ['Permanently remove the configuration, pending preview, published snapshot and skill grants.'], receipt: null
+  };
+}
+
 export function completed(): Extract<Review, { operation: 'delete_connector' }> {
   return {
     ...pending(), status: 'completed', mutation: 'completed', next_action: 'none',

@@ -1,4 +1,4 @@
-from typing import Literal, cast
+from typing import cast
 from uuid import UUID, uuid4
 
 from umbod.core.persistence import (
@@ -167,27 +167,12 @@ class DatabaseSkillSourceConfigurationStore:
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
 
-    async def delete(
-        self, source_id: UUID, expected_version: int
-    ) -> Literal[True] | SkillSourceConfigurationFailure | SkillSourceVersionConflict:
-        try:
-            async with self._database.session(
-                mode=TransactionMode.SERIALIZED_WRITE
-            ) as session:
-                row = await get_source_in_session(session, source_id)
-                if isinstance(row, SkillSourceConfigurationFailure):
-                    return row
-                if row.configuration_version != expected_version:
-                    return SkillSourceVersionConflict(
-                        current_configuration_version=row.configuration_version
-                    )
-                await delete_source_in_session(session, row.id)
-        except _STORAGE_ERRORS:
-            return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
-        return True
-
 
 async def delete_source_in_session(session: DatabaseSession, source_id: str) -> None:
     await discard_skill_snapshots(session, source_id)
-    await session.delete(SKILL_SOURCE_TABLE, DeleteQuery(Equals(cast(Field[SkillSourceRow, object], SKILL_SOURCE_ID), source_id)))
+    removed = await session.delete(
+        SKILL_SOURCE_TABLE, DeleteQuery(Equals(cast(Field[SkillSourceRow, object], SKILL_SOURCE_ID), source_id))
+    )
+    if removed != 1:
+        raise PersistenceOperationError("Failed to remove reviewed skill source")
     await discard_skill_grants(session, source_id)

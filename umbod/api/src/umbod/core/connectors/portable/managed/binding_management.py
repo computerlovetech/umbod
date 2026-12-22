@@ -1,6 +1,5 @@
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any, Literal
 from uuid import UUID
 
@@ -46,18 +45,10 @@ class BindingSelection:
     version: UUID
 
 
-class Removal(Enum):
-    CHANGED = "changed"
-    DELETED = "deleted"
-    UNCONFIRMED = "unconfirmed"
-
-
 @dataclass(frozen=True, slots=True)
 class BindingStrategy[Metadata: Model]:
     key: InventoryKind[Any]
     read: Callable[[ReadSession, UUID, PinnedTargets], Awaitable[BindingGroup[Metadata]]]
-    remove: Callable[[BindingSelection], Awaitable[Removal]]
-    consequence: str
 
 
 class BindingManagement[Metadata: Model]:
@@ -91,16 +82,3 @@ class BindingManagement[Metadata: Model]:
             for item in group.declarations:
                 bindings[TargetRef(group.key.kind, item.target_id)] = result.bindings[item.target_id]
         return BindingInventory(scope.pin.revision.revision_id, ready, bindings)
-
-    async def prepare(self, selection: BindingSelection) -> str | Removal:
-        inventory = await self.inspect(selection.connector_id)
-        saved = inventory.bindings.get(selection.target)
-        if inventory.active_revision_id != selection.active_revision_id or not isinstance(saved, SavedBinding) or saved.version != selection.version:
-            return Removal.CHANGED
-        return self._strategies[selection.target.kind].consequence
-
-    async def delete(self, selection: BindingSelection) -> Removal:
-        strategy = self._strategies.get(selection.target.kind)
-        if strategy is None:
-            return Removal.CHANGED
-        return await strategy.remove(selection)

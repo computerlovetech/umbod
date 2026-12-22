@@ -17,6 +17,12 @@ from tests.support.skill_snapshot_persistence import (
     configure_skill_source,
     skill_source_definition,
 )
+from umbod.core.administrator.action_reviews import (
+    ReviewActor,
+    ReviewDecision,
+    SkillSourceReview,
+    create_action_reviews,
+)
 from umbod.core.persistence import (
     AllFields,
     Database,
@@ -216,7 +222,14 @@ async def test_stale_targets_and_saved_receipts_never_authorize_another_write(
     store = DatabaseSkillSourceConfigurationStore(database)
     version = 2 if saved else 1
     if deleted:
-        assert await store.delete(target.id, version) is True
+        reviews = create_action_reviews(database)
+        actor = ReviewActor("reviewer", "issuer")
+        review = await reviews.prepare_workspace_skill_source(target.id, version, actor)
+        assert isinstance(review, SkillSourceReview)
+        result = await reviews.decide_gui(
+            review.interaction_id, actor, ReviewDecision.APPROVE, operation=review.operation
+        )
+        assert isinstance(result, SkillSourceReview) and result.status == "completed"
     else:
         assert isinstance(
             await store.replace(target.id, version, skill_source_definition("next")),

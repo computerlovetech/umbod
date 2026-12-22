@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from fastmcp import Context
@@ -7,26 +8,33 @@ from mcp.types import InputRequiredResult
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.connector_deletion import DeletionRejected
-from umbod.core.administrator.deletion_reviews import ActionReview, Attempt, ReviewActor, ReviewDecision
-from umbod.core.administrator.deletion_reviews.models import PreparedDeletion
+from umbod.core.administrator.action_reviews import ActionReview, Attempt, Reservation, ReviewActor, ReviewDecision
+from umbod.core.administrator.action_reviews.models import PreparedAction
 from umbod.core.administrator.human_interaction import Fresh, Mechanism, Recovered, Requirement, Started
 from umbod.core.callers import CallerSnapshot, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.downstream_mcp.adapters.identity import machine_identity
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorDeletionUnconfirmed
+from umbod.core.connectors.portable.managed.binding_deletion import BindingFailure
+from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletionUnconfirmed
 from umbod.core.filesystem.namespaces import NamespaceDeletionRejection
 from umbod.core.groups import GroupDeletionRejection
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
+from umbod.core.skills.deletion import SourceDeletionFailure
+from umbod.core.system_settings.provider_group_mappings import EffectiveProviderGroupMappings, ProviderGroupMappingsRevisionConflict
 from umbod.mcp.auth.caller import verified_author_context
 from umbod.mcp.elicitation import ConfirmationUnavailable
 from umbod.mcp.elicitation.protocol import BooleanConfirmation, ConfirmationCall, FormResponse, VerifiedResponse
 from umbod.mcp.responses.progress import operation_started
 
-from .deletion_targets import DeletionRequest, binding, prompt
+from .deletion_targets import DeleteSource, DeletionRequest, binding, prompt
 from .review_delivery import ReviewPresentation
-from .services import DeletionServices
+from .services import AdministratorServices, DeletionServices
 
 
-REVIEW_FAILURES = (ManagedConnectorDeletionUnconfirmed, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError)
+REVIEW_FAILURES = (
+    ManagedCatalogUnavailable, ManagedConnectorDeletionUnconfirmed, PinnedPortableSourceUnavailable,
+    PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
+)
 _DECISIONS = {
     FormResponse.ACCEPT: ReviewDecision.APPROVE,
     FormResponse.CANCEL: ReviewDecision.CANCEL,
@@ -79,7 +87,11 @@ class Unconfirmed:
     attempt: Attempt
 
 
-type Delivery = ActionReview | InputRequiredResult | InvalidContinuation | Unconfirmed | GroupDeletionRejection | NamespaceDeletionRejection
+type Delivery = (
+    ActionReview | InputRequiredResult | InvalidContinuation | Unconfirmed
+    | GroupDeletionRejection | NamespaceDeletionRejection | SourceDeletionFailure | BindingFailure
+    | ProviderGroupMappingsRevisionConflict | EffectiveProviderGroupMappings
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,11 +103,15 @@ class DeletionInteraction:
     client_id: str
     call: ConfirmationCall
     presentation: ReviewPresentation
+    require: Callable[[AdministratorPrincipal], None]
 
     @classmethod
     def current(
-        cls, services: DeletionServices, principal: AdministratorPrincipal, request: DeletionRequest,
+        cls, admin: AdministratorServices, principal: AdministratorPrincipal, request: DeletionRequest,
     ) -> "DeletionInteraction":
+        services = admin.deletion
+        require = admin.skill_sources.require if isinstance(request, DeleteSource) else services.confirmation.access.require
+        require(principal)
         caller = services.confirmation.caller(principal)
         call = ConfirmationCall.current()
         if not call.is_direct(request.confirmation):
@@ -104,13 +120,16 @@ class DeletionInteraction:
         presentation = ReviewPresentation(
             services.delivery, request.descriptor, call.context, lambda: _human_credential() and native_eligibility(call),
         )
-        return cls(services, request, caller, actor, client_id, call, presentation)
+        return cls(services, request, caller, actor, client_id, call, presentation, require)
 
     async def begin(self) -> Delivery | DeletionRejected:
         if self.call.is_continuation():
             return await self._resume()
         target = await self.request.prepare(self.services)
-        if isinstance(target, (DeletionRejected, GroupDeletionRejection, NamespaceDeletionRejection)):
+        if isinstance(target, (
+            BindingFailure, DeletionRejected, GroupDeletionRejection, NamespaceDeletionRejection, SourceDeletionFailure,
+            EffectiveProviderGroupMappings, ProviderGroupMappingsRevisionConflict,
+        )):
             return target
         result = await self.services.interactions.begin(
             Requirement.CONFIRMATION, _DeletionLifecycle(self, target), self.presentation,
@@ -154,8 +173,10 @@ class DeletionInteraction:
             decision = _DECISIONS[response.answer] if isinstance(response, VerifiedResponse) else response
             if decision is ReviewDecision.APPROVE:
                 current_client = self.services.delivery.client_id(self.call.context)
-                if current_client != self.client_id or not self.services.confirmation.reauthorize(self.caller):
+                current = self.services.confirmation.reauthorize(self.caller)
+                if current_client != self.client_id or current is False:
                     return ReviewDecision.INVALID
+                self.require(current)
             return decision
 
         if isinstance(response, VerifiedResponse):
@@ -172,7 +193,7 @@ class DeletionInteraction:
 @dataclass(frozen=True, slots=True)
 class _DeletionLifecycle:
     interaction: DeletionInteraction
-    target: PreparedDeletion
+    target: PreparedAction
 
     async def recover(self) -> Recovered[Delivery] | Fresh:
         interaction = self.interaction
@@ -189,7 +210,7 @@ class _DeletionLifecycle:
         reservation = await interaction.services.reviews.reserve(
             self.target, interaction.actor, interaction.client_id, mechanism, challenge,
         )
-        if isinstance(reservation, (GroupDeletionRejection, NamespaceDeletionRejection)):
+        if not isinstance(reservation, Reservation):
             return reservation
         attempt = reservation.attempt
         if not reservation.created or mechanism is not Mechanism.FORM_CONFIRMATION:

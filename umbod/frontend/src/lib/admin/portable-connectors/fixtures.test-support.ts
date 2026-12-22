@@ -20,8 +20,8 @@ export const unconfiguredConnector: PortableConnectorConfiguration = {
   http_authentication: { active_revision_id: revisionPair.expected_active_revision_id, targets: [] },
   revision: 'a'.repeat(64),
   fields: [
-    { name: 'workspace', label: 'Workspace', required: true, min_length: 1, max_length: 80, choices: [] },
-    { name: 'mode', label: 'Mode', required: true, min_length: 1, max_length: 10, choices: ['preview', 'review'] }
+    { name: 'workspace', label: 'Workspace', writeOnly: false, required: true, min_length: 1, max_length: 80, choices: [] },
+    { name: 'mode', label: 'Mode', writeOnly: false, required: true, min_length: 1, max_length: 10, choices: ['preview', 'review'] }
   ],
   configuration: null
 };

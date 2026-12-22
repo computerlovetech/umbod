@@ -6,7 +6,7 @@ import type { PortableConfigurationInput, PortableConnectorConfiguration, Portab
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableRow, type PortableConnectorRow } from '#lib/admin/unified-connectors.js';
 import { portableAccessFailure, portableEligibilityMessage } from './portable-runtime-feedback.js';
-import type { TargetChanges } from './target-editors.js';
+import type { PortableConfigurationChanges } from '#lib/admin/portable-connectors/domain/schemas.js';
 
 export type PreparedConfiguration = PortableConfigurationInput & { expected_revision: string };
 type ConfigurationApi = PortableConnectors['configuration'];
@@ -96,6 +96,12 @@ export class PortableConfigurationState {
     return this.#configuration.status === 'ready' ? this.#configuration.detail.fields : [];
   }
 
+  reviewValue(name: string, value: string): string {
+    const field = this.snapshot?.fields.find((candidate) => candidate.name === name);
+    if (field?.writeOnly !== false || /secret|password|credential|token|client[ _-]?id|api[ _-]?key|private[ _-]?key/i.test(name)) return '••••';
+    return JSON.stringify(value);
+  }
+
   value(field: RuntimeField): string | undefined {
     return this.#draft.value(field);
   }
@@ -119,7 +125,7 @@ export class PortableConfigurationState {
     return this.#configuration.status === 'ready' ? this.#configuration.detail : undefined;
   }
 
-  load = async (): Promise<void> => {
+  load = async (saved = false): Promise<void> => {
     if (this.#request || this.#checkRequest) return;
     this.#check = { status: 'idle' };
     const request = new AbortController();
@@ -127,7 +133,7 @@ export class PortableConfigurationState {
     this.#configuration = { status: 'loading' };
     try {
       const detail = await this.api.get(this.#connector.id, request.signal);
-      if (!request.signal.aborted) this.#accept(detail, 'idle');
+      if (!request.signal.aborted) this.#accept(detail, saved ? 'saved' : 'idle');
     } catch {
       if (!request.signal.aborted) this.#configuration = { status: 'load-error' };
     } finally {
@@ -174,20 +180,22 @@ export class PortableConfigurationState {
     }
   };
 
-  save = async (input: PreparedConfiguration, targets: TargetChanges): Promise<boolean> => {
+  beginReview(): void {
+    this.#check = { status: 'idle' };
+    if (this.#configuration.status === 'ready') this.#configuration = { ...this.#configuration, save: 'idle' };
+  }
+
+  save = async (changes: PortableConfigurationChanges): Promise<boolean> => {
     const current = this.#configuration;
     if (current.status !== 'ready' || this.#request || this.savingDisabled) return false;
     const request = new AbortController();
     this.#request = request;
     this.#check = { status: 'idle' };
-    const settings = this.changed ? { configuration: input.configuration } : {};
     this.#configuration = { ...current, save: 'saving' };
     try {
-      const detail = await this.api.replace(this.#connector.id, {
-        ...settings, expected_revision: input.expected_revision, ...targets
-      }, request.signal);
+      const detail = await this.api.replace(this.#connector.id, changes, request.signal);
       if (request.signal.aborted) return false;
-      if (detail.http_authentication.active_revision_id !== targets.expected_active_revision_id) {
+      if (detail.http_authentication.active_revision_id !== changes.expected_active_revision_id) {
         this.#configuration = { ...current, save: 'stale' };
         return false;
       }

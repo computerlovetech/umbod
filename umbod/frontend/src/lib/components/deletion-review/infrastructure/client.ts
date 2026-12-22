@@ -1,6 +1,7 @@
 import type { z } from 'zod';
+import { defaultMappings } from '#lib/admin/system-settings/domain/provider-group-mappings.js';
 import { HttpError, SchemaValidationError, type Transport, type TransportRequest } from '#lib/admin/infrastructure/http-transport.js';
-import { boundReview, conflictSchema, decisionSchema, prepareSchema, prepareActionSchema, preparedReview, inspectionSchema, referenceSchema, type Inspection, type Preparation, type Decision, type Reference, type Review, type WorkspaceReviews } from '../domain/review.js';
+import { boundReview, conflictSchema, decisionSchema, prepareSchema, prepareActionSchema, prepareResetSchema, type PreparationResult, preparedReview, inspectionSchema, referenceSchema, type Inspection, type Preparation, type Decision, type Reference, type Review, type WorkspaceReviews } from '../domain/review.js';
 
 export const reviewPaths = {
   delete_connector: '/admin/connector-deletion-reviews',
@@ -22,7 +23,17 @@ function reviewPath(reference: Inspection, schema: typeof inspectionSchema | typ
 export class ReviewApi implements WorkspaceReviews {
   constructor(private readonly transport: Transport) {}
 
-  prepare(target: Preparation, signal: AbortSignal): Promise<Review> {
+  prepare(target: Preparation, signal: AbortSignal): Promise<PreparationResult> {
+    if ('mappings' in target) {
+      return this.request(signal, {
+        method: 'POST', path: reviewPaths.action,
+        requestBody: {
+          kind: 'json', schema: prepareResetSchema,
+          value: { operation: 'reset_provider_group_mappings', expected_revision: target.revision }
+        },
+        outputSchema: preparedReview(target).or(defaultMappings)
+      });
+    }
     const action = 'operation' in target;
     return this.request(signal, {
       method: 'POST', path: action ? reviewPaths.action : reviewPaths.delete_connector,
@@ -44,7 +55,7 @@ export class ReviewApi implements WorkspaceReviews {
     });
   }
 
-  private async request(signal: AbortSignal, options: TransportRequest<Review>): Promise<Review> {
+  private async request<T>(signal: AbortSignal, options: TransportRequest<T>): Promise<T> {
     try {
       return await this.transport.request({
         ...options, privateSameOrigin: true, expectedStatus: 200,

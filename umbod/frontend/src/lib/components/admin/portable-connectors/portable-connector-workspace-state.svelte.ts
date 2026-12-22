@@ -93,7 +93,7 @@ export class PortableConnectorWorkspaceState {
       revision?.invalidate();
       const [runtimeCurrent] = await Promise.all([runtime.refresh(), revision?.reload()]);
       return runtimeCurrent && revision?.availability.phase === 'current';
-    }, () => runtime.status === 'loading');
+    }, () => runtime.status === 'loading', api.bindingReviews);
   }
 
   get #configurationBusy(): boolean {

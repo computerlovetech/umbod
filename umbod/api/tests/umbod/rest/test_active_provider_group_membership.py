@@ -15,6 +15,8 @@ from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import in_memory_app_settings
+from tests.umbod.rest.groups.deletion_review_http import REVIEWS
+from umbod.config.defaults import PUBLIC_SITE_ORIGIN
 from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, DeclaredIssuer, GroupMembership, SubjectIdentity
 from umbod.core.callers.membership import GroupMembershipResolver
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCaller
@@ -235,8 +237,11 @@ def test_empty_save_and_reset_both_clear_verified_membership(
     assert _projection(client, user_headers).group_ids == ((),) * 3
 
     _set_mapping(client, admin_headers, _LOCAL_GROUP)
-    reset = {"operation": "reset", "expected_revision": _revision(client, admin_headers)}
-    assert client.patch(_MAPPINGS, headers=admin_headers, json=reset).status_code == 200
+    headers = {**admin_headers, "Origin": PUBLIC_SITE_ORIGIN, "X-Umbod-Web-Request": "1"}
+    reset = {"operation": "reset_provider_group_mappings", "expected_revision": _revision(client, admin_headers)}
+    review = client.post(REVIEWS, headers=headers, json=reset).raise_for_status().json()
+    path = f"{REVIEWS}/{review['interaction_id']}/decision"
+    assert client.post(path, headers=headers, json={"decision": "approve"}).status_code == 200
     assert _projection(client, user_headers).group_ids == ((),) * 3
 
 

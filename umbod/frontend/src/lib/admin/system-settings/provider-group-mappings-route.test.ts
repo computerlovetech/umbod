@@ -8,7 +8,7 @@ const path = '/admin/system-settings/provider-group-mappings';
 const first = { external_value: ' Maintain\n\ufeff', group_id: 'team-a' };
 const second = { ...first, group_id: 'team-b' };
 const saved: ProviderGroupMappings = { mappings: [first, second], source: 'admin_override', revision: 'a'.repeat(64) };
-const cleared: ProviderGroupMappings = { mappings: [], source: 'built_in_default', revision: 'b'.repeat(64) };
+const cleared: ProviderGroupMappings = { mappings: [], source: 'built_in_default', revision: '26b32c57f25fc6fa8254313a10b28e788c23e9377f03ea62c0252c608faefa74' };
 
 class RecordingTransport implements Transport {
   readonly requests: TransportRequest<unknown>[] = [];
@@ -24,27 +24,24 @@ class RecordingTransport implements Transport {
   }
 }
 
-test('uses the mappings resource with explicit replacements and reset, preserving order and literal values', async (): Promise<void> => {
+test('uses the mappings resource with explicit replacements, preserving order and literal values', async (): Promise<void> => {
   const { signal } = new AbortController();
   const set: ProviderGroupMappingsPatch = { operation: 'set', expected_revision: saved.revision, mappings: [second, first] };
   const reversed: ProviderGroupMappings = { source: 'admin_override', mappings: set.mappings, revision: 'c'.repeat(64) };
   const empty: ProviderGroupMappingsPatch = { operation: 'set', expected_revision: reversed.revision, mappings: [] };
   const emptyOverride: ProviderGroupMappings = { source: 'admin_override', mappings: empty.mappings, revision: 'd'.repeat(64) };
-  const reset: ProviderGroupMappingsPatch = { operation: 'reset', expected_revision: emptyOverride.revision };
-  const transport = new RecordingTransport([saved, reversed, emptyOverride, cleared]);
+  const transport = new RecordingTransport([saved, reversed, emptyOverride]);
   const api = new AdminApi(transport).providerGroupMappings;
 
   await expect(api.get(signal)).resolves.toEqual(saved);
   await expect(api.update(set, signal)).resolves.toEqual(reversed);
   await expect(api.update(empty, signal)).resolves.toEqual(emptyOverride);
-  await expect(api.update(reset, signal)).resolves.toEqual(cleared);
   expect(transport.requests.map(({ method, path, signal, requestBody }) => [
     method, path, signal, requestBody?.kind === 'json' ? requestBody.schema.parse(requestBody.value) : undefined
   ])).toEqual([
     ['GET', path, signal, undefined],
     ['PATCH', path, signal, set],
-    ['PATCH', path, signal, empty],
-    ['PATCH', path, signal, reset]
+    ['PATCH', path, signal, empty]
   ]);
 });
 
@@ -54,11 +51,10 @@ test('accepts an empty mapping list before any mappings are saved', async (): Pr
 });
 
 test.each([
-  { operation: 'reset', expected_revision: undefined },
+  { operation: 'reset' },
   { operation: 'set', mappings: [], expected_revision: undefined },
   { operation: 'set', mappings: [], expected_revision: 'A'.repeat(64) },
-  { operation: 'reset', expected_revision: 'a'.repeat(63) },
-  { operation: 'reset', mappings: [] },
+  { operation: 'set', mappings: [], expected_revision: 'a'.repeat(63) },
   { operation: 'set', mappings: [first, first] },
   { operation: 'set', mappings: [{ ...first, group_id: null }] },
   { operation: 'set', mappings: [{ external_value: first.external_value }] },

@@ -10,7 +10,7 @@ description: Transport-independent Agent Skills, snapshot publication, and group
 - [Models](./models.py) — Require DTO identity and description to match SKILL.md, and validate supporting file paths.
 - [Frontmatter](./frontmatter.py) — Validate required SKILL.md frontmatter without rewriting the document or interpreting optional fields.
 - [Ports](./ports.py) — Verify repository access, read one upstream revision, and stage or approve versioned import candidates.
-- [Deletion](./deletion.py) — Bind source deletion to the reviewed configuration, preview, publication and grants; recheck under the write lock.
+- [Deletion](./deletion.py) — Recheck configuration, preview, publication and exact grants before deleting the source in the review transaction.
 - [Source types](./source_types.py) — Register source descriptors, access checks and grant selectors, and project the public discovery list.
 - [Management](./management.py) — Validate source access and coordinate creation and revision-checked replacement before committing changes.
 - [Setup](./setup.py) — Share setup reviews across administrators, validate final settings, and save the receipt and source atomically.

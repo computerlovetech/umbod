@@ -45,9 +45,16 @@ function review<State extends object, Props extends Record<string, unknown>, Han
 function deletionReview(route: keyof typeof reviewPaths): (input: Input) => Render | undefined {
   return review({
     handoff: z.strictObject({
-      operation: route === 'action' ? deletion.shape.operation.exclude(['delete_connector']) : z.literal('delete_connector'),
+      operation: route === 'action'
+        ? deletion.shape.operation.exclude(['delete_connector', 'delete_portable_target_binding', 'reset_provider_group_mappings'])
+          .or(z.enum(['update_connector_configuration', 'update_provider_group_mappings']))
+        : z.literal('delete_connector'),
       result: embedded.extend({ interaction_id: deletion.shape.interactionId })
-    }).transform(({ operation, result }) => ({ operation, id: result.interaction_id })),
+    }).transform(({ operation, result }) => ({
+      operation: operation === 'update_connector_configuration' ? 'delete_portable_target_binding' as const
+        : operation === 'update_provider_group_mappings' ? 'reset_provider_group_mappings' as const : operation,
+      id: result.interaction_id
+    })),
     path: '/api' + reviewPaths[route],
     identifier: deletion.shape.interactionId,
     component: DeletionReview,

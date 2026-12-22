@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
-from tests.support.portable_configuration import save_settings
+from tests.support.portable_configuration import remove_saved_binding, save_settings
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.portable_revision_application import (
     AUTHOR,
@@ -333,7 +333,7 @@ async def test_configure_then_revoke_invalidates_missing_binding_review(
     async def revoke() -> None:
         await scenario.http.put(key, binding)
         version = (await scenario.http.read(key.connector_id)).configured[key.target_id].version
-        await scenario.http.delete_version(key, version)
+        await remove_saved_binding(scenario.database, key, version)
 
     if during_validation:
         scenario.runtime.after_check = revoke

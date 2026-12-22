@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
+from mcp.types import CallToolResult, ElicitRequest, InputRequiredResult
 
 from tests.support.skill_snapshot_persistence import configure_skill_source, preview_skill_snapshot, skill_source_definition
 from umbod.core.persistence import Database
@@ -14,6 +15,7 @@ from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from .test_application import application, application_settings, transport
+from .test_connector_deletion import APPROVE, _unexpected_prompt
 from .test_skill_sources import COMMIT, SOURCES, telemetry as telemetry, verified_identity as verified_identity
 
 
@@ -25,6 +27,7 @@ async def _source_application(
     telemetry: McpTelemetryDependencies,
 ) -> AsyncIterator[tuple[StreamableHttpTransport, ConfiguredSkillSource, DatabaseSkillSnapshotStore]]:
     settings = application_settings()
+    settings.oidc.issuer_url = "https://issuer.example.test"
     sources: list[tuple[ConfiguredSkillSource, DatabaseSkillSnapshotStore]] = []
 
     async def provision(database: Database) -> None:
@@ -70,6 +73,40 @@ async def test_skill_source_deletion_requires_human_approval(telemetry: McpTelem
             assert response.is_error
 
 
+async def test_unverified_caller_cannot_inspect_or_consume_pending_approval(
+    telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with (
+        _source_application(telemetry) as (connection, source, _),
+        Client(connection, elicitation_handler=_unexpected_prompt) as client,
+    ):
+        request = {"request": _delete(source)}
+        pending = await client.session.call_tool("admin_apply", request, allow_input_required=True)
+        assert isinstance(pending, InputRequiredResult) and pending.input_requests
+        key = "admin_delete_skill_source_approval"
+        prompt = pending.input_requests[key]
+        assert isinstance(prompt, ElicitRequest)
+        identifier = prompt.params.message.split("Review ID: ")[1].rstrip(".")
+
+        async def approve() -> CallToolResult:
+            result = await client.session.call_tool(
+                "admin_apply", request, request_state=pending.request_state, input_responses={key: APPROVE},
+            )
+            assert isinstance(result, CallToolResult)
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr("umbod.mcp.administrator.skill_sources.current_administrator_is_verified", lambda: False)
+            inspect = await client.call_tool("admin_inspect", {"request": {
+                "operation": "read_interaction", "interaction_id": identifier,
+            }}, raise_on_error=False)
+            for refused in (inspect, await approve()):
+                assert refused.is_error and "Team skills" not in repr(refused)
+                assert refused.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "verified_administrator_required"
+        assert not (await approve()).is_error
+        assert not await _present(client, source)
+
+
 async def test_replacing_pending_preview_during_confirmation_invalidates_approval(telemetry: McpTelemetryDependencies) -> None:
     async with _source_application(telemetry) as (connection, source, store):
         original = await preview_skill_snapshot(store, source, COMMIT)
@@ -84,6 +121,7 @@ async def test_replacing_pending_preview_during_confirmation_invalidates_approva
             response = await client.call_tool("admin_apply", {"request": _delete(source)}, raise_on_error=False)
             assert len(replacements) == 1 and replacements[0] != original.candidate_id
             assert response.is_error
+            assert response.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "skill_source_changed"
             assert await _present(client, source)
 
 

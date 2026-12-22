@@ -7,11 +7,11 @@ import pytest_asyncio
 from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from umbod.core.administrator.deletion_reviews import (
-    DELETION_REVIEWS, DeletionReviews, NamespaceReceipt, NamespaceReview, Reservation, ReviewActor, ReviewDecision,
-    create_deletion_reviews,
+from umbod.core.administrator.action_reviews import (
+    ACTION_REVIEWS, ActionReviews, NamespaceReceipt, NamespaceReview, Reservation, ReviewActor, ReviewDecision,
+    create_action_reviews,
 )
-from umbod.core.administrator.deletion_reviews.schema import INTERACTION_ID, ReviewRow
+from umbod.core.administrator.action_reviews.schema import INTERACTION_ID, ReviewRow
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace, NamespaceDeletionRejection, PreparedNamespaceDeletion, SharedNamespaceView,
@@ -22,7 +22,7 @@ from umbod.core.persistence import AllFields, Equals, Query, Unordered
 
 _ISSUER = "filesystem"
 _ACTOR = ReviewActor("admin", "identity")
-type Case = tuple[DeletionReviews, SharedNamespaceView]
+type Case = tuple[ActionReviews, SharedNamespaceView]
 
 
 @pytest_asyncio.fixture
@@ -33,7 +33,7 @@ async def case() -> AsyncIterator[Case]:
             CreateSharedNamespace(name="Team", description="Private", groups=[]), _ISSUER,
         )
         assert isinstance(view, SharedNamespaceView)
-        yield create_deletion_reviews(runtime.database, namespace_issuer=_ISSUER), view
+        yield create_action_reviews(runtime.database, namespace_issuer=_ISSUER), view
     finally:
         await runtime.shutdown()
 
@@ -41,7 +41,7 @@ async def case() -> AsyncIterator[Case]:
 @pytest.mark.asyncio
 async def test_workers_recover_one_committed_namespace_receipt(case: Case) -> None:
     reviews, view = case
-    worker = create_deletion_reviews(reviews.database, namespace_issuer=_ISSUER)
+    worker = create_action_reviews(reviews.database, namespace_issuer=_ISSUER)
     pending = await reviews.prepare_workspace_namespace(view.id, view.revision, view.root_revision, _ACTOR)
     assert isinstance(pending, NamespaceReview)
     assert pending.target.model_dump() == {
@@ -70,7 +70,7 @@ async def test_persisted_namespace_review_rejects_mismatched_target_and_receipt(
     await reviews.decide_gui(interaction, _ACTOR, ReviewDecision.APPROVE, operation="delete_namespace")
     async with reviews.database.read_session() as session:
         row = await session.find_one(
-            DELETION_REVIEWS, Query(Equals(INTERACTION_ID, str(interaction)), AllFields(), Unordered()),
+            ACTION_REVIEWS, Query(Equals(INTERACTION_ID, str(interaction)), AllFields(), Unordered()),
         )
     assert row and row.target_key == f"namespace:{view.id}"
     assert ReviewRow.model_validate(row.model_dump()) == row
@@ -91,7 +91,7 @@ async def test_executing_worker_cannot_use_persisted_namespace_issuer_as_authori
     reviews, view = case
     target = await reviews.prepare_namespace(view.id, view.revision, view.root_revision)
     assert isinstance(target, PreparedNamespaceDeletion)
-    worker = create_deletion_reviews(reviews.database)
+    worker = create_action_reviews(reviews.database)
     denied = await worker.reserve(target, _ACTOR, "client", Mechanism.BROWSER_REVIEW, "")
     assert denied == NamespaceDeletionRejection(code="namespace_unavailable")
     reserved = await reviews.reserve(target, _ACTOR, "client", Mechanism.BROWSER_REVIEW, "")

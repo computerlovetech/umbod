@@ -42,7 +42,8 @@ description: Entry points for connector workspaces, setup fields, status and cap
 
 - [Personal OAuth review](../src/lib/components/personal-oauth-review/README.md) — Administrator creation and policy replacement in browser and trusted App hosts; keep one review state per host to prevent repeat decisions.
 
-- [Deletion reviews](domain-components.md#administrator-deletion-reviews) — Shared workspace and standalone reviews for connector, group and namespace deletion.
+- [Deletion reviews](domain-components.md#administrator-deletion-reviews) — Shared workspace and standalone reviews, including portable HTTP binding removal.
+- [PortableConnectorConfiguration](../src/lib/components/admin/portable-connectors/PortableConnectorConfiguration.svelte) — Workspace wizard for settings and authentication, with a single review for all edits when removing bindings.
 
 - [Personal MCP administration](../src/lib/components/admin/personal-mcp-servers/README.md) — Reviews tool revisions with shared cards, activation toggles and a save bar; connector access and tool grants belong to group permissions.
 - [Group permissions composition](../src/lib/components/admin/group-permissions/README.md) — One group selection across permission types; personal connector access and tool permissions are independent.

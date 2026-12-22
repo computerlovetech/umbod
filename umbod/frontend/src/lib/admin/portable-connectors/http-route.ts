@@ -1,5 +1,6 @@
 import { ConnectorInventoryRoute } from '../connector-inventory-api';
 import type { Transport } from '../infrastructure/transport.js';
+import { BindingReviewsRoute } from './binding-reviews-route.js';
 import { credentialFailure } from './credential-failure.js';
 import { portableConnectorRuntimeSchema, type PortableConnectorRuntime } from './domain/schemas.js';
 import {
@@ -20,13 +21,17 @@ function connectorPath(id: string): string {
 }
 
 export class PortableConnectorsRoute implements PortableConnectors {
+  readonly bindingReviews: BindingReviewsRoute;
+
   constructor(
     private readonly transport: Transport,
     readonly configuration: PortableConnectors['configuration'],
     readonly capabilities: PortableCapabilities = new ConnectorCapabilitiesRoute(transport),
     readonly publication: ConnectorPublication = new ConnectorPublicationRoute(transport),
     readonly inventory: PortableConnectors['inventory'] = new ConnectorInventoryRoute(transport)
-  ) {}
+  ) {
+    this.bindingReviews = new BindingReviewsRoute(transport);
+  }
 
   getActiveRevision(id: string, signal: AbortSignal): Promise<PortableActiveRevision> {
     return this.transport.request({

@@ -11,10 +11,10 @@ import pytest_asyncio
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
 from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
-from umbod.core.administrator.deletion_reviews import (
-    DELETION_REVIEWS, DeletionReviews, Review, ReviewActor, ReviewDecision, create_deletion_reviews,
+from umbod.core.administrator.action_reviews import (
+    ACTION_REVIEWS, ActionReviews, Review, ReviewActor, ReviewDecision, create_action_reviews,
 )
-from umbod.core.administrator.deletion_reviews.schema import INTERACTION_ID, RecordedDecision, ReviewPayload
+from umbod.core.administrator.action_reviews.schema import INTERACTION_ID, RecordedDecision, ReviewPayload
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.invocation import ApprovalNonceConsumption, DatabaseApprovalNonceStore
 from umbod.core.permissions import (
@@ -40,7 +40,7 @@ class Case:
     database: Database
     harness: AggregateHarness
     target: PreparedConnectorDeletion
-    reviews: DeletionReviews
+    reviews: ActionReviews
 
 
 async def _prepare(database: Database) -> Case:
@@ -49,7 +49,7 @@ async def _prepare(database: Database) -> Case:
     target = await ConnectorDeletion(database).prepare("downstream_mcp", "alpha")
     if isinstance(target, DeletionRejected):
         pytest.fail(target.value)
-    return Case(database, harness, target, create_deletion_reviews(database))
+    return Case(database, harness, target, create_action_reviews(database))
 
 
 @pytest_asyncio.fixture
@@ -66,7 +66,7 @@ async def test_workspace_reserves_one_browser_review_per_actor_independently_of_
     service = case.reviews
     first, second = await asyncio.gather(
         service.prepare_workspace("downstream_mcp", "alpha", _INITIATOR),
-        create_deletion_reviews(case.database).prepare_workspace("downstream_mcp", "alpha", _INITIATOR),
+        create_action_reviews(case.database).prepare_workspace("downstream_mcp", "alpha", _INITIATOR),
     )
     assert isinstance(first, Review) and first == second
     assert first.mechanism == "browser_review" and first.status == "pending"
@@ -84,7 +84,7 @@ async def test_legacy_browser_payload_without_source_belongs_to_mcp(case: Case) 
     attempt = (await case.reviews.reserve(case.target, _INITIATOR, "", _BROWSER, "")).attempt
     async with case.database.read_session() as session:
         row = await session.find_one(
-            DELETION_REVIEWS, Query(Equals(INTERACTION_ID, str(attempt.interaction_id)), AllFields(), Unordered()),
+            ACTION_REVIEWS, Query(Equals(INTERACTION_ID, str(attempt.interaction_id)), AllFields(), Unordered()),
         )
     assert row
     legacy = ReviewPayload.model_validate_json(row.payload.model_dump_json(exclude={"source"}))
@@ -129,7 +129,7 @@ async def test_workspace_rechecks_non_tool_grants_before_reuse_and_approval(case
 async def test_concurrent_reservations_cannot_start_competing_mechanisms(case: Case) -> None:
     requests = await asyncio.gather(
         case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, ""),
-        create_deletion_reviews(case.database).reserve(case.target, _INITIATOR, _CLIENT, _FORM, "challenge"),
+        create_action_reviews(case.database).reserve(case.target, _INITIATOR, _CLIENT, _FORM, "challenge"),
     )
     assert sum(request.created for request in requests) == 1
     assert requests[0].attempt == requests[1].attempt
@@ -156,7 +156,7 @@ async def test_shared_gui_decisions_commit_one_outcome_with_actual_decider(case:
     assert len(await case.harness.events.list_after(0, 100)) == before + (first.status == "completed")
     async with case.database.read_session() as session:
         row = await session.find_one(
-            DELETION_REVIEWS, Query(Equals(INTERACTION_ID, str(attempt.interaction_id)), AllFields(), Unordered()),
+            ACTION_REVIEWS, Query(Equals(INTERACTION_ID, str(attempt.interaction_id)), AllFields(), Unordered()),
         )
     assert row and row.action.initiator == _INITIATOR
     assert isinstance(row.action.decision, RecordedDecision)
@@ -183,11 +183,11 @@ async def test_native_lookup_requires_issued_challenge_and_bound_identity_and_ha
     approve.assert_not_called()
     results = await asyncio.gather(*(
         reviews.decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, approve)
-        for reviews in (service, create_deletion_reviews(case.database))
+        for reviews in (service, create_action_reviews(case.database))
     ))
     approve.assert_called_once_with()
     assert not await DatabaseApprovalNonceStore(case.database).consume(nonce)
-    recovered = await create_deletion_reviews(case.database).native("issued", _INITIATOR, _CLIENT)
+    recovered = await create_action_reviews(case.database).native("issued", _INITIATOR, _CLIENT)
     assert recovered and recovered.review in results
     assert recovered.review.status == "completed"
     assert await service.decide_native(recovered, _APPROVE) is None
@@ -326,7 +326,7 @@ async def test_rollback_restores_both_connector_and_pending_review(case: Case) -
     failing = Mock(spec=Database)
     failing.session.side_effect = fail_before_commit
     with pytest.raises(PersistenceOperationError, match="transaction aborted"):
-        await create_deletion_reviews(failing).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
+        await create_action_reviews(failing).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     assert await case.reviews.inspect(attempt.interaction_id) == attempt.review
     assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
 
@@ -334,7 +334,7 @@ async def test_rollback_restores_both_connector_and_pending_review(case: Case) -
 @pytest.mark.asyncio
 async def test_new_services_recover_handoff_and_committed_receipt_without_deleting_replacement(case: Case) -> None:
     attempt = (await case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")).attempt
-    deciding = create_deletion_reviews(case.database)
+    deciding = create_action_reviews(case.database)
     assert await deciding.inspect(attempt.interaction_id) == attempt.review
     await deciding.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     replacement = await _prepare(case.database)

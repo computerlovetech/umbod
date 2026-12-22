@@ -6,7 +6,7 @@ from umbod_sdk.connectors.api.targets import TargetKindId, TargetRef
 
 from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.managed.binding_management import (
-    BindingGroup, BindingManagement, BindingSelection, BindingStrategy, Removal, SavedBinding,
+    BindingGroup, BindingManagement, BindingStrategy, SavedBinding,
 )
 from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY, ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.pinned_source import EffectivePortablePin, PinnedTargets
@@ -24,7 +24,7 @@ class _LookupMetadata(Model):
 
 
 @pytest.mark.asyncio
-async def test_binding_management_qualifies_identical_ids_and_routes_removal(catalog_database: Database) -> None:
+async def test_binding_management_qualifies_identical_ids(catalog_database: Database) -> None:
     connector, revision = uuid4(), uuid4()
     left = replace(HTTP_INVENTORY, kind=TargetKindId("lookup"))
     right = replace(HTTP_INVENTORY, kind=TargetKindId("search"))
@@ -32,7 +32,6 @@ async def test_binding_management_qualifies_identical_ids_and_routes_removal(cat
     targets = TargetInventory((left.group((declaration,), ""), right.group((declaration,), "")))
     scope = PinnedTargets(EffectivePortablePin(DraftReceipt(uuid4(), revision, "0" * 64), "default"), targets)
     inventory = InventoryRegistry((left, right))
-    removed: list[tuple[TargetKindId, BindingSelection]] = []
 
     async def find(session: ReadSession, identifier: UUID) -> PinnedTargets:
         assert identifier == connector
@@ -46,11 +45,7 @@ async def test_binding_management_qualifies_identical_ids_and_routes_removal(cat
             )
             return BindingGroup(ready, {"shared": binding})
 
-        async def remove(selection: BindingSelection) -> Removal:
-            removed.append((kind, selection))
-            return Removal.DELETED
-
-        return BindingStrategy(left if kind == left.kind else right, read, remove, f"Remove {kind}")
+        return BindingStrategy(left if kind == left.kind else right, read)
 
     first, second = uuid4(), uuid4()
     lookup = strategy(left.kind, first, True, _LookupMetadata(region="east"))
@@ -63,8 +58,4 @@ async def test_binding_management_qualifies_identical_ids_and_routes_removal(cat
     assert not report.ready and tuple(report.bindings) == targets.references
     saved = report.bindings[TargetRef(right.kind, "shared")]
     assert isinstance(saved, SavedBinding) and saved.metadata == _SearchMetadata(index="catalog")
-    selected = BindingSelection(connector, revision, TargetRef(right.kind, "shared"), second)
-    assert await management.prepare(replace(selected, version=first)) is Removal.CHANGED
-    assert await management.prepare(selected) == "Remove search"
-    assert await management.delete(selected) is Removal.DELETED
-    assert removed == [(right.kind, selected)]
+    assert saved.version == second

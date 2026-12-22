@@ -15,9 +15,9 @@ description: Shared administrator tool composition, authorization and operation 
 - [personal_oauth.py](./personal_oauth.py) — Safe policy, setup evidence and next actions for personal OAuth inspection and checks.
 - [personal_oauth_operations.py](./personal_oauth_operations.py) — Matches local OAuth readiness to the registered installation and policy revision, guards explicit checks and guides recovery.
 - [personal_tools.py](./personal_tools.py) — Administrator review and revision-checked activation of discovered personal MCP contracts.
-- [confirmation.py](./confirmation.py) — Caller-bound human approval and authorization recheck for direct administrator changes.
-- [human_interaction.py](./human_interaction.py) — Shared namespace, group and connector deletion delivery, caller identity checks and native continuation recovery.
-- [deletion_targets.py](./deletion_targets.py) — Exact namespace, group and connector requests, preparation, native bindings and prompts.
+- [confirmation.py](./confirmation.py) — Caller identity and authorization recheck for direct administrator changes.
+- [human_interaction.py](./human_interaction.py) — Shared deletion delivery, caller identity checks and native continuation recovery.
+- [deletion_targets.py](./deletion_targets.py) — Mapping reset and deletion requests, preparation, native bindings and prompts.
 - [downstream.py](./downstream.py) — Anonymous endpoint checks, local authentication status and guarded shared capability discovery.
 - [publication.py](./publication.py) — Publication readiness and native and downstream publication through the shared publishers.
 - [portable.py](./portable.py) — Combines portable readiness and publication with shared capability inspection and atomic tool, connector description and exposure changes.
@@ -27,9 +27,9 @@ description: Shared administrator tool composition, authorization and operation 
 - [services.py](./services.py) — Injected application services shared by administrator handlers.
 - [operation_facade.py](./operation_facade.py) — Principal capture, common failures and progress for the three administrator tools.
 - [grants.py](./grants.py) — Registration-bound grant snapshots and changes using shared application services.
-- [provider_group_mappings.py](./provider_group_mappings.py) — Administrator access, indexed mapping errors and caller-bound approval for deleting the reviewed override.
+- [provider_group_mappings.py](./provider_group_mappings.py) — Administrator access, observed groups, mapping updates and indexed errors.
 - [group_operations.py](./group_operations.py) — Group creation, metadata updates and group deletion rejection guidance.
-- [operation_inputs.py](./operation_inputs.py) — Shared request base and personal tool and internal exposure inputs.
+- [operation_inputs.py](./operation_inputs.py) — Shared request base, skill source, personal tool and internal exposure inputs.
 - [envelopes.py](./envelopes.py) — Shared result envelopes for administrator operations and connector setup.
 - [operation_results.py](./operation_results.py) — Connector configuration and publication state shared by inspection and write results.
 - [gateway.py](./gateway.py) — Independent administrator and portable authoring providers with caller-specific setup schemas and private invocation handling.

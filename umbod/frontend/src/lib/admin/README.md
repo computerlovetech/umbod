@@ -66,7 +66,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [tool-output-schema.test.ts](./tool-output-schema.test.ts) — Output schema tests.
 - [filesystem](./filesystem/README.md) — Root filesystem access administration.
 - [Boolean system settings](./system-settings/boolean-setting-route.ts) — Validated namespace reads and revision-checked edits for deletion approval, filesystem MCP access and portable authoring.
-- [Provider group mappings](./system-settings/provider-group-mappings-route.ts) — Validated read, set, and reset operations for stored OAuth claim-to-group mappings.
+- [Provider group mappings](./system-settings/provider-group-mappings-route.ts) — Validated reads and replacements of OAuth claim-to-group mappings.
 - [groups](./groups/README.md) — Shared group catalogue.
 - [Agent tokens](./agent-tokens/README.md) — Public MCP agent token lifecycle contracts and HTTP adapter.
 - [Skill sources](./skill-sources/README.md) — GitHub source settings, revision-checked saves, and editor state.

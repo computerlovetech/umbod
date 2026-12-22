@@ -9,7 +9,7 @@
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
-  import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
+  import DeletionModal from '#lib/components/deletion-review/DeletionModal.svelte';
   import SetupProgress from '#lib/components/admin/shared/SetupProgress.svelte';
   import { openNativeDialog } from '#lib/components/shared/dialogs/native-dialog.js';
   import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';
@@ -30,8 +30,6 @@
   const pageTitleId = `${dialogTitleId}-page`;
   const newSourceButtonId = `${dialogTitleId}-new`;
   const deleteTitleId = `${dialogTitleId}-delete`;
-  const deleteDescriptionId = `${deleteTitleId}-description`;
-  const verifyDeleteId = `${deleteTitleId}-verify`;
   const setupSteps = ['Configure source', 'Review skills', 'Publish'];
   const publicSteps = ['Source type', ...setupSteps];
   const appSteps = ['Source type', 'Connect GitHub App', ...setupSteps];
@@ -116,13 +114,9 @@
     (button || document.getElementById(pageTitleId))?.focus({ preventScroll: true });
   }
 
-  async function handleDeleteAction(id: string, action: () => void | Promise<void>): Promise<void> {
-    await action();
+  async function finishDeletion(id: string, notice?: string): Promise<void> {
+    await state.finishDeletion(notice);
     if (state.screen.kind === 'list') await focusAfterDelete(id);
-    else if (state.screen.kind === 'delete' && state.screen.uncertain) {
-      await tick();
-      document.getElementById(verifyDeleteId)?.focus({ preventScroll: true });
-    }
   }
 
   function editButtonId(id: string): string {
@@ -218,27 +212,12 @@
 
 {#if !state.access && state.screen.kind === 'delete'}
   {@const target = state.screen.target}
-  {@const deleting = state.pending === 'delete'}
-  {@const cancel = (): Promise<void> => handleDeleteAction(target.id, state.cancelDelete)}
-  <ModalShell title="Delete skill source?" titleId={deleteTitleId} descriptionId={deleteDescriptionId} close={cancel} closeDisabled={deleting} role="alertdialog">
-    <div class="modal-content">
-      <div id={deleteDescriptionId} class="delete-description">
-        <p><strong>{target.draft.name}</strong><br />{target.draft.repository_url}</p>
-        <p>This permanently removes the source and any skills published from it. The GitHub repository is not affected.</p>
-      </div>
-      {#if state.screen.uncertain}
-        <p class="admin-message admin-message-error" role="alert">Could not confirm deletion. Refresh the source list before trying again.</p>
-      {/if}
-      <div class="delete-actions">
-        <Button variant="secondary" data-dialog-cancel disabled={deleting} onclick={cancel}>Cancel</Button>
-        {#if state.screen.uncertain}
-          <Button id={verifyDeleteId} onclick={() => handleDeleteAction(target.id, state.verifyDeletion)}>Refresh source list</Button>
-        {:else}
-          <LoadingButton variant="danger" label="Delete source" loadingLabel="Deleting source" loading={deleting} onclick={() => handleDeleteAction(target.id, state.confirmDelete)} />
-        {/if}
-      </div>
-    </div>
-  </ModalShell>
+  <DeletionModal
+    target={{ operation: 'delete_skill_source', source_id: target.id, expected_configuration_version: target.revision }}
+    onclose={() => finishDeletion(target.id)}
+    ondeleted={() => finishDeletion(target.id, 'Skill source permanently deleted.')}
+    onstale={(message: string) => finishDeletion(target.id, message)}
+  />
 {:else if !state.access && state.screen.kind === 'sync'}
   {@const source = state.screen.source}
   {@const close = (): Promise<void> => closeSync(source.id)}
@@ -356,7 +335,7 @@
             </Button>
           {/if}
           {#if item.type === 'github' && state.canDelete}
-            <Button id={deleteButtonId(item.id)} variant="danger" iconOnly aria-label={`Delete ${item.draft.name}`} tooltip="Delete skill source" onclick={() => state.requestDelete(item.id)}>
+            <Button id={deleteButtonId(item.id)} variant="danger" iconOnly aria-label={`Delete ${item.draft.name}`} tooltip="Delete skill source" aria-haspopup="dialog" onclick={() => state.requestDelete(item.id)}>
               <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
             </Button>
           {/if}
@@ -394,10 +373,6 @@
 {/snippet}
 
 <style>
-  .delete-description { overflow-wrap: anywhere; }
-  .delete-description p { margin: 0; }
-  .delete-description p + p { margin-top: .75rem; }
-  .delete-actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
   .modal-content { display: grid; gap: 1.25rem; min-height: 0; overflow-y: auto; padding: 1rem .25rem .25rem; scroll-padding: .25rem; }
   h3 { font-size: 1.125rem; margin: 0 0 .75rem; }
   .source-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .625rem; }

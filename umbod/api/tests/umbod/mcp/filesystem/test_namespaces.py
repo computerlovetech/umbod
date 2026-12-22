@@ -8,7 +8,7 @@ from jsonschema import ValidationError
 
 from tests.support.fastmcp_applications import CheckedToolSchemas
 
-from umbod.core.administrator.deletion_reviews import NamespaceReview, ReviewActor, ReviewDecision, create_deletion_reviews
+from umbod.core.administrator.action_reviews import NamespaceReview, ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem.namespace import ROOT_ID
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SaveSharedNamespace
@@ -160,7 +160,7 @@ async def test_mcp_discovery_drops_only_the_deleted_shared_namespace(
         before_ids = {entry["id"] for entry in before.structured_content["result"]["namespaces"]}
         assert {str(target.id), str(other.id)} <= before_ids
 
-        reviews = create_deletion_reviews(filesystem.database, namespace_issuer="https://issuer")
+        reviews = create_action_reviews(filesystem.database, namespace_issuer="https://issuer")
         actor = ReviewActor(subject="admin", issuer="https://issuer")
         review = await reviews.prepare_workspace_namespace(target.id, target.revision, target.root_revision, actor)
         assert isinstance(review, NamespaceReview)

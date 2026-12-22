@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from umbod.core.administrator import AdministratorChanges, AdministratorDiscovery, AdministratorInspection
 
 from umbod.core.administrator.connector_deletion import ConnectorDeletion
-from umbod.core.administrator.deletion_reviews import DeletionReviews
+from umbod.core.administrator.action_reviews import ActionReviews
 from umbod.core.administrator.human_interaction import HumanInteractionService
 
 from umbod.core.connectors.portable.managed.binding_management import BindingManagement
@@ -33,7 +33,7 @@ type ListGitHubAppConnections = Callable[[], Awaitable[tuple[GitHubAppConnection
 class DeletionServices:
     connectors: ConnectorDeletion
     confirmation: AdministratorConfirmation
-    reviews: DeletionReviews
+    reviews: ActionReviews
     interactions: HumanInteractionService
     delivery: ReviewDelivery
 
@@ -53,7 +53,6 @@ class AdministratorServices:
     deletion: DeletionServices
     setup: ConnectorSetup
     bindings: BindingManagement[BindingMetadata]
-    confirmation: AdministratorConfirmation
     grants: AdministratorGrantOperations
     provider_group_mappings: AdministratorProviderGroupMappings
     skill_sources: SkillSourceOperations

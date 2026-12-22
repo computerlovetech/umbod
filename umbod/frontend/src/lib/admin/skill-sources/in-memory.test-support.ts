@@ -1,7 +1,7 @@
 import type { CollectionPage, PageRequest } from '#lib/collection-page.js';
 import { InMemoryPages } from '#lib/collection-page.test-support.js';
 import { HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
-import { skillSourceDefinitionSchema, type DeleteSkillSource, type ReplaceSkillSource, type SkillSource, type SkillSourceDefinition, type SkillSourceListItem } from './domain/schemas.js';
+import { skillSourceDefinitionSchema, type ReplaceSkillSource, type SkillSource, type SkillSourceDefinition, type SkillSourceListItem } from './domain/schemas.js';
 import type { SkillSourceDescriptor } from './domain/source-types.js';
 import type { SkillSources } from './port.js';
 
@@ -51,16 +51,6 @@ export class InMemorySkillSources implements SkillSources {
     }
     const same = JSON.stringify({ ...definition, name: definition.name.trim() }) === JSON.stringify({ name, type, config });
     return this.#store(id, same ? configuration_version : configuration_version + 1, definition);
-  }
-
-  delete(id: string, command: DeleteSkillSource): Promise<void> {
-    const source = this.#sources.get(id);
-    if (!source) return Promise.reject(missingSource());
-    if (source.configuration_version !== command.expected_configuration_version) {
-      return Promise.reject(new HttpError(409, 'Conflict', { detail: { code: 'skill_source_version_conflict', current_configuration_version: source.configuration_version } }));
-    }
-    this.#sources.delete(id);
-    return Promise.resolve();
   }
 
   #store(id: string, revision: number, definition: SkillSourceDefinition): SkillSource {

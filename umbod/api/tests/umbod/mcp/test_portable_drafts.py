@@ -42,6 +42,7 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from tests.support.configuration import in_memory_app_settings
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
+from umbod.core.administrator.action_reviews import ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.administrator.operations import AdministratorAccess
 from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service, create_agent_credential_verifier
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
@@ -1503,7 +1504,8 @@ async def test_portable_binding_administration(monkeypatch: pytest.MonkeyPatch, 
             assert _payload(response)["result"]["result"] == {"connector": connector, "target": target, "deleted": True}
             assert not after["bindings_ready"] and after["targets"][0]["binding"] == {"status": "missing"}
         elif decision == "replace":
-            assert response.is_error and after["targets"][0]["binding"]["version"] != version
+            assert _failure(response)["error"]["code"] == "portable_binding_changed"
+            assert after["targets"][0]["binding"]["version"] != version
         else:
             assert response.is_error and after == report
 
@@ -2236,8 +2238,24 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         assert _payload(await client.call_tool(_INSPECT, inspect))["result"]["result"]["setup"] == "not_available"
         await harness.set_enabled(True)
         assert reread_submission == {**submitted, "eligible_target_ids": []}
-        key = PortableHttpAuthenticationKey(managed_id, UUID(submitted["active_revision_id"]), "tracker")
-        await bindings.delete_version(key, (await bindings.read(managed_id)).configured["tracker"].version)
+        monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: descriptor.marker)
+        saved_target, = _payload(inspected)["result"]["result"]["targets"]
+        removal = {"request": {
+            "operation": "update_connector_configuration", "connector": reference,
+            "delete_portable_target_binding": {
+                "target": saved_target["target"], "expected_active_revision_id": submitted["active_revision_id"],
+                "expected_binding_version": saved_target["binding"]["version"],
+            },
+        }}
+        handoff = _payload(await client.call_tool(_APPLY, removal))["result"]
+        assert handoff["operation"] == "update_connector_configuration"
+        identifier = handoff["result"]["interaction_id"]
+        assert handoff["result"]["review_url"] == f"http://127.0.0.1:3197/api/admin/action-reviews/{identifier}/review"
+        assert _payload(await client.call_tool(_APPLY, removal))["result"] == handoff
+        await create_action_reviews(harness.database).decide_gui(
+            UUID(identifier), ReviewActor(subject="reviewer", issuer="example"), ReviewDecision.APPROVE,
+            operation="delete_portable_target_binding",
+        )
         attention = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}})
         assert _payload(attention)["result"]["result"]["status"] == "needs_attention"
         assert _payload(attention)["result"]["result"]["reason"] == "binding_changed"
@@ -2245,8 +2263,12 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         assert corrected_origin not in repr(attention)
         private_logs = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") in {_APPLY, _INSPECT}]
         assert private_logs
-        for forbidden in (pending["review_url"], pending["setup_id"], target["origin"], arguments["idempotency_key"], _CLIENT_ID, _PRIVATE_SOURCE):
+        for forbidden in (identifier, pending["review_url"], pending["setup_id"], target["origin"], arguments["idempotency_key"], _CLIENT_ID, _PRIVATE_SOURCE):
             assert forbidden not in repr(private_logs)
+        receipt = await client.call_tool(_INSPECT, {"request": {"operation": "read_interaction", "interaction_id": identifier}})
+        review = _payload(receipt)["result"]["result"]
+        assert review["operation"] == "delete_portable_target_binding" and review["status"] == "completed"
+        assert review["receipt"] == {"connector": reference, "target": saved_target["target"], "deleted": True}
 
 
 async def test_packaged_setup_unreadable_switch_is_not_a_missing_receipt(
@@ -2299,8 +2321,13 @@ async def test_packaged_setup_hides_portable_operations_and_returns_same_denial_
         assert _ADMIN_TOOLS <= tools.keys()
         assert _NAMES.isdisjoint(tools)
         assert "http_targets" not in repr(tools[_APPLY])
-        assert "ready" in repr(tools[_INSPECT].output_schema)
-        assert "binding_changed" not in repr(tools[_INSPECT].output_schema)
+        output = Draft202012Validator(tools[_INSPECT].output_schema)
+        setup = {"setup_id": str(uuid4()), "expires_at": "2030-01-01T00:00:00Z"}
+        attention = {**setup, "status": "needs_attention", "next_action": "Inspect configuration."}
+        for operation in ("read_setup", "recover_setup"):
+            assert output.is_valid({"result": {"operation": operation, "result": {**setup, "status": "ready"}}})
+            assert output.is_valid({"result": {"operation": operation, "result": {**attention, "reason": "expired"}}})
+            assert not output.is_valid({"result": {"operation": operation, "result": {**attention, "reason": "binding_changed"}}})
         schema = tools[_APPLY].input_schema
         assert set(_proposal_operations(schema)) == {"create", "configure"}
         validator = Draft202012Validator(schema, format_checker=FormatChecker())

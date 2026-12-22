@@ -6,6 +6,7 @@ import pytest
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.skill_snapshot_persistence import (
     configure_skill_source,
+    delete_skill_source,
     preview_skill_snapshot,
     skill_source_snapshot,
 )
@@ -76,11 +77,10 @@ async def test_sqlite_delete_remains_durable_when_candidate_approval_races(
             PublishedSkillSnapshot,
         )
         pending = await preview_skill_snapshot(store, source, "pending")
-        config = DatabaseSkillSourceConfigurationStore(first.database)
         concurrent_store = DatabaseSkillSnapshotStore(second.database)
 
         removed, approval = await gather(
-            config.delete(source.id, source.configuration_version),
+            delete_skill_source(first.database, source.id, source.configuration_version),
             concurrent_store.approve_candidate(source_id, pending.candidate_id),
         )
         assert removed is True

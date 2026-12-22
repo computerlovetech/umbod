@@ -1,8 +1,14 @@
+from umbod.core.administrator.action_reviews import (
+    MappingResetReview,
+    ReviewActor,
+    ReviewDecision,
+    create_action_reviews,
+)
+from umbod.core.persistence import Database
 from umbod.core.system_settings.provider_group_mappings import (
     EffectiveProviderGroupMappings,
     ProviderGroupMappings,
     ProviderGroupMappingsService,
-    ResetProviderGroupMappings,
     SetProviderGroupMappings,
 )
 
@@ -20,8 +26,12 @@ async def set_mappings(
     return result
 
 
-async def reset_mappings(service: ProviderGroupMappingsService, saved: EffectiveProviderGroupMappings) -> None:
-    result = await service.update(
-        _ADMIN, ResetProviderGroupMappings(operation="reset", expected_revision=saved.revision)
+async def reset_mappings(database: Database, saved: EffectiveProviderGroupMappings) -> None:
+    reviews = create_action_reviews(database)
+    actor = ReviewActor(_ADMIN, "issuer")
+    pending = await reviews.prepare_workspace_mapping_reset(saved.revision, actor)
+    assert isinstance(pending, MappingResetReview) and pending.target == saved
+    result = await reviews.decide_gui(
+        pending.interaction_id, actor, ReviewDecision.APPROVE, operation="reset_provider_group_mappings",
     )
-    assert isinstance(result, EffectiveProviderGroupMappings)
+    assert isinstance(result, MappingResetReview) and result.status == "completed"

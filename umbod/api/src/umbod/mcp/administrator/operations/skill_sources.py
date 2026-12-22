@@ -1,13 +1,11 @@
 from typing import Literal
-from uuid import UUID
 
 from pydantic import Field
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.skills.configuration import ConfigurationVersion
 from umbod.core.skills.source_types import SKILL_SOURCE_TYPES, SkillSourceTypeList
 from umbod.core.skills.summaries import SkillSyncPreviewResponse
-from umbod.mcp.administrator.operation_inputs import OperationInput
+from umbod.mcp.administrator.operation_inputs import OperationInput, SavedSource, VersionedSource
 from umbod.mcp.administrator.registry import Interaction, change, discover, inspect
 from umbod.mcp.administrator.services import AdministratorServices
 from umbod.mcp.administrator.skill_sources import SkillSourcePage, SkillSourceReport
@@ -23,16 +21,8 @@ class ListSkillSources(OperationInput):
     limit: int = Field(default=20, strict=True, ge=1, le=100, description="Maximum number of source identities to return.")
 
 
-class SavedSource(OperationInput):
-    source_id: UUID = Field(description="Exact saved source UUID from list_skill_sources.")
-
-
 class ReadSkillSource(SavedSource):
     operation: Literal["read_skill_source"] = Field(description="Read saved configuration and the last publication, not a pending preview or skill files.")
-
-
-class VersionedSource(SavedSource):
-    expected_configuration_version: ConfigurationVersion = Field(description="Current source.configuration_version from read_skill_source.")
 
 
 class PreviewSkillSource(VersionedSource):

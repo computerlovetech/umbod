@@ -90,7 +90,6 @@ from umbod.core.permissions.factories import create_existing_group_permission_pa
 from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.signals import SignalPublisher
-from umbod.core.skills.deletion import SkillSourceDeletion
 from umbod.core.skills.grant_catalogue_store import DatabaseSkillGrantCatalogueReader
 from umbod.core.skills.setup import SkillSourceSetup
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
@@ -121,7 +120,7 @@ from .downstream import DownstreamOperations
 from .grants import AdministratorGrantOperations
 from .group_operations import AdministratorGroupOperations
 from .review_delivery import ReviewDelivery
-from umbod.core.administrator.deletion_reviews import create_deletion_reviews
+from umbod.core.administrator.action_reviews import create_action_reviews
 from umbod.core.tool_exposure import BuiltinProvider, ExposureDefaults, ExposureMode
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
 from umbod.core.system_settings.provider_group_mappings import create_provider_group_mappings_service
@@ -451,21 +450,20 @@ async def _register_administrator_operations(
         publication=PublicationOperations(publishers, publishing),
         deletion=DeletionServices(
             ConnectorDeletion(database), administrator_confirmation,
-            create_deletion_reviews(database, namespace_issuer=identity.filesystem_issuer),
+            create_action_reviews(database, namespace_issuer=identity.filesystem_issuer),
             interactions, delivery,
         ),
         setup=setup,
         bindings=BindingManagement(database, MANAGED_TARGETS, find_pinned_targets, http_binding_management(http_store)),
-        confirmation=administrator_confirmation,
         provider_group_mappings=AdministratorProviderGroupMappings(
             access, ObservedGroupSearchService(directory, identity.directory_issuer, identity.permission_group_claim),
-            create_provider_group_mappings_service(database), administrator_confirmation,
+            create_provider_group_mappings_service(database),
         ),
         grants=grants,
         list_github_app_connections=list_github_app_connections,
         skill_sources=SkillSourceOperations(
             access, DatabaseSkillSourceConfigurationStore(database), DatabaseSkillSnapshotStore(database),
-            open_skill_reader, SkillSourceDeletion(database), SkillSourceSetup(database, utc_now), setup.workspace_origin,
+            open_skill_reader, SkillSourceSetup(database, utc_now), setup.workspace_origin,
         ),
         downstream=DownstreamOperations(
             access, queries, downstream.personal_oauth_setup, personal_oauth_redirect_uri,

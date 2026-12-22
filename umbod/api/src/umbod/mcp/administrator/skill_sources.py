@@ -9,7 +9,6 @@ from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.responses import RetryAdvice
 from umbod.core.skills.configuration import SkillSourceConfigurationFailure
-from umbod.core.skills.deletion import SkillSourceDeletion
 from umbod.core.skills.ports import SkillSnapshotStore, SkillSourceAccessChecker, SkillSourceConfigurationStore, SkillSourceReader
 from umbod.core.skills.setup import SkillSourceSetup
 from umbod.core.skills.sources import SkillImportConflict, SkillSourceReadFailure
@@ -74,7 +73,6 @@ class SkillSourceOperations:
     sources: SkillSourceConfigurationStore
     snapshots: SkillSnapshotStore
     open_reader: OpenSkillReader
-    deletion: SkillSourceDeletion
     setup: SkillSourceSetup
     workspace_origin: str
 

@@ -16,6 +16,7 @@ from umbod.core.persistence import (
     Database,
     Field,
     IntegerCodec,
+    PersistenceDecodingError,
     JsonValueCodec,
     KeyCodec,
     RowCodec,
@@ -27,8 +28,10 @@ from umbod.core.system_settings import SettingsStorageUnavailable
 from tests.support.provider_group_mappings import reset_mappings, set_mappings
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
-    ResetProviderGroupMappings,
+    PreparedMappingReset,
     create_provider_group_mappings_service,
+    prepare_mapping_reset_in_session,
+    reset_prepared_mappings_in_session,
 )
 from umbod.core.system_settings.provider_group_mappings.schema import (
     MAPPINGS_IDENTITY,
@@ -105,7 +108,7 @@ async def test_captures_only_saved_rules_until_reset(database: Database) -> None
     assert _resolved_groups(await source.capture()) == {"another-team"}
     assert _resolved_groups(before_save) == set()
 
-    await reset_mappings(admin, saved)
+    await reset_mappings(database, saved)
     assert _resolved_groups(await source.capture()) == set()
 
 
@@ -140,10 +143,28 @@ async def test_missing_mapping_target_preserves_other_targets_for_same_value(dat
 
 
 @pytest.mark.asyncio
+async def test_legacy_mappings_with_missing_target_can_be_reviewed_and_reset(database: Database) -> None:
+    await _write_raw_row(database, [_RULE.model_dump()])
+    admin = create_provider_group_mappings_service(database)
+    saved = await admin.get(_ADMINISTRATOR)
+    assert saved.mappings == (_RULE,)
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        target = await prepare_mapping_reset_in_session(session, saved.revision)
+        assert target == PreparedMappingReset(override=saved, generation="legacy")
+        result = await reset_prepared_mappings_in_session(session, target)
+    assert result == await admin.get(_ADMINISTRATOR)
+    assert result.mappings == ()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "payload",
     [
         None,
+        {"mappings": []},
+        {"generation": "legacy", "mappings": []},
+        {"generation": "00000000-0000-1000-8000-000000000001", "mappings": []},
+        {"generation": "00000000-0000-4000-8000-000000000001", "mappings": [], "extra": True},
         {"mappings": [{**_RULE.model_dump(), "issuer": _ISSUER, "claim": "groups"}], "published": False},
         [{**_RULE.model_dump(), "group_id": None}],
         [{**_RULE.model_dump(), "claim": "groups"}],
@@ -166,8 +187,7 @@ async def test_unreadable_saved_rules_fail_closed_even_on_reset(
     assert tuple(group.group_id for group in await groups.list_groups()) == ("team",)
     with pytest.raises(SettingsStorageUnavailable):
         await admin.get(_ADMINISTRATOR)
-    with pytest.raises(SettingsStorageUnavailable):
-        await admin.update(
-            _ADMINISTRATOR, ResetProviderGroupMappings(operation="reset", expected_revision=initial.revision)
-        )
+    async with database.read_session() as session:
+        with pytest.raises(PersistenceDecodingError):
+            await prepare_mapping_reset_in_session(session, initial.revision)
     assert await source.capture() is UNAVAILABLE_GROUP_MEMBERSHIP

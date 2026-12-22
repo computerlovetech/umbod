@@ -81,7 +81,8 @@ from umbod.core.connectors.portable.managed.http_authentication import (
     UnauthenticatedPortableHttp,
 )
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore, remove_http_in_session
+from umbod.core.connectors.portable.managed.schema import ManagedTargetKey
 from umbod.core.connectors.portable.managed.http_inventory import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.http_revision_store import HttpRevisionEvidence, HttpRevisionStrategy, HttpRevisionWrite
 from umbod.core.connectors.portable.managed.models import (
@@ -121,7 +122,7 @@ from umbod.core.permissions.domain import (
     UpdateGroupPermissionsRequest,
 )
 from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.persistence import Database
+from umbod.core.persistence import Database, TransactionMode
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.system_settings import create_system_settings_service
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
@@ -776,9 +777,8 @@ async def test_portable_http_post_rechecks_revoked_authentication_before_sending
             async def revoke_then_authorize() -> TrustedAuthorization:
                 nonlocal entered_authorization
                 entered_authorization = True
-                key = PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, target)
-                version = (await authentication.read(key.connector_id)).configured[key.target_id].version
-                await authentication.delete_version(key, version)
+                async with session.database.session(mode=TransactionMode.SERIALIZED_WRITE) as write:
+                    await remove_http_in_session(write, ManagedTargetKey.for_revision(session.connector_id, pin.active_revision_id, target))
                 return await authorize()
 
             return create_transport(target, host, revoke_then_authorize)
@@ -834,8 +834,8 @@ async def test_portable_http_only_sends_anonymous_requests_for_explicitly_config
         assert result.structured_content == {"result": 200}
         assert requests == [_HTTP_REQUEST]
 
-        version = (await authentication.read(key.connector_id)).configured[key.target_id].version
-        await authentication.delete_version(key, version)
+        async with session.database.session(mode=TransactionMode.SERIALIZED_WRITE) as write:
+            await remove_http_in_session(write, ManagedTargetKey.for_revision(session.connector_id, pin.active_revision_id, "slack"))
         assert (await session.client.call_tool(name, {}, raise_on_error=False)).is_error
         assert requests == [_HTTP_REQUEST]
 
@@ -1577,7 +1577,7 @@ async def test_oidc_membership_withdrawal_during_preparation_prevents_handler_ex
         saved = await mappings.get("administrator")
 
         async def remove_membership() -> None:
-            await reset_mappings(mappings, saved)
+            await reset_mappings(session.database, saved)
 
         session.guest.before_prepare = remove_membership
         if exposure == "codemode":

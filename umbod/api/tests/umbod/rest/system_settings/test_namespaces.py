@@ -63,8 +63,8 @@ def test_static_providers_are_not_settings_namespaces(
     mappings = _BASE + "/provider-group-mappings"
     snapshot = client.get(mappings, headers=admin_headers).json()
     assert "mappings" in snapshot
-    reset = {"operation": "reset", "expected_revision": snapshot["revision"]}
-    assert client.patch(mappings, headers=admin_headers, json=reset).status_code == 200
+    change = {"operation": "set", "expected_revision": snapshot["revision"], "mappings": []}
+    assert client.patch(mappings, headers=admin_headers, json=change).status_code == 200
 
 
 def test_mounted_openapi_describes_namespace_responses_and_sanitized_errors(

@@ -21,15 +21,18 @@ export const providerGroupMappingListSchema = z.array(providerGroupMappingSchema
 
 const revision = z.string().regex(/^[0-9a-f]{64}$/);
 
-export const providerGroupMappingsSchema = z.discriminatedUnion('source', [
-  z.strictObject({ source: z.literal('built_in_default'), revision, mappings: z.tuple([]) }),
-  z.strictObject({ source: z.literal('admin_override'), revision, mappings: providerGroupMappingListSchema })
-]);
+export const defaultMappings = z.strictObject({
+  source: z.literal('built_in_default'), mappings: z.tuple([]),
+  revision: z.literal('26b32c57f25fc6fa8254313a10b28e788c23e9377f03ea62c0252c608faefa74')
+});
+export const mappingOverride = z.strictObject({
+  source: z.literal('admin_override'), revision, mappings: providerGroupMappingListSchema
+});
+export const providerGroupMappingsSchema = z.discriminatedUnion('source', [defaultMappings, mappingOverride]);
 
-export const providerGroupMappingsPatchSchema = z.discriminatedUnion('operation', [
-  z.strictObject({ operation: z.literal('set'), expected_revision: revision, mappings: providerGroupMappingListSchema }),
-  z.strictObject({ operation: z.literal('reset'), expected_revision: revision })
-]);
+export const providerGroupMappingsPatchSchema = z.strictObject({
+  operation: z.literal('set'), expected_revision: revision, mappings: providerGroupMappingListSchema
+});
 
 export type ProviderGroupMapping = z.infer<typeof providerGroupMappingSchema>;
 export type ProviderGroupMappings = z.infer<typeof providerGroupMappingsSchema>;

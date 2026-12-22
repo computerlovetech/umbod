@@ -1,11 +1,9 @@
 from ..service import require_administrator
-from .changes import check_revision, snapshot
+from .changes import snapshot
 from .models import (
     EffectiveProviderGroupMappings,
-    ProviderGroupMappingsRevisionConflict,
+    ProviderGroupMappingsChange,
     ProviderGroupMappingsUpdateResult,
-    ResetProviderGroupMappings,
-    UpdateProviderGroupMappings,
 )
 from .ports import ProviderGroupMappingsStore
 
@@ -18,13 +16,8 @@ class ProviderGroupMappingsService:
         require_administrator(actor_role)
         return snapshot(await self._store.read())
 
-    async def prepare_reset(
-        self, actor_role: str, command: ResetProviderGroupMappings
-    ) -> EffectiveProviderGroupMappings | ProviderGroupMappingsRevisionConflict:
-        return check_revision(await self.get(actor_role), command.expected_revision)
-
     async def update(
-        self, actor_role: str, command: UpdateProviderGroupMappings
+        self, actor_role: str, command: ProviderGroupMappingsChange
     ) -> ProviderGroupMappingsUpdateResult:
         require_administrator(actor_role)
         return await self._store.update(command)

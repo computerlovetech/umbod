@@ -49,14 +49,16 @@ TargetAuthentication = Annotated[
 ]
 
 
-class HttpChanges(Model):
-    http_targets: dict[
-        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], TargetAuthentication | Literal[None],
-    ] = Field(max_length=MAX_HTTP_TARGETS, repr=False)
-
+class HttpVersions(Model):
     expected_http_versions: dict[
         Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], Annotated[UUID, Field(strict=False)],
     ] = Field(default_factory=dict, max_length=MAX_HTTP_TARGETS)
+
+
+class HttpChanges(HttpVersions):
+    http_targets: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], TargetAuthentication | Literal[None],
+    ] = Field(max_length=MAX_HTTP_TARGETS, repr=False)
 
     def http_changes(self) -> dict[str, PortableHttpAuthentication | RemoveBinding]:
         return {
@@ -69,6 +71,10 @@ class HttpApproval(Model):
     http_targets: dict[
         Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], TargetAuthentication,
     ] = Field(max_length=MAX_HTTP_TARGETS, repr=False)
+
+
+class HttpUpdates(HttpVersions, HttpApproval):
+    pass
 
 
 class HttpReview(Model):

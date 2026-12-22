@@ -1,6 +1,6 @@
 import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
 import { afterEach, expect, test, vi } from 'vitest';
-import { completed, groupReview, namespaceReview, pending, reference } from '#lib/components/deletion-review/review.test-support.js';
+import { completed, groupReview, namespaceReview, pending, reference, sourceReview } from '#lib/components/deletion-review/review.test-support.js';
 import type { SetupHost } from '#lib/components/standalone-setup/setup-host.js';
 import { HostView } from './host-view.js';
 
@@ -106,20 +106,71 @@ test('group handoffs reject connector responses and load only the matching embed
   expect(execute).not.toHaveBeenCalled();
 });
 
-test('namespace handoffs reject a different operation and pin the target across remounts', async (): Promise<void> => {
+test.each([
+  { initial: namespaceReview(crypto.randomUUID(), 'Research', 3, 5), change: { root_revision: 6 }, label: 'namespace' },
+  { initial: sourceReview(crypto.randomUUID(), 'Research'), change: { pending: 'none' }, label: 'skill source' }
+])('$label handoffs reject a different operation and pin the target across remounts', async ({ initial, change, label }): Promise<void> => {
   const { send, execute } = start(location.origin);
-  const review = { ...namespaceReview(crypto.randomUUID(), 'Research', 3, 5), mechanism: 'embedded_review' };
-  const handoff = result(deletion, 'delete_namespace');
+  const review = { ...initial, mechanism: 'embedded_review' };
+  const handoff = result(deletion, initial.operation);
   send.mockResolvedValueOnce(Response.json({ ...groupReview('team', 'Wrong', 3), mechanism: 'embedded_review' }));
   view.show(handoff);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Review unavailable'));
   send.mockResolvedValueOnce(Response.json(review));
   view.show(handoff);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Permanently delete namespace'));
-  send.mockResolvedValueOnce(Response.json({ ...review, target: { ...review.target, root_revision: 6 } }));
+  await vi.waitFor(() => expect(document.body.textContent).toContain(`Permanently delete ${label}`));
+  send.mockResolvedValueOnce(Response.json({ ...review, target: { ...review.target, ...change } }));
   view.show(handoff);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Review unavailable'));
   expect(document.body.textContent).not.toContain('Research');
+  expect(execute).not.toHaveBeenCalled();
+});
+
+test('only the mapping update handoff opens a reset and renders quoted pairs as data', async (): Promise<void> => {
+  const { send } = start(location.origin);
+  const pair = { external_value: ' <img src=x>\n', group_id: ' TEAM ' };
+  const review = {
+    ...pending(), mechanism: 'embedded_review', operation: 'reset_provider_group_mappings', receipt: null,
+    target: { source: 'admin_override', revision: 'a'.repeat(64), mappings: [pair] }
+  };
+  view.show(result(deletion, review.operation));
+  expect(send).not.toHaveBeenCalled();
+  send.mockResolvedValueOnce(Response.json(review));
+  view.show(result(deletion, 'update_provider_group_mappings'));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Reset mappings'));
+  for (const value of Object.values(pair)) expect(document.body.textContent).toContain(JSON.stringify(value));
+  expect(document.querySelector('img')).toBeNull();
+});
+
+test('only an update interaction can open the pinned HTTP binding review', async (): Promise<void> => {
+  const { send, execute } = start(location.origin);
+  const operation = 'update_connector_configuration';
+  const review = {
+    ...pending(), mechanism: 'embedded_review', operation: 'delete_portable_target_binding', receipt: null,
+    consequences: ['Remove the saved destination and credentials from Umbod.'],
+    target: {
+      connector: { connector_kind: 'portable', connector_id: `portable:${crypto.randomUUID()}` },
+      target: { kind: 'http', target_id: 'reports' }, active_revision_id: crypto.randomUUID(), binding_version: crypto.randomUUID()
+    }
+  };
+  view.show(result(deletion, review.operation));
+  view.show(result(deletion, 'save_portable_bindings'));
+  view.show(result({ ...deletion, setup_id: id }, operation));
+  expect(send).not.toHaveBeenCalled();
+  const handoff = result(deletion, operation);
+  view.show(handoff);
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Review unavailable'));
+  send.mockResolvedValueOnce(Response.json(review));
+  view.show(handoff);
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Permanently delete HTTP binding'));
+  const { connector, target, active_revision_id, binding_version } = review.target;
+  for (const value of [connector.connector_id, target.kind, target.target_id, active_revision_id, binding_version, ...review.consequences]) {
+    expect(document.body.textContent).toContain(value);
+  }
+  send.mockResolvedValueOnce(Response.json({ ...review, target: { ...review.target, binding_version: crypto.randomUUID() } }));
+  view.show(handoff);
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Review unavailable'));
+  expect(send).toHaveBeenLastCalledWith(`/api/admin/action-reviews/${id}`, expect.objectContaining({ method: 'GET' }));
   expect(execute).not.toHaveBeenCalled();
 });
 

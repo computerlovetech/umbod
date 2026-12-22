@@ -15,6 +15,12 @@ const outcomes = {
 };
 
 export const rejections = {
+  provider_group_mappings_revision_conflict: 'Provider group mappings changed.',
+  portable_connector_not_found: 'This portable connector no longer exists.',
+  portable_binding_changed: 'The active revision or HTTP binding changed.',
+  skill_source_not_found: 'This skill source no longer exists.',
+  skill_source_changed: 'The skill source, preview, publication or grants changed.',
+  skill_source_deletion_unavailable: 'Skill source deletion is unavailable right now.',
   namespace_not_found: 'This shared namespace no longer exists.',
   namespace_revision_conflict: 'Namespace policy or group grants changed.',
   namespace_root_revision_conflict: 'Namespace root or description changed.',
@@ -44,8 +50,35 @@ const namespaceMessages = {
   indeterminate: 'Deletion could not be verified. Inspect the shared namespaces before making another request.'
 };
 
+const outcomesByOperation = {
+  reset_provider_group_mappings: {
+    completed: 'Provider group mappings reset to the built-in default.',
+    declined: 'Reset declined. This request made no changes.',
+    cancelled: 'Reset cancelled. This request made no changes.',
+    expired: 'Review expired. Inspect the mappings before requesting another reset.',
+    stale: rejections.provider_group_mappings_revision_conflict,
+    invalid: 'Invalid review. This request made no changes.',
+    indeterminate: 'Reset could not be verified. Inspect the mappings before making another request.'
+  },
+  delete_connector: outcomes,
+  delete_portable_target_binding: {
+    ...outcomes,
+    completed: 'HTTP binding permanently deleted.',
+    stale: 'The HTTP binding changed. Inspect the connector and start a new request.'
+  },
+  delete_group: groupMessages,
+  delete_namespace: namespaceMessages,
+  delete_skill_source: {
+    ...outcomes,
+    completed: 'Skill source permanently deleted.',
+    expired: 'Review expired. Inspect the skill source before requesting deletion again.',
+    stale: 'The skill source changed. Inspect it and start a new request.',
+    indeterminate: 'Deletion could not be verified. Inspect the skill sources before making another request.'
+  }
+};
+
 const messages = {
-  loading: 'Checking deletion status…',
+  loading: 'Checking review status…',
   submitting: 'Recording your decision…',
   uncertain: 'Decision not confirmed. Check status before making another request.',
   unavailable: 'Review unavailable. Check your administrator access and the review link.',
@@ -81,14 +114,13 @@ export class ReviewState {
   get canCheck(): boolean { return ['uncertain', 'unavailable', 'expired'].includes(this.#phase); }
 
   get message(): string {
+    if (this.ready && this.#review?.operation === 'reset_provider_group_mappings') return 'The saved override will be permanently removed.';
     if (this.#phase !== 'finished') return messages[this.#phase];
     const status = this.#review?.status;
     if (this.#review && 'rejection' in this.#review && status === 'stale' && this.#review.rejection) {
       return `${rejections[this.#review.rejection]} A new request is required.`;
     }
-    const result = this.#review?.operation === 'delete_namespace' ? namespaceMessages
-      : this.#review?.operation === 'delete_group' ? groupMessages : outcomes;
-    return status && status !== 'pending' ? result[status] : messages.uncertain;
+    return this.#review && status && status !== 'pending' ? outcomesByOperation[this.#review.operation][status] : messages.uncertain;
   }
 
   open = (reference: Inspection): void => {

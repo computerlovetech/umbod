@@ -59,12 +59,6 @@ class SkillSourceConfigurationStore(
         self,
     ) -> tuple[ConfiguredSkillSource, ...] | SkillSourceConfigurationFailure: ...
 
-    async def delete(
-        self, source_id: UUID, expected_version: int
-    ) -> (
-        Literal[True] | SkillSourceConfigurationFailure | SkillSourceVersionConflict
-    ): ...
-
 
 class SkillSourceAccessChecker(Protocol):
     async def verify_access(

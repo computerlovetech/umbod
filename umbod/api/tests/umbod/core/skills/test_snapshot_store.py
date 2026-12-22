@@ -6,6 +6,7 @@ import pytest
 from tests.support.skill_snapshot_persistence import (
     RecordingReader,
     configure_skill_source,
+    delete_skill_source,
     preview_skill_snapshot,
     skill_source_definition,
     skill_source_snapshot,
@@ -34,8 +35,8 @@ from umbod.core.skills import (
 from umbod.core.skills.configuration import (
     ConfiguredSkillSource,
     SkillSourceConfigurationFailure,
-    SkillSourceVersionConflict,
 )
+from umbod.core.skills.deletion import SourceDeletionFailure
 from umbod.core.skills.ports import SkillSourceConfigurationStore
 from umbod.core.skills.snapshot_schema import (
     PENDING_SKILL_SNAPSHOT_TABLE,
@@ -156,7 +157,7 @@ async def test_delete_removes_only_the_selected_source_and_its_snapshots(
     source_id = str(source.id)
     other_id = str(other.id)
 
-    assert await config.delete(source.id, source.configuration_version) is True
+    assert await delete_skill_source(database, source.id, source.configuration_version) is True
 
     assert await config.get(source.id) is SkillSourceConfigurationFailure.NOT_FOUND
     async with database.read_session() as session:
@@ -211,11 +212,7 @@ async def test_stale_delete_preserves_the_configuration_and_both_snapshots(
     published = await _publish_initial_snapshot(store, updated)
     pending = await preview_skill_snapshot(store, updated, "pending")
 
-    assert await config.delete(source.id, source.configuration_version) == (
-        SkillSourceVersionConflict(
-            current_configuration_version=updated.configuration_version
-        )
-    )
+    assert await delete_skill_source(database, source.id, source.configuration_version) is SourceDeletionFailure.CHANGED
 
     assert await config.get(source.id) == updated
     state = await store.read_source_state(source_id)
@@ -256,12 +253,7 @@ async def test_prepare_rejects_stale_baseline_when_state_changes_during_read(
             )
             assert isinstance(result, ConfiguredSkillSource)
         elif change == "deletion":
-            assert (
-                await DatabaseSkillSourceConfigurationStore(database).delete(
-                    source.id, source.configuration_version
-                )
-                is True
-            )
+            assert await delete_skill_source(database, source.id, source.configuration_version) is True
         else:
             approved = await store.approve_candidate(source_id, pending.candidate_id)
             assert isinstance(approved, PublishedSkillSnapshot)
@@ -300,11 +292,8 @@ async def test_failed_transaction_keeps_the_configuration_and_both_snapshots(
     with monkeypatch.context() as failed_commit:
         failed_commit.setattr(database, "session", failing_session)
         if operation == "deletion":
-            config = DatabaseSkillSourceConfigurationStore(database)
-            assert (
-                await config.delete(source.id, source.configuration_version)
-                is SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
-            )
+            with pytest.raises(PersistenceOperationError, match="Commit failed"):
+                await delete_skill_source(database, source.id, source.configuration_version)
         else:
             assert (
                 await store.approve_candidate(source_id, pending.candidate_id)

@@ -20,7 +20,7 @@ export const portableConnectorFieldSchema = z.object({
   choices: z.array(z.string())
 });
 
-export const portableConfigurationChangesSchema = configurationInputSchema.required().partial({ configuration: true }).extend({
+const draftSchema = configurationInputSchema.required().partial({ configuration: true }).extend({
   expected_active_revision_id: z.uuidv4(),
   http_targets: httpTargetChangesSchema,
   expected_http_versions: httpTargetVersionsSchema.optional()
@@ -29,7 +29,10 @@ export const portableConfigurationChangesSchema = configurationInputSchema.requi
   Object.entries(http_targets).every(([id, change]) => change !== null || Object.hasOwn(versions, id))
 );
 
-export type PortableConfigurationChanges = z.infer<typeof portableConfigurationChangesSchema>;
+export type PortableConfigurationChanges = z.infer<typeof draftSchema>;
+
+export const portableConfigurationChangesSchema = draftSchema.refine(({ http_targets }) => !Object.values(http_targets).includes(null));
+export const bindingBatchChangesSchema = draftSchema.refine(({ http_targets }) => Object.values(http_targets).includes(null));
 
 export function emptyTargetChanges(revision: string): Omit<PortableConfigurationChanges, 'configuration' | 'expected_revision'> {
   return { expected_active_revision_id: revision, http_targets: {} };
@@ -38,7 +41,7 @@ export function emptyTargetChanges(revision: string): Omit<PortableConfiguration
 const portableForm = z.object({
   http_authentication: portableHttpAuthenticationSchema,
   connector: portableConnectorSummarySchema,
-  fields: z.array(portableConnectorFieldSchema),
+  fields: z.array(portableConnectorFieldSchema.extend({ writeOnly: z.literal(false).optional() })),
   configuration: z.record(z.string(), z.string()).nullable(),
   revision: z.string()
 });
@@ -53,7 +56,7 @@ export function portableConfigurationFor(id: string, saved: boolean): z.ZodType<
       status: 'inactive', configured: form.configured
     },
     fields: Object.entries(form.schema.properties).map(([name, field]) => ({
-      name, label: field.title, required: form.schema.required.includes(name),
+      name, label: field.title, writeOnly: field.writeOnly, required: form.schema.required.includes(name),
       min_length: field.minLength, max_length: field.maxLength, choices: field.enum ?? []
     })),
     configuration: form.configured ? form.values : null,

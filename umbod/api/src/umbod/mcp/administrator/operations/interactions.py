@@ -5,7 +5,7 @@ from fastmcp.server.dependencies import get_context
 from pydantic import Field
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.deletion_reviews import ActionReview, Review
+from umbod.core.administrator.action_reviews import ActionReview, Review, SkillSourceReview
 from umbod.core.responses import RetryAdvice
 from umbod.mcp.administrator.human_interaction import review_identity
 from umbod.mcp.administrator.operation_inputs import OperationInput
@@ -17,8 +17,8 @@ from umbod.mcp.tools.errors import operation_rejected
 
 
 class ReadInteraction(OperationInput):
-    operation: Literal["read_interaction"] = Field(description="Read a namespace, group or connector deletion review or receipt without acting.")
-    interaction_id: UUID = Field(description="The interaction_id issued for delete_namespace, delete_group or delete_connector on this instance.")
+    operation: Literal["read_interaction"] = Field(description="Read a mapping reset or deletion review or receipt without acting.")
+    interaction_id: UUID = Field(description="The interaction_id issued for an action review on this instance.")
 
 
 async def read_interaction(
@@ -36,13 +36,15 @@ async def read_interaction(
     if review is None:
         operation_rejected_before_work()
         raise operation_rejected(
-            "interaction_not_found", "No review found. Check the interaction_id and instance. Do not retry deletion.",
+            "interaction_not_found", "No review found. Check the interaction_id and instance. Do not repeat the request.",
             RetryAdvice.NEVER,
         )
+    if isinstance(review, SkillSourceReview):
+        services.skill_sources.require(principal)
     return review
 
 
 OPERATIONS = (
-    inspect(read_interaction, "Read namespace, group or connector deletion status and receipt by interaction_id. "
-            "Namespace and group reviews require the originating administrator and client. Never approves or executes."),
+    inspect(read_interaction, "Read mapping reset or deletion status and receipt by interaction_id. "
+            "Mapping, binding, skill source, namespace and group reviews require the originating administrator and client. Never approves or executes."),
 )

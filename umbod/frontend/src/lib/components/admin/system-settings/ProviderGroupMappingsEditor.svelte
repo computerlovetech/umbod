@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack, type Snippet } from 'svelte';
   import type { IdentityGroupDirectory } from '#lib/identity-directory/port.js';
+  import DeletionModal from '#lib/components/deletion-review/DeletionModal.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import AdminRecordList from '../shared/AdminRecordList.svelte';
@@ -24,6 +25,7 @@
 
   const editorId = $props.id();
   const addButtonId = `${editorId}-add-mapping`;
+  const resetButtonId = `${editorId}-reset-mappings`;
   const feedbackId = `${editorId}-feedback`;
   const formDescriptionId = `${editorId}-form-description`;
 
@@ -117,10 +119,21 @@
       </Button>
     {/snippet}
   </AdminRecordList>
+  {#if state.hasOverride}
+    <Button id={resetButtonId} variant="danger" disabled={!!state.resetTarget || !!state.form || !!state.removalTarget} onclick={state.requestReset}>Reset to built-in default</Button>
+  {/if}
   <p class="save-status" role="status">{state.success ?? ''}</p>
 {/if}
 
-{#if state.form}
+{#if state.resetTarget}
+  <DeletionModal target={state.resetTarget}
+    onclose={(unverified): void => {
+      if (unverified) void state.refreshAfterReview();
+      else void cancel(resetButtonId);
+    }}
+    onstale={state.refreshAfterReview}
+    ondeleted={(): void => { void state.refreshAfterReview('Provider group mappings reset to the built-in default.'); }} />
+{:else if state.form}
   {@const form = state.form}
   {@const lookup = suggestions.view}
   {@const openerId = form.kind === 'edit' ? editButtonId(form.id) : addButtonId}

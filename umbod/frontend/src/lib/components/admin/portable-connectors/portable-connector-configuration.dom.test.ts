@@ -30,7 +30,8 @@ function show(api: Pick<ConfigurationApi, 'get' | 'replace'> & Partial<Pick<Conf
       wizard: new PortableConfigurationWizardState(new PortableConfigurationState(portableRow(submittedConnector), {
         ...api,
         validate: api.validate ?? (() => Promise.reject(new Error('Unexpected configuration check')))
-      }, undefined, () => api.validate !== undefined), editors, () => Promise.resolve(true), () => false)
+      }, undefined, () => api.validate !== undefined), editors, () => Promise.resolve(true), () => false,
+      { prepare: vi.fn(), inspect: vi.fn(), decide: vi.fn() })
     }
   });
 }

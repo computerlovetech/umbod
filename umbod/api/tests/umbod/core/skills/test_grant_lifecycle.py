@@ -10,7 +10,7 @@ from tests.support.skill_grant_persistence import (
     publish_skills,
     register_skill_group,
 )
-from tests.support.skill_snapshot_persistence import configure_skill_source
+from tests.support.skill_snapshot_persistence import configure_skill_source, delete_skill_source
 from tests.support.groups import delete_group
 from umbod.core.groups import GroupDeleted
 from umbod.core.groups import GroupInUse, UpdateGroupMetadata
@@ -36,8 +36,10 @@ from umbod.core.skills.configuration import (
     SkillSourceConfigurationFailure,
     SkillSourceVersionConflict,
 )
+from umbod.core.skills.deletion import SourceDeletionFailure
 from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
+from umbod.core.skills.schema import SKILL_SOURCE_TABLE
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 
@@ -203,15 +205,12 @@ async def test_source_deletion_prunes_only_its_grants_and_reregistration_cannot_
     assert await service.grant(group, removed) is True
     assert await service.grant(group, retained) is True
     config = DatabaseSkillSourceConfigurationStore(database)
-    assert isinstance(
-        await config.delete(source.id, source.configuration_version + 1),
-        SkillSourceVersionConflict,
-    )
+    assert await delete_skill_source(database, source.id, source.configuration_version + 1) is SourceDeletionFailure.CHANGED
     before_deletion = await service.list_for_group(group)
     assert isinstance(before_deletion, tuple)
     assert set(before_deletion) == {removed, retained}
 
-    assert await config.delete(source.id, source.configuration_version) is True
+    assert await delete_skill_source(database, source.id, source.configuration_version) is True
     replacement = await config.create(source.source)
     assert isinstance(replacement, ConfiguredSkillSource)
     assert replacement.id != source.id
@@ -262,11 +261,11 @@ async def test_group_metadata_update_preserves_grants(database: Database) -> Non
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["approve", "replace", "delete"])
-async def test_grant_cleanup_failure_preserves_source_pending_and_grants(
+@pytest.mark.parametrize("operation", ["approve", "replace", "delete", "missing_row"])
+async def test_cleanup_failure_preserves_source_pending_and_grants(
     database: Database,
     monkeypatch: pytest.MonkeyPatch,
-    operation: Literal["approve", "replace", "delete"],
+    operation: Literal["approve", "replace", "delete", "missing_row"],
 ) -> None:
     config = DatabaseSkillSourceConfigurationStore(database)
     source = await configure_skill_source(database)
@@ -286,15 +285,17 @@ async def test_grant_cleanup_failure_preserves_source_pending_and_grants(
         async with session(mode=mode) as transaction:
             delete = transaction.delete
 
-            async def fail_after_grant_prune(
+            async def fail_cleanup(
                 table: Table[RowT, KeyT], query: DeleteQuery[RowT]
             ) -> int:
                 deleted = await delete(table, query)
+                if operation == "missing_row" and table.identity == SKILL_SOURCE_TABLE.identity:
+                    return 0
                 if table.identity == SKILL_GROUP_GRANT_TABLE.identity:
                     raise PersistenceOperationError("prune failed")
                 return deleted
 
-            monkeypatch.setattr(transaction, "delete", fail_after_grant_prune)
+            monkeypatch.setattr(transaction, "delete", fail_cleanup)
             yield transaction
 
     with monkeypatch.context() as failing:
@@ -317,9 +318,10 @@ async def test_grant_cleanup_failure_preserves_source_pending_and_grants(
                     source.id, source.configuration_version, replacement
                 )
                 assert result is SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
-            case "delete":
-                result = await config.delete(source.id, source.configuration_version)
-                assert result is SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
+            case "delete" | "missing_row":
+                expected = "prune failed" if operation == "delete" else "Failed to remove reviewed skill source"
+                with pytest.raises(PersistenceOperationError, match=expected):
+                    await delete_skill_source(database, source.id, source.configuration_version)
 
     assert await config.get(source.id) == source
     state = await snapshots.read_source_state(str(source.id))
@@ -385,7 +387,7 @@ async def test_grants_and_lifecycle_operations_have_only_serialized_outcomes(
                     source.id, source.configuration_version, replacement
                 )
             case "delete_source":
-                return await config.delete(source.id, source.configuration_version)
+                return await delete_skill_source(database, source.id, source.configuration_version)
             case "delete_group":
                 return await delete_group(database, group.group_id)
 

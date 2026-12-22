@@ -7,6 +7,7 @@ description: REST source configuration, manual sync, and exact group skill assig
 # Files
 
 - [Setup routes](./setup_routes.py) — Review, approve or cancel a skill source proposal as a verified administrator.
+- [Action reviews](../action_reviews.py) — Prepare, inspect and decide skill source deletions.
 - [Routes](./routes.py) — Expose source discovery and map shared validation and save outcomes to HTTP responses.
 - [GitHub App connection routes](./github_app_routes.py) — List safe metadata, create a verified connection, and replace its write-only key.
 - [Models](./models.py) — Common source identity, typed GitHub responses, and revision-checked replacement requests.

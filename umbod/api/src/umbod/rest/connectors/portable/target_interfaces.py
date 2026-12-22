@@ -30,6 +30,7 @@ from .dependencies import PortableCatalogDatabase, PortableHttpAuthenticationAcc
 
 TargetInspection = http.HttpInspection
 TargetChanges = http.HttpChanges
+TargetUpdates = http.HttpUpdates
 
 
 def get_target_readiness(database: PortableCatalogDatabase, authentication: PortableHttpAuthenticationAccess) -> TargetReadiness:
@@ -43,11 +44,11 @@ def inspect_targets(report: TargetReport) -> TargetInspection:
     return TARGETS.project(TargetInspection, lambda entry: entry.inspect(report.snapshots[entry.key.kind]))
 
 
-type TargetWriter = Callable[[TargetChanges], tuple[BindingChange, ...]]
+type TargetWriter = Callable[[TargetUpdates], tuple[BindingChange, ...]]
 
 
 def get_target_writer(authentication: PortableHttpAuthenticationAccess) -> TargetWriter:
-    return lambda body: (authentication.changes(body.http_changes(), body.expected_http_versions),)
+    return lambda body: (authentication.changes(body.http_targets, body.expected_http_versions),)
 
 
 TargetWriterAccess = Annotated[TargetWriter, Depends(get_target_writer)]

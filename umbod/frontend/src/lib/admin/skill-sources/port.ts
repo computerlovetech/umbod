@@ -1,5 +1,5 @@
 import type { CollectionPage, PageRequest } from '#lib/collection-page.js';
-import type { DeleteSkillSource, ReplaceSkillSource, SkillSource, SkillSourceDefinition, SkillSourceListItem } from './domain/schemas';
+import type { ReplaceSkillSource, SkillSource, SkillSourceDefinition, SkillSourceListItem } from './domain/schemas';
 import type { SkillSourceDescriptor } from './domain/source-types.js';
 
 export interface SkillSources {
@@ -10,5 +10,4 @@ export interface SkillSources {
   get(id: string): Promise<SkillSource>;
   create(definition: SkillSourceDefinition): Promise<SkillSource>;
   replace(id: string, command: ReplaceSkillSource): Promise<SkillSource>;
-  delete(id: string, command: DeleteSkillSource): Promise<void>;
 }

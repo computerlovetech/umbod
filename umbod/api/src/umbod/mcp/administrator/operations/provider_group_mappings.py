@@ -1,18 +1,20 @@
 from typing import Literal
 
-from mcp.types import InputRequiredResult
 from pydantic import ConfigDict, Field
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.identity_directory import GroupPage, ObservedGroupSearch
+from umbod.core.responses import RetryAdvice
 from umbod.core.system_settings.provider_group_mappings import (
     EffectiveProviderGroupMappings,
     ProviderGroupMappingsChange,
-    ResetProviderGroupMappings,
 )
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.registry import Interaction, change, discover, inspect
 from umbod.mcp.administrator.services import AdministratorServices
+from umbod.mcp.elicitation.protocol import ConfirmationCall
+from umbod.mcp.responses.progress import operation_rejected_before_work
+from umbod.mcp.tools.errors import operation_rejected
 
 
 class SearchObservedGroups(ObservedGroupSearch):
@@ -38,15 +40,6 @@ class UpdateProviderGroupMappings(OperationInput):
     )
 
 
-class ResetMappings(OperationInput):
-    operation: Literal["update_provider_group_mappings"] = Field(
-        description="Permanently delete a stored mapping override after direct human confirmation."
-    )
-    reset: ResetProviderGroupMappings = Field(
-        description="Supply reset instead of change with the revision from read_provider_group_mappings."
-    )
-
-
 async def search(
     services: AdministratorServices, principal: AdministratorPrincipal, request: SearchObservedGroups,
 ) -> GroupPage:
@@ -62,13 +55,12 @@ async def read(
 async def update(
     services: AdministratorServices, principal: AdministratorPrincipal, request: UpdateProviderGroupMappings,
 ) -> EffectiveProviderGroupMappings:
+    if ConfirmationCall.current().is_continuation():
+        operation_rejected_before_work()
+        raise operation_rejected(
+            "provider_group_mappings_reset_approval_denied", "A mapping change cannot resume a reset.", RetryAdvice.NEVER,
+        )
     return await services.provider_group_mappings.change(principal, request.change)
-
-
-async def reset(
-    services: AdministratorServices, principal: AdministratorPrincipal, request: ResetMappings,
-) -> EffectiveProviderGroupMappings | InputRequiredResult:
-    return await services.provider_group_mappings.reset(principal, request.reset)
 
 
 _RECOVERY = "Call admin_inspect with read_provider_group_mappings and review the current pairs and revision before retrying."
@@ -93,12 +85,4 @@ OPERATIONS = (
         "Use expected_revision from read_provider_group_mappings and inspect again before retrying.",
         interaction=Interaction.REVERSIBLE, recovery=_RECOVERY,
     ),
-)
-
-RESET = change(
-    reset,
-    "For a direct call only, supply reset instead of change with operation reset and expected_revision. "
-    "Deleting an override, even an empty one, requires fresh human confirmation via MCP elicitation. "
-    "The empty built-in default is unchanged if already active.",
-    interaction=Interaction.CONFIRM, recovery=_RECOVERY + " Obtain fresh approval for deletion.",
 )

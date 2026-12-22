@@ -1,4 +1,7 @@
-from umbod.core.persistence import Database
+from typing import Literal
+from uuid import UUID
+
+from umbod.core.persistence import Database, TransactionMode
 from umbod.core.skills import (
     GitSkillSource,
     Skill,
@@ -13,6 +16,11 @@ from umbod.core.skills.configuration import (
     GitHubAppRepositoryAccess,
     GitHubSourceConfig,
     GitHubSourceDefinition,
+)
+from umbod.core.skills.deletion import (
+    SourceDeletionFailure,
+    delete_prepared_skill_source_in_session,
+    prepare_delete_skill_source_in_session,
 )
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 
@@ -60,6 +68,16 @@ async def configure_skill_source(database: Database) -> ConfiguredSkillSource:
     )
     assert isinstance(source, ConfiguredSkillSource)
     return source
+
+
+async def delete_skill_source(
+    database: Database, source_id: UUID, version: int
+) -> Literal[True] | SourceDeletionFailure:
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        target = await prepare_delete_skill_source_in_session(session, source_id, version)
+        if isinstance(target, SourceDeletionFailure):
+            return target
+        return await delete_prepared_skill_source_in_session(session, target)
 
 
 async def preview_skill_snapshot(

@@ -1,12 +1,14 @@
 ---
 type: Software Module
 title: Administrator deletion review
-description: Shared workspace, browser and trusted App confirmation for group, shared namespace and connector deletion.
+description: Administrator confirmation for resource deletion, portable HTTP binding removal and provider group mapping reset.
 ---
 
 # Files
 
-- [Review contracts](./domain/review.ts) — Validates operation, target, progress and matching receipt for each kind of deletion.
+- [Review contracts](./domain/review.ts) — Validates operation, target, progress and matching receipt for each reviewed action.
+- [Binding batch](./domain/binding-batch.ts) — Validates workspace-only reviews, checks the proposed edit summary and correlates saved receipts.
+- [Consequences](./BindingConsequences.svelte) — Displays deletion effects in standalone reviews and workspace configuration.
 - [Review client](./infrastructure/client.ts) — Private same-origin preparation, inspection and decisions.
 - [Review composition](./create-review-state.ts) — Wires HTTP and browser decision markers.
 - [Review state](./review-state.svelte.ts) — Pinned review target, decision deadline, duplicate submission protection and read-only recovery.

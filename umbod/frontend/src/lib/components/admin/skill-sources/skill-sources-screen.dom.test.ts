@@ -1,7 +1,9 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { expect, it, vi } from 'vitest';
-import { deferred, githubDescriptor, InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
+import { sourceReview } from '#lib/components/deletion-review/review.test-support.js';
+import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
+import { githubDescriptor, InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
 import { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
 import { InMemoryGitHubAppConnections, storedGitHubAppConnection } from '#lib/admin/skill-sources/github-app-connections.test-support.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
@@ -95,16 +97,10 @@ it('shows future sources without actions and only the advertised GitHub workflow
   }
 });
 
-it('shows accessible icon actions and removes only the confirmed source', async (): Promise<void> => {
+it.each(['cancel', 'approve', 'refresh failure'] as const)('reviews the saved skill source and restores focus after %s', async (decision): Promise<void> => {
   const source = storedSkillSource();
-  const other = { ...source, id: '00000000-0000-4000-8000-000000000002', name: 'Other skills' };
+  const other = { ...source, id: crypto.randomUUID(), name: 'Other skills' };
   const api = new InMemorySkillSources([source, other]);
-  const pending = deferred<void>();
-  const performDelete = api.delete.bind(api);
-  const remove = vi.spyOn(api, 'delete').mockImplementation(async (id, command): Promise<void> => {
-    await pending.promise;
-    await performDelete(id, command);
-  });
   const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
@@ -112,67 +108,42 @@ it('shows accessible icon actions and removes only the confirmed source', async 
   try {
     await state.refreshList();
     flushSync();
-    const edit = findButton(target, 'Edit Team skills');
-    const opener = findButton(target, 'Delete Team skills');
-    expect(edit?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
-    expect(opener?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    const refresh = vi.spyOn(api, 'list').mockResolvedValue([other]);
+    if (decision === 'refresh failure') refresh.mockRejectedValueOnce(new Error('offline'));
+    const review = sourceReview(source.id, '<b>Reviewed name</b>');
+    const outcome = decision === 'cancel'
+      ? { ...review, status: 'cancelled', next_action: 'new_request' }
+      : { ...review, status: 'completed', mutation: 'completed', next_action: 'none', receipt: { source_id: source.id, deleted: true } };
+    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(review)).mockResolvedValueOnce(Response.json(outcome));
+    vi.stubGlobal('fetch', send);
+    stubDecisionLocks();
     click(target, 'Delete Team skills');
-    let dialog = openDialog(target, 'Delete skill source?');
-    expect(dialog.textContent).toContain(source.config.repository_url);
-    expect(dialog.textContent).toContain('any skills published from it');
-    expect(document.activeElement).toBe(findButton(dialog, 'Cancel'));
-    click(dialog, 'Cancel');
-    expect(remove).not.toHaveBeenCalled();
-    await afterPendingUpdates(() => expect(document.activeElement).toBe(opener));
-
-    click(target, 'Delete Team skills');
-    dialog = openDialog(target, 'Delete skill source?');
-    click(dialog, 'Delete source');
-    expect(findButton(dialog, 'Cancel')?.disabled).toBe(true);
-    expect(findButton(dialog, 'Delete source')?.disabled).toBe(true);
-    expect(opener?.isConnected).toBe(true);
-    expect(remove).toHaveBeenCalledExactlyOnceWith(source.id, { expected_configuration_version: 1 });
-    pending.resolve();
-
-    await afterPendingUpdates(() => expect(target.querySelector('[role="status"]')?.textContent).toBe('Deleted Team skills.'));
+    const dialog = openDialog(target, 'Review skill source deletion');
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain(review.target.pending));
+    expect(dialog.textContent).toContain(review.target.name);
+    expect(dialog.textContent).toContain('0 (unpublished)');
+    expect(dialog.textContent).not.toContain(source.config.repository_url);
+    expect(send).toHaveBeenCalledExactlyOnceWith('/api/admin/action-reviews', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ operation: review.operation, source_id: source.id, expected_configuration_version: 1 })
+    }));
+    click(dialog, decision === 'cancel' ? 'Cancel deletion' : 'Permanently delete skill source');
+    const focused = decision === 'cancel' ? 'Delete Team skills' : 'Delete Other skills';
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(
+      decision === 'refresh failure' ? target.querySelector('h1') : findButton(target, focused)
+    ));
     expect(target.querySelector('dialog')).toBeNull();
-    expect(findButton(target, 'Delete Team skills')).toBeUndefined();
-    expect(document.activeElement).toBe(findButton(target, 'Delete Other skills'));
-    await expect(api.list()).resolves.toEqual([other]);
-  } finally {
-    pending.resolve();
-    state.dispose();
-    await unmount(screen);
-    target.remove();
-  }
-});
-
-it('keeps the source and focuses the inventory check when deletion returns an unrecognized 404', async (): Promise<void> => {
-  const source = storedSkillSource();
-  const api = new InMemorySkillSources([source]);
-  vi.spyOn(api, 'delete').mockRejectedValueOnce(new HttpError(404, 'Not found', { detail: 'Not Found' }));
-  const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
-  const target = document.createElement('div');
-  document.body.append(target);
-  const screen = mountScreen(target, state);
-  try {
-    await state.refreshList();
-    flushSync();
-    click(target, 'Delete Team skills');
-    const dialog = openDialog(target, 'Delete skill source?');
-    click(dialog, 'Delete source');
-    await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Could not confirm deletion'));
-    expect(document.activeElement).toBe(findButton(dialog, 'Refresh source list'));
-    expect(findButton(target, 'Delete Team skills')).toBeDefined();
-    expect(findButton(dialog, 'Delete source')).toBeUndefined();
-
-    click(dialog, 'Refresh source list');
-    await afterPendingUpdates(() => expect(document.activeElement).toBe(findButton(target, 'Delete Team skills')));
-    expect(target.querySelector('dialog')).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(decision === 'cancel' ? 0 : 1);
+    if (decision !== 'cancel') {
+      expect(target.textContent).toContain('Skill source permanently deleted.');
+      expect(findButton(target, 'Delete Team skills')).toBeUndefined();
+    }
+    if (decision === 'refresh failure') expect(target.textContent).toContain('Could not load skill sources.');
   } finally {
     state.dispose();
     await unmount(screen);
     target.remove();
+    localStorage.clear();
+    vi.unstubAllGlobals();
   }
 });
 

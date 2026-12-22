@@ -1,4 +1,5 @@
 import json
+from asyncio import to_thread
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
@@ -12,8 +13,10 @@ from uuid import UUID, uuid4
 import pytest
 from httpx2 import Response
 from pydantic import JsonValue
+from umbod_sdk.connectors.api.targets import TargetRef
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from fastapi.testclient import TestClient
+from starlette.routing import Mount
 
 from tests.support.portable_configuration import ready_snapshot, save_settings
 from tests.persistence_runtime import create_inmemory_runtime
@@ -27,6 +30,8 @@ from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
 from tests.support.system_settings import save_raw_settings
 from tests.umbod.infrastructure.portable_connectors.fixtures import configuration_probe
 from umbod.core.activation.factories import create_capability_activation_store
+from umbod.core.administrator.action_reviews import Reservation, ReviewActor, create_action_reviews
+from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SystemCapabilityDescription
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.portable.contracts import PortableHttpTarget, PreparedPortableConnector
@@ -40,6 +45,9 @@ from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevision,
 )
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, deletion_store
+from umbod.core.connectors.portable.managed.binding_deletion import PreparedBindingDeletion
+from umbod.core.connectors.portable.managed.binding_management import BindingSelection
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedConnectorConfiguration,
     ManagedToolInventory,
@@ -50,9 +58,7 @@ from umbod.core.connectors.portable.managed.catalog_store import DatabaseManaged
 from umbod.core.connectors.portable.managed.configuration_schema import (
     inactive_connector_snapshot,
 )
-from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationKey
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedTargets, PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
@@ -73,9 +79,11 @@ from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.system_settings.provider_exposure import ExposureStore
 from umbod.core.tool_exposure import ExposureDefaults, ExposureMode
+from umbod.rest.action_reviews import review_actor
 from umbod.rest.connectors.capabilities import router as capabilities_router
 from umbod.rest.connectors.configuration import router as configuration_router
 from umbod.rest.connectors.portable import router as portable_router
+from umbod.rest.connectors.portable.binding_reviews import MAX_BATCH_BYTES
 from umbod.rest.connectors.publication_routes import router as publication_router
 from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
 from umbod.portable_runtime import AdminPortableRuntime
@@ -395,9 +403,132 @@ def test_mixed_save_checks_only_settings_once_and_commits_the_exact_ready_candid
     assert status["ready"] is True and status["published"] is False
 
 
-def test_configuration_changes_save_and_remove_only_selected_bindings(settings: APISettings) -> None:
+_REVIEWS = "/api/admin/action-reviews"
+_BINDINGS = f"{_REVIEWS}/portable-bindings"
+
+
+@pytest.fixture
+def binding_settings(settings: APISettings) -> APISettings:
+    settings.connector_security.approval_state_key = "test-binding-approval-key"
+    settings.admin_authentication.mode = "simulation"
+    settings.admin_authentication.simulated_admin = True
+    return settings
+
+
+@pytest.fixture
+def binding_admin(binding_settings: APISettings) -> Iterator[PortableAdmin]:
+    with _portable_admin(binding_settings, http_targets={"issues": "Find issues"}) as admin:
+        yield admin
+
+
+def _prepare_bindings(admin: PortableAdmin, changes: dict[str, object]) -> Response:
+    return admin.client.post(_BINDINGS, headers=_review(admin, {}).headers, json={
+        "operation": "save_portable_bindings", "connector_id": str(admin.connector_id), "changes": changes,
+    })
+
+
+def _approve_bindings(admin: PortableAdmin, identifier: str, changes: dict[str, object]) -> Response:
+    return admin.client.post(
+        f"{_REVIEWS}/{identifier}/portable-bindings", headers=_review(admin, {}).headers,
+        json={"decision": "approve", "connector_id": str(admin.connector_id), "changes": changes},
+    )
+
+
+def test_mcp_binding_review_uses_only_generic_action_review_routes(binding_admin: PortableAdmin) -> None:
+    admin = binding_admin
+    client = admin.client
+    headers = _review(admin, {}).headers
+    saved = client.put(admin.url, json=_changes(admin, issues=_BEARER)).raise_for_status().json()
+    binding, = saved["http_authentication"]["targets"]
+    reviews = create_action_reviews(admin.runtime.database)
+    selection = BindingSelection(
+        admin.connector_id, admin.private_revision.revision_id, TargetRef(HTTP_INVENTORY.kind, "issues"), UUID(binding["version"]),
+    )
+    assert client.portal is not None
+    target = client.portal.call(reviews.prepare_binding, selection)
+    assert isinstance(target, PreparedBindingDeletion)
+    reservation = client.portal.call(
+        reviews.reserve, target, ReviewActor(subject="initiator", issuer="external"), "client", Mechanism.BROWSER_REVIEW, "",
+    )
+    assert isinstance(reservation, Reservation)
+    path = f"{_REVIEWS}/{reservation.attempt.interaction_id}"
+    assert client.get(f"{path}/portable-bindings", headers=headers).status_code == 404
+    review = client.get(path, headers=headers).raise_for_status().json()
+    assert review["operation"] == "delete_portable_target_binding"
+    assert review["target"]["binding_version"] == binding["version"]
+    result = client.post(f"{path}/decision", headers=headers, json={"decision": "approve"}).raise_for_status().json()
+    assert result["receipt"] == {
+        "connector": _review(admin, {}).connector, "target": {"kind": "http", "target_id": "issues"}, "deleted": True,
+    }
+    assert client.get(admin.url).json()["http_authentication"]["targets"][0]["authentication"] is None
+
+
+def test_binding_review_is_private_to_the_initiating_workspace_and_cancel_needs_no_shared_key(
+    binding_admin: PortableAdmin, binding_settings: APISettings, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = binding_admin
+    client = admin.client
+    headers = _review(admin, {}).headers
+    before = client.put(admin.url, json=_changes(admin, issues=_BEARER)).raise_for_status().json()
+    command = _changes(admin, issues=None)
+    _forbid_configuration_check(monkeypatch)
+    prepared = _prepare_bindings(admin, command).raise_for_status().json()
+    identifier = prepared["interaction_id"]
+    generic = f"{_REVIEWS}/{identifier}"
+    path = f"{generic}/portable-bindings"
+    cancel = {"decision": "cancel"}
+
+    def other_actor() -> ReviewActor:
+        return ReviewActor(subject="other", issuer="https://another-issuer.example")
+
+    with monkeypatch.context() as override:
+        app = next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/admin")
+        override.setitem(app.dependency_overrides, review_actor, other_actor)
+        foreign = (
+            client.get(path, headers=headers), client.post(path, headers=headers, json=cancel),
+            _approve_bindings(admin, identifier, command),
+        )
+    for denied in (
+        *foreign, client.get(generic, headers=headers), client.get(f"{generic}/review", headers=headers),
+        client.post(f"{generic}/decision", headers=headers, json={"decision": "approve"}),
+        client.get(f"{path}?x=1", headers=headers),
+        client.post(path, headers=headers | {"Origin": "https://foreign.example"}, json=cancel),
+    ):
+        assert denied.status_code == 404 and denied.json() == {"detail": {"code": "not_found"}}
+        assert denied.headers["cache-control"] == "no-store" and denied.headers["referrer-policy"] == "no-referrer"
+
+    binding_settings.connector_security.approval_state_key = " "
+    for unavailable in (_prepare_bindings(admin, command), _approve_bindings(admin, identifier, command)):
+        assert unavailable.status_code == 503 and unavailable.json()["detail"]["code"] == "portable_bindings_unavailable"
+    assert client.get(path, headers=headers).raise_for_status().json() == prepared
+    assert client.post(path, headers=headers, json=cancel).raise_for_status().json()["status"] == "cancelled"
+    assert client.get(admin.url).json() == before
+
+
+def test_binding_review_requires_one_bounded_unambiguous_command(binding_admin: PortableAdmin) -> None:
+    admin = binding_admin
+    headers = _review(admin, {}).headers | {"Content-Type": "application/json"}
+    changes = _changes(admin, issues=None)
+    body = {"operation": "save_portable_bindings", "connector_id": str(admin.connector_id), "changes": changes}
+    encoded = json.dumps(body)
+    for malformed in (
+        json.dumps(body | {"connector_id": admin.connector_id.hex}),
+        json.dumps(body | {"changes": _changes(admin, issues=_BEARER)}),
+        encoded.replace('"issues": null', '"issues": null, "issues": null'),
+        json.dumps(body | {"changes": changes | {"extra": _HTTP_TOKEN}}),
+        encoded.ljust(MAX_BATCH_BYTES + 1),
+    ):
+        response = admin.client.post(_BINDINGS, headers=headers, content=malformed)
+        assert response.status_code == 422 and response.json() == {"detail": {"code": "invalid_action_review_request"}}
+    missing = admin.client.post(_BINDINGS, headers=headers, json=body | {"connector_id": str(uuid4())})
+    assert missing.status_code == 404 and missing.json() == {"detail": {"code": "portable_connector_not_found"}}
+
+
+def test_configuration_changes_save_and_remove_only_selected_bindings(
+    binding_settings: APISettings, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     headers = _headers("umbod-admins")
-    with _portable_admin(settings, http_targets={"issues": "Find issues", "other": "Other", "kept": "Retain"}) as admin:
+    with _portable_admin(binding_settings, http_targets={"issues": "Find issues", "other": "Other", "kept": "Retain"}) as admin:
         url = admin.url
         initial = admin.client.put(url, headers=headers, json=_changes(admin, issues=_BEARER, kept=_BEARER))
         assert initial.status_code == 200
@@ -407,12 +538,30 @@ def test_configuration_changes_save_and_remove_only_selected_bindings(settings: 
         update = _changes_from_form(current, issues=None, other=_BEARER)
         update["configuration"] = {**_VALID, "workspace": "new"}
 
-        saved = admin.client.put(url, headers=headers, json=update)
+        with monkeypatch.context() as guard:
+            _forbid_configuration_check(guard)
+            rejected = admin.client.put(url, headers=headers, json=update)
+            assert rejected.status_code == 422 and rejected.json()["detail"]["code"] == "invalid_portable_request"
+            prepared = _prepare_bindings(admin, update)
+            review = prepared.raise_for_status().json()
+            assert review["target"] == {
+                "connector_id": str(admin.connector_id), "active_revision_id": str(admin.private_revision.revision_id),
+                "removed": ["issues"], "updated": ["other"], "settings": "replace",
+            }
+            changed = {"issues": None, "other": {**_BEARER, "bearer_token": "different-token"}}
+            mismatch = _approve_bindings(admin, review["interaction_id"], update | {"http_targets": changed})
+            assert mismatch.status_code == 409 and mismatch.json()["detail"]["code"] == "portable_review_mismatch"
+            assert admin.client.get(url, headers=headers).json() == current.json()
 
+        completed = _approve_bindings(admin, review["interaction_id"], update)
+        assert completed.raise_for_status().json()["receipt"] == {**review["target"], "saved": True}
+        for response in (prepared, mismatch, completed):
+            assert response.headers["cache-control"] == "no-store"
+            assert _HTTP_TOKEN not in response.text and _BEARER["origin"] not in response.text and "workspace" not in response.text
+        saved = admin.client.get(url, headers=headers)
         assert saved.status_code == 200
         assert saved.json()["values"] == update["configuration"]
         assert saved.json()["revision"] != initial.json()["revision"]
-        assert saved.json() == admin.client.get(admin.url, headers=headers).json()
         targets = saved.json()["http_authentication"]["targets"]
         assert {t["target_id"] for t in targets if t["authentication"]} == {"other", "kept"}
 
@@ -421,7 +570,7 @@ def test_configuration_changes_save_and_remove_only_selected_bindings(settings: 
     ({"expected_active_revision_id": "not-a-uuid"}, 422),
     ({"expected_active_revision_id": str(uuid4())}, 409),
     ({"expected_revision": "a" * 64}, 409),
-    ({"http_targets": {"unknown": None}}, 404),
+    ({"http_targets": {"unknown": None}}, 422),
     ({"http_targets": {"issues": {**_BEARER, "extra": _HTTP_TOKEN}}}, 422),
     ({"configuration": {}}, 422),
 ])
@@ -465,8 +614,8 @@ def test_target_only_changes_preserve_settings_revision(
 
 
 @pytest.mark.parametrize("replacement", [None, _BEARER])
-def test_stale_binding_cannot_replace_or_remove_concurrent_rotation(portable_http_admin: PortableAdmin, replacement: object) -> None:
-    admin = portable_http_admin
+def test_stale_binding_cannot_replace_or_remove_concurrent_rotation(binding_admin: PortableAdmin, replacement: object) -> None:
+    admin = binding_admin
     headers = _headers("umbod-admins")
     url = admin.url
     assert admin.client.put(url, headers=headers, json=_changes(admin, issues=_BEARER)).status_code == 200
@@ -478,34 +627,34 @@ def test_stale_binding_cannot_replace_or_remove_concurrent_rotation(portable_htt
     assert current["expected_revision"] == stale["expected_revision"]
     assert current["expected_http_versions"] != stale["expected_http_versions"]
 
-    response = admin.client.put(url, headers=headers, json=stale)
+    response = _prepare_bindings(admin, stale) if replacement is None else admin.client.put(url, headers=headers, json=stale)
 
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "configuration_changed"
+    assert response.json()["detail"]["code"] == ("portable_binding_changed" if replacement is None else "configuration_changed")
     assert _changes(admin, issues=None) == current
 
 
-def test_late_target_mismatch_rolls_back_settings_and_previous_removal(settings: APISettings) -> None:
+def test_late_target_mismatch_rolls_back_settings_and_previous_removal(binding_settings: APISettings) -> None:
     headers = _headers("umbod-admins")
-    with _portable_admin(settings, http_targets={"issues": "Issues", "other": "Other"}) as admin:
+    with _portable_admin(binding_settings, http_targets={"issues": "Issues", "other": "Other"}) as admin:
         url = admin.url
         assert admin.client.put(url, headers=headers, json=_changes(admin, issues=_BEARER)).status_code == 200
         invalid = {"authentication_type": "header_token", "origin": _BEARER["origin"], "header_tokens": {"key": _HTTP_TOKEN}}
         body = _changes(admin, issues=None, other=invalid)
         body["configuration"] = {**_VALID, "workspace": "rolled-back"}
 
-        response = admin.client.put(url, headers=headers, json=body)
+        response = _prepare_bindings(admin, body)
 
         assert response.status_code == 422
-        assert response.json()["detail"]["code"] == "portable_http_authentication_type_mismatch"
+        assert response.json()["detail"]["code"] == "configuration_invalid"
         form = admin.client.get(admin.url, headers=headers).json()
         assert form["revision"] == body["expected_revision"]
         targets = form["http_authentication"]["targets"]
         assert {t["target_id"] for t in targets if t["authentication"]} == {"issues"}
 
 
-def test_http_authentication_roundtrip_exposes_only_canonical_metadata(portable_http_admin: PortableAdmin) -> None:
-    admin = portable_http_admin
+def test_http_authentication_roundtrip_exposes_only_canonical_metadata(binding_admin: PortableAdmin) -> None:
+    admin = binding_admin
     url = admin.url
     headers = _headers("umbod-admins")
     target = {"target_id": "issues", "description": "Find issues", "token_headers": {}, "authentication_requirement": "unspecified", "scopes": []}
@@ -519,7 +668,11 @@ def test_http_authentication_roundtrip_exposes_only_canonical_metadata(portable_
     none_body = {**metadata, "authentication_type": "none"}
     updated = admin.client.put(url, json=_changes_from_form(bearer, issues=none_body), headers=headers)
     unauthenticated = admin.client.get(url, headers=headers)
-    deleted = admin.client.put(url, json=_changes_from_form(unauthenticated, issues=None), headers=headers)
+    removal = _changes_from_form(unauthenticated, issues=None)
+    del removal["configuration"]
+    pending = _prepare_bindings(admin, removal).raise_for_status().json()
+    assert pending["target"]["settings"] == "unchanged"
+    deleted = _approve_bindings(admin, pending["interaction_id"], removal)
 
     assert saved.status_code == updated.status_code == deleted.status_code == 200
     assert initial.status_code == bearer.status_code == unauthenticated.status_code == 200
@@ -535,8 +688,8 @@ def test_http_authentication_roundtrip_exposes_only_canonical_metadata(portable_
     assert none_auth == {
         **expected, "targets": [{**target, "authentication": {**metadata, "authentication_type": "none"}, "version": none_version}],
     }
-    assert deleted.json()["http_authentication"] == initial.json()["http_authentication"]
-    assert admin.client.get(url, headers=headers).json() == deleted.json()
+    assert deleted.json()["receipt"] == {**pending["target"], "saved": True}
+    assert admin.client.get(url, headers=headers).json() == {**updated.json(), "http_authentication": initial.json()["http_authentication"]}
     assert all(r.headers["Cache-Control"] == "no-store" for r in (initial, saved, bearer, updated, unauthenticated, deleted))
 
 
@@ -572,10 +725,10 @@ def test_http_authentication_rejects_bad_requests_without_echoing_bearer_token(
 
 
 def test_oauth2_target_requires_approved_scopes_and_never_returns_client_credentials(
-    settings: APISettings, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+    binding_settings: APISettings, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target: PortableHttpTarget = {"description": "Find issues", "authentication": "oauth2", "scopes": ["issues:read"]}
-    with _portable_admin(settings, http_targets={"issues": target}) as admin:
+    with _portable_admin(binding_settings, http_targets={"issues": target}) as admin:
         url = admin.url
         headers = _headers("umbod-admins")
         metadata = {
@@ -610,10 +763,11 @@ def test_oauth2_target_requires_approved_scopes_and_never_returns_client_credent
         monkeypatch.setattr(AuthenticatedTextCipher, "decrypt", unavailable)
         binding, = admin.client.get(url, headers=headers).json()["http_authentication"]["targets"]
         assert binding["credentials_unavailable"] and binding["authentication"] is None
-        removed = admin.client.put(url, json=_changes(admin, issues=None), headers=headers)
-        assert removed.status_code == 200
-        assert "credentials_unavailable" not in removed.json()["http_authentication"]["targets"][0]
-        assert removed.json() == admin.client.get(url, headers=headers).json()
+        removal = _changes(admin, issues=None)
+        pending = _prepare_bindings(admin, removal).raise_for_status().json()
+        removed = _approve_bindings(admin, pending["interaction_id"], removal)
+        assert removed.raise_for_status().json()["status"] == "completed"
+        assert "credentials_unavailable" not in admin.client.get(url, headers=headers).json()["http_authentication"]["targets"][0]
 
 
 def test_header_target_accepts_only_header_tokens_and_exposes_only_metadata(settings: APISettings) -> None:
@@ -681,6 +835,10 @@ def test_openapi_documents_one_portable_configuration_resource(unseeded_admin: P
     assert {"expected_revision", "expected_active_revision_id", "http_targets"} <= set(body["required"])
     assert {"expected_http_versions", "configuration"} <= set(body["properties"])
     assert not body["additionalProperties"]
+    assert '"type": "null"' not in json.dumps(body["properties"]["http_targets"])
+    prepare = paths["/action-reviews/portable-bindings"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    assert '"type": "null"' in json.dumps(prepare["properties"]["changes"]["properties"]["http_targets"])
+    assert set(paths["/action-reviews/{interaction_id}/portable-bindings"]) == {"get", "post"}
     response = resource["get"]["responses"]["200"]
     assert response == resource["put"]["responses"]["200"]
     schema = response["content"]["application/json"]["schema"]["$ref"].split("/")[-1]
@@ -735,21 +893,23 @@ def test_http_authentication_block_publication_but_not_offline_configuration_che
 
 
 def test_publication_guard_rejects_authentication_revoked_between_preparation_and_write(
-    portable_http_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+    binding_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    admin = portable_http_admin
+    admin = binding_admin
     headers = _headers("umbod-admins")
     assert admin.client.put(admin.url, json=_changes(admin, issues=_BEARER), headers=headers).status_code == 200
     recheck = ManagedPortableReadiness.recheck
-    store = DatabasePortableHttpAuthenticationStore(admin.runtime.database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True)
+    removal = _changes(admin, issues=None)
+    del removal["configuration"]
+    identifier = _prepare_bindings(admin, removal).raise_for_status().json()["interaction_id"]
 
     async def recheck_then_revoke(
         readiness: ManagedPortableReadiness, connector_id: UUID,
     ) -> ConfigurationReadinessRecheck:
         result = await recheck(readiness, connector_id)
         if result == "ready":
-            key = PortableHttpAuthenticationKey(connector_id, admin.private_revision.revision_id, "issues")
-            await store.delete_version(key, (await store.read(connector_id)).configured["issues"].version)
+            decision = await to_thread(_approve_bindings, admin, identifier, removal)
+            assert decision.raise_for_status().json()["status"] == "completed"
         return result
 
     monkeypatch.setattr(ManagedPortableReadiness, "recheck", recheck_then_revoke)

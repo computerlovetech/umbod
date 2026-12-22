@@ -111,9 +111,12 @@ Send `PATCH` to the same URL with the reviewed revision as `expected_revision` a
 
 - `edit`: supply `add`, `remove` or both as arrays with at least one pair in total. Add only missing pairs and remove only existing pairs. Survivors keep their order; additions follow in the supplied order.
 - `set`: replace **all** pairs with the supplied `mappings` array. An empty array or removing the last pair keeps an explicit `admin_override`.
-- `reset`: delete the override and return to `built_in_default` (no pairs). This can revoke ordinary access but does not delete groups or grants. No additional confirmation is requested by REST.
 
 Success returns the new snapshot. The revision identifies the source and ordered pairs, not the history of edits. On `409 provider_group_mappings_revision_conflict` or an uncertain result, read again and review before retrying. Invalid batches, including duplicate or overlapping pairs, fail as a whole with `422`. For `unregistered_group`, check the zero-based index in the error location against the indicated array and refresh the group list.
+
+`PATCH` rejects reset (`422`). As a signed-in human administrator, send a same-origin `POST /api/admin/action-reviews` with `X-Umbod-Web-Request: 1`, `operation: reset_provider_group_mappings` and the snapshot’s `expected_revision`. A mismatch returns `409 provider_group_mappings_revision_conflict`. A matching default returns the unchanged snapshot without a review.
+
+For any override, even empty, check the exact ordered pairs and use the [review and decision endpoints](#group-shared-namespace-and-skill-source-deletion) within five minutes. Reset can revoke ordinary access but preserves groups, grants and administrator membership. The completed receipt is the empty `built_in_default` snapshot, not `deleted: true`. Rewriting the override makes approval stale even with identical pairs. On `503 action_review_write_unconfirmed`, read the review by ID; never repeat the decision.
 
 ## Shared downstream MCP configuration
 
@@ -178,11 +181,21 @@ If a save returns `refresh_required` with `connector_id` and `saved_revision`, i
 
 Use `GET /api/admin/connectors/portable/{connector_id}/configuration` to read the settings form and declared targets together. The `http_authentication` section includes the active revision, destination metadata and saved binding versions. Credentials are write-only.
 
-Send one `PUT` to the same URL. Use `revision` as `expected_revision` and `http_authentication.active_revision_id` as `expected_active_revision_id`. Include the full `configuration` only when replacing settings. Include `http_targets` with just the changed targets, or an empty object for settings alone. For each saved binding being replaced or removed, include its version in `expected_http_versions`. A null target removes that binding; omitted targets are unchanged.
+Build the changes from this form. Use `revision` as `expected_revision` and `http_authentication.active_revision_id` as `expected_active_revision_id`. Include the full `configuration` only when replacing settings. Include `http_targets` with just the changed targets, or an empty object for settings alone. For each saved binding being replaced or removed, include its version in `expected_http_versions`. Omitted targets are unchanged. Omitted settings are retained; an explicit empty `configuration` replaces settings and must pass validation.
 
 Umbod checks submitted settings offline against the active revision before saving settings and target changes together. A failed check leaves the previous configuration intact. Correct rejected settings or retry later if the runtime is unavailable. A target-only edit leaves the settings generation unchanged. Neither operation tests remote credentials.
 
-The response returns the updated form and target metadata. A stale precondition rejects the whole save with HTTP 409. Reload before retrying a conflict or an unconfirmed save. For an optional diagnostic that neither saves nor replaces the check on submission, use `POST /api/admin/connectors/portable/{connector_id}/configuration/validations`. This checks the proposed settings against one active revision and settings generation. If either changes during the check, reload after HTTP 409 `configuration_changed` and check again.
+For edits without removals, send one `PUT` to the same URL. A null target rejects the entire PUT with HTTP 422 `invalid_portable_request`. A successful PUT returns the updated form and target metadata. A stale precondition rejects the whole save with HTTP 409. Reload before retrying a conflict or an unconfirmed save. For an optional diagnostic that neither saves nor replaces the check on submission, use `POST /api/admin/connectors/portable/{connector_id}/configuration/validations`. This checks the proposed settings against one active revision and settings generation. If either changes during the check, reload after HTTP 409 `configuration_changed` and check again.
+
+**Workspace removal.** If any `http_targets` value is null, use one review for the whole save. Only the initiating signed-in human administrator can access it. Use same-origin JSON requests with `X-Umbod-Web-Request: 1` and no query parameters.
+
+1. Send `POST /api/admin/action-reviews/portable-bindings` with `operation: save_portable_bindings`, the raw managed UUID as `connector_id` and the complete `changes` above. Preparation does not save or run the settings check.
+2. Check the pending target’s connector, active revision, `removed` and `updated` IDs and `settings` (`unchanged` or `replace`) against the final edits. The review does not return the submitted values. Within five minutes, send `POST /api/admin/action-reviews/{interaction_id}/portable-bindings` with either `decision: cancel` alone or, after explicit confirmation, `decision: approve` and the identical `connector_id` and `changes`. Editing even one credential requires a fresh review.
+3. Only `completed` with the matching target in the receipt and `saved: true` confirms the whole save. Reload the configuration and readiness. For an uncertain response, use only `GET /api/admin/action-reviews/{interaction_id}/portable-bindings`. Do not resubmit or use the generic decision route.
+
+A changed binding at preparation or a mismatched submission returns HTTP 409 (`portable_binding_changed` or `portable_review_mismatch`). An unavailable review returns 404. HTTP 503 `action_review_write_unconfirmed` requires inspection by ID, not another save.
+
+**Single removal from Admin MCP.** An authenticated administrator can inspect a handed-off `delete_portable_target_binding` review with `GET /api/admin/action-reviews/{interaction_id}` and open its `/review` page. Check the connector, HTTP target, active revision and binding version. Send only `decision: approve` or `decision: cancel` to its `/decision` endpoint via same-origin POST with `X-Umbod-Web-Request: 1`. A completed receipt contains the exact `connector`, `target` and `deleted: true`. There is no workspace preparation route for this single-target MCP operation.
 
 After browser approval, `POST /api/admin/connectors/portable/setup/{setup_id}/publish` checks the saved setup receipt against the connector and active revision. Saving configuration alone does not publish the connector.
 
@@ -225,25 +238,28 @@ Built-in provider exposure has its own revision and is separate from system sett
 
 `GET /api/admin/skill-sources` lists sources in `items`. Each source has `id`, `name`, `type`, `config` and `configuration_version`. For `github`, `config` contains `repository_url`, `ref`, `directory` and `access`. Use `public` access or reference a configured `github_app` connection by `connection_id`. Credentials belong to the connection, not the source.
 
-Send `name`, `type` and `config` to `POST /api/admin/skill-sources/validate` to check access without saving, or to `POST /api/admin/skill-sources` to create a source. Neither operation publishes skills. Read a source at `/api/admin/skill-sources/{id}`. To replace it, include `expected_configuration_version` in the `PUT` body. To delete it, supply that version as a `DELETE` query parameter. On a version conflict (`409`), reload and review the current source before retrying.
+Send `name`, `type` and `config` to `POST /api/admin/skill-sources/validate` to check access without saving, or to `POST /api/admin/skill-sources` to create a source. Neither operation publishes skills. Read a source at `/api/admin/skill-sources/{id}`. To replace it, include `expected_configuration_version` in the `PUT` body. To delete it, prepare a [deletion review](#group-shared-namespace-and-skill-source-deletion). On a version conflict (`409`), reload and review the current source before retrying.
 
 For a proposal prepared in Admin MCP, a verified administrator can review `GET /api/admin/skill-source-setups/{setup_id}` in Umbod. A pending review expires after 15 minutes. The GUI sends the final non-secret `source` to `POST /api/admin/skill-source-setups/{setup_id}/approve`, or an empty JSON object to `POST /api/admin/skill-source-setups/{setup_id}/cancel`. Approval saves configuration only. A second approval returns `409 already_saved` without applying its edits. After an uncertain response, read the status before taking further action. A changed source requires fresh review.
 
 Clients should ignore unfamiliar operations and additional response fields. For an unknown source type, show its identity without interpreting its configuration or offering provider-specific actions.
 
-## Group and shared namespace deletion
+## Group, shared namespace and skill source deletion
 
-Direct DELETE requests for groups and shared namespaces are retired. Deletion requires a signed-in human administrator in the workspace. Use the same origin, send `X-Umbod-Web-Request: 1` and do not add query parameters.
+Direct DELETE requests for groups, shared namespaces and skill sources are retired. Deletion requires a signed-in human administrator in the workspace. Use the same origin, send `X-Umbod-Web-Request: 1` and do not add query parameters.
 
 1. Send `POST /api/admin/action-reviews` with one of the following requests. Use positive integers for revisions. A pending review does not delete anything.
    - Groups: from `GET /api/admin/groups`, send `operation: delete_group`, the exact `group_id` and `revision` as `expected_revision`.
    - Shared namespaces: from `GET /api/admin/filesystem/namespaces`, send `operation: delete_namespace`, `id` as `namespace_id` (not `root_node_id`), `revision` as `expected_revision` and `root_revision` as `expected_root_revision`.
+   - Skill sources: as a verified administrator, send `operation: delete_skill_source`, the saved source’s `id` as `source_id` and `configuration_version` as `expected_configuration_version` (integer from 1 to 9223372036854775807). Do not use the setup ID, candidate ID or publication version.
 2. Use `GET /api/admin/action-reviews/{interaction_id}` to check the review. The browser page is at the same path with `/review` appended. Check the operation, target ID, label or name, revisions and consequences before deciding. The review expires after five minutes.
-3. On an explicit human decision, send only `decision: approve` or `decision: cancel` to `POST /api/admin/action-reviews/{interaction_id}/decision`. Only `status: completed` with a matching `receipt` containing the corresponding `group_id` or `namespace_id` and `deleted: true` confirms deletion. Otherwise the receipt is null. If the response is lost or uncertain, read the review by ID; do not resubmit.
+3. On an explicit human decision, send only `decision: approve` or `decision: cancel` to `POST /api/admin/action-reviews/{interaction_id}/decision`. Only `status: completed` with a matching `receipt` containing the corresponding `group_id`, `namespace_id` or `source_id` and `deleted: true` confirms deletion. Otherwise the receipt is null. If the response is lost or uncertain, read the review by ID; do not resubmit.
 
 Group preparation errors use `detail.code`: `404 group_not_found`, `409 group_revision_conflict`, `409 group_mapped`, `409 group_in_use` or `503 group_deletion_check_unavailable`. Invalid requests return `422`. Approval rechecks the registration and its dependencies. A stale, expired or cancelled review cannot be reused.
 
 Namespace preparation returns `404 namespace_not_found` (including personal namespaces), `409` for `namespace_revision_conflict`, `namespace_root_revision_conflict`, `namespace_not_empty` or `namespace_active_uploads`, and `503 namespace_unavailable` in `detail.code`. Approval rechecks the policy, root, contents and uploads. A failed recheck returns `200` with `status: stale`, the code in `rejection` and no receipt.
+
+Skill source preparation returns `404 skill_source_not_found`, `409 skill_source_changed` or `503 skill_source_deletion_unavailable` on failure. Check the name, ID, configuration version, `publication_version` (0 means unpublished), `pending` (candidate UUID or `none`) and `grant_count`. If the source disappears or its configuration, publication, pending preview or exact grants change, approval returns `200` with `status: stale`, a `rejection` code and no receipt. On `503 action_review_write_unconfirmed`, read the review before taking any further action.
 
 ## Group grants
 
@@ -276,6 +292,6 @@ Administrators manage shared namespaces:
 | `GET`, `POST` | `/api/admin/filesystem/namespaces` | List and create |
 | `PUT` | `/api/admin/filesystem/namespaces/{namespace_id}` | Replace the name and group access. Send `expected_revision` |
 
-To remove an empty shared namespace, use a [deletion review](#group-and-shared-namespace-deletion).
+To remove an empty shared namespace, use a [deletion review](#group-shared-namespace-and-skill-source-deletion).
 
 On `412` or a revision conflict, read the resource again and reapply your change. Add `?delivery=stream` to a content download to receive the bytes from Umbod instead of a redirect to S3.

@@ -9,13 +9,13 @@
 
   let { target, onclose, ondeleted, onstale }: {
     target: Preparation;
-    onclose: () => void;
+    onclose: (unverified: boolean) => void;
     ondeleted: () => void;
     onstale?: (message: string) => void;
   } = $props();
 
   const titleId = $props.id();
-  const modal = new DeletionModalState(createReviewApi(), () => onclose(), () => ondeleted());
+  const modal = new DeletionModalState(createReviewApi(), (unverified) => onclose(unverified), () => ondeleted());
 
   onMount(() => {
     void modal.prepare(target, onstale);
@@ -28,7 +28,7 @@
   });
 </script>
 
-<ModalShell title={'namespace_id' in target ? 'Review namespace deletion' : 'group_id' in target ? 'Review group deletion' : 'Review connector deletion'} {titleId} close={modal.dismiss}
+<ModalShell title={'mappings' in target ? 'Review provider group mapping reset' : 'source_id' in target ? 'Review skill source deletion' : 'namespace_id' in target ? 'Review namespace deletion' : 'group_id' in target ? 'Review group deletion' : 'Review connector deletion'} {titleId} close={modal.dismiss}
   closeDisabled={modal.deciding} --modal-overflow="auto" --modal-width="40rem">
   {#if modal.session}
     {#key modal.session}
@@ -37,6 +37,6 @@
   {:else if modal.error}
     <p role="alert">{modal.error}</p>
   {:else}
-    <p role="status">Preparing deletion review…</p>
+    <p role="status">Preparing review…</p>
   {/if}
 </ModalShell>

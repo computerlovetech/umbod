@@ -2,6 +2,8 @@ import type { beforeNavigate as registerBeforeNavigate } from '$app/navigation';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import { afterEach, expect, test, vi } from 'vitest';
+import { stubDecisionLocks } from '#lib/components/standalone-setup/decision-locks.test-support.js';
+import { pending } from '#lib/components/deletion-review/review.test-support.js';
 import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import type { GroupCatalogue } from '#lib/admin/groups/port.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
@@ -60,7 +62,7 @@ type MappingsDependencies = {
   groupDirectory?: IdentityGroupDirectory;
 };
 
-const builtInMappings: ProviderGroupMappings = { revision: '0'.repeat(64), mappings: [], source: 'built_in_default' };
+const builtInMappings: ProviderGroupMappings = { revision: '26b32c57f25fc6fa8254313a10b28e788c23e9377f03ea62c0252c608faefa74', mappings: [], source: 'built_in_default' };
 
 function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: BooleanSettingAdministration['get'] = () => Promise.resolve(filesystemValue), mappings: MappingsDependencies = {
   providerGroupMappings: { get: () => Promise.resolve(builtInMappings), update: () => Promise.resolve(builtInMappings) },
@@ -416,7 +418,7 @@ function mappingsAdministration(initial: ProviderGroupMappings): ProviderGroupMa
     get: (): Promise<ProviderGroupMappings> => Promise.resolve(current),
     update: (patch): Promise<ProviderGroupMappings> => {
       if (patch.expected_revision !== current.revision) return Promise.reject(new HttpError(409, 'Conflict', null));
-      current = patch.operation === 'reset' ? builtInMappings : {
+      current = {
         mappings: patch.mappings, source: 'admin_override', revision: overrideRevision(patch.mappings)
       };
       return Promise.resolve(current);
@@ -433,10 +435,84 @@ test('mapping revisions identify snapshots and reject stale writes without chang
   expect(second.revision).toMatch(/^[0-9a-f]{64}$/);
   expect(new Set([builtInMappings.revision, first.revision, second.revision]).size).toBe(3);
   await expect(api.update({ operation: 'set', expected_revision: first.revision, mappings: [] }, signal)).rejects.toMatchObject({ status: 409 });
-  await expect(api.update({ operation: 'reset', expected_revision: first.revision }, signal)).rejects.toMatchObject({ status: 409 });
   expect(await api.get(signal)).toEqual(second);
   expect(await api.update({ operation: 'set', expected_revision: second.revision, mappings: savedMappings.mappings }, signal)).toEqual(second);
-  expect(await api.update({ operation: 'reset', expected_revision: second.revision }, signal)).toEqual(builtInMappings);
+});
+
+test('reviews an empty override, restores focus on cancel and reloads live mappings after a reset receipt', async (): Promise<void> => {
+  stubDecisionLocks();
+  const target = { ...savedMappings, mappings: [] };
+  const review = {
+    ...pending(), operation: 'reset_provider_group_mappings', target, receipt: null,
+    consequences: ['Remove the saved mapping override.']
+  };
+  const prepared = { ...review, interaction_id: crypto.randomUUID() };
+  const send = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(review))
+    .mockResolvedValueOnce(Response.json({ ...review, status: 'cancelled', next_action: 'new_request' }))
+    .mockResolvedValueOnce(Response.json(prepared));
+  vi.stubGlobal('fetch', send);
+  const providerGroupMappings = mappingsAdministration(savedMappings);
+  vi.spyOn(providerGroupMappings, 'get').mockResolvedValueOnce(target);
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, { providerGroupMappings, groups: { list: () => Promise.resolve([]) } });
+  const reset = await afterPendingUpdates(() => button('Reset to built-in default'));
+  reset.click();
+  await vi.waitFor(() => button('Cancel reset'));
+  expect(document.body.textContent).toContain(review.consequences[0]);
+  expect(send).toHaveBeenCalledExactlyOnceWith('/api/admin/action-reviews', expect.objectContaining({
+    body: JSON.stringify({ operation: review.operation, expected_revision: target.revision })
+  }));
+  expect(button('Add mapping').disabled).toBe(true);
+  button('Cancel reset').click();
+  await vi.waitFor(() => expect(document.activeElement).toBe(reset));
+  reset.click();
+  await vi.waitFor(() => button('Reset mappings'));
+  send.mockResolvedValueOnce(Response.json({
+    ...prepared, status: 'completed', mutation: 'completed', next_action: 'none', receipt: builtInMappings
+  }));
+  button('Reset mappings').click();
+  await vi.waitFor(() => expect(mappingRow().textContent).toContain(savedMappings.mappings[0].external_value));
+});
+
+test.each(['lost decision', 'revoked access'])('rechecks mappings before editing after dismissing a reset: %s', async (failure): Promise<void> => {
+  stubDecisionLocks();
+  const review = {
+    ...pending(), interaction_id: crypto.randomUUID(), operation: 'reset_provider_group_mappings',
+    target: savedMappings, receipt: null
+  };
+  const send = vi.fn<typeof fetch>();
+  if (failure === 'lost decision') {
+    send.mockResolvedValueOnce(Response.json(review)).mockRejectedValue(new Error('Disconnected'));
+  } else {
+    send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  }
+  vi.stubGlobal('fetch', send);
+  const refresh = Promise.withResolvers<ProviderGroupMappings>();
+  const providerGroupMappings = mappingsAdministration(savedMappings);
+  const get = vi.spyOn(providerGroupMappings, 'get').mockResolvedValueOnce(savedMappings).mockReturnValueOnce(refresh.promise);
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, { providerGroupMappings, groups: { list: () => Promise.resolve([]) } });
+  (await afterPendingUpdates(() => button('Reset to built-in default'))).click();
+  if (failure === 'lost decision') {
+    (await vi.waitFor(() => button('Reset mappings'))).click();
+    await vi.waitFor(() => button('Check status'));
+  } else {
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not prepare'));
+  }
+  element<HTMLButtonElement>('dialog button[aria-label="Close"]').click();
+  await tick();
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(findButton('Add mapping')).toBeUndefined();
+  expect(document.body.textContent).not.toContain(savedMappings.mappings[0].external_value);
+  if (failure === 'lost decision') {
+    refresh.resolve(builtInMappings);
+    await afterPendingUpdates(() => expect(button('Add mapping').disabled).toBe(false));
+    expect(document.body.textContent).not.toContain('reset to the built-in default');
+    expect(send.mock.calls.map(([, options]) => options?.method)).toEqual(['POST', 'POST', 'GET']);
+  } else {
+    refresh.reject(new HttpError(403, 'Forbidden', null));
+    await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('permission'));
+    expect(findButton('Add mapping')).toBeUndefined();
+  }
 });
 
 const mappingDialogSelector = 'dialog[role="dialog"][open]';
@@ -769,8 +845,7 @@ test('warns before deleting and saves the confirmed deletion immediately', async
   const settings = element('section[aria-label="Group mapping settings"]');
   expect(settings.querySelector('header h2')?.textContent).toBe('Group mappings');
   expect(settings.textContent).toContain('Provider values grant group access only through saved mappings.');
-  expect(settings.textContent).not.toMatch(/inherit|default/i);
-  expect(findButton('Clear saved mappings')).toBeUndefined();
+  expect(button('Reset to built-in default').disabled).toBe(false);
   const add = button('Add mapping');
   expect(settings.querySelector('header')?.contains(add)).toBe(true);
   expect(add.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
@@ -975,7 +1050,7 @@ test('keeps the add dialog open while saving, then preserves the fields for retr
   await afterPendingUpdates(() => expect(button('Add mapping').disabled).toBe(false));
   const settings = element('section[aria-label="Group mapping settings"]');
   expect(settings.textContent).toContain('No mappings.');
-  expect(settings.textContent).not.toContain('Clear saved mappings');
+  expect(findButton('Reset to built-in default')).toBeUndefined();
   expect(settings.querySelector('textarea')).toBeNull();
 
   const add = button('Add mapping');

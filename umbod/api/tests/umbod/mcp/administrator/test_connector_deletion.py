@@ -288,6 +288,7 @@ async def test_deletion_rejects_unauthorized_or_forged_requests_without_promptin
                 **binding["delete_portable_target_binding"], "target": {"kind": "http", "target_id": "api", "bearer_token": "invalid"},
             }},
             {**binding, "desired_state": {}},
+            {**binding, "proposal": {}},
             {**DELETE, "approved": True},
             {**DELETE, "connector": {**DOWNSTREAM, "connector_kind": "native"}},
             {**DELETE, "connector": {**DOWNSTREAM, "endpoint_url": "https://invalid.example"}},

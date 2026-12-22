@@ -13,7 +13,9 @@ from starlette.routing import Mount
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.admin_applications import admin_application
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
+from tests.umbod.rest.groups.deletion_review_http import REVIEWS
 from umbod.config import AdminAuthConfig, AppConfig
+from umbod.config.defaults import PUBLIC_SITE_ORIGIN
 from umbod.core.administrator.skill_setup import setup_owner
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.skills.configuration import (
@@ -39,6 +41,8 @@ from umbod.rest.skills.dependencies import (
 )
 
 SOURCES = "/api/admin/skill-sources"
+WEB = {"Origin": PUBLIC_SITE_ORIGIN, "X-Umbod-Web-Request": "1"}
+DELETE_SOURCE = {"operation": "delete_skill_source", "expected_configuration_version": 1}
 TYPES = "/api/admin/skill-source-types"
 VALIDATE = f"{SOURCES}/validate"
 
@@ -469,7 +473,7 @@ def test_equivalent_repository_url_does_not_change_the_configuration_version(
     assert response.json()["config"] == _github_source()["config"]
 
 
-@pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
+@pytest.mark.parametrize("method", ["GET", "PUT"])
 def test_missing_source_is_not_implicitly_created(
     client: TestClient, method: str
 ) -> None:
@@ -478,8 +482,6 @@ def test_missing_source_is_not_implicitly_created(
         response = client.put(
             location, json={**_github_source(), "expected_configuration_version": 1}
         )
-    elif method == "DELETE":
-        response = client.delete(location, params={"expected_configuration_version": 1})
     else:
         response = client.get(location)
 
@@ -545,57 +547,48 @@ def test_delete_removes_the_source_without_checking_github(
     checker.checked.clear()
     checker.outcome = SkillSourceReadFailure.SOURCE_UNAVAILABLE
 
-    response = client.delete(location, params={"expected_configuration_version": 1})
-
-    assert response.status_code == 204
-    assert response.content == b""
+    assert client.delete(location, params={"expected_configuration_version": 1}).status_code == 405
+    source_id = location.split("/")[-1]
+    command = {**DELETE_SOURCE, "source_id": source_id}
+    review = client.post(REVIEWS, json=command, headers=WEB).raise_for_status().json()
+    assert review["operation"] == "delete_skill_source"
+    assert review["target"] == {
+        "source_id": source_id, "name": "Integration skills", "configuration_version": 1,
+        "publication_version": 0, "pending": "none", "grant_count": 0,
+    }
+    path = f"{REVIEWS}/{review['interaction_id']}"
+    assert client.get(path, headers=WEB).json() == review
+    response = client.post(f"{path}/decision", json={"decision": "approve"}, headers=WEB)
+    assert response.raise_for_status().json()["receipt"] == {"source_id": source_id, "deleted": True}
     assert response.headers["Cache-Control"] == "no-store"
     assert checker.checked == []
     assert client.get(location).status_code == 404
-    assert client.get(SOURCES).json() == {"items": []}
+    missing = client.post(REVIEWS, json=command, headers=WEB)
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": {"code": "skill_source_not_found"}}
 
 
 def test_delete_rejects_a_stale_version(client: TestClient) -> None:
     location = _create(client)
-    command = {**_github_source(ref="release"), "expected_configuration_version": 1}
-    committed = client.put(location, json=command)
-    assert committed.status_code == 200
-
-    response = client.delete(location, params={"expected_configuration_version": 1})
+    command = {**DELETE_SOURCE, "source_id": location.split("/")[-1], "expected_configuration_version": 2**63 - 1}
+    response = client.post(REVIEWS, json=command, headers=WEB)
 
     assert response.status_code == 409
-    assert response.json()["detail"] == {
-        "code": "skill_source_version_conflict",
-        "current_configuration_version": 2,
-    }
-    assert client.get(location).json() == committed.json()
+    assert response.json() == {"detail": {"code": "skill_source_changed"}}
+    assert client.get(location).status_code == 200
 
 
-@pytest.mark.parametrize(
-    "params",
-    [
-        {},
-        {"expected_configuration_version": "0"},
-        {"expected_configuration_version": "-1"},
-        {"expected_configuration_version": "1.0"},
-        {"expected_configuration_version": "true"},
-        {"expected_configuration_version": str(2**63)},
-    ],
-)
-def test_delete_requires_a_positive_integer_version(
-    validation_client: TestClient, params: dict[str, str]
-) -> None:
-    location = _create(validation_client)
-
-    response = validation_client.delete(location, params=params)
-
-    assert response.status_code == 422
-    detail = response.json()["detail"]
-    assert detail["code"] == "validation_error"
-    assert [issue["path"] for issue in detail["issues"]] == [
-        "query.expected_configuration_version"
-    ]
-    assert validation_client.get(location).status_code == 200
+def test_delete_requires_a_closed_target_and_strict_version(client: TestClient) -> None:
+    command = {**DELETE_SOURCE, "source_id": str(uuid4())}
+    for change in (
+        {"source_id": "invalid"}, {"grant_revision": "private-value"},
+        {"expected_configuration_version": "1"}, {"expected_configuration_version": True},
+        {"expected_configuration_version": 0}, {"expected_configuration_version": 2**63},
+    ):
+        response = client.post(REVIEWS, json={**command, **change}, headers=WEB)
+        assert response.status_code == 422
+        assert response.json() == {"detail": {"code": "invalid_action_review_request"}}
+        assert response.headers["Cache-Control"] == "no-store"
 
 
 @pytest.mark.parametrize(
@@ -618,12 +611,10 @@ def test_source_management_requires_an_administrator(
         assert client.get(SOURCES, params={"page_size": "bad"}).status_code == status
         assert client.post(SOURCES, json=_github_source()).status_code == status
         assert client.post(VALIDATE, json=_github_source()).status_code == status
-        assert (
-            client.delete(
-                f"{SOURCES}/{uuid4()}", params={"expected_configuration_version": 1}
-            ).status_code
-            == status
-        )
+        denied = client.post(REVIEWS, json={**DELETE_SOURCE, "source_id": str(uuid4())}, headers=WEB)
+        assert denied.status_code == 404
+        assert denied.json() == {"detail": {"code": "not_found"}}
+        assert denied.headers["Cache-Control"] == "no-store"
 
 
 def test_cookie_csrf_prevents_creating_a_source(client: TestClient) -> None:
@@ -639,13 +630,13 @@ def test_cookie_csrf_prevents_deleting_a_source(client: TestClient) -> None:
     location = _create(client)
     original = client.get(location).json()
 
-    response = client.delete(
-        location,
-        params={"expected_configuration_version": 1},
-        headers={"Cookie": "gateway=yes"},
+    response = client.post(
+        REVIEWS, json={**DELETE_SOURCE, "source_id": original["id"]},
+        headers={"Cookie": "gateway=yes", "Origin": PUBLIC_SITE_ORIGIN},
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
+    assert response.json() == {"detail": {"code": "not_found"}}
     assert client.get(location).json() == original
 
 
@@ -759,18 +750,11 @@ def test_openapi_documents_source_headers_errors_and_delete_contract(
     assert put["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/ConflictResponse"
     )
-    delete = paths["/skill-sources/{source_id}"]["delete"]
-    versions = [
-        parameter
-        for parameter in delete["parameters"]
-        if parameter["name"] == "expected_configuration_version"
-    ]
-    assert len(versions) == 1
-    version = versions[0]
-
-    assert version["in"] == "query"
-    assert version["required"] is True
-    assert version["schema"]["type"] == "integer"
-    assert version["schema"]["minimum"] == 1
-    assert version["schema"]["maximum"] == 2**63 - 1
-    assert "content" not in delete["responses"]["204"]
+    assert "delete" not in paths["/skill-sources/{source_id}"]
+    body = paths["/action-reviews"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    deletion = next(item for item in body["oneOf"] if item["properties"]["operation"]["const"] == "delete_skill_source")
+    assert set(deletion["required"]) == {"operation", "source_id", "expected_configuration_version"}
+    version = deletion["properties"]["expected_configuration_version"]
+    assert version["type"] == "integer"
+    assert version["minimum"] == 1
+    assert deletion["properties"]["source_id"]["format"] == "uuid"

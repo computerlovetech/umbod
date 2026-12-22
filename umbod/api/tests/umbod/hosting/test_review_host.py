@@ -34,9 +34,9 @@ def test_browser_requires_the_requested_review_marker(tmp_path: Path, monkeypatc
     bundle.write_text(deletion, encoding="utf-8")
     assert review_host.browser_html(DELETION) == deletion
     assert review_host.browser_html(PERSONAL_OAUTH) is None
-    bundle.write_text('<meta name="umbod-action-review-v1" content="enabled" />', encoding="utf-8")
+    bundle.write_text('<meta name="umbod-action-review-v4" content="enabled" />', encoding="utf-8")
     assert review_host.browser_html(ACTION_REVIEW) is None
-    action = '<meta name="umbod-action-review-v2" content="enabled" />'
+    action = '<meta name="umbod-action-review-v5" content="enabled" />'
     bundle.write_text(action, encoding="utf-8")
     assert review_host.browser_html(ACTION_REVIEW) == action
     bundle.write_bytes(b"\xff")

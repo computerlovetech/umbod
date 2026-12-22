@@ -4,9 +4,9 @@ from enum import Enum
 from typing import Literal
 
 from fastmcp.server.context import Context
-from fastmcp.server.dependencies import get_access_token, get_context
+from fastmcp.server.dependencies import get_context
 from fastmcp.tools import InputRequiredToolResult
-from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.shared.exceptions import NoBackChannelError
 from mcp.types import ElicitRequest, ElicitRequestFormParams, ElicitResult, InputRequiredResult, InputResponses
 from pydantic import ConfigDict
 
@@ -95,23 +95,6 @@ class McpConfirmation:
     ) -> None:
         self._nonce_store = nonce_store
         self._state_codec = ConfirmationStateCodec(clock, random_token)
-
-    async def confirm(
-        self, caller: CallerSnapshot, command: PydanticModel, *, operation: ConfirmationOperation, prompt: str,
-    ) -> ConfirmationDecision | InputRequiredToolResult:
-        call = ConfirmationCall.current()
-        if not call.is_direct(operation):
-            return ConfirmationDecision.DENIED
-        access_token = get_access_token()
-        if access_token is None or not access_token.client_id:
-            raise ConfirmationUnavailable()
-        try:
-            return await self.confirm_call(
-                caller, command, operation=operation, prompt=prompt,
-                call=call, client_id=access_token.client_id, response_type=BooleanConfirmation,
-            )
-        except (MCPError, ValueError):
-            raise ConfirmationUnavailable() from None
 
     async def confirm_call(
         self,

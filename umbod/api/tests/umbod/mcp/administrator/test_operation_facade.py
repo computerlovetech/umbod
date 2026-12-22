@@ -32,7 +32,7 @@ def _services() -> AdministratorServices:
         discovery=AsyncMock(), inspection=AsyncMock(), changes=AsyncMock(), groups=AsyncMock(),
         provider_group_mappings=AsyncMock(),
         membership_claim="admin_membership", portable=AsyncMock(), personal=AsyncMock(),
-        internal=AsyncMock(), setup=AsyncMock(), bindings=AsyncMock(), deletion=AsyncMock(), confirmation=AsyncMock(),
+        internal=AsyncMock(), setup=AsyncMock(), bindings=AsyncMock(), deletion=AsyncMock(),
         downstream=AsyncMock(), publication=AsyncMock(), grants=AsyncMock(), skill_sources=AsyncMock(), list_github_app_connections=AsyncMock(),
     )
 

@@ -1,14 +1,25 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import ConfigDict, Field
 
 from umbod.core.connectors.downstream_mcp.personal.tools.activation import PersonalToolActivation
+from umbod.core.skills.configuration import ConfigurationVersion
 from umbod.core.tool_exposure import InternalProvider, ProviderExposure
 from umbod.proxies import Model
 
 
 class OperationInput(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class SavedSource(OperationInput):
+    source_id: UUID = Field(description="Exact saved source UUID from list_skill_sources.")
+
+
+class VersionedSource(SavedSource):
+    expected_configuration_version: ConfigurationVersion = Field(description="Current source.configuration_version from read_skill_source.")
+
 
 class ReadInternalExposure(OperationInput):
     operation: Literal["read_internal_tool_exposure"] = Field(

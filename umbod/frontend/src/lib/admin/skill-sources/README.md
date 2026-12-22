@@ -13,7 +13,7 @@ description: GitHub skill-source configuration and manual snapshot sync.
 - [Source strategies](./source-strategy.ts) — Register typed draft and definition mappings by source type, rejecting duplicate registrations.
 - [Editor model](./skill-source-state-model.ts) — Production strategy registration and shared editor feedback types.
 - [GitHub editor](./github-source-strategy.ts) — GitHub draft defaults, configuration mapping, access choices, and repository connection rules.
-- [Screen state](./skill-sources-state.svelte.ts) — Configuration drafts, repository checks, setup, and selection of the standalone snapshot review.
+- [Screen state](./skill-sources-state.svelte.ts) — Configuration drafts, repository checks, setup, selection for snapshot and deletion reviews, and inventory refresh.
 - [Editor errors](./skill-source-state-errors.ts) — Safe feedback for repository checks, validation, and uncertain save outcomes.
 - [Setup schemas](./domain/setup-schemas.ts) — Strict proposals, confirmation commands and terminal responses for skill source review.
 - [Setup port](./setup-port.ts) — Read, approve or cancel a shared administrative setup.

@@ -9,7 +9,7 @@ import httpx2
 import pytest
 from fastmcp import Client
 
-from live_runtime_tests.support.deletion import delete_group, delete_namespace
+from live_runtime_tests.support.deletion import assert_browser_receipt, delete_group, delete_namespace, prepare_mapping_reset
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.filesystem.contracts import FILESYSTEM, checked_summary, tool_payload, wait_for_filesystem_tools
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN, caller_namespaces
@@ -174,9 +174,7 @@ async def test_provider_group_overrides_change_live_access_across_api_and_mcp_wo
             assert latest != original["revision"]
             assert granted == {"source": "admin_override", "mappings": [member_pair], "revision": latest}
             assert checked(primary_admin.get(MAPPINGS)) == granted
-            stale = checked(secondary_admin.patch(MAPPINGS, json={
-                "operation": "reset", "expected_revision": original["revision"],
-            }), 409)
+            stale = checked(prepare_mapping_reset(secondary_admin, original["revision"]), 409)
             assert stale["detail"]["code"] == CONFLICT
             assert checked(secondary_admin.get(MAPPINGS)) == granted
             for rest, public_mcp in member_workers:
@@ -196,8 +194,14 @@ async def test_provider_group_overrides_change_live_access_across_api_and_mcp_wo
             for rest, public_mcp in member_workers:
                 await assert_membership_access(rest, public_mcp, set(), all_roots)
             await assert_membership_access(primary_admin, public_admin, {admin_root}, {direct_root, mapped_root})
+            await assert_browser_receipt(administrator, {
+                "operation": "update_provider_group_mappings",
+                "reset": {"operation": "reset", "expected_revision": latest},
+            }, "reset_provider_group_mappings", revoked, original)
+            assert checked(secondary_admin.get(MAPPINGS)) == original
         finally:
-            restore_mappings(secondary_admin, original, latest)
+            if checked(secondary_admin.get(MAPPINGS))["revision"] == latest:
+                restore_mappings(secondary_admin, original, latest)
         assert original == checked(primary_admin.get(MAPPINGS))
         assert await admin_result(administrator, "admin_inspect", "read_provider_group_mappings") == original
         for rest, public_mcp in (*member_workers, (primary_admin, public_admin)):

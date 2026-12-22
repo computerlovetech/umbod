@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { approvedHttpTargetSchema, portableHttpAuthenticationSchema } from './domain/http-authentication.js';
 import { portableRevisionReportSchema } from './domain/revision.js';
 import type { PortableConnectorRuntime } from './domain/schemas.js';
-import { HttpError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
+import { HttpError, HttpTransport, type Transport, type TransportRequest } from '../infrastructure/transport.js';
 import { availableRevision, revisionDependencies, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from './fixtures.test-support.js';
 import { AdminApi } from '../infrastructure/admin-api.js';
 
@@ -10,14 +10,56 @@ function portableApi(transport: Transport): AdminApi['portableConnectors'] {
   return new AdminApi(transport).portableConnectors;
 }
 
+test('binds private removal reviews to the final command and interaction without a generic decision or PUT', async (): Promise<void> => {
+  const connector_id = submittedConnector.connector_id;
+  const active_revision_id = revisionPair.expected_active_revision_id;
+  const changes = {
+    configuration: {}, expected_revision: unconfiguredConnector.revision, expected_active_revision_id: active_revision_id,
+    expected_http_versions: { old: crypto.randomUUID() }, http_targets: { old: null }
+  };
+  const interaction_id = crypto.randomUUID();
+  const target = { connector_id, active_revision_id, removed: ['old'], updated: [], settings: 'replace' };
+  const pending = {
+    interaction_id, operation: 'save_portable_bindings', mechanism: 'browser_review', target, receipt: null,
+    consequences: ['Permanent removal'], expires_at: '2099-01-01T00:00:00Z', status: 'pending', mutation: 'not_started', next_action: 'await_decision'
+  };
+  let reply = Response.json(pending);
+  const requests: { url: string; method: string | undefined; body: RequestInit['body'] }[] = [];
+  const api = portableApi(new HttpTransport({
+    fetch: (url, init) => {
+      expect(init).toMatchObject({ mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+      requests.push({ url: url instanceof Request ? url.url : url.toString(), method: init?.method, body: init?.body });
+      return Promise.resolve(reply);
+    }
+  })).bindingReviews;
+  const { signal } = new AbortController();
+  await expect(api.prepare(connector_id, { ...changes, expected_http_versions: {} }, signal)).rejects.toMatchObject({ direction: 'outbound' });
+  await expect(api.prepare(connector_id, { ...changes, expected_http_versions: {}, http_targets: {} }, signal)).rejects.toMatchObject({ direction: 'outbound' });
+  const review = await api.prepare(connector_id, changes, signal);
+  reply = Response.json({ ...pending, interaction_id: crypto.randomUUID() });
+  await expect(api.decide(review, changes, signal)).rejects.toMatchObject({ direction: 'inbound' });
+  reply = Response.json(pending, { status: 201 });
+  await expect(api.inspect(interaction_id, signal)).rejects.toThrow();
+  reply = Response.json({ ...pending, status: 'cancelled', next_action: 'new_request' });
+  await expect(api.decide(review, 'cancel', signal)).resolves.toMatchObject({ status: 'cancelled' });
+  const root = '/api/admin/action-reviews';
+  const url = `${root}/${interaction_id}/portable-bindings`;
+  expect(requests.map(({ body, ...request }) => ({ ...request, body: typeof body === 'string' ? JSON.parse(body) as unknown : undefined }))).toEqual([
+    { url: `${root}/portable-bindings`, method: 'POST', body: { operation: 'save_portable_bindings', connector_id, changes } },
+    { url, method: 'POST', body: { decision: 'approve', connector_id, changes } },
+    { url, method: 'GET', body: undefined },
+    { url, method: 'POST', body: { decision: 'cancel' } }
+  ]);
+});
+
 test('uses the portable configuration operations with validated wire bodies', async (): Promise<void> => {
   const requests: TransportRequest<unknown>[] = [];
   const configuration = { workspace: 'Team', mode: 'preview' };
   const revision = unconfiguredConnector.revision;
   const changes = {
-    expected_http_versions: { old: '11adcec8-dd3d-4c8f-b22b-1e4f8e22e666' },
+    expected_http_versions: { tracker: '11adcec8-dd3d-4c8f-b22b-1e4f8e22e666' },
     configuration, expected_revision: revision, expected_active_revision_id: revisionPair.expected_active_revision_id,
-    http_targets: { tracker: { origin: 'https://tracker.example', authentication_type: 'bearer' as const, bearer_token: 'fresh' }, old: null }
+    http_targets: { tracker: { origin: 'https://tracker.example', authentication_type: 'bearer' as const, bearer_token: 'fresh' } }
   };
   const saved = {
     ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration, revision,
@@ -59,8 +101,8 @@ test('uses the portable configuration operations with validated wire bodies', as
       }
       expect(parsed).toEqual(changes);
       for (const invalid of [
-        { expected_http_versions: {} }, { expected_http_versions: { old: 'bad' } },
-        { expected_http_versions: { ...changes.expected_http_versions, untouched: changes.expected_http_versions.old } },
+        { http_targets: { tracker: null } }, { expected_http_versions: { tracker: 'bad' } },
+        { expected_http_versions: { ...changes.expected_http_versions, untouched: changes.expected_http_versions.tracker } },
         { expected_revision: undefined }, { expected_active_revision_id: 'invalid' }, { http_targets: undefined },
         { http_targets: { Bad: null } }, { http_targets: { tracker: { authentication_type: 'bearer' } } },
         { configuration: { workspace: 42 } }, { status: 'active' }

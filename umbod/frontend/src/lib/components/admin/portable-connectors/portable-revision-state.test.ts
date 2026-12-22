@@ -374,6 +374,7 @@ test('workspace interlocks an open publication confirmation and configuration ch
   } as const;
   const api: PortableConnectors = {
     ...revision,
+    bindingReviews: { prepare: vi.fn(), inspect: vi.fn(), decide: vi.fn() },
     inventory: { get: async () => submittedConnector },
     getRuntime: async () => ({ ...runtime, tools: [...runtime.tools] }),
     publication: { change: vi.fn() },
@@ -411,7 +412,7 @@ test('workspace interlocks an open publication confirmation and configuration ch
   const input = configuration.validate();
   if (!input) throw new Error('Expected valid configuration');
   await Promise.all([
-    configuration.check(), configuration.save(input, { expected_active_revision_id: revisionPair.expected_active_revision_id, http_targets: {} }),
+    configuration.check(), configuration.save({ ...input, expected_active_revision_id: revisionPair.expected_active_revision_id, http_targets: {} }),
     runtimeState.saveTools(), runtimeState.changePublication(), state.confirm()
   ]);
   expect(api.configuration.validate).toHaveBeenCalledTimes(1);

@@ -13,7 +13,7 @@ from mcp.types import TextResourceContents
 
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.identity.portable import managed_id_from_permission_id
-from live_runtime_tests.support.deletion import delete_group
+from live_runtime_tests.support.deletion import assert_action_receipt, delete_group, review_binding_removal
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
@@ -479,7 +479,17 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert binding["binding"]["metadata"] == {"authentication_type": "oauth2"}
                 assert all(value not in repr(inspected) for value in (*client.values(), provider["origin"], provider["token_endpoint"]))
                 assert checked(admin.get(f"{connector}/runtime"))["ready"]
-                cleared = checked(admin.put(configuration_url, json=configuration_changes(rotated, tracker=None)))
+                reference = inspect_bindings["request"]["connector"]
+                version = binding["binding"]["version"]
+                identity_fields = {"connector": reference, "target": binding["target"]}
+                await assert_action_receipt(author, {
+                    "operation": "update_connector_configuration", "connector": reference,
+                    "delete_portable_target_binding": {
+                        "target": binding["target"], "expected_active_revision_id": revision_id,
+                        "expected_binding_version": version,
+                    },
+                }, {**identity_fields, "active_revision_id": revision_id, "binding_version": version}, identity_fields)
+                cleared = checked(admin.get(configuration_url))
                 assert cleared["http_authentication"]["targets"][0]["authentication"] is None
                 assert cleared["values"] == {"project": "kind"}
                 revoked = checked(admin.get(f"{connector}/runtime"))
@@ -493,6 +503,10 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 approved = checked(admin.get(configuration_url))
                 assert approved["values"] == {"project": "approved"}
                 assert approved["http_authentication"]["targets"][0]["authentication"] == metadata
+                review_binding_removal(admin, str(connector_id), approved, "tracker", {"project": "kind"})
+                final = checked(admin.get(configuration_url))
+                assert final["values"] == {"project": "kind"}
+                assert final["http_authentication"]["targets"][0]["authentication"] is None
             finally:
                 set_portable_authoring(admin, False)
 

@@ -47,12 +47,12 @@ type Screen =
   | { readonly kind: 'source' }
   | { readonly kind: 'connection'; readonly form: Form }
   | { readonly kind: 'opening' | 'read-failed' | 'missing'; readonly id: string }
-  | { readonly kind: 'delete'; readonly target: SkillSourceRow; readonly uncertain: boolean }
+  | { readonly kind: 'delete'; readonly target: SkillSourceRow }
   | { readonly kind: 'sync'; readonly source: SkillSourceRow }
   | { readonly kind: 'setup'; readonly step: 'review' | 'publish' | 'published'; readonly source: SkillSourceRow }
   | Form;
 
-type Pending = 'list' | 'detail' | 'validate' | 'save' | 'delete';
+type Pending = 'list' | 'detail' | 'validate' | 'save';
 
 function rowFrom(source: SkillSource): SkillSourceRow {
   return {
@@ -264,38 +264,16 @@ export class SkillSourcesState {
     const target = this.#inventory.items.find((item) => item.id === id);
     if (!target || target.type === 'unsupported' || !this.#capabilities(target.type).canDelete) return;
     this.#notice = '';
-    this.#setScreen({ kind: 'delete', target, uncertain: false });
+    this.#setScreen({ kind: 'delete', target });
   };
 
-  cancelDelete = (): void => {
-    if (!this.#blocked() && this.#screen.kind === 'delete') this.#setScreen({ kind: 'list' });
-  };
-
-  verifyDeletion = async (): Promise<void> => {
-    if (this.#blocked() || this.#screen.kind !== 'delete' || !this.#screen.uncertain) return;
-    this.cancelDelete();
-    await this.refreshList();
-  };
-
-  confirmDelete = async (): Promise<void> => {
-    const screen = this.#screen;
-    if (this.#blocked() || !this.canDelete || screen.kind !== 'delete' || screen.uncertain) return;
-    const { id, revision, draft: { name } } = screen.target;
-    let changed = false;
-    await this.#run('delete', () => this.api.delete(id, { expected_configuration_version: revision }),
-      () => { this.#removeSource(id, `Deleted ${name}.`); },
-      (failure) => {
-        switch (failure.kind) {
-          case 'missing': this.#removeSource(id, `${name} no longer exists.`); break;
-          case 'conflict':
-            this.#notice = `${name} changed. Review the current source before deleting it.`;
-            this.#setScreen({ kind: 'list' });
-            changed = true;
-            break;
-          default: this.#screen = { ...screen, uncertain: true };
-        }
-      });
-    if (changed) await this.refreshList();
+  finishDeletion = async (notice?: string): Promise<void> => {
+    if (this.#blocked() || this.#screen.kind !== 'delete') return;
+    this.#setScreen({ kind: 'list' });
+    if (notice) {
+      this.#notice = notice;
+      await this.refreshList();
+    }
   };
 
   retryOpen = async (): Promise<void> => {
@@ -479,13 +457,6 @@ export class SkillSourcesState {
         else if (failure.kind === 'missing') this.#setScreen({ ...form, feedback: { kind: 'missing' } });
         else this.#setScreen({ ...form, reloadFailed: true });
       });
-  }
-
-  #removeSource(id: string, notice: string): void {
-    const inventory = this.#inventory;
-    if (inventory.kind === 'ready') this.#inventory = { ...inventory, items: inventory.items.filter((item) => item.id !== id) };
-    this.#notice = notice;
-    this.#setScreen({ kind: 'list' });
   }
 
   #reconcile(source: SkillSource): void {

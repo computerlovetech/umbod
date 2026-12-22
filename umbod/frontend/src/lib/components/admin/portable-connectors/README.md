@@ -9,8 +9,9 @@ description: Configuration, HTTP authentication, publication, tool invocation po
 - [Portable connector workspace](./PortableConnectorWorkspace.svelte) — Shows capability tabs and runtime status. Opens shared deletion review and selects a remaining connector after completion.
 - [Description editor selection](./portable-capability-description-selection.svelte.ts) — Keeps the shared editor tied to the clicked row without changing the Tools deep link.
 - [Workspace state](./portable-connector-workspace-state.svelte.ts) — Coordinates selected connector state, local mutation interlocks, and in-place detail refresh.
-- [Configuration wizard](./PortableConnectorConfiguration.svelte) — Shows applicable connector setup steps with one final Save action.
-- [Wizard state](./portable-configuration-wizard-state.svelte.ts) — Plans steps and submits settings and target changes together without a separate runtime request.
+- [Configuration wizard](./PortableConnectorConfiguration.svelte) — Shows setup steps and a final review of all changes when a saved HTTP binding will be removed.
+- [Wizard state](./portable-configuration-wizard-state.svelte.ts) — Captures settings and target edits together, selects direct or reviewed save and refreshes the workspace.
+- [Binding save state](./binding-save-state.svelte.ts) — Holds a pending review in memory and reconciles uncertain decisions from an opaque browser marker.
 - [Configuration state](./portable-configuration-state.svelte.ts) — Owns draft values, optional settings diagnostics, and revision-guarded writes for the selected connector.
 - [Target editors](./target-editors.ts) — Registered editors consume the configuration snapshot and collect target changes for one revision-guarded save.
 - [HTTP authentication](./PortableConnectorHttpAuthentication.svelte) — Edits HTTPS origins and manages no-auth, bearer, and declared token headers with write-only rotation and removal.

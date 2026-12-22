@@ -11,7 +11,7 @@ function preparationFailure(error: unknown): string {
     if (error.code === 'connector_changed') return 'The connector changed. Inspect it before requesting deletion again.';
     if (error.code) return rejections[error.code];
   }
-  return 'Could not prepare the deletion review. Check your administrator access.';
+  return 'Could not prepare the review. Check your administrator access.';
 }
 
 export class DeletionModalState {
@@ -21,7 +21,7 @@ export class DeletionModalState {
 
   constructor(
     private readonly reviews: WorkspaceReviews,
-    private readonly onclose: () => void,
+    private readonly onclose: (unverified: boolean) => void,
     private readonly ondeleted: () => void
   ) {}
 
@@ -39,9 +39,14 @@ export class DeletionModalState {
       message: preparationFailure(error), code: error instanceof ReviewRequestError ? error.code : undefined
     }));
     if (signal.aborted) return;
+    if ('source' in initial) {
+      onstale?.('Provider group mappings already use the built-in default. No changes were made.');
+      return;
+    }
     if ('message' in initial) {
-      if (onstale && (initial.code === 'namespace_revision_conflict' || initial.code === 'namespace_root_revision_conflict'
-        || initial.code === 'namespace_not_found')) {
+      if (onstale && (initial.code === 'provider_group_mappings_revision_conflict'
+        || initial.code === 'namespace_revision_conflict' || initial.code === 'namespace_root_revision_conflict'
+        || initial.code === 'namespace_not_found' || initial.code === 'skill_source_changed' || initial.code === 'skill_source_not_found')) {
         onstale(initial.message);
         return;
       }
@@ -69,8 +74,10 @@ export class DeletionModalState {
 
   dismiss = (): void => {
     if (this.deciding || this.#request?.signal.aborted) return;
+    const state = this.#session?.state;
+    const unverified = !!this.#error || (!!state && !state.ready && state.review?.status !== 'cancelled');
     this.dispose();
-    this.onclose();
+    this.onclose(unverified);
   };
 
   dispose = (): void => {

@@ -34,7 +34,7 @@ from umbod.core.agent_tokens import (
 )
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.groups import GroupInstance
-from umbod.core.administrator.deletion_reviews import GroupReview, ReviewActor, ReviewDecision, create_deletion_reviews
+from umbod.core.administrator.action_reviews import GroupReview, ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
 from umbod.core.activation import ActivationStatus, CapabilityRef
@@ -243,7 +243,7 @@ async def test_replaced_group_after_bearer_verification_cannot_authorize_stale_a
                     connectors=(ConnectorPermissionUpdate("slack", "disabled"),),
                     capabilities=(CapabilityPermissionUpdate(_ALLOWED, "disabled"),),
                 ))
-                reviews = create_deletion_reviews(database)
+                reviews = create_action_reviews(database)
                 actor = ReviewActor(subject="administrator", issuer="example")
                 prepared = await reviews.prepare_workspace_group(group.group_id, 1, actor)
                 assert isinstance(prepared, GroupReview)

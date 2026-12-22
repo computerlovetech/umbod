@@ -3,10 +3,8 @@ from uuid import UUID
 from umbod.core.persistence import ReadSession
 from umbod.proxies import Model
 
-from .binding_management import BindingGroup, BindingSelection, BindingStrategy, MissingBinding, Removal, SavedBinding
-from .http_authentication import (
-    PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey, PortableHttpAuthenticationType,
-)
+from .binding_management import BindingGroup, BindingStrategy, MissingBinding, SavedBinding
+from .http_authentication import PortableHttpAuthenticationType
 from .http_authentication_store import DatabasePortableHttpAuthenticationStore
 from .http_inventory import HTTP_INVENTORY
 from .pinned_source import PinnedTargets
@@ -31,17 +29,4 @@ def http_binding_management(store: DatabasePortableHttpAuthenticationStore) -> B
                 )
         return BindingGroup(snapshot.ready, bindings)
 
-    async def remove(selection: BindingSelection) -> Removal:
-        key = PortableHttpAuthenticationKey(selection.connector_id, selection.active_revision_id, selection.target.target_id)
-        try:
-            await store.delete_version(key, selection.version)
-        except PortableHttpAuthenticationError as error:
-            if error.code in (PortableHttpAuthenticationErrorCode.STALE, PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED):
-                return Removal.CHANGED
-            return Removal.UNCONFIRMED
-        return Removal.DELETED
-
-    return BindingStrategy(
-        HTTP_INVENTORY, read, remove,
-        "This removes the saved HTTP destination and any credentials from Umbod. It does not revoke them at the provider.",
-    )
+    return BindingStrategy(HTTP_INVENTORY, read)

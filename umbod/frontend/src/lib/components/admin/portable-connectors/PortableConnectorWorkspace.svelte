@@ -43,13 +43,15 @@
   const heading = $props.id();
 
   beforeNavigate(({ from, to, cancel }) => {
+    const wizard = state.configurationWizard;
+    if (wizard?.saving || wizard?.bindings.pending) {
+      cancel();
+      if (wizard.bindings.pending) void wizard.cancel();
+      return;
+    }
     if (!from || !to || to.url.pathname !== from.url.pathname ||
       (state.data.revisionPin && to.url.search !== from.url.search) ||
       to.url.searchParams.get('connector') !== from.url.searchParams.get('connector')) {
-      if (state.configurationWizard?.saving) {
-        cancel();
-        return;
-      }
       state.revision?.closeReview();
       for (const { editor } of state.editors) editor.close();
       configurationSelection.close();
@@ -76,7 +78,7 @@
   }));
 
   async function select(row: PortableConnectorRow): Promise<void> {
-    if (row.id === state.configuration?.connector.id) return;
+    if (state.configurationWizard?.saving || row.id === state.configuration?.connector.id) return;
     state.revision?.closeReview();
     try {
       await navigate(connectorWorkspaceHref(row, state.requestedCapability));
@@ -113,6 +115,10 @@
   }
 
   async function closeConfiguration(connectorId: string): Promise<void> {
+    const wizard = state.configurationWizard;
+    if (wizard?.saving) return;
+    if (wizard?.bindings.pending) await wizard.cancel();
+    if (configurationSelection.connectorId !== connectorId) return;
     configurationSelection.close();
     await focusActionMenu(connectorId);
   }

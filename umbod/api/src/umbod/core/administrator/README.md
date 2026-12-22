@@ -6,7 +6,7 @@ description: Transport-neutral administrator discovery, inspection and changes.
 
 # Modules
 
-- [Deletion reviews](./deletion_reviews/README.md) — Bind deletion attempts to one review, revalidate the target and recover the outcome.
+- [Action reviews](./action_reviews/README.md) — Bind administrator actions to a review, revalidate the target and recover the outcome.
 
 - [Human interaction](./human_interaction/README.md) — Recover administrator interactions and select a secure mechanism for fresh attempts.
 

@@ -24,6 +24,12 @@ You need to be an administrator. Manage submitted connectors and MCP servers in 
 
 **Check:** sign in as a member of that group, [connect an agent](connect-agents.md), and confirm it can [find the tools](#choose-how-agents-find-tools).
 
+### Remove a saved HTTP destination
+
+In **Configuration**, select the binding to remove and choose **Save**. Check the connector, active revision and each target in the review. Confirm only if the other destination and settings changes are also correct. They save together. Going back cancels the review; enter any new credentials again before saving.
+
+Removal deletes the saved destination and credentials from Umbod, not the target declaration. Revoke credentials separately at the provider if needed. The connector stays published if it was published, but is not ready until the target is configured again.
+
 ## Add an MCP server
 
 First choose how users reach the server:

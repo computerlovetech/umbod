@@ -10,7 +10,7 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher, UnavailableConfigurationCipher
-from tests.support.portable_configuration import valid_settings
+from tests.support.portable_configuration import binding_selection, remove_saved_binding, valid_settings
 from tests.support.portable_inventory import http_inventory
 from tests.umbod.core.filesystem.test_database_persistence import FailingCommitDatabase
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
@@ -20,9 +20,14 @@ from umbod.core.connectors.portable.drafts import (
 )
 from umbod.core.connectors.portable.drafts.queries import revision_filter
 from umbod.core.connectors.portable.drafts.schema import REVISION_TABLE
-from umbod.core.connectors.portable.managed.catalog_models import SavedConfiguration, StaleConfiguration
+from umbod.core.connectors.portable.managed.binding_deletion import (
+    BindingFailure, PreparedBindingDeletion, delete_binding_in_session, prepare_binding_in_session,
+)
+from umbod.core.connectors.portable.managed.catalog_models import CheckedSettings, SavedConfiguration, StaleConfiguration
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
-from umbod.core.connectors.portable.managed.configuration import save_configuration
+from umbod.core.connectors.portable.managed.configuration import (
+    apply_reviewed_configuration_in_session, prepare_configuration_in_session, save_configuration,
+)
 from umbod.core.connectors.portable.managed.catalog_store import ConfigurationSnapshot, DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.target_binding_store import RemoveBinding
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
@@ -46,7 +51,7 @@ from umbod.core.connectors.portable.managed.schema import (
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import (
-    AllFields, Database, DeleteQuery, InsertCommand, NoFilter, PersistenceDecodingError, PersistenceOperationError,
+    AllFields, Database, DeleteQuery, InsertCommand, NoFilter, PersistenceDecodingError, PersistenceOperationError, PydanticJsonCodec,
     Query, ReadSession, TransactionMode, Unordered, UpsertCommand,
 )
 
@@ -362,7 +367,7 @@ async def test_binding_add_then_remove_during_check_rolls_back_ready_settings(ca
         assert settings.values == {}
         await store.put(fixture.key, _AUTHENTICATION)
         version = (await store.read(connector_id)).configured[_TARGET].version
-        await store.delete_version(fixture.key, version)
+        await remove_saved_binding(catalog_database, fixture.key, version)
         return ConnectorConfigurationCheckResult(valid=True)
 
     with pytest.raises(StaleConfiguration):
@@ -400,7 +405,7 @@ async def test_failed_configuration_commit_preserves_settings_binding_version_an
     with pytest.raises(RuntimeError, match="injected transaction failure"):
         await save_configuration(
             failing, fixture.connector_id, {}, check=valid_settings, targets=targets, expected_revision=saved.settings.revision, expected_active_revision_id=fixture.receipt.revision_id,
-            changes=(store.changes({_TARGET: RemoveBinding.REMOVE}, {_TARGET: binding.version}),),
+            changes=(store.changes({_TARGET: _AUTHENTICATION}, {_TARGET: binding.version}),),
         )
 
     assert await catalog.read_configuration(fixture.connector_id) == saved.settings
@@ -409,10 +414,54 @@ async def test_failed_configuration_commit_preserves_settings_binding_version_an
 
 
 @pytest.mark.asyncio
-class TestDeleteVersion:
+class TestBindingDeletion:
     @pytest.fixture
     def store(self, catalog_database: Database) -> DatabasePortableHttpAuthenticationStore:
         return DatabasePortableHttpAuthenticationStore(catalog_database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+
+    async def test_ordinary_save_rejects_removal_before_check(
+        self, catalog_database: Database, store: DatabasePortableHttpAuthenticationStore,
+    ) -> None:
+        fixture = await _prepare(catalog_database)
+        await store.put(fixture.key, _AUTHENTICATION)
+        version = (await store.read(fixture.connector_id)).configured[_TARGET].version
+        catalog = DatabaseManagedConnectorCatalogStore(catalog_database)
+        current = await catalog.read_configuration(fixture.connector_id)
+
+        async def unexpected_check(connector: UUID, revision: UUID, settings: SavedConfiguration) -> ConnectorConfigurationCheckResult:
+            pytest.fail("Unexpected settings check")
+
+        with pytest.raises(PortableHttpAuthenticationError):
+            store.changes({_TARGET: RemoveBinding.REMOVE}, {_TARGET: version})
+        with pytest.raises(TypeError, match="requires review"):
+            await save_configuration(
+                catalog, fixture.connector_id, {}, check=unexpected_check, targets=create_target_readiness(catalog_database, store),
+                expected_revision=current.revision, expected_active_revision_id=fixture.receipt.revision_id,
+                changes=(store.reviewed_changes({_TARGET: RemoveBinding.REMOVE}, {_TARGET: version}),),
+            )
+        assert await store.bearer_token_for(fixture.key, version) == _AUTHENTICATION.bearer_token
+        assert await catalog.read_configuration(fixture.connector_id) == current
+
+    async def test_reviewed_removal_requires_the_exact_checked_settings(
+        self, catalog_database: Database, store: DatabasePortableHttpAuthenticationStore,
+    ) -> None:
+        fixture = await _prepare(catalog_database)
+        await store.put(fixture.key, _AUTHENTICATION)
+        version = (await store.read(fixture.connector_id)).configured[_TARGET].version
+        catalog = DatabaseManagedConnectorCatalogStore(catalog_database)
+        current = await catalog.read_configuration(fixture.connector_id)
+        async with catalog_database.read_session() as session:
+            prepared = await prepare_configuration_in_session(
+                session, fixture.connector_id, {}, expected_revision=current.revision,
+                expected_active_revision_id=fixture.receipt.revision_id,
+                changes=(store.reviewed_changes({_TARGET: RemoveBinding.REMOVE}, {_TARGET: version}),),
+            )
+        other = CheckedSettings(fixture.connector_id, fixture.receipt.revision_id, (("other", "setting"),))
+        async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            with pytest.raises(StaleConfiguration):
+                await apply_reviewed_configuration_in_session(session, prepared, other)
+        assert await store.bearer_token_for(fixture.key, version) == _AUTHENTICATION.bearer_token
+        assert await catalog.read_configuration(fixture.connector_id) == current
 
     async def test_stale_delete_preserves_replacement_without_revocation(
         self, catalog_database: Database, store: DatabasePortableHttpAuthenticationStore,
@@ -420,15 +469,17 @@ class TestDeleteVersion:
         fixture = await _prepare(catalog_database)
         await store.put(fixture.key, _AUTHENTICATION)
         previous = (await store.read(fixture.connector_id)).configured[_TARGET]
+        async with catalog_database.read_session() as session:
+            target = await prepare_binding_in_session(session, binding_selection(fixture.key, previous.version))
+        assert isinstance(target, PreparedBindingDeletion)
         await store.put(fixture.key, _AUTHENTICATION)
         replacement = (await store.read(fixture.connector_id)).configured[_TARGET]
         events = DatabaseEventStream(catalog_database)
         before = await events.list_after(0, 100)
 
-        with pytest.raises(PortableHttpAuthenticationError) as rejected:
-            await store.delete_version(fixture.key, previous.version)
+        async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            assert await delete_binding_in_session(session, target) is BindingFailure.CHANGED
 
-        assert rejected.value.code == PortableHttpAuthenticationErrorCode.STALE
         assert await store.bearer_token_for(fixture.key, replacement.version) == _AUTHENTICATION.bearer_token
         assert await events.list_after(0, 100) == before
 
@@ -441,12 +492,17 @@ class TestDeleteVersion:
         events = DatabaseEventStream(catalog_database)
         before = await events.list_after(0, 100)
 
-        await store.delete_version(fixture.key, current.version)
-
+        async with catalog_database.read_session() as session:
+            target = await prepare_binding_in_session(session, binding_selection(fixture.key, current.version))
+        assert isinstance(target, PreparedBindingDeletion)
+        async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            codec = PydanticJsonCodec(PreparedBindingDeletion)
+            target = codec.decode(codec.encode(target))
+            stale = target.model_copy(update={"generation": str(uuid4())})
+            assert await delete_binding_in_session(session, stale) is BindingFailure.CHANGED
+            assert await delete_binding_in_session(session, target) is True
+            assert await delete_binding_in_session(session, target) is BindingFailure.CHANGED
         assert not (await store.read(fixture.connector_id)).configured
-        with pytest.raises(PortableHttpAuthenticationError) as rejected:
-            await store.delete_version(fixture.key, current.version)
-        assert rejected.value.code == PortableHttpAuthenticationErrorCode.STALE
         revoked, = await events.list_after(before[-1].sequence, 100)
         assert revoked.event.metadata[f"http_provider.{_TARGET}"] == "removed"
 
@@ -458,14 +514,11 @@ class TestDeleteVersion:
         current = (await store.read(fixture.connector_id)).configured[_TARGET]
         events = DatabaseEventStream(catalog_database)
         before = await events.list_after(0, 100)
-        failing = DatabasePortableHttpAuthenticationStore(
-            FailingCommitDatabase(catalog_database, cancelled=False), AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True,
-        )
+        failing = FailingCommitDatabase(catalog_database, cancelled=False)
 
-        with pytest.raises(PortableHttpAuthenticationError) as rejected:
-            await failing.delete_version(fixture.key, current.version)
+        with pytest.raises(RuntimeError, match="injected transaction failure"):
+            await remove_saved_binding(failing, fixture.key, current.version)
 
-        assert rejected.value.code == PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED
         assert await store.bearer_token_for(fixture.key, current.version) == _AUTHENTICATION.bearer_token
         assert await events.list_after(0, 100) == before
 
@@ -492,7 +545,7 @@ async def test_target_readiness_tracks_replacement_and_removal_without_reusing_s
     await check(True)
     with pytest.raises(PortableHttpAuthorizationUnavailable):
         await store.bearer_token_for(fixture.key, previous.version)
-    await store.delete_version(fixture.key, (await store.read(fixture.connector_id)).configured[_TARGET].version)
+    await remove_saved_binding(fixture.database, fixture.key, (await store.read(fixture.connector_id)).configured[_TARGET].version)
     await check(False)
 
 
@@ -524,7 +577,7 @@ async def test_identical_authentication_put_and_reapproval_each_get_a_new_versio
     first = (await authentication.read(fixture.connector_id)).configured[_TARGET]
     await authentication.put(fixture.key, _AUTHENTICATION)
     replaced = (await authentication.read(fixture.connector_id)).configured[_TARGET]
-    await authentication.delete_version(fixture.key, replaced.version)
+    await remove_saved_binding(fixture.database, fixture.key, replaced.version)
     with pytest.raises(PortableHttpAuthorizationUnavailable):
         await authentication.bearer_token_for(fixture.key, replaced.version)
     assert not (await authentication.read(fixture.connector_id)).configured
@@ -571,13 +624,13 @@ async def test_authentication_settings_do_not_follow_revision_switch_and_waiting
 
     with pytest.raises(PortableHttpAuthenticationError) as rejected_write:
         await queued
-    with pytest.raises(PortableHttpAuthenticationError) as rejected_delete:
-        await authentication.delete_version(fixture.key, uuid4())
+    async with fixture.database.read_session() as session:
+        assert await prepare_binding_in_session(session, binding_selection(fixture.key, uuid4())) is BindingFailure.CHANGED
 
     assert snapshot.active_revision_id == next_revision.revision_id
     assert [target.target_id for target in snapshot.targets] == [_TARGET]
     assert not snapshot.configured
-    assert rejected_write.value.code == rejected_delete.value.code == PortableHttpAuthenticationErrorCode.STALE
+    assert rejected_write.value.code == PortableHttpAuthenticationErrorCode.STALE
 
 
 @pytest.mark.asyncio
@@ -590,10 +643,10 @@ async def test_authentication_store_rejects_undeclared_target_mutations() -> Non
 
     with pytest.raises(PortableHttpAuthenticationError) as rejected_write:
         await authentication.put(undeclared, _AUTHENTICATION)
-    with pytest.raises(PortableHttpAuthenticationError) as rejected_delete:
-        await authentication.delete_version(undeclared, uuid4())
+    async with fixture.database.read_session() as session:
+        assert await prepare_binding_in_session(session, binding_selection(undeclared, uuid4())) is BindingFailure.CHANGED
 
-    assert rejected_write.value.code == rejected_delete.value.code == PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED
+    assert rejected_write.value.code == PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED
     assert not (await authentication.read(fixture.connector_id)).configured
 
 

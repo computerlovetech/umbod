@@ -1,15 +1,23 @@
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.connectors.configuration_submission import ConfigurationInvalid, submit_configuration
+from umbod.core.persistence import DatabaseSession, PersistenceOperationError, ReadSession
 
 from .administration import PortableRuntimeUnavailable
 from .catalog import check_configuration
-from .catalog_models import CheckedSettings, ConfigurationRejection, ManagedConfigurationField, SavedConfiguration
-from .catalog_store import ConfigurationSnapshot, DatabaseManagedConnectorCatalogStore, KeepSettings
+from .catalog_models import (
+    CheckedSettings, ConfigurationRejection, ManagedConfigurationField, ManagedConnectorConfiguration,
+    SavedConfiguration, StaleConfiguration,
+)
+from .catalog_store import (
+    ConfigurationSnapshot, DatabaseManagedConnectorCatalogStore, KeepSettings,
+    configuration_scope, require_binding_changes, require_ordinary_changes, write_configuration,
+)
+from .pinned_source import PinnedTargets
 from .target_binding_store import BindingChange, PreparedBindingChange
 from .target_readiness import TargetReadiness
 
@@ -46,9 +54,58 @@ async def validate_settings(
 
 
 @dataclass(frozen=True, slots=True)
-class _Changes[S]:
-    settings: S
-    bindings: tuple[PreparedBindingChange, ...]
+class PreparedConfiguration:
+    connector_id: UUID
+    active_revision_id: UUID
+    _revision: str = field(repr=False)
+    _scope: PinnedTargets = field(repr=False)
+    _values: tuple[tuple[str, str], ...] | KeepSettings = field(repr=False)
+    _bindings: tuple[PreparedBindingChange, ...] = field(repr=False)
+
+    @property
+    def settings(self) -> SavedConfiguration | KeepSettings:
+        return self._values if self._values is KeepSettings.UNCHANGED else SavedConfiguration(dict(self._values))
+
+    @property
+    def generations(self) -> dict[str, str]:
+        return {name: marker for binding in self._bindings for name, marker in binding.generations.items()}
+
+
+async def prepare_configuration_in_session(
+    session: ReadSession, connector_id: UUID, values: Mapping[str, object] | KeepSettings,
+    *, expected_revision: str, expected_active_revision_id: UUID, changes: tuple[BindingChange, ...],
+) -> PreparedConfiguration:
+    current, scope = await configuration_scope(session, connector_id, expected_revision, expected_active_revision_id)
+    bindings = tuple([await change(session, connector_id, scope) for change in changes])
+    settings = values if values is KeepSettings.UNCHANGED else tuple(prepare_settings(current.fields, values).values.items())
+    return PreparedConfiguration(connector_id, expected_active_revision_id, expected_revision, scope, settings, bindings)
+
+
+async def require_configuration_in_session(
+    session: ReadSession, prepared: PreparedConfiguration,
+) -> ManagedConnectorConfiguration:
+    current, scope = await configuration_scope(
+        session, prepared.connector_id, prepared._revision, prepared.active_revision_id,
+    )
+    if scope != prepared._scope:
+        raise StaleConfiguration()
+    await require_binding_changes(session, prepared.connector_id, scope, prepared._bindings)
+    return current
+
+
+async def apply_reviewed_configuration_in_session(
+    session: DatabaseSession, prepared: PreparedConfiguration, checked: CheckedSettings | KeepSettings,
+) -> None:
+    current = await require_configuration_in_session(session, prepared)
+    expected = prepared._values
+    if expected is not KeepSettings.UNCHANGED:
+        expected = CheckedSettings(prepared.connector_id, prepared.active_revision_id, expected)
+    if checked != expected:
+        raise StaleConfiguration()
+    try:
+        await write_configuration(session, current, checked, prepared._bindings)
+    except Exception:
+        raise PersistenceOperationError("Reviewed configuration write failed") from None
 
 
 async def save_configuration(
@@ -56,19 +113,24 @@ async def save_configuration(
     *, expected_revision: str, expected_active_revision_id: UUID, changes: tuple[BindingChange, ...],
     targets: TargetReadiness, check: SettingsCheck,
 ) -> ConfigurationSnapshot | ConfigurationRejection:
-    async def prepare() -> _Changes[SavedConfiguration | KeepSettings]:
-        current, bindings = await store.prepare_changes(connector_id, expected_revision, expected_active_revision_id, changes)
-        settings = values if values is KeepSettings.UNCHANGED else prepare_settings(current.fields, values)
-        return _Changes(settings, bindings)
+    async def prepare() -> PreparedConfiguration:
+        async with store.configuration_read() as session:
+            candidate = await prepare_configuration_in_session(
+                session, connector_id, values, expected_revision=expected_revision,
+                expected_active_revision_id=expected_active_revision_id, changes=changes,
+            )
+            require_ordinary_changes(candidate._bindings)
+            return candidate
 
-    async def validate(candidate: _Changes[SavedConfiguration | KeepSettings]) -> _Changes[CheckedSettings | KeepSettings]:
+    async def validate(candidate: PreparedConfiguration) -> tuple[CheckedSettings | KeepSettings, tuple[PreparedBindingChange, ...]]:
         checked = await validate_settings(connector_id, expected_active_revision_id, candidate.settings, check)
-        return _Changes(checked, candidate.bindings)
+        return checked, candidate._bindings
 
-    async def commit(checked: _Changes[CheckedSettings | KeepSettings]) -> ConfigurationSnapshot:
+    async def commit(checked: tuple[CheckedSettings | KeepSettings, tuple[PreparedBindingChange, ...]]) -> ConfigurationSnapshot:
+        settings, bindings = checked
         return await store.replace_with_targets(
-            connector_id, checked.settings, expected_revision=expected_revision,
-            expected_active_revision_id=expected_active_revision_id, changes=checked.bindings, targets=targets,
+            connector_id, settings, expected_revision=expected_revision,
+            expected_active_revision_id=expected_active_revision_id, changes=bindings, targets=targets,
         )
 
     try:

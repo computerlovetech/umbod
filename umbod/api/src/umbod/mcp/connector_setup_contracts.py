@@ -40,7 +40,8 @@ def is_setup_operation(name: str, arguments: dict[str, Any]) -> bool:
     if name == "admin_inspect":
         return operation in ("inspect_new", "read_setup", "recover_setup")
     return name == "admin_apply" and (
-        operation == "prepare_connector_setup" or (operation == "update_connector_configuration" and "proposal" in request)
+        operation == "prepare_connector_setup"
+        or (operation == "update_connector_configuration" and "proposal" in request and "delete_portable_target_binding" not in request)
     )
 
 
@@ -51,6 +52,9 @@ def private_configuration_call(name: str, arguments: dict[str, Any]) -> bool:
     operation = request.get("operation")
     return (
         is_setup_operation(name, arguments)
+        or (name == "admin_apply" and operation == "update_provider_group_mappings")
+        or (name == "admin_inspect" and operation in ("read_provider_group_mappings", "read_interaction"))
+        or (name == "admin_apply" and operation == "update_connector_configuration" and "delete_portable_target_binding" in request)
         or (name == "admin_inspect" and operation in ("read_connector_configuration", "read_skill_source", "validate_skill_source", "read_skill_source_setup"))
         or (name == "admin_discover" and operation in ("list_skill_sources", "list_github_app_connections"))
         or (name == "admin_apply" and operation in ("check_connector_setup", "preview_skill_source", "publish_skill_source", "delete_skill_source", "prepare_skill_source_setup"))

@@ -28,7 +28,8 @@ test('configuration steps submit every target kind once without confirming any a
     get: () => Promise.resolve({ ...unconfiguredConnector, fields: [], configuration: {} }),
     replace, validate: vi.fn()
   });
-  const wizard = new PortableConfigurationWizardState(configuration, views(lookup, search), () => Promise.resolve(true), () => false);
+  const wizard = new PortableConfigurationWizardState(configuration, views(lookup, search), () => Promise.resolve(true), () => false,
+    { prepare: vi.fn(), inspect: vi.fn(), decide: vi.fn() });
   const close = wizard.open();
   try {
     await vi.waitFor(() => expect(configuration.status).toBe('ready'));
@@ -65,7 +66,8 @@ test('invalid settings return to configuration without consuming staged credenti
   const configuration = new PortableConfigurationState(portableRow(submittedConnector), {
     get: () => Promise.resolve(stored), replace, validate: vi.fn()
   });
-  const wizard = new PortableConfigurationWizardState(configuration, [target], () => Promise.resolve(true), () => false);
+  const wizard = new PortableConfigurationWizardState(configuration, [target], () => Promise.resolve(true), () => false,
+    { prepare: vi.fn(), inspect: vi.fn(), decide: vi.fn() });
   await wizard.reloadConfiguration();
   await wizard.advance();
   expect(wizard.current).toBe(target);

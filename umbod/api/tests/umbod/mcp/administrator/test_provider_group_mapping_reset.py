@@ -9,6 +9,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ElicitRequest, ElicitResult, InputRequiredResult
 
 from tests.support.tool_exposure import seed_provider_exposure
+from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.persistence import Database
@@ -17,6 +18,7 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from .test_application import application, application_settings, transport
 from .test_application import telemetry as telemetry
+from .test_deletion_reviews import browser_settings as browser_settings
 from .test_provider_group_mappings import (
     CONFLICT, OTHER, PAIR, READ, UPDATE, apply, client_with_groups, register, snapshot, update,
 )
@@ -58,9 +60,10 @@ async def test_reset_requires_approval_of_exact_stored_pairs_even_when_empty(
         prompt = pending.input_requests[KEY]
         assert isinstance(prompt, ElicitRequest)
         message = prompt.params.message
-        assert saved["revision"] in message
+        assert saved["revision"] in message and saved["source"] in message
+        assert f"({len(pairs)})" in message
         assert json.dumps(pairs) in message
-        for consequence in ("permanent", "empty", "ordinary access", "groups", "grants", "administrator membership"):
+        for consequence in ("permanent", "empty", "access", "groups", "grants", "administrator membership"):
             assert consequence in message.lower()
         approved = await _resume(client, request, pending.request_state, APPROVE)
         assert approved.structured_content == {"result": {"operation": UPDATE, "result": default}}
@@ -68,7 +71,7 @@ async def test_reset_requires_approval_of_exact_stored_pairs_even_when_empty(
         restored = await apply(client, update(default["revision"], "set", mappings=pairs))
         assert restored == saved
         replay = await _resume(client, request, pending.request_state, APPROVE)
-        assert replay.is_error
+        assert replay.structured_content == approved.structured_content
         assert await snapshot(client) == saved
 
 
@@ -111,19 +114,40 @@ async def test_reset_does_not_hold_a_lock_or_delete_a_concurrent_edit(
 
 
 @pytest.mark.asyncio
-async def test_missing_elicitation_and_forged_state_never_delete_mappings(
+async def test_browser_reset_reuses_the_review_and_inspection_returns_the_exact_override(
+    telemetry: McpTelemetryDependencies, browser_settings: AppConfig,
+) -> None:
+    async with (
+        application(browser_settings, telemetry, provision=register) as app,
+        Client(transport(app, browser_settings.mcp.test_bearer_token)) as client,
+    ):
+        default = await snapshot(client)
+        saved = await apply(client, update(default["revision"], "set", mappings=[PAIR]))
+        request = update(saved["revision"], "reset")
+        handoff = await apply(client, request)
+        assert handoff["mechanism"] == "browser_review"
+        identifier = handoff["interaction_id"]
+        assert handoff["review_url"].endswith(f"/api/admin/action-reviews/{identifier}/review")
+        assert await apply(client, request) == handoff
+        result = await client.call_tool("admin_inspect", {"request": {
+            "operation": "read_interaction", "interaction_id": identifier,
+        }})
+        review = result.structured_content["result"]["result"]
+        assert review["operation"] == "reset_provider_group_mappings"
+        assert review["status"] == "pending" and review["target"] == saved
+        assert await snapshot(client) == saved
+
+
+@pytest.mark.asyncio
+async def test_response_without_state_cannot_return_default_or_apply_a_change(
     telemetry: McpTelemetryDependencies,
 ) -> None:
     async with client_with_groups(telemetry) as client:
         default = await snapshot(client)
-        saved = await apply(client, update(default["revision"], "set", mappings=[PAIR]))
-        request = update(saved["revision"], "reset")
-        with pytest.raises(MCPError, match="Elicitation not supported"):
-            await client.call_tool("admin_apply", {"request": request})
-        pending = await _start(client, request)
-        with pytest.raises(MCPError, match="Invalid or expired requestState"):
-            await _resume(client, request, pending.request_state + "tampered", APPROVE)
-        assert await snapshot(client) == saved
+        for request in (update(default["revision"], "reset"), update(default["revision"], "set", mappings=[PAIR])):
+            result = await client.session.call_tool("admin_apply", {"request": request}, input_responses={KEY: APPROVE})
+            assert isinstance(result, CallToolResult) and result.is_error
+        assert await snapshot(client) == default
 
 
 @pytest.mark.asyncio

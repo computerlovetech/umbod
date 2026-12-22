@@ -3,12 +3,13 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum, auto
+from types import MappingProxyType
 from typing import cast
 from uuid import UUID, uuid4
 
 from umbod.core.persistence import (
     AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Field, Fields, Query, ReadSession,
-    Table, TransactionMode, Unordered, UpsertCommand,
+    PersistenceDecodingError, PersistenceOperationError, Table, TransactionMode, Unordered, UpsertCommand,
 )
 
 from umbod.proxies import Model
@@ -33,7 +34,14 @@ class RemoveBinding(Enum):
     REMOVE = auto()
 
 
-type PreparedBindingChange = Callable[[DatabaseSession, UUID, PinnedTargets], Awaitable[None]]
+@dataclass(frozen=True, slots=True)
+class PreparedBindingChange:
+    generations: Mapping[str, str]
+    removes: bool
+    require: Callable[[ReadSession, UUID, PinnedTargets], Awaitable[None]]
+    write: Callable[[DatabaseSession], Awaitable[None]]
+
+
 type BindingChange = Callable[[ReadSession, UUID, PinnedTargets], Awaitable[PreparedBindingChange]]
 
 
@@ -66,14 +74,16 @@ def binding_changes[D: TargetDeclaration, C](
         if expected != {name: current[name] for name in selected if name in current}:
             raise StaleConfiguration()
         markers = await generations(session, connector_id, revision_id)
-        return {name: markers[name] for name in selected if name in markers}
+        return {name: markers.get(name, "initial") for name in selected}
 
     async def prepare(session: ReadSession, connector_id: UUID, scope: PinnedTargets) -> PreparedBindingChange:
         markers = await inspect(session, connector_id, scope)
 
-        async def apply(session: DatabaseSession, connector_id: UUID, scope: PinnedTargets) -> None:
-            if await inspect(session, connector_id, scope) != markers:
+        async def require(session: ReadSession, identifier: UUID, current: PinnedTargets) -> None:
+            if identifier != connector_id or current != scope or await inspect(session, identifier, current) != markers:
                 raise StaleConfiguration()
+
+        async def write(session: DatabaseSession) -> None:
             declarations = {target.target_id: target for target in scope.targets.for_kind(kind).declarations}
             for name, change in selected.items():
                 key = ManagedTargetKey.for_revision(connector_id, scope.pin.revision.revision_id, name)
@@ -82,7 +92,7 @@ def binding_changes[D: TargetDeclaration, C](
                 else:
                     await save(session, key, change, declarations[name])
 
-        return apply
+        return PreparedBindingChange(MappingProxyType(markers), RemoveBinding.REMOVE in selected.values(), require, write)
 
     return prepare
 
@@ -139,6 +149,15 @@ class BindingRows[Row: ManagedTargetKey]:
         await session.delete(self.table, DeleteQuery(matches_text(self.connector, connector_id)))
 
 
+def _generation(row: TargetBindingGeneration) -> str:
+    try:
+        if str(UUID(row.generation)) != row.generation:
+            raise ValueError()
+    except ValueError:
+        raise PersistenceDecodingError("binding", "generation", ValueError("Invalid binding generation")) from None
+    return row.generation
+
+
 @dataclass(frozen=True)
 class TargetBindingStore[Credential: ManagedTargetKey]:
     declarations: InventoryRows
@@ -148,18 +167,19 @@ class TargetBindingStore[Credential: ManagedTargetKey]:
 
     async def generation(self, session: ReadSession, key: ManagedTargetKey) -> str:
         row = await self.generations.find(session, key)
-        return row.generation if row else "initial"
+        return _generation(row) if row else "initial"
 
     async def revision_generations(self, session: ReadSession, connector_id: UUID, revision_id: UUID) -> dict[str, str]:
         rows = await self.generations.for_revision(session, connector_id, revision_id)
-        return {row.target_id: row.generation for row in rows}
+        return {row.target_id: _generation(row) for row in rows}
 
     async def save(self, session: DatabaseSession, key: ManagedTargetKey, row: Credential, version: UUID) -> None:
         await session.upsert(self.credentials.table, UpsertCommand(key=key, row=row))
         await self._record_generation(session, key, version)
 
     async def remove(self, session: DatabaseSession, key: ManagedTargetKey) -> None:
-        await session.delete(self.credentials.table, DeleteQuery(self.credentials.matching(key)))
+        if await session.delete(self.credentials.table, DeleteQuery(self.credentials.matching(key))) != 1:
+            raise PersistenceOperationError("Unexpected binding removal count")
         await self._record_generation(session, key, uuid4())
 
     async def _record_generation(self, session: DatabaseSession, key: ManagedTargetKey, version: UUID) -> None:

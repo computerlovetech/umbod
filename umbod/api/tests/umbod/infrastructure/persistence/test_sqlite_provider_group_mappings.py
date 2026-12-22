@@ -8,10 +8,10 @@ import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.groups import delete_prepared_group, prepare_group
-from tests.support.provider_group_mappings import set_mappings
+from tests.support.provider_group_mappings import reset_mappings, set_mappings
 from umbod.core.groups import GroupDeleted, GroupMapped, PreparedGroupDeletion, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_catalogue, create_group_management
-from umbod.core.persistence import Database
+from umbod.core.persistence import Database, PersistenceOperationError, TransactionMode
 from umbod.core.system_settings import (
     SettingsSource,
     SettingsStorageUnavailable,
@@ -21,12 +21,14 @@ from umbod.core.system_settings import (
 from umbod.core.system_settings.provider_group_mappings import (
     EditProviderGroupMappings,
     EffectiveProviderGroupMappings,
+    PreparedMappingReset,
     ProviderGroupMappingsRevisionConflict,
-    ResetProviderGroupMappings,
     SetProviderGroupMappings,
     ProviderGroupMapping,
     UnregisteredMappingGroups,
     create_provider_group_mappings_service,
+    prepare_mapping_reset_in_session,
+    reset_prepared_mappings_in_session,
 )
 
 _ADMINISTRATOR = "administrator"
@@ -66,13 +68,31 @@ async def test_sqlite_persists_empty_override_and_reset_independently_of_approva
         approval = create_system_settings_service(database)
         assert await mappings.get(_ADMINISTRATOR) == saved_mappings
 
-        reset = ResetProviderGroupMappings(operation="reset", expected_revision=saved_mappings.revision)
-        assert await mappings.update(_ADMINISTRATOR, reset) == default
+        await reset_mappings(database, saved_mappings)
+        assert await mappings.get(_ADMINISTRATOR) == default
         assert await approval.get_effective_settings(_ADMINISTRATOR) == saved_approval
 
     async with _open_database(path) as database:
         mappings = create_provider_group_mappings_service(database)
         assert await mappings.get(_ADMINISTRATOR) == default
+
+
+@pytest.mark.asyncio
+async def test_reset_cannot_succeed_when_sqlite_ignores_the_delete(tmp_path: Path) -> None:
+    path = tmp_path / "settings.sqlite"
+    async with _open_database(path) as database:
+        mappings = create_provider_group_mappings_service(database)
+        saved = await set_mappings(mappings, ())
+        async with aiosqlite.connect(path) as connection:
+            await connection.execute(
+                "CREATE TRIGGER ignore_reset BEFORE DELETE ON provider_group_mapping_settings BEGIN SELECT RAISE(IGNORE); END"
+            )
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            target = await prepare_mapping_reset_in_session(session, saved.revision)
+            assert isinstance(target, PreparedMappingReset)
+            with pytest.raises(PersistenceOperationError):
+                await reset_prepared_mappings_in_session(session, target)
+        assert await mappings.get(_ADMINISTRATOR) == saved
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
-from tests.support.portable_configuration import ready_snapshot, save_settings
+from tests.support.portable_configuration import ready_snapshot, remove_saved_binding, save_settings
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher
 from tests.support.portable_inventory import http_inventory
@@ -373,7 +373,7 @@ async def test_second_target_change_during_runtime_check_invalidates_entire_revi
         key = replace(setup.key, target_id="photos")
         await setup.store.put(key, _PRIVATE)
         version = (await setup.store.read(key.connector_id)).configured[key.target_id].version
-        await setup.store.delete_version(key, version)
+        await remove_saved_binding(setup.database, key, version)
         return ConnectorConfigurationCheckResult(valid=True)
 
     result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC, "photos": _PRIVATE}), {}, concurrent)
@@ -527,7 +527,7 @@ async def test_administration_add_then_remove_invalidates_pending_link(
     await setup.store.put(setup.key, _PRIVATE)
     assert await service.prepare(replace(setup.command, idempotency_key=uuid4())) == SetupFailure("ineligible")
     version = (await setup.store.read(setup.key.connector_id)).configured[setup.key.target_id].version
-    await setup.store.delete_version(setup.key, version)
+    await remove_saved_binding(setup.database, setup.key, version)
     result = await service.approve(review.setup_id, http_approvals({"listings": _PUBLIC}), {}, valid_defaults)
     assert isinstance(result, NeedsAttention) and result.reason == "binding_changed"
     assert not (await setup.store.read(setup.command.connector_id)).configured

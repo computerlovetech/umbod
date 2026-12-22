@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, ConfigDict, Field, StrictStr, model_validator
+from pydantic import UUID4, AfterValidator, ConfigDict, Field, StrictStr, model_validator
 from pydantic_core import PydanticCustomError
 
 from umbod.proxies import Model
@@ -87,10 +87,6 @@ class ResetProviderGroupMappings(_GuardedCommand):
 ProviderGroupMappingsChange = Annotated[
     SetProviderGroupMappings | EditProviderGroupMappings, Field(discriminator="operation")
 ]
-UpdateProviderGroupMappings = Annotated[
-    SetProviderGroupMappings | EditProviderGroupMappings | ResetProviderGroupMappings,
-    Field(discriminator="operation"),
-]
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,11 +108,18 @@ class InvalidProviderGroupMappingsEdit:
 
 
 class EffectiveProviderGroupMappings(Model):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     mappings: ProviderGroupMappings
     revision: ProviderGroupMappingsRevision
     source: Literal[SettingsSource.BUILT_IN_DEFAULT, SettingsSource.ADMIN_OVERRIDE]
+
+
+class PreparedMappingReset(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    override: EffectiveProviderGroupMappings
+    generation: UUID4 | Literal["legacy"]
 
 
 type ProviderGroupMappingsUpdateResult = (
