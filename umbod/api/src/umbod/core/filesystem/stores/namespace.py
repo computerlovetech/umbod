@@ -1,5 +1,8 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Self
+from uuid import uuid4
 
 from umbod.core.persistence import (
     AllFields,
@@ -16,6 +19,7 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 from ..errors import RootMutation, InvalidMove, MissingNode, NameCollision, RevisionConflict, StorageFailure, WrongNodeKind
+from ..events.models import Change, ChangeKind
 from ..models import ContentRef, Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, RootParent
 from ..namespace import (
     ROOT_ID,
@@ -30,6 +34,7 @@ from ..namespace import (
 from .schema import (
     NODE_ID, NODE_KEY_PROJECTION, NODE_NAME, NODE_PARENT, NODE_TABLE, NodeKey, NodeRecord,
 )
+from .events import append_change
 from .session import storage_session
 from .discovery_events import append_discovery_changed
 
@@ -136,18 +141,73 @@ class SessionNodeReader:
         return record.payload.model_copy(deep=True)
 
 
+class _Unmanaged:
+    pass
+
+
+_UNMANAGED = _Unmanaged()
+
+
+async def _file_change(session: DatabaseSession, node: Node, kind: ChangeKind) -> None:
+    await append_change(session, Change(
+        sequence=0, event_id=uuid4(), occurred_at=node.updated_at,
+        kind=kind, node_id=node.id, revision=node.revision,
+        child_id=None, namespace_root_id=None,
+    ))
+
+
+async def _child_change(session: DatabaseSession, node: Node, kind: ChangeKind, root: NodeId | _Unmanaged) -> None:
+    if isinstance(node.parent_id, RootParent):
+        raise RootMutation()
+    await append_change(session, Change(
+        sequence=0, event_id=uuid4(), occurred_at=datetime.now(timezone.utc),
+        kind=kind, node_id=node.parent_id, revision=None,
+        child_id=node.id, namespace_root_id=None if isinstance(root, _Unmanaged) else root,
+    ))
+
+
+async def _save_details(session: DatabaseSession, previous: Node, node: Node) -> None:
+    await session.upsert(
+        NODE_TABLE, UpsertCommand(key=NodeKey(node_id=str(node.id)), row=node_record(node)),
+    )
+    if node.kind == NodeKind.FILE and (
+        node.metadata != previous.metadata
+        or node.name != previous.name
+        or node.parent_id != previous.parent_id
+    ):
+        await _file_change(session, node, ChangeKind.METADATA_CHANGED)
+
+
+async def _named_child(session: ReadSession, parent_id: NodeId, name: str) -> NodeRecord | None:
+    return await session.find_one(
+        NODE_TABLE,
+        Query(
+            filter=AllOf((Equals(NODE_PARENT, str(parent_id)), Equals(NODE_NAME, name))),
+            projection=AllFields(),
+            ordering=Unordered(),
+        ),
+    )
+
+
 class SessionNamespace(SessionNodeReader):
     def __init__(self, session: DatabaseSession) -> None:
         super().__init__(session)
         self._session = session
+        self._provisioning = False
+        self._new_files: set[NodeId] = set()
+
+    @classmethod
+    def provisioning(cls, session: DatabaseSession) -> Self:
+        namespace = cls(session)
+        namespace._provisioning = True
+        return namespace
 
     async def update_metadata(
         self, node_id: NodeId, *, metadata: NodeMetadata, expected_revision: int,
     ) -> Node:
-        node = updated_metadata(await self.get_node(node_id), metadata, expected_revision)
-        await self._session.upsert(
-            NODE_TABLE, UpsertCommand(key=NodeKey(node_id=str(node_id)), row=node_record(node)),
-        )
+        previous = await self.get_node(node_id)
+        node = updated_metadata(previous, metadata, expected_revision)
+        await _save_details(self._session, previous, node)
         return node.model_copy(deep=True)
 
     async def update_details(
@@ -155,8 +215,9 @@ class SessionNamespace(SessionNodeReader):
     ) -> Node:
         previous = await self.get_node(node_id)
         node = updated_details(previous, details, expected_revision)
-        placement_changed = node.name != previous.name or node.parent_id != previous.parent_id
-        if placement_changed:
+        if node.name == previous.name and node.parent_id == previous.parent_id:
+            await _save_details(self._session, previous, node)
+        else:
             source_namespace = await self._managed_root(node_id)
             if source_namespace == node_id:
                 raise RootMutation()
@@ -165,32 +226,30 @@ class SessionNamespace(SessionNodeReader):
             if isinstance(node.parent_id, RootParent):
                 raise InvalidMove()
             await self._validate_destination(node_id, node.parent_id)
-            existing = await self._session.find_one(
-                NODE_TABLE,
-                Query(
-                    filter=AllOf((Equals(NODE_PARENT, str(node.parent_id)), Equals(NODE_NAME, node.name))),
-                    projection=AllFields(), ordering=Unordered(),
-                ),
-            )
+            existing = await _named_child(self._session, node.parent_id, node.name)
             if existing is not None and existing.payload.id != node_id:
                 raise NameCollision(node.name)
-        await self._session.upsert(
-            NODE_TABLE, UpsertCommand(key=NodeKey(node_id=str(node_id)), row=node_record(node)),
-        )
-        if placement_changed:
+            await _save_details(self._session, previous, node)
+            if node.parent_id != previous.parent_id:
+                await _child_change(self._session, previous, ChangeKind.CHILD_REMOVED, source_namespace)
+                await _child_change(self._session, node, ChangeKind.CHILD_CREATED, source_namespace)
             await append_discovery_changed(self._session)
         return node.model_copy(deep=True)
 
-    async def _managed_root(self, node_id: NodeId | RootParent) -> NodeId | None:
-        from .namespaces import namespace_policies
-        roots = {policy.root_node_id for policy in await namespace_policies(self._session)}
+    async def _managed_root(self, node_id: NodeId | RootParent) -> NodeId | _Unmanaged:
+        from .namespaces import NAMESPACE_ROOT, NAMESPACE_TABLE
+
         visited: set[NodeId] = set()
         while not isinstance(node_id, RootParent) and node_id not in visited:
-            if node_id in roots:
+            record = await self._session.find_one(
+                NAMESPACE_TABLE,
+                Query(Equals(NAMESPACE_ROOT, str(node_id)), AllFields(), Unordered()),
+            )
+            if record is not None:
                 return node_id
             visited.add(node_id)
             node_id = (await self.get_node(node_id)).parent_id
-        return None
+        return _UNMANAGED
 
     async def _validate_destination(self, node_id: NodeId, parent_id: NodeId) -> None:
         parent = require_directory(await self.get_node(parent_id))
@@ -220,7 +279,9 @@ class SessionNamespace(SessionNodeReader):
             raise WrongNodeKind(str(node_id))
         if node.revision != expected_revision:
             raise RevisionConflict(str(node_id))
+        root = await self._managed_root(node_id)
         await self._session.delete(NODE_TABLE, DeleteQuery(filter=Equals(NODE_ID, str(node_id))))
+        await _child_change(self._session, node, ChangeKind.CHILD_REMOVED, root)
         await append_discovery_changed(self._session)
 
     async def initialize_root(self) -> None:
@@ -259,16 +320,7 @@ class SessionNamespace(SessionNodeReader):
     ) -> Node:
         require_directory(await self.get_node(parent_id))
         validate_name(name)
-        existing = await self._session.find_one(
-            NODE_TABLE,
-            Query(
-                filter=AllOf(
-                    (Equals(NODE_PARENT, str(parent_id)), Equals(NODE_NAME, name))
-                ),
-                projection=AllFields(),
-                ordering=Unordered(),
-            ),
-        )
+        existing = await _named_child(self._session, parent_id, name)
         if existing is not None:
             raise NameCollision(name)
         node = new_node(parent_id, name, kind, metadata)
@@ -276,6 +328,10 @@ class SessionNamespace(SessionNodeReader):
             NODE_TABLE, InsertCommand(row=node_record(node))
         ):
             raise NameCollision(name)
+        if not self._provisioning:
+            await _child_change(self._session, node, ChangeKind.CHILD_CREATED, await self._managed_root(parent_id))
+        if kind == NodeKind.FILE:
+            self._new_files.add(node.id)
         await append_discovery_changed(self._session)
         return node.model_copy(deep=True)
 
@@ -293,4 +349,8 @@ class SessionNamespace(SessionNodeReader):
             NODE_TABLE,
             UpsertCommand(key=NodeKey(node_id=str(node_id)), row=node_record(node)),
         )
+        if node_id in self._new_files:
+            self._new_files.remove(node_id)
+        else:
+            await _file_change(self._session, node, ChangeKind.CONTENT_CHANGED)
         return node.model_copy(deep=True)

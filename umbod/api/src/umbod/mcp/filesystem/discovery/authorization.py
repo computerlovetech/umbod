@@ -12,6 +12,7 @@ from fastmcp.tools.base import Tool
 from fastmcp.utilities.authorization import AuthContext
 from mcp.types import ListResourceTemplatesRequest, ListToolsRequest, ReadResourceRequestParams
 
+from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem.authorization import FilesystemIdentityResolver, ResolvedIdentity
 from umbod.core.system_settings import SettingsStorageUnavailable
 from umbod.mcp.connector_scope import current_request_connector_scope
@@ -59,16 +60,19 @@ class FilesystemToolVisibility:
         self._exposure: ContextVar[Exposure] = ContextVar("filesystem_exposure", default=Exposure.UNCAPTURED)
 
     async def capture(self) -> Exposure:
+        return Exposure.ENABLED if await self.eligible_caller() is not None else Exposure.DISABLED
+
+    async def eligible_caller(self) -> CallerSnapshot | None:
         if current_request_connector_scope():
-            return Exposure.DISABLED
-        identity = await self._resolver.resolve(self._callers.capture())
-        if not isinstance(identity, ResolvedIdentity):
-            return Exposure.DISABLED
+            return None
         try:
-            enabled = await self._settings.read_mcp_filesystem_enabled()
+            if not await self._settings.read_mcp_filesystem_enabled():
+                return None
         except SettingsStorageUnavailable:
-            return Exposure.DISABLED
-        return Exposure.ENABLED if enabled else Exposure.DISABLED
+            return None
+        caller = self._callers.capture()
+        identity = await self._resolver.resolve(caller)
+        return caller if isinstance(identity, ResolvedIdentity) else None
 
     @asynccontextmanager
     async def discovery_operation(self) -> AsyncIterator[Exposure]:

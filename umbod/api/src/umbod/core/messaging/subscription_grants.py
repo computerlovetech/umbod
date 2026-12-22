@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from enum import Enum
 from typing import Literal
 
@@ -15,9 +16,16 @@ from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.identity_directory.store import SessionObservedUsers
 from umbod.core.identity_directory.user_models import UserIdentifier
 from umbod.core.identity_directory.users import ObservedUserService
-from umbod.core.messaging.routed_access import verified_event_user
+from umbod.core.messaging import grant_boundaries
+from umbod.core.messaging.routed_access import NoFeedAccess, verified_event_user
 from umbod.core.messaging.routed_events import (
+    ChannelFeed,
+    ChannelGroupGrant,
+    EventDestination,
     EventUser,
+    NonblankText,
+    RoutedEventReader,
+    SharedFeedGrant,
     SharedUserFeed,
     is_event_identity_component,
 )
@@ -27,7 +35,12 @@ from umbod.core.messaging.stores.subscription_grants import (
     has_direct_grant,
     revoke_direct_grant,
 )
-from umbod.core.persistence import Database, DatabaseSession, TransactionMode
+from umbod.core.persistence import (
+    Database,
+    DatabaseSession,
+    ReadSession,
+    TransactionMode,
+)
 from umbod.proxies import Model
 
 
@@ -53,15 +66,149 @@ class _SharedFeedResource(GrantResource):
         return {"publisher": self.publisher.model_dump(mode="json")}
 
 
-_Subscribe = GroupGrant[_SharedFeedResource, Literal["subscribe"]]
+class _ChannelResource(GrantResource):
+    kind: Literal["channel"]
+    channel_id: NonblankText
+
+    def canonical_identity_fields(self) -> dict[str, JsonValue]:
+        return {"channel_id": self.channel_id}
 
 
-def _group_grant(feed: SharedUserFeed, group: GroupInstance) -> _Subscribe:
-    return _Subscribe(
-        resource=_SharedFeedResource(kind=feed.kind, publisher=feed.publisher),
-        group_instance_id=group.instance_id,
-        action="subscribe",
+_Subscribe = GroupGrant[_SharedFeedResource | _ChannelResource, Literal["subscribe"]]
+
+
+def _group_grant(
+    feed: SharedUserFeed | ChannelFeed, group: GroupInstance
+) -> _Subscribe:
+    resource = (
+        _ChannelResource(kind=feed.kind, channel_id=feed.channel_id)
+        if isinstance(feed, ChannelFeed)
+        else _SharedFeedResource(kind=feed.kind, publisher=feed.publisher)
     )
+    return _Subscribe(
+        resource=resource, group_instance_id=group.instance_id, action="subscribe"
+    )
+
+
+async def _current_groups(
+    session: ReadSession, snapshot: CallerSnapshot
+) -> frozenset[GroupInstance]:
+    groups: set[GroupInstance] = set()
+    for group_id in snapshot.groups.group_ids:
+        group = await read_group_instance(session, group_id)
+        if group is not None:
+            groups.add(group)
+    return frozenset(groups)
+
+
+async def _matching_groups(
+    session: ReadSession,
+    feed: SharedUserFeed | ChannelFeed,
+    groups: frozenset[GroupInstance],
+) -> AsyncIterator[GroupInstance]:
+    grants = DatabaseGroupGrantReader(session, feed.kind, _Subscribe)
+    for group in groups:
+        if _group_grant(feed, group) in await grants.list_for_group(group.instance_id):
+            yield group
+
+
+async def _shared_sources(
+    session: ReadSession,
+    feed: SharedUserFeed,
+    viewer: EventUser,
+    groups: frozenset[GroupInstance],
+) -> AsyncIterator[DirectSubscriptionGrant | GroupInstance]:
+    direct = DirectSubscriptionGrant.for_users(feed.publisher, viewer)
+    if await has_direct_grant(session, direct):
+        yield direct
+    async for group in _matching_groups(session, feed, groups):
+        yield group
+
+
+async def _shared_grants(
+    session: ReadSession,
+    feed: SharedUserFeed,
+    viewer: EventUser,
+    groups: frozenset[GroupInstance],
+) -> frozenset[SharedFeedGrant]:
+    grants: set[SharedFeedGrant] = set()
+    async for source in _shared_sources(session, feed, viewer, groups):
+        stream = (
+            grant_boundaries.direct_stream(source)
+            if isinstance(source, DirectSubscriptionGrant)
+            else grant_boundaries.group_stream(feed, source)
+        )
+        grants.add(
+            SharedFeedGrant(
+                feed=feed,
+                follower=viewer,
+                after_position=await grant_boundaries.boundary(session, stream),
+            )
+        )
+    return frozenset(grants)
+
+
+async def _channel_grants(
+    session: ReadSession, channel: ChannelFeed, groups: frozenset[GroupInstance]
+) -> frozenset[ChannelGroupGrant]:
+    grants: set[ChannelGroupGrant] = set()
+    async for group in _matching_groups(session, channel, groups):
+        stream = grant_boundaries.group_stream(channel, group)
+        grants.add(
+            ChannelGroupGrant(
+                channel=channel,
+                group=group,
+                after_position=await grant_boundaries.boundary(session, stream),
+            )
+        )
+    return frozenset(grants)
+
+
+async def resolve_routed_reader(
+    session: ReadSession,
+    snapshot: CallerSnapshot,
+    destination: EventDestination,
+    *,
+    through: int,
+) -> RoutedEventReader | NoFeedAccess:
+    viewer = verified_event_user(snapshot.caller)
+    if isinstance(viewer, NoFeedAccess):
+        return viewer
+    groups = await _current_groups(session, snapshot)
+    channels: frozenset[ChannelGroupGrant] = frozenset()
+    shared: frozenset[SharedFeedGrant] = frozenset()
+    if isinstance(destination, ChannelFeed):
+        channels = await _channel_grants(session, destination, groups)
+    if isinstance(destination, SharedUserFeed):
+        shared = await _shared_grants(session, destination, viewer, groups)
+    return RoutedEventReader(
+        caller=snapshot.caller,
+        authorized_group_instances=groups,
+        grant_snapshot_position=through,
+        active_channel_grants=channels,
+        active_shared_feed_grants=shared,
+    )
+
+
+class ChannelSubscriptionService:
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    async def grant(
+        self, channel: ChannelFeed, group: GroupInstance
+    ) -> SubscriptionGrantResult:
+        async with self._database.session(
+            mode=TransactionMode.SERIALIZED_WRITE
+        ) as session:
+            return await _change_group(session, channel, group, add=True)
+
+    async def revoke(
+        self, channel: ChannelFeed, group: GroupInstance
+    ) -> SubscriptionGrantResult:
+        async with self._database.session(
+            mode=TransactionMode.SERIALIZED_WRITE
+        ) as session:
+            return await _change_group(session, channel, group, add=False)
 
 
 class SubscriptionGrantService:
@@ -76,16 +223,9 @@ class SubscriptionGrantService:
         if not isinstance(viewer, EventUser):
             return False
         async with self._database.read_session() as session:
-            direct = DirectSubscriptionGrant.for_users(feed.publisher, viewer)
-            if await has_direct_grant(session, direct):
+            groups = await _current_groups(session, snapshot)
+            async for _ in _shared_sources(session, feed, viewer, groups):
                 return True
-            grants = DatabaseGroupGrantReader(session, feed.kind, _Subscribe)
-            for group_id in snapshot.groups.group_ids:
-                group = await read_group_instance(session, group_id)
-                if group and _group_grant(feed, group) in await grants.list_for_group(
-                    group.instance_id
-                ):
-                    return True
             return False
 
     async def grant(
@@ -122,17 +262,28 @@ class SubscriptionGrantService:
                 return SubscriptionGrantResult.RECIPIENT_NOT_FOUND
             recipient = EventUser(issuer=self._issuer, subject=identity.subject)
             direct = DirectSubscriptionGrant.for_users(publisher, recipient)
-            if not direct.fits_key_limit():
-                return SubscriptionGrantResult.RESOURCE_TOO_LONG
-            if add:
-                await add_direct_grant(session, direct)
-            else:
-                await revoke_direct_grant(session, direct)
-            return SubscriptionGrantResult.APPLIED
+            return await _change_direct(session, direct, add=add)
+
+
+async def _change_direct(
+    session: DatabaseSession, direct: DirectSubscriptionGrant, *, add: bool
+) -> SubscriptionGrantResult:
+    if not direct.fits_key_limit():
+        return SubscriptionGrantResult.RESOURCE_TOO_LONG
+    if not add:
+        await revoke_direct_grant(session, direct)
+    elif not await has_direct_grant(session, direct):
+        await add_direct_grant(session, direct)
+        await grant_boundaries.activate(session, grant_boundaries.direct_stream(direct))
+    return SubscriptionGrantResult.APPLIED
 
 
 async def _change_group(
-    session: DatabaseSession, feed: SharedUserFeed, group: GroupInstance, *, add: bool
+    session: DatabaseSession,
+    feed: SharedUserFeed | ChannelFeed,
+    group: GroupInstance,
+    *,
+    add: bool,
 ) -> SubscriptionGrantResult:
     if await read_group_instance(session, group.group_id) != group:
         return SubscriptionGrantResult.RECIPIENT_NOT_FOUND
@@ -141,8 +292,12 @@ async def _change_group(
     try:
         if not add:
             await grants.revoke(assignment)
-        elif await grants.add(assignment) is GrantAddition.GROUP_NOT_FOUND:
+            return SubscriptionGrantResult.APPLIED
+        if assignment in await grants.list_for_group(group.instance_id):
+            return SubscriptionGrantResult.APPLIED
+        if await grants.add(assignment) is GrantAddition.GROUP_NOT_FOUND:
             return SubscriptionGrantResult.RECIPIENT_NOT_FOUND
     except GrantResourceTooLong:
         return SubscriptionGrantResult.RESOURCE_TOO_LONG
+    await grant_boundaries.activate(session, grant_boundaries.group_stream(feed, group))
     return SubscriptionGrantResult.APPLIED

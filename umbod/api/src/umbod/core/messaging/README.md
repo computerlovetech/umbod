@@ -9,10 +9,22 @@ description: Transactional event streams for runtime synchronization and routed 
 - [Runtime stream](stores/event_stream.py) — Runtime-only event appends and replay, independent of routed delivery.
 - [Runtime checkpoints](stores/checkpoints.py) — Durable consumer positions for runtime reconciliation.
 
-# Shared feed subscriptions
+# Event polling
 
-- [Subscribe permission](subscription_grants.py) — Publisher-managed assignments and effective access from direct grants or current registered groups, independent of routed reads.
+- [Event service](event_service.py) — Open authorized streams in one read session and page visible rows with age limits and replay boundaries.
+- [Event cursors](event_cursor.py) — Encode and validate opaque positions against provider-specific subscription bindings.
+- [Routed provider](routed_provider.py) — Resolve authorized inbox, channel and publisher subscriptions and deliver events with stable opaque IDs.
+
+# Feed subscriptions
+
+- [Subscribe permission](subscription_grants.py) — Manage channel and shared-feed assignments and assemble current grant evidence for a routed reader.
+- [Grant boundaries](grant_boundaries.py) — Record and read per-assignment activation positions in private journal streams.
 - [Direct assignments](stores/subscription_grants.py) — Store exact publisher and recipient identities in the caller’s transaction.
+
+# Shared journal
+
+- [Journal](journal.py) — Append opaque documents and replay exact topics in the caller’s session, with global positions and independent stream heads.
+- [Journal tables](stores/routed_schema.py) — Existing occurrence, delivery and head records shared by all journal streams.
 
 # Routed events
 
@@ -22,4 +34,4 @@ description: Transactional event streams for runtime synchronization and routed 
 - [Occurrence and destination models](routed_events.py) — Separate event origins from private inbox, channel, and shared-feed delivery.
 - [Feed access rules](routed_access.py) — Apply trusted current grants and their history boundaries at read time. Capture the stream position before loading grants.
 - [Routed stream port](ports.py) — Publish through explicit destinations and read one authorized feed at a time.
-- [Routed stream](stores/routed_events.py) — Persist one occurrence and all its delivery links atomically.
+- [Routed stream](stores/routed_events.py) — Authorize feed reads and translate routed events and destination keys to and from the journal.

@@ -18,7 +18,7 @@ description: Provider composition, explicit transport authentication, caller cap
 - [groups.py](./groups.py) — Capture administrator membership from token claims.
 - [local_test_auth.py](./local_test_auth.py) — Single-test-user OAuth provider.
 - [capability_permissions.py](./capability_permissions.py) — Rechecks membership and exact native and downstream grants. Portable tools also accept connector grants.
-- [membership.py](./membership.py) — Binds human mappings or instance-checked agent grants to the current MCP message.
+- [membership.py](./membership.py) — Binds verified callers to middleware and extension requests, with separate instance-checked grants for agents.
 - [scoped_consent_store.py](./scoped_consent_store.py) — Pending consent records in FastMCP’s encrypted OAuth storage.
 - [scoped_oauth.py](./scoped_oauth.py) — FastMCP adapter for public OIDC callbacks, authorization codes, and refresh.
 - [scoped_token.py](./scoped_token.py) — Carry trusted connection scope from OAuth into MCP permission checks.

@@ -11,11 +11,13 @@ description: "Database-neutral namespace and access-policy persistence."
 - [authorization_facts.py](./authorization_facts.py) — Bounded ACL reads scoped to validated managed descendants.
 - [discovery.py](./discovery.py) — Coherent read-only authorization snapshots without root initialization or writer reservations.
 - [discovery_events.py](./discovery_events.py) — Sanitized durable invalidation events appended within namespace and policy transactions.
+- [event_codec.py](./event_codec.py) — Validated filesystem change documents and replay topic checks.
+- [events.py](./events.py) — Transactional appends and bounded replay by change kind and node in the shared messaging journal.
 - [exploration.py](./exploration.py) — Read-only complete ancestry and namespace-bounded ACL capture before authorized child enumeration.
 - [group_grants.py](./group_grants.py) — Read-only projection of explicit group assignments over existing node ACLs and namespace policies.
 - [group_usage.py](./group_usage.py) — Deletion guard for group assignments and separate ownership checks.
 - [homes.py](./homes.py) — Exact issuer/user home bindings and serialized namespace, ownership and binding transactions.
-- [namespace.py](./namespace.py) — Node persistence, revision-checked mutations and namespace boundary protection.
+- [namespace.py](./namespace.py) — Revision-checked node mutations, managed boundaries and atomic journal writes.
 - [namespaces.py](./namespaces.py) — Namespace registry, private shared roots, legacy relocation, home adoption and guarded deletion in the review transaction.
 - [schema.py](./schema.py) — Node and access-policy tables.
 - [session.py](./session.py) — Storage failure translation.

@@ -8,11 +8,29 @@ from umbod.mcp.logging.disconnect import BodyDisconnect, ObserveBodyDisconnect
 from fastmcp import FastMCP
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from fastmcp.server.http import StarletteWithLifespan, StreamableHTTPASGIApp
+from mcp.server.context import ServerRequestContext
 from mcp.server.streamable_http_manager import RequestBodyLimitMiddleware, StreamableHTTPSessionManager
+from mcp.shared.exceptions import MCPError
+from mcp.shared.inbound import MCP_NAME_HEADER, decode_header_value
+from mcp_types import HEADER_MISMATCH
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.routing import Route
 
 MAX_MCP_REQUEST_BODY_BYTES = 64 * 1024 * 1024
+
+
+def validate_event_headers(context: ServerRequestContext[object, Request]) -> None:
+    if context.request is None:
+        return
+    header = context.request.headers.get(MCP_NAME_HEADER)
+    if context.method == "events/list":
+        if header is not None:
+            raise MCPError(code=HEADER_MISMATCH, message="Unexpected Mcp-Name header")
+        return
+    name = (context.params or {}).get("name")
+    if header is None or decode_header_value(header) != name:
+        raise MCPError(code=HEADER_MISMATCH, message="Mcp-Name does not match the event name")
 
 
 def configure_request_body_limit(app: Starlette, path: str, max_request_body_bytes: int) -> None:

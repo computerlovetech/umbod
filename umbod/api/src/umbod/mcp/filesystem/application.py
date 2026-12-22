@@ -11,6 +11,7 @@ from umbod.config import AppConfig
 from umbod.config.identity_policy import filesystem_managed_issuer
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.filesystem.events.service import FilesystemEventProvider
 from umbod.core.invocation import DatabaseApprovalNonceStore
 from umbod.core.persistence import Database
 from umbod.core.signals import SignalPublisher
@@ -31,10 +32,11 @@ from .resources import register_filesystem_resources
 @dataclass(frozen=True)
 class FilesystemMcpApp:
     provider: LocalProvider
-    visibility: FilesystemVisibilityMiddleware
+    visibility: FilesystemToolVisibility
+    event_provider: FilesystemEventProvider
 
     def mount(self, server: FastMCP) -> None:
-        McpToolRegistry(server).mount(self.provider, self.visibility)
+        McpToolRegistry(server).mount(self.provider, FilesystemVisibilityMiddleware(self.visibility))
 
 
 def create_filesystem_mcp_app(
@@ -63,4 +65,4 @@ def create_filesystem_mcp_app(
         ),
     )
     register_filesystem_resources(provider, callers, services, application_failures)
-    return FilesystemMcpApp(provider, FilesystemVisibilityMiddleware(visibility))
+    return FilesystemMcpApp(provider, visibility, FilesystemEventProvider(resolver))

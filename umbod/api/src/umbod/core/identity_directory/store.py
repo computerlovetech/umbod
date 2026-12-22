@@ -5,9 +5,9 @@ from umbod.core.persistence import (
     AllFields,
     AllOf,
     Database,
-    DatabaseSession,
     Equals,
     Query,
+    ReadSession,
     TransactionMode,
     Unordered,
     UpsertCommand,
@@ -51,7 +51,7 @@ def identity_key(*values: str) -> str:
 
 
 class SessionObservedUsers:
-    def __init__(self, session: DatabaseSession) -> None:
+    def __init__(self, session: ReadSession) -> None:
         self._session = session
 
     async def search_user_names(self, search: ScopedUserSearch) -> UserSearchPage:

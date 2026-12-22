@@ -69,7 +69,7 @@ class DatabaseHomeTransactions:
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[HomeTransaction]:
         async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
-            namespace = SessionNamespace(session)
+            namespace = SessionNamespace.provisioning(session)
             await namespace.initialize_root()
             yield HomeTransaction(
                 namespace=namespace, access_control=SessionAccessControl(session),

@@ -1,4 +1,5 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -70,6 +71,8 @@ class McpCallerSnapshotMiddleware(Middleware):
         self._caller: ContextVar[_VerifiedMessageCaller] = ContextVar("mcp_verified_message_caller")
 
     async def on_message(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
+        if context.type == "request" and context.method in {"events/list", "events/poll"}:
+            return await call_next(context)
         access_token = get_access_token()
         if access_token is None or not _is_foreground_operation(self._server):
             return await call_next(context)
@@ -85,19 +88,44 @@ class McpCallerSnapshotMiddleware(Middleware):
                 raise AuthorizationError("MCP request is unavailable to agent credentials")
             if wire_message is None:
                 raise AuthorizationError("MCP request authorization is unavailable")
-            snapshot = await self._read_agent_grants(access_token)
-        elif authentication_provenance_for_token(self._server.auth, access_token) is AuthenticationProvenance.UPSTREAM_VERIFIED:
-            rules = await self._source.capture()
-            snapshot = CallerSnapshot(
-                caller=caller_context_from_access_token(access_token, AuthenticationProvenance.UPSTREAM_VERIFIED),
-                groups=resolve_mcp_groups(rules, access_token),
-            )
-        else:
+            with self._bind(wire_message, access_token, await self._read_agent_grants(access_token)):
+                return await call_next(context)
+        async with self._human_scope(wire_message, access_token):
             return await call_next(context)
-        caller = _VerifiedMessageCaller(wire_message, access_token, snapshot, active=True)
+
+    @asynccontextmanager
+    async def extension_scope(self, message: object) -> AsyncIterator[None]:
+        token = get_access_token()
+        if token is None or message is None or _wire_message() is not message or not _is_foreground_operation(self._server):
+            raise AuthorizationError("MCP request authorization is unavailable")
+        async with self._human_scope(message, token):
+            provenance = authentication_provenance_for_token(self._server.auth, token)
+            if provenance is not AuthenticationProvenance.LOCAL_TEST and not isinstance(self.current(token), CallerSnapshot):
+                raise AuthorizationError("MCP request authorization is unavailable")
+            yield
+
+    @asynccontextmanager
+    async def _human_scope(self, message: object, token: AccessToken) -> AsyncIterator[None]:
+        provenance = authentication_provenance_for_token(self._server.auth, token)
+        if provenance is not AuthenticationProvenance.UPSTREAM_VERIFIED:
+            yield
+            return
+        rules = await self._source.capture()
+        snapshot = CallerSnapshot(
+            caller=caller_context_from_access_token(token, provenance),
+            groups=resolve_mcp_groups(rules, token),
+        )
+        with self._bind(message, token, snapshot):
+            yield
+
+    @contextmanager
+    def _bind(
+        self, message: object, token: AccessToken, snapshot: CallerSnapshot | GroupPermissionSet,
+    ) -> Iterator[None]:
+        caller = _VerifiedMessageCaller(message, token, snapshot, active=True)
         binding = self._caller.set(caller)
         try:
-            return await call_next(context)
+            yield
         finally:
             caller.active = False
             self._caller.reset(binding)

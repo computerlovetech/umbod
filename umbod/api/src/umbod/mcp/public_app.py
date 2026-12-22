@@ -120,6 +120,9 @@ from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolExecuti
 from umbod.mcp.connectors.downstream_mcp.inventory import shared_tool_inventory
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
+from umbod.core.messaging.event_service import EventService
+from umbod.core.messaging.routed_provider import RoutedEventProvider
+from umbod.mcp.events import EventRegistry, Events, FilesystemEvents, RoutedEvents
 from umbod.mcp.filesystem import (
     RuntimeFilesystemGroupClaimFields,
     StaticFilesystemGroupClaimFields,
@@ -241,6 +244,12 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
         publisher, telemetry.application_failures,
     )
     filesystem_app.mount(mcp)
+    event_service = EventService(persistence_runtime.database, approval_state_key)
+    events = EventRegistry(
+        FilesystemEvents(filesystem_app.visibility, event_service, filesystem_app.event_provider),
+        RoutedEvents(caller_snapshots, event_service, RoutedEventProvider(approval_state_key)),
+    )
+    mcp.add_extension(Events(caller_snapshots, events))
     tools.mount(PublishedSkillCatalogProvider(
         mcp, membership_source, DatabasePublishedSkillReader(persistence_runtime.database),
     ))

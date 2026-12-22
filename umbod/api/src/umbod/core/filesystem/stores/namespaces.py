@@ -250,7 +250,7 @@ class DatabaseNamespaceRegistry:
 
     async def provision_personal(self, user: Principal) -> NamespacePolicy:
         async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
-            namespace = SessionNamespace(session)
+            namespace = SessionNamespace.provisioning(session)
             access = SessionAccessControl(session)
             await namespace.initialize_root()
             homes = SessionHomes(session)
@@ -286,7 +286,7 @@ class DatabaseNamespaceRegistry:
 
     async def _create_container(self, session: DatabaseSession) -> NodeId:
         try:
-            container = await SessionNamespace(session).create_node(ROOT_ID, str(uuid4()), NodeKind.DIRECTORY, NodeMetadata(content_type=UnspecifiedContentType(), attributes={}))
+            container = await SessionNamespace.provisioning(session).create_node(ROOT_ID, str(uuid4()), NodeKind.DIRECTORY, NodeMetadata(content_type=UnspecifiedContentType(), attributes={}))
         except NameCollision:
             raise PolicyConflict() from None
         await SessionAccessControl(session).set_owner(Ownership(node_id=container.id, owner=SYSTEM_ROOT_OWNER))
@@ -299,7 +299,7 @@ class DatabaseNamespaceRegistry:
                 raise PolicyConflict()
             if not await self._groups_exist(session, command.groups):
                 return UnknownNamespaceGroup()
-            namespace = SessionNamespace(session)
+            namespace = SessionNamespace.provisioning(session)
             await namespace.initialize_root()
             container_id = await self._create_container(session)
             node = await namespace.create_node(container_id, command.name, NodeKind.DIRECTORY, NodeMetadata(content_type=UnspecifiedContentType(), attributes={"description": command.description} if command.description else {}))

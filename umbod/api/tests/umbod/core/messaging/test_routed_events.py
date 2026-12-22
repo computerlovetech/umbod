@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
+from hashlib import sha256
 
 import pytest
 import pytest_asyncio
@@ -26,6 +27,7 @@ from umbod.core.messaging import (
     PublishRoutedEvent,
     ReadRoutedEvents,
     RoutedEvent,
+    RoutedEventOccurrence,
     RoutedEventPage,
     RoutedEventReadDenied,
     RoutedEventReader,
@@ -35,7 +37,26 @@ from umbod.core.messaging import (
     EventUser,
     UserEventOrigin,
 )
-from umbod.core.persistence import Database
+from umbod.core.messaging.stores.routed_schema import (
+    DELIVERY_POSITION,
+    DELIVERY_TABLE,
+    HEAD_TABLE,
+    OCCURRENCE_POSITION,
+    OCCURRENCE_TABLE,
+    DeliveryRecord,
+    OccurrenceRecord,
+    RoutedHeadRecord,
+)
+from umbod.core.persistence import (
+    AllFields,
+    Database,
+    Equals,
+    GeneratedIntegerKeyInsertCommand,
+    InsertCommand,
+    Query,
+    TransactionMode,
+    Unordered,
+)
 
 _ALICE = EventUser(issuer="issuer", subject="alice")
 _BOB = EventUser(issuer="issuer", subject="bob")
@@ -98,6 +119,70 @@ async def _group(database: Database, group_id: str) -> GroupInstance:
     group = await DatabaseGroupInstanceLookup(database).find_group_instance(group_id)
     assert group is not None
     return group
+
+
+@pytest.mark.asyncio
+async def test_routed_reads_and_new_deliveries_preserve_legacy_keys_and_head(
+    database: Database,
+) -> None:
+    keys = (
+        "WyJwcml2YXRlX2luYm94IiwiaXNzdWVyIiwiYWxpY2UiXQ==",
+        "WyJjaGFubmVsIiwib3BlcmF0aW9ucyJd",
+        "WyJzaGFyZWRfdXNlcl9mZWVkIiwiaXNzdWVyIiwiYWxpY2UiXQ==",
+    )
+    stream = DatabaseRoutedEventStream(database)
+    group = await _group(database, "ops")
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        position = await session.insert_generated_integer_key(
+            OCCURRENCE_TABLE,
+            GeneratedIntegerKeyInsertCommand(
+                OccurrenceRecord(position=0, document=_event().model_dump_json()),
+                OCCURRENCE_POSITION,
+            ),
+        )
+        for key in keys:
+            await session.insert(
+                DELIVERY_TABLE,
+                InsertCommand(
+                    row=DeliveryRecord(
+                        destination=key,
+                        destination_digest=sha256(key.encode("ascii")).hexdigest(),
+                        position=position,
+                    )
+                ),
+            )
+        await session.insert(
+            HEAD_TABLE,
+            InsertCommand(row=RoutedHeadRecord(stream="routed", position=position)),
+        )
+    assert await stream.current_position() == position
+    reader = _reader(
+        _ALICE,
+        position,
+        (group,),
+        (ChannelGroupGrant(channel=_CHANNEL, group=group, after_position=0),),
+        (SharedFeedGrant(feed=_SHARED, follower=_ALICE, after_position=0),),
+    )
+    for destination in (_INBOX, _CHANNEL, _SHARED):
+        assert await stream.read(reader, _request(destination)) == RoutedEventPage(
+            events=(RoutedEventOccurrence(position=position, event=_event()),)
+        )
+    published = await stream.publish(
+        PublishRoutedEvent.model_validate(
+            {"event": _event(), "destinations": [_INBOX, _CHANNEL, _SHARED, _INBOX]}
+        )
+    )
+    async with database.read_session() as snapshot:
+        deliveries = await snapshot.find_many(
+            DELIVERY_TABLE,
+            Query(
+                Equals(DELIVERY_POSITION, published.position), AllFields(), Unordered()
+            ),
+        )
+    assert len(deliveries) == len(keys)
+    assert {(row.destination, row.destination_digest) for row in deliveries} == {
+        (key, sha256(key.encode("ascii")).hexdigest()) for key in keys
+    }
 
 
 @pytest.mark.asyncio

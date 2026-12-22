@@ -57,14 +57,28 @@ Read bytes with `resources/read` at `umbod://filesystem/files/{node_id}`, not a 
 - **Upload a large file:** call `filesystem_begin_upload` with the exact byte count, `PUT` the bytes to the returned URL with the returned headers and nothing else, then call `filesystem_complete_upload`. The file exists only after completion. Treat the URL as a secret. Sessions expire after one hour.
 - **Retry safely:** begin is not idempotent. After an uncertain `PUT`, call complete instead of starting again.
 
+## MCP Events
+
+On the ordinary MCP endpoint (protocol `2026-07-28` or later), check `server/discover` for `io.modelcontextprotocol/events`, then call `events/list` for schemas. These are protocol methods, not tools. Umbod supports polling only. Discovery lists event types, not targets or permissions. Connector-scoped requests and agent credentials cannot use Events.
+
+Call `events/poll` with one `name`, an `arguments` object and a matching `Mcp-Name` HTTP header. Omit `cursor` or send `null` to start now with an empty page. Save the returned cursor for the same caller, event and arguments. Deduplicate retries by `eventId`. Poll immediately while `hasMore` is true; otherwise wait `nextPollMs`. `maxEvents` defaults to 50 (cap 100). `maxAgeMs` limits replay; refresh your view if `truncated` signals a possible gap. The journal currently grows without automatic pruning.
+
+### Messaging events
+
+Messaging requires a verified upstream user and works independently of the filesystem setting. Each occurrence’s `data` contains only the original `event_type` and `payload` object.
+
+- `messaging.inbox.message_received` takes empty arguments (`{}`) and watches your private inbox.
+- `messaging.channel.message_received` takes only `channel_id`. One of your current groups must have a subscription to that exact channel.
+- `messaging.feed.event_published` takes only `publisher_id`, the publisher’s observed user ID under your issuer, not a login subject. You or one of your current groups must have a subscription to that publisher’s shared feed.
+
+Every poll rechecks access. A saved cursor cannot restore revoked access. If the only subscription is revoked and later granted again, replay excludes deliveries before the new grant. Events does not provide publishing, target lookup or grant management.
+
 ### Filesystem events
 
-On the ordinary MCP endpoint (protocol `2026-07-28` or later), check `server/discover` for `io.modelcontextprotocol/events`, then call `events/list` for schemas. These are protocol methods, not tools. Umbod supports polling only.
+When the filesystem is enabled, pass only the watched `node_id` UUID in `arguments`. Packaged local simulation supports filesystem events only.
 
 - `filesystem.file.content_changed` reports content replacements. `filesystem.file.metadata_changed` reports metadata edits, renames and moves. Both return `node_id`, `revision` and the file resource `uri`, not file contents.
 - `filesystem.directory.child_created` and `filesystem.directory.child_removed` report direct additions and removals, including moves between directories. Both return `node_id` and `child_id`. Watches are not recursive.
-
-Call `events/poll` with one `name`, `arguments` containing only the watched `node_id` UUID, and a matching `Mcp-Name` HTTP header. Omit `cursor` or send `null` to start now with an empty page. Save the returned cursor for the same caller, event and node. Deduplicate retries by `eventId`. Poll immediately while `hasMore` is true; otherwise wait `nextPollMs`. `maxEvents` defaults to 50 (cap 100). `maxAgeMs` limits replay; refresh your view if `truncated` signals a possible gap. The journal currently grows without automatic pruning.
 
 Each poll requires current discover and read access to the watched node. Additions require a still-readable direct child. Removals require namespace-wide discover and read access in the child's former namespace, which must still match the directory's namespace. A moved child must also remain readable. A direct folder grant alone therefore does not guarantee removal events.
 
