@@ -11,3 +11,7 @@ dev = [
 docs = [
     "mkdocs-material==9.8.1",
 ]
+
+[tool.uv]
+# semgrep pins mcp==1.29.0. Remove this override once a semgrep release allows mcp 1.30.0 or later.
+override-dependencies = ["mcp>=1.30.0,<2"]
