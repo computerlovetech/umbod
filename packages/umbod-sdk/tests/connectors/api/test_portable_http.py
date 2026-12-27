@@ -165,23 +165,29 @@ def test_offline_manifest_reserves_context() -> None:
         _connector(http_targets={}, input_schema=schema).manifest()
 
 
-def test_host_requires_explicit_http_targets_even_offline() -> None:
+@pytest.mark.parametrize("field", ["manifest_version", "http_targets"])
+def test_host_requires_explicit_fields_even_offline(field: str) -> None:
     manifest = _connector(http_targets={}, input_schema={}).manifest()
-    del manifest["http_targets"]
+    del manifest[field]
 
-    with pytest.raises(ValueError, match="http_targets"):
+    with pytest.raises(ValueError, match=field):
         validate_manifest_schemas(manifest)
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [{"manifest_version": 1}, {"manifest_version": 3}, {"manifest_version": True}, {"manifest_version": 2.0}, {"http_targets": []}],
-)
-def test_host_rejects_invalid_http_manifest_version_or_targets(overrides: dict[str, Any]) -> None:
+@pytest.mark.parametrize("version", [1, 4, True, 2.0])
+def test_host_rejects_unsupported_or_non_integer_manifest_versions(version: object) -> None:
     manifest = _connector(http_targets=TARGETS, input_schema={}).manifest()
 
-    with pytest.raises(ValueError, match="manifest_version|http_targets"):
-        validate_manifest_schemas(manifest | overrides)
+    with pytest.raises(ValueError, match="manifest_version must be 2 or 3"):
+        validate_manifest_schemas(manifest | {"manifest_version": version})
+
+
+@pytest.mark.parametrize("targets", [[], {"api": {"unknown": 1}}])
+def test_host_rejects_malformed_http_targets(targets: object) -> None:
+    manifest = _connector(http_targets=TARGETS, input_schema={}).manifest()
+
+    with pytest.raises(ValueError, match="http_targets|HTTP target"):
+        validate_manifest_schemas(manifest | {"http_targets": targets})
 
 
 def test_same_http_connector_validates_contract_and_runs_in_cpython_and_monty(sdk_mount: MountDir) -> None:
