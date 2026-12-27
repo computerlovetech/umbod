@@ -45,10 +45,10 @@ from umbod.core.connectors.downstream_mcp.stores import (
     ToolCatalogStore,
     ToolCatalogStoreService,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import (
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import (
     EncryptedPersonalConnectionStore,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import (
     PersonalOAuthSetupStoreService,
 )
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream

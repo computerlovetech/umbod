@@ -7,18 +7,18 @@ from pydantic import SecretStr, TypeAdapter
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import AllOf, DatabaseSession, DeleteQuery, Equals, PersistenceDecodingError, UpsertCommand
 
-from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
-from ..personal.oauth.refresh import PersonalRefreshClaim, PersonalRefreshSuccessor
-from ..personal.oauth.refresh.models import RefreshModel
-from .personal_refresh_schema import (
+from ....personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
+from ....personal.oauth.refresh import PersonalRefreshClaim, PersonalRefreshSuccessor
+from ....personal.oauth.refresh.models import RefreshModel
+from .refresh_schema import (
     PERSONAL_REFRESH_CONNECTOR_ID,
     PERSONAL_REFRESH_DOCUMENT,
     PERSONAL_REFRESH_NAMESPACE,
     PERSONAL_REFRESH_SUBJECT,
     PERSONAL_REFRESH_TABLE,
 )
-from .queries import query_all
-from .schema import PersonalConnectionRecord, PersonalConnectionRecordKey
+from ...queries import query_all
+from ...schema import PersonalConnectionRecord, PersonalConnectionRecordKey
 
 
 class UnsupportedRefreshClient(RefreshModel):

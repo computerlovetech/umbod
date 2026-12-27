@@ -37,7 +37,7 @@ from umbod.review_descriptors import ReviewDescriptor
 from umbod.hosting.config import validate_site_origin
 from umbod.core.persistence import PersistenceRuntime
 from umbod.http_metadata import HttpMetadataStarlette
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_catalogue import import_personal_tool_catalogue
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.catalogue import import_personal_tool_catalogue
 from umbod.mcp.administrator.composition import AdministratorIdentityPolicy, register_administrator_tools
 from umbod.mcp.administrator.gateway import administrator_exposure, mount_administrator_gateways
 from umbod.mcp.administrator.review_delivery import ReviewDelivery

@@ -17,8 +17,8 @@ from umbod.core.connectors.downstream_mcp.personal.config import PersonalConnect
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationQuery, PersonalOAuthSettings
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthSetupQuery, PersonalOAuthSnapshot
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import PersonalOAuthSetupStoreService
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import PersonalOAuthSetupStoreService
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup_schema import (
     PERSONAL_OAUTH_SETUP_TABLE, PersonalOAuthSetupKey, PersonalOAuthSetupRecord,
 )
 from umbod.core.persistence import Database, PersistenceRuntime, TransactionMode, UpsertCommand

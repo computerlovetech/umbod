@@ -14,7 +14,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections.health_models imp
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import CompletePersonalRefresh, FailPersonalRefresh, PersonalRefreshChanged
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.ports import PersonalRefreshStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationQuery, PersonalOAuthSettings, PreconfiguredPublicOAuthClient, ReplacePersonalOAuthConfiguration
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import DefinitionBoundPersonalConnectionStore
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import DefinitionBoundPersonalConnectionStore
 
 __all__ = ["runtime_case", "refresh_store"]
 

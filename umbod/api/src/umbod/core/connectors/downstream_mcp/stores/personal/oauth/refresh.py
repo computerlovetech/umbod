@@ -1,5 +1,5 @@
-from .personal_discovery_projection import update_personal_discovery
-from .personal_oauth_applications import require_grant_application
+from ..connections.discovery_projection import update_personal_discovery
+from .applications import require_grant_application
 
 import hashlib
 import json
@@ -17,16 +17,16 @@ from umbod.core.persistence import AllOf, Database, DatabaseSession, Equals, One
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, CONNECTOR_PERMISSION_CONNECTOR_ID, CONNECTOR_PERMISSION_GROUP_ID
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE, PUBLICATION_STATE_CONNECTOR_ID
 
-from ..models import uses_personal_oauth
-from ..personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
-from ..personal.oauth.grants import (
+from ....models import uses_personal_oauth
+from ....personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
+from ....personal.oauth.grants import (
     ExpiringPersonalToken,
     PersonalOAuthGrant,
     PresentPersonalRefreshToken,
     validated_bound_grant,
 )
-from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
-from ..personal.oauth.refresh import (
+from ....personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
+from ....personal.oauth.refresh import (
     CompletePersonalRefresh,
     FailPersonalRefresh,
     PersonalRefreshChanged,
@@ -42,14 +42,14 @@ from ..personal.oauth.refresh import (
     ReservePersonalRenewal,
     ReservePersonalRefresh,
 )
-from .personal_authorization_rejection_records import authorization_fingerprint, clear_rejection, matching_rejection
-from .personal_connection_records import load_personal_connection
-from .personal_oauth_configurations import load_personal_oauth_configuration
-from .personal_oauth_schema import PERSONAL_OAUTH_ATTEMPT_TABLE, PERSONAL_OAUTH_ATTEMPT_NAMESPACE, PERSONAL_OAUTH_ATTEMPT_SUBJECT, PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID
-from .personal_refresh_records import UnsupportedRefreshClient, clear_refresh, load_refresh, load_refresh_record, save_refresh
-from .ports import CONNECTOR_DEFINITION_ADAPTER
-from .queries import query_all
-from .schema import CONNECTOR_DEFINITION_TABLE, CONNECTOR_DEFINITION_CONNECTOR_ID, PERSONAL_CONNECTION_TABLE, PersonalConnectionRecord, PersonalConnectionRecordKey
+from ..connections.authorization_rejection_records import authorization_fingerprint, clear_rejection, matching_rejection
+from ..connections.records import load_personal_connection
+from .configurations import load_personal_oauth_configuration
+from .schema import PERSONAL_OAUTH_ATTEMPT_TABLE, PERSONAL_OAUTH_ATTEMPT_NAMESPACE, PERSONAL_OAUTH_ATTEMPT_SUBJECT, PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID
+from .refresh_records import UnsupportedRefreshClient, clear_refresh, load_refresh, load_refresh_record, save_refresh
+from ...ports import CONNECTOR_DEFINITION_ADAPTER
+from ...queries import query_all
+from ...schema import CONNECTOR_DEFINITION_TABLE, CONNECTOR_DEFINITION_CONNECTOR_ID, PERSONAL_CONNECTION_TABLE, PersonalConnectionRecord, PersonalConnectionRecordKey
 
 
 class EncryptedPersonalRefreshStore:
@@ -143,7 +143,7 @@ class EncryptedPersonalRefreshStore:
             raise PersonalRefreshClientUnsupported()
         if isinstance(existing, PersonalRefreshClaim) and existing.credential_fingerprint == claim.credential_fingerprint:
             self._check_claim(existing, now, automatic=isinstance(command, ReservePersonalRenewal))
-        from .personal_oauth_attempts import EncryptedPersonalOAuthAttemptStore, TerminalAttempt
+        from .attempts import EncryptedPersonalOAuthAttemptStore, TerminalAttempt
 
         attempts = EncryptedPersonalOAuthAttemptStore(self._database, self._cipher, self._clock)
         rows = await session.find_many(PERSONAL_OAUTH_ATTEMPT_TABLE, query_all(AllOf((Equals(PERSONAL_OAUTH_ATTEMPT_NAMESPACE, command.key.principal.namespace), Equals(PERSONAL_OAUTH_ATTEMPT_SUBJECT, command.key.principal.subject), Equals(PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID, command.key.connector_id)))))

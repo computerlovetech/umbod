@@ -26,7 +26,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.setup import (
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthSnapshot
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import setup_clock
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import setup_clock
 from umbod.core.diagnostics import CorrelatedFailureContext, NoFailureContext
 from umbod.core.permissions import GroupPermissionStore
 from umbod.tracing import current_trace

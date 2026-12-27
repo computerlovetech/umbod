@@ -42,7 +42,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.setup import (
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthSnapshot
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import setup_clock
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import setup_clock
 from umbod.core.invocation.diagnostics import NoDownstreamResponse
 
 

@@ -6,7 +6,7 @@ import pytest
 
 from tests.persistence_runtime import create_sqlite_runtime
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.schema import (
     PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID,
     PERSONAL_OAUTH_ATTEMPT_ID,
     PERSONAL_OAUTH_ATTEMPT_NAMESPACE,

@@ -1,10 +1,10 @@
 from dataclasses import dataclass
 
 from ..personal.oauth.applications import PersonalOAuthApplicationStore
-from .personal_oauth_applications import EncryptedPersonalOAuthApplicationStore, UnavailablePersonalOAuthApplicationStore
+from .personal.oauth.applications import EncryptedPersonalOAuthApplicationStore, UnavailablePersonalOAuthApplicationStore
 
 from ..personal.oauth.setup import PersonalOAuthSetupStore
-from .personal_oauth_setup import PersonalOAuthSetupStoreService
+from .personal.oauth.setup import PersonalOAuthSetupStoreService
 
 from ..personal.tools import (
     PersonalRuntimeCredentialSource,
@@ -13,27 +13,27 @@ from ..personal.tools import (
     PersonalToolPolicyStore,
 )
 from ..personal.tools.ports import PersonalToolAdministration
-from .personal_tool_administration import PersonalToolAdministrationStore
-from .personal_tool_discovery import PersonalToolDiscoveryStore
+from .personal.tools.administration import PersonalToolAdministrationStore
+from .personal.tools.discovery import PersonalToolDiscoveryStore
 
 from ..personal.oauth.refresh import PersonalRefreshStore
-from .personal_refresh import EncryptedPersonalRefreshStore
+from .personal.oauth.refresh import EncryptedPersonalRefreshStore
 
 from ..personal.connections import PersonalAuthorizationHealthStore, PersonalConnectionStore
-from .personal_authorization_health import EncryptedPersonalAuthorizationHealthStore
+from .personal.connections.authorization_health import EncryptedPersonalAuthorizationHealthStore
 
-from .personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy, SavedOAuthPersonalCredentialStrategy
-from .personal_runtime_credentials import RevalidatedPersonalCredentialSource
-from .personal_tool_access import EncryptedPersonalToolAccessStore
-from .personal_tool_policies import PersonalToolPolicyStoreService
+from .personal.runtime.authorizations import SavedOAuthPersonalBindingPolicy, SavedOAuthPersonalCredentialStrategy
+from .personal.runtime.credentials import RevalidatedPersonalCredentialSource
+from .personal.tools.access import EncryptedPersonalToolAccessStore
+from .personal.tools.policies import PersonalToolPolicyStoreService
 
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationStore
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import EncryptedPersonalOAuthConfigurationStore
 
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization import PersonalOAuthAttemptStore
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_attempts import EncryptedPersonalOAuthAttemptStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.attempts import EncryptedPersonalOAuthAttemptStore
 
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import DefinitionBoundPersonalConnectionStore
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import DefinitionBoundPersonalConnectionStore
 
 from umbod.core.activation import ActivationStore, CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.activation.stores.service import CapabilityActivationStoreService

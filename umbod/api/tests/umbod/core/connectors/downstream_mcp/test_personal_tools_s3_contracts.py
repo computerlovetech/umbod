@@ -30,7 +30,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
 )
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_policies import PersonalToolPolicyStoreService
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.policies import PersonalToolPolicyStoreService
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE, GroupCapabilityPermissionKey, GroupCapabilityPermissionRecord
 from umbod.core.persistence import AllFields, DeleteQuery, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
 
@@ -271,7 +271,7 @@ def test_fingerprint_ignores_private_labels_but_tracks_execution_and_schema() ->
 async def test_two_principals_keep_distinct_inventories_and_reject_cipher_transplant(runtime_case: RuntimeCase) -> None:
     from umbod.core.connectors.downstream_mcp.personal.connections import ReplacePersonalAuthorization
     from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
-    from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE, PersonalToolObservationRecordKey
+    from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import PERSONAL_TOOL_OBSERVATION_TABLE, PersonalToolObservationRecordKey
 
     first = approved_tool("read")
     second = first.model_copy(update={"input_schema": {"type": "object", "properties": {"other": {"type": "integer"}}}, "description": "Other owner only"})

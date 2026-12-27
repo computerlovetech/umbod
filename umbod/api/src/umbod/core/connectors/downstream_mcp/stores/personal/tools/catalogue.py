@@ -11,13 +11,13 @@ from umbod.core.persistence import (
 )
 from umbod.core.persistence.data_migrations import run_data_migration_once
 
-from ..models import DiscoveredTool, DomainModel
-from ..personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
-from ..personal.tools import PersonalToolObservation, PersonalToolPolicyUnavailable, contract_fingerprint
-from .personal_binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
-from .personal_oauth_configurations import load_personal_oauth_connector
-from .personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy
-from .personal_tools_schema import (
+from ....models import DiscoveredTool, DomainModel
+from ....personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
+from ....personal.tools import PersonalToolObservation, PersonalToolPolicyUnavailable, contract_fingerprint
+from ..runtime.binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
+from ..oauth.configurations import load_personal_oauth_connector
+from ..runtime.authorizations import SavedOAuthPersonalBindingPolicy
+from .schema import (
     PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID,
     PERSONAL_TOOL_CATALOGUE_ENDPOINT,
     PERSONAL_TOOL_CATALOGUE_NAMESPACE,
@@ -28,7 +28,7 @@ from .personal_tools_schema import (
     PersonalToolCatalogueRecord,
     PersonalToolCatalogueScope,
 )
-from .queries import query_all
+from ...queries import query_all
 
 
 class _CatalogueEntry(DomainModel):

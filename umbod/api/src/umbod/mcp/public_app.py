@@ -27,7 +27,7 @@ from umbod.core.configuration.persistence.factories import create_encrypted_conn
 from umbod.core.publishing.factories import ConfiguredConnectorPublishingStoreFactory
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.activation import ActivationStatus, CapabilityRef
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_catalogue import import_personal_tool_catalogue
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.catalogue import import_personal_tool_catalogue
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.infrastructure import (
     ConfiguredPersistenceRuntimeProvider,

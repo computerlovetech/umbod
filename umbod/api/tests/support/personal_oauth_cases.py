@@ -34,7 +34,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
     DownstreamMcpStores,
     SaveConnectorDefinition,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_attempts import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.attempts import (
     EncryptedPersonalOAuthAttemptStore,
 )
 from umbod.core.permissions.stores.schema import (

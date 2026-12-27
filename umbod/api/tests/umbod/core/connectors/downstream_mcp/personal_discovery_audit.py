@@ -5,8 +5,8 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from umbod.core.configuration.persistence import TextCipher
-from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.discovery_schema import PERSONAL_DISCOVERY_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import PERSONAL_TOOL_OBSERVATION_TABLE
 from umbod.core.persistence import Database, DatabaseSession, Query, ReadSession, Table, TransactionMode
 
 RowT = TypeVar("RowT", bound=BaseModel)

@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from umbod.core.capabilities import CapabilityIdentity
 from umbod.core.connectors.downstream_mcp.management import no_downstream_connector_mutation_fault, utc_clock
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_policies import PersonalToolPolicyStoreService
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.policies import PersonalToolPolicyStoreService
 from umbod.core.persistence import Database
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 

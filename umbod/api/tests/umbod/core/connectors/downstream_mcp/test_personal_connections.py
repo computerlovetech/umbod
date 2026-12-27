@@ -25,7 +25,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
     StalePersonalConnectionRevision,
     Unauthorized,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import (
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import (
     EncryptedPersonalConnectionStore,
 )
 

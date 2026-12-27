@@ -24,7 +24,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import P
 from umbod.core.connectors.downstream_mcp.personal.tools import AdmitPersonalTool, MissingInventoryRevision, PersonalToolDiscoveryService, PersonalToolObservation, PresentInventoryRevision, SavePersonalToolObservation
 from umbod.core.connectors.downstream_mcp.personal.tools.activation import PersonalToolReview
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE, PersonalToolObservationRecord, PersonalToolObservationRecordKey
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import PERSONAL_TOOL_OBSERVATION_TABLE, PersonalToolObservationRecord, PersonalToolObservationRecordKey
 from umbod.core.persistence import AllFields, DatabaseSession, NoFilter, PersistenceDecodingError, PersistenceOperationError, Query, Table, TransactionMode, Unordered, UpsertCommand
 
 __all__ = ["runtime_case"]

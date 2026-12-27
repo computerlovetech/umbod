@@ -1,13 +1,13 @@
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import AllFields, AllOf, DatabaseSession, Equals, PersistenceDecodingError, Query, Unordered
 
-from ..personal.connections import (
+from ....personal.connections import (
     MissingPersonalConnection,
     PersonalConnection,
     PersonalConnectionKey,
     PersonalConnectionState,
 )
-from .schema import (
+from ...schema import (
     PERSONAL_CONNECTION_CONNECTOR_ID,
     PERSONAL_CONNECTION_DOCUMENT,
     PERSONAL_CONNECTION_NAMESPACE,

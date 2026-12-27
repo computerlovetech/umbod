@@ -1,12 +1,12 @@
 import json
-from .personal_oauth_application_schema import PERSONAL_OAUTH_APPLICATION_TABLE, PERSONAL_OAUTH_APPLICATION_CONNECTOR_ID
+from .application_schema import PERSONAL_OAUTH_APPLICATION_TABLE, PERSONAL_OAUTH_APPLICATION_CONNECTOR_ID
 from datetime import UTC, datetime
 
 from umbod.core.publishing.events import connector_publication_changed_event
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_TABLE, PublicationStateKey, PublicationStateRecord
-from .personal_oauth_setup_schema import PERSONAL_OAUTH_SETUP_TABLE, PERSONAL_OAUTH_SETUP_CONNECTOR_ID
+from .setup_schema import PERSONAL_OAUTH_SETUP_TABLE, PERSONAL_OAUTH_SETUP_CONNECTOR_ID
 
-from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_CONNECTOR_ID
+from ..connections.discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_CONNECTOR_ID
 from uuid import uuid4
 
 from pydantic import MISSING, SecretStr, ValidationError
@@ -22,11 +22,11 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     ReplacePersonalOAuthConfiguration, legacy_personal_oauth_policy,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthConfigurationResponse
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configuration_schema import (
     PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID, PERSONAL_OAUTH_CONFIGURATION_TABLE,
     PersonalOAuthConfigurationKey, PersonalOAuthConfigurationRecord,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID, PERSONAL_OAUTH_ATTEMPT_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.schema import PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID, PERSONAL_OAUTH_ATTEMPT_TABLE
 from umbod.core.connectors.downstream_mcp.stores.ports import CONNECTOR_DEFINITION_ADAPTER
 from umbod.core.connectors.downstream_mcp.stores.schema import (
     CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE,

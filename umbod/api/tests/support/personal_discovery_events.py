@@ -7,25 +7,25 @@ from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredToolWithoutOutputSchema,
     ToolIdentity,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_authorization_health_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.authorization_health_schema import (
     PERSONAL_AUTHORIZATION_REJECTION_TABLE,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.discovery_schema import (
     PERSONAL_DISCOVERY_TABLE,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configuration_schema import (
     PERSONAL_OAUTH_CONFIGURATION_TABLE,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.schema import (
     PERSONAL_OAUTH_ATTEMPT_TABLE,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup_schema import (
     PERSONAL_OAUTH_SETUP_TABLE,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_refresh_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.refresh_schema import (
     PERSONAL_REFRESH_TABLE,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import (
     PERSONAL_TOOL_OBSERVATION_TABLE,
     PERSONAL_TOOL_POLICY_TABLE,
 )

@@ -6,15 +6,15 @@ from umbod.proxies import Model
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import AllOf, DatabaseSession, DeleteQuery, Equals, PersistenceDecodingError
 
-from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
-from .personal_authorization_health_schema import (
+from ....personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
+from .authorization_health_schema import (
     PERSONAL_AUTHORIZATION_REJECTION_CONNECTOR_ID,
     PERSONAL_AUTHORIZATION_REJECTION_DOCUMENT,
     PERSONAL_AUTHORIZATION_REJECTION_NAMESPACE,
     PERSONAL_AUTHORIZATION_REJECTION_SUBJECT,
     PERSONAL_AUTHORIZATION_REJECTION_TABLE,
 )
-from .queries import query_all
+from ...queries import query_all
 
 
 class AuthorizationRejection(Model):

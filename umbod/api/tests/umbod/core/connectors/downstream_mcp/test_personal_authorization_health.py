@@ -11,13 +11,13 @@ from tests.support.personal_runtime_cases import SavedGrantRuntime
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from tests.support.downstream_mcp_aggregates import delete_aggregate
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import EncryptedPersonalConnectionStore
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import EncryptedPersonalConnectionStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import PresentPersonalRefreshToken, UnknownPersonalTokenLifetime, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, PersonalAuthorizationHealthUnavailable, RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized, CanonicalPrincipal, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeUnavailable
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
-from umbod.core.connectors.downstream_mcp.stores.personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
 from umbod.core.connectors.downstream_mcp.stores.schema import PERSONAL_CONNECTION_TABLE, PersonalConnectionRecord, PersonalConnectionRecordKey
 from umbod.core.persistence import AllFields, DatabaseSession, NoFilter, PersistenceOperationError, Query, TransactionMode, Unordered, UpsertCommand
 

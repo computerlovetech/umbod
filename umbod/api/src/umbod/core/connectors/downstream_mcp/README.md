@@ -29,5 +29,5 @@ description: "Shared and personal downstream MCP connector coordination."
 - [refresh](./refresh/README.md) — Scheduler-independent shared connector refresh, bounded batches, and catalog retention on probe failure.
 - [runtime/](./runtime/) — Shared runtime resolution.
 - [stores/](./stores/README.md) — Persistence, credential-free owner discovery and atomic discovery notifications.
-- [personal_refresh.py](./stores/personal_refresh.py) — Refresh transitions atomically update owner availability and connector-wide events, including committed uncertainty.
+- [Personal OAuth refresh](./stores/personal/oauth/refresh.py) — Refresh transitions atomically update owner availability and connector-wide events, including committed uncertainty.
 - [user_catalogue.py](./user_catalogue.py) — User-facing catalogue projections.

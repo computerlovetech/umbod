@@ -42,10 +42,10 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
     PersonalToolRuntimeService,
 )
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStoreService, SaveConnectorDefinition, create_downstream_mcp_stores
-from umbod.core.connectors.downstream_mcp.stores.personal_binding_policy import ProjectedPersonalBinding, UnavailablePersonalBinding
-from umbod.core.connectors.downstream_mcp.stores.personal_runtime_credentials import RevalidatedPersonalCredentialSource
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_access import EncryptedPersonalToolAccessStore
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_discovery import PersonalToolDiscoveryStore
+from umbod.core.connectors.downstream_mcp.stores.personal.runtime.binding_policy import ProjectedPersonalBinding, UnavailablePersonalBinding
+from umbod.core.connectors.downstream_mcp.stores.personal.runtime.credentials import RevalidatedPersonalCredentialSource
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.access import EncryptedPersonalToolAccessStore
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.discovery import PersonalToolDiscoveryStore
 from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_TABLE
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE
 from umbod.core.persistence import Database, DatabaseSession, DeleteQuery, NoFilter, ReadSession, TransactionMode

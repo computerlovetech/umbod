@@ -12,17 +12,17 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizat
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from tests.umbod.core.connectors.downstream_mcp.test_personal_authorization_health import DisconnectWriteFailureCipher
 from tests.support.downstream_mcp_aggregates import delete_aggregate
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import EncryptedPersonalConnectionStore
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import EncryptedPersonalConnectionStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import ExpiringPersonalToken, PresentPersonalRefreshToken, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import ClaimPersonalOAuthAttempt, CompletePersonalOAuthAttempt, PersonalOAuthAttemptQuery, PersonalOAuthConflict, PreparePersonalOAuth, PreparedPersonalOAuth, PublishPersonalOAuthAttempt, ReservePersonalOAuthAttempt
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_attempts import EncryptedPersonalOAuthAttemptStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.attempts import EncryptedPersonalOAuthAttemptStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import CompletePersonalRefresh, FailPersonalRefresh, PersonalRefreshChanged, PersonalRefreshCommand, PersonalRefreshConflict, PersonalRefreshReconnectRequired, PersonalRefreshUnsupported, ReservePersonalRefresh
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.ports import PersonalRefreshStore
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeUnavailable
-from umbod.core.connectors.downstream_mcp.stores.personal_refresh import EncryptedPersonalRefreshStore
-from umbod.core.connectors.downstream_mcp.stores.personal_refresh_schema import PERSONAL_REFRESH_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.refresh import EncryptedPersonalRefreshStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.refresh_schema import PERSONAL_REFRESH_TABLE
 from umbod.core.persistence import AllFields, NoFilter, Query, TransactionMode, Unordered
 
 __all__ = ["runtime_case"]

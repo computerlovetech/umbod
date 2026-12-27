@@ -12,8 +12,8 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import au
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalAuthorizationRequired, PersonalRuntimeUnavailable
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolDiscoveryService, PersonalToolRuntimeService
-from umbod.core.connectors.downstream_mcp.stores.personal_discovery_projection import DISCOVERY_AVAILABILITY_ADAPTER, AvailableDiscovery, discovery_filter
-from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.discovery_projection import DISCOVERY_AVAILABILITY_ADAPTER, AvailableDiscovery, discovery_filter
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.discovery_schema import PERSONAL_DISCOVERY_TABLE
 from umbod.core.connectors.downstream_mcp.stores.queries import query_all
 from umbod.core.connectors.downstream_mcp.stores.schema import PersonalConnectionRecordKey
 from umbod.core.persistence import TransactionMode, UpsertCommand

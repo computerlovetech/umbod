@@ -30,8 +30,8 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 
-from ..personal.connections import PersonalConnectionKey
-from ..personal.tools import (
+from ....personal.connections import PersonalConnectionKey
+from ....personal.tools import (
     AdmitPersonalTool,
     MissingInventoryRevision,
     PersonalAuthorizationRequired,
@@ -47,15 +47,15 @@ from ..personal.tools import (
     SavePersonalToolObservation,
     contract_fingerprint,
 )
-from ..personal.oauth.refresh import PersonalRefreshSuccessor
-from ..personal.tools.runtime_models import RenewedInventoryPending
-from .personal_refresh_records import RefreshedInventory, load_refresh_record, save_refresh
-from .personal_binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
-from .personal_tool_catalogue import save_catalogue_entries
-from .personal_tool_policies import load_personal_tool_policy
-from .personal_connector_admission import bind_admitted_personal_connector
-from .queries import query_all as _query
-from .personal_tools_schema import (
+from ....personal.oauth.refresh import PersonalRefreshSuccessor
+from ....personal.tools.runtime_models import RenewedInventoryPending
+from ..oauth.refresh_records import RefreshedInventory, load_refresh_record, save_refresh
+from ..runtime.binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
+from .catalogue import save_catalogue_entries
+from .policies import load_personal_tool_policy
+from ..runtime.connector_admission import bind_admitted_personal_connector
+from ...queries import query_all as _query
+from .schema import (
     PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID,
     PERSONAL_TOOL_OBSERVATION_NAMESPACE,
     PERSONAL_TOOL_OBSERVATION_SUBJECT,

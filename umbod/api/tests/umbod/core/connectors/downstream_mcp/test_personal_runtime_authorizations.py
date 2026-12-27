@@ -46,11 +46,11 @@ from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for
 from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorDefinition,
 )
-from umbod.core.connectors.downstream_mcp.stores import personal_runtime_authorizations
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.runtime import authorizations as personal_runtime_authorizations
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configuration_schema import (
     PERSONAL_OAUTH_CONFIGURATION_TABLE,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_refresh import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.refresh import (
     EncryptedPersonalRefreshStore,
 )
 from umbod.core.connectors.downstream_mcp.stores.schema import (

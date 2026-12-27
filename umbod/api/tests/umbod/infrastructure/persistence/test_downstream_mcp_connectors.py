@@ -11,7 +11,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
     Authorized, CanonicalPrincipal, PersonalConnection, PersonalConnectionKey,
     ReplacePersonalAuthorization, SetPersonalConnectionEnabled,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import EncryptedPersonalConnectionStore
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import EncryptedPersonalConnectionStore
 from umbod.core.persistence import AllFields, NoFilter, Query, Unordered
 from umbod.core.connectors.downstream_mcp.stores.schema import PERSONAL_CONNECTION_TABLE
 from umbod.core.connectors.downstream_mcp.models import (

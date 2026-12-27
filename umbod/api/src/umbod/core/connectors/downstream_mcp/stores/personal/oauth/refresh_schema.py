@@ -2,7 +2,7 @@ from typing import cast
 
 from umbod.core.persistence import Field, KeyCodec, RowCodec, Table, TableIdentity, TextCodec
 
-from .schema import PersonalConnectionRecord, PersonalConnectionRecordKey
+from ...schema import PersonalConnectionRecord, PersonalConnectionRecordKey
 
 
 PERSONAL_REFRESH_IDENTITY = TableIdentity("downstream_mcp_personal_refresh_claims")

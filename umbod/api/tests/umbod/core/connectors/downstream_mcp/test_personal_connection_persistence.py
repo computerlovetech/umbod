@@ -19,7 +19,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import SaveConnectorDefinition
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import (
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import (
     EncryptedPersonalConnectionStore,
 )
 from umbod.core.connectors.downstream_mcp.stores.schema import (

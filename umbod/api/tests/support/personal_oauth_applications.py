@@ -9,7 +9,7 @@ from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings, DynamicConfidentialOAuthClient
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import SaveConnectorDefinition
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import install_personal_oauth_configuration
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import install_personal_oauth_configuration
 
 from umbod.core.connectors.downstream_mcp.personal.oauth.applications.models import (
     ClaimedOAuthApplication, CompleteOAuthApplication, ExpiringApplicationSecret,

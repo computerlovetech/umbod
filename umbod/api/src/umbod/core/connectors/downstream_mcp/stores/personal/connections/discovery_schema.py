@@ -2,7 +2,7 @@ from typing import cast
 
 from umbod.core.persistence import Field, KeyCodec, RowCodec, Table, TableIdentity, TextCodec
 
-from .schema import PersonalConnectionRecord, PersonalConnectionRecordKey
+from ...schema import PersonalConnectionRecord, PersonalConnectionRecordKey
 
 PERSONAL_DISCOVERY_IDENTITY = TableIdentity("downstream_mcp_personal_discovery")
 PERSONAL_DISCOVERY_NAMESPACE = Field[PersonalConnectionRecord, str](PERSONAL_DISCOVERY_IDENTITY, "namespace", TextCodec())

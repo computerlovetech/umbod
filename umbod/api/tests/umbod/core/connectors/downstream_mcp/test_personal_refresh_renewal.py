@@ -30,7 +30,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.refresh import (
     ReservePersonalRenewal,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.metrics import RefreshMetrics
-from umbod.core.connectors.downstream_mcp.stores.personal_refresh import EncryptedPersonalRefreshStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.refresh import EncryptedPersonalRefreshStore
 
 from .personal_caller_support import captured_personal_caller
 from .test_personal_refresh import refresh_store, reservation

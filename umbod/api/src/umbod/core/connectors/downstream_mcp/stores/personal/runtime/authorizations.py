@@ -10,32 +10,32 @@ from umbod.core.configuration.persistence import TextCipher
 from umbod.core.invocation.diagnostics import InvocationFailureDiagnostic
 from umbod.core.persistence import Database, DatabaseSession, PersistenceDecodingError, ReadSession
 
-from ..models import ConnectorDefinitionModel, OAuthConnectorDefinition, uses_personal_oauth
-from ..personal.oauth.grants import ExpiringPersonalToken, PersonalOAuthGrant, PresentPersonalRefreshToken, validated_bound_grant
-from ..personal.tools.runtime_models import RenewalNeeded
-from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey, RejectPersonalAuthorization
-from ..personal.tools import (
+from ....models import ConnectorDefinitionModel, OAuthConnectorDefinition, uses_personal_oauth
+from ....personal.oauth.grants import ExpiringPersonalToken, PersonalOAuthGrant, PresentPersonalRefreshToken, validated_bound_grant
+from ....personal.tools.runtime_models import RenewalNeeded
+from ....personal.connections import Authorized, PersonalConnection, PersonalConnectionKey, RejectPersonalAuthorization
+from ....personal.tools import (
     PersonalAuthorizationRequired,
     PersonalRuntimeAuthorizationQuery,
     PersonalRuntimeBinding,
     PersonalRuntimeTarget,
     PersonalRuntimeUnavailable,
 )
-from .personal_authorization_rejection_records import authorization_fingerprint, matching_rejection
-from .personal_authorization_rejections import record_rejection
-from .personal_binding_policy import ProjectedPersonalBinding, UnavailablePersonalBinding
-from .personal_connection_records import load_personal_connection
-from .personal_discovery_projection import (
+from ..connections.authorization_rejection_records import authorization_fingerprint, matching_rejection
+from ..connections.authorization_rejections import record_rejection
+from .binding_policy import ProjectedPersonalBinding, UnavailablePersonalBinding
+from ..connections.records import load_personal_connection
+from ..connections.discovery_projection import (
     DISCOVERY_AVAILABILITY_ADAPTER,
     AvailableDiscovery,
     BlockedRefresh,
     PreparingRefresh,
     discovery_filter,
 )
-from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
-from .personal_oauth_configurations import load_personal_oauth_configuration
-from .personal_refresh_records import matching_refresh
-from .queries import query_all
+from ..connections.discovery_schema import PERSONAL_DISCOVERY_TABLE
+from ..oauth.configurations import load_personal_oauth_configuration
+from ..oauth.refresh_records import matching_refresh
+from ...queries import query_all
 
 
 class SavedOAuthPersonalBinding(PersonalRuntimeBinding):

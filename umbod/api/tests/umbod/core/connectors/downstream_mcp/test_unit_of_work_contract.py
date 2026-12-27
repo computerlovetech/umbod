@@ -1,4 +1,4 @@
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import PersonalOAuthSetupStoreService
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import PersonalOAuthSetupStoreService
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from dataclasses import replace
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled, InMemoryPersonalConnectionStore
@@ -35,7 +35,7 @@ from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, Creden
 from umbod.core.connectors.downstream_mcp.management import CreateDownstreamConnectorAggregate, PreservePublication, ReconcileActivation, ReplaceCatalog, ReplaceCredential, ReplaceDownstreamConnectorAggregate, ReplaceHealth, UnpublishConnector, UpdateDownstreamConnectorMetadata
 
 async def _inmemory(fault: Callable[[str], None]) -> AggregateHarness:
-    from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
+    from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import EncryptedPersonalOAuthConfigurationStore
 
     definition_database = create_inmemory_runtime().database
     definitions = ConnectorDefinitionStoreService(definition_database, CONNECTOR_DEFINITION_TABLE)

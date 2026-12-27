@@ -8,7 +8,7 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.umbod.infrastructure.persistence.postgresql.support import postgresql_namespace
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import (
     PERSONAL_TOOL_CATALOGUE_TABLE,
     PersonalToolCatalogueKey,
     PersonalToolCatalogueRecord,

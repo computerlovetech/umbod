@@ -1,4 +1,4 @@
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_catalogue import import_personal_tool_catalogue
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.catalogue import import_personal_tool_catalogue
 from umbod.core.connectors.downstream_mcp.oauth.service import OAuthService
 from umbod.rest.connectors.downstream_mcp.oauth import get_oauth_service, router as oauth_router
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider

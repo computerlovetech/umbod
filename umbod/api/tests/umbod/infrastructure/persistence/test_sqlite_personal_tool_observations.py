@@ -9,8 +9,8 @@ from tests.support.personal_runtime_cases import RuntimeCase, create_runtime_cas
 from umbod.core.activation import ActivationStatus
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalRuntimeUnavailable
-from umbod.core.connectors.downstream_mcp.stores.personal_binding_policy import ProjectedPersonalBinding
-from umbod.core.connectors.downstream_mcp.stores.personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy
+from umbod.core.connectors.downstream_mcp.stores.personal.runtime.binding_policy import ProjectedPersonalBinding
+from umbod.core.connectors.downstream_mcp.stores.personal.runtime.authorizations import SavedOAuthPersonalBindingPolicy
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE
 from umbod.core.persistence.data_migrations import DATA_MIGRATIONS_TABLE
 from tests.umbod.rest.user_catalogue.query_budget_support import CountingDatabase, QueryCounts
@@ -21,8 +21,8 @@ from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalP
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalRuntimeAuthorizationQuery, PersonalToolObservation, SavePersonalToolObservation, contract_fingerprint
 from umbod.core.connectors.downstream_mcp.personal.tools.activation import PersonalToolReview
 from umbod.core.connectors.downstream_mcp.stores import SaveConnectorDefinition, create_downstream_mcp_stores
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_catalogue import import_personal_tool_catalogue
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.catalogue import import_personal_tool_catalogue
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import (
     PERSONAL_TOOL_CATALOGUE_TABLE, PERSONAL_TOOL_OBSERVATION_SUBJECT, PERSONAL_TOOL_OBSERVATION_TABLE,
     PersonalToolObservationRecord, PersonalToolObservationRecordKey,
 )

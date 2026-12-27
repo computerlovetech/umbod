@@ -29,8 +29,8 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthConfigurationQuery, ReplacePersonalOAuthConfiguration,
     PersonalOAuthConfigurationConflict, PersonalOAuthConfigurationUnavailable,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import EncryptedPersonalOAuthConfigurationStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configuration_schema import (
     PERSONAL_OAUTH_CONFIGURATION_TABLE, PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID,
     PersonalOAuthConfigurationKey, PersonalOAuthConfigurationRecord,
 )
@@ -56,10 +56,10 @@ from umbod.core.connectors.downstream_mcp.stores import (
     ConnectorIdQuery,
     SaveConnectorDefinition,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_attempts import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.attempts import (
     EncryptedPersonalOAuthAttemptStore,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.schema import (
     PERSONAL_OAUTH_ATTEMPT_TABLE,
     PersonalOAuthAttemptKey,
 )

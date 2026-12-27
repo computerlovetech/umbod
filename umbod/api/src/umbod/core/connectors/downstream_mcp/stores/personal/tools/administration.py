@@ -5,12 +5,12 @@ from umbod.core.activation.stores.service import SessionActivationReader, set_st
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import Database, ReadSession, TransactionMode
 
-from ..models import DiscoveredTool
-from ..personal.tools import ReplacePersonalToolPolicy
-from ..personal.tools.activation import ActivatePersonalTools, PersonalToolReview, PersonalTools, personal_tools
-from .personal_binding_policy import PersonalAuthorizationBindingPolicy
-from .personal_tool_catalogue import current_catalogue_scope, read_catalogue_entries
-from .personal_tool_policies import PersonalToolPolicyStoreService, load_personal_tool_policy
+from ....models import DiscoveredTool
+from ....personal.tools import ReplacePersonalToolPolicy
+from ....personal.tools.activation import ActivatePersonalTools, PersonalToolReview, PersonalTools, personal_tools
+from ..runtime.binding_policy import PersonalAuthorizationBindingPolicy
+from .catalogue import current_catalogue_scope, read_catalogue_entries
+from .policies import PersonalToolPolicyStoreService, load_personal_tool_policy
 
 
 @dataclass(frozen=True)

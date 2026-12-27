@@ -4,17 +4,17 @@ from umbod.core.configuration.exceptions import ConnectorConfigurationDecryption
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import AllOf, Database, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, ReadSession
 
-from ..personal.connections import PersonalConnectionKey
-from ..personal.tools import (
+from ....personal.connections import PersonalConnectionKey
+from ....personal.tools import (
     PersonalRuntimeUnavailable,
     PersonalToolDiscoveryQuery,
     PersonalToolObservation,
     PersonalToolRecord,
     contract_fingerprint,
 )
-from .personal_binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
-from .personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_NAMESPACE, PERSONAL_TOOL_OBSERVATION_SUBJECT, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
-from .queries import query_all
+from ..runtime.binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
+from .schema import PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_NAMESPACE, PERSONAL_TOOL_OBSERVATION_SUBJECT, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
+from ...queries import query_all
 
 
 class PersonalToolDiscoveryStore:

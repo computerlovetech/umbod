@@ -13,8 +13,8 @@ from uuid import uuid4
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameValidator
 from umbod.core.persistence import Database, DatabaseSession, DeleteQuery, Equals, NoFilter, ReadSession, TransactionMode, UpsertCommand
 
-from ..models import ToolCatalogSnapshot, uses_personal_oauth
-from ..personal.tools import (
+from ....models import ToolCatalogSnapshot, uses_personal_oauth
+from ....personal.tools import (
     PersonalToolPolicy,
     PersonalToolPolicyConflict,
     PersonalToolPolicyInvalid,
@@ -24,9 +24,9 @@ from ..personal.tools import (
     UnconfiguredPersonalToolPolicy,
     contract_fingerprint,
 )
-from .catalogs import find_catalog_record, replace_catalog
-from .queries import query_all as _query
-from .personal_tools_schema import (
+from ...catalogs import find_catalog_record, replace_catalog
+from ...queries import query_all as _query
+from .schema import (
     PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID,
     PERSONAL_TOOL_CATALOGUE_TABLE,
     PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID,
@@ -36,8 +36,8 @@ from .personal_tools_schema import (
     PersonalToolPolicyKey,
     PersonalToolPolicyRecord,
 )
-from .ports import CONNECTOR_DEFINITION_ADAPTER, ConnectorIdQuery, ReplaceToolCatalog
-from .schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE, TOOL_CATALOG_TABLE
+from ...ports import CONNECTOR_DEFINITION_ADAPTER, ConnectorIdQuery, ReplaceToolCatalog
+from ...schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE, TOOL_CATALOG_TABLE
 
 
 async def load_personal_tool_policy(session: ReadSession, connector_id: str) -> PersonalToolPolicy | UnconfiguredPersonalToolPolicy:

@@ -18,7 +18,7 @@ from umbod.core.connectors.downstream_mcp.stores.definitions import read_definit
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionMissing
 from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_TABLE
 from umbod.core.connectors.downstream_mcp.stores.discovery_generation import discovery_generation
-from umbod.core.connectors.downstream_mcp.stores.personal_deletion import personal_deletion_revision
+from umbod.core.connectors.downstream_mcp.stores.personal.deletion import personal_deletion_revision
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorDeletionResult
 from umbod.core.connectors.portable.managed.pinned_source import find_managed_connector

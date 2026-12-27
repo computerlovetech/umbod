@@ -1,22 +1,22 @@
 from collections.abc import Sequence
 
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_application_schema import PERSONAL_OAUTH_APPLICATION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.application_schema import PERSONAL_OAUTH_APPLICATION_TABLE
 
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup_schema import PERSONAL_OAUTH_SETUP_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup_schema import PERSONAL_OAUTH_SETUP_TABLE
 
-from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.discovery_schema import PERSONAL_DISCOVERY_TABLE
 
 from umbod.core.connectors.downstream_mcp.stores.discovery_generation import DISCOVERY_GENERATION_TABLE
 
-from umbod.core.connectors.downstream_mcp.stores.personal_refresh_schema import PERSONAL_REFRESH_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.refresh_schema import PERSONAL_REFRESH_TABLE
 
-from umbod.core.connectors.downstream_mcp.stores.personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
 
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_CATALOGUE_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_CATALOGUE_TABLE
 
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import PERSONAL_OAUTH_CONFIGURATION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configuration_schema import PERSONAL_OAUTH_CONFIGURATION_TABLE
 
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import PERSONAL_OAUTH_ATTEMPT_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.schema import PERSONAL_OAUTH_ATTEMPT_TABLE
 
 from umbod.proxies import PydanticModel
 from umbod.core.administrator.action_reviews.schema import ACTION_REVIEWS

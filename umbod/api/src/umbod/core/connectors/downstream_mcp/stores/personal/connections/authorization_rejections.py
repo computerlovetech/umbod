@@ -6,23 +6,23 @@ from umbod.core.messaging.discovery_events import connector_discovery_changed_ev
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.persistence import Database, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, TransactionMode, UpsertCommand
 
-from . import personal_authorization_rejection_records as rejection_records
-from .personal_discovery_projection import update_personal_discovery
+from . import authorization_rejection_records as rejection_records
+from .discovery_projection import update_personal_discovery
 
-from ..models import uses_personal_oauth
-from ..personal.connections import (
+from ....models import uses_personal_oauth
+from ....personal.connections import (
     Authorized,
     PersonalAuthorizationHealthUnavailable,
     PersonalConnection,
     RejectPersonalAuthorization,
 )
-from .personal_connection_records import load_personal_connection
-from .personal_authorization_health_schema import (
+from .records import load_personal_connection
+from .authorization_health_schema import (
     PERSONAL_AUTHORIZATION_REJECTION_TABLE,
 )
-from .ports import CONNECTOR_DEFINITION_ADAPTER
-from .queries import query_all
-from .schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE, PersonalConnectionRecord, PersonalConnectionRecordKey
+from ...ports import CONNECTOR_DEFINITION_ADAPTER
+from ...queries import query_all
+from ...schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE, PersonalConnectionRecord, PersonalConnectionRecordKey
 
 
 async def record_rejection(database: Database, cipher: TextCipher, command: RejectPersonalAuthorization) -> None:

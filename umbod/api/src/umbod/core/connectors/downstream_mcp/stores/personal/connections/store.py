@@ -1,14 +1,14 @@
-from .personal_discovery_projection import update_personal_discovery
-from . import personal_connection_records
+from .discovery_projection import update_personal_discovery
+from . import records as personal_connection_records
 
 import json
 
-from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_CONNECTOR_ID
+from .discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_CONNECTOR_ID
 
-from .personal_refresh_records import clear_refresh
-from .personal_refresh_schema import PERSONAL_REFRESH_TABLE, PERSONAL_REFRESH_CONNECTOR_ID
+from ..oauth.refresh_records import clear_refresh
+from ..oauth.refresh_schema import PERSONAL_REFRESH_TABLE, PERSONAL_REFRESH_CONNECTOR_ID
 
-from .personal_authorization_health_schema import (
+from .authorization_health_schema import (
     PERSONAL_AUTHORIZATION_REJECTION_TABLE,
     PERSONAL_AUTHORIZATION_REJECTION_NAMESPACE,
     PERSONAL_AUTHORIZATION_REJECTION_SUBJECT,

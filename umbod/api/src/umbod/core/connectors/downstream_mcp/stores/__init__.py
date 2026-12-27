@@ -1,7 +1,7 @@
-from .personal_authorization_health import EncryptedPersonalAuthorizationHealthStore
-from .personal_connection_records import load_personal_connection
-from .personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
-from umbod.core.connectors.downstream_mcp.stores.personal_connections import (
+from .personal.connections.authorization_health import EncryptedPersonalAuthorizationHealthStore
+from .personal.connections.records import load_personal_connection
+from .personal.connections.authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.store import (
     DefinitionBoundPersonalConnectionStore,
     EncryptedPersonalConnectionStore,
 )

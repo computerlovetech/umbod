@@ -8,7 +8,7 @@ from pydantic import Field, SecretStr, TypeAdapter
 
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import Database, DatabaseSession, Equals, TransactionMode, UpsertCommand
-from ..personal.oauth.applications import (
+from ....personal.oauth.applications import (
     ClaimedOAuthApplication,
     CompleteOAuthApplication,
     ExpiringApplicationSecret,
@@ -17,15 +17,15 @@ from ..personal.oauth.applications import (
     ReadyOAuthApplication,
     ResolveOAuthApplication,
 )
-from .personal_oauth_application_schema import (
+from .application_schema import (
     PERSONAL_OAUTH_APPLICATION_TABLE, PERSONAL_OAUTH_APPLICATION_CONNECTOR_ID,
     PERSONAL_OAUTH_APPLICATION_REGISTRATION_ID, PersonalOAuthApplicationKey, PersonalOAuthApplicationRecord,
 )
-from .personal_oauth_configurations import load_personal_oauth_configuration
-from .queries import query_all
-from .schema import CONNECTOR_DEFINITION_TABLE, CONNECTOR_DEFINITION_CONNECTOR_ID
-from .ports import CONNECTOR_DEFINITION_ADAPTER
-from ..personal.oauth.grants import PersonalOAuthGrant
+from .configurations import load_personal_oauth_configuration
+from ...queries import query_all
+from ...schema import CONNECTOR_DEFINITION_TABLE, CONNECTOR_DEFINITION_CONNECTOR_ID
+from ...ports import CONNECTOR_DEFINITION_ADAPTER
+from ....personal.oauth.grants import PersonalOAuthGrant
 
 _APPLICATION = TypeAdapter(Annotated[ClaimedOAuthApplication | ReadyOAuthApplication, Field(discriminator="kind")])
 

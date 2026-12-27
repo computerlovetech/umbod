@@ -7,28 +7,28 @@ from umbod.core.messaging.discovery_events import connector_discovery_changed_ev
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from collections.abc import Awaitable, Callable
 
-from ..stores.personal_discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_CONNECTOR_ID
+from ..stores.personal.connections.discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_CONNECTOR_ID
 
-from ..stores.personal_refresh_schema import PERSONAL_REFRESH_TABLE, PERSONAL_REFRESH_CONNECTOR_ID
-from ..stores.personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE, PERSONAL_AUTHORIZATION_REJECTION_CONNECTOR_ID
+from ..stores.personal.oauth.refresh_schema import PERSONAL_REFRESH_TABLE, PERSONAL_REFRESH_CONNECTOR_ID
+from ..stores.personal.connections.authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE, PERSONAL_AUTHORIZATION_REJECTION_CONNECTOR_ID
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from ..stores.personal_tools_schema import PERSONAL_TOOL_CATALOGUE_TABLE, PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID
-from ..stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
+from ..stores.personal.tools.schema import PERSONAL_TOOL_CATALOGUE_TABLE, PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID
+from ..stores.personal.tools.schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
 
 from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
 from umbod.core.connectors.downstream_mcp import setup
 from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedRegistration
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import install_personal_oauth_configuration, load_personal_oauth_configuration
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import require_current_setup
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup_schema import PERSONAL_OAUTH_SETUP_TABLE, PERSONAL_OAUTH_SETUP_CONNECTOR_ID
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_application_schema import PERSONAL_OAUTH_APPLICATION_TABLE, PERSONAL_OAUTH_APPLICATION_CONNECTOR_ID
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import PERSONAL_OAUTH_CONFIGURATION_TABLE, PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import install_personal_oauth_configuration, load_personal_oauth_configuration
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import require_current_setup
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup_schema import PERSONAL_OAUTH_SETUP_TABLE, PERSONAL_OAUTH_SETUP_CONNECTOR_ID
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.application_schema import PERSONAL_OAUTH_APPLICATION_TABLE, PERSONAL_OAUTH_APPLICATION_CONNECTOR_ID
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configuration_schema import PERSONAL_OAUTH_CONFIGURATION_TABLE, PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID
 
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import PERSONAL_OAUTH_ATTEMPT_TABLE, PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.schema import PERSONAL_OAUTH_ATTEMPT_TABLE, PERSONAL_OAUTH_ATTEMPT_CONNECTOR_ID
 from datetime import UTC, datetime
 
 from pydantic import TypeAdapter

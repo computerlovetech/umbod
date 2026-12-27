@@ -6,12 +6,12 @@ from umbod.core.permissions.stores.schema import (
 from umbod.core.persistence import AllOf, DatabaseSession, Equals, OneOf
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_TABLE
 
-from ..models import ConnectorDefinition
-from ..personal.tools import PersonalRuntimeAuthorizationQuery, PersonalRuntimeBinding, PersonalRuntimeUnavailable
-from .personal_binding_policy import PersonalAuthorizationBindingPolicy
-from .ports import CONNECTOR_DEFINITION_ADAPTER
-from .queries import query_all
-from .schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE
+from ....models import ConnectorDefinition
+from ....personal.tools import PersonalRuntimeAuthorizationQuery, PersonalRuntimeBinding, PersonalRuntimeUnavailable
+from .binding_policy import PersonalAuthorizationBindingPolicy
+from ...ports import CONNECTOR_DEFINITION_ADAPTER
+from ...queries import query_all
+from ...schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE
 
 
 async def bind_admitted_personal_connector(

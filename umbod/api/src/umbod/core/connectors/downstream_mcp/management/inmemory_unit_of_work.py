@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.setup import (
     PersonalOAuthSetupBinding,
     PersonalOAuthSetupStore,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import definition_fingerprint
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import definition_fingerprint
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthConfigurationQuery,
     PersonalOAuthConfigurationStore,

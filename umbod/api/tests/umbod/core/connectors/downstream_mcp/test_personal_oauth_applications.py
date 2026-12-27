@@ -6,7 +6,7 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.personal_oauth_applications import application_clock, application_credentials, install_application_policy
 from tests.support.personal_oauth_cases import ControlledClock
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_application_schema import PERSONAL_OAUTH_APPLICATION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.application_schema import PERSONAL_OAUTH_APPLICATION_TABLE
 from umbod.core.connectors.downstream_mcp.stores.queries import query_all
 from umbod.core.persistence import NoFilter
 from umbod.core.connectors.downstream_mcp.personal.oauth.applications.models import (
@@ -16,7 +16,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.applications.models imp
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings, DynamicConfidentialOAuthClient, ReplacePersonalOAuthConfiguration
 from tests.support.downstream_mcp_aggregates import delete_aggregate
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_applications import EncryptedPersonalOAuthApplicationStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.applications import EncryptedPersonalOAuthApplicationStore
 
 
 @pytest.mark.asyncio

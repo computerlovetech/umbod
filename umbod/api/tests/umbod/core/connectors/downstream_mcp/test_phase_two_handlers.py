@@ -156,11 +156,11 @@ def definition(endpoint: str) -> StaticBearerConnectorDefinition:
     return StaticBearerConnectorDefinition(connector_id='alpha', display_name='Alpha', capability_description='Manage downstream tools', endpoint_url=endpoint)
 
 def service(definitions: Any, credentials: Any, catalogs: Any, health: Any, native_identities: tuple[Any, ...]=()) -> tuple[DownstreamConnectorFixture, Any, Any, Any, Any, ConnectorPublishingStoreService, EventStreamFake]:
-    from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
+    from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import EncryptedPersonalOAuthConfigurationStore
 
     from umbod.core.connectors.downstream_mcp.management import utc_clock
 
-    from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import PersonalOAuthSetupStoreService
+    from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import PersonalOAuthSetupStoreService
 
     personal_database = create_inmemory_runtime().database
     setup = PersonalOAuthSetupStoreService(personal_database, AuthenticatedTextCipher('phase-two-secret'), utc_clock)

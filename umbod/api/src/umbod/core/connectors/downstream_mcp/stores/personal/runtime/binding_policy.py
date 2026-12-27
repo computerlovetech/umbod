@@ -5,9 +5,9 @@ from pydantic import AwareDatetime, Field
 
 from umbod.core.persistence import DatabaseSession, ReadSession
 
-from ..models import ConnectorDefinitionModel, DomainModel
-from ..personal.connections import PersonalConnectionKey, RejectPersonalAuthorization
-from ..personal.tools import PersonalDiscoveryAdmission, PersonalRuntimeAuthorizationQuery, PersonalRuntimeBinding, PersonalRuntimeTarget, PersonalToolAdmission
+from ....models import ConnectorDefinitionModel, DomainModel
+from ....personal.connections import PersonalConnectionKey, RejectPersonalAuthorization
+from ....personal.tools import PersonalDiscoveryAdmission, PersonalRuntimeAuthorizationQuery, PersonalRuntimeBinding, PersonalRuntimeTarget, PersonalToolAdmission
 
 
 class ProjectedPersonalBinding(DomainModel):

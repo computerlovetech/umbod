@@ -15,7 +15,7 @@ from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import PERSONAL_TOOL_OBSERVATION_TABLE
 from umbod.core.persistence import DeleteQuery, NoFilter, TransactionMode
 from umbod.mcp.tools.gateway.sandbox import FastMcpMontyCodeModeAdapter
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE

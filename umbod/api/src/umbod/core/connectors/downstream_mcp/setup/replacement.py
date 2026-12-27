@@ -64,7 +64,7 @@ class ReplacementReview:
 async def replacement_review(
     session: DatabaseSession, cipher: TextCipher | MISSING, intent: ReplacementIntent,
 ) -> ReplacementReview | SetupFailure:
-    from ..stores.personal_oauth_configurations import personal_review_policy_in_session
+    from ..stores.personal.oauth.configurations import personal_review_policy_in_session
 
     if cipher is MISSING:
         return SetupFailure("unavailable")

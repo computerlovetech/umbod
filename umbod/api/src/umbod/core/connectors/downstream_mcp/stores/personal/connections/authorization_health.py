@@ -4,15 +4,15 @@ from umbod.core.configuration.exceptions import ConnectorConfigurationDecryption
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import Database, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, TransactionMode
 
-from .personal_oauth_applications import require_grant_application
+from ..oauth.applications import require_grant_application
 
-from ..models import uses_personal_oauth
-from ..personal.oauth.applications import OAuthApplicationUnavailable
-from ..personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
-from ..personal.oauth.grants import ExpiringPersonalToken, PresentPersonalRefreshToken, validated_bound_grant
-from ..personal.connections.health_models import RefreshingAuthorization
-from .personal_refresh_records import matching_refresh
-from ..personal.connections.health_models import (
+from ....models import uses_personal_oauth
+from ....personal.oauth.applications import OAuthApplicationUnavailable
+from ....personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
+from ....personal.oauth.grants import ExpiringPersonalToken, PresentPersonalRefreshToken, validated_bound_grant
+from ....personal.connections.health_models import RefreshingAuthorization
+from ..oauth.refresh_records import matching_refresh
+from ....personal.connections.health_models import (
     ExpiredAuthorization,
     LocallyAuthorized,
     NotAuthorized,
@@ -22,13 +22,13 @@ from ..personal.connections.health_models import (
     ReconnectRequired,
     UnsupportedAuthorization,
 )
-from ..personal.connections import Authorized, PersonalConnection
-from .personal_authorization_rejection_records import matching_rejection
-from .personal_connection_records import load_personal_connection
-from .personal_oauth_configurations import load_personal_oauth_configuration
-from .ports import CONNECTOR_DEFINITION_ADAPTER
-from .queries import query_all
-from .schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE
+from ....personal.connections import Authorized, PersonalConnection
+from .authorization_rejection_records import matching_rejection
+from .records import load_personal_connection
+from ..oauth.configurations import load_personal_oauth_configuration
+from ...ports import CONNECTOR_DEFINITION_ADAPTER
+from ...queries import query_all
+from ...schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE
 
 
 class EncryptedPersonalAuthorizationHealthStore:

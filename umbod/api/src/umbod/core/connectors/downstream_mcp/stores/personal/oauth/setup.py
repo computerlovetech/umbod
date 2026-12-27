@@ -25,8 +25,8 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.setup import (
 from umbod.core.persistence import AllFields, Database, DatabaseSession, Equals, Query, ReadSession, TransactionMode, Unordered, UpsertCommand
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationQuery
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthConfigurationResponse, PersonalOAuthSnapshot, SetupUnavailable
-from .personal_oauth_configurations import load_personal_oauth_connector
-from .personal_oauth_setup_schema import PERSONAL_OAUTH_SETUP_CONNECTOR_ID, PERSONAL_OAUTH_SETUP_TABLE, PersonalOAuthSetupKey, PersonalOAuthSetupRecord
+from .configurations import load_personal_oauth_connector
+from .setup_schema import PERSONAL_OAUTH_SETUP_CONNECTOR_ID, PERSONAL_OAUTH_SETUP_TABLE, PersonalOAuthSetupKey, PersonalOAuthSetupRecord
 
 
 def definition_fingerprint(definition: ConnectorDefinition) -> str:

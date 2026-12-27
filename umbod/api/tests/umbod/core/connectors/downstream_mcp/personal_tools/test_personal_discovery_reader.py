@@ -19,10 +19,10 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.personal.connections.models import CanonicalPrincipal, PersonalConnectionKey
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalRuntimeUnavailable, PersonalToolDiscoveryQuery
-from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import PERSONAL_DISCOVERY_IDENTITY, PERSONAL_DISCOVERY_TABLE
-from umbod.core.connectors.downstream_mcp.stores.personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy
-from umbod.core.connectors.downstream_mcp.stores.personal_tool_discovery import PersonalToolDiscoveryStore
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_IDENTITY, PERSONAL_TOOL_OBSERVATION_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.connections.discovery_schema import PERSONAL_DISCOVERY_IDENTITY, PERSONAL_DISCOVERY_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal.runtime.authorizations import SavedOAuthPersonalBindingPolicy
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.discovery import PersonalToolDiscoveryStore
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import PERSONAL_TOOL_OBSERVATION_IDENTITY, PERSONAL_TOOL_OBSERVATION_TABLE
 from umbod.core.persistence import AllFields, Database, DeleteQuery, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
 
 __all__ = ["runtime_case"]
@@ -226,7 +226,7 @@ async def second_connector(case: RuntimeCase) -> PersonalConnectionKey:
     from umbod.core.connectors.downstream_mcp.stores import SaveConnectorDefinition
     from umbod.core.connectors.downstream_mcp.personal.connections import ReplacePersonalAuthorization
     from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
-    from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import install_personal_oauth_configuration
+    from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import install_personal_oauth_configuration
     from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings, PreconfiguredPublicOAuthClient
     from umbod.core.connectors.downstream_mcp.personal.tools import MissingInventoryRevision, SavePersonalToolObservation
     from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, GroupConnectorPermissionKey, GroupConnectorPermissionRecord

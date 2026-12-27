@@ -7,7 +7,7 @@ from pydantic import SecretStr
 from tests.support.personal_runtime_cases import SavedGrantRuntime
 
 from tests.umbod.core.connectors.downstream_mcp.test_personal_oauth_attempt_persistence import AttemptCase, CompletionWriteFailureCipher, case, claim_command, publication
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_attempts import EncryptedPersonalOAuthAttemptStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.attempts import EncryptedPersonalOAuthAttemptStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import AbsentPersonalRefreshToken, ExpiringPersonalToken, PersonalOAuthGrant, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.connections.models import ReplacePersonalAuthorization

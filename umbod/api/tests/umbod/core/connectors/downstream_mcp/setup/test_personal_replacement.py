@@ -19,7 +19,7 @@ from umbod.core.connectors.downstream_mcp.setup import (
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
 from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedReplacement
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStoreService, SaveConnectorDefinition
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import EncryptedPersonalOAuthConfigurationStore
 from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_TABLE
 from umbod.core.connectors.setup import SetupFailure, utc_now
 from umbod.core.persistence import Database, TransactionMode

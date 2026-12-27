@@ -20,7 +20,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools.activation import (
     ActivatePersonalTools, PersonalToolActivation, PersonalToolReview,
 )
 from umbod.core.connectors.downstream_mcp.stores import SaveConnectorDefinition
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import (
+from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import (
     PERSONAL_TOOL_CATALOGUE_TABLE, PersonalToolCatalogueKey,
 )
 from umbod.core.persistence import AllFields, NoFilter, Query, TransactionMode, Unordered, UpsertCommand

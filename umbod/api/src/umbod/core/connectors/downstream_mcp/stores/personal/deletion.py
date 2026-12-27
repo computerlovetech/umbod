@@ -2,11 +2,11 @@ from hashlib import sha256
 
 from umbod.core.persistence import AllFields, Equals, Query, ReadSession, Unordered
 
-from .personal_oauth_application_schema import PERSONAL_OAUTH_APPLICATION_CONNECTOR_ID, PERSONAL_OAUTH_APPLICATION_TABLE
-from .personal_oauth_configuration_schema import PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID, PERSONAL_OAUTH_CONFIGURATION_TABLE
-from .personal_oauth_setup_schema import PERSONAL_OAUTH_SETUP_CONNECTOR_ID, PERSONAL_OAUTH_SETUP_TABLE
-from .personal_tools_schema import PERSONAL_TOOL_POLICY_CONNECTOR_ID, PERSONAL_TOOL_POLICY_TABLE
-from .schema import PERSONAL_CONNECTION_CONNECTOR_ID, PERSONAL_CONNECTION_TABLE
+from .oauth.application_schema import PERSONAL_OAUTH_APPLICATION_CONNECTOR_ID, PERSONAL_OAUTH_APPLICATION_TABLE
+from .oauth.configuration_schema import PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID, PERSONAL_OAUTH_CONFIGURATION_TABLE
+from .oauth.setup_schema import PERSONAL_OAUTH_SETUP_CONNECTOR_ID, PERSONAL_OAUTH_SETUP_TABLE
+from .tools.schema import PERSONAL_TOOL_POLICY_CONNECTOR_ID, PERSONAL_TOOL_POLICY_TABLE
+from ..schema import PERSONAL_CONNECTION_CONNECTOR_ID, PERSONAL_CONNECTION_TABLE
 
 
 async def personal_deletion_revision(session: ReadSession, connector_id: str) -> str:

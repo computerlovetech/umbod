@@ -10,7 +10,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.applications.models imp
     ClaimedOAuthApplication, CompleteOAuthApplication, OAuthApplicationUnavailable,
     RegisteredApplicationReference, ResolveOAuthApplication,
 )
-from umbod.core.connectors.downstream_mcp.stores.personal_oauth_applications import EncryptedPersonalOAuthApplicationStore
+from umbod.core.connectors.downstream_mcp.stores.personal.oauth.applications import EncryptedPersonalOAuthApplicationStore
 
 
 @pytest.mark.asyncio
