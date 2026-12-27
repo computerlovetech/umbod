@@ -13,9 +13,13 @@ from umbod.core.filesystem.namespaces import SharedNamespaceView
 from umbod.mcp.administrator.deletion_targets import DeleteNamespace
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, transport
-from .test_application import telemetry as telemetry
-from .test_connector_deletion import APPROVE, _unexpected_prompt
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    transport,
+    telemetry as telemetry,
+)
+from tests.umbod.mcp.administrator.review_support import APPROVE, unexpected_prompt
 
 
 _KEY = "admin_delete_namespace_approval"
@@ -55,7 +59,7 @@ async def _client(telemetry: McpTelemetryDependencies) -> AsyncGenerator[Client[
     settings.oidc.issuer_url = "https://issuer.example.test"
     async with (
         application(settings, telemetry) as app,
-        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=unexpected_prompt) as client,
     ):
         yield client
 

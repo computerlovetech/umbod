@@ -5,7 +5,7 @@ import pytest
 from umbod.core.filesystem.namespaces import SaveSharedNamespaceDescription
 from umbod.infrastructure import create_filesystem_namespace_management
 
-from .conftest import FilesystemHttp, create_shared_namespace, replace_shared_access
+from .http_support import FilesystemHttp, create_shared_namespace, replace_shared_access
 from .test_http_contract import BASE, BODY
 from .test_sharing_routes import observed_user as observed_user, sharing_http as sharing_http
 

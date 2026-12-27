@@ -24,7 +24,6 @@ from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithOutput
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalToolInventory, PersonalToolResult
 from umbod.core.connectors.downstream_mcp.personal.tools.service import PersonalToolDiscoveryService
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, ReplaceToolCatalog
-from tests.umbod.mcp.connectors.downstream_mcp.test_provider import RecordingInvocationPolicy, _downstream, _provider
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, SetPersonalConnectionEnabled
 from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationPolicy, PermitAllConnectorInvocationPolicy
 from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
@@ -38,6 +37,11 @@ from umbod.mcp.signals import McpToolInvocationCompleted
 from tests.support import InMemoryMcpMetricsRecorder
 
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_oauth_guards import RejectingDownstreamFactory
+from tests.umbod.mcp.connectors.downstream_mcp.provider_support import (
+    RecordingInvocationPolicy,
+    downstream_server,
+    build_provider,
+)
 
 __all__ = ["runtime_case"]
 
@@ -116,13 +120,13 @@ async def test_personal_invocation_initializes_only_invoked_metric_identity(runt
 
 class ProviderGateway:
     def __init__(self, provider: ConnectorAwareDownstreamMcpToolProvider) -> None:
-        self._provider = provider
+        self.build_provider = provider
 
     async def gateway_candidates(self, authorization_scope: ConnectorToolAuthorizationScope, *, route: str) -> list[ConnectorToolSearchCandidate]:
-        return await self._provider.eligible_search_candidates()
+        return await self.build_provider.eligible_search_candidates()
 
     async def execute_gateway_tool(self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope, *, route: str) -> ToolResult:
-        return await self._provider.execute_tool(tool_name, arguments)
+        return await self.build_provider.execute_tool(tool_name, arguments)
 
 
 @pytest.mark.asyncio
@@ -200,7 +204,7 @@ async def test_shared_and_personal_listing_preserve_same_descriptor_without_trus
     personal_policy = RecordingInvocationPolicy([])
     personal = await provider_for(execution, personal_policy, InvocationLog())
     shared_policy = RecordingInvocationPolicy([])
-    shared, factory, _, _, catalogs = await _provider({"weather": _downstream()}, invocation_policy=shared_policy)
+    shared, factory, _, _, catalogs = await build_provider({"weather": downstream_server()}, invocation_policy=shared_policy)
     snapshot = (await catalogs.get(ConnectorIdQuery(connector_id="weather"))).snapshot
     shared_tool = tool.model_copy(update={"identity": tool.identity.model_copy(update={"connector_id": "weather", "downstream_name": "forecast"})})
     await catalogs.replace(ReplaceToolCatalog(snapshot=snapshot.model_copy(update={"tools": (shared_tool,)})))

@@ -4,7 +4,7 @@ import pytest
 
 from tests.support.personal_runtime_cases import RuntimeCase
 from tests.support.personal_discovery_events import (
-    _tool,
+    tool,
     assert_notification as assert_notification,
     events as events,
     reject_events as reject_events,
@@ -40,13 +40,13 @@ async def mutation(case: RuntimeCase, operation: str) -> Mutation:
         return lambda: stores.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=key, expected_connection_revision=current.revision))
     if operation == "observation":
         admission = await stores.personal_tool_access.admit_discovery(case.query)
-        return lambda: stores.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(_tool("private-tool"),), expires_at=admission.binding.inventory_expires_at), lambda: case.query.now)
+        return lambda: stores.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(tool("private-tool"),), expires_at=admission.binding.inventory_expires_at), lambda: case.query.now)
     if operation == "configuration":
         return lambda: stores.personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(connector_id="personal", expected_revision=configuration.policy.revision, settings=PersonalOAuthSettings(requested_scopes=("changed",), client=configuration.policy.client)))
     if operation == "delete_connection":
         return lambda: stores.personal_connections.delete_connector("personal")
     if operation == "delete_policy":
-        await stores.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(_tool("private-tool"),), native_identities=()))
+        await stores.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool("private-tool"),), native_identities=()))
         return lambda: stores.personal_tool_policies.delete_connector("personal")
     if operation == "delete_configuration":
         return lambda: stores.personal_oauth_configurations.delete_connector("personal")

@@ -9,7 +9,6 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.connector_plugins import SlackAdminConfiguration
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_deferred_runtime_acceptance import ConnectorToolMapping, _configuration
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
@@ -26,6 +25,7 @@ from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import PersonalToolReservationMiddleware
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
+from tests.umbod.mcp.connectors.native.tools.tool_support import ConnectorToolMapping, slack_configuration
 
 __all__ = ["runtime_case"]
 
@@ -46,7 +46,7 @@ async def test_deferred_rejects_native_collision_before_execution(runtime_case: 
         await runtime_case.bundle.publishing.unpublish_connector("personal")
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     configurations = InMemoryConnectorCurrentConfigurationStore()
-    await configurations.save_current_configuration("Personal", _configuration())
+    await configurations.save_current_configuration("Personal", slack_configuration())
     publications = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
     await publications.publish_connector("Personal")
     activations = InMemoryConnectorToolRuntimeStateStore()

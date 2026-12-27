@@ -2,10 +2,10 @@ from uuid import uuid4
 
 import pytest
 
-from tests.umbod.rest.connectors.portable.test_portable_connector_routes import (
+from tests.umbod.rest.connectors.portable.admin_http import (
     PortableAdmin,
-    _headers,
-    _portable_admin,
+    actor_headers,
+    seeded_portable_admin,
     portable_admin as portable_admin,
     settings as settings,
 )
@@ -18,7 +18,7 @@ from umbod.core.identity.portable import portable_permission_id
 from umbod.core.messaging import DatabaseEventStream
 from umbod.rest.settings import APISettings
 
-_BASE = "/api/admin/connectors/portable"
+PORTABLE_BASE = "/api/admin/connectors/portable"
 
 
 def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_writes(
@@ -26,8 +26,8 @@ def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_wri
 ) -> None:
     client = portable_admin.client
     namespace = str(portable_admin.connector_id)
-    url = f"{_BASE}/{namespace}/capabilities?include=description"
-    headers = _headers("umbod-admins")
+    url = f"{PORTABLE_BASE}/{namespace}/capabilities?include=description"
+    headers = actor_headers("umbod-admins")
     base = client.get(url, headers=headers)
     assert base.status_code == 200
     assert base.headers["cache-control"] == "no-store"
@@ -80,8 +80,8 @@ def test_portable_override_requires_administrator(
     portable_admin: PortableAdmin, group: str, status: int,
 ) -> None:
     client = portable_admin.client
-    url = f"{_BASE}/{portable_admin.connector_id}/capabilities?include=description"
-    headers = _headers(group) if group else {}
+    url = f"{PORTABLE_BASE}/{portable_admin.connector_id}/capabilities?include=description"
+    headers = actor_headers(group) if group else {}
     assert client.get(url, headers=headers).status_code == status
     assert client.patch(url, headers=headers, json={"operations": [{
         "operation": "set_capability_description", "description": "Rejected", "expected_revision": 0,
@@ -90,9 +90,9 @@ def test_portable_override_requires_administrator(
 
 def test_portable_override_remains_closed_when_admin_authentication_is_disabled(settings: APISettings) -> None:
     settings.admin_authentication.mode = "disabled"
-    with _portable_admin(settings) as admin:
-        url = f"{_BASE}/{admin.connector_id}/capabilities?include=description"
-        headers = _headers("umbod-admins")
+    with seeded_portable_admin(settings) as admin:
+        url = f"{PORTABLE_BASE}/{admin.connector_id}/capabilities?include=description"
+        headers = actor_headers("umbod-admins")
         assert admin.client.get(url, headers=headers).status_code == 401
         assert admin.client.patch(url, headers=headers, json={"operations": [{
             "operation": "set_capability_description", "description": "Rejected", "expected_revision": 0,
@@ -104,8 +104,8 @@ def test_portable_override_reuses_the_shared_description_boundary(
     portable_admin: PortableAdmin, description: str,
 ) -> None:
     client = portable_admin.client
-    url = f"{_BASE}/{portable_admin.connector_id}/capabilities?include=description"
-    headers = _headers("umbod-admins")
+    url = f"{PORTABLE_BASE}/{portable_admin.connector_id}/capabilities?include=description"
+    headers = actor_headers("umbod-admins")
     rejected = client.patch(url, headers=headers, json={"operations": [{
         "operation": "set_capability_description", "description": description, "expected_revision": 0,
     }]})
@@ -115,12 +115,12 @@ def test_portable_override_reuses_the_shared_description_boundary(
 
 def test_portable_override_only_targets_canonical_managed_identity(portable_admin: PortableAdmin) -> None:
     client = portable_admin.client
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     for target in (
         uuid4(), portable_admin.private_revision.draft_id, portable_admin.private_revision.revision_id,
         portable_admin.connector_id.hex, portable_permission_id(portable_admin.connector_id), "malformed",
     ):
-        url = f"{_BASE}/{target}/capabilities?include=description"
+        url = f"{PORTABLE_BASE}/{target}/capabilities?include=description"
         assert client.get(url, headers=headers).status_code == 404
         assert client.patch(url, headers=headers, json={"operations": [{
             "operation": "set_capability_description", "description": "Rejected", "expected_revision": 0,
@@ -138,7 +138,7 @@ def test_portable_override_does_not_share_the_native_bare_identifier(portable_ad
         key=key, description="Native override", expected_revision=0,
     ))
 
-    portable = client.patch(f"{_BASE}/{managed_id}/capabilities?include=description", headers=_headers("umbod-admins"), json={"operations": [{
+    portable = client.patch(f"{PORTABLE_BASE}/{managed_id}/capabilities?include=description", headers=actor_headers("umbod-admins"), json={"operations": [{
         "operation": "set_capability_description", "description": "Portable override", "expected_revision": 0,
     }]})
     assert portable.status_code == 200

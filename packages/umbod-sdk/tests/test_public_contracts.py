@@ -1,14 +1,15 @@
 import subprocess
+import sys
 from importlib import import_module
-from importlib.metadata import distribution
+from importlib.metadata import EntryPoint, distribution
 from pathlib import Path
+from types import ModuleType
 from zipfile import ZipFile
 
 import pytest
 from pydantic import ConfigDict, Field
 
-from umbod_sdk.connectors import ConfigurationCheckResult, Connector
-from umbod_sdk.connectors.discovery import index_connector_plugins
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector, discovery
 from umbod_sdk.connectors.proxies import Model
 
 
@@ -87,6 +88,21 @@ def test_connector_registration_uses_sdk_owned_contracts() -> None:
     assert tool_description["output_schema_status"] == "absent"
 
 
-def test_discovery_index_rejects_duplicate_connector_ids() -> None:
+def test_discovery_index_rejects_duplicate_connector_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = ModuleType("duplicate_connectors")
+    monkeypatch.setattr(module, "first", _connector(), raising=False)
+    monkeypatch.setattr(module, "second", _connector(), raising=False)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    def sample_entry_points(*, group: str) -> tuple[EntryPoint, ...]:
+        return tuple(
+            EntryPoint(name=name, value=f"{module.__name__}:{name}", group=group)
+            for name in ("first", "second")
+        )
+
+    monkeypatch.setattr(discovery, "entry_points", sample_entry_points)
+    monkeypatch.setenv(discovery.CONNECTOR_PLUGIN_DIR_ENVIRONMENT_VARIABLE, str(tmp_path))
     with pytest.raises(ValueError, match="duplicate connector id: sample"):
-        index_connector_plugins([_connector(), _connector()])
+        discovery.load_connector_plugins(include_diagnostics=True)

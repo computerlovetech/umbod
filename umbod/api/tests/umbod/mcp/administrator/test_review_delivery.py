@@ -25,11 +25,16 @@ from umbod.mcp.administrator import setup_app
 from umbod.mcp.auth import MCPAuthProviderFactory
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import _request_branches, application, application_settings, telemetry as telemetry, transport
-from .test_connector_deletion import DELETE, _unexpected_prompt
-from .test_deletion_reviews import RECEIPT, _challenge, _resume
 from .test_group_operations import CREATE, DELETE as DELETE_GROUP, GROUP_ID, groups
 from .test_publication import register_downstream
+from tests.umbod.mcp.administrator.application_support import (
+    request_branches,
+    application,
+    application_settings,
+    telemetry as telemetry,
+    transport,
+)
+from tests.umbod.mcp.administrator.review_support import DELETE, unexpected_prompt, RECEIPT, deletion_challenge, resume_deletion
 
 
 pytestmark = pytest.mark.asyncio
@@ -108,18 +113,18 @@ async def test_machine_credentials_can_handoff_but_cannot_consume_native_approva
     install_browser(ACTION_REVIEW)
     async with (
         application(settings, telemetry, provision=register_downstream) as app,
-        Client(transport(app, await _bearer(proxy, "first")), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, await _bearer(proxy, "first")), elicitation_handler=unexpected_prompt) as client,
     ):
-        challenge = await _challenge(client)
+        challenge = await deletion_challenge(client)
         claims = proxy._token_validator.verify_token.return_value.claims
         claims["idtyp"] = "app"
-        assert (await _resume(client, challenge)).is_error
+        assert (await resume_deletion(client, challenge)).is_error
         await client.call_tool("admin_apply", {"request": CREATE})
         result = await client.call_tool("admin_apply", {"request": DELETE_GROUP})
         assert result.structured_content["result"]["result"]["mechanism"] == "browser_review"
         assert await groups(client)
         del claims["idtyp"]
-        assert (await _resume(client, challenge)).structured_content["result"]["result"] == RECEIPT
+        assert (await resume_deletion(client, challenge)).structured_content["result"]["result"] == RECEIPT
 
 
 async def test_another_proxy_client_for_the_same_administrator_cannot_use_or_consume_the_challenge(
@@ -127,16 +132,16 @@ async def test_another_proxy_client_for_the_same_administrator_cannot_use_or_con
 ) -> None:
     async with (
         application(settings, telemetry, provision=register_downstream) as app,
-        Client(transport(app, await _bearer(proxy, "first")), elicitation_handler=_unexpected_prompt) as first,
-        Client(transport(app, await _bearer(proxy, "second")), elicitation_handler=_unexpected_prompt) as second,
+        Client(transport(app, await _bearer(proxy, "first")), elicitation_handler=unexpected_prompt) as first,
+        Client(transport(app, await _bearer(proxy, "second")), elicitation_handler=unexpected_prompt) as second,
     ):
-        challenge = await _challenge(first)
-        refused = await _resume(second, challenge)
+        challenge = await deletion_challenge(first)
+        refused = await resume_deletion(second, challenge)
         assert refused.is_error
-        accepted = await _resume(first, challenge)
+        accepted = await resume_deletion(first, challenge)
         assert not accepted.is_error
         assert accepted.structured_content["result"]["result"] == RECEIPT
-        assert (await _resume(second, challenge)).is_error
+        assert (await resume_deletion(second, challenge)).is_error
 
 
 @pytest.mark.parametrize("embedded", [True, False])
@@ -186,14 +191,14 @@ async def test_dedicated_workers_can_resume_the_same_sealed_deletion_challenge(
     async with (
         application(settings, telemetry, provision=register_downstream, shared_persistence=shared_persistence) as worker_one,
         application(settings, telemetry, shared_persistence=shared_persistence) as worker_two,
-        Client(transport(worker_one, token), elicitation_handler=_unexpected_prompt) as first,
-        Client(transport(worker_two, token), elicitation_handler=_unexpected_prompt) as second,
+        Client(transport(worker_one, token), elicitation_handler=unexpected_prompt) as first,
+        Client(transport(worker_two, token), elicitation_handler=unexpected_prompt) as second,
     ):
-        challenge = await _challenge(first)
-        accepted = await _resume(second, challenge)
+        challenge = await deletion_challenge(first)
+        accepted = await resume_deletion(second, challenge)
         assert not accepted.is_error
         assert accepted.structured_content["result"]["result"] == RECEIPT
-        replay = await _resume(first, challenge)
+        replay = await resume_deletion(first, challenge)
         assert replay.structured_content == accepted.structured_content
 
 
@@ -216,7 +221,7 @@ async def test_verified_downstream_host_can_review_deletion_independently_of_por
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert tools["admin_apply"].meta["ui"]["resourceUri"] == setup_app.SETUP_APP_URI
         assert ("connector_setup_action" in tools) == portable
-        operations = {branch["properties"]["operation"]["const"] for branch in _request_branches(tools["admin_apply"].input_schema)}
+        operations = {branch["properties"]["operation"]["const"] for branch in request_branches(tools["admin_apply"].input_schema)}
         assert ("apply_portable_revision" in operations) == portable
         resources = {str(resource.uri): resource for resource in await client.list_resources()}
         assert resources[setup_app.SETUP_APP_URI].title == "Administrator review"

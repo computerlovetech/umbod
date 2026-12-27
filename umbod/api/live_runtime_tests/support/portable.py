@@ -8,22 +8,22 @@ from live_runtime_tests.support.mcp import checked
 
 
 _SETTINGS = "/api/admin/system-settings/portable-connectors"
-_CATALOG = "/api/admin/connectors/portable"
-_INVENTORY = "/api/admin/connectors/inventory?kind=portable"
-_CREATE = "portable_connector_create_draft"
-_LIST = "portable_connector_list_drafts"
-_READ = "portable_connector_read_draft"
-_SAVE = "portable_connector_save_revision"
-_VALIDATE = "portable_connector_validate_revision"
-_SUBMIT = "portable_connector_submit_revision"
-_DRAFT_TOOLS = {_CREATE, _LIST, _READ, _SAVE, _VALIDATE, _SUBMIT}
-_ADMIN_ISSUER = "https://identity.personal-runtime.kind.invalid/"
-_FIXTURE_DIRECTORY = (
+CATALOG = "/api/admin/connectors/portable"
+INVENTORY = "/api/admin/connectors/inventory?kind=portable"
+CREATE = "portable_connector_create_draft"
+LIST = "portable_connector_list_drafts"
+READ = "portable_connector_read_draft"
+SAVE = "portable_connector_save_revision"
+VALIDATE = "portable_connector_validate_revision"
+SUBMIT = "portable_connector_submit_revision"
+DRAFT_TOOLS = frozenset({CREATE, LIST, READ, SAVE, VALIDATE, SUBMIT})
+ADMIN_ISSUER = "https://identity.personal-runtime.kind.invalid/"
+FIXTURE_DIRECTORY = (
     Path(__file__).resolve().parents[2]
     / "tests/umbod/infrastructure/portable_connectors/fixtures"
 )
-_SOURCE_FIXTURE = _FIXTURE_DIRECTORY / "issue_tracker.py"
-_CONFIGURATION_PROBE = _FIXTURE_DIRECTORY / "configuration_probe.py"
+SOURCE_FIXTURE = FIXTURE_DIRECTORY / "issue_tracker.py"
+CONFIGURATION_PROBE = FIXTURE_DIRECTORY / "configuration_probe.py"
 
 
 def configuration_changes(form: dict[str, Any], **http_targets: object) -> dict[str, object]:

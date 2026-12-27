@@ -6,7 +6,7 @@ from umbod.infrastructure import create_access_control_driver
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.filesystem.deps import get_filesystem_content_driver
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_content import RecordingContentDriver, begin_upload, upload_file
 from .test_http_contract import BASE, BODY
 
@@ -95,7 +95,7 @@ def test_delete_denials_and_missing_nodes_are_indistinguishable(
 
 
 def test_authorization_revoked_after_eligibility_is_checked_again(filesystem_http: FilesystemHttp) -> None:
-    from .conftest import create_shared_namespace, replace_shared_access
+    from .http_support import create_shared_namespace, replace_shared_access
 
     client = filesystem_http.client
     namespace = create_shared_namespace(filesystem_http, "read_write")

@@ -84,7 +84,7 @@ async def install_authorization(case: RuntimeCase, authorization: Authorized) ->
     )
 
 
-async def _create_runtime_case(database: Database) -> RuntimeCase:
+async def create_runtime_case(database: Database) -> RuntimeCase:
     return await create_runtime_case_with_cipher(database, AuthenticatedTextCipher("runtime-secret"))
 
 

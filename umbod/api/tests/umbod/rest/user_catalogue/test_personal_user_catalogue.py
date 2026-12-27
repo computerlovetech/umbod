@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import P
 from umbod.rest.connectors.downstream_mcp.personal_connections.tools import get_personal_tool_transport
 
 from tests.support.connector_grant_http import patch_connector_grants
-from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api as personal_api
+from tests.umbod.rest.connectors.downstream_mcp.personal_connections.connection_http import PersonalApi, personal_api as personal_api
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_tool_discovery import discovery_api as discovery_api, query, stores_with_grants
 
 

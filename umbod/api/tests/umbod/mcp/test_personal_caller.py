@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from typing import Literal, Optional
+from typing import Optional
 
 import pytest
 from fastmcp import FastMCP
@@ -8,12 +8,7 @@ from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
 from umbod.config.app import (
-    AdminAuthConfig,
     AppConfig,
-    McpConfig,
-    OidcConfig,
-    PersonalConnectionsConfig,
-    RuntimeConfig,
 )
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalCaller, UnavailablePersonalCaller, ResolvedPersonalIdentity
 from umbod.core.connectors.downstream_mcp.personal.connections.principal import canonical_principal
@@ -22,36 +17,13 @@ from umbod.core.connectors.downstream_mcp.adapters.settings import personal_iden
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.rest.authentication.middleware import JwtVerifierFactory
+from tests.umbod.mcp.personal_caller_support import Provider, personal_settings
 
 pytestmark = pytest.mark.anyio
-
-Provider = Literal["google", "auth0", "azure_entra_id"]
-
 
 def _resolved_principal(settings: AppConfig, claims: Mapping[str, object]) -> Optional[CanonicalPrincipal]:
     resolution = canonical_principal(personal_identity_policy_from_app_config(settings), personal_identity_facts(claims))
     return resolution.principal if isinstance(resolution, ResolvedPersonalIdentity) else None
-
-
-def _settings(
-    provider: Provider = "google", namespace: str = "authority", tenant: str = "tenant"
-) -> AppConfig:
-    return AppConfig(
-        runtime=RuntimeConfig(profile="production", auth=provider),
-        admin_authentication=AdminAuthConfig(
-            environment="production", mode="jwt", jwks_url="https://upstream/keys"
-        ),
-        mcp=McpConfig(auth_mode="oidc"),
-        oidc=OidcConfig(
-            provider=provider,
-            issuer_url="https://upstream/",
-            audience="api",
-            tenant_id=tenant,
-        ),
-        personal_connections=PersonalConnectionsConfig(
-            enabled=True, identity_namespace=namespace
-        ),
-    )
 
 
 def _claims(provider: Provider) -> dict[str, object]:
@@ -70,7 +42,7 @@ def _claims(provider: Provider) -> dict[str, object]:
 async def test_verified_rest_and_upstream_mcp_claims_have_identical_ownership(
     provider: Provider,
 ) -> None:
-    settings = _settings(provider)
+    settings = personal_settings(provider)
     claims = _claims(provider)
     rest: Optional[CanonicalPrincipal] = _resolved_principal(settings, claims)
     mcp_claims = dict(claims)
@@ -97,10 +69,10 @@ async def test_verified_rest_and_upstream_mcp_claims_have_identical_ownership(
 @pytest.mark.parametrize("provider", ["google", "auth0", "azure_entra_id"])
 async def test_separate_namespaces_do_not_share_ownership(provider: Provider) -> None:
     first: Optional[CanonicalPrincipal] = _resolved_principal(
-        _settings(provider, "first"), _claims(provider)
+        personal_settings(provider, "first"), _claims(provider)
     )
     second: Optional[CanonicalPrincipal] = _resolved_principal(
-        _settings(provider, "second"), _claims(provider)
+        personal_settings(provider, "second"), _claims(provider)
     )
     assert first != second
 
@@ -109,10 +81,10 @@ async def test_entra_tenants_do_not_share_object_ownership() -> None:
     first_claims = _claims("azure_entra_id")
     second_claims = {**first_claims, "tid": "other"}
     first: Optional[CanonicalPrincipal] = _resolved_principal(
-        _settings("azure_entra_id"), first_claims
+        personal_settings("azure_entra_id"), first_claims
     )
     second: Optional[CanonicalPrincipal] = _resolved_principal(
-        _settings("azure_entra_id", tenant="other"), second_claims
+        personal_settings("azure_entra_id", tenant="other"), second_claims
     )
     assert first != second
 
@@ -185,7 +157,7 @@ async def test_invalid_or_machine_only_verified_claims_are_unmappable(
     provider: Provider, claims: Mapping[str, object]
 ) -> None:
     principal: Optional[CanonicalPrincipal] = _resolved_principal(
-        _settings(provider), claims
+        personal_settings(provider), claims
     )
     assert principal is None
 
@@ -279,7 +251,7 @@ async def test_disabled_policy_never_maps_claims() -> None:
 
 
 async def test_mcp_identity_is_read_from_current_context_without_caching() -> None:
-    provider = McpPersonalCallerProvider(_settings(), FastMCP())
+    provider = McpPersonalCallerProvider(personal_settings(), FastMCP())
     context = auth_context_var.set(None)
     try:
         assert isinstance(await provider.get_caller(), UnavailablePersonalCaller)

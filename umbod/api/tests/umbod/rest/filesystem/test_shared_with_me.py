@@ -3,7 +3,7 @@ from uuid import UUID
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.infrastructure import create_access_control_driver
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp, create_shared_namespace, replace_shared_access
+from .http_support import FilesystemHttp, SeededFilesystemHttp, create_shared_namespace, replace_shared_access
 from .test_browse import create_folder
 from .test_content import upload_file
 from .test_http_contract import BASE

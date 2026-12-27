@@ -5,7 +5,7 @@ import pytest
 
 from umbod.rest.authentication.deps import get_caller_context
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_http_contract import BASE, BODY, creation_payload
 
 

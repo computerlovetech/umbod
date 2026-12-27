@@ -107,7 +107,7 @@ def assert_notification(entries: list[StreamEvent]) -> None:
     )
 
 
-def _tool(name: str) -> DiscoveredTool:
+def tool(name: str) -> DiscoveredTool:
     return DiscoveredToolWithoutOutputSchema(
         identity=ToolIdentity(connector_id="personal", downstream_name=name),
         title="Private metadata",

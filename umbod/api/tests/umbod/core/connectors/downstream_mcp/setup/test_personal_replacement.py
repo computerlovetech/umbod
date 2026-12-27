@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 
-from tests.umbod.core.connectors.downstream_mcp.setup.test_personal_creation import _OWNER, _unexpected
+from tests.support.personal_setup_actors import OWNER, unexpected
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
@@ -46,7 +46,7 @@ def service(database: Database) -> DownstreamSetupService:
 
 
 async def _prepare(service: DownstreamSetupService, command: PreparePersonalReplacement) -> DownstreamSetupResult:
-    return await service.prepare_personal(command, owner=_OWNER, mechanism="browser_review", discover=_unexpected)
+    return await service.prepare_personal(command, owner=OWNER, mechanism="browser_review", discover=unexpected)
 
 
 async def test_only_eligible_reservations_bind_the_same_legacy_installation(
@@ -64,9 +64,9 @@ async def test_only_eligible_reservations_bind_the_same_legacy_installation(
     saved = await store.get(_QUERY)
     assert UUID(saved.installation_id) and saved.policy.revision == "legacy"
     for request, pending in ((command, first), (other, second)):
-        assert await service.recover_personal(request, owner=_OWNER) == pending
+        assert await service.recover_personal(request, owner=OWNER) == pending
     changed = replace(command, personal_oauth=PersonalOAuthPrefill(requested_scopes=()))
-    assert await service.recover_personal(changed, owner=_OWNER) == SetupFailure("idempotency_conflict")
+    assert await service.recover_personal(changed, owner=OWNER) == SetupFailure("idempotency_conflict")
 
 
 async def test_unreadable_policy_does_not_close_review_but_lost_identity_does(
@@ -75,8 +75,8 @@ async def test_unreadable_policy_does_not_close_review_but_lost_identity_does(
     pending = await _prepare(service, command)
     assert isinstance(pending, PendingPersonalReplacement)
     unreadable = DownstreamSetupService(database, clock=utc_now, cipher=AuthenticatedTextCipher("other"))
-    assert await unreadable.browser_review(pending.setup_id, actor=_OWNER.actor) == SetupFailure("unavailable")
-    human = await service.browser_review(pending.setup_id, actor=_OWNER.actor)
+    assert await unreadable.browser_review(pending.setup_id, actor=OWNER.actor) == SetupFailure("unavailable")
+    human = await service.browser_review(pending.setup_id, actor=OWNER.actor)
     assert isinstance(human, PendingPersonalReplacement) and human.policy and human.policy.revision == "legacy"
     store = EncryptedPersonalOAuthConfigurationStore(database, AuthenticatedTextCipher("key"))
     await store.delete_connector("tools")
@@ -99,13 +99,13 @@ async def test_changed_target_blocks_approval_and_closes_the_review(
         definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
         await definitions.save(SaveConnectorDefinition(definition=_DEFINITION.model_copy(update={"display_name": "Changed"})))
     review = ReviewedReplacement(
-        setup_id=pending.setup_id, actor=_OWNER.actor, expected_revision=pending.expected_revision, review_version=0,
+        setup_id=pending.setup_id, actor=OWNER.actor, expected_revision=pending.expected_revision, review_version=0,
     )
     with pytest.raises(DownstreamSetupConflict):
         await store.replace(ReplacePersonalOAuthConfiguration(
             connector_id="tools", expected_revision="legacy", settings=legacy_personal_oauth_settings(), review=review,
         ))
-    assert await service.recover_personal(command, owner=_OWNER) == ClosedDownstreamSetup(
+    assert await service.recover_personal(command, owner=OWNER) == ClosedDownstreamSetup(
         pending.setup_id, pending.expires_at, "configuration_changed", pending.mechanism,
     )
 
@@ -127,7 +127,7 @@ async def test_deletion_closes_only_the_target_and_replay_retains_the_original_d
     assert isinstance(pending, PendingPersonalReplacement)
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await close_deleted_setups_in_session(session, "unrelated")
-    assert await service.recover_personal(command, owner=_OWNER) == pending
+    assert await service.recover_personal(command, owner=OWNER) == pending
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await close_deleted_setups_in_session(session, "tools")
     assert await _prepare(service, command) == ClosedDownstreamSetup(pending.setup_id, pending.expires_at, "deleted", pending.mechanism)

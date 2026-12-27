@@ -15,7 +15,12 @@ from fastmcp import Client
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, telemetry as telemetry, transport
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    telemetry as telemetry,
+    transport,
+)
 
 
 @pytest.mark.asyncio

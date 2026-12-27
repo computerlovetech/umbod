@@ -25,10 +25,8 @@ from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
 from umbod.mcp.signals import McpSignals
 from umbod.mcp.signals.execution import SignalToolExecutionPipelineFactory
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
-    ConnectorToolExposureMcpBuilder,
-    InMemoryConnectorPublishingStore,
-)
+from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import ConnectorToolExposureMcpBuilder
+from tests.umbod.mcp.connectors.native.tools.tool_support import InMemoryConnectorPublishingStore
 
 
 async def _build_mcp(

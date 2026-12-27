@@ -28,11 +28,16 @@ from umbod.core.connectors.downstream_mcp.stores import (
 from umbod.core.persistence import Database
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, telemetry as telemetry, transport
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    telemetry as telemetry,
+    transport,
+)
+from tests.umbod.mcp.administrator.review_support import DOWNSTREAM
 
 
 NATIVE = {"connector_kind": "native", "connector_id": "test"}
-DOWNSTREAM = {"connector_kind": "downstream_mcp", "connector_id": "reports"}
 OPERATION = "set_connector_publication"
 
 

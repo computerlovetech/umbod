@@ -3,14 +3,13 @@ from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.core.activation import ActivationStatus, CapabilityRef
 import asyncio
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 import mcp.types
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.client.messages import MessageHandler
-from pydantic import ConfigDict, SecretStr
+from pydantic import ConfigDict
 from umbod.proxies import Model
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
@@ -19,17 +18,11 @@ from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateS
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from tests.support.connector_plugins import SlackAdminConfiguration
 from tests.mcp_fixtures import build_test_mcp
+from tests.umbod.mcp.connectors.native.tools.tool_support import ConnectorToolMapping, slack_configuration
 
 class InvalidSlackConfiguration(Model):
     model_config = ConfigDict(extra='forbid')
     organization: str
-
-@dataclass
-class ConnectorToolMapping:
-    connector_id: str
-    operation_name: str
-    description: str
-    operation: Callable[..., dict[str, Any]]
 
 class RecordingToolListChangedHandler(MessageHandler):
 
@@ -98,7 +91,7 @@ async def _runtime(initially_eligible: bool, missing: str='') -> DeferredRuntime
     activations = InMemoryConnectorToolRuntimeStateStore()
     invocations: list[dict[str, Any]] = []
     if initially_eligible or missing != 'configuration':
-        await configurations.save_current_configuration('slack', _configuration())
+        await configurations.save_current_configuration('slack', slack_configuration())
     if initially_eligible or missing != 'publication':
         await publications.publish_connector('slack')
     if initially_eligible or missing != 'activation':
@@ -115,7 +108,7 @@ async def _make_eligible(runtime: DeferredRuntime, change: str) -> None:
     if change == 'publication':
         await runtime.publications.publish_connector('slack')
     elif change == 'configuration':
-        await runtime.configurations.save_current_configuration('slack', _configuration())
+        await runtime.configurations.save_current_configuration('slack', slack_configuration())
         await runtime.reconcile()
     else:
         await runtime.mcp.capability_activation_store.set_status(
@@ -136,9 +129,6 @@ async def _make_ineligible(runtime: DeferredRuntime, change: str) -> None:
         )
         runtime.activations.save_runtime_state(ConnectorToolRuntimeState(key=_ref(), status='disabled'))
         await runtime.reconcile()
-
-def _configuration() -> SlackAdminConfiguration:
-    return SlackAdminConfiguration(workspace_name='Computerlove', bot_token=SecretStr('xoxb-valid'), default_channel_id='C-PROJECT-ALPHA')
 
 def _ref() -> ConnectorToolRef:
     return ConnectorToolRef(connector_id='slack', operation_name='list_readable_channels')

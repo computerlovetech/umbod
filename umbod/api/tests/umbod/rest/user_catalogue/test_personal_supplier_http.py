@@ -12,7 +12,7 @@ from pydantic import SecretStr
 
 from tests.support.connector_grant_http import patch_connector_grants
 from .test_personal_user_catalogue import activate_and_grant_lookup
-from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import (
+from tests.umbod.rest.connectors.downstream_mcp.personal_connections.connection_http import (
     PersonalApi,
     personal_api as personal_api,
 )

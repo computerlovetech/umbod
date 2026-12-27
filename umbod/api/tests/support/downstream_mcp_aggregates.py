@@ -3,7 +3,13 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from messaging.ports import EventStream
-from umbod.core.activation import ActivationStore, create_capability_activation_store
+from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory_runtime
+from umbod.core.activation import (
+    CAPABILITY_ACTIVATION_STATE_TABLE,
+    ActivationStore,
+    create_capability_activation_store,
+)
+from umbod.core.activation.stores.service import CapabilityActivationStoreService
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.management import (
     CreateDownstreamConnectorAggregate,
@@ -11,6 +17,7 @@ from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorUnitOfWork,
     no_downstream_connector_mutation_fault,
     DownstreamConnectorUnitOfWorkService,
+    InMemoryDownstreamConnectorUnitOfWork,
     PreservePublication,
     ReconcileActivation,
     ReplaceCatalog,
@@ -21,11 +28,14 @@ from umbod.core.connectors.downstream_mcp.management import (
 from umbod.core.connectors.downstream_mcp.management.aggregate_unit_of_work import delete_downstream_in_session
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorHealthy,
+    DiscoveredToolWithoutOutputSchema,
+    ToolIdentity,
     StaticBearerConnectorDefinition,
     StaticBearerCredentialState,
     ToolCatalogSnapshot,
 )
 from umbod.core.connectors.downstream_mcp.personal.connections import (
+    InMemoryPersonalConnectionStore,
     PersonalConnectionStore,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.ports import (
@@ -55,6 +65,8 @@ from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import Database, TransactionMode
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.publishing.factories import create_connector_publishing_store
+from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
+from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 
 
 async def delete_aggregate(
@@ -104,7 +116,7 @@ class Harness:
         self.activations = activations
 
 
-def _command() -> CreateDownstreamConnectorAggregate:
+def command() -> CreateDownstreamConnectorAggregate:
     checked_at = datetime(2026, 1, 2, tzinfo=UTC)
     return CreateDownstreamConnectorAggregate(
         definition=StaticBearerConnectorDefinition(
@@ -131,7 +143,7 @@ def _command() -> CreateDownstreamConnectorAggregate:
     )
 
 
-async def _database_harness(
+async def database_harness(
     database: Database, fault: Callable[[str], None]
 ) -> AggregateHarness:
     definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
@@ -161,4 +173,107 @@ async def _database_harness(
         PersonalOAuthSetupStoreService(
             database, AuthenticatedTextCipher("unit-of-work-secret"), utc_clock
         ),
+    )
+
+
+async def detached_inmemory_harness(fault: Callable[[str], None]) -> AggregateHarness:
+    from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import (
+        EncryptedPersonalOAuthConfigurationStore,
+    )
+
+    definition_database = create_inmemory_runtime().database
+    definitions = ConnectorDefinitionStoreService(
+        definition_database, CONNECTOR_DEFINITION_TABLE
+    )
+    configurations = EncryptedPersonalOAuthConfigurationStore(
+        definition_database, AuthenticatedTextCipher("unit-of-work-secret")
+    )
+    credentials = EncryptedCredentialStoreService(
+        create_inmemory_runtime().database,
+        CONNECTOR_CREDENTIAL_TABLE,
+        AuthenticatedTextCipher("unit-of-work-secret"),
+    )
+    catalogs = ToolCatalogStoreService(
+        create_inmemory_runtime().database, TOOL_CATALOG_TABLE
+    )
+    health = ConnectorHealthStoreService(
+        create_inmemory_runtime().database, CONNECTOR_HEALTH_TABLE
+    )
+    database = create_inmemory_runtime().database
+    activations = CapabilityActivationStoreService(
+        database, CAPABILITY_ACTIVATION_STATE_TABLE
+    )
+    publishing = ConnectorPublishingStoreService(database, PUBLICATION_STATE_TABLE)
+    personal = InMemoryPersonalConnectionStore()
+    events = DatabaseEventStream(create_inmemory_runtime().database)
+    setup = PersonalOAuthSetupStoreService(
+        definition_database, AuthenticatedTextCipher("unit-of-work-secret"), utc_clock
+    )
+    return Harness(
+        InMemoryDownstreamConnectorUnitOfWork(
+            definitions,
+            credentials,
+            catalogs,
+            health,
+            activations,
+            publishing,
+            fault,
+            configurations,
+            events,
+            setup,
+        ),
+        definitions,
+        credentials,
+        catalogs,
+        health,
+        publishing,
+        activations,
+        personal,
+        events,
+        setup,
+    )
+
+
+async def database_inmemory_harness(fault: Callable[[str], None]) -> AggregateHarness:
+    return await database_harness((await prepared_inmemory_runtime()).database, fault)
+
+
+def published_prefix_command(
+    connector_id: str, tool_name_prefix: str
+) -> CreateDownstreamConnectorAggregate:
+    checked_at = datetime(2026, 1, 2, tzinfo=UTC)
+    return CreateDownstreamConnectorAggregate(
+        definition=StaticBearerConnectorDefinition(
+            connector_id=connector_id,
+            display_name=connector_id.title(),
+            tool_name_prefix=tool_name_prefix,
+            capability_description=f"Manage {connector_id} tools",
+            endpoint_url=f"https://{connector_id}.test/mcp",
+        ),
+        credential=ReplaceCredential(
+            credential=StaticBearerCredentialState(
+                connector_id=connector_id, bearer_token="secret-token"
+            )
+        ),
+        catalog=ReplaceCatalog(
+            snapshot=ToolCatalogSnapshot(
+                connector_id=connector_id,
+                discovered_at=checked_at,
+                tools=(
+                    DiscoveredToolWithoutOutputSchema(
+                        identity=ToolIdentity(
+                            connector_id=connector_id, downstream_name="search"
+                        ),
+                        title="Search",
+                        description="Search",
+                        input_schema={"type": "object"},
+                    ),
+                ),
+            )
+        ),
+        health=ReplaceHealth(
+            health=ConnectorHealthy(connector_id=connector_id, checked_at=checked_at)
+        ),
+        activation=ReconcileActivation(operation_names=("search",)),
+        publication=PreservePublication(),
     )

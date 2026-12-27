@@ -5,7 +5,6 @@ from fastmcp.server.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from tests.support.tool_exposure import provider_exposure
-from tests.umbod.mcp.test_personal_caller import _settings
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, McpPersonalToolRuntime
 from typing import cast
 from collections.abc import AsyncIterator, Sequence
@@ -42,6 +41,7 @@ from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from tests.support import InMemoryMcpMetricsRecorder
 from umbod.mcp.signals import SignalToolExecutionPipelineFactory
+from tests.umbod.mcp.personal_caller_support import personal_settings
 
 __all__ = ["runtime_case"]
 
@@ -337,7 +337,7 @@ class PausedInvocationPolicy:
 @pytest.mark.asyncio
 async def test_public_execution_rechecks_admission_after_discovery_authorization_is_revoked(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
-    settings = _settings(namespace="trusted")
+    settings = personal_settings(namespace="trusted")
     settings = settings.model_copy(update={"mcp": settings.mcp.model_copy(update={"permission_group_claim": "groups"})})
     callers = McpPersonalCallerProvider(settings, FastMCP())
     runtime = McpPersonalToolRuntime(callers, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: runtime_case.query.now, "https://umbod.example", open_renewal=renewal_for(runtime_case))

@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_file
 from .test_http_contract import BASE
 
@@ -130,7 +130,7 @@ def test_root_structural_patch_conflict(
 
 
 def test_patch_shared_node_obeys_current_namespace_policy(filesystem_http: FilesystemHttp) -> None:
-    from .conftest import create_shared_namespace, replace_shared_access
+    from .http_support import create_shared_namespace, replace_shared_access
 
     namespace = create_shared_namespace(filesystem_http, "read_write")
     client = filesystem_http.client

@@ -93,7 +93,7 @@ def test_disabled_still_constructs_non_oauth_clients(
     configuration: NoAuthConnectionConfiguration | StaticBearerConnectionConfiguration,
 ) -> None:
     strategy = FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=False).create(configuration)
-    transport = shared_http_transport(strategy.create_client(probe=False))
+    transport = shared_http_transport(lambda: strategy.create_client(probe=False))
     assert transport.auth is None
     if configuration.connection_type == "static_bearer":
         assert transport.headers["Authorization"] == "Bearer test"
@@ -108,13 +108,11 @@ def test_enabled_wires_oauth_into_validation_and_runtime() -> None:
         authorization=authorization,
     )
     strategy = bundle.connection.connection_factory.create(configuration)
-    assert isinstance(shared_http_transport(strategy.create_client(probe=False)).auth, ConnectorOAuth)
-    runtime = bundle.client_factory.create(
-        DiscoverDownstreamTools(
-            definition=definition(),
-            credential=OAuthCredentialState(
-                connector_id="one", authorization=authorization
-            ),
-        )
+    validation = shared_http_transport(lambda: strategy.create_client(probe=False))
+    assert isinstance(validation.auth, ConnectorOAuth)
+    command = DiscoverDownstreamTools(
+        definition=definition(),
+        credential=OAuthCredentialState(connector_id="one", authorization=authorization),
     )
-    assert isinstance(shared_http_transport(runtime).auth, ConnectorOAuth)
+    runtime = shared_http_transport(lambda: bundle.client_factory.create(command))
+    assert isinstance(runtime.auth, ConnectorOAuth)

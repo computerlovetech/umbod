@@ -6,7 +6,7 @@ from umbod.core.filesystem import ContentDriver
 from umbod.rest.filesystem.deps import get_filesystem_content_driver
 from tests.support.filesystem.downloads import DirectDownloadContent
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_typed_file
 from .test_http_contract import BASE
 

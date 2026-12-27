@@ -31,8 +31,10 @@ from umbod.infrastructure.mcp_client.shared_connection import (
 async def test_mcp_transport_propagates_only_active_child_and_preserves_auth(interactive: bool) -> None:
     url = "https://weather.example/mcp"
     auth = httpx2.BasicAuth("user", "password")
-    client = create_interactive_mcp_client(url, auth) if interactive else create_shared_mcp_client(url, True, probe=False, auth=auth)
-    transport = shared_http_transport(client)
+    transport = shared_http_transport(
+        lambda: create_interactive_mcp_client(url, auth) if interactive else create_shared_mcp_client(url, True, probe=False, auth=auth)
+    )
+    assert transport.url == url
     sent: list[dict[str, str]] = []
 
     async def respond(request: httpx2.Request) -> httpx2.Response:
@@ -72,9 +74,8 @@ def test_factory_creates_no_auth_streamable_http_client_with_tls_verification() 
         credential=NoAuthCredentialState(connector_id="weather"),
     )
 
-    client = factory.create(command)
-
-    transport = shared_http_transport(client)
+    transport = shared_http_transport(lambda: factory.create(command))
+    assert transport.url == command.definition.endpoint_url
     assert transport.verify == "/tmp/test-ca.pem"
     assert transport.auth is None
     assert transport.headers == {}
@@ -100,8 +101,8 @@ async def test_factory_creates_oauth_client_with_isolated_auth_and_network_confi
         ),
     )
 
-    client = factory.create(command)
-    transport = shared_http_transport(client)
+    transport = shared_http_transport(lambda: factory.create(command))
+    assert transport.url == command.definition.endpoint_url
 
     assert isinstance(transport.auth, InteractiveConnectorOAuth)
     assert transport.auth.storage.connector_id == "weather"
@@ -128,9 +129,8 @@ def test_factory_uses_only_connector_owned_static_bearer_token() -> None:
         ),
     )
 
-    client = factory.create(command)
-
-    transport = shared_http_transport(client)
+    transport = shared_http_transport(lambda: factory.create(command))
+    assert transport.url == command.definition.endpoint_url
     assert transport.auth is None
     assert transport.headers == {"Authorization": "Bearer connector-secret"}
 
@@ -150,9 +150,9 @@ def test_factory_sends_basic_token_without_transformation() -> None:
         ),
     )
 
-    client = factory.create(command)
-
-    assert shared_http_transport(client).headers == {"Authorization": "Basic already-encoded"}
+    transport = shared_http_transport(lambda: factory.create(command))
+    assert transport.url == command.definition.endpoint_url
+    assert transport.headers == {"Authorization": "Basic already-encoded"}
 
 
 def test_factory_rejects_definition_credential_authentication_mismatch() -> None:
@@ -192,6 +192,6 @@ def test_factory_sends_custom_token_unchanged() -> None:
         ),
     )
 
-    client = factory.create(command)
-
-    assert shared_http_transport(client).headers == {"X-Api-Key": "connector-secret"}
+    transport = shared_http_transport(lambda: factory.create(command))
+    assert transport.url == command.definition.endpoint_url
+    assert transport.headers == {"X-Api-Key": "connector-secret"}

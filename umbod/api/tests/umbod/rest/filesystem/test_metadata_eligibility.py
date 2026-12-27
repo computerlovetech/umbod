@@ -10,7 +10,7 @@ from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.errors import StorageFailure
 from umbod.rest.filesystem.deps import get_filesystem_access
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_file
 from .test_http_contract import BASE
 
@@ -36,7 +36,7 @@ def editable_node(filesystem_http: SeededFilesystemHttp, request: pytest.Fixture
 def test_options_reports_shared_namespace_access(
     filesystem_http: FilesystemHttp, access: Literal["read", "read_write"], methods: set[str],
 ) -> None:
-    from .conftest import create_shared_namespace, replace_shared_access
+    from .http_support import create_shared_namespace, replace_shared_access
 
     namespace = create_shared_namespace(filesystem_http, "read_write")
     client = filesystem_http.client

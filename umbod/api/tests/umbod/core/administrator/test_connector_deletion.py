@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.personal_runtime_cases import _create_runtime_case, install_authorization
-from tests.support.downstream_mcp_aggregates import _command, _database_harness
+from tests.support.personal_runtime_cases import create_runtime_case, install_authorization
+from tests.support.downstream_mcp_aggregates import command, database_harness
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, CredentialMissing
@@ -32,16 +32,16 @@ async def _delete(database: Database, target: PreparedConnectorDeletion) -> Prep
 async def test_commit_revalidates_exact_deletion_snapshot_and_emits_only_on_success(change: str) -> None:
     runtime = await prepared_inmemory_runtime()
     try:
-        harness = await _database_harness(runtime.database, lambda phase: None)
+        harness = await database_harness(runtime.database, lambda phase: None)
         service = ConnectorDeletion(runtime.database)
-        await harness.unit_of_work.create(_command())
+        await harness.unit_of_work.create(command())
         target = await service.prepare("downstream_mcp", "alpha")
         assert isinstance(target, PreparedConnectorDeletion)
         assert "secret-token" not in target.model_dump_json()
         assert "example.test" not in target.model_dump_json()
         if change == "recreate":
             assert await _delete(runtime.database, target) == target
-            await harness.unit_of_work.create(_command())
+            await harness.unit_of_work.create(command())
         elif change == "publication":
             await harness.publishing.publish_connector("alpha")
         elif change == "activation":
@@ -70,7 +70,7 @@ async def test_commit_revalidates_exact_deletion_snapshot_and_emits_only_on_succ
 async def test_personal_deletion_does_not_remove_new_authorizations_or_settings(change: str) -> None:
     runtime = await prepared_inmemory_runtime()
     try:
-        case = await _create_runtime_case(runtime.database)
+        case = await create_runtime_case(runtime.database)
         store = await create_group_permission_store(runtime.database)
         await store.update_group_permissions(UpdateGroupPermissionsRequest(
             "team", (ConnectorPermissionUpdate("personal", "disabled"),), (),
@@ -100,8 +100,8 @@ async def test_personal_deletion_does_not_remove_new_authorizations_or_settings(
 async def test_grant_validated_before_deletion_cannot_commit_afterward(existing_group: bool, recreate: bool) -> None:
     runtime = await prepared_inmemory_runtime()
     try:
-        harness = await _database_harness(runtime.database, lambda phase: None)
-        await harness.unit_of_work.create(_command())
+        harness = await database_harness(runtime.database, lambda phase: None)
+        await harness.unit_of_work.create(command())
         store = await create_group_permission_store(runtime.database)
         await store.update_group_permissions(UpdateGroupPermissionsRequest("team", (), ()))
         service = ConnectorDeletion(runtime.database)
@@ -111,7 +111,7 @@ async def test_grant_validated_before_deletion_cannot_commit_afterward(existing_
             assert isinstance(target, PreparedConnectorDeletion)
             assert await _delete(runtime.database, target) == target
             if recreate:
-                await harness.unit_of_work.create(_command())
+                await harness.unit_of_work.create(command())
             return True
 
         catalog = AsyncMock(spec=ConnectorCapabilityPermissionCatalog)

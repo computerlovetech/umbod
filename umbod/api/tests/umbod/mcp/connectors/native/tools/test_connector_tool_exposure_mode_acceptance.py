@@ -1,6 +1,5 @@
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
 import jwt
 import pytest
@@ -13,30 +12,10 @@ from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from tests.support.connector_plugins import SlackAdminConfiguration
 from tests.mcp_fixtures import build_test_mcp
 from tests.persistence_runtime import create_inmemory_runtime
-
-@dataclass
-class ConnectorPublishingRecord:
-    connector_id: str
-    published: bool
-
-class InMemoryConnectorPublishingStore:
-
-    def __init__(self) -> None:
-        self._records: dict[str, ConnectorPublishingRecord] = {}
-
-    async def publish_connector(self, connector_id: str) -> None:
-        self._records[connector_id] = ConnectorPublishingRecord(connector_id=connector_id, published=True)
-
-    async def is_published(self, connector_id: str) -> bool:
-        record = self._records.get(connector_id)
-        return record.published if record is not None else False
-
-@dataclass
-class ConnectorToolMapping:
-    connector_id: str
-    operation_name: str
-    description: str
-    operation: Callable[..., dict[str, Any]]
+from tests.umbod.mcp.connectors.native.tools.tool_support import (
+    InMemoryConnectorPublishingStore,
+    ConnectorToolMapping,
+)
 
 class ConnectorToolExposureMcpBuilder:
 

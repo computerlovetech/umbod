@@ -28,7 +28,7 @@ from umbod.mcp.connectors.native.tools.file_app import ConnectorFileAppRegistrat
 from umbod.mcp.connectors.native.tools.file_input import DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES, StrictUploadedFilePayloadAdapter, UploadedFilePayloadConverter, UploadedFileWirePayload
 from umbod_sdk.connectors.plugin_api import Connector, UploadedFile
 from umbod_sdk.connectors.proxies import Model
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import InMemoryConnectorPublishingStore
+from tests.umbod.mcp.connectors.native.tools.tool_support import InMemoryConnectorPublishingStore
 
 
 def _file_connector(operation: Callable[..., object]) -> Connector:

@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Literal
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -119,6 +120,32 @@ async def test_connector_scoped_discovery_excludes_filesystem(filesystem_mcp: Fi
         assert await listed_templates(filesystem_mcp) == set()
     finally:
         reset_request_connector_scope(token)
+
+
+@pytest.mark.asyncio
+async def test_scoped_invocation_does_not_hide_tools_from_concurrent_or_later_requests(
+    filesystem_invocation_mcp: FilesystemMcp,
+) -> None:
+    server = filesystem_invocation_mcp.server
+    arguments = {"operation": "home"}
+
+    async def browse_home() -> None:
+        async with Client(server) as client:
+            assert "filesystem_browse" in {tool.name for tool in await client.list_tools()}
+            assert not (await client.call_tool("filesystem_browse", arguments)).is_error
+
+    async with asyncio.TaskGroup() as requests:
+        ordinary = requests.create_task(browse_home())
+        token = set_request_connector_scope("connector")
+        try:
+            async with Client(server) as scoped:
+                assert await scoped.list_tools() == []
+                await ordinary
+                denied = await scoped.call_tool("filesystem_browse", arguments, raise_on_error=False)
+                assert denied.is_error and "Unknown tool" in denied.content[0].text
+        finally:
+            reset_request_connector_scope(token)
+    await browse_home()
 
 
 @pytest.mark.asyncio

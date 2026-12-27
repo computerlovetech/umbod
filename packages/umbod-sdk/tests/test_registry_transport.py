@@ -1,6 +1,8 @@
+from email.message import Message
 from io import BytesIO
 from urllib.error import HTTPError, URLError
-from urllib.request import Request
+from urllib.request import HTTPHandler, HTTPSHandler, ProxyHandler, Request, build_opener
+from urllib.response import addinfourl
 
 import pytest
 
@@ -9,7 +11,6 @@ from umbod_sdk.connector_checks.registry_transport import (
     HttpRegistryTransport,
     RegistryRequest,
     RegistryTransport,
-    _RegistryRedirectHandler,
 )
 
 
@@ -54,13 +55,54 @@ def test_transport_failures_do_not_expose_tokens(monkeypatch: pytest.MonkeyPatch
     assert "secret" not in str(captured.value)
 
 
-def test_blob_redirect_strips_authorization() -> None:
-    original = Request("https://ghcr.io/v2/image/blobs/sha256:abc", headers={"Authorization": "Bearer secret", "Accept": "application/json"})
-    redirected = _RegistryRedirectHandler().redirect_request(original, object(), 307, "", {}, "https://pkg-containers.githubusercontent.com/blob")
-    assert redirected.get_header("Authorization") is None
+class RedirectScript(HTTPHandler, HTTPSHandler):
+    def __init__(self, status: int, location: str) -> None:
+        super().__init__()
+        self.status = status
+        self.location = location
+        self.requests: list[Request] = []
+
+    def https_open(self, request: Request) -> addinfourl:
+        self.requests.append(request)
+        headers = Message()
+        if len(self.requests) == 1:
+            headers["Location"] = self.location
+            response = addinfourl(BytesIO(), headers, request.full_url, self.status)
+            response.msg = "Redirect"
+            return response
+        response = addinfourl(BytesIO(b"blob"), headers, request.full_url, 200)
+        response.msg = "OK"
+        return response
+
+    http_open = https_open
+
+
+def _script_redirect(monkeypatch: pytest.MonkeyPatch, status: int, location: str) -> list[Request]:
+    script = RedirectScript(status, location)
+    monkeypatch.setattr(
+        "umbod_sdk.connector_checks.registry_transport.build_opener",
+        lambda handler: build_opener(ProxyHandler({}), handler, script),
+    )
+    return script.requests
+
+
+def test_blob_redirect_strips_authorization(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "https://ghcr.io/v2/image/blobs/sha256:abc"
+    location = "https://pkg-containers.githubusercontent.com/blob"
+    requests = _script_redirect(monkeypatch, 307, location)
+    response = HttpRegistryTransport().get(RegistryRequest(url=url, token="secret", accept="application/json"))
+    assert response.content == b"blob"
+    assert [request.full_url for request in requests] == [url, location]
+    assert requests[0].get_header("Authorization") == "Bearer secret"
+    assert requests[1].get_header("Authorization") is None
+    assert requests[1].get_header("Accept") == "application/json"
 
 
 @pytest.mark.parametrize("url", ["http://ghcr.io/blob", "https://untrusted.example/blob", "https://ghcr.io:444/blob", "https://user@ghcr.io/blob"])
-def test_unsafe_registry_redirect_is_refused(url: str) -> None:
+def test_unsafe_registry_redirect_is_refused(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    requests = _script_redirect(monkeypatch, 302, url)
+    original = RegistryRequest(url="https://ghcr.io/token", token="secret", accept="application/json")
     with pytest.raises(ReleaseMetadataError, match="unsupported location"):
-        _RegistryRedirectHandler().redirect_request(Request("https://ghcr.io/token"), object(), 302, "", {}, url)
+        HttpRegistryTransport().get(original)
+    assert [request.full_url for request in requests] == [original.url]
+    assert requests[0].get_header("Authorization") == "Bearer secret"

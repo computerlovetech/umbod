@@ -19,7 +19,7 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.portable_admin_applications import portable_admin_application, set_portable_authoring
 from tests.support.portable_revision_application import BASELINE_SOURCE, CANDIDATE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
-from tests.umbod.rest.connectors.portable.test_portable_connector_routes import _headers
+from tests.umbod.rest.connectors.portable.admin_http import actor_headers
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
@@ -291,7 +291,7 @@ def test_active_revision_returns_not_found_for_unknown_connector(
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
 
-    missing = client.get(_revision_endpoint(command).replace(str(command.connector_id), str(uuid4())), headers=_headers("umbod-admins"))
+    missing = client.get(_revision_endpoint(command).replace(str(command.connector_id), str(uuid4())), headers=actor_headers("umbod-admins"))
 
     assert missing.status_code == 404
     assert missing.json() == {"detail": {"code": "portable_connector_not_found"}}
@@ -301,7 +301,7 @@ def test_apply_requires_authoring_enabled(admin_client: tuple[TestClient, ApplyP
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
 
-    denied = client.post(_endpoint(command), json=_body(command), headers=_headers("umbod-admins"))
+    denied = client.post(_endpoint(command), json=_body(command), headers=actor_headers("umbod-admins"))
 
     assert denied.status_code == 409
     assert denied.json() == {"detail": {"code": "portable_drafts_disabled"}}
@@ -317,7 +317,7 @@ def test_apply_rejects_malformed_body(
 ) -> None:
     client, command = validation_admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     set_portable_authoring(client, True, headers)
 
     denied = client.post(_endpoint(command), json=body, headers=headers)
@@ -440,7 +440,7 @@ def test_apply_accepts_all_target_token_slots(local_admin_client: tuple[TestClie
 def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tuple[TestClient, ApplyPortableRevision]) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     set_portable_authoring(client, True, headers)
     missing = client.post(_endpoint(command), json={**_body(command), "candidate_revision_id": str(uuid4())}, headers=headers)
     assert missing.status_code == 404
@@ -473,7 +473,7 @@ def test_status_uses_metadata_even_when_validator_cannot_open(
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     endpoint = f"{_revision_endpoint(command)}/status"
 
     async def unavailable_validator(self: AdminPortableRuntime) -> BoundedDraftValidator:
@@ -508,7 +508,7 @@ def test_revision_operations_do_not_report_storage_failure_as_authoring_disabled
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
 
     async def unavailable(self: DatabaseSystemSettingsStore) -> SystemSettings | SettingsNotConfigured:
         raise SettingsStorageUnavailable() from RuntimeError("private storage diagnostics")
@@ -536,7 +536,7 @@ def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
     overrides[get_caller_context] = _verified_subject
     captured: list[ApplicationFailure] = []
     overrides[get_portable_application_failures]().connect("test.portable.startup", captured.append)
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     set_portable_authoring(client, True, headers)
     private_detail = "private validator startup diagnostics"
 
@@ -579,7 +579,7 @@ def test_revision_dependency_does_not_translate_unexpected_validator_defect(
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     set_portable_authoring(client, True, headers)
     failure = failure_type("unexpected validator construction defect")
 
@@ -652,7 +652,7 @@ def test_inspect_returns_only_reviewed_pair_and_allowlisted_changes(
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     endpoint = f"{_revision_endpoint(command)}/inspect"
     set_portable_authoring(client, True, headers)
 
@@ -693,7 +693,7 @@ def test_inspect_rejection_uses_sanitized_error_envelope(
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     if case != "disabled":
         set_portable_authoring(client, True, headers)
     body = _body(command)
@@ -743,7 +743,7 @@ def test_inspect_rejects_malformed_body(
 ) -> None:
     client, command = validation_admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     set_portable_authoring(client, True, headers)
 
     response = client.post(f"{_revision_endpoint(command)}/inspect", content=content, headers=headers)

@@ -9,10 +9,6 @@ import pytest
 from fastmcp import Client, FastMCP
 
 from tests.support.connector_plugins import SlackAdminConfiguration
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
-    ConnectorToolMapping,
-    InMemoryConnectorPublishingStore,
-)
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.logging import create_application_failure_signal
 from umbod.logging import OpenTelemetryJsonFormatter
@@ -31,6 +27,10 @@ from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.signals import McpToolInvocationCompleted, SignalToolExecutionPipelineFactory
 from umbod.mcp.middleware import McpAuditMiddleware
 from pydantic import SecretStr
+from tests.umbod.mcp.connectors.native.tools.tool_support import (
+    ConnectorToolMapping,
+    InMemoryConnectorPublishingStore,
+)
 
 
 async def _observed_server(mode: str, *, timeout_seconds: float = 30.0) -> tuple[FastMCP, InMemoryMcpMetricsRecorder, InMemoryMcpToolInvocationLogSink, StringIO]:

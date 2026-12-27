@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.personal_discovery_events import _tool as _tool
+from tests.support.personal_discovery_events import tool
 from umbod.core.messaging.stores.schema import EVENT_TABLE, MessagingEventKey, MessagingEventRecord
 from umbod.core.persistence import Database, DatabaseSession, GeneratedIntegerKeyInsertCommand, Table, TransactionMode
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
@@ -35,7 +35,7 @@ async def test_policy_event_append_failure_restores_policy_catalog_and_events(da
     )))
     policy_store: PersonalToolPolicyStore = stores.personal_tool_policies
     original = await policy_store.replace(ReplacePersonalToolPolicy(
-        connector_id="personal", expected_revision="unconfigured", tools=(_tool("old"),), native_identities=(),
+        connector_id="personal", expected_revision="unconfigured", tools=(tool("old"),), native_identities=(),
     ))
     events = DatabaseEventStream(database)
     previous_events = await events.list_after(0, 100)
@@ -65,7 +65,7 @@ async def test_policy_event_append_failure_restores_policy_catalog_and_events(da
     with pytest.raises(RuntimeError, match="event append failed"):
         await rejecting_stores.personal_tool_policies.replace(ReplacePersonalToolPolicy(
             connector_id="personal", expected_revision=original.policy.revision,
-            tools=(_tool("new"),), native_identities=(),
+            tools=(tool("new"),), native_identities=(),
         ))
     assert successful_events == ([] if event_type == "connector.configuration.changed" else ["connector.configuration.changed"])
     assert await policy_store.get(ConnectorIdQuery(connector_id="personal")) == original.policy
@@ -84,7 +84,7 @@ async def test_policy_replace_publishes_sanitized_events_once_and_noop_publishes
     )))
     policy_store: PersonalToolPolicyStore = stores.personal_tool_policies
     replacement = await policy_store.replace(ReplacePersonalToolPolicy(
-        connector_id="personal", expected_revision="unconfigured", tools=(_tool("read"),), native_identities=(),
+        connector_id="personal", expected_revision="unconfigured", tools=(tool("read"),), native_identities=(),
     ))
     await policy_store.replace(ReplacePersonalToolPolicy(
         connector_id="personal", expected_revision=replacement.policy.revision,

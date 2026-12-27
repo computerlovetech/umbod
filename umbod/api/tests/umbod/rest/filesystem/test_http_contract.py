@@ -10,7 +10,7 @@ from umbod.core.persistence import Database
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.filesystem.deps import get_filesystem_database
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 
 BASE = "/api/me/filesystem"
 METADATA = {"content_type": {}, "attributes": {"label": "safe"}}

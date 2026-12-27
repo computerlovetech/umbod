@@ -1,41 +1,27 @@
 from tests.mcp_telemetry_fixtures import RecordingAuditSink
 from tests.support.application_failures import CapturingApplicationFailures
-from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import personal_discovery_with_policy, personal_policies
-from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import CapturedCapabilityPermissions
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
-from umbod.core.signals import SignalPublisher
 from umbod.logging import create_application_failure_signal
-from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryStores, create_downstream_discovery_runtime
 from umbod.mcp.listeners import create_mcp_signals
-from umbod.mcp.signals import McpSignals, SignalToolExecutionPipelineFactory
-from tests.umbod.mcp.connectors.downstream_mcp.signal_support import invocation_signals
-from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
-from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.core.activation import ActivationStore, ActivationStatus, CapabilityRef, create_capability_activation_store
-from umbod.core.persistence import Database
-from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
+from umbod.core.activation import ActivationStore, ActivationStatus, CapabilityRef
+from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, ToolCatalogStoreService
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.mcp_fixtures import build_test_mcp
 from umbod.mcp.signals import McpCapabilityCompleted
 import asyncio
 import json
 from contextvars import ContextVar
-from dataclasses import dataclass
-from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Literal, Optional
+from typing import Literal
 from unittest.mock import Mock
 import pytest
-from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationDenied, ConnectorInvocationPolicy, PermitAllConnectorInvocationPolicy
-from umbod.core.capabilities.descriptions import SystemConnectorCapabilityDescriptionOverrideStore
-from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredToolWithOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, OAuthConnectorDefinition, PromptArgument, ToolCatalogSnapshot, ToolIdentity
-from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential, ToolCatalogFound
-from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
+from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationDenied, PermitAllConnectorInvocationPolicy
+from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition, ToolIdentity
+from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, ReplaceToolCatalog, SaveConnectorDefinition, ToolCatalogFound
 from umbod.core.permissions import ConnectorCapabilityPermission, ConnectorToolPermission, InMemoryGroupConnectorToolPermissions
 from umbod.mcp.connectors.native import ModernConnectorApprovalRequired
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolRuntime
-from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, DownstreamToolPermissionPolicySource, GroupDownstreamToolPermissionPolicy, UnrestrictedDownstreamToolPermissionPolicy
+from umbod.mcp.connectors.downstream_mcp import GroupDownstreamToolPermissionPolicy, UnrestrictedDownstreamToolPermissionPolicy
 from umbod.mcp.logging import McpAuditRecorder
 from umbod.mcp.logging.audit.formatting import StructuredMcpAuditFormatter
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
@@ -47,104 +33,15 @@ from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ValidationError as ToolValidationError
 
-from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
-from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.tools import InputRequiredToolResult, ToolResult
-from mcp.types import Icon, InputRequiredResult, TextContent, ToolAnnotations
-
-class RecordingInvocationPolicy:
-
-    def __init__(self, events: list[str], failure: BaseException | None=None) -> None:
-        self.events = events
-        self.failure = failure
-        self.invocations: list[ConnectorInvocation] = []
-
-    async def evaluate(self, invocation: ConnectorInvocation) -> None:
-        self.events.append('policy')
-        self.invocations.append(invocation)
-        if self.failure is not None:
-            raise self.failure
-
-@dataclass(frozen=True)
-class ProviderOptions:
-    display_names: dict[str, str] | None
-    signals: McpSignals | None
-
-class InMemoryServerClientFactory:
-
-    def __init__(self, servers: dict[str, FastMCP]) -> None:
-        self._servers = servers
-        self.created: list[str] = []
-
-    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
-        connector_id = command.definition.connector_id
-        self.created.append(connector_id)
-        return wrap_proxy_client(Client(self._servers[connector_id]))
-
-async def _provider(servers: dict[str, FastMCP], options: ProviderOptions=ProviderOptions(None, None), invocation_policy: ConnectorInvocationPolicy=PermitAllConnectorInvocationPolicy(), *, metrics_recorder: Optional[McpMetricsRecorder]=None, personal_runtime: Optional[PersonalToolRuntime]=None, reserved_tool_names: frozenset[str] = frozenset()) -> tuple[ConnectorAwareDownstreamMcpToolProvider, InMemoryServerClientFactory, ConnectorPublishingStoreService, ActivationStore, ToolCatalogStoreService]:
-    return await _provider_with_dependencies(
-        servers, options, invocation_policy,
-        metrics_recorder or InMemoryMcpMetricsRecorder(),
-        personal_runtime or DisabledPersonalToolRuntime(),
-        create_inmemory_runtime().database,
-        UnrestrictedDownstreamToolPermissionPolicy(),
-        reserved_tool_names=reserved_tool_names,
-    )
-
-async def _provider_with_dependencies(
-    servers: dict[str, FastMCP],
-    options: ProviderOptions,
-    invocation_policy: ConnectorInvocationPolicy,
-    metrics_recorder: McpMetricsRecorder,
-    personal_runtime: PersonalToolRuntime,
-    database: Database,
-    permission_policy: DownstreamToolPermissionPolicySource,
-    *,
-    application_failures: SignalPublisher[ApplicationFailure] | None = None,
-    reserved_tool_names: frozenset[str] = frozenset(),
-) -> tuple[ConnectorAwareDownstreamMcpToolProvider, InMemoryServerClientFactory, ConnectorPublishingStoreService, ActivationStore, ToolCatalogStoreService]:
-    definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
-    credentials = EncryptedCredentialStoreService(database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('test-key'))
-    catalogs = ToolCatalogStoreService(database, TOOL_CATALOG_TABLE)
-    publishing = ConnectorPublishingStoreService(database, PUBLICATION_STATE_TABLE)
-    activations = await create_capability_activation_store(database)
-    factory = InMemoryServerClientFactory(servers)
-    for connector_id in servers:
-        await definitions.save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(connector_id=connector_id, display_name=(options.display_names or {}).get(connector_id, connector_id), capability_description=f'Manage {connector_id} forecasts', endpoint_url=f'https://{connector_id}.example/mcp')))
-        await credentials.save(SaveCredential(credential=NoAuthCredentialState(connector_id=connector_id)))
-        await catalogs.replace(ReplaceToolCatalog(snapshot=ToolCatalogSnapshot(connector_id=connector_id, discovered_at=datetime(2026, 1, 1, tzinfo=UTC), prompts=(DiscoveredPrompt(name='weather_prompt', title='Weather prompt', description='Build a weather prompt', arguments=(PromptArgument(name='city', required=True),)),), resources=(DiscoveredResource(name='weather', title='Weather', uri=f'data://{connector_id}/weather', description='Current weather'),), resource_templates=(DiscoveredResourceTemplate(name='weather_city', title='Weather city', uri_template=f'data://{connector_id}/{{city}}', description='Weather by city'),), tools=(DiscoveredToolWithOutputSchema(identity=ToolIdentity(connector_id=connector_id, downstream_name='forecast'), title='Forecast', description='Detailed forecast', input_schema={'type': 'object', 'properties': {'city': {'type': 'string'}}, 'required': ['city']}, output_schema={'type': 'object'}, annotations={'readOnlyHint': True}, icons=({'src': 'https://example.test/icon.png', 'mimeType': 'image/png'},), meta={'vendor': 'weather'}, execution={'taskSupport': 'optional'}),))))
-        await publishing.publish_connector(connector_id)
-        await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="tool", capability_key='forecast'), ActivationStatus.ENABLED)
-        await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="prompt", capability_key='weather_prompt'), ActivationStatus.ENABLED)
-        await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource", capability_key=f'data://{connector_id}/weather'), ActivationStatus.ENABLED)
-        await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource_template", capability_key=f'data://{connector_id}/{{city}}'), ActivationStatus.ENABLED)
-    signals = options.signals or invocation_signals(metrics_recorder)
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(personal_policies=personal_policies(database), definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), application_failures if application_failures is not None else CapturingApplicationFailures())
-    await discovery_runtime.reconcile()
-    return (ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=personal_discovery_with_policy(discovery_runtime, permission_policy), personal_runtime=personal_runtime, definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, client_factory=factory, execution_permissions=CapturedCapabilityPermissions(permission_policy), connector_scope='', signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, invocation_policy), reserved_tool_names=reserved_tool_names), factory, publishing, activations, catalogs)
-
-def _downstream(calls: list[str] | None=None, *, is_error: bool=False) -> FastMCP:
-    server = FastMCP('downstream')
-
-    @server.tool(name='forecast', annotations=ToolAnnotations(readOnlyHint=True), icons=[Icon(src='https://example.test/icon.png', mimeType='image/png')])
-    async def forecast(city: str) -> ToolResult:
-        if calls is not None:
-            calls.append(city)
-        await asyncio.sleep(0)
-        return ToolResult(content=[TextContent(type='text', text=city, annotations=None, _meta=None)], structured_content={'city': city}, meta={'response': 'unchanged'}, is_error=is_error)
-
-    @server.resource('data://weather/weather')
-    def weather_resource() -> str:
-        return 'weather'
-
-    @server.resource('data://weather/{city}')
-    def weather_city(city: str) -> str:
-        return city
-
-    @server.prompt(name='weather_prompt')
-    def weather_prompt(city: str) -> str:
-        return city
-    return server
+from mcp.types import InputRequiredResult
+from tests.umbod.mcp.connectors.downstream_mcp.provider_support import (
+    RecordingInvocationPolicy,
+    ProviderOptions,
+    build_provider,
+    provider_with_dependencies,
+    downstream_server,
+)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('exposure', ['direct', 'deferred'])
@@ -152,7 +49,7 @@ async def test_permitted_downstream_invocation_evaluates_canonical_context_befor
     events: list[str] = []
     calls: list[str] = []
     policy = RecordingInvocationPolicy(events)
-    (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server(calls)}, invocation_policy=policy)
     if exposure == 'direct':
         public = FastMCP('public', providers=[provider])
         async with Client(public) as client:
@@ -175,7 +72,7 @@ async def test_denied_downstream_invocation_skips_tools_call_and_hides_rationale
     events: list[str] = []
     calls: list[str] = []
     policy = RecordingInvocationPolicy(events, ConnectorInvocationDenied('private rationale'))
-    (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server(calls)}, invocation_policy=policy)
     public = FastMCP('public', providers=[provider])
     async with Client(public) as client:
         result = await client.call_tool_mcp('weather_forecast', {'city': 'Copenhagen'})
@@ -193,7 +90,7 @@ async def test_modern_downstream_approval_returns_input_required_result() -> Non
     approval_result = InputRequiredToolResult(InputRequiredResult(inputRequests={}, requestState='sealed'))
     approval = ModernConnectorApprovalRequired(invocation, 1, approval_result)
     policy = RecordingInvocationPolicy(events, approval)
-    (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server(calls)}, invocation_policy=policy)
     result = await provider.execute_tool('weather_forecast', {'city': 'Copenhagen'})
     assert result is approval_result
     assert events == ['policy']
@@ -205,7 +102,7 @@ async def test_unexpected_downstream_policy_failure_hides_canary_without_tools_c
     events: list[str] = []
     calls: list[str] = []
     policy = RecordingInvocationPolicy(events, RuntimeError(canary))
-    (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server(calls)}, invocation_policy=policy)
     public = FastMCP('public', providers=[provider])
     async with Client(public) as client:
         result = await client.call_tool_mcp('weather_forecast', {'city': 'Copenhagen'})
@@ -219,7 +116,7 @@ async def test_invalid_downstream_arguments_skip_policy_and_tools_call() -> None
     events: list[str] = []
     calls: list[str] = []
     policy = RecordingInvocationPolicy(events)
-    (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server(calls)}, invocation_policy=policy)
     with pytest.raises(ToolValidationError, match="Invalid tool arguments"):
         await provider.execute_tool('weather_forecast', {'city': 42})
     assert events == []
@@ -230,7 +127,7 @@ async def test_unknown_downstream_tool_skips_policy_and_tools_call() -> None:
     events: list[str] = []
     calls: list[str] = []
     policy = RecordingInvocationPolicy(events)
-    (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server(calls)}, invocation_policy=policy)
     with pytest.raises(Exception, match='Unknown tool'):
         await provider.execute_tool('weather_unknown', {'city': 'Copenhagen'})
     assert policy.invocations == []
@@ -241,7 +138,7 @@ async def test_downstream_policy_cancellation_propagates_without_tools_call() ->
     events: list[str] = []
     calls: list[str] = []
     policy = RecordingInvocationPolicy(events, asyncio.CancelledError())
-    (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server(calls)}, invocation_policy=policy)
     with pytest.raises(asyncio.CancelledError):
         await provider.execute_tool('weather_forecast', {'city': 'Copenhagen'})
     assert events == ['policy']
@@ -251,7 +148,7 @@ async def test_downstream_policy_cancellation_propagates_without_tools_call() ->
 async def test_listing_downstream_tools_skips_invocation_policy() -> None:
     events: list[str] = []
     policy = RecordingInvocationPolicy(events)
-    (provider, _, _, _, _) = await _provider({'weather': _downstream()}, invocation_policy=policy)
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server()}, invocation_policy=policy)
     await provider.list_tools()
     await provider.eligible_search_candidates()
     assert policy.invocations == []
@@ -259,7 +156,7 @@ async def test_listing_downstream_tools_skips_invocation_policy() -> None:
 
 @pytest.mark.asyncio
 async def test_list_uses_persisted_catalog_without_contacting_downstream() -> None:
-    (provider, factory, _, _, _) = await _provider({'weather': _downstream()})
+    (provider, factory, _, _, _) = await build_provider({'weather': downstream_server()})
     tools = await provider.list_tools()
     assert factory.created == []
     assert [tool.name for tool in tools] == ['weather_forecast']
@@ -274,7 +171,7 @@ async def test_list_uses_persisted_catalog_without_contacting_downstream() -> No
 
 @pytest.mark.asyncio
 async def test_deferred_candidates_use_persisted_catalog_without_contacting_downstream() -> None:
-    (provider, factory, _, _, _) = await _provider({'weather': _downstream()})
+    (provider, factory, _, _, _) = await build_provider({'weather': downstream_server()})
     candidates = await provider.eligible_search_candidates()
     assert factory.created == []
     assert [candidate.tool_name for candidate in candidates] == ['weather_forecast']
@@ -284,7 +181,7 @@ async def test_deferred_candidates_use_persisted_catalog_without_contacting_down
 
 @pytest.mark.asyncio
 async def test_deferred_execution_delegates_to_authorized_proxy() -> None:
-    (provider, factory, _, _, _) = await _provider({'weather': _downstream()})
+    (provider, factory, _, _, _) = await build_provider({'weather': downstream_server()})
     public = FastMCP('public')
 
     @public.tool(name='execute_tool')
@@ -298,7 +195,7 @@ async def test_deferred_execution_delegates_to_authorized_proxy() -> None:
 
 @pytest.mark.asyncio
 async def test_fastmcp_exposes_only_namespaced_tools_and_preserves_result() -> None:
-    (provider, _, _, _, _) = await _provider({'weather': _downstream()})
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server()})
     public = FastMCP('public', providers=[provider])
     async with Client(public) as client:
         tools = await client.list_tools()
@@ -318,7 +215,7 @@ async def test_fastmcp_exposes_only_namespaced_tools_and_preserves_result() -> N
 @pytest.mark.asyncio
 async def test_fastmcp_forwards_prompt_arguments_and_resource_reads(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level('INFO', logger='umbod.structured')
-    (provider, factory, _, _, _) = await _provider({'weather': _downstream()})
+    (provider, factory, _, _, _) = await build_provider({'weather': downstream_server()})
     public = await build_test_mcp(connector_registrations=[])
     public.add_provider(provider)
     completions: list[McpCapabilityCompleted] = []
@@ -359,8 +256,8 @@ async def test_prompt_and_resources_require_publication_and_activation(monkeypat
             )
         },
     )
-    (provider, _, publishing, activations, _) = await _provider_with_dependencies(
-        {'weather': _downstream()}, ProviderOptions(None, None),
+    (provider, _, publishing, activations, _) = await provider_with_dependencies(
+        {'weather': downstream_server()}, ProviderOptions(None, None),
         PermitAllConnectorInvocationPolicy(), InMemoryMcpMetricsRecorder(),
         DisabledPersonalToolRuntime(), create_inmemory_runtime().database,
         GroupDownstreamToolPermissionPolicy(permissions, FastMCP()),
@@ -434,8 +331,8 @@ async def test_resource_collisions_withhold_in_scope_without_rewarning_on_calls(
     caller_group = ContextVar[str]("caller_group")
     monkeypatch.setattr("umbod.mcp.connectors.downstream_mcp.permissions.get_access_token",
                         lambda: SimpleNamespace(claims={"groups": [caller_group.get()]}))
-    provider, factory, _, activations, catalogs = await _provider_with_dependencies(
-        {"weather": _downstream(), "calendar": _downstream()}, ProviderOptions(None, None),
+    provider, factory, _, activations, catalogs = await provider_with_dependencies(
+        {"weather": downstream_server(), "calendar": downstream_server()}, ProviderOptions(None, None),
         PermitAllConnectorInvocationPolicy(), InMemoryMcpMetricsRecorder(), DisabledPersonalToolRuntime(),
         create_inmemory_runtime().database, GroupDownstreamToolPermissionPolicy(permissions, FastMCP()),
         application_failures=captures,
@@ -484,7 +381,7 @@ async def test_resource_collisions_withhold_in_scope_without_rewarning_on_calls(
 
 @pytest.mark.asyncio
 async def test_duplicate_prompt_is_withheld_while_unrelated_prompts_stay_available() -> None:
-    provider, _, _, activations, catalogs = await _provider({"weather": _downstream(), "calendar": _downstream()})
+    provider, _, _, activations, catalogs = await build_provider({"weather": downstream_server(), "calendar": downstream_server()})
     found = await catalogs.get(ConnectorIdQuery(connector_id="weather"))
     assert isinstance(found, ToolCatalogFound)
     duplicate = found.snapshot.prompts[0].model_copy(update={"name": "secret-prompt"})
@@ -511,8 +408,8 @@ async def test_collision_receiver_failure_preserves_listing_and_capability_notif
     signal.connect("broken-observer", _failing_collision_receiver)
     captures = CapturingApplicationFailures()
     signal.connect("capture", captures.send)
-    provider, _, _, activations, catalogs = await _provider_with_dependencies(
-        {"weather": _downstream()}, ProviderOptions(None, None), PermitAllConnectorInvocationPolicy(),
+    provider, _, _, activations, catalogs = await provider_with_dependencies(
+        {"weather": downstream_server()}, ProviderOptions(None, None), PermitAllConnectorInvocationPolicy(),
         InMemoryMcpMetricsRecorder(), DisabledPersonalToolRuntime(), create_inmemory_runtime().database,
         UnrestrictedDownstreamToolPermissionPolicy(), application_failures=signal,
     )
@@ -535,7 +432,7 @@ async def test_collision_receiver_failure_preserves_listing_and_capability_notif
 
 @pytest.mark.asyncio
 async def test_direct_get_materializes_only_target_connector() -> None:
-    (provider, factory, _, _, _) = await _provider({'weather': _downstream(), 'calendar': _downstream()})
+    (provider, factory, _, _, _) = await build_provider({'weather': downstream_server(), 'calendar': downstream_server()})
     tool = await provider.get_tool('weather_forecast')
     assert tool is not None
     public = FastMCP('public', providers=[provider])
@@ -545,7 +442,7 @@ async def test_direct_get_materializes_only_target_connector() -> None:
 
 @pytest.mark.asyncio
 async def test_stale_tool_rechecks_publication_activation_and_catalog() -> None:
-    (provider, _, publishing, activations, catalogs) = await _provider({'weather': _downstream()})
+    (provider, _, publishing, activations, catalogs) = await build_provider({'weather': downstream_server()})
     tool = await provider.get_tool('weather_forecast')
     assert tool is not None
     await publishing.unpublish_connector('weather')
@@ -565,7 +462,7 @@ async def test_stale_tool_rechecks_publication_activation_and_catalog() -> None:
 
 @pytest.mark.asyncio
 async def test_concurrent_calls_create_fresh_connector_clients() -> None:
-    (provider, factory, _, _, _) = await _provider({'weather': _downstream()})
+    (provider, factory, _, _, _) = await build_provider({'weather': downstream_server()})
     public = FastMCP('public', providers=[provider])
     async with Client(public) as client:
         await asyncio.gather(client.call_tool_mcp('weather_forecast', {'city': 'A'}), client.call_tool_mcp('weather_forecast', {'city': 'B'}))
@@ -575,8 +472,8 @@ async def test_concurrent_calls_create_fresh_connector_clients() -> None:
 async def test_group_permission_filters_listing_and_denies_direct_lookup_and_stale_call(monkeypatch: pytest.MonkeyPatch) -> None:
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=('groups',))
     permissions.replace_group_permissions({'engineering': ('weather',), 'support': ()}, {'engineering': (ConnectorToolPermission('weather', 'forecast'),), 'support': ()})
-    (provider, _, _, _, _) = await _provider_with_dependencies(
-        {'weather': _downstream()}, ProviderOptions(None, None),
+    (provider, _, _, _, _) = await provider_with_dependencies(
+        {'weather': downstream_server()}, ProviderOptions(None, None),
         PermitAllConnectorInvocationPolicy(), InMemoryMcpMetricsRecorder(),
         DisabledPersonalToolRuntime(), create_inmemory_runtime().database,
         GroupDownstreamToolPermissionPolicy(permissions, FastMCP()),
@@ -605,7 +502,7 @@ async def test_proxy_records_display_name_failure_without_secret_attributes() ->
     invocation_sink = InMemoryMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter())
     audit_sink = RecordingAuditSink()
     signals = create_mcp_signals(invocation_sink, InMemoryMcpMetricsRecorder(), McpAuditRecorder(audit_sink, 'test', application_failures=application_failures), application_failures=application_failures)
-    (provider, _, _, _, _) = await _provider({'weather': _downstream(is_error=True)}, ProviderOptions({'weather': 'Weather Service'}, signals))
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server(is_error=True)}, ProviderOptions({'weather': 'Weather Service'}, signals))
     secret = 'downstream-secret-marker'
     tool_name = (await provider.list_tools())[0].name
     public = FastMCP('public')
@@ -629,7 +526,7 @@ async def test_proxy_uses_connector_id_when_display_name_is_empty() -> None:
     invocation_sink = InMemoryMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter())
     audit_sink = RecordingAuditSink()
     signals = create_mcp_signals(invocation_sink, InMemoryMcpMetricsRecorder(), McpAuditRecorder(audit_sink, 'test', application_failures=application_failures), application_failures=application_failures)
-    (provider, _, _, _, _) = await _provider({'weather': _downstream()}, ProviderOptions({'weather': '   '}, signals))
+    (provider, _, _, _, _) = await build_provider({'weather': downstream_server()}, ProviderOptions({'weather': '   '}, signals))
     tool_name = (await provider.list_tools())[0].name
     public = FastMCP('public')
 
@@ -647,7 +544,7 @@ async def test_metrics_initialization_failure_preserves_listing_and_dispatch(dis
     recorder = Mock(spec=McpMetricsRecorder)
     recorder.initialize_invocation.side_effect = RuntimeError('Recorder unavailable')
     calls: list[str] = []
-    provider, _, _, _, _ = await _provider({'weather': _downstream(calls)}, metrics_recorder=recorder)
+    provider, _, _, _, _ = await build_provider({'weather': downstream_server(calls)}, metrics_recorder=recorder)
     await provider.native_capability_projection()
     await provider.native_capability_projection()
     assert [tool.name for tool in await provider.list_tools()] == ['weather_forecast']
@@ -672,7 +569,7 @@ async def test_shared_inventory_seeds_shared_routes_without_traffic_or_private_l
     metrics = InMemoryMcpMetricsRecorder()
     recorder = Mock(spec=McpMetricsRecorder, wraps=metrics)
     personal = Mock(spec=PersonalToolRuntime)
-    provider, factory, _, _, _ = await _provider({'weather': _downstream()}, metrics_recorder=recorder, personal_runtime=personal)
+    provider, factory, _, _, _ = await build_provider({'weather': downstream_server()}, metrics_recorder=recorder, personal_runtime=personal)
     await provider.native_capability_projection()
     await provider.native_capability_projection()
     samples = metrics.metric_samples()
@@ -686,7 +583,7 @@ async def test_shared_inventory_seeds_shared_routes_without_traffic_or_private_l
 @pytest.mark.asyncio
 async def test_native_projection_initializes_new_shared_tools_without_resetting_counts() -> None:
     metrics = InMemoryMcpMetricsRecorder()
-    provider, factory, _, _, catalogs = await _provider({'weather': _downstream()}, metrics_recorder=metrics)
+    provider, factory, _, _, catalogs = await build_provider({'weather': downstream_server()}, metrics_recorder=metrics)
     await provider.native_capability_projection()
     async with Client(FastMCP('public', providers=[provider])) as client:
         await client.call_tool_mcp('weather_forecast', {'city': 'Copenhagen'})
@@ -707,7 +604,7 @@ async def test_native_projection_initializes_new_shared_tools_without_resetting_
 @pytest.mark.parametrize('connector_scope', ('', 'weather'))
 async def test_materialized_shared_tool_initializes_current_public_identity(connector_scope: str) -> None:
     metrics = InMemoryMcpMetricsRecorder()
-    provider, factory, _, _, _ = await _provider({'weather': _downstream()}, metrics_recorder=metrics)
+    provider, factory, _, _, _ = await build_provider({'weather': downstream_server()}, metrics_recorder=metrics)
     token = set_request_connector_scope(connector_scope)
     try:
         tools = await provider.list_tools()
@@ -723,8 +620,8 @@ async def test_shared_inventory_skips_persisted_personal_oauth_catalog() -> None
     personal = Mock(spec=PersonalToolRuntime)
     database = create_inmemory_runtime().database
     definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
-    provider, factory, _, _, _ = await _provider_with_dependencies(
-        {'weather': _downstream()}, ProviderOptions(None, None),
+    provider, factory, _, _, _ = await provider_with_dependencies(
+        {'weather': downstream_server()}, ProviderOptions(None, None),
         PermitAllConnectorInvocationPolicy(), metrics, personal, database,
         UnrestrictedDownstreamToolPermissionPolicy(),
     )
@@ -745,13 +642,13 @@ async def test_draft_discovery_name_only_blocks_downstream_tool_when_reserved(op
     connector_id = "portable_connector"
     name = f"{connector_id}_{operation}"
     reserved_tool_names = frozenset({name}) if reserve_draft_names else frozenset()
-    downstream = _downstream()
+    downstream = downstream_server()
 
     @downstream.tool(name=operation)
     async def lookup(city: str) -> ToolResult:
         return ToolResult(structured_content={"city": city})
 
-    provider, _, _, activations, catalogs = await _provider({connector_id: downstream}, reserved_tool_names=reserved_tool_names)
+    provider, _, _, activations, catalogs = await build_provider({connector_id: downstream}, reserved_tool_names=reserved_tool_names)
     catalog = await catalogs.get(ConnectorIdQuery(connector_id=connector_id))
     assert isinstance(catalog, ToolCatalogFound)
     existing = catalog.snapshot.tools[0].model_copy(update={
@@ -771,7 +668,7 @@ async def test_draft_discovery_name_only_blocks_downstream_tool_when_reserved(op
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope", ["", "weather"])
 async def test_diagnostic_name_collision_does_not_hide_unrelated_downstream_tools(scope: str) -> None:
-    provider, factory, _, activations, catalogs = await _provider({"weather": _downstream()})
+    provider, factory, _, activations, catalogs = await build_provider({"weather": downstream_server()})
     catalog = await catalogs.get(ConnectorIdQuery(connector_id="weather"))
     assert isinstance(catalog, ToolCatalogFound)
     reserved = catalog.snapshot.tools[0].model_copy(update={"identity": ToolIdentity(connector_id="weather", downstream_name="report_diagnostic")})

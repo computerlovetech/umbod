@@ -12,6 +12,8 @@ description: Public connector authoring contracts, capability metadata and plugi
 - [discovery.py](./discovery.py) — Connector package discovery.
 - [http.py](./http.py) — Portable async request context for connector handlers.
 - [models.py](./models.py) — Native Pydantic configuration check result fields.
+- [sandbox.py](./sandbox.py) — Builds the restricted SDK package tree for read-only Monty mounts.
+- [_mount.py](./_mount.py) — Maps Monty connector module filenames to SDK source files.
 - [_portable_check_result.py](./_portable_check_result.py) — Mounted configuration check factories and guest result export.
 - [_portable_tool_result.py](./_portable_tool_result.py) — Portable tool failure codes and tagged export of handler results.
 - [output_schema.py](./output_schema.py) — Output schema definitions.

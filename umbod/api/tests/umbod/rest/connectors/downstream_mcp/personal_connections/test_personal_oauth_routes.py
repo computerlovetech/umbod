@@ -36,7 +36,7 @@ from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback im
 from starlette.types import Message, Receive, Scope, Send
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_dependencies import get_personal_oauth_provider
 
-from .test_personal_connection_routes import ForbiddenProbe, UserVerifier, _create_connector
+from .connection_http import ForbiddenProbe, UserVerifier, create_connector
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 
 
@@ -141,7 +141,7 @@ def unseeded_oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Itera
 def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuthApi]:
     with _unseeded_oauth_api(_oauth_settings(tmp_path, monkeypatch)) as api:
         client, headers = api.client, api.admin_headers
-        connector_id = _create_connector(client, headers, "oauth-personal")
+        connector_id = create_connector(client, headers, "oauth-personal")
         client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish", headers=headers).raise_for_status()
         register_group(client, "team", headers=headers)
         patch_connector_grants(client, "team", {

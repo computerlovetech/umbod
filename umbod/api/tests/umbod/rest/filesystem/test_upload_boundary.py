@@ -6,7 +6,7 @@ from fastapi import Request
 
 from umbod.rest.authentication.deps import get_caller_context
 
-from .conftest import FilesystemHttp
+from .http_support import FilesystemHttp
 from .test_content import begin_upload
 from .test_http_contract import BASE
 
@@ -16,7 +16,7 @@ def test_raw_transfer_rejects_before_consuming_request_stream(
     filesystem_http: FilesystemHttp, monkeypatch: pytest.MonkeyPatch, reason: str,
 ) -> None:
     client = filesystem_http.client
-    from .conftest import create_shared_namespace, replace_shared_access
+    from .http_support import create_shared_namespace, replace_shared_access
 
     namespace = create_shared_namespace(filesystem_http, "read_write")
     session = begin_upload(client, f"{BASE}/nodes/{namespace.root_node_id}/uploads", "file", b"x").json()

@@ -6,7 +6,7 @@ from umbod.core.persistence import Database
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.filesystem.deps import get_filesystem_database
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_file
 from .test_http_contract import BASE, BODY
 
@@ -50,7 +50,7 @@ def test_upload_cors_preflight_is_not_an_authorized_options_handler(filesystem_h
 def test_readable_directory_does_not_imply_upload_authority(
     filesystem_http: FilesystemHttp,
 ) -> None:
-    from .conftest import create_shared_namespace
+    from .http_support import create_shared_namespace
 
     client = filesystem_http.client
     namespace = create_shared_namespace(filesystem_http, "read")

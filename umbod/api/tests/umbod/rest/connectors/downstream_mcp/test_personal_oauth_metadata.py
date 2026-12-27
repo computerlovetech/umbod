@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport impo
 from umbod.core.connectors.downstream_mcp.personal.oauth.metadata import DiscoveredPersonalOAuthMetadata
 from umbod.rest.connectors.downstream_mcp.personal_oauth_metadata import get_metadata_provider
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_oauth_routes import OAuthApi, oauth_api as oauth_api
-from .test_personal_catalogue import client as client, validation_client as validation_client, payload
+from .personal_catalogue_http import client as client, validation_client as validation_client, payload
 
 
 URL = "/api/admin/connectors/mcp/personal-oauth/discovery"

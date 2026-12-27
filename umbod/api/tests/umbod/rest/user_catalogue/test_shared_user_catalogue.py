@@ -8,8 +8,8 @@ from umbod.rest.user_catalogue.dependencies import get_personal_catalogue_store_
 from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
-from tests.umbod.rest.connectors.downstream_mcp.test_routes_acceptance import (
-    _downstream_client_with_tool, connector_availability as connector_availability,
+from tests.umbod.rest.connectors.downstream_mcp.connector_http import (
+    downstream_client_with_tool, connector_availability as connector_availability,
 )
 
 
@@ -32,7 +32,7 @@ def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation
         DiscoveredServerIcon(src=icon_src),
         DiscoveredServerIcon(src="https://icons.example.test/alternate.png"),
     ) if icon_src else ()
-    client, connector_id = _downstream_client_with_tool(icons)
+    client, connector_id = downstream_client_with_tool(icons)
     assert isinstance(client.app, FastAPI)
     app = next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/me")
     monkeypatch.setitem(app.dependency_overrides, get_personal_catalogue_store_supplier, ForbiddenPersonalCatalogueStoreSupplier)

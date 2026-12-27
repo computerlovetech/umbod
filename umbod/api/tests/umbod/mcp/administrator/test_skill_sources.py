@@ -1,5 +1,3 @@
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock
@@ -8,10 +6,9 @@ from uuid import UUID, uuid4
 import pytest
 from fastmcp import Client
 
-from tests.support.skill_snapshot_persistence import configure_skill_source, skill_source_definition, skill_source_snapshot
+from tests.support.skill_snapshot_persistence import skill_source_definition
 from umbod.core.persistence import Database
 from umbod.core.skills.configuration import ConfiguredSkillSource, SkillSourceConfigurationFailure
-from umbod.core.skills.github_app_ports import GitHubAppCredentialsReader, GitHubSkillSourceGateway
 from umbod.core.skills.github_app_connections import GitHubAppConnection, GitHubAppConnectionFailure
 from umbod.core.skills.github_app_store import DatabaseGitHubAppConnections
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
@@ -20,45 +17,18 @@ from umbod.core.skills.sources import SkillImportConflict
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, transport
-from .test_application import telemetry as telemetry
 from .test_grants import verified_identity as verified_identity
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    transport,
+    telemetry as telemetry,
+)
+from tests.umbod.mcp.administrator.skill_source_support import COMMIT, reader as reader, skill_source_client
 
 
-COMMIT = "a" * 40
 TYPES = {"operation": "list_skill_source_types"}
 SOURCES = {"operation": "list_skill_sources"}
-
-
-@pytest.fixture
-def reader(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    github = AsyncMock(spec=GitHubSkillSourceGateway)
-    github.verify_access.return_value = True
-    github.read_snapshot.return_value = skill_source_snapshot(COMMIT)
-
-    @asynccontextmanager
-    async def open_reader(connections: GitHubAppCredentialsReader) -> AsyncIterator[GitHubSkillSourceGateway]:
-        yield github
-
-    monkeypatch.setattr("umbod.hosting.servers.administrator.open_github_skill_reader", open_reader)
-    return github
-
-
-@asynccontextmanager
-async def _source_client(
-    telemetry: McpTelemetryDependencies, *, administrator: bool = True,
-) -> AsyncIterator[tuple[Client[Any], str]]:
-    settings = application_settings(administrator=administrator)
-    sources: list[ConfiguredSkillSource] = []
-
-    async def provision(database: Database) -> None:
-        initial = await configure_skill_source(database)
-        updated = await DatabaseSkillSourceConfigurationStore(database).replace(initial.id, 1, skill_source_definition("release"))
-        assert isinstance(updated, ConfiguredSkillSource)
-        sources.append(updated)
-
-    async with application(settings, telemetry, provision=provision) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
-        yield client, str(sources[0].id)
 
 
 def _read(source_id: str) -> dict[str, object]:
@@ -108,7 +78,7 @@ async def test_discovery_pages_stored_source_summaries_without_configuration(
 async def test_preview_reads_saved_configuration_and_returns_only_diff_metadata_without_publishing(
     telemetry: McpTelemetryDependencies, reader: AsyncMock,
 ) -> None:
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         before = await client.call_tool("admin_inspect", {"request": _read(source_id)})
         definition = skill_source_definition("release")
         assert before.structured_content["result"]["result"] == {
@@ -138,7 +108,7 @@ async def test_preview_reads_saved_configuration_and_returns_only_diff_metadata_
 async def test_missing_and_stale_sources_are_rejected_before_github_access(
     telemetry: McpTelemetryDependencies, reader: AsyncMock,
 ) -> None:
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         missing = str(uuid4())
         for tool, request, code in (
             ("admin_inspect", _read(missing), "skill_source_not_found"),
@@ -156,7 +126,7 @@ async def test_missing_and_stale_sources_are_rejected_before_github_access(
 @pytest.mark.usefixtures("verified_identity")
 async def test_preview_sanitizes_unexpected_reader_diagnostics(telemetry: McpTelemetryDependencies, reader: AsyncMock) -> None:
     reader.read_snapshot.side_effect = RuntimeError("private GitHub diagnostic")
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         failed = await client.call_tool("admin_apply", {"request": _preview(source_id)}, raise_on_error=False)
     reader.read_snapshot.assert_awaited_once()
     assert failed.is_error and failed.structured_content is None
@@ -169,7 +139,7 @@ async def test_preview_sanitizes_unexpected_reader_diagnostics(telemetry: McpTel
 async def test_invalid_source_requests_cannot_override_stored_configuration_or_trigger_reads(
     telemetry: McpTelemetryDependencies, reader: AsyncMock,
 ) -> None:
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         for tool, request in (
             ("admin_discover", {**SOURCES, "offset": -1}),
             ("admin_discover", {**SOURCES, "limit": 0}),
@@ -209,7 +179,7 @@ async def _assert_denied(client: Client[Any], source_id: str, *, unverified: boo
 
 @pytest.mark.asyncio
 async def test_unverified_administrator_cannot_manage_sources(telemetry: McpTelemetryDependencies, reader: AsyncMock) -> None:
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         await _assert_denied(client, source_id, unverified=True)
     reader.read_snapshot.assert_not_awaited()
 
@@ -217,7 +187,7 @@ async def test_unverified_administrator_cannot_manage_sources(telemetry: McpTele
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("verified_identity")
 async def test_verified_non_administrator_cannot_manage_sources(telemetry: McpTelemetryDependencies, reader: AsyncMock) -> None:
-    async with _source_client(telemetry, administrator=False) as (client, source_id):
+    async with skill_source_client(telemetry, administrator=False) as (client, source_id):
         await _assert_denied(client, source_id, unverified=False)
     reader.read_snapshot.assert_not_awaited()
 
@@ -227,7 +197,7 @@ async def test_verified_non_administrator_cannot_manage_sources(telemetry: McpTe
 async def test_storage_recovery_distinguishes_reads_from_uncertain_preview_writes(
     telemetry: McpTelemetryDependencies, reader: AsyncMock, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         monkeypatch.setattr(DatabaseSkillSourceConfigurationStore, "list_sources", AsyncMock(return_value=SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE))
         monkeypatch.setattr(DatabaseSkillSnapshotStore, "stage_candidate_if_current", AsyncMock(return_value=SkillImportConflict.STORAGE_UNAVAILABLE))
         preview = await client.call_tool("admin_apply", {"request": _preview(source_id)}, raise_on_error=False)
@@ -248,7 +218,7 @@ async def test_storage_recovery_distinguishes_reads_from_uncertain_preview_write
 async def test_publish_requires_exact_pending_candidate_and_does_not_refetch(
     telemetry: McpTelemetryDependencies, reader: AsyncMock,
 ) -> None:
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         first = await client.call_tool("admin_apply", {"request": _preview(source_id)})
         second = await client.call_tool("admin_apply", {"request": _preview(source_id)})
         publish = {"operation": "publish_skill_source", "source_id": source_id, "candidate_id": second.structured_content["result"]["result"]["candidate_id"]}
@@ -273,7 +243,7 @@ async def test_validate_accepts_only_nonsecret_definitions_and_does_not_save(
     definition = skill_source_definition("new")
     source = definition.model_dump()
     request = {"operation": "validate_skill_source", "source": source}
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         unknown = {**request, "source": {**source, "type": "unregistered"}}
         rejected = await client.call_tool("admin_inspect", {"request": unknown}, raise_on_error=False)
         assert rejected.is_error
@@ -304,7 +274,7 @@ async def test_connection_inventory_projects_identity_without_loading_credential
     credentials = AsyncMock()
     monkeypatch.setattr(DatabaseGitHubAppConnections, "list_connections", AsyncMock(return_value=(item,)))
     monkeypatch.setattr(DatabaseGitHubAppConnections, "credentials", credentials)
-    async with _source_client(telemetry) as (client, _):
+    async with skill_source_client(telemetry) as (client, _):
         result = await client.call_tool("admin_discover", {"request": {"operation": "list_github_app_connections"}})
         assert result.structured_content["result"]["result"] == [{"id": str(item.id), "name": item.name, "repository_url": item.repository_url}]
         credentials.assert_not_awaited()
@@ -317,7 +287,7 @@ async def test_connection_inventory_storage_failure_allows_backoff(
 ) -> None:
     unavailable = AsyncMock(return_value=GitHubAppConnectionFailure.STORAGE_UNAVAILABLE)
     monkeypatch.setattr(DatabaseGitHubAppConnections, "list_connections", unavailable)
-    async with _source_client(telemetry) as (client, _):
+    async with skill_source_client(telemetry) as (client, _):
         result = await client.call_tool("admin_discover", {"request": {"operation": "list_github_app_connections"}}, raise_on_error=False)
         assert result.is_error
         assert result.meta["computerlove.tech/umbod"]["guidance"]["recovery"]["retry"] == "after_backoff"

@@ -5,17 +5,17 @@ from contextlib import AsyncExitStack
 import httpx2
 import pytest
 
-from tests.umbod.mcp.integration.test_public_app_http_client import _build_public_app
 from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.logging import OpenTelemetryJsonFormatter
 from umbod.mcp.middleware.response_metadata import RESPONSE_METADATA_KEY
+from tests.umbod.mcp.integration.public_app_support import build_public_app
 
 
 @pytest.mark.asyncio
 async def test_public_initialization_and_server_card_share_build_identity() -> None:
     async with AsyncExitStack() as runtime_resources:
-        app, token, _context, _publishing_store = await _build_public_app(runtime_resources)
+        app, token, _context, _publishing_store = await build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 card = await client.get("/.well-known/mcp/server-card.json")
@@ -44,7 +44,7 @@ async def test_public_initialization_and_server_card_share_build_identity() -> N
 async def test_invocation_log_correlates_with_generated_http_request_id(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, logger="umbod.structured")
     async with AsyncExitStack() as runtime_resources:
-        app, token, _context, _publishing_store = await _build_public_app(runtime_resources)
+        app, token, _context, _publishing_store = await build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 client.headers["Authorization"] = f"Bearer {token}"

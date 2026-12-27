@@ -1,7 +1,7 @@
 from asyncio import Event, TaskGroup, wait, wait_for
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from importlib.resources import files
@@ -21,30 +21,22 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from tests.support.portable_configuration import save_settings
-from tests.support.tool_exposure import seed_provider_exposure
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
-from fastmcp.client.transports import StreamableHttpTransport
-from fastmcp.server.auth import AccessToken, AuthProvider
+from fastmcp.server.auth import AccessToken
 from fastmcp.server.auth.providers.google import GoogleProvider
-from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from jsonschema import Draft202012Validator, FormatChecker
 from mcp.shared.exceptions import MCPError
 from mcp.types import Resource, TextContent, TextResourceContents
-from starlette.applications import Starlette
 
-from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.generators import fail_before_yield
-from tests.support.application_failures import CapturingApplicationFailures
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from tests.support.connector_plugins import SlackAdminConfiguration
 from umbod.config.connector_encryption import ConnectorCiphers
 from tests.support.configuration import in_memory_app_settings
-from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.action_reviews import ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.administrator.access import AdministratorAccess
-from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service, create_agent_credential_verifier
+from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition, OAuthConnectorDefinition, StaticBearerConnectorDefinition
@@ -53,7 +45,6 @@ from umbod.core.connectors.downstream_mcp.setup import (
 )
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, SaveConnectorDefinition
 from umbod.core.connectors.native.registry import ConnectorRegistration, InMemoryConnectorRegistry
-from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.native.setup import NativeReady, NativeSetupService
 from umbod.core.connectors.portable.draft_validation import DraftValidationReport, DraftValidationUnavailable, PortableDraftValidation
 from umbod.core.connectors.portable.drafts import (
@@ -68,7 +59,7 @@ from umbod.core.connectors.portable.managed.http_authentication import BearerPor
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.schema import (
-    CAPABILITY_DESCRIPTION_CONNECTOR_ID, MANAGED_CAPABILITY_DESCRIPTION_TABLE, MANAGED_CONNECTOR_TABLE, ManagedConnectorRow,
+    CAPABILITY_DESCRIPTION_CONNECTOR_ID, MANAGED_CAPABILITY_DESCRIPTION_TABLE,
 )
 from umbod.core.connectors.portable.setup import create_portable_setup, http_approvals, PortableSetupService, PrepareSetup, SetupFailure, SetupResult, utc_now
 from umbod.core.diagnostics import ApplicationFailureKind
@@ -80,47 +71,46 @@ from umbod.core.connectors.portable.managed.revision_application import Prepared
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
 from umbod.core.identity.portable import managed_id_from_permission_id, portable_permission_id
 from umbod.core.persistence import (
-    AllFields, Database, DatabaseSession, DeleteQuery, Equals, InsertCommand, NoFilter, PersistenceBusyError, PersistenceRuntime, Query,
-    TransactionMode, Unordered,
+    Database, DatabaseSession, DeleteQuery, Equals, InsertCommand, PersistenceBusyError, TransactionMode,
 )
 from umbod.core.publishing.factories import create_connector_publishing_store
-from umbod.core.system_settings import SettingsStorageUnavailable, SystemSettingsService, create_system_settings_service_with_defaults
-from umbod.core.system_settings.models import UpdatePortableConnectorSettings
+from umbod.core.system_settings import SettingsStorageUnavailable
 from umbod.core.tool_exposure import Exposure, ExposureMode, ProviderExposure, ProviderExposureMap
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
-from umbod.hosting.local.runtime import configure_local_runtime
-from umbod.hosting.servers.administrator import build_administrator_app
 from umbod.mcp.agent_behaviour.reservations import connector_tool_name_available
-from umbod.mcp.auth.agent_tokens import create_public_agent_auth
-from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
-from umbod.mcp.auth.group_scope import ALL_MCP_GROUPS, OneMcpGroup
+from umbod.mcp.auth.group_scope import OneMcpGroup
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
-from umbod.mcp.context import PublicAppConfig
-from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
-from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
-from umbod.mcp.public_app import build_starlette_app, create_runtime_context
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
-from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
-from umbod.mcp.settings import MCPAppSettings, MCPSettings
-from umbod.mcp.telemetry import McpTelemetryDependencies
-from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.rest.main import create_app
+from tests.umbod.mcp.portable_draft_support import (
+    CREATE,
+    SUBMIT,
+    APPLY,
+    LOCAL_OAUTH_TOKEN,
+    ISSUER,
+    AUTHOR,
+    CLIENT_ID,
+    PROXY_PATH,
+    ISSUE_TRACKER_FIXTURE,
+    SUBMISSION_FIXTURE,
+    DraftHarness,
+    draft_harness,
+    tool_payload,
+    packaged_setup_harness,
+    prepare_arguments,
+    setup_request,
+)
 
 pytestmark = pytest.mark.asyncio
 
-_CREATE = "portable_connector_create_draft"
 _SAVE = "portable_connector_save_revision"
 _VALIDATE = "portable_connector_validate_revision"
-_SUBMIT = "portable_connector_submit_revision"
 _LIST = "portable_connector_list_drafts"
 _READ = "portable_connector_read_draft"
-_APPLY = "admin_apply"
 _INSPECT = "admin_inspect"
-_ADMIN_TOOLS = {"admin_discover", _INSPECT, _APPLY}
+_ADMIN_TOOLS = {"admin_discover", _INSPECT, APPLY}
 _SETUP_INSPECTIONS = {"inspect_new", "read_setup", "recover_setup"}
-_LOCAL_OAUTH_TOKEN = "test-issued-local-oauth-token"
-_NAMES = {_CREATE, _SAVE, _VALIDATE, _SUBMIT, _LIST, _READ}
+_NAMES = {CREATE, _SAVE, _VALIDATE, SUBMIT, _LIST, _READ}
 _AUTHORING_BASE = "umbod://admin/portable-connectors"
 _AUTHORING_GUIDE = f"{_AUTHORING_BASE}/authoring"
 _SDK_REFERENCES = {
@@ -131,141 +121,21 @@ _SDK_REFERENCES = {
     "examples": "portable-examples.md",
 }
 _AUTHORING_RESOURCES = {_AUTHORING_GUIDE} | {f"{_AUTHORING_BASE}/{topic}" for topic in _SDK_REFERENCES}
-_ISSUER = "https://private-identity.example"
-_AUTHOR = "private-author-subject"
-_CLIENT_ID = "private-agent-client"
 _PRIVATE_SOURCE = "private-source-marker"
-_PROXY_PATH = "/mcp/proxies/portable-draft-scope-test"
-_FIXTURE_DIRECTORY = Path(__file__).resolve().parents[1] / "infrastructure/portable_connectors/fixtures"
-_FIXTURE = _FIXTURE_DIRECTORY / "issue_tracker.py"
-_SUBMISSION_FIXTURE = _FIXTURE_DIRECTORY / "configuration_probe.py"
-
-
-@dataclass(frozen=True)
-class _Harness:
-    app: Starlette
-    settings: SystemSettingsService
-    logs: InMemoryMcpToolInvocationLogSink
-    database: Database
-    failures: CapturingApplicationFailures
-
-    async def managed_records(self) -> list[ManagedConnectorRow]:
-        async with self.database.read_session() as session:
-            return list(await session.find_many(MANAGED_CONNECTOR_TABLE, Query(NoFilter(), AllFields(), Unordered())))
-
-    async def authoring_state(self) -> tuple[list[DraftRow], list[RevisionRow], list[ManagedConnectorRow]]:
-        async with self.database.read_session() as session:
-            drafts = list(await session.find_many(DRAFT_TABLE, Query(NoFilter(), AllFields(), Unordered())))
-            revisions = list(await session.find_many(REVISION_TABLE, Query(NoFilter(), AllFields(), Unordered())))
-        return drafts, revisions, await self.managed_records()
-
-    async def set_enabled(self, enabled: bool) -> None:
-        await self.settings.set_portable_connectors_enabled(
-            "administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=enabled),
-        )
-
-    def connect(self, token: str, path: str = "/mcp") -> Client:
-        def create_http_client(**kwargs: Any) -> httpx2.AsyncClient:
-            return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=self.app), **kwargs)
-
-        transport = StreamableHttpTransport(
-            f"http://localhost{path}", headers={"Authorization": f"Bearer {token}"},
-            httpx_client_factory=create_http_client,
-        )
-        return Client(transport, timeout=12, mode="legacy")
-
-
-def _token_claims(issuer: str, subject: str, *, administrator: bool) -> dict[str, Any]:
-    return {
-        "client_id": _CLIENT_ID, "scopes": [], "iss": issuer, "sub": subject,
-        "groups": ["umbod-admins"] if administrator else ["members"],
-    }
-
-
-class _GroupScopedTokenVerifier(StaticTokenVerifier):
-    async def verify_token(self, token: str) -> AccessToken | None:
-        verified = await super().verify_token(token)
-        if verified is None:
-            return None
-        scope = OneMcpGroup(kind="one", group_id="engineering") if token == "scoped_admin" else ALL_MCP_GROUPS
-        return GroupScopedAccessToken(**verified.model_dump(), group_scope=scope)
-
-
-@asynccontextmanager
-async def _harness(
-    monkeypatch: pytest.MonkeyPatch, *,
-    surface: Literal["administrator", "public", "proxy", "separate_public"] = "administrator",
-    mode: ExposureMode | ProviderExposureMap = "direct",
-    authentication: MCPAuthProvider | None = None,
-    configured_settings: MCPAppSettings | None = None,
-    registrations: tuple[ConnectorRegistration, ...] = (),
-) -> AsyncIterator[_Harness]:
-    persistence = await prepared_inmemory_runtime()
-    if isinstance(mode, dict):
-        await seed_provider_exposure(persistence.database, mode)
-    settings = configured_settings or MCPAppSettings(
-        mcp=MCPSettings(
-            metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None,
-            tool_exposure_default_mode=mode if isinstance(mode, str) else "direct",
-        ),
-        mcp_administrator={"hosting": "separate" if surface in {"administrator", "separate_public"} else "shared"},
-        _env_file=None,
-    )
-    logs = InMemoryMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter())
-    provider = authentication if authentication is not None else _GroupScopedTokenVerifier(tokens={
-        "admin": _token_claims(_ISSUER, _AUTHOR, administrator=True),
-        "scoped_admin": _token_claims(_ISSUER, _AUTHOR, administrator=True),
-        "member": _token_claims(_ISSUER, "member", administrator=False),
-        "former_admin": _token_claims(_ISSUER, _AUTHOR, administrator=False),
-        "other_subject": _token_claims(_ISSUER, "other-subject", administrator=True),
-        "missing_issuer": {
-            "client_id": _CLIENT_ID, "scopes": [], "sub": _AUTHOR, "groups": ["umbod-admins"],
-        },
-    })
-    failures = CapturingApplicationFailures()
-    telemetry = replace(create_configured_mcp_telemetry(settings), invocation_log_sink=logs, application_failures=failures)
-    publishing = await create_connector_publishing_store(persistence.database)
-    runtime = ConnectorRuntime(
-        connector_registrations=list(registrations), connector_tool_mappings=[],
-        connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
-        connector_publishing_store=publishing,
-    )
-    try:
-        if surface == "administrator":
-            if configured_settings is None:
-                def create_provider(_factory: MCPAuthProviderFactory, _settings: MCPAppSettings, _base_url: str) -> MCPAuthProvider:
-                    return provider
-
-                monkeypatch.setattr(MCPAuthProviderFactory, "create_for_base_url", create_provider)
-            app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry, api_base_url="")
-        else:
-            public_provider = (
-                create_public_agent_auth(provider, create_agent_credential_verifier(persistence.database))
-                if configured_settings is None else authentication or MCPAuthProviderFactory().create(settings)
-            )
-            assert public_provider is not None
-            app = await _public_app(settings, runtime, persistence, public_provider, telemetry, with_proxy=surface == "proxy")
-        service = create_system_settings_service_with_defaults(persistence.database, defaults=ConfiguredSystemSettingsDefaults(settings))
-        async with app.router.lifespan_context(app):
-            yield _Harness(app, service, logs, persistence.database, failures)
-    finally:
-        await persistence.shutdown()
-
-
 @pytest.mark.parametrize("enabled", [False, True])
 async def test_shared_and_dedicated_admin_discovery_contracts_match(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
 ) -> None:
-    async with _harness(monkeypatch) as dedicated, dedicated.connect("admin") as client:
+    async with draft_harness(monkeypatch) as dedicated, dedicated.connect("admin") as client:
         await dedicated.set_enabled(enabled)
         tools = {tool.name: tool for tool in await client.list_tools()}
         resources = {resource.uri: resource for resource in await client.list_resources()}
         templates = {template.uriTemplate: template for template in await client.list_resource_templates()}
         if enabled:
-            await _assert_authoring_guide_until_disabled(dedicated, client, resources.values(), tools[_CREATE].description)
+            await _assert_authoring_guide_until_disabled(dedicated, client, resources.values(), tools[CREATE].description)
 
     assert tools.keys() == (_ADMIN_TOOLS | _NAMES if enabled else _ADMIN_TOOLS)
-    async with _harness(monkeypatch, surface="separate_public") as public, public.connect("admin") as client:
+    async with draft_harness(monkeypatch, surface="separate_public") as public, public.connect("admin") as client:
         await public.set_enabled(enabled)
         public_tools = {tool.name for tool in await client.list_tools()}
         public_resources = {resource.uri for resource in await client.list_resources()}
@@ -274,19 +144,19 @@ async def test_shared_and_dedicated_admin_discovery_contracts_match(
             assert not _AUTHORING_RESOURCES.intersection(str(uri) for uri in public_resources)
             await _assert_authoring_guide_reads_denied(client)
 
-    async with _harness(monkeypatch, surface="public") as shared, shared.connect("admin") as client:
+    async with draft_harness(monkeypatch, surface="public") as shared, shared.connect("admin") as client:
         await shared.set_enabled(enabled)
         shared_tools = {tool.name: tool for tool in await client.list_tools()}
         shared_resources = {resource.uri: resource for resource in await client.list_resources()}
         shared_templates = {template.uriTemplate: template for template in await client.list_resource_templates()}
         if enabled:
-            await _assert_authoring_guide_until_disabled(shared, client, shared_resources.values(), shared_tools[_CREATE].description)
+            await _assert_authoring_guide_until_disabled(shared, client, shared_resources.values(), shared_tools[CREATE].description)
 
     assert tools == {name: tool for name, tool in shared_tools.items() if name not in public_tools}
     assert resources == {uri: resource for uri, resource in shared_resources.items() if uri not in public_resources}
     assert templates == {uri: template for uri, template in shared_templates.items() if uri not in public_templates}
 
-    async with _packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (_, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (_, client, _):
         local_tools = {tool.name: tool for tool in await client.list_tools() if tool.name in tools}
         assert local_tools == tools
 
@@ -295,46 +165,16 @@ async def test_shared_and_dedicated_admin_discovery_contracts_match(
 async def test_setup_state_is_shared_across_administrators(
     monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
 ) -> None:
-    async with _harness(monkeypatch, surface=surface) as harness:
+    async with draft_harness(monkeypatch, surface=surface) as harness:
         async with harness.connect("admin") as creator:
-            prepared = _payload(await creator.call_tool(_APPLY, _setup_request(_downstream_arguments())))
+            prepared = tool_payload(await creator.call_tool(APPLY, setup_request(_downstream_arguments())))
         query = {"request": {"operation": "read_setup", "setup_id": prepared["result"]["result"]["setup_id"]}}
         async with harness.connect("other_subject") as administrator:
-            read = _payload(await administrator.call_tool(_INSPECT, query))
+            read = tool_payload(await administrator.call_tool(_INSPECT, query))
             assert read["result"]["result"] == prepared["result"]["result"]
         async with harness.connect("member") as member:
             assert _ADMIN_TOOLS.isdisjoint(tool.name for tool in await member.list_tools())
             assert (await member.call_tool(_INSPECT, query, raise_on_error=False)).is_error
-
-
-async def _public_app(
-    settings: MCPAppSettings, runtime: ConnectorRuntime, persistence: PersistenceRuntime,
-    provider: AuthProvider, telemetry: McpTelemetryDependencies, *, with_proxy: bool,
-) -> Starlette:
-    if with_proxy:
-        await ConnectorDefinitionStoreService(persistence.database, CONNECTOR_DEFINITION_TABLE).save(
-            SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
-                connector_id="scope-test", display_name="Scope test", tool_name_prefix="scope_test",
-                endpoint_url="https://scope.example.test/mcp", public_path=_PROXY_PATH,
-            )),
-        )
-        await (await create_connector_publishing_store(persistence.database)).publish_connector("scope-test")
-    config = PublicAppConfig(
-        settings=settings, connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(),
-        api_base_url=None, persistence_runtime=persistence, auth_provider=provider, telemetry=telemetry,
-    )
-    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(
-        config, downstream_client_factory=await create_configured_downstream_client_factory(settings, persistence.database, ciphers=ciphers),
-        ciphers=ciphers,
-    )
-    return await build_starlette_app(context)
-
-
-def _payload(result: CallToolResult) -> dict[str, Any]:
-    assert not result.is_error
-    assert result.structured_content is not None
-    return result.structured_content
 
 
 def _failure(result: CallToolResult) -> dict[str, Any]:
@@ -348,10 +188,10 @@ def _authoring_calls(source: str, draft_id: str, revision_id: str) -> dict[str, 
     return {
         _LIST: {},
         _READ: {"draft_id": draft_id},
-        _CREATE: {"source": source},
+        CREATE: {"source": source},
         _SAVE: {"draft_id": draft_id, "expected_revision_id": revision_id, "source": source},
         _VALIDATE: revision,
-        _SUBMIT: revision,
+        SUBMIT: revision,
     }
 
 
@@ -360,12 +200,12 @@ def _authoring_calls(source: str, draft_id: str, revision_id: str) -> dict[str, 
 async def test_deployment_mode_routes_admin_tools_and_drafts(
     mode: ExposureMode, executor: str, surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with _harness(monkeypatch, surface=surface, mode=mode) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch, surface=surface, mode=mode) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         tools = {tool.name for tool in await client.list_tools()}
         assert not tools.intersection(_NAMES | _ADMIN_TOOLS)
         assert tools == {"search_tools", executor}
-        for name in (_CREATE, _APPLY):
+        for name in (CREATE, APPLY):
             assert (await _gateway_matches(client, name))[name]["executors"] == [executor]
 
 
@@ -377,21 +217,21 @@ _ADMIN_GATEWAY: ProviderExposureMap = {
 
 async def _gateway_matches(client: Client, query: str) -> dict[str, dict[str, Any]]:
     result = await client.call_tool("search_tools", {"query": query, "limit": 50})
-    return {match["tool_name"]: match for match in _payload(result)["matches"]}
+    return {match["tool_name"]: match for match in tool_payload(result)["matches"]}
 
 
 @pytest.mark.parametrize("surface", ["administrator", "public"])
 async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availability(
     monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
 ) -> None:
-    async with _harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness, harness.connect("admin") as client:
         direct = {tool.name for tool in await client.list_tools()}
         assert not direct.intersection(_ADMIN_TOOLS | _NAMES)
         assert {"search_tools", "execute_tool"} <= direct
         assert "execute_code" not in direct
-        disabled = await _gateway_matches(client, _APPLY)
+        disabled = await _gateway_matches(client, APPLY)
         assert not _NAMES.intersection(await _gateway_matches(client, "portable_connector"))
-        apply = disabled[_APPLY]
+        apply = disabled[APPLY]
         assert apply["connector_id"] == "internal:administrator"
         assert apply["executors"] == ["execute_tool"]
         assert "delete_group" not in repr(apply)
@@ -400,13 +240,13 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         assert "delete_portable_target_binding" not in repr(apply)
         assert "apply_portable_revision" not in repr(apply)
         blocked = await client.call_tool("execute_tool", {
-            "tool_name": _APPLY, "arguments": {"request": {
+            "tool_name": APPLY, "arguments": {"request": {
                 "operation": "delete_connector", "connector": {"connector_kind": "downstream_mcp", "connector_id": "reports"},
             }},
         }, raise_on_error=False)
         assert blocked.is_error
         indirect = await client.call_tool("execute_tool", {
-            "tool_name": _APPLY, "arguments": {"request": {
+            "tool_name": APPLY, "arguments": {"request": {
                 "operation": "update_connector_configuration",
                 "connector": {"connector_kind": "portable", "connector_id": f"portable:{uuid4()}"},
                 "delete_portable_target_binding": {
@@ -417,7 +257,7 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         }, raise_on_error=False)
         assert indirect.is_error
         denied = await client.call_tool("execute_tool", {
-            "tool_name": _APPLY, "arguments": {"request": {
+            "tool_name": APPLY, "arguments": {"request": {
                 "operation": "delete_group", "group_id": "ops", "expected_revision": 1,
             }},
         }, raise_on_error=False)
@@ -433,10 +273,10 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
 
         await harness.set_enabled(True)
         assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
-        enabled = await _gateway_matches(client, _APPLY)
-        assert "apply_portable_revision" in _request_operations(enabled[_APPLY]["input_schema"])
-        assert "set_connector_publication" in _request_operations(enabled[_APPLY]["input_schema"])
-        assert len(_proposal_operations(enabled[_APPLY]["input_schema"])["configure"]) == 4
+        enabled = await _gateway_matches(client, APPLY)
+        assert "apply_portable_revision" in _request_operations(enabled[APPLY]["input_schema"])
+        assert "set_connector_publication" in _request_operations(enabled[APPLY]["input_schema"])
+        assert len(_proposal_operations(enabled[APPLY]["input_schema"])["configure"]) == 4
         drafts = await _gateway_matches(client, "portable_connector")
         assert _NAMES <= drafts.keys()
         assert "connector_setup_action" not in drafts
@@ -450,10 +290,10 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
         wrong_route = await client.call_tool("execute_tool", {"tool_name": _LIST, "arguments": {}}, raise_on_error=False)
         assert wrong_route.is_error
         code = {"code": f"{_LIST}()"}
-        assert _payload(await client.call_tool("execute_code", code))["outcome"] == "success"
+        assert tool_payload(await client.call_tool("execute_code", code))["outcome"] == "success"
         records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _LIST]
         assert len(records) == 1
-        for private in (_ISSUER, _AUTHOR, _CLIENT_ID, client.transport.get_session_id()):
+        for private in (ISSUER, AUTHOR, CLIENT_ID, client.transport.get_session_id()):
             assert private not in repr(records)
         await harness.set_enabled(False)
         assert not _NAMES.intersection(await _gateway_matches(client, "portable_connector"))
@@ -464,7 +304,7 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
 async def test_administrator_gateway_denies_unprivileged_and_scoped_callers(
     monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
 ) -> None:
-    async with _harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness:
+    async with draft_harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness:
         await harness.set_enabled(True)
         async with harness.connect("member") as member:
             assert {"search_tools", "execute_tool", "execute_code"}.isdisjoint(tool.name for tool in await member.list_tools())
@@ -482,21 +322,21 @@ async def test_administrator_gateway_denies_unprivileged_and_scoped_callers(
 async def test_administrator_gateway_keeps_setup_proposals_and_caller_private(
     monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
 ) -> None:
-    async with _harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness, harness.connect("admin") as admin:
+    async with draft_harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness, harness.connect("admin") as admin:
         proposal = _downstream_arguments()
-        request = {"tool_name": _APPLY, "arguments": _setup_request(proposal)}
-        prepared = _payload(await admin.call_tool("execute_tool", request))
+        request = {"tool_name": APPLY, "arguments": setup_request(proposal)}
+        prepared = tool_payload(await admin.call_tool("execute_tool", request))
         setup_id = prepared["result"]["result"]["setup_id"]
-        invalid = _setup_request({**proposal, "unexpected": _PRIVATE_SOURCE})
-        denied = await admin.call_tool("execute_tool", {"tool_name": _APPLY, "arguments": invalid}, raise_on_error=False)
+        invalid = setup_request({**proposal, "unexpected": _PRIVATE_SOURCE})
+        denied = await admin.call_tool("execute_tool", {"tool_name": APPLY, "arguments": invalid}, raise_on_error=False)
         assert denied.is_error
-        configure = _setup_request(_prepare_arguments(portable_permission_id(uuid4()), str(uuid4())))
-        rejected = await admin.call_tool("execute_tool", {"tool_name": _APPLY, "arguments": configure}, raise_on_error=False)
+        configure = setup_request(prepare_arguments(portable_permission_id(uuid4()), str(uuid4())))
+        rejected = await admin.call_tool("execute_tool", {"tool_name": APPLY, "arguments": configure}, raise_on_error=False)
         assert rejected.is_error
-        records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _APPLY]
+        records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == APPLY]
         assert len(records) == 3
         for private in (
-            _ISSUER, _AUTHOR, _CLIENT_ID, admin.transport.get_session_id(), setup_id, _PRIVATE_SOURCE,
+            ISSUER, AUTHOR, CLIENT_ID, admin.transport.get_session_id(), setup_id, _PRIVATE_SOURCE,
             proposal["idempotency_key"], *proposal["configuration"].values(),
         ):
             assert private not in repr(records)
@@ -506,15 +346,15 @@ async def test_draft_gateway_execution_preserves_private_observation_and_authori
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     policies = {"internal:portable-authoring": ProviderExposure(groups={"umbod-admins": Exposure(mode="deferred")})}
-    async with _harness(monkeypatch, surface="public", mode=policies) as harness, harness.connect("admin") as admin:
+    async with draft_harness(monkeypatch, surface="public", mode=policies) as harness, harness.connect("admin") as admin:
         await harness.set_enabled(True)
         direct = {tool.name for tool in await admin.list_tools()}
         assert _ADMIN_TOOLS <= direct
         assert _NAMES.isdisjoint(direct)
         assert _ADMIN_TOOLS.isdisjoint(await _gateway_matches(admin, "admin"))
-        request = {"tool_name": _CREATE, "arguments": {"source": _PRIVATE_SOURCE}}
-        assert (await admin.call_tool(_CREATE, request["arguments"], raise_on_error=False)).is_error
-        created = _payload(await admin.call_tool("execute_tool", request))
+        request = {"tool_name": CREATE, "arguments": {"source": _PRIVATE_SOURCE}}
+        assert (await admin.call_tool(CREATE, request["arguments"], raise_on_error=False)).is_error
+        created = tool_payload(await admin.call_tool("execute_tool", request))
         state = await harness.authoring_state()
         assert len(state[0]) == 1
         async with harness.connect("member") as member:
@@ -522,21 +362,21 @@ async def test_draft_gateway_execution_preserves_private_observation_and_authori
         await harness.set_enabled(False)
         assert (await admin.call_tool("execute_tool", request, raise_on_error=False)).is_error
         assert await harness.authoring_state() == state
-        records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _CREATE]
+        records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == CREATE]
         assert len(records) == 1
-        for private in (_ISSUER, _AUTHOR, _CLIENT_ID, _PRIVATE_SOURCE, created["draft_id"]):
+        for private in (ISSUER, AUTHOR, CLIENT_ID, _PRIVATE_SOURCE, created["draft_id"]):
             assert private not in repr(records)
 
 
 async def test_public_mcp_does_not_expose_admin_tools_when_hosted_separately(monkeypatch: pytest.MonkeyPatch) -> None:
     async with (
-        _harness(monkeypatch, surface="separate_public", mode=_ADMIN_GATEWAY) as harness,
+        draft_harness(monkeypatch, surface="separate_public", mode=_ADMIN_GATEWAY) as harness,
         harness.connect("admin") as client,
     ):
         await harness.set_enabled(True)
         tools = {tool.name for tool in await client.list_tools()}
         assert not (_NAMES | _ADMIN_TOOLS | {"search_tools", "execute_tool", "execute_code"}) & tools
-        assert (await client.call_tool(_CREATE, {"source": "1"}, raise_on_error=False)).is_error
+        assert (await client.call_tool(CREATE, {"source": "1"}, raise_on_error=False)).is_error
         assert await harness.authoring_state() == ([], [], [])
 
 
@@ -571,19 +411,19 @@ async def test_local_dev_http_profile_and_mcp_draft_author_agree(
     shared = settings.model_copy(update={
         "mcp_administrator": settings.mcp_administrator.model_copy(update={"hosting": "shared"}),
     })
-    async with _harness(monkeypatch, surface="public", configured_settings=shared) as public, public.connect(token) as client:
+    async with draft_harness(monkeypatch, surface="public", configured_settings=shared) as public, public.connect(token) as client:
         tools = {tool.name for tool in await client.list_tools()}
         assert ("admin_discover" in tools) is simulated_admin
-        assert _CREATE not in tools
+        assert CREATE not in tools
         await public.set_enabled(True)
-        assert (_CREATE in {tool.name for tool in await client.list_tools()}) is simulated_admin
+        assert (CREATE in {tool.name for tool in await client.list_tools()}) is simulated_admin
 
-    async with _harness(monkeypatch, configured_settings=settings) as administrator, administrator.connect(token) as client:
+    async with draft_harness(monkeypatch, configured_settings=settings) as administrator, administrator.connect(token) as client:
         await administrator.set_enabled(True)
-        assert (_CREATE in {tool.name for tool in await client.list_tools()}) is simulated_admin
-        result = await client.call_tool(_CREATE, {"source": "local source"}, raise_on_error=False)
+        assert (CREATE in {tool.name for tool in await client.list_tools()}) is simulated_admin
+        result = await client.call_tool(CREATE, {"source": "local source"}, raise_on_error=False)
         if simulated_admin:
-            head = _payload(await client.call_tool(_READ, {"draft_id": _payload(result)["draft_id"]}))
+            head = tool_payload(await client.call_tool(_READ, {"draft_id": tool_payload(result)["draft_id"]}))
             assert head["head_authored_by"] == {"issuer": LOCAL_DEVELOPMENT_ISSUER, "subject": profile.json()["user"]["id"]}
         else:
             assert result.is_error
@@ -594,7 +434,7 @@ async def test_local_dev_http_profile_and_mcp_draft_author_agree(
 async def test_disabled_setting_hides_and_denies_all_authoring_tools(
     surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with _harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as client:
         await harness.set_enabled(False)
         assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
         for name, arguments in _authoring_calls("1", str(uuid4()), str(uuid4())).items():
@@ -604,7 +444,7 @@ async def test_disabled_setting_hides_and_denies_all_authoring_tools(
 
 
 async def _assert_authoring_guide_until_disabled(
-    harness: _Harness, client: Client, resources: Iterable[Resource], create_description: str | None,
+    harness: DraftHarness, client: Client, resources: Iterable[Resource], create_description: str | None,
 ) -> None:
     guide = next(resource for resource in resources if str(resource.uri) == _AUTHORING_GUIDE)
     assert guide.mime_type == "text/markdown"
@@ -644,7 +484,7 @@ async def _assert_authoring_guide_reads_denied(client: Client) -> None:
 
 
 async def test_same_administrator_session_observes_portable_drafts_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         session_id = client.transport.get_session_id()
         assert session_id is not None
         baseline = {tool.name for tool in await client.list_tools()}
@@ -655,8 +495,8 @@ async def test_same_administrator_session_observes_portable_drafts_toggle(monkey
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert tools.keys() == baseline | _NAMES
         required_fields = {
-            _CREATE: {"source"}, _SAVE: {"source", "draft_id", "expected_revision_id"},
-            _VALIDATE: {"draft_id", "revision_id"}, _SUBMIT: {"draft_id", "revision_id"},
+            CREATE: {"source"}, _SAVE: {"source", "draft_id", "expected_revision_id"},
+            _VALIDATE: {"draft_id", "revision_id"}, SUBMIT: {"draft_id", "revision_id"},
         }
         for name, fields in required_fields.items():
             schema = tools[name].input_schema
@@ -664,11 +504,11 @@ async def test_same_administrator_session_observes_portable_drafts_toggle(monkey
             assert not schema["additionalProperties"]
             for field in fields - {"source"}:
                 assert schema["properties"][field]["format"] == "uuid"
-        assert tools[_CREATE].input_schema["properties"]["source"]["maxLength"] == 65536
-        assert "UTF-8" in (tools[_CREATE].description or "")
+        assert tools[CREATE].input_schema["properties"]["source"]["maxLength"] == 65536
+        assert "UTF-8" in (tools[CREATE].description or "")
         assert "expected_revision_id" in (tools[_SAVE].description or "")
-        source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-        receipt = _payload(await client.call_tool(_CREATE, {"source": source}))
+        source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+        receipt = tool_payload(await client.call_tool(CREATE, {"source": source}))
         state = await harness.authoring_state()
 
         await harness.set_enabled(False)
@@ -681,7 +521,7 @@ async def test_same_administrator_session_observes_portable_drafts_toggle(monkey
 
 
 async def test_administrator_mcp_rejects_unauthenticated_authoring_requests(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness(monkeypatch) as harness, httpx2.AsyncClient(
+    async with draft_harness(monkeypatch) as harness, httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=harness.app), base_url="http://localhost",
         headers={"Accept": "application/json, text/event-stream"},
     ) as client:
@@ -704,10 +544,10 @@ async def test_administrator_mcp_rejects_unauthenticated_authoring_requests(monk
 async def test_administrator_mcp_denies_authoring_without_instance_wide_verified_admin_access(
     surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-    async with _harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as owner:
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with draft_harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as owner:
         await harness.set_enabled(True)
-        receipt = _payload(await owner.call_tool(_CREATE, {"source": source}))
+        receipt = tool_payload(await owner.call_tool(CREATE, {"source": source}))
         state = await harness.authoring_state()
         for token in ("member", "former_admin", "missing_issuer", "scoped_admin"):
             with subtests.test(token=token):
@@ -732,7 +572,7 @@ async def _assert_authoring_denied(client: Client, calls: dict[str, dict[str, st
 
 
 async def test_shared_mcp_hides_draft_authoring_from_authenticated_agent_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness(monkeypatch, surface="public") as harness:
+    async with draft_harness(monkeypatch, surface="public") as harness:
         await harness.set_enabled(True)
         await create_group_management(harness.database).register_group(RegisterGroup(group_id="umbod-admins"))
         credentials = create_agent_credential_service(harness.database, AdministratorAccess("umbod-admins"))
@@ -743,7 +583,7 @@ async def test_shared_mcp_hides_draft_authoring_from_authenticated_agent_credent
         async with harness.connect(issued.token.get_secret_value()) as client:
             assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
             assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
-            assert (await client.call_tool(_CREATE, {"source": "1"}, raise_on_error=False)).is_error
+            assert (await client.call_tool(CREATE, {"source": "1"}, raise_on_error=False)).is_error
         assert await harness.authoring_state() == ([], [], [])
 
 
@@ -751,14 +591,14 @@ async def test_shared_mcp_hides_draft_authoring_from_authenticated_agent_credent
 async def test_exact_revision_validation_is_offline_and_does_not_expose_source_or_actor(
     surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = _FIXTURE.read_text(encoding="utf-8")
-    async with _harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as client:
+    source = ISSUE_TRACKER_FIXTURE.read_text(encoding="utf-8")
+    async with draft_harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         private = f"# {_PRIVATE_SOURCE}\r\nimport requests\r\n"
-        original = _payload(await client.call_tool(_CREATE, {"source": private}))
+        original = tool_payload(await client.call_tool(CREATE, {"source": private}))
         assert original["source_sha256"] == sha256(private.encode()).hexdigest()
         command = {"source": source, "draft_id": original["draft_id"], "expected_revision_id": original["revision_id"]}
-        corrected = _payload(await client.call_tool(_SAVE, command))
+        corrected = tool_payload(await client.call_tool(_SAVE, command))
         state = await harness.authoring_state()
         stale = await client.call_tool(_SAVE, command, raise_on_error=False)
         guidance = _failure(stale)
@@ -772,7 +612,7 @@ async def test_exact_revision_validation_is_offline_and_does_not_expose_source_o
         assert await harness.authoring_state() == state
 
         original_result = await client.call_tool(_VALIDATE, {"draft_id": original["draft_id"], "revision_id": original["revision_id"]})
-        invalid = _payload(original_result)
+        invalid = tool_payload(original_result)
         assert invalid["revision_id"] == original["revision_id"]
         assert invalid["status"] == "invalid"
         assert invalid["diagnostics"][0]["code"] == "import_unavailable"
@@ -780,7 +620,7 @@ async def test_exact_revision_validation_is_offline_and_does_not_expose_source_o
         assert "HttpContext" in repr(original_result.content)
         assert _PRIVATE_SOURCE not in repr(original_result)
 
-        validated = _payload(await client.call_tool(_VALIDATE, {"draft_id": corrected["draft_id"], "revision_id": corrected["revision_id"]}))
+        validated = tool_payload(await client.call_tool(_VALIDATE, {"draft_id": corrected["draft_id"], "revision_id": corrected["revision_id"]}))
         assert validated["revision_id"] == corrected["revision_id"]
         assert validated["status"] == "valid"
         assert validated["checks"] == {"load": "passed", "manifest": "passed", "handler_imports": "passed", "handler_execution": "not_checked"}
@@ -788,7 +628,7 @@ async def test_exact_revision_validation_is_offline_and_does_not_expose_source_o
 
         private_records = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") in _NAMES]
         assert len(private_records) == 5
-        for forbidden in (_ISSUER, _AUTHOR, _CLIENT_ID, client.transport.get_session_id(), _PRIVATE_SOURCE, original["draft_id"], original["revision_id"], corrected["revision_id"]):
+        for forbidden in (ISSUER, AUTHOR, CLIENT_ID, client.transport.get_session_id(), _PRIVATE_SOURCE, original["draft_id"], original["revision_id"], corrected["revision_id"]):
             assert forbidden not in repr(private_records)
 
 
@@ -796,14 +636,14 @@ async def test_exact_revision_validation_is_offline_and_does_not_expose_source_o
 async def test_administrator_cannot_discover_or_author_pre_change_private_drafts(
     token: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-    async with _harness(monkeypatch) as harness, harness.connect(token) as admin:
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with draft_harness(monkeypatch) as harness, harness.connect(token) as admin:
         await harness.set_enabled(True)
         assert _NAMES <= {tool.name for tool in await admin.list_tools()}
         draft_id, revision_id = str(uuid4()), str(uuid4())
         async with harness.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.insert(DRAFT_TABLE, InsertCommand(row=DraftRow(
-                draft_id=draft_id, issuer=_ISSUER, subject=_AUTHOR, head_revision_id=revision_id,
+                draft_id=draft_id, issuer=ISSUER, subject=AUTHOR, head_revision_id=revision_id,
             )))
             await session.insert(REVISION_TABLE, InsertCommand(row=RevisionRow(
                 draft_id=draft_id, revision_id=revision_id, source=source, source_sha256=sha256(source.encode()).hexdigest(),
@@ -811,8 +651,8 @@ async def test_administrator_cannot_discover_or_author_pre_change_private_drafts
         state = await harness.authoring_state()
         legacy_calls = _authoring_calls(source, draft_id, revision_id)
         missing_calls = _authoring_calls(source, str(uuid4()), revision_id)
-        assert _payload(await admin.call_tool(_LIST, {})) == {"drafts": [], "next_after_draft_id": None}
-        for name in (_READ, _SAVE, _VALIDATE, _SUBMIT):
+        assert tool_payload(await admin.call_tool(_LIST, {})) == {"drafts": [], "next_after_draft_id": None}
+        for name in (_READ, _SAVE, _VALIDATE, SUBMIT):
             inaccessible = _failure(await admin.call_tool(name, legacy_calls[name], raise_on_error=False))
             missing = _failure(await admin.call_tool(name, missing_calls[name], raise_on_error=False))
             assert inaccessible == missing
@@ -821,53 +661,53 @@ async def test_administrator_cannot_discover_or_author_pre_change_private_drafts
 
 
 async def test_second_administrator_discovers_revises_and_submits_shared_draft(monkeypatch: pytest.MonkeyPatch) -> None:
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
     replacement = f"{source}\n# {_PRIVATE_SOURCE}\n\n"
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as creator, harness.connect("other_subject") as editor:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as creator, harness.connect("other_subject") as editor:
         await harness.set_enabled(True)
-        receipt = _payload(await creator.call_tool(_CREATE, {"source": source}))
-        page = _payload(await editor.call_tool(_LIST, {"limit": 1}))
+        receipt = tool_payload(await creator.call_tool(CREATE, {"source": source}))
+        page = tool_payload(await editor.call_tool(_LIST, {"limit": 1}))
         assert page["next_after_draft_id"] is None
         [listed] = page["drafts"]
         assert listed == {
             "draft_id": receipt["draft_id"], "visibility": "shared", "head_revision_id": receipt["revision_id"],
-            "source_sha256": receipt["source_sha256"], "created_by": {"issuer": _ISSUER, "subject": _AUTHOR},
-            "head_authored_by": {"issuer": _ISSUER, "subject": _AUTHOR}, "validation": None,
+            "source_sha256": receipt["source_sha256"], "created_by": {"issuer": ISSUER, "subject": AUTHOR},
+            "head_authored_by": {"issuer": ISSUER, "subject": AUTHOR}, "validation": None,
         }
         draft = {"draft_id": listed["draft_id"]}
-        assert _payload(await editor.call_tool(_READ, draft)) == {**listed, "source": source}
+        assert tool_payload(await editor.call_tool(_READ, draft)) == {**listed, "source": source}
 
-        revised = _payload(await editor.call_tool(_SAVE, {
+        revised = tool_payload(await editor.call_tool(_SAVE, {
             **draft, "expected_revision_id": listed["head_revision_id"], "source": replacement,
         }))
         revision = {**draft, "revision_id": revised["revision_id"]}
-        validated = _payload(await editor.call_tool(_VALIDATE, revision))
+        validated = tool_payload(await editor.call_tool(_VALIDATE, revision))
         assert validated["status"] == "valid"
-        assert _payload(await creator.call_tool(_READ, draft)) == {
+        assert tool_payload(await creator.call_tool(_READ, draft)) == {
             **listed, "head_revision_id": revised["revision_id"], "source_sha256": sha256(replacement.encode()).hexdigest(),
-            "head_authored_by": {"issuer": _ISSUER, "subject": "other-subject"}, "source": replacement,
+            "head_authored_by": {"issuer": ISSUER, "subject": "other-subject"}, "source": replacement,
             "validation": {"status": validated["status"], "profile_id": validated["profile_id"]},
         }
-        submitted = _payload(await editor.call_tool(_SUBMIT, revision))
+        submitted = tool_payload(await editor.call_tool(SUBMIT, revision))
         assert submitted["status"] == "inactive"
-        assert _payload(await creator.call_tool(_SUBMIT, revision)) == submitted
+        assert tool_payload(await creator.call_tool(SUBMIT, revision)) == submitted
         discovery_logs = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") in {_LIST, _READ}]
         assert len(discovery_logs) == 3
-        for value in (_ISSUER, _AUTHOR, "other-subject", _PRIVATE_SOURCE, receipt["draft_id"], receipt["revision_id"]):
+        for value in (ISSUER, AUTHOR, "other-subject", _PRIVATE_SOURCE, receipt["draft_id"], receipt["revision_id"]):
             assert value not in repr(discovery_logs)
 
 
 async def test_draft_list_continues_after_the_returned_draft_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         draft_ids = sorted([
-            _payload(await client.call_tool(_CREATE, {"source": source}))["draft_id"]
+            tool_payload(await client.call_tool(CREATE, {"source": source}))["draft_id"]
             for source in ("first", "second")
         ])
-        first = _payload(await client.call_tool(_LIST, {"limit": 1}))
+        first = tool_payload(await client.call_tool(_LIST, {"limit": 1}))
         assert [row["draft_id"] for row in first["drafts"]] == draft_ids[:1]
         assert first["next_after_draft_id"] == draft_ids[0]
-        last = _payload(await client.call_tool(_LIST, {"limit": 1, "after_draft_id": first["next_after_draft_id"]}))
+        last = tool_payload(await client.call_tool(_LIST, {"limit": 1, "after_draft_id": first["next_after_draft_id"]}))
         assert [row["draft_id"] for row in last["drafts"]] == draft_ids[1:]
         assert last["next_after_draft_id"] is None
 
@@ -875,7 +715,7 @@ async def test_draft_list_continues_after_the_returned_draft_id(monkeypatch: pyt
 async def test_draft_list_rejects_invalid_page_arguments(
     monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
-    async with _harness(monkeypatch) as harness:
+    async with draft_harness(monkeypatch) as harness:
         await harness.set_enabled(True)
         for arguments in ({"limit": 0}, {"limit": 101}, {"limit": True}, {"limit": "25"}, {"after_draft_id": "not-a-uuid"}):
             with subtests.test(arguments=arguments):
@@ -887,18 +727,18 @@ async def test_draft_list_rejects_invalid_page_arguments(
 
 async def test_google_verified_subject_can_author_without_an_issuer_claim(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = GoogleProvider(
-        client_id=_CLIENT_ID, client_secret="unused", base_url="http://localhost",
+        client_id=CLIENT_ID, client_secret="unused", base_url="http://localhost",
         jwt_signing_key="portable-drafts-test-signing-key",
     )
     verify = AsyncMock(return_value=AccessToken(
-        token="admin", client_id=_CLIENT_ID, scopes=provider.required_scopes,
-        claims={"sub": _AUTHOR, "groups": ["umbod-admins"]},
+        token="admin", client_id=CLIENT_ID, scopes=provider.required_scopes,
+        claims={"sub": AUTHOR, "groups": ["umbod-admins"]},
     ))
     monkeypatch.setattr(provider, "verify_token", verify)
-    async with _harness(monkeypatch, authentication=provider) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch, authentication=provider) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         assert _NAMES <= {tool.name for tool in await client.list_tools()}
-        receipt = _payload(await client.call_tool(_CREATE, {"source": "1"}))
+        receipt = tool_payload(await client.call_tool(CREATE, {"source": "1"}))
         assert receipt["draft_id"]
         assert verify.await_count > 0
 
@@ -906,7 +746,7 @@ async def test_google_verified_subject_can_author_without_an_issuer_claim(monkey
 async def test_create_rejects_bad_arguments_without_echoing_values(
     monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
-    async with _harness(monkeypatch) as harness:
+    async with draft_harness(monkeypatch) as harness:
         await harness.set_enabled(True)
         for case, arguments, expected_code in (
             ("blank", {"source": "   "}, "invalid_draft_source"),
@@ -915,23 +755,23 @@ async def test_create_rejects_bad_arguments_without_echoing_values(
         ):
             with subtests.test(case=case):
                 async with harness.connect("admin") as client:
-                    result = await client.call_tool(_CREATE, arguments, raise_on_error=False)
+                    result = await client.call_tool(CREATE, arguments, raise_on_error=False)
                 assert _failure(result)["error"]["code"] == expected_code
                 assert _PRIVATE_SOURCE not in repr(result)
                 assert await harness.authoring_state() == ([], [], [])
 
 
 async def test_administrator_and_draft_tools_are_not_exposed_on_a_connector_scoped_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness(monkeypatch, surface="proxy") as harness, harness.connect("admin") as public:
+    async with draft_harness(monkeypatch, surface="proxy") as harness, harness.connect("admin") as public:
         await harness.set_enabled(True)
         assert _NAMES <= {tool.name for tool in await public.list_tools()}
         assert any(str(resource.uri) == _AUTHORING_GUIDE for resource in await public.list_resources())
-        async with harness.connect("admin", _PROXY_PATH) as client:
+        async with harness.connect("admin", PROXY_PATH) as client:
             assert (_NAMES | _ADMIN_TOOLS).isdisjoint(tool.name for tool in await client.list_tools())
             for name, request in (
                 ("admin_discover", {"operation": "list_groups"}),
                 (_INSPECT, {"operation": "read_internal_tool_exposure", "provider": "filesystem"}),
-                (_APPLY, {"operation": "create_group", "group_id": "proxy-group"}),
+                (APPLY, {"operation": "create_group", "group_id": "proxy-group"}),
             ):
                 assert (await client.call_tool(name, {"request": request}, raise_on_error=False)).is_error
             assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
@@ -956,11 +796,11 @@ async def test_create_storage_errors_distinguish_unavailability_from_an_unexpect
     async def unavailable(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
         yield fail_before_yield(error(_PRIVATE_SOURCE))
 
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         with monkeypatch.context() as patch:
             patch.setattr(harness.database, "session", unavailable)
-            result = await client.call_tool(_CREATE, {"source": _PRIVATE_SOURCE}, raise_on_error=False)
+            result = await client.call_tool(CREATE, {"source": _PRIVATE_SOURCE}, raise_on_error=False)
         guidance = _failure(result)
         assert guidance["error"]["code"] == code
         assert guidance["operation_state"] == state
@@ -978,9 +818,9 @@ async def test_validation_storage_preflight_failure_reports_no_write_attempted(m
         raise DraftReadUnavailable(_PRIVATE_SOURCE)
 
     monkeypatch.setattr(DatabaseDraftStore, "record_validation", cannot_record)
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        receipt = _payload(await client.call_tool(_CREATE, {"source": "1"}))
+        receipt = tool_payload(await client.call_tool(CREATE, {"source": "1"}))
         revision = {"draft_id": receipt["draft_id"], "revision_id": receipt["revision_id"]}
         result = await client.call_tool(_VALIDATE, revision, raise_on_error=False)
         guidance = _failure(result)
@@ -997,9 +837,9 @@ async def test_uncertain_draft_write_requires_inspection_and_hides_storage_error
         raise DraftWriteUnconfirmed(_PRIVATE_SOURCE)
 
     monkeypatch.setattr(DatabaseDraftStore, "create", write_unconfirmed)
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        result = await client.call_tool(_CREATE, {"source": _PRIVATE_SOURCE}, raise_on_error=False)
+        result = await client.call_tool(CREATE, {"source": _PRIVATE_SOURCE}, raise_on_error=False)
         guidance = _failure(result)
         assert guidance["operation_state"] == "unknown"
         assert guidance["recovery"]["retry"] == "inspect_before_retry"
@@ -1013,9 +853,9 @@ async def test_validator_startup_failure_reports_that_validation_did_not_start(m
         yield fail_before_yield(OSError(_PRIVATE_SOURCE))
 
     monkeypatch.setattr("umbod.mcp.administrator.composition.open_portable_draft_validator", validation_unavailable)
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        receipt = _payload(await client.call_tool(_CREATE, {"source": "1"}))
+        receipt = tool_payload(await client.call_tool(CREATE, {"source": "1"}))
         result = await client.call_tool(_VALIDATE, {"draft_id": receipt["draft_id"], "revision_id": receipt["revision_id"]}, raise_on_error=False)
         guidance = _failure(result)
         assert guidance["error"]["code"] == "draft_validation_unavailable"
@@ -1034,9 +874,9 @@ async def test_validator_outage_is_a_tool_error_not_a_source_verdict(monkeypatch
         raise DraftValidationUnavailable(_PRIVATE_SOURCE)
 
     monkeypatch.setattr(PortableDraftValidation, "validate_saved_revision", validate_unavailable)
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        receipt = _payload(await client.call_tool(_CREATE, {"source": _PRIVATE_SOURCE}))
+        receipt = tool_payload(await client.call_tool(CREATE, {"source": _PRIVATE_SOURCE}))
         result = await client.call_tool(_VALIDATE, {"draft_id": receipt["draft_id"], "revision_id": receipt["revision_id"]}, raise_on_error=False)
         assert _failure(result)["error"]["code"] == "draft_validation_unavailable"
         assert _PRIVATE_SOURCE not in repr(result)
@@ -1049,18 +889,18 @@ async def test_delete_portable_connector_preserves_draft_and_revision(monkeypatc
         prompts.append(message)
         return {"value": True}
 
-    async with _harness(monkeypatch) as harness, Client(
+    async with draft_harness(monkeypatch) as harness, Client(
         harness.connect("admin").transport, elicitation_handler=elicit, timeout=10,
     ) as admin:
         await harness.set_enabled(True)
-        saved = _payload(await admin.call_tool(_CREATE, {"source": _SUBMISSION_FIXTURE.read_text(encoding="utf-8")}))
+        saved = tool_payload(await admin.call_tool(CREATE, {"source": SUBMISSION_FIXTURE.read_text(encoding="utf-8")}))
         revision = {"draft_id": saved["draft_id"], "revision_id": saved["revision_id"]}
         await admin.call_tool(_VALIDATE, revision)
-        submitted = _payload(await admin.call_tool(_SUBMIT, revision))
+        submitted = tool_payload(await admin.call_tool(SUBMIT, revision))
         connector = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
         drafts, revisions, managed = await harness.authoring_state()
         assert len(managed) == 1
-        response = await admin.call_tool(_APPLY, {"request": {"operation": "delete_connector", "connector": connector}})
+        response = await admin.call_tool(APPLY, {"request": {"operation": "delete_connector", "connector": connector}})
         assert response.structured_content == {"result": {
             "operation": "delete_connector", "result": {"connector": connector, "deleted": True},
         }}
@@ -1069,31 +909,31 @@ async def test_delete_portable_connector_preserves_draft_and_revision(monkeypatc
 
 
 async def test_administrator_submits_exact_revision_without_publishing(monkeypatch: pytest.MonkeyPatch) -> None:
-    source = f"{_SUBMISSION_FIXTURE.read_text(encoding='utf-8')}\n# {_PRIVATE_SOURCE}"
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as admin:
+    source = f"{SUBMISSION_FIXTURE.read_text(encoding='utf-8')}\n# {_PRIVATE_SOURCE}"
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as admin:
         session_id = admin.transport.get_session_id()
         assert not connector_tool_name_available("portable_connector", "submit_revision", additional_reserved_names=frozenset())
-        assert not connector_tool_name_available("another_connector", _SUBMIT, additional_reserved_names=frozenset())
+        assert not connector_tool_name_available("another_connector", SUBMIT, additional_reserved_names=frozenset())
         await harness.set_enabled(True)
 
-        saved = _payload(await admin.call_tool(_CREATE, {"source": source}))
+        saved = tool_payload(await admin.call_tool(CREATE, {"source": source}))
         revision = {"draft_id": saved["draft_id"], "revision_id": saved["revision_id"]}
-        assert _payload(await admin.call_tool(_VALIDATE, revision))["status"] == "valid"
+        assert tool_payload(await admin.call_tool(_VALIDATE, revision))["status"] == "valid"
         assert await harness.managed_records() == []
-        head = _payload(await admin.call_tool(_SAVE, {
+        head = tool_payload(await admin.call_tool(_SAVE, {
             "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
             "source": source.replace("Workspace", "Changed workspace"),
         }))
-        bad_input = await admin.call_tool(_SUBMIT, {**revision, "report": _PRIVATE_SOURCE}, raise_on_error=False)
+        bad_input = await admin.call_tool(SUBMIT, {**revision, "report": _PRIVATE_SOURCE}, raise_on_error=False)
         assert _failure(bad_input)["error"]["code"] == "invalid_arguments"
         assert _PRIVATE_SOURCE not in repr(bad_input)
 
-        submitted = _payload(await admin.call_tool(_SUBMIT, revision))
+        submitted = tool_payload(await admin.call_tool(SUBMIT, revision))
         assert submitted == {"connector_id": submitted["connector_id"], "revision_id": saved["revision_id"], "status": "inactive"}
         connector_id = managed_id_from_permission_id(submitted["connector_id"])
         assert connector_id.version == 4
         assert str(connector_id) not in revision.values()
-        assert _payload(await admin.call_tool(_SUBMIT, revision)) == submitted
+        assert tool_payload(await admin.call_tool(SUBMIT, revision)) == submitted
         records = await harness.managed_records()
         assert len(records) == 1
         row = records[0]
@@ -1103,7 +943,7 @@ async def test_administrator_submits_exact_revision_without_publishing(monkeypat
         assert row.source_sha256 == saved["source_sha256"]
         assert loads(row.configuration_schema_json)["properties"]["workspace"]["title"] == "Workspace"
         assert not {"source", "subject", "issuer", "manifest"}.intersection(row.model_dump())
-        conflict = await admin.call_tool(_SUBMIT, {**revision, "revision_id": head["revision_id"]}, raise_on_error=False)
+        conflict = await admin.call_tool(SUBMIT, {**revision, "revision_id": head["revision_id"]}, raise_on_error=False)
         guidance = _failure(conflict)
         assert guidance["error"]["code"] == "portable_submission_conflict"
         assert guidance["error"]["message"] == (
@@ -1115,49 +955,49 @@ async def test_administrator_submits_exact_revision_without_publishing(monkeypat
         assert not await publishing.is_published(submitted["connector_id"])
 
         private_logs = [
-            record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _SUBMIT
+            record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == SUBMIT
         ]
         assert private_logs
-        for forbidden in (*revision.values(), _ISSUER, _AUTHOR, _CLIENT_ID, session_id, _PRIVATE_SOURCE):
+        for forbidden in (*revision.values(), ISSUER, AUTHOR, CLIENT_ID, session_id, _PRIVATE_SOURCE):
             assert forbidden not in repr(private_logs)
 
 
 async def test_submitting_a_portable_http_revision_keeps_it_inactive(monkeypatch: pytest.MonkeyPatch) -> None:
-    source = _FIXTURE.read_text(encoding="utf-8").replace(
+    source = ISSUE_TRACKER_FIXTURE.read_text(encoding="utf-8").replace(
         'configuration={"type": "object",',
         'configuration={"type": "object", "additionalProperties": False,',
     )
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as admin:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as admin:
         await harness.set_enabled(True)
-        saved = _payload(await admin.call_tool(_CREATE, {"source": source}))
+        saved = tool_payload(await admin.call_tool(CREATE, {"source": source}))
         revision = {key: saved[key] for key in ("draft_id", "revision_id")}
-        submitted = _payload(await admin.call_tool(_SUBMIT, revision))
+        submitted = tool_payload(await admin.call_tool(SUBMIT, revision))
 
         assert submitted["revision_id"] == saved["revision_id"]
         assert submitted["status"] == "inactive"
-        assert _payload(await admin.call_tool(_SUBMIT, revision)) == submitted
+        assert tool_payload(await admin.call_tool(SUBMIT, revision)) == submitted
         published = await create_connector_publishing_store(harness.database)
         assert not await published.is_published(submitted["connector_id"])
 
 
 async def _published_revision_pair(
-    harness: _Harness, client: Client, source: str, candidate: str,
+    harness: DraftHarness, client: Client, source: str, candidate: str,
 ) -> dict[str, Any]:
-    saved = _payload(await client.call_tool(_CREATE, {"source": source}))
-    submitted = _payload(await client.call_tool(_SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
+    saved = tool_payload(await client.call_tool(CREATE, {"source": source}))
+    submitted = tool_payload(await client.call_tool(SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
     connector = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
     query = {"request": {"operation": "read_portable_revision_status", "connector": connector}}
-    updated = _payload(await client.call_tool(_SAVE, {
+    updated = tool_payload(await client.call_tool(_SAVE, {
         "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
         "source": candidate,
     }))
-    assert _payload(await client.call_tool(_INSPECT, query))["result"]["result"]["candidate_revision_id"] == "no_candidate"
+    assert tool_payload(await client.call_tool(_INSPECT, query))["result"]["result"]["candidate_revision_id"] == "no_candidate"
     publishing = await create_connector_publishing_store(harness.database)
     managed_id = managed_id_from_permission_id(submitted["connector_id"])
     await save_settings(harness.database, managed_id, {"workspace": "private-value", "mode": "preview"})
     await mark_configuration_ready(DatabaseManagedPortableReadinessStore(harness.database), managed_id)
     await publishing.publish_connector(submitted["connector_id"])
-    status = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
+    status = tool_payload(await client.call_tool(_INSPECT, query))["result"]["result"]
     assert status["active_revision_id"] == saved["revision_id"]
     assert status["candidate_revision_id"] == updated["revision_id"]
     compare = {
@@ -1178,21 +1018,21 @@ class _PortableConfiguration:
         result = await self.client.call_tool(_INSPECT, {"request": {
             "operation": "read_connector_configuration", "connector": self.connector,
         }})
-        return _payload(result)["result"]["result"]
+        return tool_payload(result)["result"]["result"]
 
     async def apply(self, desired: dict[str, Any]) -> CallToolResult:
-        return await self.client.call_tool(_APPLY, {"request": {
+        return await self.client.call_tool(APPLY, {"request": {
             "operation": "update_connector_configuration", "connector": self.connector, "desired_state": desired,
         }}, raise_on_error=False)
 
     async def patch(self, *operations: dict[str, Any]) -> dict[str, Any]:
-        return _payload(await self.apply({"operations": list(operations)}))["result"]["result"]
+        return tool_payload(await self.apply({"operations": list(operations)}))["result"]["result"]
 
 
 @asynccontextmanager
 async def _portable_configuration(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_PortableConfiguration]:
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         await register_group_instance(harness.database, "team")
         pair = await _published_revision_pair(harness, client, source, source.replace("Workspace", "New workspace"))
@@ -1235,7 +1075,7 @@ async def test_portable_empty_updates_only_read_configuration(
         inspection_fields = {"setup", "targets", "bindings_ready", "active_revision_id"}
         expected = {key: value for key, value in before.items() if key not in inspection_fields}
         for desired in ({}, {"operations": []}):
-            assert _payload(await config.apply(desired))["result"]["result"] == expected
+            assert tool_payload(await config.apply(desired))["result"]["result"] == expected
             assert await config.inspect() == before
             assert await config.events.list_after(0, 100) == events
 
@@ -1252,10 +1092,10 @@ async def test_portable_policy_does_not_activate_tool_and_description_can_be_res
         assert await config.inspect() == {**before, **updated}
         overridden = await config.patch(_OVERRIDE)
         assert overridden["capability_description"] == {"state": "overridden", "description": "Review probes", "revision": 1}
-        publication = await config.client.call_tool(_APPLY, {"request": {
+        publication = await config.client.call_tool(APPLY, {"request": {
             "operation": "set_connector_publication", "connector": config.connector, "publication_state": "unpublished",
         }})
-        assert _payload(publication)["result"]["result"] == {**overridden, "publication_state": "unpublished"}
+        assert tool_payload(publication)["result"]["result"] == {**overridden, "publication_state": "unpublished"}
         unpublished = await config.inspect()
         restored = await config.patch(_RESTORE, {**_ASK, "mode": "direct", "expected_revision": 1})
         assert restored["capability_description"] == {"state": "system", "revision": 2}
@@ -1410,40 +1250,40 @@ async def test_portable_inventory_diagnostics_and_safe_failure(
 
 @pytest.mark.parametrize("outcome", ["valid", "invalid", "http"])
 async def test_apply_portable_revision_checks_runtime_and_http_dependencies(monkeypatch: pytest.MonkeyPatch, outcome: str) -> None:
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
     candidate = source.replace(
         'raise RuntimeError("Configuration check must not run for the inactive fixture")',
         f'return ConfigurationCheckResult(valid={outcome != "invalid"})',
     )
     if outcome == "http":
         candidate = candidate.replace("http_targets={}", 'http_targets={"api": "Manage items"}')
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         pair = await _published_revision_pair(harness, client, source, candidate)
         request = {**pair, "operation": "apply_portable_revision"}
         query = {"request": {"operation": "read_portable_revision_status", "connector": pair["connector"]}}
         for field in ("http_authentication", "review_id", "approved"):
-            forged = await client.call_tool(_APPLY, {"request": {**request, field: True}}, raise_on_error=False)
+            forged = await client.call_tool(APPLY, {"request": {**request, field: True}}, raise_on_error=False)
             assert forged.is_error
-        result = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+        result = await client.call_tool(APPLY, {"request": request}, raise_on_error=False)
         assert "private-value" not in repr(result)
         assert "Configuration check must not run" not in repr(result)
-        status = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
+        status = tool_payload(await client.call_tool(_INSPECT, query))["result"]["result"]
         assert status["published"]
         if outcome == "valid":
-            assert _payload(result)["result"]["result"] == {
+            assert tool_payload(result)["result"]["result"] == {
                 "connector": pair["connector"], "active_revision_id": pair["candidate_revision_id"],
                 "previous_active_revision_id": pair["expected_active_revision_id"],
             }
             assert status["active_revision_id"] == pair["candidate_revision_id"]
-            replay = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+            replay = await client.call_tool(APPLY, {"request": request}, raise_on_error=False)
             assert _failure(replay)["error"]["code"] == "portable_active_revision_changed"
         else:
             assert status["active_revision_id"] == pair["expected_active_revision_id"]
             if outcome == "invalid":
                 assert _failure(result)["error"]["code"] == "portable_candidate_configuration_rejected"
             else:
-                handoff = _payload(result)["result"]["result"]
+                handoff = tool_payload(result)["result"]["result"]
                 assert handoff["status"] == "review_required"
                 assert "read_portable_revision_status" in handoff["next_action"]
                 assert handoff["review_url"] in repr(result.content)
@@ -1452,9 +1292,9 @@ async def test_apply_portable_revision_checks_runtime_and_http_dependencies(monk
 @pytest.mark.parametrize("decision", ["approve", "deny", "replace"])
 async def test_portable_binding_administration(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, decision: str) -> None:
     prompts: list[str] = []
-    candidate = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    candidate = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
     source = candidate.replace("http_targets={}", 'http_targets={"api": "Manage items", "other": "Other"}')
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
         pair = await _published_revision_pair(harness, client, source, candidate)
         connector = pair["connector"]
         managed = managed_id_from_permission_id(connector["connector_id"])
@@ -1467,7 +1307,7 @@ async def test_portable_binding_administration(monkeypatch: pytest.MonkeyPatch, 
         await store.put(PortableHttpAuthenticationKey(managed, UUID(revision), "other"), credential)
         await harness.set_enabled(False)
         inspection = {"request": {"operation": "read_connector_configuration", "connector": connector}}
-        report = _payload(await client.call_tool(_INSPECT, inspection))["result"]["result"]
+        report = tool_payload(await client.call_tool(_INSPECT, inspection))["result"]["result"]
         assert report["bindings_ready"] and report["active_revision_id"] == revision
         target = {"kind": "http", "target_id": "api"}
         version = str((await store.read(managed)).configured["api"].version)
@@ -1485,23 +1325,23 @@ async def test_portable_binding_administration(monkeypatch: pytest.MonkeyPatch, 
                 await store.put(key, credential)
             return {"value": decision != "deny"}
 
-        async with Client(harness.connect(_LOCAL_OAUTH_TOKEN).transport, elicitation_handler=elicit, timeout=10) as admin:
+        async with Client(harness.connect(LOCAL_OAUTH_TOKEN).transport, elicitation_handler=elicit, timeout=10) as admin:
             for patch in (
                 {"expected_binding_version": str(uuid4())}, {"expected_active_revision_id": str(uuid4())},
                 {"target": {**target, "kind": "lookup"}}, {"target": {**target, "target_id": "other"}},
             ):
                 stale_request = {**request, "delete_portable_target_binding": {**removal, **patch}}
-                stale = await admin.call_tool(_APPLY, {"request": stale_request}, raise_on_error=False)
+                stale = await admin.call_tool(APPLY, {"request": stale_request}, raise_on_error=False)
                 assert _failure(stale)["error"]["code"] == "portable_binding_changed"
             assert not prompts
-            response = await admin.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+            response = await admin.call_tool(APPLY, {"request": request}, raise_on_error=False)
         assert len(prompts) == 1 and all(value in prompts[0] for value in (version, revision, connector["connector_id"], '"api"'))
-        after = _payload(await client.call_tool(_INSPECT, inspection))["result"]["result"]
+        after = tool_payload(await client.call_tool(_INSPECT, inspection))["result"]["result"]
         assert after["targets"][1] == report["targets"][1]
         assert all(secret not in repr((report, after, prompts, response)) for secret in (_PRIVATE_SOURCE, "private.example"))
         if decision == "approve":
-            assert _payload(response)["result"]["operation"] == "update_connector_configuration"
-            assert _payload(response)["result"]["result"] == {"connector": connector, "target": target, "deleted": True}
+            assert tool_payload(response)["result"]["operation"] == "update_connector_configuration"
+            assert tool_payload(response)["result"]["result"] == {"connector": connector, "target": target, "deleted": True}
             assert not after["bindings_ready"] and after["targets"][0]["binding"] == {"status": "missing"}
         elif decision == "replace":
             assert _failure(response)["error"]["code"] == "portable_binding_changed"
@@ -1514,13 +1354,13 @@ async def test_portable_binding_administration(monkeypatch: pytest.MonkeyPatch, 
 async def test_http_revision_requires_review_without_touching_existing_binding(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, action: str,
 ) -> None:
-    candidate = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    candidate = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
     source = candidate.replace("http_targets={}", 'http_targets={"api": "Manage items"}')
     if action == "retain":
         candidate = source.replace('raise RuntimeError("Tool must not run for the inactive fixture")', 'return {"changed": "true"}')
     if action == "blocked":
         candidate = source.replace('name="probe"', 'name="other"')
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
         pair = await _published_revision_pair(harness, client, source, candidate)
         managed = managed_id_from_permission_id(pair["connector"]["connector_id"])
         ciphers = ConnectorCiphers.from_settings(settings.connector_security)
@@ -1532,8 +1372,8 @@ async def test_http_revision_requires_review_without_touching_existing_binding(
         await mark_configuration_ready(DatabaseManagedPortableReadinessStore(harness.database), managed)
         before = await bindings.read(managed)
         request = {**pair, "operation": "apply_portable_revision"}
-        result = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
-        inspection = _payload(await client.call_tool(_INSPECT, {"request": pair}))["result"]["result"]
+        result = await client.call_tool(APPLY, {"request": request}, raise_on_error=False)
+        inspection = tool_payload(await client.call_tool(_INSPECT, {"request": pair}))["result"]["result"]
         if action == "blocked":
             assert inspection["disposition"] == "blocked" and inspection["blockers"]
             assert _failure(result)["error"]["code"] == "portable_revision_blocked"
@@ -1541,7 +1381,7 @@ async def test_http_revision_requires_review_without_touching_existing_binding(
         else:
             assert inspection["disposition"] == "browser_review"
             assert inspection["http_targets"] == [{"target_id": "api", "action": action}]
-            handoff = _payload(result)["result"]["result"]
+            handoff = tool_payload(result)["result"]["result"]
             assert handoff["status"] == "review_required"
             url = urlsplit(handoff["review_url"])
             assert (url.scheme, url.netloc, url.path) == ("http", "127.0.0.1:3197", "/admin/portable-connectors")
@@ -1560,7 +1400,7 @@ async def test_http_revision_requires_review_without_touching_existing_binding(
             await client.call_tool(_SAVE, {
                 "draft_id": str(before.pin.revision.draft_id), "expected_revision_id": pair["candidate_revision_id"], "source": source,
             })
-            stale = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+            stale = await client.call_tool(APPLY, {"request": request}, raise_on_error=False)
             assert _failure(stale)["error"]["code"] == "portable_revision_apply_state_changed"
             assert "review_url" not in repr(stale)
 
@@ -1572,17 +1412,17 @@ async def test_revision_switch_unconfirmed_requires_status_readback(monkeypatch:
     ) -> None:
         raise RevisionApplyError(RevisionApplyErrorCode.WRITE_UNCONFIRMED)
 
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
     candidate = source.replace(
         'raise RuntimeError("Configuration check must not run for the inactive fixture")',
         "return ConfigurationCheckResult(valid=True)",
     )
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         pair = await _published_revision_pair(harness, client, source, candidate)
         monkeypatch.setattr(DatabaseRevisionApplicationStore, "switch", uncertain)
         request = {**pair, "operation": "apply_portable_revision"}
-        result = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+        result = await client.call_tool(APPLY, {"request": request}, raise_on_error=False)
         guidance = _failure(result)
         assert guidance["error"]["code"] == "portable_revision_apply_write_unconfirmed"
         assert guidance["recovery"]["retry"] == "inspect_before_retry"
@@ -1590,13 +1430,13 @@ async def test_revision_switch_unconfirmed_requires_status_readback(monkeypatch:
 
 
 async def test_portable_revision_review_is_offline_and_rechecks_authoring(monkeypatch: pytest.MonkeyPatch) -> None:
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         compare = await _published_revision_pair(harness, client, source, source.replace("Workspace", _PRIVATE_SOURCE))
         query = {"request": {"operation": "read_portable_revision_status", "connector": compare["connector"]}}
         result = await client.call_tool(_INSPECT, {"request": compare})
-        review = _payload(result)["result"]["result"]
+        review = tool_payload(result)["result"]["result"]
         assert review["runtime_checks"] == "not_run"
         assert review["configuration_schema_changed"]
         assert _PRIVATE_SOURCE not in repr(result)
@@ -1607,11 +1447,11 @@ async def test_portable_revision_review_is_offline_and_rechecks_authoring(monkey
         await harness.set_enabled(False)
         inspection = next(tool for tool in await client.list_tools() if tool.name == _INSPECT)
         assert "inspect_portable_revision" not in repr(inspection)
-        assert "apply_portable_revision" not in repr(next(tool for tool in await client.list_tools() if tool.name == _APPLY))
+        assert "apply_portable_revision" not in repr(next(tool for tool in await client.list_tools() if tool.name == APPLY))
         request = {**compare, "operation": "apply_portable_revision"}
-        rejected = await client.call_tool(_APPLY, {"request": request}, raise_on_error=False)
+        rejected = await client.call_tool(APPLY, {"request": request}, raise_on_error=False)
         assert _failure(rejected)["error"]["code"] == "portable_drafts_disabled"
-        disabled = _payload(await client.call_tool(_INSPECT, query))["result"]["result"]
+        disabled = tool_payload(await client.call_tool(_INSPECT, query))["result"]["result"]
         assert not disabled["authoring_enabled"]
         assert disabled["active_revision_id"] == compare["expected_active_revision_id"]
         assert disabled["candidate_revision_id"] == "no_candidate"
@@ -1622,12 +1462,12 @@ async def test_portable_revision_review_is_offline_and_rechecks_authoring(monkey
 async def test_saving_and_validating_a_new_revision_does_not_change_the_published_pin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client, harness.connect("other_subject") as editor:
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client, harness.connect("other_subject") as editor:
         await harness.set_enabled(True)
-        saved = _payload(await client.call_tool(_CREATE, {"source": source}))
+        saved = tool_payload(await client.call_tool(CREATE, {"source": source}))
         revision = {key: saved[key] for key in ("draft_id", "revision_id")}
-        submitted = _payload(await client.call_tool(_SUBMIT, revision))
+        submitted = tool_payload(await client.call_tool(SUBMIT, revision))
         publication_id = submitted["connector_id"]
         connector_id = managed_id_from_permission_id(publication_id)
         publishing = await create_connector_publishing_store(harness.database)
@@ -1636,13 +1476,13 @@ async def test_saving_and_validating_a_new_revision_does_not_change_the_publishe
         published = (await reader.read_pinned_bundle(connector_id)).source
         listed = {tool.name for tool in await client.list_tools()}
 
-        updated = _payload(await editor.call_tool(_SAVE, {
+        updated = tool_payload(await editor.call_tool(_SAVE, {
             "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
             "source": source.replace("Workspace", "Updated workspace"),
         }))
         edited_revision = {"draft_id": updated["draft_id"], "revision_id": updated["revision_id"]}
-        validation = _payload(await editor.call_tool(_VALIDATE, edited_revision))
-        conflict = _failure(await editor.call_tool(_SUBMIT, edited_revision, raise_on_error=False))
+        validation = tool_payload(await editor.call_tool(_VALIDATE, edited_revision))
+        conflict = _failure(await editor.call_tool(SUBMIT, edited_revision, raise_on_error=False))
 
         assert conflict["error"]["code"] == "portable_submission_conflict"
         assert validation["status"] == "valid"
@@ -1664,11 +1504,11 @@ async def test_saving_and_validating_a_new_revision_does_not_change_the_publishe
 async def test_submit_refuses_ineligible_revision_without_writing(
     old: str, new: str, expected_code: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8").replace(old, new)
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8").replace(old, new)
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        stored = _payload(await client.call_tool(_CREATE, {"source": source}))
-        result = await client.call_tool(_SUBMIT, {
+        stored = tool_payload(await client.call_tool(CREATE, {"source": source}))
+        result = await client.call_tool(SUBMIT, {
             "draft_id": stored["draft_id"], "revision_id": stored["revision_id"],
         }, raise_on_error=False)
         guidance = _failure(result)
@@ -1679,11 +1519,11 @@ async def test_submit_refuses_ineligible_revision_without_writing(
 
 
 async def test_unreadable_settings_hide_and_deny_cached_authoring_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         assert _NAMES <= {tool.name for tool in await client.list_tools()}
-        source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-        stored = _payload(await client.call_tool(_CREATE, {"source": source}))
+        source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+        stored = tool_payload(await client.call_tool(CREATE, {"source": source}))
         state = await harness.authoring_state()
 
         async def unavailable(_store: DatabaseSystemSettingsStore) -> Never:
@@ -1743,16 +1583,16 @@ async def test_overlapping_submissions_of_same_revision_share_one_outcome(
 
     monkeypatch.setattr(PortableDraftValidation, "validate_saved_revision", pause_validation)
     monkeypatch.setattr(DatabaseDraftStore, "read", track_read)
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as first, harness.connect("other_subject") as second:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as first, harness.connect("other_subject") as second:
         await harness.set_enabled(True)
-        source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8") if is_valid else "def broken(:\n"
-        stored = _payload(await first.call_tool(_CREATE, {"source": source}))
+        source = SUBMISSION_FIXTURE.read_text(encoding="utf-8") if is_valid else "def broken(:\n"
+        stored = tool_payload(await first.call_tool(CREATE, {"source": source}))
         revision = {key: stored[key] for key in ("draft_id", "revision_id")}
         async with TaskGroup() as calls:
-            first_call = calls.create_task(first.call_tool(_SUBMIT, revision, raise_on_error=False))
+            first_call = calls.create_task(first.call_tool(SUBMIT, revision, raise_on_error=False))
             try:
                 await wait_for(validating.wait(), timeout=5)
-                second_call = calls.create_task(second.call_tool(_SUBMIT, revision, raise_on_error=False))
+                second_call = calls.create_task(second.call_tool(SUBMIT, revision, raise_on_error=False))
                 await wait_for(second_read.wait(), timeout=5)
                 completed, _ = await wait({second_call}, timeout=0.2)
                 assert not completed
@@ -1760,7 +1600,7 @@ async def test_overlapping_submissions_of_same_revision_share_one_outcome(
                 release_validation.set()
         assert validation_count == 1
         if is_valid:
-            assert _payload(first_call.result()) == _payload(second_call.result())
+            assert tool_payload(first_call.result()) == tool_payload(second_call.result())
             assert len(await harness.managed_records()) == 1
         else:
             for call in (first_call, second_call):
@@ -1782,11 +1622,11 @@ async def test_submit_uncertain_write_reports_safe_inspection_guidance(monkeypat
         raise ManagedSubmissionWriteUnconfirmed(_PRIVATE_SOURCE)
 
     monkeypatch.setattr(DatabaseManagedConnectorStore, "submit", unconfirmed)
-    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+    source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        stored = _payload(await client.call_tool(_CREATE, {"source": source}))
-        result = await client.call_tool(_SUBMIT, {
+        stored = tool_payload(await client.call_tool(CREATE, {"source": source}))
+        result = await client.call_tool(SUBMIT, {
             "draft_id": stored["draft_id"], "revision_id": stored["revision_id"],
         }, raise_on_error=False)
         guidance = _failure(result)
@@ -1794,31 +1634,6 @@ async def test_submit_uncertain_write_reports_safe_inspection_guidance(monkeypat
         assert guidance["operation_state"] == "unknown"
         assert guidance["recovery"]["retry"] == "inspect_before_retry"
         assert _PRIVATE_SOURCE not in repr(result)
-
-
-@asynccontextmanager
-async def _packaged_setup_harness(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, enabled: bool = True, registrations: tuple[ConnectorRegistration, ...] = (),
-) -> AsyncIterator[tuple[_Harness, Client, MCPAppSettings]]:
-    settings = configure_local_runtime(tmp_path, 3197, 4371, False, log_level="INFO")
-    provider = MCPAuthProviderFactory().create(settings)
-    assert isinstance(provider, SingleTestUserOAuthProvider)
-    provider.access_tokens[_LOCAL_OAUTH_TOKEN] = AccessToken(token=_LOCAL_OAUTH_TOKEN, client_id=_CLIENT_ID, scopes=[])
-    async with _harness(
-        monkeypatch, surface="public", configured_settings=settings, authentication=provider, registrations=registrations,
-    ) as harness, harness.connect(_LOCAL_OAUTH_TOKEN) as client:
-        await harness.set_enabled(enabled)
-        yield harness, client, settings
-
-
-def _prepare_arguments(connector_id: str, revision_id: str) -> dict[str, Any]:
-    return {
-        "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": connector_id},
-        "expected_revision": revision_id, "idempotency_key": str(uuid4()),
-        "configuration": {"http_targets": [{
-            "target_id": "tracker", "origin": "HTTPS://API.example.test/", "authentication_type": "bearer",
-        }]},
-    }
 
 
 def _downstream_arguments() -> dict[str, Any]:
@@ -1836,11 +1651,6 @@ def _resolve_schema(schema: dict[str, Any], node: dict[str, Any]) -> dict[str, A
     if "$ref" in node:
         return schema["$defs"][node["$ref"].removeprefix("#/$defs/")]
     return node
-
-
-def _setup_request(proposal: dict[str, Any]) -> dict[str, Any]:
-    operation = "prepare_connector_setup" if proposal.get("operation") == "create" else "update_connector_configuration"
-    return {"request": {"operation": operation, "proposal": proposal}}
 
 
 def _request_operations(schema: dict[str, Any]) -> dict[str, Any]:
@@ -1868,14 +1678,14 @@ def _proposal_operations(schema: dict[str, Any]) -> dict[str, list[dict[str, Any
 
 
 async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert _NAMES | _ADMIN_TOOLS <= tools.keys()
-        prepare = tools[_APPLY]
+        prepare = tools[APPLY]
         status = tools[_INSPECT]
         prepare_validator = Draft202012Validator(prepare.input_schema, format_checker=FormatChecker())
         status_validator = Draft202012Validator(status.input_schema, format_checker=FormatChecker())
-        arguments = _prepare_arguments(portable_permission_id(uuid4()), str(uuid4()))
+        arguments = prepare_arguments(portable_permission_id(uuid4()), str(uuid4()))
         assert prepare.input_schema["required"] == status.input_schema["required"] == ["request"]
         operations = _proposal_operations(prepare.input_schema)
         assert set(operations) == {"create", "configure"}
@@ -1896,26 +1706,26 @@ async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.Mon
         assert set(portable["required"]) == set(portable["properties"]) == set(arguments)
         assert portable["properties"]["expected_revision"]["format"] == "uuid"
         assert "create" in prepare.description and "authorization_mode personal" in prepare.description
-        assert prepare_validator.is_valid(_setup_request(_downstream_arguments()))
+        assert prepare_validator.is_valid(setup_request(_downstream_arguments()))
         assert _SETUP_INSPECTIONS <= _request_operations(status.input_schema).keys()
         assert prepare.annotations is None
         assert status.annotations.read_only_hint is True
         assert "configure" in prepare.description
         assert "read_setup" in status.description and "recover_setup" in status.description
-        assert prepare_validator.is_valid(_setup_request(arguments))
+        assert prepare_validator.is_valid(setup_request(arguments))
         for operation, proposal in (
             ("prepare_connector_setup", arguments), ("update_connector_configuration", _downstream_arguments()),
         ):
             invalid = {"request": {"operation": operation, "proposal": proposal}}
             assert not prepare_validator.is_valid(invalid)
-            assert (await client.call_tool(_APPLY, invalid, raise_on_error=False)).is_error
+            assert (await client.call_tool(APPLY, invalid, raise_on_error=False)).is_error
         assert not prepare_validator.is_valid(arguments)
         assert not prepare_validator.is_valid({"request": arguments})
-        assert not prepare_validator.is_valid({**_setup_request(arguments), "extra": True})
-        assert not prepare_validator.is_valid(_setup_request({**arguments, "operation": "prepare_unknown"}))
-        assert not prepare_validator.is_valid(_setup_request({**arguments, "bearer_token": _PRIVATE_SOURCE}))
+        assert not prepare_validator.is_valid({**setup_request(arguments), "extra": True})
+        assert not prepare_validator.is_valid(setup_request({**arguments, "operation": "prepare_unknown"}))
+        assert not prepare_validator.is_valid(setup_request({**arguments, "bearer_token": _PRIVATE_SOURCE}))
         configuration = arguments["configuration"]
-        assert prepare_validator.is_valid(_setup_request({**arguments, "configuration": {**configuration, "settings": {"project": "team"}}}))
+        assert prepare_validator.is_valid(setup_request({**arguments, "configuration": {**configuration, "settings": {"project": "team"}}}))
         assert "Never ask for a token in chat" in (prepare.description or "")
         assert "exactly one" in (status.description or "")
         key_query = {"request": {"operation": "recover_setup", "idempotency_key": arguments["idempotency_key"]}}
@@ -1937,8 +1747,8 @@ async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.Mon
 async def test_packaged_setup_rejects_non_string_operations_privately(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtests: pytest.Subtests,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
-        for tool in (_APPLY, _INSPECT):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+        for tool in (APPLY, _INSPECT):
             for operation in ([_PRIVATE_SOURCE], {"name": _PRIVATE_SOURCE}):
                 with subtests.test(tool=tool, kind=type(operation).__name__):
                     result = await client.call_tool(tool, {"request": {"operation": operation}}, raise_on_error=False)
@@ -1949,9 +1759,9 @@ async def test_packaged_setup_rejects_non_string_operations_privately(
 
 
 async def test_packaged_setup_rejects_and_does_not_echo_input(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
-        arguments = _prepare_arguments(portable_permission_id(uuid4()), str(uuid4()))
-        prepare = next(tool for tool in await client.list_tools() if tool.name == _APPLY)
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+        arguments = prepare_arguments(portable_permission_id(uuid4()), str(uuid4()))
+        prepare = next(tool for tool in await client.list_tools() if tool.name == APPLY)
         validator = Draft202012Validator(prepare.input_schema, format_checker=FormatChecker())
         target = arguments["configuration"]["http_targets"][0]
         invalid_targets = (
@@ -1963,7 +1773,7 @@ async def test_packaged_setup_rejects_and_does_not_echo_input(monkeypatch: pytes
             *([{**target, "authentication_type": "oauth2", key: _PRIVATE_SOURCE}] for key in ("token_endpoint", "client_id", "client_secret", "scopes")),
         )
         for invalid in (
-            _prepare_arguments(str(uuid4()), str(uuid4())),
+            prepare_arguments(str(uuid4()), str(uuid4())),
             {**arguments, "expected_revision": "not-a-uuid"},
             {**arguments, "connector": {"connector_kind": "downstream_mcp"}},
             {**arguments, "connector_id": arguments["connector"]["connector_id"]},
@@ -1972,8 +1782,8 @@ async def test_packaged_setup_rejects_and_does_not_echo_input(monkeypatch: pytes
             {**arguments, "configuration": {**arguments["configuration"], "project": "team"}},
             *({**arguments, "configuration": {"http_targets": targets}} for targets in invalid_targets),
         ):
-            assert not validator.is_valid(_setup_request(invalid))
-            result = await client.call_tool(_APPLY, _setup_request(invalid), raise_on_error=False)
+            assert not validator.is_valid(setup_request(invalid))
+            result = await client.call_tool(APPLY, setup_request(invalid), raise_on_error=False)
             assert _failure(result)["error"]["code"] == "invalid_arguments"
             assert "not_started" == _failure(result)["operation_state"]
             assert _PRIVATE_SOURCE not in repr(result)
@@ -1983,7 +1793,7 @@ async def test_packaged_setup_rejects_and_does_not_echo_input(monkeypatch: pytes
 async def test_setup_inspection_reports_downstream_requirements_and_only_safe_saved_metadata(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
         await harness.set_enabled(False)
         descriptor = next(tool for tool in await client.list_tools() if tool.name == _INSPECT)
         validator = Draft202012Validator(descriptor.input_schema)
@@ -1992,7 +1802,7 @@ async def test_setup_inspection_reports_downstream_requirements_and_only_safe_sa
         }})
         new = {"request": {"operation": "inspect_new", "connector_kind": "downstream_mcp"}}
         assert validator.is_valid(new)
-        requirements = _payload(await client.call_tool(_INSPECT, new))["result"]["result"]
+        requirements = tool_payload(await client.call_tool(_INSPECT, new))["result"]["result"]
         assert requirements["prepare_operation"] == "create"
         assert requirements["required_fields"] == []
         assert set(requirements["optional_fields"]) == set(_downstream_arguments()["configuration"]) | {"authentication", "personal_oauth"}
@@ -2005,10 +1815,10 @@ async def test_setup_inspection_reports_downstream_requirements_and_only_safe_sa
         await ConnectorDefinitionStoreService(harness.database, CONNECTOR_DEFINITION_TABLE).save(
             SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
                 connector_id=connector["connector_id"], display_name="Scope test", tool_name_prefix="scope_test",
-                endpoint_url="https://scope.example.test/mcp", public_path=_PROXY_PATH,
+                endpoint_url="https://scope.example.test/mcp", public_path=PROXY_PATH,
             )),
         )
-        result = _payload(await client.call_tool(_INSPECT, existing))
+        result = tool_payload(await client.call_tool(_INSPECT, existing))
         assert Draft202012Validator(descriptor.output_schema).is_valid(result)
         assert result["result"]["result"]["setup"] == {
             "connector": connector, "authentication_type": "none", "authorization_mode": "shared",
@@ -2029,14 +1839,14 @@ async def test_installed_native_setup_handoff_and_recovery_keep_values_private(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
 ) -> None:
     registrations = (_native_registration(),)
-    async with _packaged_setup_harness(
+    async with packaged_setup_harness(
         monkeypatch, tmp_path, enabled=enabled, registrations=registrations,
     ) as (harness, client, _):
         tools = {tool.name: tool for tool in await client.list_tools()}
         reference = {"connector_kind": "native", "connector_id": "slack"}
         inspect = {"request": {"operation": "read_connector_configuration", "connector": reference}}
         assert Draft202012Validator(tools[_INSPECT].input_schema).is_valid(inspect)
-        inspected = _payload(await client.call_tool(_INSPECT, inspect))
+        inspected = tool_payload(await client.call_tool(_INSPECT, inspect))
         assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(inspected)
         metadata = inspected["result"]["result"]["setup"]
         assert metadata["connector"] == reference
@@ -2045,29 +1855,29 @@ async def test_installed_native_setup_handoff_and_recovery_keep_values_private(
             "workspace_name": False, "bot_token": True, "default_channel_id": False,
         }
         key = str(uuid4())
-        proposal = _setup_request({
+        proposal = setup_request({
             "operation": "configure", "connector": reference, "expected_revision": metadata["revision"],
             "configuration": {"settings": {"workspace_name": "suggested-workspace"}}, "idempotency_key": key,
         })
-        assert Draft202012Validator(tools[_APPLY].input_schema).is_valid(proposal)
-        prepared = await client.call_tool(_APPLY, proposal)
-        assert Draft202012Validator(tools[_APPLY].output_schema).is_valid(_payload(prepared))
-        pending = _payload(prepared)["result"]["result"]
+        assert Draft202012Validator(tools[APPLY].input_schema).is_valid(proposal)
+        prepared = await client.call_tool(APPLY, proposal)
+        assert Draft202012Validator(tools[APPLY].output_schema).is_valid(tool_payload(prepared))
+        pending = tool_payload(prepared)["result"]["result"]
         assert pending["status"] == "waiting_for_user"
         assert pending["review_url"] == f"http://127.0.0.1:3197/setup/native/{pending['setup_id']}"
         recover = {"request": {"operation": "recover_setup", "idempotency_key": key}}
         recovered = await client.call_tool(_INSPECT, recover)
-        assert _payload(recovered)["result"]["result"] == pending
+        assert tool_payload(recovered)["result"]["result"] == pending
         service = NativeSetupService(harness.database, InMemoryConnectorRegistry(registrations, ["slack"]), credential_encryption_available=True, clock=utc_now)
         saved = await service.approve(UUID(pending["setup_id"]), {
             "workspace_name": "approved-workspace", "bot_token": _PRIVATE_SOURCE, "default_channel_id": "private-channel",
         }, AuthenticatedTextCipher("test-secret"))
         assert isinstance(saved, NativeReady)
         read = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}})
-        assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(_payload(read))
-        assert _payload(read)["result"]["result"]["status"] == "ready"
+        assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(tool_payload(read))
+        assert tool_payload(read)["result"]["result"]["status"] == "ready"
         updated = await client.call_tool(_INSPECT, inspect)
-        assert _payload(updated)["result"]["result"]["setup"]["configuration_saved"] is True
+        assert tool_payload(updated)["result"]["result"]["setup"]["configuration_saved"] is True
         for value in ("suggested-workspace", "approved-workspace", _PRIVATE_SOURCE, "private-channel"):
             assert value not in repr((prepared, recovered, read, updated, harness.logs.invocation_records()))
 
@@ -2075,23 +1885,23 @@ async def test_installed_native_setup_handoff_and_recovery_keep_values_private(
 async def test_native_setup_allows_browser_entry_but_rejects_secrets_and_invalid_inputs_privately(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path, registrations=(_native_registration(),)) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path, registrations=(_native_registration(),)) as (harness, client, _):
         await harness.set_enabled(False)
         connector = {"connector_kind": "native", "connector_id": "slack"}
         inspected = await client.call_tool(_INSPECT, {"request": {"operation": "read_connector_configuration", "connector": connector}})
         request = {
-            "operation": "configure", "connector": connector, "expected_revision": _payload(inspected)["result"]["result"]["setup"]["revision"],
+            "operation": "configure", "connector": connector, "expected_revision": tool_payload(inspected)["result"]["result"]["setup"]["revision"],
             "configuration": {"settings": {}}, "idempotency_key": str(uuid4()),
         }
-        assert _payload(await client.call_tool(_APPLY, _setup_request(request)))["result"]["result"]["status"] == "waiting_for_user"
+        assert tool_payload(await client.call_tool(APPLY, setup_request(request)))["result"]["result"]["status"] == "waiting_for_user"
         for changes in (
             {"configuration": {"settings": {"bot_token": _PRIVATE_SOURCE}}},
             {"configuration": {"settings": {"workspace_name": 123}}},
             {"expected_revision": _PRIVATE_SOURCE}, {"expected_revision": "a" * 64},
             {"connector": {**connector, "connector_kind": "downstream_mcp"}}, {"operation": "create"},
         ):
-            arguments = _setup_request({**request, **changes, "idempotency_key": str(uuid4())})
-            rejected = await client.call_tool(_APPLY, arguments, raise_on_error=False)
+            arguments = setup_request({**request, **changes, "idempotency_key": str(uuid4())})
+            rejected = await client.call_tool(APPLY, arguments, raise_on_error=False)
             assert _failure(rejected)["operation_state"] == "not_started"
             assert _PRIVATE_SOURCE not in repr(rejected)
         assert _PRIVATE_SOURCE not in repr(harness.logs.invocation_records())
@@ -2100,20 +1910,20 @@ async def test_native_setup_allows_browser_entry_but_rejects_secrets_and_invalid
 async def test_settings_only_setup_uses_inspected_revision_without_exposing_suggestions(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
-        draft = _payload(await client.call_tool(_CREATE, {"source": _SUBMISSION_FIXTURE.read_text(encoding="utf-8")}))
-        submitted = _payload(await client.call_tool(_SUBMIT, {key: draft[key] for key in ("draft_id", "revision_id")}))
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
+        draft = tool_payload(await client.call_tool(CREATE, {"source": SUBMISSION_FIXTURE.read_text(encoding="utf-8")}))
+        submitted = tool_payload(await client.call_tool(SUBMIT, {key: draft[key] for key in ("draft_id", "revision_id")}))
         reference = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
-        inspected = _payload(await client.call_tool(_INSPECT, {"request": {
+        inspected = tool_payload(await client.call_tool(_INSPECT, {"request": {
             "operation": "read_connector_configuration", "connector": reference,
         }}))["result"]["result"]["setup"]
         assert set(inspected["missing_required_settings"]) == {"workspace", "mode"}
         assert inspected["eligible_target_ids"] == inspected["replaceable_target_ids"] == []
-        proposal = await client.call_tool(_APPLY, _setup_request({
+        proposal = await client.call_tool(APPLY, setup_request({
             "operation": "configure", "connector": inspected["connector"], "expected_revision": inspected["active_revision_id"],
             "configuration": {"settings": {"workspace": "review-only"}}, "idempotency_key": str(uuid4()),
         }))
-        assert _payload(proposal)["result"]["result"]["status"] == "waiting_for_user"
+        assert tool_payload(proposal)["result"]["result"]["status"] == "waiting_for_user"
         assert "review-only" not in repr(proposal)
 
 
@@ -2121,42 +1931,42 @@ async def test_packaged_setup_proposes_oauth2_from_declarations_without_acceptin
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     target = {"description": "Read issues", "authentication": "oauth2", "scopes": ["issues:read"]}
-    source = _FIXTURE.read_text(encoding="utf-8").replace(
+    source = ISSUE_TRACKER_FIXTURE.read_text(encoding="utf-8").replace(
         '"Read and create project issues"', repr(target),
     ).replace('configuration={"type": "object",', 'configuration={"type": "object", "additionalProperties": False,')
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
-        saved = _payload(await client.call_tool(_CREATE, {"source": source}))
-        submitted = _payload(await client.call_tool(_SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
-        arguments = _prepare_arguments(submitted["connector_id"], submitted["active_revision_id"])
-        inspected = _payload(await client.call_tool(_INSPECT, {"request": {
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
+        saved = tool_payload(await client.call_tool(CREATE, {"source": source}))
+        submitted = tool_payload(await client.call_tool(SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
+        arguments = prepare_arguments(submitted["connector_id"], submitted["active_revision_id"])
+        inspected = tool_payload(await client.call_tool(_INSPECT, {"request": {
             "operation": "read_connector_configuration", "connector": arguments["connector"],
         }}))["result"]["result"]["setup"]
         assert inspected["http_targets"] == submitted["http_targets"] == [{**target, "target_id": "tracker", "token_headers": {}}]
-        rejected = await client.call_tool(_APPLY, _setup_request(arguments), raise_on_error=False)
+        rejected = await client.call_tool(APPLY, setup_request(arguments), raise_on_error=False)
         assert _failure(rejected)["operation_state"] == "not_started"
         arguments["configuration"]["http_targets"][0]["authentication_type"] = "oauth2"
-        prepared = await client.call_tool(_APPLY, _setup_request(arguments))
-        assert _payload(prepared)["result"]["result"]["status"] == "waiting_for_user"
+        prepared = await client.call_tool(APPLY, setup_request(arguments))
+        assert tool_payload(prepared)["result"]["result"]["status"] == "waiting_for_user"
 
 
 async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_binding(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    source = _FIXTURE.read_text(encoding="utf-8").replace(
+    source = ISSUE_TRACKER_FIXTURE.read_text(encoding="utf-8").replace(
         'configuration={"type": "object",',
         'configuration={"type": "object", "additionalProperties": False,',
     )
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
-        saved = _payload(await client.call_tool(_CREATE, {"source": source}))
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
+        saved = tool_payload(await client.call_tool(CREATE, {"source": source}))
         revision = {key: saved[key] for key in ("draft_id", "revision_id")}
-        submission = await client.call_tool(_SUBMIT, revision)
-        submitted = _payload(submission)
+        submission = await client.call_tool(SUBMIT, revision)
+        submitted = tool_payload(submission)
         assert submitted["active_revision_id"] == submitted["revision_id"] == saved["revision_id"]
         assert submitted["eligible_target_ids"] == ["tracker"]
         text = next(block.text for block in submission.content if isinstance(block, TextContent))
         reference = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
         inspect = {"request": {"operation": "read_connector_configuration", "connector": reference}}
-        current = _payload(await client.call_tool(_INSPECT, inspect))["result"]["result"]["setup"]
+        current = tool_payload(await client.call_tool(_INSPECT, inspect))["result"]["result"]["setup"]
         assert current["connector"] == reference
         assert current["active_revision_id"] == submitted["active_revision_id"]
         assert current["missing_target_ids"] == current["eligible_target_ids"] == ["tracker"]
@@ -2169,28 +1979,28 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         assert f"Current active_revision_id: {submitted['active_revision_id']}" in text
         assert "Eligible target IDs: tracker" in text
 
-        arguments = _prepare_arguments(submitted["connector_id"], submitted["active_revision_id"])
+        arguments = prepare_arguments(submitted["connector_id"], submitted["active_revision_id"])
         arguments["configuration"]["settings"] = {"project": "suggested-project"}
-        prepared = await client.call_tool(_APPLY, _setup_request(arguments))
-        assert _payload(prepared)["result"]["operation"] == "update_connector_configuration"
-        pending = _payload(prepared)["result"]["result"]
+        prepared = await client.call_tool(APPLY, setup_request(arguments))
+        assert tool_payload(prepared)["result"]["operation"] == "update_connector_configuration"
+        pending = tool_payload(prepared)["result"]["result"]
         assert pending["status"] == "waiting_for_user"
         assert pending["review_url"] == f"http://127.0.0.1:3197/setup/{pending['setup_id']}"
         assert pending["review_url"] in repr(prepared.content)
         assert "do not poll continuously" in repr(prepared.content)
         retrieved = await client.call_tool(_INSPECT, {"request": {"operation": "recover_setup", "idempotency_key": arguments["idempotency_key"]}})
-        assert _payload(retrieved)["result"] == {"operation": "recover_setup", "result": pending}
+        assert tool_payload(retrieved)["result"] == {"operation": "recover_setup", "result": pending}
         target = arguments["configuration"]["http_targets"][0]
         normalized = {**arguments["configuration"], "http_targets": [{**target, "origin": "https://api.example.test"}]}
-        repeat = await client.call_tool(_APPLY, _setup_request({**arguments, "configuration": normalized}))
-        assert _payload(repeat) == _payload(prepared)
+        repeat = await client.call_tool(APPLY, setup_request({**arguments, "configuration": normalized}))
+        assert tool_payload(repeat) == tool_payload(prepared)
 
         await harness.set_enabled(False)
         other_kind = {**_downstream_arguments(), "idempotency_key": arguments["idempotency_key"]}
-        conflict = await client.call_tool(_APPLY, _setup_request(other_kind), raise_on_error=False)
+        conflict = await client.call_tool(APPLY, setup_request(other_kind), raise_on_error=False)
         assert _failure(conflict)["error"]["code"] == "connector_setup_idempotency_conflict"
         for tool, request in (
-            (_APPLY, _setup_request(arguments)),
+            (APPLY, setup_request(arguments)),
             (_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}}),
             (_INSPECT, {"request": {"operation": "recover_setup", "idempotency_key": arguments["idempotency_key"]}}),
         ):
@@ -2215,8 +2025,8 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
             origin=corrected_origin, authentication_type="bearer", bearer_token=_PRIVATE_SOURCE,
         )}), {"project": "corrected-project"}, check_runtime)
         ready = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}})
-        assert _payload(ready)["result"]["operation"] == "read_setup"
-        assert _payload(ready)["result"]["result"] == {key: value for key, value in pending.items() if key != "review_url"} | {"status": "ready"}
+        assert tool_payload(ready)["result"]["operation"] == "read_setup"
+        assert tool_payload(ready)["result"]["result"] == {key: value for key, value in pending.items() if key != "review_url"} | {"status": "ready"}
         assert "published or tested" in repr(ready.content)
         assert corrected_origin not in repr(ready)
         assert "corrected-project" not in repr(ready)
@@ -2227,19 +2037,19 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
 
         with monkeypatch.context() as patch:
             patch.setattr(AuthenticatedTextCipher, "decrypt", reject_decryption)
-            reread_submission = _payload(await client.call_tool(_SUBMIT, revision))
+            reread_submission = tool_payload(await client.call_tool(SUBMIT, revision))
         inspected = await client.call_tool(_INSPECT, inspect)
-        saved_setup = _payload(inspected)["result"]["result"]["setup"]
+        saved_setup = tool_payload(inspected)["result"]["result"]["setup"]
         assert saved_setup["configuration_saved"]
         assert saved_setup["bound_target_ids"] == saved_setup["replaceable_target_ids"] == ["tracker"]
         assert saved_setup["missing_target_ids"] == saved_setup["eligible_target_ids"] == []
         assert all(value not in repr(inspected) for value in (corrected_origin, "corrected-project", _PRIVATE_SOURCE))
         await harness.set_enabled(False)
-        assert _payload(await client.call_tool(_INSPECT, inspect))["result"]["result"]["setup"] == "not_available"
+        assert tool_payload(await client.call_tool(_INSPECT, inspect))["result"]["result"]["setup"] == "not_available"
         await harness.set_enabled(True)
         assert reread_submission == {**submitted, "eligible_target_ids": []}
         monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: descriptor.marker)
-        saved_target, = _payload(inspected)["result"]["result"]["targets"]
+        saved_target, = tool_payload(inspected)["result"]["result"]["targets"]
         removal = {"request": {
             "operation": "update_connector_configuration", "connector": reference,
             "delete_portable_target_binding": {
@@ -2247,26 +2057,26 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
                 "expected_binding_version": saved_target["binding"]["version"],
             },
         }}
-        handoff = _payload(await client.call_tool(_APPLY, removal))["result"]
+        handoff = tool_payload(await client.call_tool(APPLY, removal))["result"]
         assert handoff["operation"] == "update_connector_configuration"
         identifier = handoff["result"]["interaction_id"]
         assert handoff["result"]["review_url"] == f"http://127.0.0.1:3197/api/admin/action-reviews/{identifier}/review"
-        assert _payload(await client.call_tool(_APPLY, removal))["result"] == handoff
+        assert tool_payload(await client.call_tool(APPLY, removal))["result"] == handoff
         await create_action_reviews(harness.database).decide_gui(
             UUID(identifier), ReviewActor(subject="reviewer", issuer="example"), ReviewDecision.APPROVE,
             operation="delete_portable_target_binding",
         )
         attention = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}})
-        assert _payload(attention)["result"]["result"]["status"] == "needs_attention"
-        assert _payload(attention)["result"]["result"]["reason"] == "binding_changed"
+        assert tool_payload(attention)["result"]["result"]["status"] == "needs_attention"
+        assert tool_payload(attention)["result"]["result"]["reason"] == "binding_changed"
         assert "Never replace a binding without explicit user intent" in repr(attention.content)
         assert corrected_origin not in repr(attention)
-        private_logs = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") in {_APPLY, _INSPECT}]
+        private_logs = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") in {APPLY, _INSPECT}]
         assert private_logs
-        for forbidden in (identifier, pending["review_url"], pending["setup_id"], target["origin"], arguments["idempotency_key"], _CLIENT_ID, _PRIVATE_SOURCE):
+        for forbidden in (identifier, pending["review_url"], pending["setup_id"], target["origin"], arguments["idempotency_key"], CLIENT_ID, _PRIVATE_SOURCE):
             assert forbidden not in repr(private_logs)
         receipt = await client.call_tool(_INSPECT, {"request": {"operation": "read_interaction", "interaction_id": identifier}})
-        review = _payload(receipt)["result"]["result"]
+        review = tool_payload(receipt)["result"]["result"]
         assert review["operation"] == "delete_portable_target_binding" and review["status"] == "completed"
         assert review["receipt"] == {"connector": reference, "target": saved_target["target"], "deleted": True}
 
@@ -2277,14 +2087,14 @@ async def test_packaged_setup_unreadable_switch_is_not_a_missing_receipt(
     async def unavailable(_store: DatabaseSystemSettingsStore) -> Never:
         raise SettingsStorageUnavailable()
 
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
         monkeypatch.setattr(DatabaseSystemSettingsStore, "read", unavailable)
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert _ADMIN_TOOLS <= tools.keys()
-        assert "http_targets" not in repr(tools[_APPLY])
-        prepared = await client.call_tool(_APPLY, _setup_request(_downstream_arguments()))
-        read = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": _payload(prepared)["result"]["result"]["setup_id"]}})
-        assert _payload(read)["result"]["result"] == _payload(prepared)["result"]["result"]
+        assert "http_targets" not in repr(tools[APPLY])
+        prepared = await client.call_tool(APPLY, setup_request(_downstream_arguments()))
+        read = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": tool_payload(prepared)["result"]["result"]["setup_id"]}})
+        assert tool_payload(read)["result"]["result"] == tool_payload(prepared)["result"]["result"]
         result = await client.call_tool(_INSPECT, {"request": {"operation": "recover_setup", "idempotency_key": str(uuid4())}}, raise_on_error=False)
         assert _failure(result)["error"]["code"] == "connector_setup_unavailable"
 
@@ -2294,7 +2104,7 @@ async def _assert_admin_without_setup(client: Client) -> None:
     assert _ADMIN_TOOLS <= tools.keys()
     assert _NAMES.isdisjoint(tools)
     inspections = _request_operations(tools[_INSPECT].input_schema)
-    changes = _request_operations(tools[_APPLY].input_schema)
+    changes = _request_operations(tools[APPLY].input_schema)
     assert "read_group_permissions" in inspections
     assert "update_group_permissions" in changes
     assert _SETUP_INSPECTIONS.isdisjoint(inspections)
@@ -2305,7 +2115,7 @@ async def _assert_admin_without_setup(client: Client) -> None:
 async def test_packaged_setup_hides_portable_operations_and_returns_same_denial_as_missing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, settings):
         key_query = {"request": {"operation": "recover_setup", "idempotency_key": str(uuid4())}}
         missing = _failure(await client.call_tool(_INSPECT, key_query, raise_on_error=False))
         assert missing["error"]["code"] == "connector_setup_not_found"
@@ -2313,14 +2123,14 @@ async def test_packaged_setup_hides_portable_operations_and_returns_same_denial_
         async with harness.connect(settings.mcp.test_bearer_token) as bundled:
             await _assert_admin_without_setup(bundled)
             assert _failure(await bundled.call_tool(_INSPECT, key_query, raise_on_error=False)) == missing
-            denied = await bundled.call_tool(_APPLY, _setup_request(_downstream_arguments()), raise_on_error=False)
+            denied = await bundled.call_tool(APPLY, setup_request(_downstream_arguments()), raise_on_error=False)
             assert _failure(denied) == missing
 
         await harness.set_enabled(False)
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert _ADMIN_TOOLS <= tools.keys()
         assert _NAMES.isdisjoint(tools)
-        assert "http_targets" not in repr(tools[_APPLY])
+        assert "http_targets" not in repr(tools[APPLY])
         output = Draft202012Validator(tools[_INSPECT].output_schema)
         setup = {"setup_id": str(uuid4()), "expires_at": "2030-01-01T00:00:00Z"}
         attention = {**setup, "status": "needs_attention", "next_action": "Inspect configuration."}
@@ -2328,11 +2138,11 @@ async def test_packaged_setup_hides_portable_operations_and_returns_same_denial_
             assert output.is_valid({"result": {"operation": operation, "result": {**setup, "status": "ready"}}})
             assert output.is_valid({"result": {"operation": operation, "result": {**attention, "reason": "expired"}}})
             assert not output.is_valid({"result": {"operation": operation, "result": {**attention, "reason": "binding_changed"}}})
-        schema = tools[_APPLY].input_schema
+        schema = tools[APPLY].input_schema
         assert set(_proposal_operations(schema)) == {"create", "configure"}
         validator = Draft202012Validator(schema, format_checker=FormatChecker())
-        assert validator.is_valid(_setup_request(_downstream_arguments()))
-        assert not validator.is_valid(_setup_request(_prepare_arguments(portable_permission_id(uuid4()), str(uuid4()))))
+        assert validator.is_valid(setup_request(_downstream_arguments()))
+        assert not validator.is_valid(setup_request(prepare_arguments(portable_permission_id(uuid4()), str(uuid4()))))
         assert _failure(await client.call_tool(_INSPECT, key_query, raise_on_error=False)) == missing
 
 
@@ -2343,7 +2153,7 @@ async def test_packaged_setup_rejects_scoped_or_different_administrator(
     original = SingleTestUserOAuthProvider.verify_token
 
     async def verify(provider: SingleTestUserOAuthProvider, bearer: str) -> AccessToken:
-        lookup = _LOCAL_OAUTH_TOKEN if bearer == foreign_token else bearer
+        lookup = LOCAL_OAUTH_TOKEN if bearer == foreign_token else bearer
         verified = await original(provider, lookup)
         assert verified is not None
         if bearer != foreign_token:
@@ -2354,7 +2164,7 @@ async def test_packaged_setup_rejects_scoped_or_different_administrator(
         return GroupScopedAccessToken(**verified.model_dump(), group_scope=OneMcpGroup(kind="one", group_id="engineering"))
 
     monkeypatch.setattr(SingleTestUserOAuthProvider, "verify_token", verify)
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
         key_query = {"request": {"operation": "recover_setup", "idempotency_key": str(uuid4())}}
         missing = _failure(await client.call_tool(_INSPECT, key_query, raise_on_error=False))
         async with harness.connect(foreign_token) as denied:
@@ -2364,7 +2174,7 @@ async def test_packaged_setup_rejects_scoped_or_different_administrator(
             else:
                 await _assert_admin_without_setup(denied)
                 assert _failure(await denied.call_tool(_INSPECT, key_query, raise_on_error=False)) == missing
-            rejected = await denied.call_tool(_APPLY, {"request": {
+            rejected = await denied.call_tool(APPLY, {"request": {
                 "operation": "check_connector_setup", "expected_revision": "opaque",
                 "connector": {"connector_kind": "downstream_mcp", "connector_id": "undisclosed"},
             }}, raise_on_error=False)
@@ -2372,27 +2182,27 @@ async def test_packaged_setup_rejects_scoped_or_different_administrator(
 
 
 async def test_downstream_handoff_recovers_without_portable_authoring(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
         await harness.set_enabled(False)
         arguments = _downstream_arguments()
-        prepared = await client.call_tool(_APPLY, _setup_request(arguments))
-        assert _payload(prepared)["result"]["operation"] == "prepare_connector_setup"
-        pending = _payload(prepared)["result"]["result"]
+        prepared = await client.call_tool(APPLY, setup_request(arguments))
+        assert tool_payload(prepared)["result"]["operation"] == "prepare_connector_setup"
+        pending = tool_payload(prepared)["result"]["result"]
         assert pending["status"] == "waiting_for_user"
         assert pending["review_url"] == f"http://127.0.0.1:3197/setup/mcp/{pending['setup_id']}"
         assert pending["review_url"] in repr(prepared.content)
         assert "do not poll continuously" in repr(prepared.content)
-        repeat = await client.call_tool(_APPLY, _setup_request(arguments))
-        assert _payload(repeat) == _payload(prepared)
+        repeat = await client.call_tool(APPLY, setup_request(arguments))
+        assert tool_payload(repeat) == tool_payload(prepared)
         renamed = {**arguments["configuration"], "display_name": "Other"}
-        changed = await client.call_tool(_APPLY, _setup_request({**arguments, "configuration": renamed}), raise_on_error=False)
+        changed = await client.call_tool(APPLY, setup_request({**arguments, "configuration": renamed}), raise_on_error=False)
         assert _failure(changed)["error"]["code"] == "connector_setup_idempotency_conflict"
         for query in (
             {"operation": "read_setup", "setup_id": pending["setup_id"]},
             {"operation": "recover_setup", "idempotency_key": arguments["idempotency_key"]},
         ):
             read = await client.call_tool(_INSPECT, {"request": query})
-            assert _payload(read)["result"] == {"operation": query["operation"], "result": pending}
+            assert tool_payload(read)["result"] == {"operation": query["operation"], "result": pending}
         logs = repr(harness.logs.invocation_records())
         for private in (*arguments["configuration"].values(), arguments["idempotency_key"], pending["setup_id"]):
             assert private not in logs
@@ -2403,16 +2213,16 @@ async def test_downstream_handoff_recovers_without_portable_authoring(monkeypatc
 async def test_downstream_create_prefills_only_known_fields(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (harness, client, _):
-        tool = next(tool for tool in await client.list_tools() if tool.name == _APPLY)
+    async with packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (harness, client, _):
+        tool = next(tool for tool in await client.list_tools() if tool.name == APPLY)
         service = DownstreamSetupService(harness.database, clock=utc_now)
         for configuration in (
             {}, {"display_name": "Tracker"}, {"authentication": {"auth_type": "none"}},
             {"authentication": {"auth_type": "static_bearer", "header_type": "custom"}},
         ):
-            arguments = _setup_request({**_downstream_arguments(), "configuration": configuration})
+            arguments = setup_request({**_downstream_arguments(), "configuration": configuration})
             assert Draft202012Validator(tool.input_schema).is_valid(arguments)
-            result = _payload(await client.call_tool(_APPLY, arguments))
+            result = tool_payload(await client.call_tool(APPLY, arguments))
             assert Draft202012Validator(tool.output_schema).is_valid(result)
             review = await service.browser_review(UUID(result["result"]["result"]["setup_id"]))
             assert isinstance(review, PendingDownstreamSetup)
@@ -2426,19 +2236,19 @@ async def test_downstream_create_prefills_only_known_fields(
 async def test_downstream_configure_reviews_explicit_changes_and_closes_on_concurrent_edit(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path, enabled=enabled) as (harness, client, _):
         tools = {tool.name: tool for tool in await client.list_tools()}
         definitions = ConnectorDefinitionStoreService(harness.database, CONNECTOR_DEFINITION_TABLE)
         definition = StaticBearerConnectorDefinition(
             connector_id="tracker", display_name="Private name", tool_name_prefix="private_prefix",
-            endpoint_url="https://private.example.test/mcp", public_path=_PROXY_PATH,
+            endpoint_url="https://private.example.test/mcp", public_path=PROXY_PATH,
             header_type="custom", custom_header_name="X-Private-Header",
         )
         await definitions.save(SaveConnectorDefinition(definition=definition))
         reference = {"connector_kind": "downstream_mcp", "connector_id": "tracker"}
         inspected = await client.call_tool(_INSPECT, {"request": {"operation": "read_connector_configuration", "connector": reference}})
         assert "private" not in repr(inspected).lower()
-        metadata = _payload(inspected)["result"]["result"]["setup"]
+        metadata = tool_payload(inspected)["result"]["result"]["setup"]
         assert metadata["header_type"] == "custom"
         assert metadata["credential_actions"] == ["preserve", "replace", "remove"]
         service = DownstreamSetupService(harness.database, clock=utc_now)
@@ -2448,10 +2258,10 @@ async def test_downstream_configure_reviews_explicit_changes_and_closes_on_concu
             {"credential_action": "replace", "authentication": {"auth_type": "static_bearer", "header_type": "basic"}},
             {"credential_action": "remove", "authentication": {"auth_type": "none"}},
         ):
-            arguments = _setup_request({**base, "idempotency_key": str(uuid4()), "configuration": configuration})
-            assert Draft202012Validator(tools[_APPLY].input_schema).is_valid(arguments)
-            prepared = _payload(await client.call_tool(_APPLY, arguments))
-            assert Draft202012Validator(tools[_APPLY].output_schema).is_valid(prepared)
+            arguments = setup_request({**base, "idempotency_key": str(uuid4()), "configuration": configuration})
+            assert Draft202012Validator(tools[APPLY].input_schema).is_valid(arguments)
+            prepared = tool_payload(await client.call_tool(APPLY, arguments))
+            assert Draft202012Validator(tools[APPLY].output_schema).is_valid(prepared)
             setup_id = prepared["result"]["result"]["setup_id"]
             review = await service.browser_review(UUID(setup_id))
             assert isinstance(review, PendingDownstreamSetup)
@@ -2459,30 +2269,30 @@ async def test_downstream_configure_reviews_explicit_changes_and_closes_on_concu
             assert review.credential_action == configuration.get("credential_action", "preserve")
         await definitions.save(SaveConnectorDefinition(definition=definition.model_copy(update={"display_name": "Changed"})))
         read = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": setup_id}})
-        assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(_payload(read))
-        assert _payload(read)["result"]["result"]["reason"] == "configuration_changed"
-        assert "review_url" not in _payload(read)["result"]["result"]
+        assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(tool_payload(read))
+        assert tool_payload(read)["result"]["result"]["reason"] == "configuration_changed"
+        assert "review_url" not in tool_payload(read)["result"]["result"]
 
 
 @pytest.mark.parametrize("mode", ["shared", "personal"])
 async def test_downstream_oauth_restricts_configuration(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: Literal["shared", "personal"],
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
         await ConnectorDefinitionStoreService(harness.database, CONNECTOR_DEFINITION_TABLE).save(
             SaveConnectorDefinition(definition=OAuthConnectorDefinition(
                 connector_id="tracker", display_name="Tracker", tool_name_prefix="tracker", authorization_mode=mode,
-                endpoint_url="https://tracker.example.test/mcp", public_path=_PROXY_PATH,
+                endpoint_url="https://tracker.example.test/mcp", public_path=PROXY_PATH,
             )),
         )
         reference = {"connector_kind": "downstream_mcp", "connector_id": "tracker"}
-        inspected = _payload(await client.call_tool(_INSPECT, {"request": {
+        inspected = tool_payload(await client.call_tool(_INSPECT, {"request": {
             "operation": "read_connector_configuration", "connector": reference,
         }}))["result"]["result"]["setup"]
         assert inspected["credential_actions"] == (["preserve"] if mode == "shared" else [])
         assert ("personal_oauth" in inspected) == (mode == "personal")
         for configuration in ({"display_name": "Renamed"}, {"credential_action": "remove", "authentication": {"auth_type": "none"}}):
-            result = await client.call_tool(_APPLY, _setup_request({
+            result = await client.call_tool(APPLY, setup_request({
                 "operation": "configure", "connector": reference, "expected_revision": inspected["revision"],
                 "idempotency_key": str(uuid4()), "configuration": configuration,
             }), raise_on_error=False)
@@ -2492,7 +2302,7 @@ async def test_downstream_oauth_restricts_configuration(
 async def test_downstream_configure_rejects_mismatched_actions_before_preparation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
         base = {
             "operation": "configure", "connector": {"connector_kind": "downstream_mcp", "connector_id": "tracker"},
             "expected_revision": "a" * 64, "idempotency_key": str(uuid4()), "configuration": {},
@@ -2506,15 +2316,15 @@ async def test_downstream_configure_rejects_mismatched_actions_before_preparatio
             {"configuration": {"credential_action": "replace", "authentication": {**static, "header_type": "custom"}}},
             {"configuration": {"credential_action": "replace", "authentication": {**static, "token": _PRIVATE_SOURCE}}},
         ):
-            result = await client.call_tool(_APPLY, _setup_request({**base, **overrides}), raise_on_error=False)
+            result = await client.call_tool(APPLY, setup_request({**base, **overrides}), raise_on_error=False)
             assert _failure(result)["error"]["code"] == "invalid_arguments"
             assert _PRIVATE_SOURCE not in repr(result)
 
 
 async def test_downstream_setup_rejects_invalid_auth_and_secrets_privately(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
         tools = {tool.name: tool for tool in await client.list_tools()}
-        validator = Draft202012Validator(tools[_APPLY].input_schema, format_checker=FormatChecker())
+        validator = Draft202012Validator(tools[APPLY].input_schema, format_checker=FormatChecker())
         for fields in (
             {"authentication_type": "none"}, {"authorization_mode": "shared"}, {"bearer_token": _PRIVATE_SOURCE},
             {"authentication": {"auth_type": "static_bearer", "token": _PRIVATE_SOURCE}},
@@ -2528,9 +2338,9 @@ async def test_downstream_setup_rejects_invalid_auth_and_secrets_privately(monke
         ):
             request = _downstream_arguments()
             request["configuration"].update(fields)
-            arguments = _setup_request(request)
+            arguments = setup_request(request)
             assert not validator.is_valid(arguments)
-            result = await client.call_tool(_APPLY, arguments, raise_on_error=False)
+            result = await client.call_tool(APPLY, arguments, raise_on_error=False)
             assert _failure(result)["error"]["code"] == "invalid_arguments"
             assert _failure(result)["operation_state"] == "not_started"
             assert _PRIVATE_SOURCE not in repr(result)
@@ -2541,11 +2351,11 @@ async def test_downstream_setup_rejects_invalid_auth_and_secrets_privately(monke
 async def test_generic_downstream_status_preserves_registration_without_live_evidence(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: Literal["shared", "personal"],
 ) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
         await harness.set_enabled(False)
         tools = {tool.name: tool for tool in await client.list_tools()}
-        arguments = _setup_request(_downstream_arguments())
-        pending = _payload(await client.call_tool(_APPLY, arguments))["result"]["result"]
+        arguments = setup_request(_downstream_arguments())
+        pending = tool_payload(await client.call_tool(APPLY, arguments))["result"]["result"]
         async with harness.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await register_setup_in_session(
                 session, UUID(pending["setup_id"]), "tracker", mode,
@@ -2553,8 +2363,8 @@ async def test_generic_downstream_status_preserves_registration_without_live_evi
                 saved_policy_revision="saved" if mode == "personal" else "",
             )
         read = await client.call_tool(_INSPECT, {"request": {"operation": "read_setup", "setup_id": pending["setup_id"]}})
-        assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(_payload(read))
-        result = _payload(read)["result"]["result"]
+        assert Draft202012Validator(tools[_INSPECT].output_schema).is_valid(tool_payload(read))
+        result = tool_payload(read)["result"]["result"]
         assert result["status"] == "registered"
         assert result["connector_id"] == "tracker" and result["authorization_mode"] == mode
         if mode == "personal":
@@ -2562,18 +2372,18 @@ async def test_generic_downstream_status_preserves_registration_without_live_evi
             assert result["saved_policy_revision"] == "saved"
         assert "review_url" not in result
         assert "does not confirm OAuth completion, account connection, discovery or publication" in repr(read.content)
-        assert _payload(await client.call_tool(_APPLY, arguments))["result"]["result"] == result
+        assert tool_payload(await client.call_tool(APPLY, arguments))["result"]["result"] == result
 
 
 async def test_deleted_downstream_setup_does_not_offer_review(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (harness, client, _):
         arguments = _downstream_arguments()
-        pending = _payload(await client.call_tool(_APPLY, _setup_request(arguments)))["result"]["result"]
+        pending = tool_payload(await client.call_tool(APPLY, setup_request(arguments)))["result"]["result"]
         async with harness.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await register_setup_in_session(session, UUID(pending["setup_id"]), "tracker", "shared")
             await close_deleted_setups_in_session(session, "tracker")
         read = await client.call_tool(_INSPECT, {"request": {"operation": "recover_setup", "idempotency_key": arguments["idempotency_key"]}})
-        result = _payload(read)["result"]["result"]
+        result = tool_payload(read)["result"]["result"]
         assert result["status"] == "needs_attention" and result["reason"] == "deleted"
         assert "review_url" not in result
         assert result["next_action"] in repr(read.content)
@@ -2586,9 +2396,9 @@ async def test_packaged_setup_uncertain_prepare_requires_status_read_before_retr
         return SetupFailure("write_unconfirmed")
 
     monkeypatch.setattr(PortableSetupService, "prepare", unconfirmed)
-    async with _packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
-        arguments = _setup_request(_prepare_arguments(portable_permission_id(uuid4()), str(uuid4())))
-        result = await client.call_tool(_APPLY, arguments, raise_on_error=False)
+    async with packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
+        arguments = setup_request(prepare_arguments(portable_permission_id(uuid4()), str(uuid4())))
+        result = await client.call_tool(APPLY, arguments, raise_on_error=False)
     failure = _failure(result)
     assert failure["operation_state"] == "unknown"
     assert failure["recovery"]["retry"] == "inspect_before_retry"

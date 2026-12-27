@@ -1,6 +1,5 @@
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -21,16 +20,13 @@ from umbod.core.connectors.portable.ports import (
 )
 from umbod.core.connectors.portable.targets import SandboxBindings
 
+from umbod_sdk.connectors._mount import PORTABLE_SDK_MOUNT_FILES as PORTABLE_SDK_MOUNT_FILES
+from umbod_sdk.connectors.sandbox import materialize_portable_sdk
+
 from .bindings import SDK_V2_INVOKE, MontyBindings
 
 
 _SDK_DIRECTORY = "/sdk"
-PORTABLE_SDK_MOUNT_FILES = {
-    "__init__.py": "declaration.py",
-    "http.py": "http.py",
-    "_portable_check_result.py": "_portable_check_result.py",
-    "_portable_tool_result.py": "_portable_tool_result.py",
-}
 PORTABLE_LIMITS: ResourceLimits = {
     "max_feed_duration_secs": 5,
     "max_memory": 32_000_000,
@@ -49,15 +45,9 @@ _EXPORT_CONFIGURATION_CHECK = (
 
 @contextmanager
 def portable_sdk_mount() -> Iterator[MountDir]:
-    sdk_sources = files("umbod_sdk.connectors")
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        package = root / "umbod_sdk"
-        connectors = package / "connectors"
-        connectors.mkdir(parents=True)
-        (package / "__init__.py").touch()
-        for mounted_name, source_name in PORTABLE_SDK_MOUNT_FILES.items():
-            (connectors / mounted_name).write_bytes(sdk_sources.joinpath(source_name).read_bytes())
+        materialize_portable_sdk(root)
         with MountDir(
             host_path=root, virtual_path=_SDK_DIRECTORY, mode="read-only"
         ) as mount:

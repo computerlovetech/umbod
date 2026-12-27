@@ -4,11 +4,11 @@ import pytest
 
 from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
-from tests.umbod.rest.connectors.portable.test_portable_connector_routes import (
+from tests.umbod.rest.connectors.portable.admin_http import (
     PortableAdmin,
-    _changes,
-    _headers,
-    _portable_admin,
+    configuration_changes,
+    actor_headers,
+    seeded_portable_admin,
     settings as settings,
 )
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
@@ -18,10 +18,10 @@ from umbod.rest.settings import APISettings
 
 @pytest.fixture
 def published_portable(settings: APISettings) -> Iterator[PortableAdmin]:
-    with _portable_admin(settings, additional_operation="secondary") as admin:
+    with seeded_portable_admin(settings, additional_operation="secondary") as admin:
         client = admin.client
-        headers = _headers("umbod-admins")
-        client.put(admin.url, headers=headers, json=_changes(admin)).raise_for_status()
+        headers = actor_headers("umbod-admins")
+        client.put(admin.url, headers=headers, json=configuration_changes(admin)).raise_for_status()
         client.post(f"{admin.connector_url}/publish", headers=headers).raise_for_status()
         client.patch(admin.tools_url, headers=headers, json={"operations": [
             activate("tool", "probe", "enabled"),
@@ -32,7 +32,7 @@ def published_portable(settings: APISettings) -> Iterator[PortableAdmin]:
 
 def test_portable_tool_grant_exposes_only_the_granted_tool(published_portable: PortableAdmin) -> None:
     client = published_portable.client
-    headers = _headers("umbod-admins")
+    headers = actor_headers("umbod-admins")
     permission_id = portable_permission_id(published_portable.connector_id)
     register_group(client, "readers", headers=headers)
     patch_connector_grants(client, "readers", {"capabilities": [{
@@ -40,7 +40,7 @@ def test_portable_tool_grant_exposes_only_the_granted_tool(published_portable: P
         "permission_status": "enabled",
     }]}, headers=headers)
 
-    response = client.get("/api/me/connectors", headers=_headers("readers"))
+    response = client.get("/api/me/connectors", headers=actor_headers("readers"))
 
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
@@ -58,7 +58,7 @@ def test_portable_tool_grant_exposes_only_the_granted_tool(published_portable: P
             "output_schema": {"status": "absent"},
         }],
     }]
-    denied = client.get("/api/me/connectors", headers=_headers("ungranted"))
+    denied = client.get("/api/me/connectors", headers=actor_headers("ungranted"))
     assert denied.status_code == 200
     assert denied.json()["connectors"] == []
 
@@ -69,8 +69,8 @@ def test_portable_connector_grant_tracks_activation_and_availability(
 ) -> None:
     admin = published_portable
     client = admin.client
-    headers = _headers("umbod-admins")
-    reader = _headers("readers")
+    headers = actor_headers("umbod-admins")
+    reader = actor_headers("readers")
     register_group(client, "readers", headers=headers)
     patch_connector_grants(client, "readers", {"connectors": [{
         "connector_id": portable_permission_id(admin.connector_id), "permission_status": "enabled",

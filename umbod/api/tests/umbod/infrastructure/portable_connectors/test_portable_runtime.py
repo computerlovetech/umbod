@@ -31,7 +31,7 @@ from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle
 from umbod.core.connectors.portable.managed.readiness import PortablePinnedInventoryUnsupported, prepare_portable_bundle
 from umbod.core.connectors.portable.ports import PortableExecutionTimeout, PortableSession
-from umbod.core.connectors.portable.targets import HttpBinding, SandboxBindings, TargetRegistry, http_target
+from umbod.core.connectors.portable.targets import HttpBinding, InvocationBindings, SandboxBindings, TargetRegistry, http_target
 from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, MontyPortableSandbox, portable_sdk_mount
 from umbod.infrastructure.portable_connectors.bindings import HTTP_BINDING, PORTABLE_BINDINGS
 
@@ -497,6 +497,46 @@ async def test_invalid_invocation_is_rejected_before_transport(
     assert not transport.requests
 
 
+async def test_dispatch_is_isolated_between_connectors_with_identical_handler_ids(runtime: PortableConnectorRuntime) -> None:
+    original = await runtime.prepare(_source("greeting.py"))
+    other = await runtime.prepare(_source("greeting.py").replace(
+        'if configuration["prefix"]:', 'if not configuration["prefix"]:',
+    ).replace(' + ", " + ', ' + "! " + ') + """
+@connector.tool(name="add", description="Add a key.", input_schema={})
+async def add(*, configuration: dict, context: HttpContext) -> str:
+    return "added"
+""")
+    configuration = {"prefix": "Hello"}
+    assert not (await runtime.check_configuration(other, configuration)).valid
+    assert (await runtime.check_configuration(original, configuration)).valid
+    assert await runtime.invoke_tool(other, "greet", configuration, {"name": "Ada"}) == "Hello! Ada"
+    assert await runtime.invoke_tool(other, "add", configuration, {}) == "added"
+    with pytest.raises(PortableExecutionError, match="Unknown portable connector operation"):
+        await runtime.invoke_tool(original, "add", configuration, {})
+    assert await runtime.invoke_tool(original, "greet", configuration, {"name": "Ada"}) == "Hello, Ada"
+
+
+async def test_sandbox_keeps_original_handler_after_duplicate_and_rejects_absent_id(sandbox: MontyPortableSandbox) -> None:
+    source = _source("greeting.py") + """
+async def replacement(*, configuration: dict, context: HttpContext, name: str) -> str:
+    return "replacement"
+
+try:
+    connector.tool(name="greet", description="Replace greeting.", input_schema={})(replacement)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Duplicate registration succeeded")
+"""
+    async with sandbox.open(source, InvocationBindings().sandbox) as session:
+        manifest = await session.manifest()
+        assert isinstance(manifest, dict)
+        arguments = {"configuration": {"prefix": "Hello"}, "name": "Ada"}
+        assert await session.run(manifest["tools"][0]["handler_id"], arguments) == "Hello, Ada"
+        with pytest.raises(PortableExecutionError, match=r"^Portable connector execution failed[.]$"):
+            await session.run("tool:add", arguments)
+
+
 async def test_preparation_rejects_non_manifest(runtime: PortableConnectorRuntime) -> None:
     with pytest.raises(PortableExecutionError, match="Invalid portable connector manifest"):
         await runtime.prepare(_source("greeting.py") + "\nconnector.manifest = lambda: {'manifest_version': True}")
@@ -533,6 +573,27 @@ async def test_invalid_check_result_is_sanitized(runtime: PortableConnectorRunti
 
     with pytest.raises(PortableExecutionError, match=r"^Invalid portable configuration check result$"):
         await runtime.check_configuration(prepared, {"prefix": "Hello"})
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["True", "False", "{'valid': True, 'message': None, 'field_messages': {}}", "ConfigurationCheckResult()"],
+)
+async def test_mounted_check_export_rejects_non_sdk_results(sandbox: MontyPortableSandbox, expression: str) -> None:
+    source = _source("greeting.py").replace("return ConfigurationCheckResult.valid()", f"return {expression}") + """
+class ConfigurationCheckResult:
+    def __init__(self) -> None:
+        self.valid = True
+        self.message = None
+        self.field_messages = {}
+"""
+    async with sandbox.open(source, InvocationBindings().sandbox) as session:
+        manifest = await session.manifest()
+        assert isinstance(manifest, dict)
+        result = await session.run_configuration_check(
+            manifest["configuration_check_handler_id"], {"configuration": {"prefix": "Hello"}},
+        )
+        assert result is None
 
 
 async def test_unexpected_sdk_result_field_fails_the_check(isolated_runtime: PortableConnectorRuntime) -> None:

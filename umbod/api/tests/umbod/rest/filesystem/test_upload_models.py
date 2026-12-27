@@ -3,7 +3,7 @@ from pydantic import ValidationError
 
 from umbod.rest.filesystem.models import SameOriginAuthorization, SingleUploadTransfer
 
-from .conftest import FilesystemHttp
+from .http_support import FilesystemHttp
 from .test_content import begin_typed_upload, upload_path as upload_path
 
 

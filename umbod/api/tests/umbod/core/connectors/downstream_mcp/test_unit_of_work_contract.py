@@ -1,26 +1,19 @@
-from umbod.core.connectors.downstream_mcp.stores.personal.oauth.setup import PersonalOAuthSetupStoreService
-from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from dataclasses import replace
-from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled, InMemoryPersonalConnectionStore
+from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import DiscoveryActivationConflict
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import ApplyDiscoveredCatalog, DeleteCatalog, InvalidateDownstreamConnectorAggregate
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamPublicPathConflictError
 from umbod.core.connectors.downstream_mcp.models import ConnectorUnhealthy
-from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
-from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.core.activation import CAPABILITY_ACTIVATION_STATE_TABLE
-from umbod.core.activation.stores.service import CapabilityActivationStoreService
-from umbod.core.connectors.downstream_mcp.management import InMemoryDownstreamConnectorUnitOfWork, utc_clock
-from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, CONNECTOR_HEALTH_TABLE, ConnectorDefinitionStoreService, ConnectorHealthStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
-from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory_runtime
+from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.downstream_mcp_aggregates import (
-    AggregateHarness as AggregateHarness,
-    Harness as Harness,
-    _command,
-    _database_harness,
+    AggregateHarness,
+    detached_inmemory_harness,
+    database_inmemory_harness,
+    published_prefix_command,
+    command as aggregate_command,
+    database_harness,
     delete_aggregate,
 )
 from umbod.core.persistence import Database
@@ -30,30 +23,9 @@ from datetime import UTC, datetime
 import pytest
 import pytest_asyncio
 from umbod.core.capabilities.tools.names import PublicToolNameConflictError
-from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, DiscoveredToolWithoutOutputSchema, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
+from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, ToolCatalogFound
-from umbod.core.connectors.downstream_mcp.management import CreateDownstreamConnectorAggregate, PreservePublication, ReconcileActivation, ReplaceCatalog, ReplaceCredential, ReplaceDownstreamConnectorAggregate, ReplaceHealth, UnpublishConnector, UpdateDownstreamConnectorMetadata
-
-async def _inmemory(fault: Callable[[str], None]) -> AggregateHarness:
-    from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import EncryptedPersonalOAuthConfigurationStore
-
-    definition_database = create_inmemory_runtime().database
-    definitions = ConnectorDefinitionStoreService(definition_database, CONNECTOR_DEFINITION_TABLE)
-    configurations = EncryptedPersonalOAuthConfigurationStore(definition_database, AuthenticatedTextCipher('unit-of-work-secret'))
-    credentials = EncryptedCredentialStoreService(create_inmemory_runtime().database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('unit-of-work-secret'))
-    catalogs = ToolCatalogStoreService(create_inmemory_runtime().database, TOOL_CATALOG_TABLE)
-    health = ConnectorHealthStoreService(create_inmemory_runtime().database, CONNECTOR_HEALTH_TABLE)
-    database = create_inmemory_runtime().database
-    activations = CapabilityActivationStoreService(database, CAPABILITY_ACTIVATION_STATE_TABLE)
-    publishing = ConnectorPublishingStoreService(database, PUBLICATION_STATE_TABLE)
-    personal = InMemoryPersonalConnectionStore()
-    events = DatabaseEventStream(create_inmemory_runtime().database)
-    setup = PersonalOAuthSetupStoreService(definition_database, AuthenticatedTextCipher('unit-of-work-secret'), utc_clock)
-    return Harness(InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activations, publishing, fault, configurations, events, setup), definitions, credentials, catalogs, health, publishing, activations, personal, events, setup)
-
-async def _database_inmemory(fault: Callable[[str], None]) -> AggregateHarness:
-    return await _database_harness((await prepared_inmemory_runtime()).database, fault)
-
+from umbod.core.connectors.downstream_mcp.management import ReplaceCatalog, ReplaceCredential, ReplaceDownstreamConnectorAggregate, ReplaceHealth, UnpublishConnector, UpdateDownstreamConnectorMetadata
 
 @pytest_asyncio.fixture
 async def shared_database() -> AsyncIterator[Database]:
@@ -63,11 +35,11 @@ async def shared_database() -> AsyncIterator[Database]:
     finally:
         await runtime.shutdown()
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.asyncio
 async def test_atomic_create_persists_complete_aggregate(factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]]) -> None:
     harness = await factory(lambda phase: None)
-    await harness.unit_of_work.create(_command())
+    await harness.unit_of_work.create(aggregate_command())
     query = ConnectorIdQuery(connector_id='alpha')
     assert (await harness.definitions.get(query)).found is True
     credential = await harness.credentials.get(query)
@@ -76,7 +48,7 @@ async def test_atomic_create_persists_complete_aggregate(factory: Callable[[Call
     assert isinstance(await harness.catalogs.get(query), ToolCatalogFound)
     assert (await harness.health.get(query)).found is True
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.parametrize('failed_phase', ('definition', 'credential', 'catalog', 'health', 'activation', 'event'))
 @pytest.mark.asyncio
 async def test_create_failure_at_each_phase_rolls_back_all_state(factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]], failed_phase: str) -> None:
@@ -86,7 +58,7 @@ async def test_create_failure_at_each_phase_rolls_back_all_state(factory: Callab
             raise RuntimeError(f'injected {phase} failure')
     harness = await factory(fail)
     with pytest.raises(RuntimeError, match=f'injected {failed_phase} failure'):
-        await harness.unit_of_work.create(_command())
+        await harness.unit_of_work.create(aggregate_command())
     query = ConnectorIdQuery(connector_id='alpha')
     assert (await harness.definitions.get(query)).found is False
     assert (await harness.credentials.get(query)).found is False
@@ -103,8 +75,8 @@ async def test_connector_deletion_personal_cleanup_is_atomic(
         if phase == failed_phase:
             raise RuntimeError("delete failed")
 
-    harness = await _database_harness(shared_database, lambda phase: None)
-    await harness.unit_of_work.create(_command())
+    harness = await database_harness(shared_database, lambda phase: None)
+    await harness.unit_of_work.create(aggregate_command())
     keys = tuple(PersonalConnectionKey(principal=CanonicalPrincipal(namespace="trusted", subject=owner), connector_id="alpha") for owner in ("one", "two"))
     before = tuple([await harness.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=True)) for key in keys])
     if failed_phase == "none":
@@ -119,16 +91,12 @@ async def test_connector_deletion_personal_cleanup_is_atomic(
         assert (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
 
 
-def _published_prefix_command(connector_id: str, tool_name_prefix: str) -> CreateDownstreamConnectorAggregate:
-    checked_at = datetime(2026, 1, 2, tzinfo=UTC)
-    return CreateDownstreamConnectorAggregate(definition=StaticBearerConnectorDefinition(connector_id=connector_id, display_name=connector_id.title(), tool_name_prefix=tool_name_prefix, capability_description=f'Manage {connector_id} tools', endpoint_url=f'https://{connector_id}.test/mcp'), credential=ReplaceCredential(credential=StaticBearerCredentialState(connector_id=connector_id, bearer_token='secret-token')), catalog=ReplaceCatalog(snapshot=ToolCatalogSnapshot(connector_id=connector_id, discovered_at=checked_at, tools=(DiscoveredToolWithoutOutputSchema(identity=ToolIdentity(connector_id=connector_id, downstream_name='search'), title='Search', description='Search', input_schema={'type': 'object'}),))), health=ReplaceHealth(health=ConnectorHealthy(connector_id=connector_id, checked_at=checked_at)), activation=ReconcileActivation(operation_names=('search',)), publication=PreservePublication())
-
 @pytest.mark.asyncio
 async def test_concurrent_prefix_updates_commit_only_one_conflicting_claim(shared_database: Database) -> None:
-    first = await _database_harness(shared_database, lambda phase: None)
-    second = await _database_harness(shared_database, lambda phase: None)
-    alpha = _published_prefix_command('alpha', 'Alpha')
-    beta = _published_prefix_command('beta', 'Beta')
+    first = await database_harness(shared_database, lambda phase: None)
+    second = await database_harness(shared_database, lambda phase: None)
+    alpha = published_prefix_command('alpha', 'Alpha')
+    beta = published_prefix_command('beta', 'Beta')
     await first.unit_of_work.create(alpha)
     await first.unit_of_work.create(beta)
     await first.publishing.publish_connector('alpha')
@@ -141,13 +109,13 @@ async def test_concurrent_prefix_updates_commit_only_one_conflicting_claim(share
     assert {stored_alpha.definition.tool_name_prefix, stored_beta.definition.tool_name_prefix} in ({'Shared', 'Alpha'}, {'Shared', 'Beta'})
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.asyncio
 async def test_stale_probe_cannot_restore_a_previous_connection(
     factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
 ) -> None:
     harness = await factory(lambda phase: None)
-    created = _published_prefix_command("alpha", "Alpha")
+    created = published_prefix_command("alpha", "Alpha")
     await harness.unit_of_work.create(created)
     pending = ReplaceDownstreamConnectorAggregate(
         expected_generation=await harness.unit_of_work.configuration_generation("alpha"),
@@ -161,7 +129,7 @@ async def test_stale_probe_cannot_restore_a_previous_connection(
     assert (await harness.unit_of_work.admit_discovery("alpha")).definition == changed
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.asyncio
 @pytest.mark.parametrize("interruption", ("metadata", "path", "namespace", "event"))
 async def test_interrupted_combined_save_cannot_replace_the_working_aggregate(
@@ -174,7 +142,7 @@ async def test_interrupted_combined_save_cannot_replace_the_working_aggregate(
             raise RuntimeError("event failed")
 
     harness = await factory(fault)
-    created = _published_prefix_command("alpha", "Alpha")
+    created = published_prefix_command("alpha", "Alpha")
     await harness.unit_of_work.create(created)
     await harness.publishing.publish_connector("alpha")
     retired = CapabilityRef(connector_kind="downstream_mcp", connector_id="alpha", capability_kind="tool", capability_key="retired")
@@ -197,9 +165,9 @@ async def test_interrupted_combined_save_cannot_replace_the_working_aggregate(
             connector_id="alpha", changes={"display_name": "Concurrent"}, native_identities=(),
         ))
     if interruption == "path":
-        await harness.unit_of_work.create(_published_prefix_command("beta", "Beta"))
+        await harness.unit_of_work.create(published_prefix_command("beta", "Beta"))
     if interruption == "namespace":
-        await harness.unit_of_work.create(_published_prefix_command("gamma", "Claimed"))
+        await harness.unit_of_work.create(published_prefix_command("gamma", "Claimed"))
         await harness.publishing.publish_connector("gamma")
     before = await harness.unit_of_work.admit_discovery("alpha")
     query = ConnectorIdQuery(connector_id="alpha")
@@ -219,13 +187,13 @@ async def test_interrupted_combined_save_cannot_replace_the_working_aggregate(
     assert await harness.publishing.is_published("alpha")
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.asyncio
 async def test_metadata_write_preserves_configuration_changed_after_command_creation(
     factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
 ) -> None:
     harness = await factory(lambda phase: None)
-    created = _published_prefix_command("alpha", "Alpha")
+    created = published_prefix_command("alpha", "Alpha")
     await harness.unit_of_work.create(created)
     metadata = UpdateDownstreamConnectorMetadata(
         connector_id="alpha", changes={"display_name": "Renamed Alpha"}, native_identities=(),
@@ -247,7 +215,7 @@ async def test_metadata_write_preserves_configuration_changed_after_command_crea
     assert updated == replacement.definition.model_copy(update={"display_name": "Renamed Alpha"})
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.parametrize("interruption", ("discovery_failure", "authorization_invalidation"))
 @pytest.mark.asyncio
 async def test_reconnect_preserves_tool_choices(
@@ -255,7 +223,7 @@ async def test_reconnect_preserves_tool_choices(
     interruption: str,
 ) -> None:
     harness = await factory(lambda phase: None)
-    command = _published_prefix_command("alpha", "Alpha")
+    command = published_prefix_command("alpha", "Alpha")
     await harness.unit_of_work.create(command)
     await harness.publishing.publish_connector("alpha")
     enabled = CapabilityRef(connector_kind="downstream_mcp", connector_id="alpha", capability_kind="tool", capability_key="search")
@@ -298,8 +266,8 @@ async def test_unpublished_create_and_delete_publish_discovery_events(
     shared_database: Database,
     personal: bool,
 ) -> None:
-    harness = await _database_harness(shared_database, lambda phase: None)
-    command = _command()
+    harness = await database_harness(shared_database, lambda phase: None)
+    command = aggregate_command()
     if personal:
         from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
         from umbod.core.connectors.downstream_mcp.management import DeleteCredential, DeleteHealth
@@ -323,8 +291,8 @@ async def test_delete_event_failure_restores_unpublished_definition(
         if phase == "event":
             raise RuntimeError("event append failed")
 
-    harness = await _database_harness(shared_database, lambda phase: None)
-    await harness.unit_of_work.create(_command())
+    harness = await database_harness(shared_database, lambda phase: None)
+    await harness.unit_of_work.create(aggregate_command())
     with pytest.raises(RuntimeError, match="event append failed"):
         await delete_aggregate(shared_database, "alpha", fault)
     assert (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
@@ -335,8 +303,8 @@ async def test_delete_event_failure_restores_unpublished_definition(
 async def test_stale_discovery_does_not_restore_deleted_connector(
     shared_database: Database,
 ) -> None:
-    harness = await _database_harness(shared_database, lambda phase: None)
-    command = _command()
+    harness = await database_harness(shared_database, lambda phase: None)
+    command = aggregate_command()
     await harness.unit_of_work.create(command)
     admission = await harness.unit_of_work.admit_discovery("alpha")
     await delete_aggregate(shared_database, "alpha")
@@ -352,7 +320,7 @@ async def test_stale_discovery_does_not_restore_deleted_connector(
     assert len(await harness.events.list_after(0, 100)) == 2
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.asyncio
 async def test_catalog_generation_rejects_a_later_commit_even_when_content_is_identical(
     factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
@@ -360,7 +328,7 @@ async def test_catalog_generation_rejects_a_later_commit_even_when_content_is_id
     from umbod.core.connectors.downstream_mcp.errors import ObsoleteDownstreamCatalogError
 
     harness = await factory(lambda phase: None)
-    command = _command()
+    command = aggregate_command()
     await harness.unit_of_work.create(command)
     admission = await harness.unit_of_work.admit_discovery("alpha")
     newer = command.catalog.snapshot
@@ -378,7 +346,7 @@ async def test_catalog_generation_rejects_a_later_commit_even_when_content_is_id
     assert persisted.snapshot == newer
 
 
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.parametrize("kind", ("tool", "prompt", "resource", "resource_template"))
 @pytest.mark.parametrize("status", (ActivationStatus.ENABLED, ActivationStatus.DISABLED))
 @pytest.mark.asyncio
@@ -388,7 +356,7 @@ async def test_guarded_commit_rejects_loss_of_activation_saved_after_admission(
     status: ActivationStatus,
 ) -> None:
     harness = await factory(lambda phase: None)
-    await harness.unit_of_work.create(_published_prefix_command("alpha", "Alpha"))
+    await harness.unit_of_work.create(published_prefix_command("alpha", "Alpha"))
     admission = await harness.unit_of_work.admit_discovery("alpha")
     attempted_at = datetime(2026, 2, 1, tzinfo=UTC)
     command = ApplyDiscoveredCatalog(

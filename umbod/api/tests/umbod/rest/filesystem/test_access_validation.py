@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from .conftest import FilesystemHttp
+from .http_support import FilesystemHttp
 from .test_http_contract import BASE
 
 REVISION = {"If-Match": '"1"'}

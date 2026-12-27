@@ -15,7 +15,7 @@ from fastmcp.server.auth import AuthContext
 from fastmcp.tools.base import Tool
 from mcp.server.request_state import RequestStateSecurity
 from umbod.logging import create_application_failure_signal
-from umbod.mcp.connectors.downstream_mcp.provider import _REQUEST_CONNECTOR_SCOPE
+from umbod.mcp.connector_scope import current_request_connector_scope
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.fastmcp_applications import BuiltinTool, FastMcpTestApplicationFactory
@@ -113,7 +113,7 @@ class FilesystemMcp(FilesystemState):
 
 class InvocationFilesystemToolVisibility(FilesystemToolVisibility):
     async def authorize(self, context: AuthContext) -> bool:
-        return not _REQUEST_CONNECTOR_SCOPE.get()
+        return not current_request_connector_scope()
 
 
 @pytest_asyncio.fixture

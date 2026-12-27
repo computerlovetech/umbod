@@ -1,6 +1,6 @@
 from umbod.rest.authentication.deps import get_caller_context
 
-from .conftest import FilesystemHttp
+from .http_support import FilesystemHttp
 from .test_http_contract import BASE
 
 

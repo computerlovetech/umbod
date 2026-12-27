@@ -16,7 +16,7 @@ from umbod.rest.authentication.deps import get_caller_context, get_verified_acce
 from umbod.rest.authentication.membership import VerifiedCallerSnapshotStatus
 from umbod.rest.filesystem import deps
 
-from .conftest import FilesystemHttp
+from .http_support import FilesystemHttp
 from .test_http_contract import BASE, BODY, creation_payload
 
 BROWSE_NODE = ("GET", "/browse?node_id={id}", "browse_node")

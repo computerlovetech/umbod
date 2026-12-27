@@ -8,7 +8,8 @@ description: Backend pytest runner, README validation, release metadata checks, 
 
 - [README skill checks](../../skills/development/write-module-readme/SKILL.md) — Skill-owned README validation and post-edit checks.
 - [run_tests.py](./run_tests.py) — Directory-targeted backend pytest runner with two workers by default, optional slow-phase reports and argument forwarding.
-- [run_semgrep.sh](./run_semgrep.sh) — Runs shared Semgrep rules over the app or selected paths.
+- [run_semgrep.sh](./run_semgrep.sh) — Runs shared Semgrep rules and, on full blocking scans, the Python test boundary check.
+- [check_test_boundaries.py](./check_test_boundaries.py) — Checks imports, selected private reads, literal patches and static feed_run snippets; dynamic lookups and generated code need manual review.
 - [release_versions.py](./release_versions.py) — Release version conversion and committed metadata validation.
 - [stamp_sdk_version.py](./stamp_sdk_version.py) — SDK build-workspace stamping.
 - [build_codex_plugin.py](./build_codex_plugin.py) — Generates credential-free deployment-specific Codex marketplaces and prints installation commands.

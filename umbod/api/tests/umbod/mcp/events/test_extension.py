@@ -11,7 +11,6 @@ from jsonschema import Draft202012Validator, FormatChecker
 from tests.support.provider_group_mappings import reset_mappings, set_mappings
 from tests.support.system_settings import save_raw_settings
 from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
-from tests.umbod.mcp.test_public_agent_permissions import _agent_session
 from tests.umbod.mcp.test_public_group_membership import build_test_server
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
 from umbod.core.groups import RegisterGroup
@@ -26,6 +25,7 @@ from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.connector_scope import reset_request_connector_scope, set_request_connector_scope
 
 from .wire import Replica, CHANNEL, FEED, GROUP, INBOX, ISSUER, http_client, request, poll
+from tests.umbod.mcp.agent_session_support import agent_session
 
 
 _EXTENSION = "io.modelcontextprotocol/events"
@@ -145,7 +145,7 @@ async def test_packaged_local_oauth_can_poll_but_raw_test_bearer_cannot(
 
 @pytest.mark.asyncio
 async def test_verified_agent_cannot_enter_event_scope(tmp_path: Path) -> None:
-    async with _agent_session(tmp_path, "direct") as session:
+    async with agent_session(tmp_path, "direct") as session:
         session.http.headers.update({**HEADERS, "authorization": f"Bearer {session.token.get_secret_value()}"})
         assert (await request(session.http, "events/list", {})).json()["error"]["code"] == -32024
         assert (await _poll(session.http, str(uuid4())))["error"]["code"] == -32024

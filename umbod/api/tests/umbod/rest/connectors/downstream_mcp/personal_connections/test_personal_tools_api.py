@@ -3,7 +3,7 @@ import pytest
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalRenewalTemporary, PersonalRuntimeAuthorizationQuery
 from umbod.rest.connectors.downstream_mcp.personal_connections.tools import get_personal_tool_discovery
 
-from .test_personal_connection_routes import PersonalApi, personal_api as personal_api
+from .connection_http import PersonalApi, personal_api as personal_api
 
 
 def tool(connector_id: str) -> dict[str, object]:

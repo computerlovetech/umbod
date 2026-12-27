@@ -3,14 +3,16 @@ import gzip
 import logging
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import replace
+from inspect import BoundArguments, signature
 
 import httpx2
 import pytest
 from pydantic import ValidationError
 
 from umbod.core.network.http import (
+    AsyncHttpClient,
     ClientHttpTimeout,
     HttpRedirectPolicy,
     HttpRequest,
@@ -44,15 +46,37 @@ class _ControlledStream(httpx2.AsyncByteStream):
         self.closed = True
 
 
+@asynccontextmanager
+async def _created_client(
+    create: Callable[[], AsyncHttpClient],
+) -> AsyncIterator[tuple[HttpxClientProxy, httpx2.AsyncClient, BoundArguments]]:
+    constructor = httpx2.AsyncClient
+    created: list[tuple[httpx2.AsyncClient, BoundArguments]] = []
+
+    def record_client(**kwargs: object) -> httpx2.AsyncClient:
+        options = signature(constructor).bind(**kwargs)
+        raw = constructor(**options.kwargs)
+        options.apply_defaults()
+        created.append((raw, options))
+        return raw
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(httpx2, "AsyncClient", record_client)
+        client = create()
+    async with aclosing(client):
+        assert isinstance(client, HttpxClientProxy)
+        (raw, options), = created
+        yield client, raw, options
+    assert raw.is_closed
+
+
 @pytest.mark.asyncio
 async def test_hardened_factory_disables_environment_and_redirects() -> None:
     factory = OutboundHttpClientFactory.hardened(1.0, 2.0, 3.0, 4.0)
 
-    async with aclosing(factory.create()) as client:
-        assert isinstance(client, HttpxClientProxy)
-        assert isinstance(client._client, httpx2.AsyncClient)
-        assert client._client.trust_env is False
-        assert client._client.follow_redirects is False
+    async with _created_client(factory.create) as (_, raw, _):
+        assert raw.trust_env is False
+        assert raw.follow_redirects is False
 
 
 @pytest.mark.asyncio
@@ -74,20 +98,18 @@ async def test_factory_applies_native_configuration(
         factory = OutboundHttpClientFactory(1.0, 2.0, 3.0, 4.0, options=options)
         expected_pool = (8, 2, 30.0)
 
-    async with aclosing(factory.create_for_origin("https://api.example.test/")) as client:
-        assert isinstance(client, HttpxClientProxy)
+    async with _created_client(lambda: factory.create_for_origin("https://api.example.test/")) as (client, raw, native):
         assert client.base_url == "https://api.example.test/"
-        raw = client._client
-        assert isinstance(raw, httpx2.AsyncClient)
         assert raw.trust_env is not hardened
         assert raw.follow_redirects is not hardened
         assert type(raw.timeout) is httpx2.Timeout
         assert raw.timeout.as_dict() == {"connect": 1.0, "read": 2.0, "write": 3.0, "pool": 4.0}
-        pool = raw._transport._pool
-        assert (pool._max_connections, pool._max_keepalive_connections, pool._keepalive_expiry) == expected_pool
-        assert pool._ssl_context.verify_mode == ssl.CERT_REQUIRED
-        assert pool._ssl_context.check_hostname
-    assert raw.is_closed
+        limits = native.arguments["limits"]
+        assert (limits.max_connections, limits.max_keepalive_connections, limits.keepalive_expiry) == expected_pool
+        assert native.arguments["transport"] is None
+        context = httpx2.create_ssl_context(verify=native.arguments["verify"], trust_env=raw.trust_env)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname
 
 
 def test_client_options_reject_idle_pool_larger_than_total_pool() -> None:

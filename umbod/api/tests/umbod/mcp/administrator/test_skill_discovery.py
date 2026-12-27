@@ -12,11 +12,15 @@ from umbod.core.persistence import Database
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, transport
 from .test_application import descriptor_snapshot as descriptor_snapshot
 from .test_application import descriptors as descriptors
-from .test_application import telemetry as telemetry
 from .test_grants import verified_identity as verified_identity
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    transport,
+    telemetry as telemetry,
+)
 
 
 GROUP = " Team "

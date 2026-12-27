@@ -44,12 +44,18 @@ def _lookup_name(value: object) -> str:
 
 
 def test_authoring_emits_only_registered_fields_for_distinct_kinds(monkeypatch: pytest.MonkeyPatch) -> None:
-    labels = declaration._TargetAuthoring("label", "labels", "lookup", False, _normalize_labels, _lookup_name)
-
-    def authoring() -> declaration._AuthoringRegistry:
-        return declaration._AuthoringRegistry(declaration.http_authoring(), labels)
-
-    monkeypatch.setattr(declaration, "target_authoring", authoring)
+    registry = TargetDeclarationRegistry((HTTP_DECLARATIONS, _LABELS))
+    labels = declaration.http_authoring()
+    labels.kind = _LABELS.kind
+    labels.targets_field = _LABELS.targets_field
+    labels.operations_field = _LABELS.operations_field
+    labels.required = _LABELS.required
+    labels.normalize = _LABELS.normalize
+    labels.operations = _lookup_name
+    authoring = declaration.target_authoring()
+    authoring.entries = (*authoring.entries, labels)
+    authoring.fields = tuple(registry.fields)
+    monkeypatch.setattr(declaration, "target_authoring", lambda: authoring)
     options = {"shared": 42}
     connector = declaration.Connector(
         id="records", name="Records", description="Records", capability_description="Read records.",
@@ -70,7 +76,7 @@ def test_authoring_emits_only_registered_fields_for_distinct_kinds(monkeypatch: 
     assert manifest["lookup"] == "shared"
     assert manifest["http_targets"] == {"shared": "Read records"}
     assert "http_operations" not in manifest
-    TargetDeclarationRegistry((HTTP_DECLARATIONS, _LABELS)).validate(manifest)
+    registry.validate(manifest)
     manifest["labels"].clear()
     assert connector.manifest()["labels"] == {"shared": 42}
 

@@ -6,32 +6,30 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.persistence import PersistenceRuntime, TransactionMode
 from umbod.core.system_settings.store import read_settings_in_session, save_settings_in_session
 from umbod.core.tool_exposure import ExposureState, ProviderExposure
-from tests.umbod.mcp.connectors.native.test_mcp_connector_prompts_resources_acceptance import (
-    RuntimeOptions,
-    _configure,
-    _enable_prompt_and_resource_activations,
-    _prompt_mapping,
-    _publish,
-    _resource_mapping,
-    _runtime,
-)
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
-    ConnectorToolExposureMcpBuilder,
-    InMemoryConnectorPublishingStore,
-)
+from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import ConnectorToolExposureMcpBuilder
 from tests.mcp_fixtures import build_test_mcp
+from tests.umbod.mcp.connectors.native.prompt_resource_support import (
+    RuntimeOptions,
+    configure_connector,
+    enable_prompt_and_resource_activations,
+    prompt_mapping,
+    publish_connector,
+    resource_mapping,
+    prompt_resource_runtime,
+)
+from tests.umbod.mcp.connectors.native.tools.tool_support import InMemoryConnectorPublishingStore
 
 
 @pytest.mark.asyncio
 async def test_deferred_mode_leaves_connector_prompts_and_resources_independently_exposed() -> None:
-    runtime = _runtime(
+    runtime = prompt_resource_runtime(
         RuntimeOptions(
-            prompt_mappings=[_prompt_mapping("knowledge_base", "summarize_article")],
-            resource_mappings=[_resource_mapping("knowledge_base", "kb://articles/{article_id}")],
+            prompt_mappings=[prompt_mapping("knowledge_base", "summarize_article")],
+            resource_mappings=[resource_mapping("knowledge_base", "kb://articles/{article_id}")],
         )
     )
-    await _configure(runtime, "knowledge_base")
-    await _publish(runtime, "knowledge_base")
+    await configure_connector(runtime, "knowledge_base")
+    await publish_connector(runtime, "knowledge_base")
     settings = MCPAppSettings(
         mcp=MCPSettings(auth_mode="none", tool_exposure_default_mode="deferred", _env_file=None),
         _env_file=None,
@@ -39,7 +37,7 @@ async def test_deferred_mode_leaves_connector_prompts_and_resources_independentl
     mcp = await build_test_mcp(
         settings, connector_runtime=runtime,
     )
-    await _enable_prompt_and_resource_activations(mcp, runtime)
+    await enable_prompt_and_resource_activations(mcp, runtime)
 
     async with Client(mcp) as client:
         prompts = await client.list_prompts()

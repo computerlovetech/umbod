@@ -8,7 +8,7 @@ from umbod.core.filesystem.uploads.models import ExternalTransfer
 from umbod.rest.filesystem.deps import get_filesystem_content_driver
 from tests.umbod.core.filesystem.test_external_uploads import MemoryExternalContent
 
-from .conftest import FilesystemHttp
+from .http_support import FilesystemHttp
 from .test_content import begin_upload, upload_path as upload_path
 
 

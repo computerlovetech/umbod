@@ -11,7 +11,7 @@ from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import Connecto
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage_adapters import PersistedConnectorOAuthStorage
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
+from tests.support.downstream_mcp_aggregates import AggregateHarness, command as aggregate_command, database_harness
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError
 from umbod.core.connectors.downstream_mcp.catalog.lifecycle import DownstreamConnectorCatalogLifecycle
@@ -74,7 +74,7 @@ def _success(*names: str) -> DiscoverySucceeded:
 async def harness() -> AsyncIterator[AggregateHarness]:
     runtime = await prepared_inmemory_runtime()
     try:
-        yield await _database_harness(runtime.database, lambda phase: None)
+        yield await database_harness(runtime.database, lambda phase: None)
     finally:
         await runtime.shutdown()
 
@@ -92,7 +92,7 @@ async def test_discovery_accepts_only_its_own_persisted_oauth_rotation(
 ) -> None:
     expired = shared_oauth_document(expired=True)
     credential = OAuthCredentialState(connector_id="alpha", authorization=SecretStr(expired.model_dump_json()))
-    await harness.unit_of_work.create(_command().model_copy(update={
+    await harness.unit_of_work.create(aggregate_command().model_copy(update={
         "definition": OAuthConnectorDefinition(connector_id="alpha", display_name="Alpha", endpoint_url=expired.endpoint_url),
         "credential": ReplaceCredential(credential=credential),
     }))
@@ -133,7 +133,7 @@ async def test_discovery_accepts_only_its_own_persisted_oauth_rotation(
 async def test_repeated_refresh_uses_saved_connection_and_keeps_activation_and_publication(
     harness: AggregateHarness, auth: str,
 ) -> None:
-    command = _command()
+    command = aggregate_command()
     if auth == "none":
         command = command.model_copy(update={
             "definition": NoAuthConnectorDefinition(connector_id="alpha", display_name="Alpha", endpoint_url="https://example.test/mcp"),
@@ -165,7 +165,7 @@ async def test_repeated_refresh_uses_saved_connection_and_keeps_activation_and_p
 
 
 async def test_personal_oauth_rejected_before_discovery(harness: AggregateHarness) -> None:
-    await harness.unit_of_work.create(_command().model_copy(update={
+    await harness.unit_of_work.create(aggregate_command().model_copy(update={
         "definition": OAuthConnectorDefinition(
             connector_id="alpha", display_name="Alpha", endpoint_url="https://example.test/mcp", authorization_mode="personal",
         ),
@@ -178,7 +178,7 @@ async def test_personal_oauth_rejected_before_discovery(harness: AggregateHarnes
 
 
 async def test_failure_invalidates_only_derived_catalog_and_sanitizes_health(harness: AggregateHarness) -> None:
-    await harness.unit_of_work.create(_command())
+    await harness.unit_of_work.create(aggregate_command())
     await harness.activations.set_status(SEARCH, ActivationStatus.ENABLED)
     discovery = Discovery(DiscoveryFailed(connector_id="alpha", attempted_at=CHECKED, reason="Bearer secret-sentinel"))
     lifecycle = _lifecycle(harness, discovery)
@@ -194,7 +194,7 @@ async def test_failure_invalidates_only_derived_catalog_and_sanitizes_health(har
 
 
 async def test_empty_snapshot_requires_no_lost_choices_but_default_refresh_still_reconciles(harness: AggregateHarness) -> None:
-    await harness.unit_of_work.create(_command())
+    await harness.unit_of_work.create(aggregate_command())
     await harness.activations.set_status(SEARCH, ActivationStatus.DISABLED)
     discovery = Discovery(_success())
     lifecycle = _lifecycle(harness, discovery)
@@ -208,7 +208,7 @@ async def test_empty_snapshot_requires_no_lost_choices_but_default_refresh_still
 
 
 async def test_competing_refresh_invalidates_pending_discovery_without_another_event(harness: AggregateHarness) -> None:
-    await harness.unit_of_work.create(_command())
+    await harness.unit_of_work.create(aggregate_command())
     winner = _success("winner")
 
     class CompetingDiscovery(Discovery):
@@ -224,7 +224,7 @@ async def test_competing_refresh_invalidates_pending_discovery_without_another_e
 
 
 async def test_published_name_collision_rejects_candidate_without_event(harness: AggregateHarness) -> None:
-    command = _command()
+    command = aggregate_command()
     await harness.unit_of_work.create(command)
     await harness.publishing.publish_connector("alpha")
     discovery = Discovery(_success("search"))

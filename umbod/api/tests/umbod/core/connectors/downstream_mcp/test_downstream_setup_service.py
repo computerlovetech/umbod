@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.downstream_mcp_aggregates import _command, _database_harness
+from tests.support.downstream_mcp_aggregates import command, database_harness
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition, OAuthCredentialState
 from umbod.core.connectors.downstream_mcp.setup.authentication import NoAuthentication, OAuthAuthentication, StaticAuthentication
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
@@ -99,8 +99,8 @@ async def test_shared_oauth_only_allows_preserving_the_original_destination_unti
     await runtime.readiness.ensure_ready()
     now = datetime.now(UTC)
     service = DownstreamSetupService(runtime.database, clock=lambda: now)
-    harness = await _database_harness(runtime.database, lambda _phase: None)
-    initial = _command()
+    harness = await database_harness(runtime.database, lambda _phase: None)
+    initial = command()
     definition = OAuthConnectorDefinition(
         connector_id="alpha", display_name="Alpha", endpoint_url="https://example.test:8443/mcp",
     )

@@ -23,7 +23,7 @@ from umbod.rest.connectors.downstream_mcp.personal_oauth_metadata import (
     get_metadata_provider,
 )
 
-from .test_personal_catalogue import client as client, validation_client as validation_client
+from .personal_catalogue_http import client as client, validation_client as validation_client
 from .test_personal_oauth_metadata import admin_app
 
 URL = "/api/admin/connectors/mcp/check-access"

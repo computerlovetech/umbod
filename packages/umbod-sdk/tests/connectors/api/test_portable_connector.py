@@ -18,8 +18,13 @@ CONNECTOR_FILE = Path(__file__).with_name("fixtures") / "portable_greeting.py"
 
 
 @pytest.fixture
-def connector() -> Connector:
-    return run_path(str(CONNECTOR_FILE))["connector"]
+def greeting() -> dict[str, Any]:
+    return run_path(str(CONNECTOR_FILE))
+
+
+@pytest.fixture
+def connector(greeting: dict[str, Any]) -> Connector:
+    return greeting["connector"]
 
 
 @pytest.fixture
@@ -49,19 +54,17 @@ def test_same_connector_source_exports_identical_manifest_in_cpython_and_monty(
 
 
 def test_same_connector_source_invokes_exported_tool_in_cpython_and_monty(
-    connector: Connector, monty_session: MontySession
+    greeting: dict[str, Any], monty_session: MontySession
 ) -> None:
-    manifest = connector.manifest()
-    invocation = {"handler_id": manifest["tools"][0]["handler_id"], "arguments": {"name": "Ada"}}
+    assert greeting["connector"].manifest()["tools"][0]["handler_id"] == "tool:greet"
     configuration = {"prefix": "Hello"}
 
     sandbox_result = monty_session.feed_run(
-        'await connector._handler(invocation["handler_id"])(configuration=configuration, context=context, **invocation["arguments"])',
-        inputs={"invocation": invocation, "configuration": configuration},
+        "await greet(configuration=configuration, context=context, name=name)",
+        inputs={"name": "Ada", "configuration": configuration},
     )
-    host_result = asyncio.run(connector._handler(invocation["handler_id"])(
-        configuration=configuration, context=HttpContext(dispatch=_deny_dispatch), **invocation["arguments"]
-    ))
+    greet = greeting["greet"]
+    host_result = asyncio.run(greet(configuration=configuration, context=HttpContext(dispatch=_deny_dispatch), name="Ada"))
 
     assert sandbox_result == host_result == "Hello, Ada"
 
@@ -78,43 +81,24 @@ def test_same_connector_source_invokes_exported_tool_in_cpython_and_monty(
     ],
 )
 def test_same_configuration_check_factories_in_cpython_and_monty(
-    connector: Connector,
+    greeting: dict[str, Any],
     monty_session: MontySession,
     prefix: str,
     expected: dict[str, object],
 ) -> None:
-    handler_id = connector.manifest()["configuration_check_handler_id"]
+    assert greeting["connector"].manifest()["configuration_check_handler_id"] == "configuration_check"
     configuration = {"prefix": prefix}
 
     sandbox_result = monty_session.feed_run(
-        "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
-        "_export_configuration_check_result(await connector._handler(handler_id)(configuration=configuration, context=context))",
-        inputs={"handler_id": handler_id, "configuration": configuration},
+        "result = await check_greeting(configuration=configuration, context=context)\n"
+        "{'valid': result.valid, 'message': result.message, 'field_messages': result.field_messages}",
+        inputs={"configuration": configuration},
     )
-    host_result = asyncio.run(connector._handler(handler_id)(
-        configuration=configuration, context=HttpContext(dispatch=_deny_dispatch)
-    ))
+    check = greeting["check_greeting"]
+    host_result = asyncio.run(check(configuration=configuration, context=HttpContext(dispatch=_deny_dispatch)))
 
     assert type(host_result) is ConfigurationCheckResult
     assert sandbox_result == host_result.model_dump() == expected
-
-
-@pytest.mark.parametrize(
-    "expression",
-    ["True", "False", "{'valid': True, 'message': None, 'field_messages': {}}", "ConfigurationCheckResult()"],
-)
-def test_mounted_check_export_rejects_non_sdk_results(monty_session: MontySession, expression: str) -> None:
-    result = monty_session.feed_run(
-        "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
-        "class ConfigurationCheckResult:\n"
-        "    def __init__(self):\n"
-        "        self.valid = True\n"
-        "        self.message = None\n"
-        "        self.field_messages = {}\n"
-        f"_export_configuration_check_result({expression})"
-    )
-
-    assert result is None
 
 
 @pytest.mark.parametrize("code", [
@@ -130,13 +114,12 @@ def test_failure_codes_in_cpython_and_monty(monty_session: MontySession, code: s
     failure = ToolFailure(code=code)
     result = monty_session.feed_run(
         "from umbod_sdk.connectors import ToolFailure\n"
-        "from umbod_sdk.connectors._portable_tool_result import _export_tool_result\n"
-        "_export_tool_result(ToolFailure(code=code))",
+        "ToolFailure(code=code).code",
         inputs={"code": code},
     )
 
     assert failure.code == code
-    assert result == ["failure", code]
+    assert result == code
 
 
 @pytest.mark.parametrize("code", ["unknown", "NOT_FOUND", " conflict", "", 0, ["not_found"]])

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from umbod.rest.filesystem import deps
 
-from .conftest import FilesystemHttp
+from .http_support import FilesystemHttp
 from .test_http_contract import BASE, BODY, creation_payload
 from .test_ports_and_dependencies import OPERATIONS, override_filesystem_service
 

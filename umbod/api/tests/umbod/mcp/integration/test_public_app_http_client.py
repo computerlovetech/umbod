@@ -1,134 +1,45 @@
 import asyncio
-from umbod.config.connector_encryption import ConnectorCiphers
-from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
     UpdateGroupPermissionsRequest,
 )
-from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
-from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from contextlib import AsyncExitStack
-from tests.persistence_runtime import create_inmemory_runtime
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal, Optional
 from unittest.mock import Mock
 import httpx2
-import jwt
 import pytest
 from tests.support.mcp_http import streaming_transport
 from mcp.client.subscriptions import ToolsListChanged
-from tests.support.tool_exposure import seed_provider_exposure
-from umbod.core.tool_exposure import Exposure, ProviderExposure, ProviderExposureMap
+from umbod.core.tool_exposure import Exposure, ProviderExposure
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
-from pydantic import ConfigDict, Field, SecretStr
 from starlette.applications import Starlette
-from umbod.config import InMemoryConnectorStoreConfig
 from umbod.config.identity_policy import filesystem_managed_issuer
 from umbod.core.callers import AuthenticationProvenance
 from umbod.mcp.filesystem import CurrentFilesystemCallerCapture
 from tests.umbod.mcp.filesystem.conftest import caller_snapshot
-from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService
-from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from tests.support.capability_operations import activate, invocation_policy
-from tests.support.connector_permissions import permission_grants
-from umbod.core.connectors.native.deployment.availability import DeploymentConnectorAvailability
-from umbod.core.connectors.native.runtime import assemble_connector_runtime
 from umbod.core.activation import (
     ActivationStatus,
     CapabilityRef,
-    create_capability_activation_store,
 )
-from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
-from umbod.mcp.public_app import build_starlette_app_with_shared_persistence, create_runtime_context
-from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
-from umbod.mcp.settings import MCPAppSettings, MCPSettings
+from umbod.mcp.context import PublicAppRuntimeContext
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
-from umbod_sdk.connectors.plugin_api import ConfigurationCheckResult, Connector
-from umbod_sdk.connectors.proxies import Model
-
-class EchoConfiguration(Model):
-    model_config = ConfigDict(extra='forbid')
-    api_token: SecretStr = Field(description='Token used by the echo connector.')
-
-def _echo_connector() -> Connector:
-    connector = Connector(id='echo', name='Echo', description='Returns messages to MCP clients.', capability_description='Echo deterministic messages.', configuration=EchoConfiguration)
-
-    @connector.configuration_check
-    def check_configuration(configuration: EchoConfiguration) -> ConfigurationCheckResult:
-        return ConfigurationCheckResult.valid()
-
-    @connector.tool(description='Return a message to the caller.')
-    def echo_message(message: str=Field(description='Message to return.'), configuration: Optional[EchoConfiguration]=None) -> dict[str, str]:
-        return {'message': message}
-
-    @connector.prompt(description='Create a prompt that asks an agent to repeat a message.')
-    def repeat_message(message: str=Field(description='Message for the agent to repeat.'), configuration: Optional[EchoConfiguration]=None) -> str:
-        return f'Repeat this message exactly: {message}'
-
-    @connector.resource('echo://messages/{message}', name='echo_message', description='Read a deterministic echo message.')
-    def read_message(message: str=Field(description='Message to read.'), configuration: Optional[EchoConfiguration]=None) -> str:
-        return f'Echo resource: {message}'
-    return connector
-
-async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode'] | ProviderExposureMap='direct', *, tool_status: ActivationStatus = ActivationStatus.ENABLED) -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
-    token = jwt.encode({'email': 'agent@example.com', 'groups': ['agents']}, key='', algorithm='none')
-    mode = exposure_mode if isinstance(exposure_mode, str) else "direct"
-    settings = MCPAppSettings(filesystem={'preview_max_bytes': 37}, rest={'metrics_enabled': False}, mcp=MCPSettings(tool_exposure_default_mode="code_mode" if mode == "codemode" else mode, metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, downstream_discovery_enabled=False, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
-    persistence_runtime = create_inmemory_runtime()
-    runtime_resources.push_async_callback(persistence_runtime.shutdown)
-    await persistence_runtime.readiness.ensure_ready()
-    if isinstance(exposure_mode, dict):
-        await seed_provider_exposure(persistence_runtime.database, exposure_mode)
-    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-    configuration_store = ConnectorConfigurationService(
-        registry=ConnectorConfigurationRegistry(schemas={'echo': EchoConfiguration}),
-        store=await create_encrypted_connector_configuration_store(persistence_runtime.database),
-        cipher=ciphers.configuration,
-    )
-    publishing_store = ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE)
-    await configuration_store.save_current_configuration('echo', EchoConfiguration(api_token=SecretStr('valid-token')))
-    await publishing_store.publish_connector('echo')
-    connector_runtime = assemble_connector_runtime(plugins=[_echo_connector()], availability=DeploymentConnectorAvailability.from_mapping({'connectors': [{'id': 'echo'}]}), configuration_store=configuration_store, publishing_store=publishing_store)
-    activation_store = await create_capability_activation_store(persistence_runtime.database)
-    await activation_store.set_status(CapabilityRef('native', 'echo', 'tool', 'echo_message'), tool_status)
-    permission_store = await create_group_permission_store(persistence_runtime.database)
-    await permission_store.update_group_permissions(permission_grants(group_id='agents', connector_ids=('echo',), capabilities=(ConnectorCapabilityRef('echo', 'tool', 'echo_message'), ConnectorCapabilityRef('echo', 'prompt', 'repeat_message'), ConnectorCapabilityRef('echo', 'resource_template', 'echo://messages/{message}'))))
-    await activation_store.set_status(
-        CapabilityRef('native', 'echo', 'prompt', 'repeat_message'),
-        ActivationStatus.ENABLED,
-    )
-    await activation_store.set_status(
-        CapabilityRef(
-            'native', 'echo', 'resource_template', 'echo://messages/{message}'
-        ),
-        ActivationStatus.ENABLED,
-    )
-    config = PublicAppConfig(
-        settings=settings,
-        telemetry=create_configured_mcp_telemetry(settings),
-        connector_runtime=connector_runtime,
-        source_stores=ConnectorRuntimeSourceStores(),
-        api_base_url=None,
-        persistence_runtime=persistence_runtime,
-    )
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
-    return (await build_starlette_app_with_shared_persistence(context), token, context, publishing_store)
-
+from tests.umbod.mcp.integration.public_app_support import echo_connector, build_public_app
 
 async def _admin_client(
     runtime_resources: AsyncExitStack, context: PublicAppRuntimeContext,
 ) -> httpx2.AsyncClient:
     factories = ConnectorApiDependencyFactories.from_settings(
-        APISettings.model_validate(context.settings.model_dump()), context.persistence_runtime, [_echo_connector().registration()],
+        APISettings.model_validate(context.settings.model_dump()), context.persistence_runtime, [echo_connector().registration()],
     )
     app = create_app_with_dependency_factories(factories)
     await runtime_resources.enter_async_context(app.router.lifespan_context(app))
@@ -159,7 +70,7 @@ def _http_transport(app: Starlette, token: Optional[str], request_hook: Optional
 async def test_agent_without_valid_authentication_is_rejected_during_http_initialization(
     runtime_resources: AsyncExitStack, subtests: pytest.Subtests,
 ) -> None:
-    app, _token, _context, _publishing_store = await _build_public_app(runtime_resources)
+    app, _token, _context, _publishing_store = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         for label, presented_token in (('missing', None), ('invalid', 'invalid-token')):
             with subtests.test(bearer=label):
@@ -173,7 +84,7 @@ async def test_agent_without_valid_authentication_is_rejected_during_http_initia
 
 @pytest.mark.asyncio
 async def test_public_application_wires_configured_filesystem_resource_limit(runtime_resources: AsyncExitStack) -> None:
-    _app, _token, context, _publishing_store = await _build_public_app(runtime_resources)
+    _app, _token, context, _publishing_store = await build_public_app(runtime_resources)
     templates = await context.mcp.list_resource_templates(run_middleware=False)
     filesystem_template = next(template for template in templates if template.name == "filesystem_file")
     assert context.settings.filesystem.preview_max_bytes == 37
@@ -187,7 +98,7 @@ async def test_public_http_session_exposes_filesystem_and_connector_tools(
     runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
     exposure_mode: Literal["direct", "deferred", "codemode"],
 ) -> None:
-    app, token, context, _publishing_store = await _build_public_app(runtime_resources, exposure_mode)
+    app, token, context, _publishing_store = await build_public_app(runtime_resources, exposure_mode)
     caller = caller_snapshot(
         "alice", filesystem_managed_issuer(context.settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED,
     )
@@ -217,7 +128,7 @@ async def test_granting_group_can_compose_filesystem_and_connector_without_direc
             group: Exposure(mode="code_mode") for group in ("agents", "umbod-admins")
         }),
     }
-    app, token, context, _ = await _build_public_app(runtime_resources, policies)
+    app, token, context, _ = await build_public_app(runtime_resources, policies)
     caller = caller_snapshot(
         "alice", filesystem_managed_issuer(context.settings), ("agents",), AuthenticationProvenance.UPSTREAM_VERIFIED,
     )
@@ -244,7 +155,7 @@ async def test_granting_group_can_compose_filesystem_and_connector_without_direc
 
 @pytest.mark.asyncio
 async def test_modern_client_handles_sequential_requests_without_session_id(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, _publishing_store) = await _build_public_app(runtime_resources)
+    (app, token, _context, _publishing_store) = await build_public_app(runtime_resources)
     observed_session_ids: list[Optional[str]] = []
 
     async def record_session_id(request: httpx2.Request) -> None:
@@ -264,7 +175,7 @@ async def test_modern_client_handles_sequential_requests_without_session_id(runt
 @pytest.mark.parametrize('exposure_mode', ['direct', 'deferred', 'codemode'])
 @pytest.mark.asyncio
 async def test_authenticated_agent_discovers_and_invokes_tool_in_exposure_mode(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode']) -> None:
-    (app, token, _context, _publishing_store) = await _build_public_app(runtime_resources, exposure_mode)
+    (app, token, _context, _publishing_store) = await build_public_app(runtime_resources, exposure_mode)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
@@ -297,7 +208,7 @@ async def test_authenticated_agent_discovers_and_invokes_tool_in_exposure_mode(r
 
 @pytest.mark.asyncio
 async def test_agent_receives_validation_error_for_missing_required_tool_argument(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, _publishing_store) = await _build_public_app(runtime_resources)
+    (app, token, _context, _publishing_store) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             with pytest.raises(ToolError) as rejection:
@@ -307,7 +218,7 @@ async def test_agent_receives_validation_error_for_missing_required_tool_argumen
 
 @pytest.mark.asyncio
 async def test_agent_cannot_distinguish_unknown_tool_from_unauthorized_tool(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, _publishing_store) = await _build_public_app(runtime_resources)
+    (app, token, _context, _publishing_store) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             with pytest.raises(ToolError) as rejection:
@@ -321,7 +232,7 @@ async def test_admin_changes_routes_for_an_open_client(
     availability = tmp_path / "availability.json"
     availability.write_text('{"connectors": [{"id": "echo"}]}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
-    app, token, context, _ = await _build_public_app(runtime_resources)
+    app, token, context, _ = await build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
     url = "/api/admin/connectors/native/echo/capabilities?include=exposure"
     name = "echo_echo_message"
@@ -364,7 +275,7 @@ async def test_admin_activation_changes_public_tool_discovery_and_stale_invocati
     availability_path = tmp_path / 'connector-availability.json'
     availability_path.write_text('{"connectors": [{"id": "echo"}]}', encoding='utf-8')
     monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
-    app, token, context, _publishing_store = await _build_public_app(
+    app, token, context, _publishing_store = await build_public_app(
         runtime_resources, tool_status=ActivationStatus.DISABLED,
     )
     admin = await _admin_client(runtime_resources, context)
@@ -409,7 +320,7 @@ async def test_stale_discovery_cannot_authorize_execution(
     runtime_resources: AsyncExitStack, change: str, mode: Literal['direct', 'deferred', 'codemode'],
     tool: str, arguments: dict[str, object],
 ) -> None:
-    app, token, context, _publishing_store = await _build_public_app(runtime_resources, mode)
+    app, token, context, _publishing_store = await build_public_app(runtime_resources, mode)
     async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
         before = await client.call_tool(tool, arguments)
         if mode == 'codemode':
@@ -444,7 +355,7 @@ async def test_permission_revoked_during_approval_blocks_execution(
     availability_path = tmp_path / 'connector-availability.json'
     availability_path.write_text('{"connectors": [{"id": "echo"}]}', encoding='utf-8')
     monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
-    app, token, context, _publishing_store = await _build_public_app(runtime_resources)
+    app, token, context, _publishing_store = await build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
     response = await admin.patch('/api/admin/connectors/native/echo/capabilities?include=tools', json={
         "operations": [invocation_policy("echo_message", "ask", 0)],
@@ -471,7 +382,7 @@ async def test_admin_ask_policy_requires_agent_confirmation_before_http_invocati
     availability_path = tmp_path / 'connector-availability.json'
     availability_path.write_text('{"connectors": [{"id": "echo"}]}', encoding='utf-8')
     monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
-    (app, token, context, _publishing_store) = await _build_public_app(runtime_resources)
+    (app, token, context, _publishing_store) = await build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
     policy_response = await admin.patch('/api/admin/connectors/native/echo/capabilities?include=tools', json={"operations": [invocation_policy("echo_message", "ask", 0)]})
     approval_requests: list[str] = []
@@ -495,7 +406,7 @@ async def test_admin_changes_observed_ask_policy_to_direct_without_further_elici
     availability_path = tmp_path / 'connector-availability.json'
     availability_path.write_text('{"connectors": [{"id": "echo"}]}', encoding='utf-8')
     monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
-    (app, token, context, _publishing_store) = await _build_public_app(runtime_resources)
+    (app, token, context, _publishing_store) = await build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
     activation_path = '/api/admin/connectors/native/echo/capabilities?include=tools'
     ask_response = await admin.patch(activation_path, json={"operations": [invocation_policy("echo_message", "ask", 0)]})
@@ -529,7 +440,7 @@ async def test_retained_native_capabilities_recheck_access(
     runtime_resources: AsyncExitStack, change: str,
     kind: Literal['prompt', 'resource_template'], key: str,
 ) -> None:
-    app, token, context, _publishing_store = await _build_public_app(runtime_resources)
+    app, token, context, _publishing_store = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
         if change == 'activation':
             await context.mcp.capability_activation_store.set_status(
@@ -553,7 +464,7 @@ async def test_retained_native_capabilities_recheck_access(
 
 @pytest.mark.asyncio
 async def test_authenticated_agent_discovers_and_uses_prompt_and_resource_over_http(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, _publishing_store) = await _build_public_app(runtime_resources)
+    (app, token, _context, _publishing_store) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             prompts = {prompt.name: prompt for prompt in await client.list_prompts()}
@@ -570,7 +481,7 @@ async def test_authenticated_agent_discovers_and_uses_prompt_and_resource_over_h
 
 @pytest.mark.asyncio
 async def test_agent_loses_discovery_and_execution_when_connector_is_unpublished(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, publishing_store) = await _build_public_app(runtime_resources)
+    (app, token, _context, publishing_store) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             names_before = {tool.name for tool in await client.list_tools()}
@@ -584,7 +495,7 @@ async def test_agent_loses_discovery_and_execution_when_connector_is_unpublished
 
 @pytest.mark.asyncio
 async def test_agent_loses_discovery_and_execution_when_permission_is_revoked(runtime_resources: AsyncExitStack) -> None:
-    (app, token, context, _publishing_store) = await _build_public_app(runtime_resources)
+    (app, token, context, _publishing_store) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             names_before = {tool.name for tool in await client.list_tools()}

@@ -11,7 +11,6 @@ from pydantic import SecretStr
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case, renewal_for
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool, replace_policy
-from tests.umbod.mcp.test_personal_caller import _settings
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
@@ -19,6 +18,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import P
 from umbod.core.connectors.downstream_mcp.personal.tools.service import PersonalToolDiscoveryService
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, McpPersonalToolRuntime
+from tests.umbod.mcp.personal_caller_support import personal_settings
 
 __all__ = ["runtime_case"]
 
@@ -36,7 +36,7 @@ async def test_retained_tool_cannot_cross_owner_inventory_and_fresh_tool_uses_ow
     execution.transport.inventories[key] = PersonalToolInventory(tools=(bob_tool,))
     await PersonalToolDiscoveryService(bob.bundle.personal_runtime_credentials, bob.bundle.personal_tool_access, execution.transport, lambda: bob.query.now, renewal=UnsupportedRenewal()).discover(bob.query)
     execution.transport.results[(key, "read")] = PersonalToolResult(result={"content": [], "structuredContent": {"owner": "bob"}})
-    settings = _settings(namespace="trusted")
+    settings = personal_settings(namespace="trusted")
     settings = settings.model_copy(update={"mcp": settings.mcp.model_copy(update={"permission_group_claim": "groups"})})
     runtime = McpPersonalToolRuntime(McpPersonalCallerProvider(settings, FastMCP()), runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: runtime_case.query.now, "https://umbod.example", open_renewal=renewal_for(runtime_case))
     provider = await provider_for(replace(execution, runtime=runtime, contexts=McpPersonalCallerProvider(settings, FastMCP())), PermitAllConnectorInvocationPolicy(), InvocationLog())

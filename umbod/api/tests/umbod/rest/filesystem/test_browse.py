@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_content import upload_file
 from .test_http_contract import BASE
 
@@ -92,7 +92,7 @@ def test_browse_missing_and_denied_targets_are_indistinguishable(filesystem_http
 
 
 def test_mutation_rechecks_revoked_write_after_browse_projection(filesystem_http: FilesystemHttp) -> None:
-    from .conftest import create_shared_namespace, replace_shared_access
+    from .http_support import create_shared_namespace, replace_shared_access
 
     client = filesystem_http.client
     namespace = create_shared_namespace(filesystem_http, "read_write")

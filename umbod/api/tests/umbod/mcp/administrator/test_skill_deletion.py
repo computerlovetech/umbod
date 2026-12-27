@@ -14,9 +14,10 @@ from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, transport
-from .test_connector_deletion import APPROVE, _unexpected_prompt
-from .test_skill_sources import COMMIT, SOURCES, telemetry as telemetry, verified_identity as verified_identity
+from .test_skill_sources import SOURCES, telemetry as telemetry, verified_identity as verified_identity
+from tests.umbod.mcp.administrator.application_support import application, application_settings, transport
+from tests.umbod.mcp.administrator.review_support import APPROVE, unexpected_prompt
+from tests.umbod.mcp.administrator.skill_source_support import COMMIT
 
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("verified_identity")]
@@ -78,7 +79,7 @@ async def test_unverified_caller_cannot_inspect_or_consume_pending_approval(
 ) -> None:
     async with (
         _source_application(telemetry) as (connection, source, _),
-        Client(connection, elicitation_handler=_unexpected_prompt) as client,
+        Client(connection, elicitation_handler=unexpected_prompt) as client,
     ):
         request = {"request": _delete(source)}
         pending = await client.session.call_tool("admin_apply", request, allow_input_required=True)

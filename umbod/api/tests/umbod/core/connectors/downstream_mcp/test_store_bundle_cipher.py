@@ -3,7 +3,7 @@ import pytest
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher
 from tests.support.personal_runtime_cases import create_runtime_case_with_cipher
-from tests.umbod.core.connectors.downstream_mcp.test_unit_of_work_contract import _published_prefix_command
+from tests.support.downstream_mcp_aggregates import published_prefix_command
 from umbod.core.connectors.downstream_mcp.stores import (
     ConnectorIdQuery,
     CredentialFound,
@@ -34,7 +34,7 @@ async def test_aggregate_write_and_shared_credential_read_use_injected_cipher() 
         stores = await create_downstream_mcp_stores(
             cipher, runtime.database, oauth_application_encryption_available=True,
         )
-        command = _published_prefix_command("alpha", "Alpha")
+        command = published_prefix_command("alpha", "Alpha")
         await stores.unit_of_work.create(command)
         result = await stores.credentials.get(ConnectorIdQuery(connector_id="alpha"))
         assert isinstance(result, CredentialFound)

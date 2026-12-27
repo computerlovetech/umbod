@@ -24,8 +24,13 @@ from umbod.review_descriptors import PERSONAL_OAUTH
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from .administrator.conftest import shared_persistence as shared_persistence
-from .administrator.test_application import application, application_settings, telemetry as telemetry, transport
 from .administrator.test_connector_setup_check import CONNECTOR, INSPECT, administrator
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    telemetry as telemetry,
+    transport,
+)
 
 pytestmark = pytest.mark.asyncio
 

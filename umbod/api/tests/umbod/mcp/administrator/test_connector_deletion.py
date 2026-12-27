@@ -1,4 +1,3 @@
-from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -19,26 +18,25 @@ from umbod.hosting.servers.administrator import build_administrator_mcp
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, telemetry as telemetry, transport
 from .test_group_operations import CREATE, GROUP_ID, provision_operations_tools
-from .test_publication import DOWNSTREAM, register_downstream
+from .test_publication import register_downstream
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    telemetry as telemetry,
+    transport,
+)
+from tests.umbod.mcp.administrator.review_support import (
+    DOWNSTREAM,
+    DELETE,
+    KEY,
+    APPROVE,
+    unexpected_prompt,
+    connector_present,
+)
 
 
 pytestmark = pytest.mark.asyncio
-DELETE = {"operation": "delete_connector", "connector": DOWNSTREAM}
-KEY = "admin_delete_connector_approval"
-APPROVE = WireElicitResult(action="accept", content={"value": True})
-
-
-async def _unexpected_prompt(*args: object) -> dict[str, bool]:
-    pytest.fail("No approval request expected")
-
-
-async def _present(client: Client[Any], connector: dict[str, str]) -> bool:
-    result = await client.call_tool("admin_discover", {"request": {"operation": "list_connectors"}})
-    return any(item["connector"] == connector for item in result.structured_content["result"]["result"])
-
-
 @pytest.mark.parametrize("mode", ["legacy", "2026-07-28"])
 async def test_client_without_elicitation_cannot_start_connector_deletion(
     telemetry: McpTelemetryDependencies, mode: str, monkeypatch: pytest.MonkeyPatch,
@@ -57,7 +55,7 @@ async def test_client_without_elicitation_cannot_start_connector_deletion(
         guidance = result.meta["computerlove.tech/umbod"]["guidance"]
         assert guidance["error"]["code"] == "connector_deletion_approval_unavailable"
         assert guidance["operation_state"] == "not_started"
-        assert await _present(client, DOWNSTREAM)
+        assert await connector_present(client, DOWNSTREAM)
 
 
 @pytest.mark.parametrize("decision", ["approve", "invalid", "changed_caller", "machine"])
@@ -93,9 +91,9 @@ async def test_legacy_backchannel_never_offers_a_browser_after_dispatch(
                 assert "review_url" not in repr(result)
                 if decision == "approve":
                     assert result.structured_content["result"]["result"] == {"connector": DOWNSTREAM, "deleted": True}
-                    assert not await _present(client, DOWNSTREAM)
+                    assert not await connector_present(client, DOWNSTREAM)
                 else:
-                    assert result.is_error and await _present(client, DOWNSTREAM)
+                    assert result.is_error and await connector_present(client, DOWNSTREAM)
     finally:
         await persistence.shutdown()
 
@@ -118,13 +116,13 @@ async def test_modern_deletion_denial_consumes_the_request_without_reselecting(
 
     async with (
         application(settings, telemetry, provision=register_downstream) as app,
-        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=unexpected_prompt) as client,
         Client(transport(app, settings.mcp.test_bearer_token)) as without_handler,
     ):
         pending = await client.session.call_tool("admin_apply", {"request": DELETE}, allow_input_required=True)
         assert isinstance(pending, InputRequiredResult) and pending.request_state
         assert isinstance(pending.input_requests[KEY], ElicitRequest)
-        assert await _present(client, DOWNSTREAM)
+        assert await connector_present(client, DOWNSTREAM)
         for sender, answers in ((without_handler, first_response), (client, {KEY: APPROVE})):
             result = await sender.session.call_tool(
                 "admin_apply", {"request": DELETE}, allow_input_required=True,
@@ -134,7 +132,7 @@ async def test_modern_deletion_denial_consumes_the_request_without_reselecting(
             guidance = result.meta["computerlove.tech/umbod"]["guidance"]
             assert guidance["error"]["code"] == "connector_deletion_approval_denied"
             assert guidance["operation_state"] == "not_started"
-            assert await _present(client, DOWNSTREAM)
+            assert await connector_present(client, DOWNSTREAM)
 
 
 async def test_deletion_response_without_state_cannot_start_a_fresh_prompt(
@@ -144,14 +142,14 @@ async def test_deletion_response_without_state_cannot_start_a_fresh_prompt(
 
     async with (
         application(settings, telemetry, provision=register_downstream) as app,
-        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=unexpected_prompt) as client,
     ):
         result = await client.session.call_tool(
             "admin_apply", {"request": DELETE}, allow_input_required=True, input_responses={KEY: APPROVE},
         )
         assert isinstance(result, CallToolResult) and result.is_error
         assert result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "connector_deletion_approval_denied"
-        assert await _present(client, DOWNSTREAM)
+        assert await connector_present(client, DOWNSTREAM)
 
 
 @pytest.mark.parametrize("decision", ["accept", "replace"])
@@ -167,7 +165,7 @@ async def test_connector_deletion_binds_human_approval_to_saved_target(
     ):
         async def elicit(message: str, *args: object) -> dict[str, bool]:
             prompts.append(message)
-            assert await _present(observer, DOWNSTREAM)
+            assert await connector_present(observer, DOWNSTREAM)
             if decision == "replace":
                 await register_downstream(shared_persistence.database)
             return {"value": True}
@@ -177,7 +175,7 @@ async def test_connector_deletion_binds_human_approval_to_saved_target(
             assert len(prompts) == 1
             assert '"Reports"' in prompts[0] and '"reports"' in prompts[0]
             assert "credentials" in prompts[0] and "private.example.test" not in prompts[0]
-            assert await _present(observer, DOWNSTREAM) == (decision != "accept")
+            assert await connector_present(observer, DOWNSTREAM) == (decision != "accept")
             if decision == "accept":
                 assert response.structured_content == {"result": {
                     "operation": "delete_connector", "result": {"connector": DOWNSTREAM, "deleted": True},
@@ -215,7 +213,7 @@ async def test_personal_connector_prompt_explains_all_users_impact_without_user_
         Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=elicit) as client,
     ):
         rejected = await client.call_tool("admin_apply", {"request": DELETE}, raise_on_error=False)
-        assert rejected.is_error and await _present(client, DOWNSTREAM)
+        assert rejected.is_error and await connector_present(client, DOWNSTREAM)
         assert len(prompts) == 1 and "all users" in prompts[0] and "private.example.test" not in prompts[0]
 
 
@@ -261,7 +259,7 @@ async def test_grants_block_deletion_even_if_added_during_approval(
                 assert code == "connector_deletion_approval_denied"
                 assert "stale" in repr(result.content)
             assert len(prompts) == int(when == "during")
-            assert await _present(observer, connector)
+            assert await connector_present(observer, connector)
 
 
 @pytest.mark.parametrize("administrator", [True, False])
@@ -272,7 +270,7 @@ async def test_deletion_rejects_unauthorized_or_forged_requests_without_promptin
 
     async with (
         application(settings, telemetry, provision=register_downstream) as app,
-        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=unexpected_prompt) as client,
     ):
         binding = {
             "operation": "update_connector_configuration",
@@ -299,4 +297,4 @@ async def test_deletion_rejects_unauthorized_or_forged_requests_without_promptin
         for request in requests:
             assert (await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)).is_error
         if administrator:
-            assert await _present(client, DOWNSTREAM)
+            assert await connector_present(client, DOWNSTREAM)

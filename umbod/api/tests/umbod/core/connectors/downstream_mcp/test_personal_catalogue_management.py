@@ -2,10 +2,10 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 
-from tests.umbod.core.connectors.downstream_mcp.test_unit_of_work_contract import (
+from tests.support.downstream_mcp_aggregates import (
     AggregateHarness,
-    _database_inmemory,
-    _inmemory,
+    database_inmemory_harness,
+    detached_inmemory_harness,
 )
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
 from umbod.core.connectors.downstream_mcp.errors import (
@@ -66,7 +66,7 @@ def command() -> CreatePersonalOAuthConnectorDefinition:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
 @pytest.mark.parametrize("phase", ("definition", "credential", "catalog", "health", "activation", "publication", "personal_oauth_configuration", "personal_oauth_configuration_saved"))
 async def test_personal_creation_failure_is_atomic(
     factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]],
@@ -89,7 +89,7 @@ async def test_personal_creation_failure_is_atomic(
 
 @pytest.mark.asyncio
 async def test_personal_creation_enforces_id_and_path_uniqueness() -> None:
-    harness = await _inmemory(lambda phase: None)
+    harness = await detached_inmemory_harness(lambda phase: None)
     await creator(harness, "personal").create_personal_oauth(command())
     with pytest.raises(DownstreamConnectorConflictError):
         await creator(harness, "personal").create_personal_oauth(command())
@@ -100,7 +100,7 @@ async def test_personal_creation_enforces_id_and_path_uniqueness() -> None:
 
 @pytest.mark.asyncio
 async def test_personal_credentials_projection_ignores_legacy_shared_authorization() -> None:
-    harness = await _inmemory(lambda phase: None)
+    harness = await detached_inmemory_harness(lambda phase: None)
     await creator(harness, "personal").create_personal_oauth(command())
     await harness.credentials.save(SaveCredential(credential=OAuthCredentialState(
         connector_id="personal", authorization="legacy-secret",

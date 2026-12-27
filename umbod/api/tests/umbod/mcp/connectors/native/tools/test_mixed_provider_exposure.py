@@ -14,10 +14,8 @@ from umbod.core.permissions.factories import create_group_permission_store
 from tests.umbod.mcp.connectors.native.tools.test_connector_tool_deferred_authorization_acceptance import authenticated_groups
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.tool_exposure import Exposure, ProviderExposure
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
-    ConnectorToolExposureMcpBuilder,
-    InMemoryConnectorPublishingStore,
-)
+from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import ConnectorToolExposureMcpBuilder
+from tests.umbod.mcp.connectors.native.tools.tool_support import InMemoryConnectorPublishingStore
 
 
 @pytest.mark.asyncio

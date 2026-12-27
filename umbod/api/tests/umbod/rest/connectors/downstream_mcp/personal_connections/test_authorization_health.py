@@ -1,7 +1,7 @@
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
-from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api, unseeded_personal_api
+from tests.umbod.rest.connectors.downstream_mcp.personal_connections.connection_http import PersonalApi, personal_api, unseeded_personal_api
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import LocallyAuthorized, PersonalAuthorizationHealth, PersonalAuthorizationHealthQuery
 from umbod.rest.connectors.downstream_mcp.personal_connections.authorization import get_personal_authorization_health
 

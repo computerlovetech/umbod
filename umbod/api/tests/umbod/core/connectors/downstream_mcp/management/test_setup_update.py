@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.downstream_mcp_aggregates import _command, _database_harness
+from tests.support.downstream_mcp_aggregates import command as aggregate_command, database_harness
 from umbod.core.capabilities.tools.names import PublicToolNameValidator
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.setup import utc_now
@@ -169,7 +169,7 @@ async def test_guard_rejects_stale_review_before_probe_and_expired_receipt_after
     )
     setup = DownstreamSetupService(runtime.database, clock=lambda: now)
     try:
-        initial = _command()
+        initial = aggregate_command()
         await work.create(initial)
         phases.clear()
         before = await inspect_downstream_setup(runtime.database, "alpha")
@@ -210,8 +210,8 @@ async def test_unknown_setup_conflicts_before_database_writes() -> None:
     runtime = await prepared_inmemory_runtime()
     phases: list[str] = []
     try:
-        harness = await _database_harness(runtime.database, phases.append)
-        initial = _command()
+        harness = await database_harness(runtime.database, phases.append)
+        initial = aggregate_command()
         await harness.unit_of_work.create(initial)
         phases.clear()
         candidate = initial.definition.model_copy(update={"display_name": "Renamed"})

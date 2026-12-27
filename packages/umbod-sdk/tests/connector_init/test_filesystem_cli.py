@@ -130,14 +130,24 @@ def test_missing_metadata_is_refused(project: Path) -> None:
         ConnectorInitializer(FilesystemProjectFiles()).plan(request)
 
 
-def test_concurrent_metadata_append_does_not_overwrite_existing_bytes(project: Path) -> None:
-    class ConcurrentFiles(FilesystemProjectFiles):
-        def _append(self, descriptor: int, addition: bytes) -> None:
-            os.write(descriptor, b"# concurrent\n")
-            super()._append(descriptor, addition)
+def test_concurrent_metadata_append_does_not_overwrite_existing_bytes(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = project / "pyproject.toml"
+    original_write = os.write
+    appended = False
+
+    def competing_write(descriptor: int, addition: bytes) -> int:
+        nonlocal appended
+        if not appended and os.path.samefile(descriptor, target):
+            appended = True
+            with target.open("ab") as competing:
+                competing.write(b"# concurrent\n")
+        return original_write(descriptor, addition)
 
     request = InitRequest(project_directory=str(project), name="my-connector", module="my_package.hello_world")
-    initializer = ConnectorInitializer(ConcurrentFiles())
+    initializer = ConnectorInitializer(FilesystemProjectFiles())
+    monkeypatch.setattr(os, "write", competing_write)
     with pytest.raises(InitError, match="changed during append"):
         initializer.apply(initializer.plan(request))
     metadata = (project / "pyproject.toml").read_bytes()

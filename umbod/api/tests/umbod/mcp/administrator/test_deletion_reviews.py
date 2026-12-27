@@ -16,17 +16,29 @@ from umbod.core.persistence import Database, DatabaseSession, PersistenceOperati
 from umbod.core.tool_exposure import Exposure, ProviderExposure
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, telemetry as telemetry, transport
-from .test_connector_deletion import APPROVE, DELETE, KEY, _present, _unexpected_prompt
 from .test_group_operations import CREATE, DELETE as DELETE_GROUP, GROUP_ID, groups
-from .test_publication import DOWNSTREAM, configure_downstream, publication, register_downstream
+from .test_publication import configure_downstream, publication, register_downstream
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    telemetry as telemetry,
+    transport,
+)
+from tests.umbod.mcp.administrator.review_support import (
+    APPROVE,
+    DELETE,
+    KEY,
+    connector_present,
+    unexpected_prompt,
+    DOWNSTREAM,
+    RECEIPT,
+    deletion_challenge,
+    resume_deletion,
+)
 
 
 pytestmark = pytest.mark.asyncio
 ORIGIN = "https://workspace.example.test"
-RECEIPT = {"connector": DOWNSTREAM, "deleted": True}
-
-
 @pytest.fixture
 def browser_settings(monkeypatch: pytest.MonkeyPatch) -> AppConfig:
     monkeypatch.setattr("umbod.hosting.review_host.browser_html", lambda descriptor: descriptor.marker)
@@ -34,21 +46,6 @@ def browser_settings(monkeypatch: pytest.MonkeyPatch) -> AppConfig:
     return settings.model_copy(update={
         "endpoints": settings.endpoints.model_copy(update={"site_base_url": ORIGIN}),
     })
-
-
-async def _challenge(client: Client[Any]) -> str:
-    pending = await client.session.call_tool("admin_apply", {"request": DELETE}, allow_input_required=True)
-    assert isinstance(pending, InputRequiredResult) and pending.request_state
-    return pending.request_state
-
-
-async def _resume(client: Client[Any], state: str) -> CallToolResult:
-    result = await client.session.call_tool(
-        "admin_apply", {"request": DELETE}, request_state=state,
-        input_responses={KEY: APPROVE}, allow_input_required=True,
-    )
-    assert isinstance(result, CallToolResult)
-    return result
 
 
 async def test_browser_handoff_is_deduplicated_and_polling_only_reads_the_authoritative_outcome(
@@ -59,7 +56,7 @@ async def test_browser_handoff_is_deduplicated_and_polling_only_reads_the_author
     async with (
         application(browser_settings, telemetry, provision=register_downstream, shared_persistence=shared_persistence) as app,
         Client(transport(app, token), mode="2026-07-28") as client,
-        Client(transport(app, token), elicitation_handler=_unexpected_prompt) as other,
+        Client(transport(app, token), elicitation_handler=unexpected_prompt) as other,
     ):
         result = await client.session.call_tool("admin_apply", {"request": DELETE}, allow_input_required=True)
         assert isinstance(result, CallToolResult) and not result.is_error
@@ -92,7 +89,7 @@ async def test_browser_handoff_is_deduplicated_and_polling_only_reads_the_author
             assert "revision" not in repr(review)
             for private in ("private.example.test", "nonce", "caller@example.test"):
                 assert private not in repr((pending.content, pending.structured_content, result.model_dump_json()))
-        assert await _present(client, DOWNSTREAM)
+        assert await connector_present(client, DOWNSTREAM)
         reviews = create_action_reviews(shared_persistence.database)
         await reviews.decide_gui(
             identifier, ReviewActor(subject="second-admin", issuer="example"), ReviewDecision.APPROVE, operation="delete_connector",
@@ -102,7 +99,7 @@ async def test_browser_handoff_is_deduplicated_and_polling_only_reads_the_author
         outcome = completed.structured_content["result"]["result"]
         assert outcome["status"] == outcome["mutation"] == "completed"
         assert outcome["receipt"] == RECEIPT
-        assert not await _present(client, DOWNSTREAM)
+        assert not await connector_present(client, DOWNSTREAM)
 
 
 async def test_group_continuation_rejects_another_purpose_or_revision_even_after_completion(
@@ -111,7 +108,7 @@ async def test_group_continuation_rejects_another_purpose_or_revision_even_after
     key = "admin_delete_group_approval"
     async with (
         application(browser_settings, telemetry) as app,
-        Client(transport(app, browser_settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, browser_settings.mcp.test_bearer_token), elicitation_handler=unexpected_prompt) as client,
     ):
         await client.call_tool("admin_apply", {"request": CREATE})
         pending = await client.session.call_tool("admin_apply", {"request": DELETE_GROUP}, allow_input_required=True)
@@ -147,7 +144,7 @@ async def test_native_pending_attempt_blocks_second_prompt_or_browser_and_replay
     token = browser_settings.mcp.test_bearer_token
     async with (
         application(browser_settings, telemetry, provision=register_downstream, shared_persistence=shared_persistence) as app,
-        Client(transport(app, token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, token), elicitation_handler=unexpected_prompt) as client,
         Client(transport(app, token)) as browser,
     ):
         pending = await client.session.call_tool("admin_apply", {"request": DELETE}, allow_input_required=True)
@@ -157,14 +154,14 @@ async def test_native_pending_attempt_blocks_second_prompt_or_browser_and_replay
             duplicate = await sender.session.call_tool("admin_apply", {"request": DELETE}, allow_input_required=True)
             assert isinstance(duplicate, CallToolResult) and duplicate.is_error
             assert "review_url" not in repr(duplicate)
-        assert await _present(client, DOWNSTREAM)
-        approved = await _resume(client, pending.request_state)
+        assert await connector_present(client, DOWNSTREAM)
+        approved = await resume_deletion(client, pending.request_state)
         assert approved.structured_content == {"result": {"operation": "delete_connector", "result": RECEIPT}}
-        assert not await _present(client, DOWNSTREAM)
+        assert not await connector_present(client, DOWNSTREAM)
         await register_downstream(shared_persistence.database)
-        replay = await _resume(client, pending.request_state)
+        replay = await resume_deletion(client, pending.request_state)
         assert replay.structured_content == approved.structured_content
-        assert await _present(client, DOWNSTREAM)
+        assert await connector_present(client, DOWNSTREAM)
 
 
 @pytest.mark.parametrize("field", ["nonce", "expires_at"])
@@ -183,17 +180,17 @@ async def test_validly_shaped_but_unissued_challenge_cannot_consume_the_original
 
     async with (
         application(browser_settings, telemetry, provision=register_downstream) as app,
-        Client(transport(app, browser_settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, browser_settings.mcp.test_bearer_token), elicitation_handler=unexpected_prompt) as client,
     ):
-        challenge = await _challenge(client)
+        challenge = await deletion_challenge(client)
         with monkeypatch.context() as altered:
             altered.setattr(Context, "request_state", property(unissued))
-            denied = await _resume(client, challenge)
+            denied = await resume_deletion(client, challenge)
         assert denied.is_error and "review_url" not in repr(denied)
-        assert await _present(client, DOWNSTREAM)
-        approved = await _resume(client, challenge)
+        assert await connector_present(client, DOWNSTREAM)
+        approved = await resume_deletion(client, challenge)
         assert approved.structured_content["result"]["result"] == RECEIPT
-        assert not await _present(client, DOWNSTREAM)
+        assert not await connector_present(client, DOWNSTREAM)
 
 
 async def test_interruption_after_nonce_consumption_never_authorizes_a_retry(
@@ -211,7 +208,7 @@ async def test_interruption_after_nonce_consumption_never_authorizes_a_retry(
     token = browser_settings.mcp.test_bearer_token
     async with (
         application(browser_settings, telemetry, provision=register_downstream, shared_persistence=shared_persistence) as app,
-        Client(transport(app, token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, token), elicitation_handler=unexpected_prompt) as client,
         Client(transport(app, token)) as browser,
     ):
         pending = await client.session.call_tool("admin_apply", {"request": DELETE}, allow_input_required=True)
@@ -220,8 +217,8 @@ async def test_interruption_after_nonce_consumption_never_authorizes_a_retry(
         identifier = str(UUID(prompt.split("Review ID: ")[1].removesuffix(".")))
         with monkeypatch.context() as interrupted:
             interrupted.setattr(DatabaseApprovalNonceStore, "consume_in_session", staticmethod(interrupt))
-            failed = await _resume(client, pending.request_state)
-        replay = await _resume(client, pending.request_state)
+            failed = await resume_deletion(client, pending.request_state)
+        replay = await resume_deletion(client, pending.request_state)
         duplicate = await browser.session.call_tool("admin_apply", {"request": DELETE}, allow_input_required=True)
         assert isinstance(duplicate, CallToolResult)
         inspected = await browser.call_tool("admin_inspect", {"request": {
@@ -239,7 +236,7 @@ async def test_interruption_after_nonce_consumption_never_authorizes_a_retry(
             assert guidance["operation_state"] == "unknown"
             assert guidance["recovery"]["retry"] == "inspect_before_retry"
             assert "review_url" not in repr(response)
-        assert await _present(client, DOWNSTREAM)
+        assert await connector_present(client, DOWNSTREAM)
 
 
 async def test_publication_change_makes_the_native_decision_terminal_even_after_withdrawal(
@@ -247,15 +244,15 @@ async def test_publication_change_makes_the_native_decision_terminal_even_after_
 ) -> None:
     async with (
         application(browser_settings, telemetry, provision=configure_downstream) as app,
-        Client(transport(app, browser_settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, browser_settings.mcp.test_bearer_token), elicitation_handler=unexpected_prompt) as client,
     ):
-        challenge = await _challenge(client)
+        challenge = await deletion_challenge(client)
         for state in ("published", "unpublished"):
             await client.call_tool("admin_apply", publication(DOWNSTREAM, state))
-            stale = await _resume(client, challenge)
+            stale = await resume_deletion(client, challenge)
             assert stale.is_error and "review_url" not in repr(stale)
             assert stale.meta["computerlove.tech/umbod"]["guidance"]["operation_state"] == "not_started"
-            assert await _present(client, DOWNSTREAM)
+            assert await connector_present(client, DOWNSTREAM)
 
 
 @pytest.mark.parametrize("reason", ["background", "missing-client"])
@@ -274,7 +271,7 @@ async def test_inadmissible_deletion_cannot_offer_a_browser_review(
             denied = await client.session.call_tool("admin_apply", {"request": DELETE}, allow_input_required=True)
         assert isinstance(denied, CallToolResult) and denied.is_error
         assert "review_url" not in repr(denied)
-        assert await _present(client, DOWNSTREAM)
+        assert await connector_present(client, DOWNSTREAM)
 
 
 async def test_gateway_neither_advertises_nor_dispatches_browser_deletion(

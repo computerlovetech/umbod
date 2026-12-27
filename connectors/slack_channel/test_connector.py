@@ -4,13 +4,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_monty import AsyncMonty
-from umbod_sdk.connectors.api.http import HttpPostRequest, HttpRequest, HttpRequestBoundary, RawHttpResponse
-from umbod_sdk.connectors.http import HttpContext
-
 from connector import check_configuration, connector, list_users, send_message
+from pydantic_monty import AsyncMonty
 from umbod.config import InMemoryConnectorStoreConfig
-from umbod.core.connectors.portable import PortableExecutionError, PortableHttpAccess
+from umbod.core.connectors.portable import PortableExecutionError
 from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
 from umbod.core.connectors.portable.draft_validation.models import ValidatedSource
 from umbod.core.connectors.portable.drafts import (
@@ -24,17 +21,30 @@ from umbod.core.connectors.portable.managed import (
     ManagedHttpTargetDeclaration,
     PortableConnectorSubmit,
 )
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
+from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
+from umbod.core.connectors.portable.managed.pinned_source import (
+    DatabasePinnedPortableSourceReader,
+)
+from umbod.core.connectors.portable.targets import HttpBinding
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
-from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, portable_sdk_mount
+from umbod.infrastructure.portable_connectors import (
+    MontyDraftSourceValidator,
+    portable_sdk_mount,
+)
 from umbod.infrastructure.portable_connectors.offline import open_portable_tool_runtime
-
+from umbod_sdk.connectors.api.http import (
+    HttpPostRequest,
+    HttpRequest,
+    HttpRequestBoundary,
+    RawHttpResponse,
+)
+from umbod_sdk.connectors.http import HttpContext
 
 pytestmark = pytest.mark.asyncio
 _CHANNEL = "C0123456789"
 _TS = "1712345678.000100"
 _CONFIG = {"channel": _CHANNEL}
-_ACCESS = PortableHttpAccess(frozenset({"slack"}))
+_ALLOWED_TARGETS = frozenset({"slack"})
 
 
 class RecordingTransport:
@@ -115,8 +125,8 @@ async def test_list_users_requests_one_page_with_opaque_cursor(source: str, mont
     if monty:
         async with open_portable_tool_runtime() as runtime:
             prepared = await runtime.prepare(source)
-            result = await runtime.invoke_tool_with_transport(
-                prepared, "list_users", _CONFIG, {"cursor": cursor}, _ACCESS, transport,
+            result = await runtime.invoke_tool(
+                prepared, "list_users", _CONFIG, {"cursor": cursor}, HttpBinding(_ALLOWED_TARGETS, transport),
             )
     else:
         result = await list_users(configuration=_CONFIG, context=_context(transport), cursor=cursor)
@@ -137,8 +147,8 @@ async def test_send_message_posts_plain_text_once_and_returns_slack_channel_and_
     if monty:
         async with open_portable_tool_runtime() as runtime:
             prepared = await runtime.prepare(source)
-            result = await runtime.invoke_tool_with_transport(
-                prepared, "send_message", _CONFIG, {"text": text}, _ACCESS, transport,
+            result = await runtime.invoke_tool(
+                prepared, "send_message", _CONFIG, {"text": text}, HttpBinding(_ALLOWED_TARGETS, transport),
             )
     else:
         result = await send_message(configuration=_CONFIG, context=_context(transport), text=text)
@@ -222,8 +232,8 @@ async def test_monty_send_message_preserves_unknown_delivery_without_retry(sourc
 
     async with open_portable_tool_runtime() as runtime:
         prepared = await runtime.prepare(source)
-        result = await runtime.invoke_tool_with_transport(
-            prepared, "send_message", _CONFIG, {"text": "Hello"}, _ACCESS, transport,
+        result = await runtime.invoke_tool(
+            prepared, "send_message", _CONFIG, {"text": "Hello"}, HttpBinding(_ALLOWED_TARGETS, transport),
         )
 
     assert result == {"error": "outcome_unknown"}
@@ -244,10 +254,10 @@ async def test_monty_checks_configuration_and_rejects_extra_public_inputs(source
         with pytest.raises(PortableExecutionError, match="Invalid portable configuration"):
             await runtime.check_configuration(prepared, {**_CONFIG, "extra": "x"})
         with pytest.raises(PortableExecutionError, match="Invalid portable tool arguments"):
-            await runtime.invoke_tool_with_transport(prepared, "list_users", _CONFIG, {"limit": 201}, _ACCESS, transport)
+            await runtime.invoke_tool(prepared, "list_users", _CONFIG, {"limit": 201}, HttpBinding(_ALLOWED_TARGETS, transport))
         with pytest.raises(PortableExecutionError, match="Invalid portable tool arguments"):
-            await runtime.invoke_tool_with_transport(
-                prepared, "send_message", _CONFIG, {"text": "Hello", "channel": "G0123456789"}, _ACCESS, transport,
+            await runtime.invoke_tool(
+                prepared, "send_message", _CONFIG, {"text": "Hello", "channel": "G0123456789"}, HttpBinding(_ALLOWED_TARGETS, transport),
             )
     assert not transport.requests
 
@@ -274,7 +284,7 @@ async def test_local_draft_validation_and_submission_pin_inactive_slack_target(s
         assert receipt.revision_id == revision.revision_id
         pinned = await DatabasePinnedPortableSourceReader(database).read_pinned_bundle(receipt.connector_id)
         assert pinned.source.source == source
-        assert pinned.http_targets == (ManagedHttpTargetDeclaration(
+        assert pinned.targets.for_kind(HTTP_INVENTORY).declarations == (ManagedHttpTargetDeclaration(
             target_id="slack", description=connector.manifest()["http_targets"]["slack"],
         ),)
     finally:

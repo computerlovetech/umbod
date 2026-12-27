@@ -13,7 +13,7 @@ CLIENT_SECRET = "runtime-client-secret-must-not-be-reflected"
 ROTATED_CLIENT_SECRET = "runtime-rotated-client-secret-must-not-be-reflected"
 
 
-def _confidential_settings(secret: str) -> dict[str, object]:
+def confidential_settings(secret: str) -> dict[str, object]:
     return {
         "requested_scopes": ["documents.read"],
         "client": {
@@ -40,7 +40,7 @@ def personal_policy_client(
             },
             "configuration": {
                 "endpoint_url": "https://personal-runtime.kind.invalid/mcp",
-                "oauth_configuration": _confidential_settings(CLIENT_SECRET),
+                "oauth_configuration": confidential_settings(CLIENT_SECRET),
             },
         })
         assert created.status_code == 201

@@ -20,7 +20,7 @@ from umbod.hosting import review_host
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 
-from .test_personal_catalogue import _catalogue_settings, _forbid_probe, payload
+from .personal_catalogue_http import create_catalogue_settings, forbid_probe, payload
 
 
 _MCP = "/api/admin/connectors/mcp"
@@ -38,14 +38,14 @@ Replacement = tuple[TestClient, str, dict[str, object]]
 
 @pytest.fixture
 def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Workspace]:
-    settings = _catalogue_settings(tmp_path, monkeypatch, True)
+    settings = create_catalogue_settings(tmp_path, monkeypatch, True)
     origin = settings.endpoints.site_base_url
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
     app = create_app_with_dependency_factories(factories, admin_verifier=WorkspaceVerifier())
     admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
     monkeypatch.setattr(review_host, "browser_html", browser_html)
-    _forbid_probe(admin)
+    forbid_probe(admin)
     owner = SetupOwner(
         actor=SetupActor(workspace_origin=origin, issuer="https://identity.example/", subject="initiator"),
         client_id="private-client",

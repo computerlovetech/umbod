@@ -28,7 +28,6 @@ from fastmcp.server.auth.providers.azure import AzureProvider
 from fastmcp.tools import ToolResult
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.umbod.mcp.connectors.downstream_mcp.test_provider import InMemoryServerClientFactory, _downstream
 from tests.umbod.mcp.connectors.downstream_mcp.signal_support import invocation_signals
 from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
 from umbod.core.capabilities.descriptions import SystemConnectorCapabilityDescriptionOverrideStore
@@ -51,6 +50,7 @@ from umbod.mcp.connectors.downstream_mcp import permissions as permission_bounda
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoverySnapshot
+from tests.umbod.mcp.connectors.downstream_mcp.provider_support import InMemoryServerClientFactory, downstream_server
 
 
 @pytest_asyncio.fixture
@@ -244,7 +244,7 @@ async def test_listing_io_cannot_switch_captured_caller(
         token.claims["groups"] = ["support"]
 
     provider, factory = await _provider(
-        persistence_runtime, {"weather": _downstream(), "calendar": _downstream()}, _permissions(),
+        persistence_runtime, {"weather": downstream_server(), "calendar": downstream_server()}, _permissions(),
         personal_discovery_mutation=switch_caller,
         invocation_policy=PermitAllConnectorInvocationPolicy(),
         definition_mutation=lambda: None, discovery_mutation=lambda: None,
@@ -270,7 +270,7 @@ async def test_native_listing_snapshot_capture_cannot_switch_captured_caller(
         token.claims["groups"] = ["support"]
 
     provider, factory = await _provider(
-        persistence_runtime, {"weather": _downstream(), "calendar": _downstream()}, _permissions(),
+        persistence_runtime, {"weather": downstream_server(), "calendar": downstream_server()}, _permissions(),
         personal_discovery_mutation=lambda: None,
         invocation_policy=PermitAllConnectorInvocationPolicy(),
         definition_mutation=lambda: None, discovery_mutation=switch_caller,
@@ -298,7 +298,7 @@ async def test_resource_access_io_cannot_switch_captured_caller(
         token.claims["groups"] = ["support"]
 
     provider, factory = await _provider(
-        persistence_runtime, {"weather": _downstream()}, _permissions(),
+        persistence_runtime, {"weather": downstream_server()}, _permissions(),
         personal_discovery_mutation=lambda: None,
         invocation_policy=PermitAllConnectorInvocationPolicy(),
         definition_mutation=switch_caller, discovery_mutation=lambda: None,
@@ -336,7 +336,7 @@ async def test_template_creation_recaptures_caller_after_initial_access_io(
         token.claims["groups"] = ["support"]
 
     provider, factory = await _provider(
-        persistence_runtime, {"weather": _downstream()}, _permissions(),
+        persistence_runtime, {"weather": downstream_server()}, _permissions(),
         personal_discovery_mutation=lambda: None,
         invocation_policy=PermitAllConnectorInvocationPolicy(),
         definition_mutation=switch_caller, discovery_mutation=lambda: None,
@@ -364,7 +364,7 @@ async def test_listing_capture_does_not_freeze_grants_during_io(
         permissions.replace_group_permissions({}, {})
 
     provider, factory = await _provider(
-        persistence_runtime, {"weather": _downstream()}, permissions,
+        persistence_runtime, {"weather": downstream_server()}, permissions,
         personal_discovery_mutation=revoke,
         invocation_policy=PermitAllConnectorInvocationPolicy(),
         definition_mutation=lambda: None, discovery_mutation=lambda: None,
@@ -425,7 +425,7 @@ async def test_held_tool_recaptures_changed_caller_after_approval(
         token.claims["groups"] = ["support"]
 
     provider, factory = await _provider(
-        persistence_runtime, {"weather": _downstream()}, _permissions(),
+        persistence_runtime, {"weather": downstream_server()}, _permissions(),
         personal_discovery_mutation=lambda: None,
         invocation_policy=SwitchingInvocationPolicy(switch_caller),
         definition_mutation=lambda: None, discovery_mutation=lambda: None,
@@ -465,7 +465,7 @@ async def test_persisted_revocation_denies_downstream_prompts_and_resources_befo
     store = await create_group_permission_store(database)
     await store.update_group_permissions(permission_grants("engineering", ("weather",), refs))
     provider, factory = await _provider(
-        persistence_runtime, {"weather": _downstream()}, _permissions(),
+        persistence_runtime, {"weather": downstream_server()}, _permissions(),
         personal_discovery_mutation=lambda: None,
         invocation_policy=PermitAllConnectorInvocationPolicy(),
         definition_mutation=lambda: None, discovery_mutation=lambda: None,
@@ -500,7 +500,7 @@ async def test_held_template_cached_resource_recaptures_changed_caller(
     token = SimpleNamespace(claims={"groups": ["engineering"]})
     monkeypatch.setattr(permission_boundary, "get_access_token", lambda: token)
     provider, factory = await _provider(
-        persistence_runtime, {"weather": _downstream()}, _permissions(),
+        persistence_runtime, {"weather": downstream_server()}, _permissions(),
         personal_discovery_mutation=lambda: None,
         invocation_policy=PermitAllConnectorInvocationPolicy(),
         definition_mutation=lambda: None, discovery_mutation=lambda: None,

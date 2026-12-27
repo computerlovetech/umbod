@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
+from tests.support.downstream_mcp_aggregates import AggregateHarness, command, database_harness
 from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp, REVIEWS as _PREFIX
 from tests.umbod.rest.connectors.review_workspace import WorkspaceVerifier, browser_html
 from tests.umbod.rest.groups.deletion_review_http import REVIEWS as _ACTIONS
@@ -63,8 +63,8 @@ def client(
 
 
 async def _seed(database: Database, mechanism: Mechanism) -> tuple[UUID, AggregateHarness]:
-    harness = await _database_harness(database, lambda phase: None)
-    await harness.unit_of_work.create(_command())
+    harness = await database_harness(database, lambda phase: None)
+    await harness.unit_of_work.create(command())
     target = await ConnectorDeletion(database).prepare("downstream_mcp", "alpha")
     assert isinstance(target, PreparedConnectorDeletion)
     reservation = await create_action_reviews(database).reserve(

@@ -9,7 +9,7 @@ from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TAB
 from tests.persistence_runtime import create_inmemory_runtime
 from datetime import UTC, datetime
 from typing import Any
-from tests.support.downstream_mcp_aggregates import _command, _database_harness, delete_aggregate
+from tests.support.downstream_mcp_aggregates import command as aggregate_command, database_harness, delete_aggregate
 import pytest
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError, PublicToolNameValidator
 from umbod.core.activation import (
@@ -326,8 +326,8 @@ async def test_update_partial_failure_restores_definition_and_credential() -> No
 @pytest.mark.asyncio
 async def test_delete_reports_connector_and_all_capability_grants_before_mutating() -> None:
     database = create_inmemory_runtime().database
-    harness = await _database_harness(database, lambda phase: None)
-    await harness.unit_of_work.create(_command())
+    harness = await database_harness(database, lambda phase: None)
+    await harness.unit_of_work.create(aggregate_command())
     permissions = await create_group_permission_store(database)
     await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
         "z-connector", (ConnectorPermissionUpdate("alpha", "enabled"),), (),
@@ -344,8 +344,8 @@ async def test_delete_reports_connector_and_all_capability_grants_before_mutatin
 @pytest.mark.asyncio
 async def test_creation_compensation_checks_tool_but_not_prompt_grants() -> None:
     database = create_inmemory_runtime().database
-    harness = await _database_harness(database, lambda phase: None)
-    command = _command()
+    harness = await database_harness(database, lambda phase: None)
+    command = aggregate_command()
     await harness.unit_of_work.create(command)
     permissions = await create_group_permission_store(database)
     for kind in ("tool", "prompt"):
@@ -361,8 +361,8 @@ async def test_creation_compensation_checks_tool_but_not_prompt_grants() -> None
 @pytest.mark.asyncio
 async def test_delete_partial_failure_restores_all_already_mutated_state() -> None:
     database = create_inmemory_runtime().database
-    harness = await _database_harness(database, lambda phase: None)
-    command = _command()
+    harness = await database_harness(database, lambda phase: None)
+    command = aggregate_command()
     await harness.unit_of_work.create(command)
     await harness.publishing.publish_connector("alpha")
 
@@ -385,8 +385,8 @@ async def test_delete_partial_failure_restores_all_already_mutated_state() -> No
 @pytest.mark.asyncio
 async def test_complete_delete_allows_clean_recreation() -> None:
     database = create_inmemory_runtime().database
-    harness = await _database_harness(database, lambda phase: None)
-    command = _command()
+    harness = await database_harness(database, lambda phase: None)
+    command = aggregate_command()
     await harness.unit_of_work.create(command)
     await harness.publishing.publish_connector("alpha")
 

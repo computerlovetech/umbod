@@ -5,7 +5,7 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.messaging import reject_database_event_appends
-from tests.support.downstream_mcp_aggregates import _command, _database_harness, delete_aggregate
+from tests.support.downstream_mcp_aggregates import command, database_harness, delete_aggregate
 from umbod.core.persistence import Database
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 
@@ -22,12 +22,12 @@ async def database() -> AsyncIterator[Database]:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mutation", ("create", "delete"))
 async def test_database_event_append_failure_rolls_back_aggregate(database: Database, monkeypatch: pytest.MonkeyPatch, mutation: str) -> None:
-    harness = await _database_harness(database, lambda phase: None)
+    harness = await database_harness(database, lambda phase: None)
     if mutation == "delete":
-        await harness.unit_of_work.create(_command())
+        await harness.unit_of_work.create(command())
     reject_database_event_appends(database, monkeypatch)
     if mutation == "create":
-        create = _command()
+        create = command()
         with pytest.raises(RuntimeError, match="event append failed"):
             await harness.unit_of_work.create(create)
     else:

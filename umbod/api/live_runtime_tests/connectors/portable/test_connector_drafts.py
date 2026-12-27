@@ -17,26 +17,26 @@ from live_runtime_tests.support.deletion import assert_action_receipt, delete_gr
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
-    _CATALOG, _INVENTORY, _CREATE, _LIST, _READ, _SAVE, _VALIDATE, _SUBMIT, _DRAFT_TOOLS,
-    _ADMIN_ISSUER, _SOURCE_FIXTURE, _CONFIGURATION_PROBE,
+    CATALOG, INVENTORY, CREATE, LIST, READ, SAVE, VALIDATE, SUBMIT, DRAFT_TOOLS,
+    ADMIN_ISSUER, SOURCE_FIXTURE, CONFIGURATION_PROBE,
     configuration_changes, failure_code, portable_authoring_enabled, set_portable_authoring,
 )
 
 pytestmark = pytest.mark.live_unmapped_identity
 
 async def listed_draft_tools(client: Client[Any]) -> set[str]:
-    return {tool.name for tool in await client.list_tools()} & _DRAFT_TOOLS
+    return {tool.name for tool in await client.list_tools()} & DRAFT_TOOLS
 
 
 def draft_tool_arguments(draft_id: str, revision_id: str, source: str) -> dict[str, dict[str, str]]:
     revision = {"draft_id": draft_id, "revision_id": revision_id}
     return {
-        _CREATE: {"source": source},
-        _LIST: {},
-        _READ: {"draft_id": draft_id},
-        _SAVE: {"draft_id": draft_id, "expected_revision_id": revision_id, "source": source},
-        _VALIDATE: revision,
-        _SUBMIT: revision,
+        CREATE: {"source": source},
+        LIST: {},
+        READ: {"draft_id": draft_id},
+        SAVE: {"draft_id": draft_id, "expected_revision_id": revision_id, "source": source},
+        VALIDATE: revision,
+        SUBMIT: revision,
     }
 
 
@@ -66,7 +66,7 @@ def assert_anonymous_draft_tools_denied(url: str, arguments: dict[str, dict[str,
         for index, (method, params) in enumerate(requests):
             denied = anonymous.post(url, json={"jsonrpc": "2.0", "id": index, "method": method, "params": params})
             assert denied.status_code == 401
-            assert all(name not in denied.text for name in _DRAFT_TOOLS)
+            assert all(name not in denied.text for name in DRAFT_TOOLS)
 
 
 @pytest.mark.asyncio
@@ -89,7 +89,7 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
         public_url = runtime_endpoints.mcp_url
         admin_url = runtime_endpoints.admin_mcp_url
         admin_token = runtime_endpoints.bearer_token
-        source = _SOURCE_FIXTURE.read_text(encoding="utf-8")
+        source = SOURCE_FIXTURE.read_text(encoding="utf-8")
         missing = draft_tool_arguments(str(uuid4()), str(uuid4()), source)
         async with (
             mcp_client(admin_url, proxy_token(admin_url, admin_token, identity)) as author,
@@ -101,7 +101,7 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
             await assert_draft_tools_hidden(public_admin, missing, None)
             try:
                 set_portable_authoring(admin, True)
-                assert await listed_draft_tools(author) == _DRAFT_TOOLS
+                assert await listed_draft_tools(author) == DRAFT_TOOLS
                 guide = next(resource for resource in await author.list_resources()
                              if str(resource.uri) == "umbod://admin/portable-connectors/authoring")
                 content, = await author.read_resource(str(guide.uri))
@@ -114,27 +114,27 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
                     assert isinstance(page, TextResourceContents)
                     assert page.mime_type == "text/markdown" and page.text.startswith("# ")
 
-                created = await author.call_tool(_CREATE, {"source": "def invalid(:\n"})
+                created = await author.call_tool(CREATE, {"source": "def invalid(:\n"})
                 assert not created.is_error
                 assert created.structured_content is not None
                 draft_id = created.structured_content["draft_id"]
                 original = created.structured_content["revision_id"]
                 arguments = draft_tool_arguments(draft_id, original, source)
-                catalog_before = checked(admin.get(_INVENTORY))
+                catalog_before = checked(admin.get(INVENTORY))
                 await assert_draft_tools_hidden(public_admin, arguments, None)
                 await assert_draft_tools_hidden(public_member, arguments, None)
                 await assert_draft_tools_hidden(admin_member, arguments, None)
                 assert_anonymous_draft_tools_denied(admin_url, arguments)
-                assert checked(admin.get(_INVENTORY)) == catalog_before
+                assert checked(admin.get(INVENTORY)) == catalog_before
 
-                saved = await author.call_tool(_SAVE, arguments[_SAVE])
+                saved = await author.call_tool(SAVE, arguments[SAVE])
                 assert not saved.is_error
                 assert saved.structured_content is not None
                 replacement = saved.structured_content["revision_id"]
                 assert replacement != original
 
                 for revision_id, status in ((original, "invalid"), (replacement, "valid")):
-                    validated = await author.call_tool(_VALIDATE, {
+                    validated = await author.call_tool(VALIDATE, {
                         "draft_id": draft_id, "revision_id": revision_id,
                     })
                     assert not validated.is_error
@@ -202,7 +202,7 @@ async def _review_extension(
     assert re.fullmatch("[0-9a-f]{64}", review_id)
     connector_id = str(managed_id_from_permission_id(reference["connector_id"]))
     assert query == {"connector": [connector_id], **{key: [value] for key, value in pair.items()}}
-    endpoint = f"{_CATALOG}/{connector_id}"
+    endpoint = f"{CATALOG}/{connector_id}"
     report = checked(admin.post(f"{endpoint}/revision/inspect", json=pair))
     dependencies = report["dependencies"]
     assert dependencies["review_id"] == review_id
@@ -276,7 +276,7 @@ async def _extend_published_items(
 ) -> None:
     reference = {"connector_kind": "portable", "connector_id": receipt["connector_id"]}
     connector_id = managed_id_from_permission_id(reference["connector_id"])
-    capabilities = f"{_CATALOG}/{connector_id}/capabilities?include=tools"
+    capabilities = f"{CATALOG}/{connector_id}/capabilities?include=tools"
     checked(admin.patch(capabilities, json={"operations": [{
         "operation": "set_capability_activation", "capability_kind": "tool",
         "capability_key": "rename", "activation_status": "enabled",
@@ -287,7 +287,7 @@ async def _extend_published_items(
     register_group(admin, group_id)
     try:
         patch_connector_grants(admin, group_id, {"capabilities": [{**capability, "permission_status": "enabled"}]})
-        saved = await author.call_tool(_SAVE, {
+        saved = await author.call_tool(SAVE, {
             "draft_id": draft_id, "expected_revision_id": receipt["revision_id"], "source": _extended_items_source(source),
         })
         assert saved.structured_content is not None
@@ -328,7 +328,7 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
     if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
         pytest.skip("Requires the runner's signed personal-runtime phase")
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    source = _SOURCE_FIXTURE.with_name("items.py").read_text(encoding="utf-8").replace(
+    source = SOURCE_FIXTURE.with_name("items.py").read_text(encoding="utf-8").replace(
         '"request_schema":', '"request_encoding": "form", "request_schema":',
     ).replace("json_body=", "form_body=")
     with (
@@ -340,14 +340,14 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
         async with mcp_client(admin_url, proxy_token(admin_url, runtime_endpoints.bearer_token, identity)) as author:
             set_portable_authoring(admin, True)
             try:
-                created = await author.call_tool(_CREATE, {"source": source})
+                created = await author.call_tool(CREATE, {"source": source})
                 assert created.structured_content is not None
-                submitted = await author.call_tool(_SUBMIT, {
+                submitted = await author.call_tool(SUBMIT, {
                     key: created.structured_content[key] for key in ("draft_id", "revision_id")
                 })
                 receipt = submitted.structured_content
                 assert receipt is not None and receipt["status"] == "inactive"
-                connector = f"{_CATALOG}/{managed_id_from_permission_id(receipt['connector_id'])}"
+                connector = f"{CATALOG}/{managed_id_from_permission_id(receipt['connector_id'])}"
                 configuration_url = f"{connector}/configuration"
                 form = checked(admin.get(configuration_url))
                 saved_form = checked(admin.put(configuration_url, json={**configuration_changes(form), "configuration": {}}))
@@ -391,7 +391,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
     if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
         pytest.skip("Requires the runner's signed personal-runtime phase")
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    source = _SOURCE_FIXTURE.read_text(encoding="utf-8").replace(
+    source = SOURCE_FIXTURE.read_text(encoding="utf-8").replace(
         'configuration={"type": "object",', 'configuration={"type": "object", "additionalProperties": False,',
     ).replace(
         '    result = await context.request_status("tracker", path=["projects", configuration["project"]], query=[])\n'
@@ -410,15 +410,15 @@ async def test_portable_http_target_binding_is_required_to_publish(
         async with mcp_client(admin_url, proxy_token(admin_url, runtime_endpoints.bearer_token, identity)) as author:
             set_portable_authoring(admin, True)
             try:
-                created = await author.call_tool(_CREATE, {"source": source})
+                created = await author.call_tool(CREATE, {"source": source})
                 assert created.structured_content is not None
-                receipt = await author.call_tool(_SUBMIT, {
+                receipt = await author.call_tool(SUBMIT, {
                     key: created.structured_content[key] for key in ("draft_id", "revision_id")
                 })
                 assert receipt.structured_content is not None
                 assert receipt.structured_content["status"] == "inactive"
                 connector_id = managed_id_from_permission_id(receipt.structured_content["connector_id"])
-                connector = f"{_CATALOG}/{connector_id}"
+                connector = f"{CATALOG}/{connector_id}"
                 revision_id = receipt.structured_content["revision_id"]
                 configuration_url = f"{connector}/configuration"
                 form = checked(admin.get(configuration_url))
@@ -550,7 +550,7 @@ async def _review_http_setup(
         connector_id = str(managed_id_from_permission_id(receipt["connector_id"]))
         targets = {target: {**metadata, **credentials}}
         if settings:
-            configuration_url = f"{_CATALOG}/{connector_id}/configuration"
+            configuration_url = f"{CATALOG}/{connector_id}/configuration"
             previous = checked(browser.get(configuration_url))
             rejected = browser.post(f"{path}/approve", json={
                 "http_targets": targets, "configuration": {"project": "rejected"},
@@ -572,7 +572,7 @@ async def _find_listed_draft(client: Client[Any], draft_id: str) -> dict[str, An
     arguments: dict[str, int | str] = {"limit": 1}
     after_draft_id = ""
     while True:
-        listed = await client.call_tool(_LIST, arguments)
+        listed = await client.call_tool(LIST, arguments)
         page = listed.structured_content
         assert page is not None
         for draft in page["drafts"]:
@@ -587,13 +587,13 @@ async def _find_listed_draft(client: Client[Any], draft_id: str) -> dict[str, An
 
 
 async def _submit_shared_configuration_probe(admin: Client[Any], other_admin: Client[Any], source: str) -> str:
-    created = await admin.call_tool(_CREATE, {"source": source})
+    created = await admin.call_tool(CREATE, {"source": source})
     assert created.structured_content is not None
     original_revision = created.structured_content["revision_id"]
     metadata = await _find_listed_draft(other_admin, created.structured_content["draft_id"])
     draft_id = metadata["draft_id"]
-    creator = {"issuer": _ADMIN_ISSUER, "subject": "kind-ci"}
-    editor = {"issuer": _ADMIN_ISSUER, "subject": "kind-ci-b"}
+    creator = {"issuer": ADMIN_ISSUER, "subject": "kind-ci"}
+    editor = {"issuer": ADMIN_ISSUER, "subject": "kind-ci-b"}
     assert metadata == {
         "draft_id": draft_id,
         "visibility": "shared",
@@ -603,20 +603,20 @@ async def _submit_shared_configuration_probe(admin: Client[Any], other_admin: Cl
         "head_authored_by": creator,
         "validation": None,
     }
-    read = await other_admin.call_tool(_READ, {"draft_id": draft_id})
+    read = await other_admin.call_tool(READ, {"draft_id": draft_id})
     initial_head = read.structured_content
     assert initial_head is not None
     assert initial_head == {**metadata, "source": source}
 
     replacement_source = source.replace('name="probe"', 'name="later_probe"')
-    advanced = await other_admin.call_tool(_SAVE, {
+    advanced = await other_admin.call_tool(SAVE, {
         "draft_id": draft_id, "expected_revision_id": initial_head["head_revision_id"],
         "source": replacement_source,
     })
     assert advanced.structured_content is not None
     replacement_revision = advanced.structured_content["revision_id"]
     assert replacement_revision != original_revision
-    validation = await other_admin.call_tool(_VALIDATE, {"draft_id": draft_id, "revision_id": replacement_revision})
+    validation = await other_admin.call_tool(VALIDATE, {"draft_id": draft_id, "revision_id": replacement_revision})
     assert validation.structured_content is not None
     assert validation.structured_content["revision_id"] == replacement_revision
     assert validation.structured_content["status"] == "valid"
@@ -628,17 +628,17 @@ async def _submit_shared_configuration_probe(admin: Client[Any], other_admin: Cl
         "head_authored_by": editor,
         "validation": {"status": "valid", "profile_id": validation.structured_content["profile_id"]},
     }
-    read_by_creator = await admin.call_tool(_READ, {"draft_id": draft_id})
+    read_by_creator = await admin.call_tool(READ, {"draft_id": draft_id})
     assert read_by_creator.structured_content == {**updated_metadata, "source": replacement_source}
     assert await _find_listed_draft(admin, draft_id) == updated_metadata
 
     revision = {"draft_id": draft_id, "revision_id": original_revision}
-    submitted = await other_admin.call_tool(_SUBMIT, revision)
+    submitted = await other_admin.call_tool(SUBMIT, revision)
     assert submitted.structured_content is not None
     assert submitted.structured_content["status"] == "inactive"
     assert submitted.structured_content["revision_id"] == original_revision
     connector_id = str(managed_id_from_permission_id(submitted.structured_content["connector_id"]))
-    repeated = await admin.call_tool(_SUBMIT, revision)
+    repeated = await admin.call_tool(SUBMIT, revision)
     assert repeated.structured_content == submitted.structured_content
     return connector_id
 
@@ -653,7 +653,7 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
     admin_token = runtime_endpoints.bearer_token
     other_token = os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
     mcp_url = runtime_endpoints.admin_mcp_url
-    source = _CONFIGURATION_PROBE.read_text(encoding="utf-8").replace(
+    source = CONFIGURATION_PROBE.read_text(encoding="utf-8").replace(
         'raise RuntimeError("Configuration check must not run for the inactive fixture")',
         'if configuration["mode"] == "preview":\n'
         '        return ConfigurationCheckResult.valid()\n'
@@ -674,20 +674,20 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
             assert not portable_authoring_enabled(admin_api)
             try:
                 set_portable_authoring(admin_api, True)
-                assert await listed_draft_tools(other_admin) == _DRAFT_TOOLS
+                assert await listed_draft_tools(other_admin) == DRAFT_TOOLS
 
                 connector_id = await _submit_shared_configuration_probe(admin, other_admin, source)
             finally:
                 set_portable_authoring(admin_api, False)
 
             summary = next(
-                entry for entry in checked(admin_api.get(_INVENTORY))["items"][0]["connectors"]
+                entry for entry in checked(admin_api.get(INVENTORY))["items"][0]["connectors"]
                 if entry["id"] == connector_id
             )
             assert summary["display_name"] == "Configuration probe"
             assert summary["status"] == "inactive"
             assert summary["configured"] is False
-            assert checked(admin_api.get(f"{_CATALOG}/{connector_id}/capabilities?include=tools")) == {
+            assert checked(admin_api.get(f"{CATALOG}/{connector_id}/capabilities?include=tools")) == {
                 "connector_kind": "portable", "connector_id": str(connector_id),
                 "tools_status": "available", "discovered_at": None,
                 "tools": [{
@@ -697,7 +697,7 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
                     "input_schema": {"type": "object", "additionalProperties": False},
                 }],
             }
-            configuration_url = f"{_CATALOG}/{connector_id}/configuration"
+            configuration_url = f"{CATALOG}/{connector_id}/configuration"
             detail = checked(admin_api.get(configuration_url))
             assert detail["resource"] == {"kind": "portable", "id": summary["id"]}
             assert detail["display_name"] == summary["display_name"]

@@ -1,84 +1,17 @@
-from collections.abc import Iterator
-from pathlib import Path
 from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
-from tests.support.admin_applications import admin_application
-from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.personal_oauth_setup import enable_api_setup
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
-from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe, ProbeResult
-from contextlib import nullcontext
-from umbod.rest.connectors.configuration_dependencies import ProbeFactory, get_configuration_probe_factory
-from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
-from umbod.rest.main import create_app
-from umbod.rest.settings import APISettings
-
-
-class ForbiddenProbe:
-    async def probe(self, configuration: DownstreamMcpConnectionConfiguration) -> ProbeResult:
-        raise AssertionError("Personal creation must not probe")
-
-
-def _catalogue_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool) -> APISettings:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
-    return APISettings(
-        runtime={"profile": "local", "auth": "dev"},
-        rest={"metrics_enabled": False},
-        connector_store={"type": "inmemory"},
-        admin_authentication={"mode": "simulation", "simulated_admin": True},
-        personal_connections={
-            "enabled": enabled, "identity_namespace": "test:catalogue"
-        },
-    )
-
-
-@pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> TestClient:
-    settings = _catalogue_settings(tmp_path, monkeypatch, getattr(request, "param", True))
-    app = create_app(settings=settings, connector_registrations=[])
-    _forbid_probe(cast(FastAPI, next(route.app for route in app.routes if route.path == "/api/admin")))
-    return TestClient(app, base_url=settings.endpoints.site_base_url)
-
-
-@pytest.fixture
-def validation_client(
-    downstream_routes: FastApiTestApplicationFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> Iterator[TestClient]:
-    catalogue_settings = _catalogue_settings(tmp_path, monkeypatch, True)
-    admin = downstream_routes.create()
-    _forbid_probe(admin)
-    with TestClient(admin_application(admin, catalogue_settings)) as transport:
-        yield transport
-
-
-def _forbid_probe(admin: FastAPI) -> None:
-    def probe() -> DownstreamMcpProbe:
-        return ForbiddenProbe()
-
-    def probe_factory() -> ProbeFactory:
-        return lambda _stores: nullcontext(probe())
-
-    admin.dependency_overrides[get_downstream_connector_probe] = probe
-    admin.dependency_overrides[get_configuration_probe_factory] = probe_factory
-
-
-def payload() -> dict[str, Any]:
-    return {
-        "metadata": {
-            "display_name": "Personal",
-            "capability_description": "Personal connector capabilities",
-            "public_path": "/mcp/proxies/personal",
-        },
-        "configuration": {"endpoint_url": "https://personal.example/mcp"},
-    }
+from .personal_catalogue_http import (
+    client as client,
+    validation_client as validation_client,
+    payload,
+)
 
 
 def test_creation_without_probe_returns_unpublished_unknown_and_no_credentials(client: TestClient) -> None:

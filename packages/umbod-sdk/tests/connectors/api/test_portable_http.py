@@ -213,17 +213,18 @@ def test_same_http_connector_validates_contract_and_runs_in_cpython_and_monty(sd
                 assert sandbox_manifest == manifest
                 assert not sandbox_transport.requests
                 await session.feed_run("from http_binding import dispatch\ncontext = HttpContext(dispatch=dispatch)")
-                check_id = manifest["configuration_check_handler_id"]
-                tool_id = manifest["tools"][0]["handler_id"]
-                invocation = "await connector._handler(handler_id)(configuration=configuration, context=context)"
+                assert manifest["configuration_check_handler_id"] == "configuration_check"
+                assert manifest["tools"][0]["handler_id"] == "tool:read_issues"
                 sandbox_check = await session.feed_run(
-                    "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
-                    f"result = {invocation}\n"
-                    "_export_configuration_check_result(result)",
-                    inputs={"handler_id": check_id, "configuration": CONFIGURATION},
+                    "result = await check_tracker(configuration=configuration, context=context)\n"
+                    "{'valid': result.valid, 'message': result.message, 'field_messages': result.field_messages}",
+                    inputs={"configuration": CONFIGURATION},
                 )
                 sandbox_results = [
-                    await session.feed_run(invocation, inputs={"handler_id": tool_id, "configuration": CONFIGURATION})
+                    await session.feed_run(
+                        "await read_issues(configuration=configuration, context=context)",
+                        inputs={"configuration": CONFIGURATION},
+                    )
                     for _ in range(2)
                 ]
 
@@ -420,6 +421,7 @@ def test_same_post_tool_runs_in_cpython_and_monty(sdk_mount: MountDir) -> None:
     namespace = run_path(str(CONNECTOR_FILE))
     manifest = namespace["connector"].manifest()
     tool = next(tool for tool in manifest["tools"] if tool["operation_name"] == "create_issue")
+    assert tool["handler_id"] == "tool:create_issue"
     reply = RawHttpResponse(status=201, body=b'{"id":7}')
     local_transport = RecordedTransport([reply])
     sandbox_transport = RecordedTransport([reply])
@@ -439,12 +441,12 @@ def test_same_post_tool_runs_in_cpython_and_monty(sdk_mount: MountDir) -> None:
                 sandbox_result = await session.feed_run(
                     "from http_binding import dispatch\n"
                     "context = HttpContext(dispatch=dispatch)\n"
-                    "await connector._handler(handler_id)(configuration=configuration, context=context, title=title)",
-                    inputs=inputs | {"handler_id": tool["handler_id"]},
+                    "await create_issue(configuration=configuration, context=context, title=title)",
+                    inputs=inputs,
                 )
                 sandbox_invalid = await session.feed_run(
-                    "await connector._handler(handler_id)(configuration=configuration, context=context, title=range(2))",
-                    inputs={"configuration": CONFIGURATION, "handler_id": tool["handler_id"]},
+                    "await create_issue(configuration=configuration, context=context, title=range(2))",
+                    inputs={"configuration": CONFIGURATION},
                 )
         assert local_invalid == sandbox_invalid == {"error": "invalid_request"}
         assert local_result == sandbox_result == {"status": 201, "body": {"kind": "json", "value": {"id": 7}}}

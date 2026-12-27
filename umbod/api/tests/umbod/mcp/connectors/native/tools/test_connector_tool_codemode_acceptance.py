@@ -17,11 +17,9 @@ from tests.support.configuration import InMemoryConnectorCurrentConfigurationSto
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
-    ConnectorToolExposureMcpBuilder,
-    InMemoryConnectorPublishingStore,
-)
+from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import ConnectorToolExposureMcpBuilder
 from tests.umbod.mcp.connectors.native.tools.codemode_acceptance import ConnectorCodeMode
+from tests.umbod.mcp.connectors.native.tools.tool_support import InMemoryConnectorPublishingStore
 
 
 @pytest.mark.asyncio

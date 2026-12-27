@@ -13,7 +13,7 @@ from umbod.infrastructure import InMemoryContentConfig, create_content_driver
 from umbod.rest.filesystem.deps import get_filesystem_content_driver, get_filesystem_upload_clock
 from tests.umbod.core.filesystem.test_upload_sessions import Clock
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_http_contract import BASE
 
 

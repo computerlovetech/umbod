@@ -1,42 +1,41 @@
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 import json
 from typing import Any
 from unittest.mock import AsyncMock
 
 import httpx2
-import jwt
 import pytest
 import pytest_asyncio
 from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
 from jsonschema import Draft202012Validator
 from mcp.types import Tool
-from starlette.applications import Starlette
 
-from tests.mcp_telemetry_fixtures import RecordingApplicationMetricsRecorder, RecordingAuditSink, RecordingMetricsServerFactory
 from tests.support.connector_plugins import TestConnectorPlugin
 from tests.support.portable_revision_application import AUTHOR, BASELINE_SOURCE, RevisionApplyScenario, RevisionTestRuntime
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
-from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration.service import AdministratorConnectorConfigurationService
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.mcp_registry import McpRegistry, RegistryEndpoint, RegistryPage, RegistrySearch, RegistryServer, RegistryUnavailable
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.tool_exposure import seed_provider_exposure
-from umbod.core.persistence import Database, PersistenceRuntime
+from umbod.core.persistence import Database
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
-from umbod.logging import create_application_failure_signal
 from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposure
 from umbod.hosting.servers.administrator import build_administrator_app, build_administrator_mcp
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 from umbod.mcp.tools import ObservedFunctionTool
-from umbod.mcp.logging import McpAuditRecorder
-from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
-from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from umbod.mcp.messaging import RuntimeProjectionHealth
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
+from tests.umbod.mcp.administrator.application_support import (
+    application_settings,
+    telemetry as telemetry,
+    new_telemetry,
+    application,
+    transport,
+    request_branches,
+)
 
 ADMIN_TOOLS = {"admin_discover", "admin_inspect", "admin_apply"}
 CONNECTOR = {"connector_kind": "native", "connector_id": "existing"}
@@ -62,63 +61,6 @@ def policy_operation(kind: str) -> dict[str, Any]:
     }
 
 
-def application_settings(*, administrator: bool = True, enabled: bool = True) -> AppConfig:
-    token = jwt.encode(
-        {'sub': 'caller', 'email': 'caller@example.test', 'groups': ['administrators'] if administrator else ['engineering']},
-        key='', algorithm='none',
-    )
-    return AppConfig(
-        connector_store={'type': 'inmemory'},
-        mcp={'auth_mode': 'single_test_user', 'test_bearer_token': token, 'metrics_enabled': True},
-        mcp_administrator={'hosting': 'separate', 'base_url': 'https://administrator.example.test'},
-        endpoints={'mcp_base_url': 'http://public.example.test'},
-        admin_authentication={'membership_claim': 'groups', 'required_membership': 'administrators', 'simulated_admin': administrator},
-        feature_toggles={'mcp_administrator_enabled': enabled},
-        connector_security={'configuration_secret': 'test-administrator-configuration-secret'},
-    )
-
-
-@pytest.fixture
-def telemetry() -> McpTelemetryDependencies:
-    return _new_telemetry()
-
-
-def _new_telemetry() -> McpTelemetryDependencies:
-    failures = create_application_failure_signal()
-    return McpTelemetryDependencies(
-        audit_recorder=McpAuditRecorder(RecordingAuditSink(), 'administrator', failures),
-        metrics_recorder=RecordingApplicationMetricsRecorder(),
-        invocation_log_sink=InMemoryMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter()),
-        metrics_server_factory=RecordingMetricsServerFactory(),
-        application_failures=failures,
-    )
-
-
-@asynccontextmanager
-async def application(
-    settings: AppConfig, telemetry: McpTelemetryDependencies, *,
-    provision: Callable[[Database], Awaitable[None]] | None = None,
-    provision_before_readiness: Callable[[Database], Awaitable[None]] | None = None,
-    registrations: Sequence[Mapping[str, object]] = (),
-    shared_persistence: PersistenceRuntime | None = None,
-) -> AsyncIterator[Starlette]:
-    persistence = shared_persistence if shared_persistence is not None else ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
-    try:
-        if provision_before_readiness is not None:
-            await provision_before_readiness(persistence.database)
-        runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=list(registrations)), persistence)
-        if provision is not None:
-            await persistence.readiness.ensure_ready()
-            await provision(persistence.database)
-        app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry, api_base_url="")
-        async with app.router.lifespan_context(app):
-            yield app
-        await persistence.readiness.ensure_ready()
-    finally:
-        if shared_persistence is None:
-            await persistence.shutdown()
-
-
 @pytest.mark.asyncio
 async def test_admin_server_registers_distinct_tool_owners(telemetry: McpTelemetryDependencies) -> None:
     settings = application_settings()
@@ -135,16 +77,6 @@ async def test_admin_server_registers_distinct_tool_owners(telemetry: McpTelemet
         }
     finally:
         await persistence.shutdown()
-
-
-def transport(app: Starlette, token: str) -> StreamableHttpTransport:
-    def create_http_client(**kwargs: Any) -> httpx2.AsyncClient:
-        return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), **kwargs)
-
-    return StreamableHttpTransport(
-        'https://administrator.example.test/mcp', headers={'Authorization': f'Bearer {token}'},
-        httpx_client_factory=create_http_client,
-    )
 
 
 @pytest.mark.asyncio
@@ -422,7 +354,7 @@ async def test_unavailable_administrator_tools_cannot_be_called(
 
 async def _discover_descriptors() -> tuple[str, ...]:
     settings = application_settings()
-    async with application(settings, _new_telemetry()) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+    async with application(settings, new_telemetry()) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         tools = await client.list_tools()
     return tuple(tool.model_dump_json(by_alias=True) for tool in tools)
 
@@ -553,7 +485,7 @@ def test_tools_list_publishes_independently_usable_operation_branches(
     schema = descriptor.input_schema
     validator = Draft202012Validator(schema)
     assert "request" in schema["required"]
-    branches = _request_branches(schema)
+    branches = request_branches(schema)
     assert {branch["properties"]["operation"]["const"] for branch in branches} == {request["operation"] for request in valid_requests}
     for request in valid_requests:
         [branch] = [candidate for candidate in branches if Draft202012Validator(candidate).is_valid(request)]
@@ -594,17 +526,10 @@ def test_downstream_operations_accept_only_saved_downstream_references(
         assert not validator.is_valid({"request": {**request, **invalid}})
 
 
-def _request_branches(schema: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        branch for operation in schema["properties"]["request"]["oneOf"]
-        for branch in operation.get("oneOf", [operation])
-    ]
-
-
 def test_permission_patch_schema_keeps_grant_fields_visible_to_clients(descriptors: dict[str, Tool]) -> None:
     schema = descriptors["admin_apply"].input_schema
     patch = next(
-        branch for branch in _request_branches(schema)
+        branch for branch in request_branches(schema)
         if branch["properties"]["operation"]["const"] == "update_group_permissions"
     )
     assert "anyOf" not in patch
@@ -617,7 +542,7 @@ def test_permission_patch_schema_keeps_grant_fields_visible_to_clients(descripto
 
 def test_group_metadata_schema_describes_label_and_description_rules(descriptors: dict[str, Tool]) -> None:
     schema = descriptors["admin_apply"].input_schema
-    for branch in _request_branches(schema):
+    for branch in request_branches(schema):
         properties = branch["properties"]
         if properties["operation"]["const"] in {"create_group", "update_group"}:
             assert properties["label"]["pattern"] == r"\S"

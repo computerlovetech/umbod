@@ -6,11 +6,11 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.personal_oauth_setup import SETUP_CALLBACK, install_setup_validation, install_store_setup_validation
-from tests.umbod.core.connectors.downstream_mcp.test_unit_of_work_contract import (
+from tests.support.downstream_mcp_aggregates import (
     AggregateHarness,
     Harness,
-    _inmemory,
-    _published_prefix_command,
+    detached_inmemory_harness,
+    published_prefix_command,
 )
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError, PublicToolNameValidator
@@ -53,7 +53,7 @@ async def database() -> AsyncIterator[Database]:
 @pytest_asyncio.fixture(params=("detached", "database"))
 async def aggregate(request: pytest.FixtureRequest) -> AsyncIterator[AggregateHarness]:
     if request.param == "detached":
-        yield await _inmemory(lambda phase: None)
+        yield await detached_inmemory_harness(lambda phase: None)
     else:
         runtime = await prepared_inmemory_runtime()
         try:
@@ -68,8 +68,8 @@ def _publish(connector_id: str, native: tuple[PublicToolIdentity, ...]) -> Publi
 
 @pytest.mark.asyncio
 async def test_concurrent_publications_commit_one_normalized_namespace_claim(aggregate: AggregateHarness) -> None:
-    await aggregate.unit_of_work.create(_published_prefix_command("alpha", "Shared-Name"))
-    await aggregate.unit_of_work.create(_published_prefix_command("beta", "Shared_Name"))
+    await aggregate.unit_of_work.create(published_prefix_command("alpha", "Shared-Name"))
+    await aggregate.unit_of_work.create(published_prefix_command("beta", "Shared_Name"))
     results = await asyncio.gather(
         aggregate.unit_of_work.publish(_publish("alpha", ())),
         aggregate.unit_of_work.publish(_publish("beta", ())),
@@ -83,7 +83,7 @@ async def test_concurrent_publications_commit_one_normalized_namespace_claim(agg
 
 @pytest.mark.asyncio
 async def test_native_identity_collision_prevents_publication(aggregate: AggregateHarness) -> None:
-    await aggregate.unit_of_work.create(_published_prefix_command("alpha", "Native-Name"))
+    await aggregate.unit_of_work.create(published_prefix_command("alpha", "Native-Name"))
     native = (PublicToolIdentity(connector_id="native", tool_name_prefix="Native_Name", operation_name="search"),)
     with pytest.raises(PublicToolNameConflictError):
         await aggregate.unit_of_work.publish(_publish("alpha", native))
@@ -92,9 +92,9 @@ async def test_native_identity_collision_prevents_publication(aggregate: Aggrega
 
 @pytest.mark.asyncio
 async def test_concurrent_publication_and_prefix_change_commit_only_one_claim(aggregate: AggregateHarness) -> None:
-    alpha = _published_prefix_command("alpha", "Alpha")
+    alpha = published_prefix_command("alpha", "Alpha")
     await aggregate.unit_of_work.create(alpha)
-    await aggregate.unit_of_work.create(_published_prefix_command("beta", "Shared"))
+    await aggregate.unit_of_work.create(published_prefix_command("beta", "Shared"))
     await aggregate.unit_of_work.publish(_publish("alpha", ()))
     results = await asyncio.gather(
         aggregate.unit_of_work.publish(_publish("beta", ())),
@@ -114,20 +114,20 @@ async def test_concurrent_publication_and_prefix_change_commit_only_one_claim(ag
 async def test_published_catalogue_collision_rolls_back_catalogue_activation_and_publication(
     aggregate: AggregateHarness, mutation: str, collision: str,
 ) -> None:
-    alpha = _published_prefix_command("alpha", "Shared")
+    alpha = published_prefix_command("alpha", "Shared")
     old_tool = alpha.catalog.snapshot.tools[0].model_copy(update={"identity": alpha.catalog.snapshot.tools[0].identity.model_copy(update={"downstream_name": "old"})})
     alpha = alpha.model_copy(update={"catalog": ReplaceCatalog(snapshot=alpha.catalog.snapshot.model_copy(update={"tools": (old_tool,)}))})
     await aggregate.unit_of_work.create(alpha)
     await aggregate.unit_of_work.publish(_publish("alpha", ()))
     native: tuple[PublicToolIdentity, ...] = ()
     if collision == "published":
-        await aggregate.unit_of_work.create(_published_prefix_command("beta", "Shared"))
+        await aggregate.unit_of_work.create(published_prefix_command("beta", "Shared"))
         await aggregate.unit_of_work.publish(_publish("beta", ()))
     else:
         native = (PublicToolIdentity(connector_id="native", tool_name_prefix="Shared", operation_name="search"),)
     capability = CapabilityRef(connector_kind="downstream_mcp", connector_id="alpha", capability_kind="tool", capability_key="old")
     await aggregate.activations.set_status(capability, ActivationStatus.ENABLED)
-    snapshot = _published_prefix_command("alpha", "Shared").catalog.snapshot
+    snapshot = published_prefix_command("alpha", "Shared").catalog.snapshot
     if mutation == "discovery":
         discovery = ApplyDiscoveredCatalog(
             admission=await aggregate.unit_of_work.admit_discovery("alpha"),
@@ -155,7 +155,7 @@ async def test_published_catalogue_collision_rolls_back_catalogue_activation_and
 
 @pytest.mark.asyncio
 async def test_shared_publication_requires_nonempty_catalogue_and_missing_definition_fails(aggregate: AggregateHarness) -> None:
-    command = _published_prefix_command("alpha", "Alpha")
+    command = published_prefix_command("alpha", "Alpha")
     empty = command.model_copy(update={"catalog": ReplaceCatalog(snapshot=command.catalog.snapshot.model_copy(update={"tools": ()}))})
     await aggregate.unit_of_work.create(empty)
     publisher = _publisher(aggregate)
@@ -217,7 +217,7 @@ def _publisher(aggregate: AggregateHarness, callback: str = SETUP_CALLBACK) -> D
 async def test_publication_rechecks_namespace_after_read_only_assessment(aggregate: AggregateHarness) -> None:
     publisher = _publisher(aggregate)
     for connector_id in ("alpha", "beta"):
-        await aggregate.unit_of_work.create(_published_prefix_command(connector_id, "Shared"))
+        await aggregate.unit_of_work.create(published_prefix_command(connector_id, "Shared"))
     before = await aggregate.events.list_after(0, 100)
     assert await publisher.assess("alpha") == "ready"
     assert await aggregate.events.list_after(0, 100) == before
@@ -230,7 +230,7 @@ async def test_publication_rechecks_namespace_after_read_only_assessment(aggrega
 
 @pytest.mark.asyncio
 async def test_prompt_only_catalog_is_publishable_without_enabled_tools(aggregate: AggregateHarness) -> None:
-    command = _published_prefix_command("alpha", "Alpha")
+    command = published_prefix_command("alpha", "Alpha")
     prompt = DiscoveredPrompt(name="summarize", title="Summarize", description="Summarize text")
     snapshot = command.catalog.snapshot.model_copy(update={"tools": (), "prompts": (prompt,)})
     await aggregate.unit_of_work.create(command.model_copy(update={"catalog": ReplaceCatalog(snapshot=snapshot)}))
@@ -246,7 +246,7 @@ async def test_prompt_only_catalog_is_publishable_without_enabled_tools(aggregat
 
 @pytest.mark.asyncio
 async def test_repeated_and_concurrent_publication_emits_only_one_event(aggregate: AggregateHarness) -> None:
-    await aggregate.unit_of_work.create(_published_prefix_command("alpha", "Alpha"))
+    await aggregate.unit_of_work.create(published_prefix_command("alpha", "Alpha"))
     publisher = _publisher(aggregate)
     await asyncio.gather(publisher.publish("alpha"), publisher.publish("alpha"))
     await publisher.publish("alpha")
@@ -259,12 +259,12 @@ async def test_personal_policy_publication_and_prefix_race_preserves_unique_publ
     bundle = await create_downstream_mcp_stores("namespace-secret", database)
     personal = OAuthConnectorDefinition(connector_id="personal", display_name="Personal", tool_name_prefix="Shared", endpoint_url="https://personal.test/mcp", authorization_mode="personal")
     await bundle.definitions.save(SaveConnectorDefinition(definition=personal))
-    initial = _published_prefix_command("personal", "Shared").catalog.snapshot.tools[0]
+    initial = published_prefix_command("personal", "Shared").catalog.snapshot.tools[0]
     old_tool = initial.model_copy(update={"identity": initial.identity.model_copy(update={"downstream_name": "old"})})
     policy = (await bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(old_tool,), native_identities=()))).policy
-    alpha = _published_prefix_command("alpha", "Alpha")
+    alpha = published_prefix_command("alpha", "Alpha")
     await bundle.unit_of_work.create(alpha)
-    await bundle.unit_of_work.create(_published_prefix_command("beta", "Shared"))
+    await bundle.unit_of_work.create(published_prefix_command("beta", "Shared"))
     await install_setup_validation(bundle, "personal")
     await bundle.unit_of_work.publish(_publish("personal", ()))
     await bundle.unit_of_work.publish(_publish("alpha", ()))
@@ -292,10 +292,10 @@ async def test_personal_tool_replacement_and_published_prefix_change_serialize_n
     bundle = await create_downstream_mcp_stores("namespace-secret", database)
     personal = OAuthConnectorDefinition(connector_id="personal", display_name="Personal", tool_name_prefix="Shared", endpoint_url="https://personal.test/mcp", authorization_mode="personal")
     await bundle.definitions.save(SaveConnectorDefinition(definition=personal))
-    tool = _published_prefix_command("personal", "Shared").catalog.snapshot.tools[0]
+    tool = published_prefix_command("personal", "Shared").catalog.snapshot.tools[0]
     old_tool = tool.model_copy(update={"identity": tool.identity.model_copy(update={"downstream_name": "old"})})
     previous = (await bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(old_tool,), native_identities=()))).policy
-    alpha = _published_prefix_command("alpha", "Alpha")
+    alpha = published_prefix_command("alpha", "Alpha")
     await bundle.unit_of_work.create(alpha)
     await install_setup_validation(bundle, "personal")
     await bundle.unit_of_work.publish(_publish("personal", ()))
@@ -316,10 +316,10 @@ async def test_personal_tool_replacement_and_published_prefix_change_serialize_n
 async def test_unchanged_personal_policy_with_intact_projection_ignores_colliding_drafts(database: Database) -> None:
     bundle = await create_downstream_mcp_stores("namespace-secret", database)
     await bundle.definitions.save(SaveConnectorDefinition(definition=OAuthConnectorDefinition(connector_id="personal", display_name="Personal", endpoint_url="https://personal.test/mcp", authorization_mode="personal")))
-    tool = _published_prefix_command("personal", "Personal").catalog.snapshot.tools[0]
+    tool = published_prefix_command("personal", "Personal").catalog.snapshot.tools[0]
     policy = (await bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool,), native_identities=()))).policy
     for connector_id in ("alpha", "beta"):
-        await bundle.unit_of_work.create(_published_prefix_command(connector_id, "Draft"))
+        await bundle.unit_of_work.create(published_prefix_command(connector_id, "Draft"))
     result = await bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(tool,), native_identities=()))
     assert result.policy == policy
     assert result.changed_tools == result.revoked_grants == ()

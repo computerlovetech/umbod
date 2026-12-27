@@ -23,11 +23,15 @@ from umbod.core.system_settings.provider_group_mappings import (
 from umbod.mcp.administrator.operations import APPLY
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, transport
 from .test_application import descriptor_snapshot as descriptor_snapshot
 from .test_application import descriptors as descriptors
-from .test_application import telemetry as telemetry
-from .test_connector_deletion import _unexpected_prompt
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    transport,
+    telemetry as telemetry,
+)
+from tests.umbod.mcp.administrator.review_support import unexpected_prompt
 
 
 SEARCH = "search_observed_groups"
@@ -68,7 +72,7 @@ async def client_with_groups(telemetry: McpTelemetryDependencies) -> AsyncIterat
     settings = application_settings()
     async with (
         application(settings, telemetry, provision=register) as app,
-        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=_unexpected_prompt) as client,
+        Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=unexpected_prompt) as client,
     ):
         yield client
 

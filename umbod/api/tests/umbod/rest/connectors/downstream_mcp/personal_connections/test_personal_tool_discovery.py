@@ -25,7 +25,7 @@ from tests.support.personal_oauth import create_personal_oauth_app
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.connectors.downstream_mcp.personal_connections.tools import get_personal_tool_transport
 
-from .test_personal_connection_routes import PersonalApi, UserVerifier, _create_connector
+from .connection_http import PersonalApi, UserVerifier, create_connector
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,7 @@ def discovery_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[D
     personal_app = next(route.app for route in app.routes if getattr(route, "path", "") == "/api/me")
     admin_headers = {"X-Access": json.dumps({"signature": "trusted", "claims": {"sub": "admin", "groups": ["admins"]}})}
     with TestClient(app) as client:
-        connector_id = _create_connector(client, admin_headers, "discovery")
+        connector_id = create_connector(client, admin_headers, "discovery")
         client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish", headers=admin_headers).raise_for_status()
         register_group(client, "team", headers=admin_headers)
         patch_connector_grants(client, "team", {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]}, headers=admin_headers)

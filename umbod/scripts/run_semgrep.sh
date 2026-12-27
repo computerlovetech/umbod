@@ -51,9 +51,16 @@ case "$advisory" in
     ;;
 esac
 
+check_boundaries=false
 if [[ ${#targets[@]} -eq 0 ]]; then
+  if [[ -z "$advisory" ]]; then
+    check_boundaries=true
+  fi
   targets=("${default_targets[@]}")
 fi
 
 cd -- "$app_directory"
-exec uv run --locked --only-group dev semgrep scan "${scan_arguments[@]}" "${targets[@]}"
+uv run --locked --only-group dev semgrep scan "${scan_arguments[@]}" "${targets[@]}"
+if [[ "$check_boundaries" == true ]]; then
+  uv run --locked --only-group dev python scripts/check_test_boundaries.py
+fi

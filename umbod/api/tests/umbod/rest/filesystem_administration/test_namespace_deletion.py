@@ -13,7 +13,7 @@ from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.main import create_app
 
-from ..filesystem.conftest import AcceptedTestVerifier, FilesystemHttp, _filesystem_client
+from ..filesystem.http_support import AcceptedTestVerifier, FilesystemHttp, filesystem_client
 from ..filesystem.test_content import upload_file
 from .test_namespace_administration import PATH
 from .test_namespace_administration import namespace_settings as namespace_settings
@@ -38,7 +38,7 @@ def namespace_http(namespace_settings: AppConfig) -> Iterator[FilesystemHttp]:
         "oidc": namespace_settings.oidc.model_copy(update={"issuer_url": LOCAL_DEVELOPMENT_ISSUER}),
         "mcp": namespace_settings.mcp.model_copy(update={"auth_mode": "oidc", "permission_group_claim": "filesystem_groups"}),
     })
-    with _filesystem_client(create_app(settings, [], user_verifier=LocalIssuerVerifier(), admin_verifier=LocalIssuerVerifier())) as http:
+    with filesystem_client(create_app(settings, [], user_verifier=LocalIssuerVerifier(), admin_verifier=LocalIssuerVerifier())) as http:
         yield http
 
 

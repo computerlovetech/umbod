@@ -2,7 +2,7 @@
 import httpx2
 import pytest
 
-from live_runtime_tests.support.policy import CLIENT_SECRET, ROTATED_CLIENT_SECRET, _confidential_settings
+from live_runtime_tests.support.policy import CLIENT_SECRET, ROTATED_CLIENT_SECRET, confidential_settings
 
 pytestmark = pytest.mark.live_signed_identity
 
@@ -23,7 +23,7 @@ def test_personal_oauth_policy_rotation_is_revision_bound_and_secret_free(
     assert client.put(personal_url + "/enablement", json={"enabled": True}).status_code == 200
     rotated = client.put(policy_url, json={
         "expected_revision": policy["revision"],
-        "settings": _confidential_settings(ROTATED_CLIENT_SECRET),
+        "settings": confidential_settings(ROTATED_CLIENT_SECRET),
     })
     assert rotated.status_code == 200
     updated = rotated.json()
@@ -56,7 +56,7 @@ def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secre
     initial = client.get(policy_url)
     assert initial.status_code == 200
     revision = initial.json()["policy"]["revision"]
-    settings = _confidential_settings(ROTATED_CLIENT_SECRET)
+    settings = confidential_settings(ROTATED_CLIENT_SECRET)
     settings["unapproved_field"] = CLIENT_SECRET
     invalid = client.put(policy_url, json={
         "expected_revision": revision, "settings": settings,
@@ -68,7 +68,7 @@ def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secre
         "Cookie": "session=runtime", "Origin": "https://untrusted.invalid",
     }, json={
         "expected_revision": revision,
-        "settings": _confidential_settings(ROTATED_CLIENT_SECRET),
+        "settings": confidential_settings(ROTATED_CLIENT_SECRET),
     })
     assert blocked.status_code == 403
     assert ROTATED_CLIENT_SECRET not in blocked.text

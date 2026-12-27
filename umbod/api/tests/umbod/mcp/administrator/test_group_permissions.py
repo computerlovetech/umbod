@@ -25,10 +25,14 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from tests.support.fastmcp_applications import CheckedToolSchemas
 
-from .test_application import application, application_settings, transport
 from .test_application import descriptor_snapshot as descriptor_snapshot
 from .test_application import descriptors as descriptors
-from .test_application import telemetry as telemetry
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    transport,
+    telemetry as telemetry,
+)
 
 GROUP_ID = " Téam "
 OPERATION = "read_group_permissions"

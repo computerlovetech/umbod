@@ -25,7 +25,12 @@ from umbod.core.persistence import Database, PersistenceRuntime, TransactionMode
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, telemetry as telemetry, transport
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    telemetry as telemetry,
+    transport,
+)
 
 pytestmark = pytest.mark.asyncio
 CONNECTOR = {"connector_kind": "downstream_mcp", "connector_id": "personal"}

@@ -22,7 +22,7 @@ from umbod.core.invocation.diagnostics import NoDownstreamResponse
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.models import DiscoverPersonalOAuthSetup, PersonalOAuthSetupDiscovery, PersonalOAuthSetupValidation, ValidatePersonalOAuthSetup
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_diagnostics import get_oauth_application_failures
 from umbod.rest.connectors.downstream_mcp.personal_oauth_setup import SetupProviderFactory, get_setup_provider
-from .test_personal_catalogue import client as client, payload, validation_client as validation_client
+from .personal_catalogue_http import client as client, payload, validation_client as validation_client
 
 
 class RecordingSetupProvider(SuccessfulSetupProvider):

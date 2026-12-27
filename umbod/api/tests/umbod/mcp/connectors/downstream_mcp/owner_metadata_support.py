@@ -18,7 +18,6 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizat
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import ExecutionCase, execution_case, renewal_for
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
-from tests.umbod.mcp.test_personal_caller import _settings
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
@@ -29,6 +28,7 @@ from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCall
 from tests.support.public_tools import register_public_connector_tools
 from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
+from tests.umbod.mcp.personal_caller_support import personal_settings
 
 
 async def _install_bob(case: RuntimeCase) -> RuntimeCase:
@@ -51,7 +51,7 @@ async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
     execution = await execution_case(case)
     await _discover(execution, case)
     await _discover(execution, await _install_bob(case))
-    settings = _settings(namespace="trusted")
+    settings = personal_settings(namespace="trusted")
     settings = settings.model_copy(update={"mcp": settings.mcp.model_copy(update={"permission_group_claim": "groups"})})
     runtime = McpPersonalToolRuntime(McpPersonalCallerProvider(settings, FastMCP()), case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, execution.transport, lambda: case.query.now, "https://umbod.example", open_renewal=renewal_for(case))
     provider = await provider_for(replace(execution, runtime=runtime, contexts=McpPersonalCallerProvider(settings, FastMCP())), PermitAllConnectorInvocationPolicy(), InvocationLog())

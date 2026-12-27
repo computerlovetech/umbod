@@ -316,7 +316,7 @@ async def test_probe_transport_extends_httpx_default_read_timeout() -> None:
     strategy = FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=False).create(
         NoAuthConnectionConfiguration(endpoint_url="http://127.0.0.1:8000/mcp")
     )
-    transport = shared_http_transport(strategy.create_client(probe=False))
+    transport = shared_http_transport(lambda: strategy.create_client(probe=False))
     assert transport.httpx_client_factory is not None
 
     async with transport.httpx_client_factory() as client:

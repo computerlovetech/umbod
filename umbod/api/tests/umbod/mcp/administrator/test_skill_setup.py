@@ -18,11 +18,14 @@ from umbod.core.tool_exposure import Exposure, ProviderExposure
 from umbod.mcp.administrator import principal
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, transport
-from .test_application import telemetry as telemetry
 from .test_grants import verified_identity as verified_identity
-from .test_skill_sources import _source_client
-from .test_skill_sources import reader as reader
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    transport,
+    telemetry as telemetry,
+)
+from tests.umbod.mcp.administrator.skill_source_support import skill_source_client, reader as reader
 
 
 READ = {"operation": "read_skill_source_setup"}
@@ -99,7 +102,7 @@ async def test_prepare_and_recover_return_only_the_browser_handoff(
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("verified_identity")
 async def test_update_requires_saved_version_and_does_not_replace_configuration(telemetry: McpTelemetryDependencies) -> None:
-    async with _source_client(telemetry) as (client, source_id):
+    async with skill_source_client(telemetry) as (client, source_id):
         request = _prepare()
         proposal = request["proposal"]
         proposal.update(action="update", source_id=source_id)
@@ -117,7 +120,7 @@ async def test_update_requires_saved_version_and_does_not_replace_configuration(
 async def test_setup_rejects_secrets_approval_and_ambiguous_recovery(telemetry: McpTelemetryDependencies) -> None:
     prepare = _prepare()
     prepare["proposal"]["source"]["config"]["access"]["private_key"] = "private-probe"
-    async with _source_client(telemetry) as (client, _):
+    async with skill_source_client(telemetry) as (client, _):
         for tool, request in (
             ("admin_apply", prepare), ("admin_apply", {**_prepare(), "approve": True}),
             ("admin_inspect", READ), ("admin_inspect", {**READ, "setup_id": str(uuid4()), "idempotency_key": str(uuid4())}),
@@ -133,7 +136,7 @@ async def test_recovery_is_shared_between_verified_administrators_but_rejects_ag
     telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     request = _prepare()
-    async with _source_client(telemetry) as (client, _):
+    async with skill_source_client(telemetry) as (client, _):
         pending = await client.call_tool("admin_apply", {"request": request})
         setup_id = pending.structured_content["result"]["result"]["setup_id"]
         other = CallerContext(
@@ -164,7 +167,7 @@ async def test_uncertain_prepare_recovers_saved_receipt_without_resubmitting(
     prepare = AsyncMock(return_value=SetupFailure.UNCONFIRMED)
     monkeypatch.setattr(SkillSourceSetup, "prepare", prepare)
     monkeypatch.setattr(SkillSourceSetup, "recover", AsyncMock(side_effect=[SetupFailure.UNAVAILABLE, saved]))
-    async with _source_client(telemetry) as (client, _):
+    async with skill_source_client(telemetry) as (client, _):
         failed = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
         assert failed.meta["computerlove.tech/umbod"]["guidance"]["recovery"]["retry"] == "inspect_before_retry"
         assert "read_skill_source_setup" in repr(failed.content) and "idempotency_key" in repr(failed.content)

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import sys
 from collections.abc import Callable
 from io import StringIO
 from threading import Event
@@ -16,7 +17,7 @@ from umbod.core.access_logging.adapters import with_access_logging
 from umbod.core.access_logging.adapters.queued import AccessLogLoss, QueuedAccessLog, offload_access_log_write
 from umbod.core.access_logging.adapters.stdout import StdoutAccessLogSink
 from umbod.core.access_logging.models import AccessMethod, NoRequestBodySize, NoResponseStatus
-from umbod.logging import OpenTelemetryJsonFormatter, _StdoutLogHandler
+from umbod.logging import configure_server_logging
 
 
 class PausingObserver:
@@ -69,6 +70,7 @@ async def test_requests_finish_with_blocked_sink_and_full_queue() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("isolated_logging")
 async def test_failed_stdout_write_does_not_stop_later_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
     class FailsFirstWrite(StringIO):
         def __init__(self) -> None:
@@ -82,12 +84,10 @@ async def test_failed_stdout_write_does_not_stop_later_delivery(monkeypatch: pyt
             return super().write(text)
 
     output = FailsFirstWrite()
-    handler = _StdoutLogHandler(output)
-    handler.setFormatter(OpenTelemetryJsonFormatter("umbod"))
-    logger = logging.getLogger("umbod.http.access")
-    monkeypatch.setattr(logger, "handlers", [handler])
-    monkeypatch.setattr(logger, "propagate", False)
-    monkeypatch.setattr(logger, "level", logging.INFO)
+    monkeypatch.setattr(logging.getLogger("httpx2"), "propagate", False)
+    with monkeypatch.context() as stream:
+        stream.setattr(sys, "stdout", output)
+        configure_server_logging("umbod", "INFO")
     delivery = QueuedAccessLog(
         AccessLogTransformation(StdoutAccessLogSink()), offload=offload_access_log_write, capacity=2, drain_timeout=1,
     )

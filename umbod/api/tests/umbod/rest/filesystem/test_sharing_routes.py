@@ -27,7 +27,7 @@ from umbod.rest.authentication.verifiers import SimulatedJwtVerifier
 from umbod.rest.filesystem import deps
 from umbod.rest.filesystem.deps import get_filesystem_sharing
 
-from .conftest import FilesystemHttp, SeededFilesystemHttp
+from .http_support import FilesystemHttp, SeededFilesystemHttp
 from .test_http_contract import BASE, BODY
 
 OPAQUE = '"' + "a" * 64 + '"'

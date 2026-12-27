@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.support.connector_grant_http import patch_connector_grants
-from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api, unseeded_personal_api
+from tests.umbod.rest.connectors.downstream_mcp.personal_connections.connection_http import PersonalApi, personal_api, unseeded_personal_api
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import PersonalRefreshChanged, PersonalRefreshConflict, PersonalRefreshReconnectRequired, PersonalRefreshTemporary, PersonalRefreshUnsupported
 from umbod.rest.connectors.downstream_mcp.personal_connections.refresh_dependencies import get_personal_refresh_service
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_dependencies import require_personal_oauth

@@ -21,7 +21,7 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.exposure import Exposure, change_exposure, visible_search_matches
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
-    _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SUBMIT, _VALIDATE,
+    CATALOG, CREATE, FIXTURE_DIRECTORY, READ, SAVE, SUBMIT, VALIDATE,
     configuration_changes, failure_code, set_portable_authoring,
 )
 
@@ -193,12 +193,12 @@ async def _save_exact_apply_candidate(
         .replace('return "Hallo, world!"', 'return ToolFailure(code="conflict") if recipient == "conflict" else "Hej, " + recipient + "!"')
         .replace('"enum": ["ready", "offline"]}},', '"enum": ["ready", "offline"]}, "language": {"type": "string"}},')
     )
-    selected = await editor.call_tool(_SAVE, {
+    selected = await editor.call_tool(SAVE, {
         "draft_id": original["draft_id"], "expected_revision_id": original["revision_id"], "source": revised,
     })
     assert selected.structured_content is not None
     candidate_id = selected.structured_content["revision_id"]
-    advanced = await editor.call_tool(_SAVE, {
+    advanced = await editor.call_tool(SAVE, {
         "draft_id": original["draft_id"], "expected_revision_id": candidate_id, "source": source,
     })
     assert advanced.structured_content is not None
@@ -235,10 +235,10 @@ async def _submit_connector(
     async with mcp_client(admin_url, token) as author:
         set_portable_authoring(api, True)
         try:
-            created = await author.call_tool(_CREATE, {"source": source})
+            created = await author.call_tool(CREATE, {"source": source})
             assert created.structured_content is not None
             revision = {key: created.structured_content[key] for key in ("draft_id", "revision_id")}
-            submitted = await author.call_tool(_SUBMIT, revision)
+            submitted = await author.call_tool(SUBMIT, revision)
             assert submitted.structured_content is not None
             return revision, submitted.structured_content
         finally:
@@ -253,7 +253,7 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     admin_url, public_url = runtime_endpoints.admin_mcp_url, os.environ["UMBOD_TEST_MCP_B_URL"]
     admin_token, editor_token = runtime_endpoints.bearer_token, os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
-    source = (_FIXTURE_DIRECTORY / "hallo_world.py").read_text(encoding="utf-8")
+    source = (FIXTURE_DIRECTORY / "hallo_world.py").read_text(encoding="utf-8")
     with (
         httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
         httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {editor_token}"}, timeout=30) as editor_api,
@@ -272,11 +272,11 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
         ):
             set_portable_authoring(api, True)
             try:
-                endpoint = f"{_CATALOG}/{connector_id}"
+                endpoint = f"{CATALOG}/{connector_id}"
                 try:
                     await _exercise_live_apply(api, editor_api, setup_consumer, ungranted, public_url,
                                                consumer_token, connector_id, original, editor, source, exposure)
-                    repeated = await author.call_tool(_SUBMIT, original)
+                    repeated = await author.call_tool(SUBMIT, original)
                     assert repeated.structured_content == submitted
                     assert checked(api.get(f"{endpoint}/configuration"))["display_name"] == "Hallo World revised"
                 finally:
@@ -291,7 +291,7 @@ async def _exercise_live_apply(
     public_url: str, consumer_token: str, connector_id: str,
     original: dict[str, str], editor: Client[Any], source: str, exposure: Exposure,
 ) -> None:
-    endpoint = f"{_CATALOG}/{connector_id}"
+    endpoint = f"{CATALOG}/{connector_id}"
     tool_name = f"portable.{UUID(connector_id).hex}.{_OPERATION}"
     configuration = {"mode": "ready"}
     configuration_url = f"{endpoint}/configuration"
@@ -408,7 +408,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
     other_admin_token = os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
     mcp_url = runtime_endpoints.mcp_url
     admin_mcp_url = runtime_endpoints.admin_mcp_url
-    source = (_FIXTURE_DIRECTORY / "hallo_world.py").read_text(encoding="utf-8")
+    source = (FIXTURE_DIRECTORY / "hallo_world.py").read_text(encoding="utf-8")
     with (
         httpx2.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
         httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as second_api,
@@ -430,7 +430,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
             admin_tools = PortableToolAccess(public_admin, exposure, connector_id)
             member_tools = PortableToolAccess(member, exposure, connector_id)
             second_worker_tools = PortableToolAccess(second_worker, exposure, connector_id)
-            endpoint = f"{_CATALOG}/{connector_id}"
+            endpoint = f"{CATALOG}/{connector_id}"
             tool_name = f"portable.{UUID(connector_id).hex}.{_OPERATION}"
 
             async def wait_on_both_workers(*, visible: bool) -> None:
@@ -494,7 +494,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                 set_portable_authoring(api, True)
                 try:
                     later_source = source.replace("Hallo, world!", "Draft head must never run").replace('== "ready"', '== "offline"')
-                    advanced = await draft_editor.call_tool(_SAVE, {
+                    advanced = await draft_editor.call_tool(SAVE, {
                         "draft_id": revision["draft_id"], "expected_revision_id": revision["revision_id"],
                         "source": later_source,
                     })
@@ -502,13 +502,13 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(
                     new_revision = advanced.structured_content["revision_id"]
                     assert new_revision != revision["revision_id"]
                     new_revision_arguments = {"draft_id": revision["draft_id"], "revision_id": new_revision}
-                    validation = await draft_editor.call_tool(_VALIDATE, new_revision_arguments)
+                    validation = await draft_editor.call_tool(VALIDATE, new_revision_arguments)
                     assert validation.structured_content is not None
                     assert validation.structured_content["revision_id"] == new_revision
                     assert validation.structured_content["status"] == "valid"
-                    rejected_submission = await draft_editor.call_tool(_SUBMIT, new_revision_arguments, raise_on_error=False)
+                    rejected_submission = await draft_editor.call_tool(SUBMIT, new_revision_arguments, raise_on_error=False)
                     assert failure_code(rejected_submission) == "portable_submission_conflict"
-                    head = await author.call_tool(_READ, {"draft_id": revision["draft_id"]})
+                    head = await author.call_tool(READ, {"draft_id": revision["draft_id"]})
                     assert head.structured_content is not None
                     assert head.structured_content["head_revision_id"] == new_revision
                     assert head.structured_content["source"] == later_source

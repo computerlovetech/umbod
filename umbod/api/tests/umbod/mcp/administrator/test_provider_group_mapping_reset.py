@@ -16,11 +16,15 @@ from umbod.core.persistence import Database
 from umbod.core.tool_exposure import Exposure, ProviderExposure
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import application, application_settings, transport
-from .test_application import telemetry as telemetry
 from .test_deletion_reviews import browser_settings as browser_settings
 from .test_provider_group_mappings import (
     CONFLICT, OTHER, PAIR, READ, UPDATE, apply, client_with_groups, register, snapshot, update,
+)
+from tests.umbod.mcp.administrator.application_support import (
+    application,
+    application_settings,
+    transport,
+    telemetry as telemetry,
 )
 
 

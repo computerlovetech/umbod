@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
+from tests.support.downstream_mcp_aggregates import AggregateHarness, command, database_harness
 from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.action_reviews import (
     ACTION_REVIEWS, ActionReviews, Review, ReviewActor, ReviewDecision, create_action_reviews,
@@ -44,8 +44,8 @@ class Case:
 
 
 async def _prepare(database: Database) -> Case:
-    harness = await _database_harness(database, lambda phase: None)
-    await harness.unit_of_work.create(_command())
+    harness = await database_harness(database, lambda phase: None)
+    await harness.unit_of_work.create(command())
     target = await ConnectorDeletion(database).prepare("downstream_mcp", "alpha")
     if isinstance(target, DeletionRejected):
         pytest.fail(target.value)
