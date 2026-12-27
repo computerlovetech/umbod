@@ -39,20 +39,20 @@ from .capability_catalog import (
     CapabilityProjection,
     set_portable_tools,
 )
-from .connector_configuration.capability_mutation import (
+from .capability_mutation import (
     CapabilityMutation,
     MutationFailure,
     exposure_key,
     validate_direct_tools,
 )
-from .connector_configuration.models import (
+from .models import (
     CapabilityDescriptionState,
     CapabilityPatch,
     SetCapabilityActivation,
     SetCapabilityInvocationPolicy,
     SetToolExposure,
 )
-from .connector_configuration.results import ConfigurationError, ConfigurationRejected
+from .results import ConfigurationError, ConfigurationRejected
 
 type Section = Literal["tools", "prompts", "resources", "description", "exposure"]
 

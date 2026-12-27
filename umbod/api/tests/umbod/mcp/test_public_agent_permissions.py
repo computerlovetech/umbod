@@ -25,7 +25,7 @@ from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_a
 )
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.operations import AdministratorAccess
+from umbod.core.administrator.access import AdministratorAccess
 from umbod.core.agent_tokens import (
     AgentCredentialService,
     CreateAgent,

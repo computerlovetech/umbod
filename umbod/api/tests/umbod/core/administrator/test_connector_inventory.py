@@ -9,7 +9,7 @@ from umbod.core.connectors.portable.managed.ports import ManagedConnectorCatalog
 
 from umbod.core.administrator.connector_configuration.models import ConnectorReference
 from umbod.core.administrator import ConnectorInventory, ConnectorInventoryEntry
-from umbod.core.administrator.connector_inventory import CatalogConnectorInventory
+from umbod.core.administrator.connectors.inventory import CatalogConnectorInventory
 from umbod.core.connectors.downstream_mcp.catalog.definitions import InMemoryConnectorDefinitionReader
 from umbod.core.connectors.downstream_mcp.models import (
     OAuthConnectorDefinition,

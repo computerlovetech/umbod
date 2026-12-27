@@ -3,7 +3,7 @@ from typing import Annotated, Literal, Self, cast
 
 from pydantic import ConfigDict, Field as DiscriminatorField, RootModel, UUID4, model_validator
 
-from umbod.core.administrator.connector_deletion import PreparedConnectorDeletion
+from umbod.core.administrator.connectors.deletion import PreparedConnectorDeletion
 from umbod.core.administrator.models import AdministratorModel
 from umbod.core.connectors.portable.managed.binding_batch import PreparedBindingBatch
 from umbod.core.connectors.portable.managed.binding_deletion import PreparedBindingDeletion

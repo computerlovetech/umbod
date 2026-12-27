@@ -17,18 +17,18 @@ from umbod.core.administrator import (
     AdministratorInspection,
     AdministratorGrantChanges,
 )
-from umbod.core.administrator.capabilities import CapabilityManagement
-from umbod.core.administrator.capability_catalog import CapabilityCatalog
+from umbod.core.administrator.connector_configuration.capabilities import CapabilityManagement
+from umbod.core.administrator.connector_configuration.capability_catalog import CapabilityCatalog
 from umbod.core.administrator.connector_configuration import AdministratorConnectorConfigurationService
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.mutation import CatalogAdministratorConfigurationMutation
 from umbod.core.administrator.connector_configuration.reader import CatalogAdministratorConnectorConfigurationReader
-from umbod.core.administrator.connector_deletion import ConnectorDeletion
+from umbod.core.administrator.connectors.deletion import ConnectorDeletion
 from umbod.core.administrator.human_interaction import HumanInteractionService
-from umbod.core.administrator.connector_inventory import CatalogConnectorInventory
-from umbod.core.administrator.grant_policy_changes import AdministratorGrantPolicyChanges, GroupGrantOperations
-from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader, ResourceAdministratorGrantWriter
-from umbod.core.administrator.publication import NativeConnectorPublisher
+from umbod.core.administrator.connectors.inventory import CatalogConnectorInventory
+from umbod.core.administrator.grants.policy_changes import AdministratorGrantPolicyChanges, GroupGrantOperations
+from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader, ResourceAdministratorGrantWriter
+from umbod.core.administrator.connectors.publication import NativeConnectorPublisher
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.configuration import (
     ConnectorConfigurationService,

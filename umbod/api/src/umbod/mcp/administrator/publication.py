@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from umbod.core.administrator.connector_configuration import ConnectorConfigurableState
 from umbod.core.administrator.connector_configuration.models import ConnectorReference
-from umbod.core.administrator.publication import ConnectorPublication, NativeConnectorPublisher
+from umbod.core.administrator.connectors.publication import ConnectorPublication, NativeConnectorPublisher
 from umbod.core.capabilities.tools.names import PublicToolNameConflictError
 from umbod.core.configuration.exceptions import ConnectorConfigurationError
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamConnectorNotFoundError

@@ -12,14 +12,13 @@ from umbod.core.administrator.connector_configuration import (
     ConnectorReference,
 )
 from umbod.core.administrator.models import PatchGroupPermissions, SearchObservedUsers
+from umbod.core.administrator.access import AdministratorAccess, AdministratorAccessDenied
 from umbod.core.administrator.operations import (
-    AdministratorAccess,
-    AdministratorAccessDenied,
     AdministratorChanges,
     AdministratorDiscovery,
     AdministratorInspection,
 )
-from umbod.core.administrator.skill_discovery import PublishedSkillSearch
+from umbod.core.administrator.skills.discovery import PublishedSkillSearch
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     SaveSharedNamespace,

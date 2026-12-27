@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import Depends
 
 from umbod.core.activation.domain import ActivationStore
-from umbod.core.administrator.capability_catalog import CapabilityCatalog
+from umbod.core.administrator.connector_configuration.capability_catalog import CapabilityCatalog
 from umbod.core.connectors.downstream_mcp.stores.ports import (
     ConnectorDefinitionReader,
     ToolCatalogStore,

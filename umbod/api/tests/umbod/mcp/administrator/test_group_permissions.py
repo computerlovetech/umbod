@@ -218,7 +218,7 @@ async def test_read_group_permissions_reports_failure_without_partial_assignment
         raise PersistenceOperationError("Private storage failure")
 
     monkeypatch.setattr(
-        "umbod.core.administrator.group_grants.bound_filesystem_namespace_grant_reader",
+        "umbod.core.administrator.grants.group_grants.bound_filesystem_namespace_grant_reader",
         unavailable_namespace_reader,
     )
     async with _assigned_group(telemetry) as (client, assignments):

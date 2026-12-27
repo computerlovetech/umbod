@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
-from umbod.core.administrator.publication import NativeConnectorPublisher
+from umbod.core.administrator.connectors.publication import NativeConnectorPublisher
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.core.connectors.native.registry import InMemoryConnectorRegistry
 from umbod.core.publishing import ConnectorPublishingStore

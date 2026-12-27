@@ -43,7 +43,7 @@ from tests.support.configuration import in_memory_app_settings
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.action_reviews import ReviewActor, ReviewDecision, create_action_reviews
-from umbod.core.administrator.operations import AdministratorAccess
+from umbod.core.administrator.access import AdministratorAccess
 from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service, create_agent_credential_verifier
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.configuration.persistence import AuthenticatedTextCipher

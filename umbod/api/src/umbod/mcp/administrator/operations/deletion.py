@@ -4,7 +4,7 @@ from mcp.types import InputRequiredResult
 from pydantic import AwareDatetime, UUID4
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.connector_deletion import DeletionRejected
+from umbod.core.administrator.connectors.deletion import DeletionRejected
 from umbod.core.administrator.action_reviews import (
     ActionReview, BindingReceipt, BindingReview, GroupReview, MappingResetReview, NamespaceReceipt, NamespaceReview, SkillSourceReceipt, SkillSourceReview,
 )

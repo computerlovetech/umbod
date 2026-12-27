@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import MISSING, AwareDatetime, Field, UUID4, field_validator, model_validator
 
-from umbod.core.administrator.connector_deletion import DeletableKind, PreparedConnectorDeletion
+from umbod.core.administrator.connectors.deletion import DeletableKind, PreparedConnectorDeletion
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.administrator.models import AdministratorModel, PortableReference
 from umbod.core.connectors.portable.managed.binding_batch import PreparedBindingBatch

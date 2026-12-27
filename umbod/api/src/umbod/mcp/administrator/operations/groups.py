@@ -4,13 +4,13 @@ from pydantic import ConfigDict, Field, WithJsonSchema, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from umbod.core.administrator import PatchGroupPermissions
-from umbod.core.administrator.grant_assignments import GrantSelection, GroupGrantAssignments
+from umbod.core.administrator.grants.assignments import GrantSelection, GroupGrantAssignments
 from umbod.core.groups.models import (
     Group, GroupDescription, GroupInstance, GroupInstanceId, GroupLabel, GroupRevision, RegisterGroupMetadata, UpdateGroupMetadata,
 )
 from umbod.core.permissions.domain import CapabilityPermissionUpdate, ConnectorPermissionUpdate, GroupPermissionSet
 from umbod.core.responses import RetryAdvice
-from umbod.core.administrator.grant_patches import GroupGrantPatchRequest
+from umbod.core.administrator.grants.patches import GroupGrantPatchRequest
 from umbod.mcp.administrator.grants import RegisteredGroupGrants
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.registry import Interaction, change, inspect

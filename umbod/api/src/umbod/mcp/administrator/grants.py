@@ -1,9 +1,9 @@
 from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.grant_assignments import AdministratorGrantWriteFailure, GrantSelection, GroupGrantAssignments
-from umbod.core.administrator.grant_patches import GroupGrantPatchRequest, NamespaceGrantPatch, SkillGrantPatch
-from umbod.core.administrator.grant_policy_changes import GroupGrantOperations
-from umbod.core.administrator.ports import AdministratorGrantSnapshotReader
+from umbod.core.administrator.grants.assignments import AdministratorGrantWriteFailure, GrantSelection, GroupGrantAssignments
+from umbod.core.administrator.grants.patches import GroupGrantPatchRequest, NamespaceGrantPatch, SkillGrantPatch
+from umbod.core.administrator.grants.policy_changes import GroupGrantOperations
+from umbod.core.administrator.grants.ports import AdministratorGrantSnapshotReader
 from umbod.core.groups.models import GroupInstance, GroupInstanceId, GroupNotFound
 from umbod.core.responses import RetryAdvice
 from umbod.mcp.administrator.principal import current_administrator_is_verified

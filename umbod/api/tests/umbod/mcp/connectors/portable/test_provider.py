@@ -38,7 +38,7 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.activation.domain import ActivationStatus, CapabilityRef
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.operations import AdministratorAccess
+from umbod.core.administrator.access import AdministratorAccess
 from umbod.core.agent_tokens import (
     CreateAgent,
     create_agent_credential_service,

@@ -11,7 +11,7 @@ description: HTTP routes and request-scoped composition for group permission rea
 - [dependencies.py](./dependencies.py) — Separate read and mutation composition.
 - [grant_routes.py](./grant_routes.py) — Canonical admin grant catalogue with the group instance token from the same snapshot.
 - [grant_patch_routes.py](./grant_patch_routes.py) — Shared PATCH for skill grants, atomic connector grants and group exposure overrides, and shared namespace access.
-- [Shared grant commands](../../core/administrator/grant_patches.py) — Exact assignment, connector batch, and revision-checked namespace commands.
+- [Shared grant commands](../../core/administrator/grants/patches.py) — Exact assignment, connector batch, and revision-checked namespace commands.
 - [grant_patch_dependencies.py](./grant_patch_dependencies.py) — Group grant authorization and request-scoped domain composition.
 - [grant_headers.py](./grant_headers.py) — Opaque group instance token used to reject writes to replaced groups.
 - [routes.py](./routes.py) — Assignable connector and capability targets with optional exposure revisions, policies and direct-only restrictions.

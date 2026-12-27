@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from umbod.core.administrator import AdministratorChanges, AdministratorDiscovery, AdministratorInspection
 
-from umbod.core.administrator.connector_deletion import ConnectorDeletion
+from umbod.core.administrator.connectors.deletion import ConnectorDeletion
 from umbod.core.administrator.action_reviews import ActionReviews
 from umbod.core.administrator.human_interaction import HumanInteractionService
 

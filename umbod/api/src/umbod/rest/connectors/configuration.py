@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import TypeAdapter, ValidationError
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult as PortableCheck
 
-from umbod.core.administrator.native_configuration import ConfigurationConflict, NativeConfiguration
+from umbod.core.administrator.connectors.native_configuration import ConfigurationConflict, NativeConfiguration
 from umbod.core.connectors.configuration_submission import ConfigurationInvalid, ConfigurationUnavailable
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUpdater

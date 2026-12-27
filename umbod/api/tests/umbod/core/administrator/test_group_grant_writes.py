@@ -19,16 +19,16 @@ from umbod.core.administrator import (
     AdministratorGrantChanges,
 )
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.grant_assignments import (
+from umbod.core.administrator.grants.assignments import (
     AdministratorGrantWriteFailure,
     ExplicitGroupGrantAssignment,
     GroupGrantAssignment,
 )
-from umbod.core.administrator.group_grants import (
+from umbod.core.administrator.grants.group_grants import (
     DatabaseAdministratorGrantReader,
     ResourceAdministratorGrantWriter,
 )
-from umbod.core.administrator.ports import AdministratorGrantWriter
+from umbod.core.administrator.grants.ports import AdministratorGrantWriter
 from umbod.core.groups import GroupInUse, GroupInstance
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import (

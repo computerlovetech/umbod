@@ -3,8 +3,8 @@ from typing import Annotated
 from fastapi import Depends, HTTPException
 
 from umbod.core.activation import ActivationStore
-from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
-from umbod.core.administrator.ports import AdministratorGrantSnapshotReader
+from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.administrator.grants.ports import AdministratorGrantSnapshotReader
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog

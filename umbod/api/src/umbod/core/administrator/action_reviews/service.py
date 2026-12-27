@@ -5,7 +5,7 @@ from time import time
 from typing import Literal, TypedDict, Unpack, cast, overload
 from uuid import UUID, uuid4
 
-from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletableKind, DeletionRejected, PreparedConnectorDeletion
+from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletableKind, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.connectors.portable.managed.binding_deletion import (
     BindingFailure, PreparedBindingDeletion, delete_binding_in_session, prepare_binding_in_session, recheck_binding_in_session,

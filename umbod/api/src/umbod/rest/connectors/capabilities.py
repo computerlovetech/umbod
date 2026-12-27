@@ -5,14 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from umbod.config import AppConfig
-from umbod.core.administrator.capabilities import (
+from umbod.core.administrator.connector_configuration.capabilities import (
     Capabilities,
     CapabilityManagement,
     CapabilitySelection,
     Description,
     Section,
 )
-from umbod.core.administrator.capability_catalog import (
+from umbod.core.administrator.connector_configuration.capability_catalog import (
     CapabilityCatalog,
 )
 from umbod.core.administrator.connector_configuration.capability_mutation import (
@@ -22,7 +22,7 @@ from umbod.core.administrator.connector_configuration.models import CapabilityPa
 from umbod.core.administrator.connector_configuration.results import (
     ConfigurationRejected,
 )
-from umbod.core.administrator.native_inventory import NativeConnectorNotFound
+from umbod.core.administrator.connectors.native_inventory import NativeConnectorNotFound
 from umbod.core.capabilities.descriptions import (
     CapabilityDescriptionTargetNotFoundError,
     ConnectorKind,

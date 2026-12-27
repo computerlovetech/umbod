@@ -4,30 +4,48 @@ title: Core administrator operations
 description: Transport-neutral administrator discovery, inspection and changes.
 ---
 
-# Modules
+# Shared operations
+
+- [Public contracts](./__init__.py) — Administrator operations and models exposed to callers.
+- [Access](./access.py) — Enforce required administrator group membership before dispatch.
+- [Operations](./operations.py) — Coordinate discovery, connector and group inspection, configuration updates, permission patches and namespace changes.
+- [Models](./models.py) — Connector inventory, portable references, observed user searches and group permission patches.
+- [Discovery ports](./ports.py) — Inventory, registered groups, assignable targets and observed user search.
+
+# Group grants
+
+- [Assignments](./grants/assignments.py) — Select stored grants and represent exact assignments and typed write outcomes.
+- [Changes](./grants/changes.py) — Authorize grants and revocations for an exact assignment and group instance.
+- [Group grants](./grants/group_grants.py) — Read assignments and their group instance in one snapshot and dispatch exact skill writes.
+- [Patches](./grants/patches.py) — Validate skill, connector, capability, exposure and namespace changes.
+- [Policy changes](./grants/policy_changes.py) — Apply registered-group patches through skill, connector and namespace services.
+- [Grant ports](./grants/ports.py) — Contracts for permission reads, grant snapshots, exact writes and permission patches.
+
+# Connector lifecycle
+
+- [Inventory](./connectors/inventory.py) — List native, downstream MCP and managed portable connectors without credentials or upstream requests.
+- [Native inventory](./connectors/native_inventory.py) — Read metadata, configuration presence and publication history without decrypting credentials.
+- [Native configuration](./connectors/native_configuration.py) — Check candidates without saving and retain omitted credentials on revision-checked writes.
+- [Publication](./connectors/publication.py) — Apply publication commands and check native connector availability and saved configuration.
+- [Deletion](./connectors/deletion.py) — Check grants and bind workspace and MCP deletion to the reviewed connector snapshot.
+
+# Connector configuration
+
+- [Configuration service](./connector_configuration/service.py) — Route configuration reads and updates to their respective collaborators.
+- [Configuration models](./connector_configuration/models.py) — Administrator principals, connector references, configurable state and desired changes.
+- [Configuration catalogue](./connector_configuration/catalog.py) — Lookup contract for connector presence, capabilities and direct tool requirements.
+- [Configuration reader](./connector_configuration/reader.py) — Assemble current connector configuration from the catalogue and stored settings.
+- [Configuration mutation](./connector_configuration/mutation.py) — Coordinate capability and permission updates.
+- [Capability management](./connector_configuration/capabilities.py) — Validate connector-specific changes and return selected capabilities, description overrides and exposure policies.
+- [Capability catalogue](./connector_configuration/capability_catalog.py) — Combine declarations with activation and invocation settings for requested sections.
+- [Capability mutation](./connector_configuration/capability_mutation.py) — Apply revision checks, settings and change events in one transaction shared by REST and MCP.
+
+# Skills
+
+- [Discovery](./skills/discovery.py) — Filter and page approved skill metadata, optionally with one registration's direct grants.
+- [Ownership](./skills/ownership.py) — Identify verified source proposers and reviewers across REST and MCP.
+
+# Reviews and interaction
 
 - [Action reviews](./action_reviews/README.md) — Bind administrator actions to a review, revalidate the target and recover the outcome.
-
 - [Human interaction](./human_interaction/README.md) — Recover administrator interactions and select a secure mechanism for fresh attempts.
-
-# Files
-
-- [__init__.py](./__init__.py) — Public core administrator contracts.
-- [connector_deletion.py](./connector_deletion.py) — Check all grants and bind workspace and MCP deletion to the reviewed connector snapshot.
-- [operations.py](./operations.py) — Authorized workspace discovery, public MCP registry search, inspection and exact grant changes.
-- [skill_setup.py](./skill_setup.py) — Identify verified source proposers and reviewers across REST and MCP.
-- [skill_discovery.py](./skill_discovery.py) — Filter and page approved skill metadata, optionally with one registration's direct grants.
-- [grant_assignments.py](./grant_assignments.py) — Exact stored group assignments and typed grant write outcomes.
-- [group_grants.py](./group_grants.py) — Inspect stored grants and their group instance in one snapshot, and dispatch exact skill writes.
-- [grant_patches.py](./grant_patches.py) — Shared validation and mapping of exact skill, connector, exposure and namespace changes.
-- [grant_policy_changes.py](./grant_policy_changes.py) — Apply registered-group patches through skill, connector and namespace services.
-- [models.py](./models.py) — Validated connector references, including namespaced portable IDs, user search and group permission patch contracts.
-- [ports.py](./ports.py) — Dependencies for group, permission and identity directory operations, including exact grant reads and writes.
-- [Native configuration](./native_configuration.py) — Checks candidates without saving and retains omitted credentials in a serialized, revision-checked write.
-- [Native inventory](./native_inventory.py) — Reads available connector metadata, configuration presence and publication history without decrypting credentials.
-- [connector_inventory.py](./connector_inventory.py) — Native, downstream MCP and managed portable inventory without credentials or upstream requests.
-- [Publication](./publication.py) — Applies publication commands and checks native connector availability and saved configuration.
-- [Capability management](./capabilities.py) — Validates connector-specific changes and returns selected capabilities, description overrides and provider exposure policies.
-- [Capability catalogue](./capability_catalog.py) — Combines declarations with activation and invocation settings for the requested sections.
-- [Capability mutations](./connector_configuration/capability_mutation.py) — Applies revision checks, settings and change events in one transaction shared by REST and MCP.
-- [connector configuration models](./connector_configuration/models.py) — Capability configuration requests and state.

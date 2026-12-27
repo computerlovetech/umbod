@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints, WithJsonSchema
 
 from umbod.core.administrator import ConnectorInventoryEntry, ObservedUserMatches, SearchObservedUsers
-from umbod.core.administrator.skill_discovery import (
+from umbod.core.administrator.skills.discovery import (
     GroupSkillPage, PublishedSkillPage, PublishedSkillSearch, RegisteredGroupSkillPage,
 )
 from umbod.core.skills.grant_catalogue import SkillGrantCatalogueFailure

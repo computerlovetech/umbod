@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime, prepared_sqlite_runtime
-from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
 from umbod.core.persistence import Database, InsertCommand, TransactionMode
 from umbod.core.groups import UpdateGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management

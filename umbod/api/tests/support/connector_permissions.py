@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 
-from umbod.core.administrator.grant_assignments import GroupGrantAssignments
+from umbod.core.administrator.grants.assignments import GroupGrantAssignments
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,

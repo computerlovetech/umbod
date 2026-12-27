@@ -22,7 +22,7 @@ from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.activation.stores.service import CapabilityActivationStoreService
 from umbod.core.administrator import AdministratorAccess, AdministratorChanges, AdministratorDiscovery, AdministratorInspection
-from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
 from umbod.core.administrator.connector_configuration import (
     AdministratorConnectorConfiguration,
     AdministratorConnectorConfigurationService,

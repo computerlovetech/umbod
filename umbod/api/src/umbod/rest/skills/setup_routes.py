@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ConfigDict
 
 from umbod.config import AppConfig
-from umbod.core.administrator.skill_setup import setup_owner
+from umbod.core.administrator.skills.ownership import setup_owner
 from umbod.core.callers import CallerContext
 from umbod.core.skills.configuration import SkillSourceDefinition
 from umbod.core.skills.ports import SkillSourceAccessChecker

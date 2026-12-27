@@ -13,7 +13,7 @@ from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp,
 from tests.umbod.rest.connectors.review_workspace import WorkspaceVerifier, browser_html
 from tests.umbod.rest.groups.deletion_review_http import REVIEWS as _ACTIONS
 from umbod.config import AppConfig
-from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletableKind, DeletionRejected, PreparedConnectorDeletion
+from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletableKind, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.action_reviews import ActionReview, Review, ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, CredentialMissing

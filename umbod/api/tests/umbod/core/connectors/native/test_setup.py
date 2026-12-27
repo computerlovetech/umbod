@@ -10,7 +10,7 @@ import pytest_asyncio
 from pydantic import ConfigDict, Field, SecretStr
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from umbod.core.administrator.native_configuration import ConfigurationConflict, NativeConfiguration
+from umbod.core.administrator.connectors.native_configuration import ConfigurationConflict, NativeConfiguration
 from umbod.core.configuration.admin import NativeSettings
 from umbod.core.configuration.persistence.cipher import AuthenticatedTextCipher
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store

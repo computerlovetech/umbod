@@ -3,7 +3,7 @@ from typing import Annotated, Literal, NotRequired, TypedDict, get_args, get_ori
 from fastapi import HTTPException
 from pydantic import ConfigDict, Field, FiniteFloat, PydanticInvalidForJsonSchema, SecretStr, TypeAdapter, ValidationError, with_config
 
-from umbod.core.administrator.native_configuration import NativeConfiguration
+from umbod.core.administrator.connectors.native_configuration import NativeConfiguration
 from umbod.core.capabilities.descriptions import ConnectorKind
 from umbod.core.configuration.admin import AbsentConfiguration, NativeSnapshot
 from umbod.core.connectors.downstream_mcp.models import (

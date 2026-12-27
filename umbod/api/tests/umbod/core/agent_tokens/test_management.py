@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from tests.support.groups import delete_group
 from umbod.core.persistence import Database
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.operations import (
+from umbod.core.administrator.access import (
     AdministratorAccess,
     AdministratorAccessDenied,
 )

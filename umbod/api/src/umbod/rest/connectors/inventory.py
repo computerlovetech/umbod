@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import Field, ValidationError
 
 from umbod.config import AppConfig
-from umbod.core.administrator.native_inventory import (
+from umbod.core.administrator.connectors.native_inventory import (
     NativeConnectorNotFound,
     NativeConnectorSummary,
     NativeInventory,

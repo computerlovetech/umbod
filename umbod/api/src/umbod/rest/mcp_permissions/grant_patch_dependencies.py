@@ -10,11 +10,11 @@ from umbod.config.identity_policy import (
 )
 from umbod.core.administrator import AdministratorAccess, AdministratorGrantChanges
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.grant_policy_changes import (
+from umbod.core.administrator.grants.policy_changes import (
     AdministratorGrantPolicyChanges,
     GroupGrantOperations,
 )
-from umbod.core.administrator.group_grants import ResourceAdministratorGrantWriter
+from umbod.core.administrator.grants.group_grants import ResourceAdministratorGrantWriter
 from umbod.core.callers import AuthenticationProvenance, CallerContext
 from umbod.core.groups.models import GroupInstance
 from umbod.core.permissions import NoopPermissionChangeNotifier
@@ -56,7 +56,7 @@ from .dependencies import (
     get_native_permission_catalog,
     get_portable_permission_targets,
 )
-from umbod.core.administrator.grant_patches import (
+from umbod.core.administrator.grants.patches import (
     CapabilityGrantPatch,
     ConnectorGrantBatch,
     ConnectorGrantPatch,

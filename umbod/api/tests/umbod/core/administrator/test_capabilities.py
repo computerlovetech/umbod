@@ -7,10 +7,10 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.portable_revision_application import RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from umbod.core.activation import create_capability_activation_store
-from umbod.core.administrator.capabilities import (
+from umbod.core.administrator.connector_configuration.capabilities import (
     CapabilityManagement, CapabilitySelection, PortableConfigurationCapabilities, PortableConfigurationSelection,
 )
-from umbod.core.administrator.capability_catalog import CapabilityCatalog
+from umbod.core.administrator.connector_configuration.capability_catalog import CapabilityCatalog
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.models import (
     CapabilityPatch, SetCapabilityDescription, SetToolExposure, SystemDescriptionState, UseSystemCapabilityDescription,

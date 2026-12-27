@@ -11,12 +11,13 @@ from umbod.core.permissions.domain import (
     ConnectorPermissionPatchResult,
 )
 from umbod.core.permissions.ports import ExistingGroupPermissionPatcher
-
-from .connector_configuration import AdministratorPrincipal
-from .grant_assignments import AdministratorGrantWriteResult, GroupGrantAssignment
-from .grant_patches import GroupGrantPatchRequest, NamespaceGrantPatch, SkillGrantPatch
-from .operations import AdministratorAccess, AdministratorGrantChanges
 from umbod.core.skills.grants import SkillAction, SkillResource
+
+from ..access import AdministratorAccess
+from ..connector_configuration.models import AdministratorPrincipal
+from .assignments import AdministratorGrantWriteResult, GroupGrantAssignment
+from .changes import AdministratorGrantChanges
+from .patches import GroupGrantPatchRequest, NamespaceGrantPatch, SkillGrantPatch
 
 
 type PatchResult = AdministratorGrantWriteResult | ConnectorPermissionPatchResult | NamespaceGroupAccessResult

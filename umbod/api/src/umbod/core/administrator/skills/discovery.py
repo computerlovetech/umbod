@@ -13,7 +13,7 @@ from umbod.core.skills.grant_catalogue import (
     SkillGrantCatalogueReader,
 )
 
-from .models import AdministratorModel
+from ..models import AdministratorModel
 
 
 class PublishedSkillSearch(AdministratorModel):

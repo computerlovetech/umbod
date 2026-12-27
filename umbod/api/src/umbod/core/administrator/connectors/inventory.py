@@ -14,7 +14,7 @@ from umbod.core.connectors.portable.managed.ports import ManagedConnectorCatalog
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.publishing import ConnectorPublicationReader, PublishState
 
-from .models import ConnectorInventoryEntry, PortableReference
+from ..models import ConnectorInventoryEntry, PortableReference
 
 
 def downstream_authorization_mode(definition: ConnectorDefinition) -> Literal["personal", "shared"]:

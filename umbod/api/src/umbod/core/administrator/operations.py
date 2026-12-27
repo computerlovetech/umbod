@@ -8,7 +8,7 @@ from umbod.core.filesystem.namespaces import (
     SaveSharedNamespaceDescription,
     SharedNamespaceView,
 )
-from umbod.core.groups.models import Group, GroupInstance
+from umbod.core.groups.models import Group
 from umbod.core.identity_directory.models import DirectoryScope
 from umbod.core.skills.grant_catalogue import SkillGrantCatalogueReader
 from umbod.core.mcp_registry import McpRegistry, RegistryPage, RegistrySearch, RegistryUnavailable
@@ -19,21 +19,13 @@ from umbod.core.permissions.domain import (
     UpdateGroupPermissionsRequest,
 )
 
-from .connector_configuration import (
-    AdministratorConnectorConfiguration,
-    AdministratorPrincipal,
-    ConfigurationResult,
-    ConnectorDesiredState,
-    ConnectorReference,
-    ReadConnectorConfiguration,
-    UpsertConnectorConfiguration,
-)
-from .grant_assignments import (
-    AdministratorGrantWriteResult,
-    ExplicitGroupGrantAssignment,
-    GroupGrantAssignments,
-    GrantSelection,
-)
+from .access import AdministratorAccess
+from .connector_configuration.models import AdministratorPrincipal, ConnectorDesiredState, ConnectorReference
+from .connector_configuration.ports import AdministratorConnectorConfiguration
+from .connector_configuration.requests import ReadConnectorConfiguration, UpsertConnectorConfiguration
+from .connector_configuration.results import ConfigurationResult
+from .grants.assignments import GrantSelection, GroupGrantAssignments
+from .grants.ports import AdministratorGrantReader, GroupPermissionPatcher
 from .models import (
     ConnectorInventoryEntry,
     ObservedUserMatches,
@@ -41,31 +33,8 @@ from .models import (
     PatchGroupPermissions,
     SearchObservedUsers,
 )
-from .skill_discovery import PublishedSkillSearch, SkillSearchResult, search_published_skills
-from .ports import (
-    AdministratorGrantReader,
-    AdministratorGrantWriter,
-    AssignableTargetReader,
-    ConnectorInventory,
-    GroupPermissionPatcher,
-    ObservedUserSearch,
-    RegisteredGroupReader,
-)
-
-
-class AdministratorAccessDenied(PermissionError):
-    pass
-
-
-class AdministratorAccess:
-    def __init__(self, required_membership: str) -> None:
-        if not required_membership.strip():
-            raise ValueError("Administrator membership must not be blank")
-        self._required_membership = required_membership
-
-    def require(self, principal: AdministratorPrincipal) -> None:
-        if self._required_membership not in principal.memberships:
-            raise AdministratorAccessDenied()
+from .ports import AssignableTargetReader, ConnectorInventory, ObservedUserSearch, RegisteredGroupReader
+from .skills.discovery import PublishedSkillSearch, SkillSearchResult, search_published_skills
 
 
 class AdministratorDiscovery:
@@ -187,32 +156,6 @@ class AdministratorInspection:
     ) -> GroupGrantAssignments:
         self._access.require(principal)
         return await self._permissions.list_group_grants(group_id, selection)
-
-
-class AdministratorGrantChanges:
-    def __init__(
-        self, access: AdministratorAccess, writer: AdministratorGrantWriter
-    ) -> None:
-        self._access = access
-        self._writer = writer
-
-    async def grant(
-        self,
-        principal: AdministratorPrincipal,
-        group: GroupInstance,
-        assignment: ExplicitGroupGrantAssignment,
-    ) -> AdministratorGrantWriteResult:
-        self._access.require(principal)
-        return await self._writer.grant(group, assignment)
-
-    async def revoke(
-        self,
-        principal: AdministratorPrincipal,
-        group: GroupInstance,
-        assignment: ExplicitGroupGrantAssignment,
-    ) -> AdministratorGrantWriteResult:
-        self._access.require(principal)
-        return await self._writer.revoke(group, assignment)
 
 
 class AdministratorChanges:

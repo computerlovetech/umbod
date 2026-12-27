@@ -10,7 +10,7 @@ from fastmcp.server.auth.providers.google import GoogleProvider
 
 from tests.support.skill_snapshot_persistence import skill_source_definition
 from tests.support.tool_exposure import seed_provider_exposure
-from umbod.core.administrator.skill_setup import setup_owner
+from umbod.core.administrator.skills.ownership import setup_owner
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject
 from umbod.core.persistence import Database
 from umbod.core.skills.setup import Saved, SetupFailure, SkillSourceSetup

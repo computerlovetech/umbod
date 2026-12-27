@@ -3,8 +3,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from umbod.core.administrator import AdministratorAccessDenied
-from umbod.core.administrator.grant_assignments import AdministratorGrantWriteFailure
-from umbod.core.administrator.grant_policy_changes import GroupGrantOperations
+from umbod.core.administrator.grants.assignments import AdministratorGrantWriteFailure
+from umbod.core.administrator.grants.policy_changes import GroupGrantOperations
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
 from umbod.proxies import Model
 from umbod.rest.skills.models import SourceFailureResponse, ValidationFailureResponse

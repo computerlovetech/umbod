@@ -1610,7 +1610,7 @@ def test_prepare_returns_unavailable_when_connector_read_fails(
     async def fail_connector_read(_session: DatabaseSession, _connector_id: UUID) -> Never:
         raise PersistenceOperationError("private storage details")
 
-    monkeypatch.setattr("umbod.core.administrator.connector_deletion.find_managed_connector", fail_connector_read)
+    monkeypatch.setattr("umbod.core.administrator.connectors.deletion.find_managed_connector", fail_connector_read)
     client = workspace_admin.client
 
     refused = _review(workspace_admin, {}).prepare()

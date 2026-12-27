@@ -1,4 +1,4 @@
-from umbod.core.administrator.connector_inventory import downstream_authorization_mode
+from umbod.core.administrator.connectors.inventory import downstream_authorization_mode
 from umbod.core.capabilities.descriptions import (
     ConnectorCapabilityDescriptionKey,
     ConnectorCapabilityDescriptionOverrideStore,

@@ -4,7 +4,7 @@ from typing import Literal
 from fastmcp.server.dependencies import get_access_token, get_http_request, get_server
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.skill_setup import setup_owner
+from umbod.core.administrator.skills.ownership import setup_owner
 from umbod.core.callers import AuthenticationProvenance, SubjectIdentity, UnavailableIssuer
 from umbod.mcp.auth.caller import authentication_provenance_for_token, get_caller_context, verified_author_context
 from umbod.mcp.auth.group_scope import AllMcpGroups

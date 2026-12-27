@@ -12,7 +12,7 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.connector_permissions import permission_grants
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
-from umbod.core.administrator.grant_assignments import GrantSelection
+from umbod.core.administrator.grants.assignments import GrantSelection
 from umbod.core.filesystem.models import AccessGrant, Permission, Principal, PrincipalType
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SharedNamespaceView
 from umbod.core.filesystem.stores.access_control import DatabaseAccessControl

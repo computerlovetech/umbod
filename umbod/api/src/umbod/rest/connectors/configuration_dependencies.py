@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Path, Request
 
 from umbod.config import AppConfig
-from umbod.core.administrator.native_configuration import NativeConfiguration
+from umbod.core.administrator.connectors.native_configuration import NativeConfiguration
 from umbod.core.configuration.admin import NativeSettings
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUpdater
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe

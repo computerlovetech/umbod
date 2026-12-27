@@ -6,7 +6,7 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.operations import AdministratorAccess
+from umbod.core.administrator.access import AdministratorAccess
 from umbod.core.agent_tokens import (
     AgentCredentialService,
     CreateAgent,

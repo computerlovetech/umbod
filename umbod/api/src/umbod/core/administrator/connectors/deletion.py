@@ -32,7 +32,7 @@ from umbod.core.permissions.stores.connector_grants import connector_grant_group
 from umbod.core.persistence import AllFields, AllOf, Database, DatabaseSession, Equals, Query, TransactionMode, Unordered
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_TABLE
 
-from .models import AdministratorModel
+from ..models import AdministratorModel
 
 
 type DeletableKind = Literal["downstream_mcp", "portable"]

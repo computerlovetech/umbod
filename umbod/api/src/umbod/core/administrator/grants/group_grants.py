@@ -26,7 +26,7 @@ from umbod.core.persistence import Database
 from umbod.core.skills.grant_reader import SkillGroupGrant, skill_grant_reader
 from umbod.core.skills.grants import SkillGrantFailure, SkillGrantService, SkillRef
 
-from .grant_assignments import (
+from .assignments import (
     AdministratorGrantWriteFailure,
     AdministratorGrantWriteResult,
     ExplicitGroupGrantAssignment,

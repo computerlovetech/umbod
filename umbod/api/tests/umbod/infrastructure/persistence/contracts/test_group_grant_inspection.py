@@ -5,8 +5,8 @@ from uuid import UUID
 import pytest
 
 from tests.support.skill_grant_persistence import register_skill_group
-from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
-from umbod.core.administrator.grant_assignments import GroupGrantAssignments
+from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.administrator.grants.assignments import GroupGrantAssignments
 from umbod.core.groups.models import GroupInstanceId
 from umbod.core.groups.stores.reads import RegisteredGroupRead
 from umbod.core.permissions.stores.schema import (
@@ -90,7 +90,7 @@ async def test_group_grant_inspection_uses_one_snapshot_across_resource_kinds(
     reader = DatabaseAdministratorGrantReader(database)
     with monkeypatch.context() as patch:
         patch.setattr(
-            "umbod.core.administrator.group_grants.skill_grant_reader",
+            "umbod.core.administrator.grants.group_grants.skill_grant_reader",
             interleaving_reader,
         )
         earlier = await reader.list_group_grants(group.group_id, "all")

@@ -15,7 +15,7 @@ from umbod.core.permissions.domain import (
 from umbod.core.skills.grants import SkillAction, SkillRef
 from umbod.core.tool_exposure import ExposureMode
 
-from .models import AdministratorModel
+from ..models import AdministratorModel
 
 
 class SkillTarget(SkillRef):

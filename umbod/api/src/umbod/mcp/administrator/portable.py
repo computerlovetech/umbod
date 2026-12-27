@@ -3,7 +3,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from uuid import UUID
 
 from umbod.core.administrator import AdministratorAccess
-from umbod.core.administrator.capabilities import (
+from umbod.core.administrator.connector_configuration.capabilities import (
     Capabilities, CapabilityManagement, PortableConfigurationCapabilities, PortableConfigurationSelection,
 )
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
@@ -12,7 +12,7 @@ from umbod.core.administrator.connector_configuration.models import (
 )
 from umbod.core.administrator.connector_configuration.results import ConfigurationRejected
 from umbod.core.administrator.models import PortableReference
-from umbod.core.administrator.publication import ConnectorPublication
+from umbod.core.administrator.connectors.publication import ConnectorPublication
 from umbod.core.capabilities.descriptions import CapabilityDescriptionTargetNotFoundError, ConnectorKindMismatchError
 from umbod.core.connectors.portable.managed.administration import (
     ManagedPortableAdministration, PortableRuntimeConflict, PortableRuntimeStatus, PortableRuntimeUnavailable,

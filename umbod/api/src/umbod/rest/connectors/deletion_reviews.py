@@ -3,7 +3,7 @@ from typing import Annotated, Literal, Self
 from fastapi import Depends, HTTPException, Request
 from pydantic import ConfigDict, Field, model_validator
 
-from umbod.core.administrator.connector_deletion import DeletionRejected
+from umbod.core.administrator.connectors.deletion import DeletionRejected
 from umbod.core.administrator.action_reviews import Review
 from umbod.core.identity.portable import managed_id_from_permission_id
 from umbod.review_descriptors import DELETION

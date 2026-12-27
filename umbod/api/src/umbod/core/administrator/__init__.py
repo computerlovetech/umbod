@@ -1,3 +1,5 @@
+from .access import AdministratorAccess, AdministratorAccessDenied
+from .grants.changes import AdministratorGrantChanges
 from .models import (
     ConnectorInventoryEntry,
     ObservedUserMatches,
@@ -6,11 +8,8 @@ from .models import (
     SearchObservedUsers,
 )
 from .operations import (
-    AdministratorAccess,
-    AdministratorAccessDenied,
     AdministratorChanges,
     AdministratorDiscovery,
-    AdministratorGrantChanges,
     AdministratorInspection,
 )
 from .ports import ConnectorInventory

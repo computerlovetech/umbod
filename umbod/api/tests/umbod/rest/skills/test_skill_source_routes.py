@@ -16,7 +16,7 @@ from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.umbod.rest.groups.deletion_review_http import REVIEWS
 from umbod.config import AdminAuthConfig, AppConfig
 from umbod.config.defaults import PUBLIC_SITE_ORIGIN
-from umbod.core.administrator.skill_setup import setup_owner
+from umbod.core.administrator.skills.ownership import setup_owner
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.skills.configuration import (
     ConfiguredSkillSource,

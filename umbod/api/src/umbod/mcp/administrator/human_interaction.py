@@ -7,7 +7,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import InputRequiredResult
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.connector_deletion import DeletionRejected
+from umbod.core.administrator.connectors.deletion import DeletionRejected
 from umbod.core.administrator.action_reviews import ActionReview, Attempt, Reservation, ReviewActor, ReviewDecision
 from umbod.core.administrator.action_reviews.models import PreparedAction
 from umbod.core.administrator.human_interaction import Fresh, Mechanism, Recovered, Requirement, Started

@@ -10,7 +10,7 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.downstream_mcp_aggregates import AggregateHarness, _command, _database_harness
-from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
+from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.action_reviews import (
     ACTION_REVIEWS, ActionReviews, Review, ReviewActor, ReviewDecision, create_action_reviews,
 )

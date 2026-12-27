@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import ConfigDict, Field
 from umbod_sdk.connectors.api.targets import TargetKindId, TargetRef
 
-from umbod.core.administrator.connector_deletion import DeletionRejected, PreparedConnectorDeletion
+from umbod.core.administrator.connectors.deletion import DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.action_reviews import Attempt
 from umbod.core.administrator.action_reviews.models import PreparedAction
 from umbod.core.administrator.models import AdministratorModel, PortableReference

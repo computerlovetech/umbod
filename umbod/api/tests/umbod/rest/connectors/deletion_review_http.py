@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
-from umbod.core.administrator.connector_deletion import DeletableKind
+from umbod.core.administrator.connectors.deletion import DeletableKind
 
 
 REVIEWS = "/api/admin/connector-deletion-reviews"

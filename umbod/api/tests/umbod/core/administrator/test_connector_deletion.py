@@ -6,7 +6,7 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.personal_runtime_cases import _create_runtime_case, install_authorization
 from tests.support.downstream_mcp_aggregates import _command, _database_harness
 from umbod.core.activation import ActivationStatus, CapabilityRef
-from umbod.core.administrator.connector_deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
+from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, CredentialMissing
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (

@@ -8,7 +8,7 @@ from hmac import compare_digest
 from pydantic import SecretStr
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.administrator.operations import AdministratorAccess
+from umbod.core.administrator.access import AdministratorAccess
 from umbod.core.credential_expiry import CredentialExpiry, is_expired
 from umbod.core.groups import GroupInstance, GroupInstanceId, GroupInstanceLookup
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError

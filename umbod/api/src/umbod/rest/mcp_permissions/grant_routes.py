@@ -3,11 +3,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import Field
 
-from umbod.core.administrator.grant_assignments import (
+from umbod.core.administrator.grants.assignments import (
     GroupGrantAssignments,
     GrantSelection,
 )
-from umbod.core.administrator.ports import AdministratorGrantSnapshotReader
+from umbod.core.administrator.grants.ports import AdministratorGrantSnapshotReader
 from umbod.core.groups.models import GroupInstance
 from umbod.core.persistence import (
     PersistenceBusyError,

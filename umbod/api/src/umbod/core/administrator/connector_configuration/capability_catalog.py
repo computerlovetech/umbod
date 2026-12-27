@@ -52,7 +52,7 @@ from umbod.core.invocation.tools.configuration_read import (
 from umbod.core.persistence import ReadSession
 from umbod.proxies import Model
 
-from .native_inventory import NativeConnectorNotFound
+from ..connectors.native_inventory import NativeConnectorNotFound
 
 type ProjectedOutputSchema = JsonObject | None
 type ProjectedDiscoveryTime = datetime | None
