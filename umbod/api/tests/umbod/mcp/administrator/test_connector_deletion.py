@@ -15,7 +15,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
     CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, SaveConnectorDefinition,
 )
 from umbod.core.persistence import Database, PersistenceRuntime
-from umbod.hosting.administrator import build_administrator_mcp
+from umbod.hosting.servers.administrator import build_administrator_mcp
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 

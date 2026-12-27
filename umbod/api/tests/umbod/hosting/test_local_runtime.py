@@ -33,11 +33,13 @@ from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, D
 from umbod.core.mcp_registry import RegistryEndpoint, RegistryPage, RegistryServer
 from umbod.mcp.administrator import composition
 from umbod.core.identity.portable import managed_id_from_permission_id
-from umbod.hosting import create_rest_app, local_runtime, mcp_server
+from umbod.hosting import create_rest_app
+from umbod.hosting.local import runtime as local_runtime
+from umbod.hosting.servers import mcp as mcp_server
 from umbod.hosting.frontend import mount_frontend
-from umbod.hosting.listeners import HttpListener, ListenerStartup
-from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
-from umbod.hosting.local_sockets import LOOPBACK, LocalBinding, LocalPort, reserve_local_sockets
+from umbod.hosting.transport.listeners import HttpListener, ListenerStartup
+from umbod.hosting.local.runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
+from umbod.hosting.local.sockets import LOOPBACK, LocalBinding, LocalPort, reserve_local_sockets
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES
 from umbod.mcp.filesystem.nodes.links import FILE_RESOURCE_TEMPLATE

@@ -15,7 +15,7 @@ from umbod.core.telemetry.analytics.backfill import (
     ReplayBatch,
 )
 from umbod.core.telemetry.analytics.replay import ReplayArchiveUnavailable, ReplayNormalizationFailed
-from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
+from umbod.hosting.transport.sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.telemetry_service import run_telemetry_server
 from umbod.infrastructure import create_log_archive_backfill, retry_telemetry_projection
 from umbod.logging import configure_server_logging

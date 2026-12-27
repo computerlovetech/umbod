@@ -40,7 +40,7 @@ def reader(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     async def open_reader(connections: GitHubAppCredentialsReader) -> AsyncIterator[GitHubSkillSourceGateway]:
         yield github
 
-    monkeypatch.setattr("umbod.hosting.administrator.open_github_skill_reader", open_reader)
+    monkeypatch.setattr("umbod.hosting.servers.administrator.open_github_skill_reader", open_reader)
     return github
 
 

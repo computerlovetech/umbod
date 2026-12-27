@@ -4,7 +4,7 @@ from errno import EADDRINUSE
 
 import pytest
 
-from umbod.hosting.local_sockets import LOOPBACK, LocalBinding, LocalPort, reserve_local_sockets
+from umbod.hosting.local.sockets import LOOPBACK, LocalBinding, LocalPort, reserve_local_sockets
 
 
 @pytest.mark.parametrize("binding", list(LocalBinding))

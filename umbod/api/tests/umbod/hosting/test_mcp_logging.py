@@ -3,7 +3,7 @@ import logging
 
 import pytest
 
-from umbod.hosting.mcp_logging import configure_mcp_logging
+from umbod.hosting.logging.mcp import configure_mcp_logging
 from umbod.logging import configure_server_logging
 
 

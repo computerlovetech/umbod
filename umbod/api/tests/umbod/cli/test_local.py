@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 from umbod.cli import local
 from umbod.cli.main import app
 from umbod.config import defaults
-from umbod.hosting.local_sockets import LocalBinding, LocalPort
+from umbod.hosting.local.sockets import LocalBinding, LocalPort
 
 
 def test_local_help_describes_local_mode_without_team_sign_in() -> None:

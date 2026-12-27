@@ -8,7 +8,7 @@ from tests.support.mcp_http import streaming_transport
 from tests.support.tool_exposure import seed_provider_exposure
 from umbod.core.persistence import Database
 from umbod.core.tool_exposure import Exposure, ProviderExposure
-from umbod.hosting.administrator import build_administrator_app
+from umbod.hosting.servers.administrator import build_administrator_app
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from fastmcp import Client
 

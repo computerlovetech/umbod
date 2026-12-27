@@ -11,7 +11,7 @@ from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from starlette.requests import ClientDisconnect
 from starlette.types import Message, Receive, Scope, Send
 
-from umbod.hosting.mcp_logging import configure_mcp_logging
+from umbod.hosting.logging.mcp import configure_mcp_logging
 from umbod.http_metadata import HttpMetadataMiddleware
 from umbod.logging import configure_server_logging, create_application_failure_signal
 from umbod.mcp.http_transport import create_observed_mcp_http_app

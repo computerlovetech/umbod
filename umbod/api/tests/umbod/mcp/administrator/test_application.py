@@ -28,7 +28,7 @@ from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.logging import create_application_failure_signal
 from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposure
-from umbod.hosting.administrator import build_administrator_app, build_administrator_mcp
+from umbod.hosting.servers.administrator import build_administrator_app, build_administrator_mcp
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 from umbod.mcp.tools import ObservedFunctionTool
 from umbod.mcp.logging import McpAuditRecorder
@@ -746,7 +746,7 @@ async def test_dedicated_mcp_rejects_stale_requests_until_projection_recovers(
     telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     health = RuntimeProjectionHealth()
-    monkeypatch.setattr("umbod.hosting.administrator.RuntimeProjectionHealth", lambda: health)
+    monkeypatch.setattr("umbod.hosting.servers.administrator.RuntimeProjectionHealth", lambda: health)
     settings = application_settings()
     async with application(settings, telemetry) as app, httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app), base_url="https://administrator.example.test",

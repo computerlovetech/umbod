@@ -13,11 +13,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from umbod.config import AppConfig
 from umbod.config.derive import build_app_config
 from umbod.config.operator import OperatorSettings
-from umbod.hosting.api_server import serve_configured_api, validate_listener_ports
-from umbod.hosting.listeners import ListenerStartup, capture_shutdown_signals
-from umbod.hosting.local_browser import LocalBrowserOriginMiddleware
-from umbod.hosting.local_sockets import LOOPBACK, LocalSockets
-from umbod.hosting.mcp_server import serve_configured_mcp
+from umbod.hosting.servers.api import serve_configured_api, validate_listener_ports
+from umbod.hosting.transport.listeners import ListenerStartup, capture_shutdown_signals
+from umbod.hosting.local.browser import LocalBrowserOriginMiddleware
+from umbod.hosting.local.sockets import LOOPBACK, LocalSockets
+from umbod.hosting.servers.mcp import serve_configured_mcp
 
 
 class LocalOperatorSettings(OperatorSettings):

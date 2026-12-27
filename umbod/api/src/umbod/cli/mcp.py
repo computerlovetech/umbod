@@ -4,21 +4,21 @@ from typing import Annotated, Any, Optional
 import typer
 from umbod.config import AppConfig, load_server_app_config
 from umbod.core.persistence.runtime import PersistenceStartupError
-from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
+from umbod.hosting.transport.sockets import ListenerBindError, format_listener_bind_error
 from umbod.logging import configure_server_logging
-from umbod.hosting.mcp_logging import configure_mcp_logging
+from umbod.hosting.logging.mcp import configure_mcp_logging
 
 app = typer.Typer(help="MCP server commands.", no_args_is_help=True)
 
 
 def run_mcp_server(settings: AppConfig, host: str, port: int, reload: bool) -> None:
-    from umbod.hosting.mcp_server import run_mcp_server as delegate
+    from umbod.hosting.servers.mcp import run_mcp_server as delegate
 
     delegate(settings, host, port, reload)
 
 
 def validate_listener_ports(settings: AppConfig, port: int) -> None:
-    from umbod.hosting.mcp_server import validate_listener_ports as delegate
+    from umbod.hosting.servers.mcp import validate_listener_ports as delegate
 
     delegate(settings, port)
 

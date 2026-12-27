@@ -14,7 +14,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from umbod.core.access_logging.adapters import create_access_log_delivery, with_access_logging
-from umbod.hosting.listener_sockets import bind_listener
+from umbod.hosting.transport.sockets import bind_listener
 
 STARTUP_TIMEOUT = 30.0
 DRAIN_TIMEOUT = 10.0

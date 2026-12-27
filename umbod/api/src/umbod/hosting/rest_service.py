@@ -2,7 +2,7 @@ from fastapi import FastAPI
 
 from umbod.config import load_server_app_config
 from umbod.hosting import create_rest_app
-from umbod.hosting.http_logging import configure_http_log_adapters
+from umbod.hosting.logging.http import configure_http_log_adapters
 from umbod.logging import configure_logging
 
 

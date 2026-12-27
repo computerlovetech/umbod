@@ -2,7 +2,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from umbod.hosting.local_browser import LocalBrowserOriginMiddleware
+from umbod.hosting.local.browser import LocalBrowserOriginMiddleware
 
 _SITE_ORIGIN = "http://127.0.0.1:8000"
 

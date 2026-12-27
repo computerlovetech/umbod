@@ -7,7 +7,7 @@ from starlette.routing import Mount
 from umbod.config import load_server_app_config
 from umbod.hosting import create_mcp_app
 from umbod.logging import configure_logging
-from umbod.hosting.mcp_logging import configure_mcp_logging
+from umbod.hosting.logging.mcp import configure_mcp_logging
 
 
 @asynccontextmanager

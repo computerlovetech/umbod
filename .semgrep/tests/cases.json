@@ -43,7 +43,7 @@
   },
   {
     "name": "admin-mcp-host-adapter",
-    "path": "api/src/umbod/hosting/administrator.py",
+    "path": "api/src/umbod/hosting/servers/administrator.py",
     "source": "from umbod.mcp.settings import MCPAppSettings\nif settings.mcp.packaged_local_mode:\n    configure_identity()\n",
     "expected": {}
   },

@@ -1,12 +1,14 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from socket import socket
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from uvicorn import Server
 
 from umbod.hosting import telemetry_service
 
@@ -38,9 +40,18 @@ def test_managed_telemetry_access_logs_follow_lifespan(
     logger = logging.getLogger("umbod.http.access")
     monkeypatch.setattr(logger, "propagate", True)
 
-    with caplog.at_level(logging.INFO, logger=logger.name):
-        with TestClient(telemetry_service._create_managed_app(enabled)) as client:
+    def run(server: Server, *, sockets: list[socket]) -> None:
+        server.config.load()
+        with TestClient(server.config.loaded_app) as client:
+            server.started = True
             assert client.get("/health").json() == {"status": "ready"}
+
+    monkeypatch.setenv("WEB_CONCURRENCY", "1")
+    monkeypatch.setattr(Server, "run", run)
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        telemetry_service.run_telemetry_server(
+            host="127.0.0.1", port=0, reload=False, log_level="info", access_log_enabled=enabled,
+        )
 
     assert lifecycle == ["started", "stopped"]
     records = [record for record in caplog.records if record.name == logger.name]

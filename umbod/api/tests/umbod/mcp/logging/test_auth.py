@@ -7,7 +7,7 @@ from fastmcp.server.auth.providers.debug import DebugTokenVerifier
 from key_value.aio.stores.memory import MemoryStore
 from mcp.shared.auth import OAuthClientInformationFull
 
-from umbod.hosting.mcp_logging import configure_mcp_logging
+from umbod.hosting.logging.mcp import configure_mcp_logging
 from umbod.logging import configure_server_logging
 
 pytestmark = pytest.mark.usefixtures("isolated_logging")

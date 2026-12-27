@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 
 from umbod.config import AppConfig, OtlpReceiverConfig
-from umbod.hosting.api_server import (
+from umbod.hosting.servers.api import (
     serve_api,
     validate_listener_ports,
 )
-from umbod.hosting.shutdown import ProcessShutdownDeadline
+from umbod.hosting.transport.shutdown import ProcessShutdownDeadline
 from umbod.core.telemetry.analytics import (
     TelemetryAnalyticsReader,
     TelemetryAnalyticsRuntime,
@@ -47,7 +47,7 @@ async def test_startup_failure_signals_shutdown_before_entering_runtime_cleanup(
         return runtime
 
     monkeypatch.setattr(
-        "umbod.hosting.api_server.create_configured_analytics_runtime", create_runtime
+        "umbod.hosting.servers.api.create_configured_analytics_runtime", create_runtime
     )
     task = asyncio.create_task(serve_api(AppConfig(), "127.0.0.1", 8000, stopping))
     try:
@@ -60,7 +60,7 @@ async def test_startup_failure_signals_shutdown_before_entering_runtime_cleanup(
 
 
 def test_shutdown_deadline_requests_nonzero_exit_when_cleanup_stalls() -> None:
-    from umbod.hosting.api_server import ProcessShutdownDeadline as compatibility_alias
+    from umbod.hosting.servers.api import ProcessShutdownDeadline as compatibility_alias
 
     assert compatibility_alias is ProcessShutdownDeadline
     terminated = threading.Event()
@@ -105,7 +105,7 @@ async def test_shutdown_deadline_exits_even_when_main_thread_is_blocked(
             "-c",
             (
                 "import os, sys, threading; "
-                "from umbod.hosting.shutdown import ProcessShutdownDeadline; "
+                "from umbod.hosting.transport.shutdown import ProcessShutdownDeadline; "
                 "deadline = ProcessShutdownDeadline(0.02, os._exit); "
                 "print('ready', flush=True); "
                 "assert sys.stdin.readline() == 'shutdown\\n'; "

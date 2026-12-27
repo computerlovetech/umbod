@@ -12,12 +12,13 @@ from typing import Optional
 
 import httpx2
 import pytest
+import uvicorn
 from fastapi import FastAPI, Request
 
 from tests.support.generators import fail_before_yield
-from umbod.hosting import listeners as hosting
-from umbod.hosting.listener_sockets import ListenerBindError
-from umbod.hosting.listeners import HttpListener, run_listeners, serve_listeners
+from umbod.hosting.transport import listeners as hosting
+from umbod.hosting.transport.sockets import ListenerBindError
+from umbod.hosting.transport.listeners import HttpListener, run_listeners, serve_listeners
 from umbod.logging import OpenTelemetryJsonFormatter
 
 
@@ -188,17 +189,21 @@ async def test_readiness_waits_for_every_listener(
 ) -> None:
     release = asyncio.Event()
     starting = asyncio.Event()
-    startup = hosting._ListenerServer.startup
+    first_started = asyncio.Event()
+    startup = uvicorn.Server.startup
 
     async def delayed_startup(
-        server: hosting._ListenerServer, sockets: Optional[list[socket.socket]] = None
+        server: uvicorn.Server, sockets: Optional[list[socket.socket]] = None
     ) -> None:
-        if server.config.app.app.title == "second":
+        assert sockets
+        if sockets[0].getsockname() == addresses[1]:
+            await asyncio.wait_for(first_started.wait(), 2)
             starting.set()
             await release.wait()
         await startup(server, sockets)
+        first_started.set()
 
-    monkeypatch.setattr(hosting._ListenerServer, "startup", delayed_startup)
+    monkeypatch.setattr(uvicorn.Server, "startup", delayed_startup)
     first = FastAPI(title="first")
     second = FastAPI(title="second")
 
@@ -210,10 +215,12 @@ async def test_readiness_waits_for_every_listener(
         return {"ready": True}
 
     async with _running((_listener("first", first), _listener("second", second))):
-        await asyncio.wait_for(starting.wait(), 2)
-        for path in ("/system/health", "/api/system/health", "/ready"):
-            assert (await _response(addresses, 0, path)).status_code == 503
-        release.set()
+        try:
+            await asyncio.wait_for(starting.wait(), 2)
+            for path in ("/system/health", "/api/system/health", "/ready"):
+                assert (await _response(addresses, 0, path)).status_code == 503
+        finally:
+            release.set()
         async with asyncio.timeout(3):
             while (await _response(addresses, 0, "/ready")).status_code != 200:
                 await asyncio.sleep(0.01)
@@ -286,19 +293,20 @@ async def test_listener_exit_during_startup_stops_sibling(
     addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, raises: bool
 ) -> None:
     exit_server = asyncio.Event()
-    serve = hosting._ListenerServer.serve
+    serve = uvicorn.Server.serve
 
     async def interrupted_serve(
-        server: hosting._ListenerServer, sockets: Optional[list[socket.socket]] = None
+        server: uvicorn.Server, sockets: Optional[list[socket.socket]] = None
     ) -> None:
-        if server.config.app.app.title == "second":
+        assert sockets
+        if sockets[0].getsockname() == addresses[1]:
             await exit_server.wait()
             if raises:
                 raise RuntimeError("listener failed")
             return
         await serve(server, sockets)
 
-    monkeypatch.setattr(hosting._ListenerServer, "serve", interrupted_serve)
+    monkeypatch.setattr(uvicorn.Server, "serve", interrupted_serve)
     task = asyncio.create_task(
         serve_listeners(
             (
@@ -314,6 +322,7 @@ async def test_listener_exit_during_startup_stops_sibling(
         with pytest.raises(RuntimeError, match=r"listener failed|stopped unexpectedly"):
             await asyncio.wait_for(task, 3)
     finally:
+        exit_server.set()
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -325,15 +334,15 @@ async def test_running_listener_exit_stops_sibling(
     addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     exit_server = asyncio.Event()
-    main_loop = hosting._ListenerServer.main_loop
+    main_loop = uvicorn.Server.main_loop
 
-    async def interrupted_main_loop(server: hosting._ListenerServer) -> None:
-        if server.config.app.app.title == "second":
+    async def interrupted_main_loop(server: uvicorn.Server) -> None:
+        if server.servers[0].sockets[0].getsockname() == addresses[1]:
             await exit_server.wait()
             return
         await main_loop(server)
 
-    monkeypatch.setattr(hosting._ListenerServer, "main_loop", interrupted_main_loop)
+    monkeypatch.setattr(uvicorn.Server, "main_loop", interrupted_main_loop)
     first = FastAPI()
     second = FastAPI(title="second")
 
@@ -354,6 +363,7 @@ async def test_running_listener_exit_stops_sibling(
         with pytest.raises(RuntimeError, match="stopped unexpectedly"):
             await asyncio.wait_for(task, 3)
     finally:
+        exit_server.set()
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -527,13 +537,13 @@ async def test_unresponsive_server_is_cancelled_and_releases_ports(
     cancelled = asyncio.Event()
     monkeypatch.setattr(hosting, "DRAIN_TIMEOUT", 0.01)
 
-    async def unresponsive_main_loop(server: hosting._ListenerServer) -> None:
+    async def unresponsive_main_loop(server: uvicorn.Server) -> None:
         try:
             await asyncio.Event().wait()
         finally:
             cancelled.set()
 
-    monkeypatch.setattr(hosting._ListenerServer, "main_loop", unresponsive_main_loop)
+    monkeypatch.setattr(uvicorn.Server, "main_loop", unresponsive_main_loop)
     async with _running((_listener("first", FastAPI()),)) as (_, shutdown):
         await _response(addresses, 0, "/missing")
         shutdown.set()
@@ -595,10 +605,10 @@ async def test_blocked_request_cleanup_times_out_and_releases_ports(
     release_cleanup = asyncio.Event()
     cleanup_completed = asyncio.Event()
 
-    async def unresponsive_main_loop(server: hosting._ListenerServer) -> None:
+    async def unresponsive_main_loop(server: uvicorn.Server) -> None:
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(hosting._ListenerServer, "main_loop", unresponsive_main_loop)
+    monkeypatch.setattr(uvicorn.Server, "main_loop", unresponsive_main_loop)
     app = FastAPI()
 
     @app.get("/blocked")
@@ -681,7 +691,7 @@ async def test_shutdown_failure_closes_idle_connections_and_stops_sibling(
     addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, close_failure: type[Exception] | None
 ) -> None:
     monkeypatch.setattr(hosting, "CLEANUP_TIMEOUT", 0.1)
-    shutdown_server = hosting._ListenerServer.shutdown
+    shutdown_server = uvicorn.Server.shutdown
     shutdown_error = RuntimeError("shutdown failed")
     close_error = close_failure("failed to close listening socket") if close_failure else None
     exited: list[str] = []
@@ -694,9 +704,9 @@ async def test_shutdown_failure_closes_idle_connections_and_stops_sibling(
             exited.append(app.title)
 
     async def failing_shutdown(
-        server: hosting._ListenerServer, sockets: list[socket.socket]
+        server: uvicorn.Server, sockets: list[socket.socket]
     ) -> None:
-        if server.config.app.app.title != "first":
+        if sockets[0].getsockname() != addresses[0]:
             await shutdown_server(server, sockets)
             return
         if close_error is not None:
@@ -710,7 +720,7 @@ async def test_shutdown_failure_closes_idle_connections_and_stops_sibling(
             monkeypatch.setattr(transport, "close", failing_close)
         raise shutdown_error
 
-    monkeypatch.setattr(hosting._ListenerServer, "shutdown", failing_shutdown)
+    monkeypatch.setattr(uvicorn.Server, "shutdown", failing_shutdown)
     shutdown = asyncio.Event()
     task = asyncio.create_task(
         serve_listeners(
@@ -754,16 +764,16 @@ async def test_transport_wait_failure_still_waits_for_remaining_transports(
     addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, wait_failure: RuntimeError | None,
 ) -> None:
     monkeypatch.setattr(hosting, "CLEANUP_TIMEOUT", 0.05)
-    shutdown_server = hosting._ListenerServer.shutdown
+    shutdown_server = uvicorn.Server.shutdown
     completed: list[str] = []
 
     async def shutdown_with_transport_waiters(
-        server: hosting._ListenerServer, sockets: list[socket.socket]
+        server: uvicorn.Server, sockets: list[socket.socket]
     ) -> None:
+        title = "first" if sockets[0].getsockname() == addresses[0] else "second"
         await shutdown_server(server, sockets)
         transport = server.servers[0]
         wait_closed = transport.wait_closed
-        title = server.config.app.app.title
 
         async def record_wait_closed() -> None:
             try:
@@ -777,7 +787,7 @@ async def test_transport_wait_failure_still_waits_for_remaining_transports(
 
         monkeypatch.setattr(transport, "wait_closed", record_wait_closed)
 
-    monkeypatch.setattr(hosting._ListenerServer, "shutdown", shutdown_with_transport_waiters)
+    monkeypatch.setattr(uvicorn.Server, "shutdown", shutdown_with_transport_waiters)
     listeners = tuple(_listener(title, FastAPI(title=title)) for title in ("first", "second"))
     shutdown = asyncio.Event()
     listener_startup = replace(hosting.DEFAULT_LISTENER_STARTUP, on_ready=shutdown.set)
@@ -792,49 +802,72 @@ async def test_transport_wait_failure_still_waits_for_remaining_transports(
     _assert_released(addresses)
 
 
+def _gate_last_shutdown(
+    addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> tuple[asyncio.Event, asyncio.Event]:
+    closing = asyncio.Event()
+    release = asyncio.Event()
+    shutdown_server = uvicorn.Server.shutdown
+
+    async def delayed_shutdown(server: uvicorn.Server, sockets: list[socket.socket]) -> None:
+        if sockets[0].getsockname() == addresses[-1]:
+            closing.set()
+            await release.wait()
+        await shutdown_server(server, sockets)
+
+    monkeypatch.setattr(uvicorn.Server, "shutdown", delayed_shutdown)
+    return closing, release
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_internal_exit_signals_watchdog_before_awaiting_cleanup(
     addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, cancelled: bool
 ) -> None:
-    closing = asyncio.Event()
-    release = asyncio.Event()
+    closing, release = _gate_last_shutdown(addresses, monkeypatch)
+    ready = asyncio.Event()
     fail = asyncio.Event()
     shutdown = asyncio.Event()
-    close = hosting._ListenerHost.close
+    main_loop = uvicorn.Server.main_loop
+    loop_error = RuntimeError("listener failed")
 
-    async def delayed_close(host: hosting._ListenerHost) -> None:
-        closing.set()
-        await release.wait()
-        await close(host)
+    async def failing_main_loop(server: uvicorn.Server) -> None:
+        if not cancelled and server.servers[0].sockets[0].getsockname() == addresses[0]:
+            await fail.wait()
+            raise loop_error
+        await main_loop(server)
 
-    async def failing_main_loop(server: hosting._ListenerServer) -> None:
-        await fail.wait()
-        raise RuntimeError("listener failed")
-
-    monkeypatch.setattr(hosting._ListenerHost, "close", delayed_close)
-    monkeypatch.setattr(hosting._ListenerServer, "main_loop", failing_main_loop)
+    monkeypatch.setattr(uvicorn.Server, "main_loop", failing_main_loop)
+    listeners = (_listener("first", FastAPI()), _listener("second", FastAPI()))
     task = asyncio.create_task(
-        serve_listeners((_listener("first", FastAPI()),), shutdown)
+        hosting.serve_configured_listeners(
+            listeners, shutdown,
+            listener_startup=replace(hosting.DEFAULT_LISTENER_STARTUP, on_ready=ready.set),
+        )
     )
     try:
-        await _response(addresses, 0, "/missing")
+        await asyncio.wait_for(ready.wait(), 2)
         if cancelled:
-            task.cancel()
+            task.cancel("listener caller cancelled")
         else:
             fail.set()
         await asyncio.wait_for(closing.wait(), 2)
         assert shutdown.is_set()
         assert not task.done()
+        release.set()
+        if cancelled:
+            with pytest.raises(asyncio.CancelledError, match="listener caller cancelled"):
+                await asyncio.wait_for(task, 2)
+        else:
+            with pytest.raises(RuntimeError, match="listener failed") as failure:
+                await asyncio.wait_for(task, 2)
+            assert failure.value is loop_error
     finally:
         release.set()
         fail.set()
-        if cancelled:
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(task, 2)
-        else:
-            with pytest.raises(RuntimeError, match="listener failed"):
-                await asyncio.wait_for(task, 2)
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     _assert_released(addresses)
 
 
@@ -842,16 +875,7 @@ async def test_internal_exit_signals_watchdog_before_awaiting_cleanup(
 async def test_shutdown_rejects_readiness_before_servers_stop_accepting(
     addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    closing = asyncio.Event()
-    release = asyncio.Event()
-    close = hosting._ListenerHost.close
-
-    async def delayed_close(host: hosting._ListenerHost) -> None:
-        closing.set()
-        await release.wait()
-        await close(host)
-
-    monkeypatch.setattr(hosting._ListenerHost, "close", delayed_close)
+    closing, release = _gate_last_shutdown(addresses, monkeypatch)
     app = FastAPI()
 
     @app.get("/ready")
@@ -859,11 +883,11 @@ async def test_shutdown_rejects_readiness_before_servers_stop_accepting(
         return True
 
     async with _running((_listener("first", app),)) as (_, shutdown):
-        async with asyncio.timeout(3):
-            while (await _response(addresses, 0, "/ready")).status_code != 200:
-                await asyncio.sleep(0.01)
-        shutdown.set()
         try:
+            async with asyncio.timeout(3):
+                while (await _response(addresses, 0, "/ready")).status_code != 200:
+                    await asyncio.sleep(0.01)
+            shutdown.set()
             await asyncio.wait_for(closing.wait(), 2)
             assert (await _response(addresses, 0, "/ready")).status_code == 503
         finally:

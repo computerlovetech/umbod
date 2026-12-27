@@ -10,18 +10,18 @@ from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
-from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
-from umbod.hosting.listeners import (
+from umbod.hosting.transport.sockets import ListenerBindError, format_listener_bind_error
+from umbod.hosting.transport.listeners import (
     DEFAULT_LISTENER_STARTUP,
     HttpListener,
     ListenerStartup,
     capture_shutdown_signals,
     serve_configured_listeners,
 )
-from umbod.hosting.shutdown import ProcessShutdownDeadline
+from umbod.hosting.transport.shutdown import ProcessShutdownDeadline
 from umbod.logging import configure_server_logging
-from umbod.hosting.mcp_logging import configure_mcp_logging
-from umbod.hosting.administrator import build_administrator_app
+from umbod.hosting.logging.mcp import configure_mcp_logging
+from umbod.hosting.servers.administrator import build_administrator_app
 from umbod.mcp.public_app import (
     build_starlette_app_with_shared_persistence,
     create_runtime_context,

@@ -12,8 +12,8 @@ import pytest_asyncio
 
 from umbod.config import AppConfig, McpAdministratorConfig
 from umbod.core.persistence import Database, PersistenceReadiness, PersistenceRuntime
-from umbod.hosting import mcp_server
-from umbod.hosting.listeners import HttpListener, ListenerStartup
+from umbod.hosting.servers import mcp as mcp_server
+from umbod.hosting.transport.listeners import HttpListener, ListenerStartup
 from umbod.mcp.context import PublicAppConfig
 
 

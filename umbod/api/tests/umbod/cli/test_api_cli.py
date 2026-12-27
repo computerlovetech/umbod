@@ -22,8 +22,8 @@ def test_serve_forwards_selected_port_to_hosting(
     monkeypatch.setenv("PORT", "9300")
     validate = Mock()
     run = Mock()
-    monkeypatch.setattr("umbod.hosting.api_server.validate_listener_ports", validate)
-    monkeypatch.setattr("umbod.hosting.api_server.run_api_server", run)
+    monkeypatch.setattr("umbod.hosting.servers.api.validate_listener_ports", validate)
+    monkeypatch.setattr("umbod.hosting.servers.api.run_api_server", run)
 
     ServeCommand()(host="127.0.0.1", port=cli_port, reload=False)
 

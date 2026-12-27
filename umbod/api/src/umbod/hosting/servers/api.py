@@ -10,16 +10,16 @@ from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
-from umbod.hosting.http_logging import configure_http_log_adapters
-from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
-from umbod.hosting.listeners import (
+from umbod.hosting.logging.http import configure_http_log_adapters
+from umbod.hosting.transport.sockets import ListenerBindError, format_listener_bind_error
+from umbod.hosting.transport.listeners import (
     DEFAULT_LISTENER_STARTUP,
     HttpListener,
     ListenerStartup,
     capture_shutdown_signals,
     serve_configured_listeners,
 )
-from umbod.hosting.shutdown import ProcessShutdownDeadline
+from umbod.hosting.transport.shutdown import ProcessShutdownDeadline
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider, create_configured_analytics_runtime
 from umbod.logging import configure_server_logging
 from umbod.rest.main import create_app_with_shared_persistence

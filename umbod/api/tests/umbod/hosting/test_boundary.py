@@ -95,7 +95,7 @@ assert "umbod.hosting.contracts" not in sys.modules
 assert not any(name == "umbod.config" or name.startswith("umbod.config.") for name in sys.modules)
 assert dict(os.environ) == before
 
-from umbod.hosting.shutdown import ProcessShutdownDeadline
+from umbod.hosting.transport.shutdown import ProcessShutdownDeadline
 assert not any(
     name == prefix or name.startswith(prefix + ".")
     for prefix in ("fastapi", "uvicorn", "umbod.rest", "umbod.mcp")
@@ -111,7 +111,7 @@ import umbod.config as config
 config.load_app_config = config.load_server_app_config = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("config loaded"))
 
 import umbod.cli.main
-assert "umbod.hosting.api_server" not in sys.modules
+assert "umbod.hosting.servers.api" not in sys.modules
 assert "umbod.hosting.applications" not in sys.modules
 assert "umbod.rest.main" not in sys.modules
 assert "umbod.mcp.public_app" not in sys.modules
@@ -125,7 +125,7 @@ assert "umbod.rest.main" not in sys.modules
 assert "umbod.mcp.public_app" not in sys.modules
 assert hosting.create_telemetry_app is umbod.hosting.telemetry_service.create_telemetry_app
 
-import umbod.hosting.api_server as api_server
+import umbod.hosting.servers.api as api_server
 assert api_server.ProcessShutdownDeadline is ProcessShutdownDeadline
 assert "umbod.mcp.public_app" not in sys.modules
 assert "umbod.hosting.applications" not in sys.modules

@@ -4,29 +4,31 @@ title: "Backend hosting"
 description: "Supported composition boundary for REST, MCP, telemetry services and explicit ASGI embedding."
 ---
 
-# Files
+# Composition and embedding
 
-- [config.py](./config.py) — Standalone and cluster deployment modes, process settings and advertised endpoint validation.
 - [__init__.py](./__init__.py) — Deferred package exports preserving original owner identities.
-- [api_server.py](./api_server.py) — Single-process REST and private collector hosting with shared analytics and development reload.
-- [applications.py](./applications.py) — Application composition.
-- [contracts.py](./contracts.py) — Supported hosting contracts.
-- [_frontend_build_hook.py](./_frontend_build_hook.py) — Opt-in bundling of the static frontend when building a wheel.
-- [review_host.py](./review_host.py) — Loads the standalone browser bundle and verifies support for the requested review.
-- [frontend.py](./frontend.py) — Serves the bundled workspace and public Local mode configuration beside REST.
-- [http_logging.py](./http_logging.py) — Configures outbound HTTP client logging for API, MCP and local servers.
-- [listener_sockets.py](./listener_sockets.py) — TCP socket reservation and actionable bind errors.
-- [listeners.py](./listeners.py) — Supervised HTTP listeners, parent-owned ASGI lifespans, readiness and shutdown.
-- [local_browser.py](./local_browser.py) — Browser-origin checks for credential-free standalone REST.
-- [local_runtime.py](./local_runtime.py) — Packaged Local mode identity, durable state, and coordination of loopback REST and MCP.
-- [local_sockets.py](./local_sockets.py) — Reserves loopback sockets and applies fallback only to automatic ports.
-- [administrator.py](./administrator.py) — Shared administrator dependencies, dedicated authentication, tool exposure projection and HTTP lifespan.
-- [mcp_logging.py](./mcp_logging.py) — Configures MCP SDK logger levels and registers authentication, transport and session adapters at startup.
-- [mcp_server.py](./mcp_server.py) — Supervised shared or separate administrator MCP listeners with shared persistence and development reload.
+- [applications.py](./applications.py) — Builds REST and MCP applications for embedding.
+- [contracts.py](./contracts.py) — Supported configuration, authentication and integration types for hosts.
+- [config.py](./config.py) — Standalone and cluster deployment modes, process settings and advertised endpoint validation.
+
+# ASGI service entrypoints
+
+- [rest_service.py](./rest_service.py) — REST service application factory.
 - [mcp_service.py](./mcp_service.py) — Single-listener MCP ASGI entrypoint for shared hosting.
-- [rest_service.py](./rest_service.py) — REST service entrypoint.
-- [shutdown.py](./shutdown.py) — Lightweight process shutdown deadline independent of application composition.
 - [telemetry_service.py](./telemetry_service.py) — Independent telemetry service entrypoint without REST startup dependencies.
+
+# Hosting internals
+
+- [Servers](./servers/README.md) — REST and collector hosting, public MCP and administrator listener composition.
+- [Transport](./transport/README.md) — Shared listener supervision, TCP binding and shutdown deadlines.
+- [Local mode](./local/README.md) — Local identity, browser access and loopback port selection.
+- [Logging](./logging/README.md) — Outbound HTTP and MCP SDK logger setup and adapter registration.
+
+# Browser assets
+
+- [_frontend_build_hook.py](./_frontend_build_hook.py) — Opt-in bundling of the static frontend when building a wheel.
+- [frontend.py](./frontend.py) — Serves the bundled workspace and public Local mode configuration beside REST.
+- [review_host.py](./review_host.py) — Loads the standalone browser bundle and verifies support for the requested review.
 
 # Related links
 

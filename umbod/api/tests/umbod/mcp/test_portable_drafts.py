@@ -88,8 +88,8 @@ from umbod.core.system_settings import SettingsStorageUnavailable, SystemSetting
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
 from umbod.core.tool_exposure import Exposure, ExposureMode, ProviderExposure, ProviderExposureMap
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
-from umbod.hosting.local_runtime import configure_local_runtime
-from umbod.hosting.administrator import build_administrator_app
+from umbod.hosting.local.runtime import configure_local_runtime
+from umbod.hosting.servers.administrator import build_administrator_app
 from umbod.mcp.agent_behaviour.reservations import connector_tool_name_available
 from umbod.mcp.auth.agent_tokens import create_public_agent_auth
 from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
@@ -1332,7 +1332,7 @@ async def test_unsupported_portable_runtime_allows_idempotent_disable_without_lo
     async with _portable_configuration(monkeypatch) as config:
         await config.patch(_ENABLE, _ASK)
         last = (await config.events.list_after(0, 100))[-1].sequence
-        monkeypatch.setattr("umbod.hosting.administrator.supports_portable_tools", lambda _mode: False)
+        monkeypatch.setattr("umbod.hosting.servers.administrator.supports_portable_tools", lambda _mode: False)
         for operation in (_ENABLE, {**_ASK, "mode": "direct", "expected_revision": 1}):
             guidance = _failure(await config.apply({"operations": [operation]}))
             assert guidance["error"]["code"] == "portable_runtime_conflict"

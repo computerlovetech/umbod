@@ -5,8 +5,8 @@ import logging
 import httpx2
 import pytest
 
-from umbod.hosting.http_logging import configure_http_log_adapters
-from umbod.hosting.mcp_logging import configure_mcp_logging
+from umbod.hosting.logging.http import configure_http_log_adapters
+from umbod.hosting.logging.mcp import configure_mcp_logging
 from umbod.logging import configure_local_server_logging, configure_server_logging
 
 pytestmark = pytest.mark.usefixtures("isolated_logging")

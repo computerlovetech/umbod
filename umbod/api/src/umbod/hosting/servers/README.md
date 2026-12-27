@@ -1,0 +1,11 @@
+---
+type: Software Module
+title: "Server composition"
+description: "How REST, telemetry and MCP applications share a process or use separate listeners."
+---
+
+# Files
+
+- [api.py](./api.py) — Hosts REST and the private collector with shared analytics and development reload.
+- [mcp.py](./mcp.py) — Runs public and administrator MCP on shared or separate listeners with shared persistence.
+- [administrator.py](./administrator.py) — Configures administrator authentication, tool exposure and HTTP lifespan.

@@ -20,7 +20,7 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.system_settings import UpdateMcpFilesystemSettings, create_system_settings_service
 from umbod.core.system_settings.provider_group_mappings import ProviderGroupMapping, create_provider_group_mappings_service
-from umbod.hosting.local_runtime import configure_local_runtime
+from umbod.hosting.local.runtime import configure_local_runtime
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.connector_scope import reset_request_connector_scope, set_request_connector_scope

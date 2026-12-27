@@ -10,8 +10,8 @@ import typer
 
 from umbod.cli.local_boot import LocalAddresses, terminal_boot_screen
 from umbod.config import defaults
-from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
-from umbod.hosting.local_sockets import LocalBinding, LocalPort, reserve_local_sockets
+from umbod.hosting.transport.sockets import ListenerBindError, format_listener_bind_error
+from umbod.hosting.local.sockets import LocalBinding, LocalPort, reserve_local_sockets
 
 app = typer.Typer(help="Run Umbod in Local mode without team sign-in.", no_args_is_help=True)
 
@@ -29,9 +29,9 @@ def run_local_server(
     *, log_level: str,
 ) -> None:
     from umbod.hosting.frontend import mount_frontend, validate_frontend_assets
-    from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
+    from umbod.hosting.local.runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
     from umbod.logging import configure_local_server_logging
-    from umbod.hosting.mcp_logging import configure_mcp_logging
+    from umbod.hosting.logging.mcp import configure_mcp_logging
 
     assets_directory = validate_frontend_assets()
     data_dir = data_dir.expanduser().resolve()

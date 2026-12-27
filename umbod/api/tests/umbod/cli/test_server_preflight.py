@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 from umbod.cli import api, mcp
 from umbod.cli.main import app
 from umbod.core.persistence.runtime import PersistenceStartupError
-from umbod.hosting.listener_sockets import ListenerBindError
+from umbod.hosting.transport.sockets import ListenerBindError
 
 
 @pytest.mark.parametrize("service,reload,secret,invalid_setting", [

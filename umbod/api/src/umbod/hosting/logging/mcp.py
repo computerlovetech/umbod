@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Protocol
 
-from umbod.hosting.http_logging import configure_http_log_adapters
+from umbod.hosting.logging.http import configure_http_log_adapters
 from umbod.log_adapters import StructuredLogAdapter
 from umbod.logging import configure_warning_promotion
 
