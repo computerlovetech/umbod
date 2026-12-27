@@ -35,8 +35,8 @@ async def database() -> AsyncIterator[Database]:
 async def test_discovery_event_append_failure_rolls_back_mutation(database: Database, monkeypatch: pytest.MonkeyPatch, mutation: str) -> None:
     activations: ActivationStore = await create_capability_activation_store(database)
     descriptions: ConnectorCapabilityDescriptionOverrideStore = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-    ref = CapabilityRef(connector_kind="native", connector_id="test", capability_kind="tool", capability_key="echo")
-    key = ConnectorCapabilityDescriptionKey(kind="native", connector_id="test")
+    ref = CapabilityRef(connector_kind="downstream_mcp", connector_id="test", capability_kind="tool", capability_key="echo")
+    key = ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id="test")
     if mutation in ("description_clear", "description_delete"):
         await descriptions.set(SetCapabilityDescriptionOverride(key=key, description="Original", expected_revision=0))
     if mutation == "activation_reconcile":
@@ -67,10 +67,10 @@ async def test_discovery_event_append_failure_rolls_back_mutation(database: Data
                     capability_key="echo", mode="ask", expected_revision=0,
                 ),
             ),
-            policy_revisions(key.kind, key.connector_id), publish_tool_events=True,
+            policy_revisions(key.kind, key.connector_id), "not_required", publish_tool_events=True,
         )
     elif mutation == "activation_reconcile":
-        attempt = activations.reconcile("native", "test", "tool", ())
+        attempt = activations.reconcile("downstream_mcp", "test", "tool", ())
     elif mutation == "description_set":
         attempt = descriptions.set(SetCapabilityDescriptionOverride(key=key, description="Changed", expected_revision=0))
     elif mutation == "description_clear":
@@ -82,5 +82,5 @@ async def test_discovery_event_append_failure_rolls_back_mutation(database: Data
     assert await descriptions.get(key) == original_description
     assert await activations.get_status(ref) == original_activation
     assert await events.list_after(0, 100) == original_events
-    policy = await DatabaseConnectorInvocationPolicyStore(database).get(ConnectorInvocationPolicyKey("native", "test", "echo"))
+    policy = await DatabaseConnectorInvocationPolicyStore(database).get(ConnectorInvocationPolicyKey("downstream_mcp", "test", "echo"))
     assert policy is None

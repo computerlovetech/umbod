@@ -10,7 +10,7 @@ async def test_create_capability_activation_store_uses_supplied_database() -> No
     try:
         store = await create_capability_activation_store(runtime.database)
         recreated = await create_capability_activation_store(runtime.database)
-        tool = CapabilityRef(connector_kind="native", connector_id="github", capability_kind="tool", capability_key="search_issues")
+        tool = CapabilityRef(connector_kind="sdk", connector_id="github", capability_kind="tool", capability_key="search_issues")
         await store.set_status(tool, ActivationStatus.ENABLED)
         assert await store.get_status(tool) == ActivationStatus.ENABLED
         assert await recreated.get_status(tool) == ActivationStatus.ENABLED

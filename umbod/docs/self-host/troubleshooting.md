@@ -21,7 +21,8 @@ kubectl -n umbod exec deploy/umbod-core -c api -- umbod config validate
 | Symptom | Cause and fix |
 | --- | --- |
 | Core Pod does not start | A required setting is missing. Read the `api` and `mcp` logs: the first error names the variable. Most often `UMBOD_ROOT_SECRET` or an OIDC value |
-| Core Pod is stuck in `Init` | A [connector plugin](../extend/build-a-connector.md#if-the-pod-does-not-start) failed to load |
+| Core Pod is stuck in `Init` | Inspect the Pod events and `migrate-database` logs for storage or migration failures |
+| Installed connector is absent or out of date | Check API and MCP startup diagnostics, [selection and generation](operate.md#deliver-installed-sdk-connectors), then look for a pending revision. Failed delivery does not replace the active revision |
 | Data is gone after a restart | `persistence.enabled` is `false` |
 | Browser sign-in loops, or the workspace shows errors after sign-in | The [gateway](install.md#3-put-a-sign-in-gateway-in-front) redirects `/api` instead of answering `401`, or does not forward the access token |
 | Signed in, but **Administration** is missing | The user is not in `config.authorization.adminGroup`, or `adminMembershipClaim` does not name the claim your provider puts groups in |

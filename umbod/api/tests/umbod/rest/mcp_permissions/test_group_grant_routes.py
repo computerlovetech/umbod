@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager
-from pathlib import Path
 from re import fullmatch
 from uuid import uuid4
 
@@ -38,17 +37,14 @@ _ISSUER = "https://identity.example.test"
 
 
 @pytest.fixture
-def grant_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, Database]]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def grant_api() -> Iterator[tuple[TestClient, Database]]:
     runtime = create_inmemory_runtime()
     settings = APISettings(
         rest={"metrics_enabled": False},
         admin_authentication={"mode": "disabled", "environment": "development"},
         connector_store={"type": "inmemory"},
     )
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         yield client, runtime.database
 
@@ -167,7 +163,7 @@ async def _store_invalid_capability_grant(database: Database) -> None:
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(
             row=GroupCapabilityPermissionRecord(
-                group_id=_GROUP, connector_id="stored-connector",
+                grant_id=uuid4().hex, group_id=_GROUP, connector_id="stored-connector",
                 capability_kind="private-invalid-kind", capability_key="details",
             ),
         ))

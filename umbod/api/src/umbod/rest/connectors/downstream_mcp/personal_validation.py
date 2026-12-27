@@ -12,8 +12,8 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
 )
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.connectors.portable.request_body import RequestTooLarge, decode_json_object, read_bounded_body
-from umbod.rest.connectors.portable.setup_errors import invalid_setup_request
+from umbod.rest.connectors.sdk.request_body import RequestTooLarge, decode_json_object, read_bounded_body
+from umbod.rest.connectors.sdk.setup_errors import invalid_setup_request
 
 
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]

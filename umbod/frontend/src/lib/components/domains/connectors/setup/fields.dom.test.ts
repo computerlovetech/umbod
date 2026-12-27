@@ -1,8 +1,7 @@
 import { mount, unmount } from 'svelte';
 import { afterEach, expect, test, vi } from 'vitest';
 import McpSetupFields from './McpSetupFields.svelte';
-import NativeSetupField from './NativeSetupField.svelte';
-import PortableSetupTarget from './PortableSetupTarget.svelte';
+import SdkSetupTarget from './SdkSetupTarget.svelte';
 
 const components: ReturnType<typeof mount>[] = [];
 
@@ -37,23 +36,10 @@ test('a host can collect edited MCP metadata without credentials or approval con
   expect(form.querySelector('button, input[type=password]')).toBeNull();
 });
 
-test('native controls forward edits and never render secret settings', (): void => {
-  const change = vi.fn();
-  for (const secret of [true, false]) {
-    const field = { name: secret ? 'key' : 'region', type: 'string', required: true, secret };
-    components.push(mount(NativeSetupField, {
-      target: document.body, props: { field, label: field.name, value: '', message: '', change }
-    }));
-  }
-  expect(document.querySelectorAll('input')).toHaveLength(1);
-  edit('region', 'West');
-  expect(change).toHaveBeenCalledExactlyOnceWith('West');
-});
-
-test('portable targets allow destination edits without mounting token fields', (): void => {
+test('SDK targets allow destination edits without mounting token fields', (): void => {
   const origin = 'https://example.org';
   const changeOrigin = vi.fn();
-  components.push(mount(PortableSetupTarget, {
+  components.push(mount(SdkSetupTarget, {
     target: document.body,
     props: {
       proposal: { target_id: 'search', description: 'Search', origin, action: 'replace', authentication_type: 'bearer' },

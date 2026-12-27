@@ -21,7 +21,7 @@ from umbod.core.system_settings import (
     create_system_settings_service,
     create_system_settings_service_with_defaults,
 )
-from umbod.core.system_settings.store import portable_authoring_disabled_in_session
+from umbod.core.system_settings.store import sdk_authoring_disabled_in_session
 
 pytestmark = pytest.mark.asyncio
 
@@ -29,7 +29,7 @@ _ADMIN = "administrator"
 _APPROVAL = "require_mcp_file_deletion_approval"
 _FILESYSTEM = SettingsNamespace.FILESYSTEM
 _MCP = SettingsNamespace.FILESYSTEM_MCP
-_PORTABLE = SettingsNamespace.PORTABLE_CONNECTORS
+_SDK = SettingsNamespace.SDK_CONNECTORS
 
 
 def _configured(database: Database, approval: bool) -> SystemSettingsService:
@@ -46,7 +46,7 @@ def _configured(database: Database, approval: bool) -> SystemSettingsService:
     [
         (_FILESYSTEM, (_APPROVAL, True, ("set", "reset"))),
         (_MCP, ("enabled", True, ("set",))),
-        (_PORTABLE, ("enabled", False, ("set",))),
+        (_SDK, ("enabled", False, ("set",))),
     ],
 )
 async def test_registered_settings_read_without_materializing_defaults(
@@ -100,9 +100,9 @@ async def test_invalid_operation_batch_is_rejected_as_a_unit(
     database: Database, operations: tuple[SetSetting | ResetSetting, ...]
 ) -> None:
     service = create_system_settings_service(database)
-    snapshot = await service.get_namespace(_ADMIN, _PORTABLE)
+    snapshot = await service.get_namespace(_ADMIN, _SDK)
     with pytest.raises(InvalidSettingsOperation):
-        await service.patch_namespace(_ADMIN, _PORTABLE, snapshot.revision, operations)
+        await service.patch_namespace(_ADMIN, _SDK, snapshot.revision, operations)
     assert await read_raw_settings(database) == []
 
 
@@ -166,26 +166,26 @@ async def test_changed_fallback_value_or_source_invalidates_even_overridden_revi
 
 async def test_independent_revisions_survive_concurrent_runtime_gate_edits(database: Database) -> None:
     service = _configured(database, approval=False)
-    portable = await service.get_namespace(_ADMIN, _PORTABLE)
+    sdk = await service.get_namespace(_ADMIN, _SDK)
     mcp = await service.get_namespace(_ADMIN, _MCP)
-    assert portable.settings[0].value is True
-    assert portable.settings[0].source is SettingsSource.DEPLOYMENT_DEFAULT
+    assert sdk.settings[0].value is True
+    assert sdk.settings[0].source is SettingsSource.DEPLOYMENT_DEFAULT
     assert mcp.settings[0].source is SettingsSource.BUILT_IN_DEFAULT
     disable = (SetSetting(key="enabled", value=False),)
     with pytest.raises(SettingsRevisionConflict):
-        await service.patch_namespace(_ADMIN, _MCP, portable.revision, disable)
+        await service.patch_namespace(_ADMIN, _MCP, sdk.revision, disable)
 
     results = await asyncio.gather(
         service.patch_namespace(_ADMIN, _MCP, mcp.revision, disable),
-        service.patch_namespace(_ADMIN, _PORTABLE, portable.revision, disable),
+        service.patch_namespace(_ADMIN, _SDK, sdk.revision, disable),
     )
     for result in results:
         assert result == await service.get_namespace(_ADMIN, result.namespace)
         assert result.settings[0].source is SettingsSource.ADMIN_OVERRIDE
     assert await service.read_mcp_filesystem_enabled() is False
-    assert await service.read_portable_connectors_enabled() is False
+    assert await service.read_sdk_connectors_enabled() is False
     async with database.read_session() as session:
-        assert await portable_authoring_disabled_in_session(session)
+        assert await sdk_authoring_disabled_in_session(session)
 
 
 async def test_corrupt_storage_rejects_namespace_reads_and_writes(database: Database) -> None:

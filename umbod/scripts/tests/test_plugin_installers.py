@@ -20,7 +20,7 @@ ENDPOINT = "https://example.test/mcp"
 MARKETPLACE = "umbod-" + hashlib.sha256(ENDPOINT.encode()).hexdigest()[:12]
 SKILL_FILES = {
     "plugins/umbod/skills/run-diagnostics/SKILL.md": b"Umbod run diagnostics skill\n",
-    "plugins/umbod/skills/create-portable-connector/SKILL.md": b"Umbod create portable connector skill\n",
+    "plugins/umbod/skills/create-sdk-connector/SKILL.md": b"Umbod create SDK connector skill\n",
 }
 COMPLETION_ICON = "\n".join(["      |", "      |", "     /|\\", "    / | \\", "   |  |  |", "   |     |", "", "   Umbod"])
 
@@ -223,7 +223,7 @@ def test_claude_upgrade_preserves_old_registration_until_explicit_removal(instal
     markets.unlink()
     assert installer.run().returncode == 0
     current = Path(json.loads(installed.read_text())[0]["readFromFolder"])
-    assert (current / "skills/create-portable-connector/SKILL.md").is_file()
+    assert (current / "skills/create-sdk-connector/SKILL.md").is_file()
     assert diagnostics.read_bytes() == b"previous diagnostics skill"
 
 

@@ -9,7 +9,7 @@ from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
 from tests.umbod.rest.connectors.downstream_mcp.connector_http import (
-    downstream_client_with_tool, connector_availability as connector_availability,
+    downstream_client_with_tool,
 )
 
 

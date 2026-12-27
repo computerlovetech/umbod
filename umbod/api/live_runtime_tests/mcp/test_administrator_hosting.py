@@ -17,82 +17,131 @@ from live_runtime_tests.support.deletion import (
     delete_namespace,
     open_deletion_review,
     workspace_client,
+    workspace_headers,
 )
+from live_runtime_tests.support.echo import InstalledEcho, installed_echo
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN
-from live_runtime_tests.support.mcp import mcp_client, proxy_token
+from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
+from live_runtime_tests.support.sdk import configuration_changes, prepare_configuration
 
 pytestmark = pytest.mark.live_signed_identity
 
-CONNECTOR = {"connector_kind": "native", "connector_id": "test"}
-ADMINISTRATOR_REQUESTS = {
-    "admin_discover": {"operation": "list_connectors"},
-    "admin_inspect": {"operation": "read_connector_configuration", "connector": CONNECTOR},
-    "admin_apply": {
+_DISCOVER = {"operation": "list_connectors"}
+_ADMINISTRATOR_TOOLS = ("admin_apply", "admin_discover", "admin_inspect")
+
+
+@pytest.fixture
+def echo(runtime_endpoints: RuntimeEndpoints) -> InstalledEcho:
+    with workspace_client(runtime_endpoints) as client:
+        return installed_echo(client)
+
+
+def _administrator_requests(echo: InstalledEcho) -> dict[str, dict[str, Any]]:
+    return {
+        "admin_discover": _DISCOVER,
+        "admin_inspect": {"operation": "read_connector_configuration", "connector": echo.reference},
+        "admin_apply": {
+            "operation": "update_connector_configuration",
+            "connector": echo.reference,
+            "desired_state": {"operations": []},
+        },
+    }
+
+
+def _correct_settings(browser: httpx2.Client, echo: InstalledEcho, setup_id: str) -> dict[str, str]:
+    path = f"/api/admin/connector-proposals/{setup_id}"
+    member = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]}'}
+    assert browser.get(path, headers=member).status_code == 404
+    review = checked(browser.get(path))
+    assert review["configuration"] == {"instance_name": "Suggested"}
+    assert review["published"] and review["status"] == "waiting_for_user"
+    configuration_url = f"{echo.path}/configuration"
+    previous = checked(browser.get(configuration_url))
+    assert review["active_revision_id"] == previous["http_authentication"]["active_revision_id"]
+    for blank in ("", "   "):
+        rejected = browser.post(f"{path}/approve", json={"configuration": {"instance_name": blank}, "http_targets": {}})
+        assert rejected.status_code == 422
+        assert checked(browser.get(configuration_url)) == previous
+        assert checked(browser.get(path)) == review
+    corrected = {"instance_name": f"Kind-{setup_id}"}
+    approved = browser.post(f"{path}/approve", json={"configuration": corrected, "http_targets": {}})
+    assert checked(approved) == {"status": "ready", "connector_id": str(echo.identifier), "published": True}
+    saved = checked(browser.get(configuration_url))
+    assert saved["values"] == corrected
+    assert saved["revision"] != previous["revision"]
+    replay = browser.post(f"{path}/approve", json={"configuration": review["configuration"], "http_targets": {}})
+    assert checked(replay) == checked(approved)
+    assert checked(browser.get(configuration_url)) == saved
+    return corrected
+
+
+async def _prepare_echo_setup(author: Client[Any], echo: InstalledEcho) -> tuple[str, str]:
+    request = {"request": _administrator_requests(echo)["admin_inspect"]}
+    inspection = await author.call_tool("admin_inspect", request)
+    assert inspection.structured_content is not None
+    snapshot = inspection.structured_content["result"]["result"]["setup"]
+    assert snapshot["configuration_saved"] and snapshot["published"]
+    field, = snapshot["fields"]
+    assert (field["name"], field["type"], field["required"], field["min_length"]) == ("instance_name", "string", True, 1)
+    key = str(uuid4())
+    prepared = await author.call_tool("admin_apply", {"request": {
         "operation": "update_connector_configuration",
-        "connector": CONNECTOR,
-        "desired_state": {},
-    },
-}
+        "proposal": {
+            "operation": "configure", "connector": echo.reference, "expected_revision": snapshot["active_revision_id"],
+            "configuration": {"settings": {"instance_name": "Suggested"}}, "idempotency_key": key,
+        },
+    }})
+    assert prepared.structured_content is not None
+    proposal = prepared.structured_content["result"]["result"]
+    setup_id = proposal["setup_id"]
+    origin = os.environ["UMBOD_TEST_PUBLIC_SITE_ORIGIN"]
+    assert proposal["review_url"] == f"{origin}/setup/{setup_id}"
+    return setup_id, key
+
+
+async def _assert_recovered(
+    author: Client[Any], echo: InstalledEcho, key: str, corrected: dict[str, str],
+) -> None:
+    request = {"request": _administrator_requests(echo)["admin_inspect"]}
+    status = await author.call_tool("admin_inspect", {"request": {
+        "operation": "recover_setup", "idempotency_key": key,
+    }})
+    assert status.structured_content is not None
+    assert status.structured_content["result"]["result"]["status"] == "ready"
+    inspected = await author.call_tool("admin_inspect", request)
+    assert inspected.structured_content is not None
+    state = inspected.structured_content["result"]["result"]
+    assert state["can_publish"] is True and state["diagnostic"] == "ready"
+    assert corrected["instance_name"] not in repr((status, inspected))
 
 
 @pytest.mark.asyncio
-async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoints: RuntimeEndpoints) -> None:
+async def test_installed_setup_handoff_preserves_browser_corrections(
+    runtime_endpoints: RuntimeEndpoints, echo: InstalledEcho,
+) -> None:
     if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
         pytest.skip("Requires the verified-user runtime stage")
-    url = runtime_endpoints.admin_mcp_url
     context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
-        token = proxy_token(url, runtime_endpoints.bearer_token, identity)
-        async with mcp_client(url, token) as author:
-            inspection = await author.call_tool("admin_inspect", {"request": {
-                "operation": "read_connector_configuration", "connector": CONNECTOR,
-            }})
-            assert inspection.structured_content is not None
-            snapshot = inspection.structured_content["result"]["result"]["setup"]
-            assert snapshot["configuration_saved"]
-            assert snapshot["fields"] == [{"name": "instance_name", "type": "string", "required": True, "secret": False}]
-            key = str(uuid4())
-            prepared = await author.call_tool("admin_apply", {"request": {
-                "operation": "update_connector_configuration",
-                "proposal": {
-                    "operation": "configure", "connector": CONNECTOR, "expected_revision": snapshot["revision"],
-                    "configuration": {"settings": {"instance_name": "Suggested"}}, "idempotency_key": key,
-                },
-            }})
-            assert prepared.structured_content is not None
-            proposal = prepared.structured_content["result"]["result"]
-            setup_id = proposal["setup_id"]
-            origin = proposal["review_url"].removesuffix(f"/setup/native/{setup_id}")
-            headers = {
-                "Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}', "Origin": origin,
-                "X-Umbod-Web-Request": "1", "Sec-Fetch-Site": "same-origin",
-            }
-            path = f"/api/admin/connector-proposals/{setup_id}"
-            with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
-                review = browser.get(path).raise_for_status().json()
-                assert review["settings"] == {"instance_name": "Suggested"}
-                configuration_url = "/api/admin/connectors/native/test/configuration"
-                previous = browser.get(configuration_url).raise_for_status().json()
-                rejected = browser.post(f"{path}/approve", json={"settings": {"instance_name": ""}})
-                assert rejected.status_code == 422
-                assert browser.get(configuration_url).raise_for_status().json() == previous
-                assert browser.get(path).raise_for_status().json() == review
-                corrected = {"instance_name": f"Kind-{setup_id}"}
-                approved = browser.post(f"{path}/approve", json={"settings": corrected})
-                assert approved.raise_for_status().json() == {"status": "ready", "connector_id": "test"}
-                saved = browser.get(configuration_url).raise_for_status().json()
-                assert saved["values"] == corrected
-                assert saved["revision"] != previous["revision"]
-            status = await author.call_tool("admin_inspect", {"request": {
-                "operation": "recover_setup", "idempotency_key": key,
-            }})
-            assert status.structured_content is not None
-            assert status.structured_content["result"]["result"]["status"] == "ready"
-            inspected = await author.call_tool("admin_inspect", {"request": ADMINISTRATOR_REQUESTS["admin_inspect"]})
-            assert inspected.structured_content is not None
-            state = inspected.structured_content["result"]["result"]
-            assert state["can_publish"] is True and state["diagnostic"] == "ready"
+        public = runtime_endpoints.mcp_url
+        token = proxy_token(public, runtime_endpoints.bearer_token, identity)
+    async with _signed_admin(runtime_endpoints) as author, mcp_client(public, token) as consumer:
+        setup_id, key = await _prepare_echo_setup(author, echo)
+        headers = {**workspace_headers(), "Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
+        with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
+            previous = checked(browser.get(f"{echo.path}/configuration"))["values"]
+            try:
+                corrected = _correct_settings(browser, echo, setup_id)
+                await _assert_recovered(author, echo, key, corrected)
+                arguments = {"message": "corrected"}
+                result = await consumer.call_tool(echo.tool, arguments)
+                assert result.structured_content == {"result": {**corrected, **arguments}}
+            finally:
+                current = checked(browser.get(f"{echo.path}/configuration"))
+                if current["values"] != previous:
+                    changes = {**configuration_changes(current), "configuration": previous}
+                    assert prepare_configuration(browser, current, changes).save(browser)["values"] == previous
 
 
 async def _read_setup(author: Client, setup_id: str) -> dict[str, Any]:
@@ -248,7 +297,7 @@ async def test_connector_deletion_without_elicitation_uses_one_authenticated_bro
     runtime_endpoints: RuntimeEndpoints, disposable_connector: dict[str, str], decision: str, status: str,
 ) -> None:
     async with _signed_admin(runtime_endpoints) as admin:
-        inventory = {"request": ADMINISTRATOR_REQUESTS["admin_discover"]}
+        inventory = {"request": _DISCOVER}
         before = await admin.call_tool("admin_discover", inventory)
         assert before.structured_content is not None
         entries = before.structured_content["result"]["result"]
@@ -388,16 +437,16 @@ async def test_mcp_namespace_grant_uses_same_registration_and_policy_as_rest(run
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_name", sorted(ADMINISTRATOR_REQUESTS))
+@pytest.mark.parametrize("tool_name", _ADMINISTRATOR_TOOLS)
 async def test_verified_administrator_tools_remain_authorized_only_on_administrator_endpoint(
-    runtime_endpoints: RuntimeEndpoints, tool_name: str,
+    runtime_endpoints: RuntimeEndpoints, tool_name: str, echo: InstalledEcho,
 ) -> None:
     member_bearer = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN")
     if not member_bearer:
         pytest.skip("Requires the verified-user runtime stage")
-    request = ADMINISTRATOR_REQUESTS[tool_name]
+    request = _administrator_requests(echo)[tool_name]
     arguments: dict[str, Any] = {"request": request}
-    administrator_tools = set(ADMINISTRATOR_REQUESTS)
+    administrator_tools = set(_ADMINISTRATOR_TOOLS)
     context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     with httpx2.Client(
         base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30,
@@ -420,9 +469,9 @@ async def test_verified_administrator_tools_remain_authorized_only_on_administra
             assert operation_result["operation"] == request["operation"]
             payload = operation_result["result"]
             if tool_name == "admin_discover":
-                assert CONNECTOR in [entry["connector"] for entry in payload]
+                assert echo.reference in [entry["connector"] for entry in payload]
             else:
-                assert payload["connector"] == CONNECTOR
+                assert payload["connector"] == echo.reference
             assert result.meta["computerlove.tech/umbod"]["guidance"]["outcome"] == "success"
             if tool_name == "admin_inspect":
                 group_id = f"missing-{uuid4().hex}"

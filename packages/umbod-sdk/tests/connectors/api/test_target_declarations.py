@@ -56,6 +56,8 @@ def test_authoring_emits_only_registered_fields_for_distinct_kinds(monkeypatch: 
     authoring.entries = (*authoring.entries, labels)
     authoring.fields = tuple(registry.fields)
     monkeypatch.setattr(declaration, "target_authoring", lambda: authoring)
+    with pytest.raises(TypeError, match="unregistered"):
+        authoring.collect({"unregistered": {}})
     options = {"shared": 42}
     connector = declaration.Connector(
         id="records", name="Records", description="Records", capability_description="Read records.",

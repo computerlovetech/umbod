@@ -1,3 +1,4 @@
+from uuid import uuid4
 from collections.abc import AsyncIterator
 from typing import cast
 
@@ -76,7 +77,7 @@ async def _seed(database: Database) -> None:
             connector_id="b", published=True, previously_published=True,
             revision=1, updated_at="now",
         )))
-        for connector_kind, capability_kind in (("native", "tool"), ("downstream_mcp", "prompt")):
+        for connector_kind, capability_kind in (("sdk", "tool"), ("downstream_mcp", "prompt")):
             await session.insert(CAPABILITY_ACTIVATION_STATE_TABLE, InsertCommand(
                 row=CapabilityActivationStateRecord(
                     connector_kind=connector_kind, connector_id="a",
@@ -92,7 +93,7 @@ async def _seed(database: Database) -> None:
                 for capability_kind in ("tool", "prompt"):
                     await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(
                         row=GroupCapabilityPermissionRecord(
-                            group_id=group_id, connector_id=connector_id,
+                            grant_id=uuid4().hex, group_id=group_id, connector_id=connector_id,
                             capability_kind=capability_kind, capability_key="same",
                         )
                     ))
@@ -113,7 +114,7 @@ async def test_registration_defers_four_bulk_reads_and_readers_never_query(datab
     for _ in range(3):
         assert await state.publishing.is_published("a")
         assert await state.publishing.was_previously_published("a")
-        assert await state.activations.get_status(CapabilityRef("native", "a", "tool", "same")) == ActivationStatus.ENABLED
+        assert await state.activations.get_status(CapabilityRef("sdk", "a", "tool", "same")) == ActivationStatus.ENABLED
         assert (await state.permissions.list_group_permissions("caller")).connector_ids == ("a", "z")
     assert (observed.find_one_calls, observed.find_many_calls) == (0, 4)
 
@@ -128,7 +129,7 @@ async def test_empty_inputs_register_no_reads_and_missing_facts_fail_closed(data
         assert (observed.find_one_calls, observed.find_many_calls) == (0, 0)
     assert not await state.publishing.is_published("a")
     assert not await state.publishing.was_previously_published("a")
-    assert await state.activations.get_status(CapabilityRef("native", "a", "tool", "same")) == ActivationStatus.DISABLED
+    assert await state.activations.get_status(CapabilityRef("sdk", "a", "tool", "same")) == ActivationStatus.DISABLED
     assert await state.permissions.list_group_permissions("caller") == GroupPermissionSet("caller", (), ())
     assert (observed.find_one_calls, observed.find_many_calls) == (0, 0)
 
@@ -138,9 +139,9 @@ async def test_reads_are_scoped_and_activation_uses_complete_compound_identity(d
     state = await _load(database, ("a",), ("caller",))
     for ref in (
         CapabilityRef("downstream_mcp", "a", "tool", "same"),
-        CapabilityRef("native", "a", "prompt", "same"),
-        CapabilityRef("native", "b", "tool", "same"),
-        CapabilityRef("native", "a", "tool", "different"),
+        CapabilityRef("sdk", "a", "prompt", "same"),
+        CapabilityRef("sdk", "b", "tool", "same"),
+        CapabilityRef("sdk", "a", "tool", "different"),
     ):
         assert await state.activations.get_status(ref) == ActivationStatus.DISABLED
     assert await state.activations.get_status(CapabilityRef("downstream_mcp", "a", "prompt", "same")) == ActivationStatus.ENABLED
@@ -164,7 +165,7 @@ async def test_fresh_requests_observe_revocations_without_mutating_prior_snapsho
     current = await _load(database, ("a",), ("caller",))
     assert await previous.publishing.is_published("a")
     assert (await previous.permissions.list_group_permissions("caller")).capabilities
-    ref = CapabilityRef("native", "a", "tool", "same")
+    ref = CapabilityRef("sdk", "a", "tool", "same")
     assert await previous.activations.get_status(ref) == ActivationStatus.ENABLED
     assert await current.activations.get_status(ref) == ActivationStatus.DISABLED
     assert not await current.publishing.is_published("a")
@@ -179,14 +180,14 @@ async def _seed_identifiers(session: DatabaseSession, identifiers: tuple[str, ..
             revision=1, updated_at="now",
         )))
         await session.insert(CAPABILITY_ACTIVATION_STATE_TABLE, InsertCommand(row=CapabilityActivationStateRecord(
-            connector_kind="native", connector_id=identifier, capability_kind="tool",
+            connector_kind="sdk", connector_id=identifier, capability_kind="tool",
             capability_key="read", status="enabled", updated_at="now",
         )))
         await session.insert(CONNECTOR_PERMISSION_TABLE, InsertCommand(row=GroupConnectorPermissionRecord(
             group_id=identifier, connector_id=identifier,
         )))
         await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=GroupCapabilityPermissionRecord(
-            group_id=identifier, connector_id=identifier, capability_kind="tool", capability_key="read",
+            grant_id=uuid4().hex, group_id=identifier, connector_id=identifier, capability_kind="tool", capability_key="read",
         )))
 
 
@@ -201,7 +202,7 @@ async def test_large_inputs_are_deduplicated_and_split_into_bounded_batches(data
         assert (observed.find_one_calls, observed.find_many_calls) == (0, 12)
     for identifier in identifiers:
         assert await state.publishing.is_published(identifier)
-        assert await state.activations.get_status(CapabilityRef("native", identifier, "tool", "read")) == ActivationStatus.ENABLED
+        assert await state.activations.get_status(CapabilityRef("sdk", identifier, "tool", "read")) == ActivationStatus.ENABLED
         assert await state.permissions.list_group_permissions(identifier) == GroupPermissionSet(
             identifier, (identifier,), (ConnectorCapabilityRef(identifier, "tool", "read"),),
         )

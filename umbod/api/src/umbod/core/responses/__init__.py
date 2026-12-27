@@ -2,6 +2,7 @@ from .factory import ToolResponseMetadataFactory
 from .models import (
     AgentGuidanceExtensions,
     ClientMetadataExtensions,
+    ConnectorMetadataExtensions,
     Instruction,
     OperationState,
     RetryAdvice,
@@ -21,6 +22,7 @@ from .models import (
 __all__ = [
     "AgentGuidanceExtensions",
     "ClientMetadataExtensions",
+    "ConnectorMetadataExtensions",
     "Instruction",
     "OperationState",
     "RetryAdvice",

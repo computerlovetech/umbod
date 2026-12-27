@@ -154,12 +154,14 @@ describe('loadGroupPermissions', () => {
   test('preserves URL and data URL icons and accepts empty or missing icons without fetching inventory', async (): Promise<void> => {
     const url = 'https://example.com/reports.svg';
     const dataUrl = 'data:image/svg+xml;base64,PHN2Zy8+';
+    const sdkId = 'sdk:6a31e80e-b646-4cb5-9b32-d59dd6281d9b';
     const fetch = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
       if (fetchUrl(input) === '/api/admin/permissions/assignable-targets?include=exposure') {
         return jsonResponse({
           connectors: [
             { connector_id: 'reports', display_name: 'Reports', icon_url: url },
             { connector_id: 'mail', display_name: 'Mail', icon_url: dataUrl },
+            { connector_id: sdkId, display_name: 'SDK', icon_url: dataUrl },
             { connector_id: 'calendar', display_name: 'Calendar', icon_url: '' },
             { connector_id: 'legacy', display_name: 'Legacy' },
             { connector_id: 'null-icon', display_name: 'Null icon', icon_url: null }
@@ -175,12 +177,24 @@ describe('loadGroupPermissions', () => {
     expect(targets.map(({ id, iconUrl }) => [id, iconUrl])).toEqual([
       ['reports', url],
       ['mail', dataUrl],
+      [sdkId, dataUrl],
       ['calendar', ''],
       ['legacy', undefined],
       ['null-icon', undefined]
     ]);
     expect(targets[0]?.capabilities).toEqual([{ kind: 'tool', key: 'read', label: 'Read reports', description: '' }]);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects external icons for managed assignment targets', async (): Promise<void> => {
+    const fetch = vi.fn().mockResolvedValue(jsonResponse({
+      connectors: [{
+        connector_id: 'sdk:6a31e80e-b646-4cb5-9b32-d59dd6281d9b', display_name: 'SDK',
+        icon_url: 'https://external.test/icon.svg', direct_only: false, exposure: { revision: 0, policy: { mode: 'direct', groups: {} } }
+      }],
+      capabilities: []
+    }));
+    await expect(apiFromFetch(fetch).permissions.listAssignableTargets()).rejects.toThrow(SchemaValidationError);
   });
 
   test('keeps blank legacy catalogue identities out of connector selection', async (): Promise<void> => {
@@ -263,6 +277,20 @@ describe('partial group permission updates', () => {
       capabilities: []
     })).resolves.toBe('group_instance_changed');
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('blocks a mixed wildcard addition before transport but permits cleanup alongside downstream grants', async (): Promise<void> => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const api = apiFromFetch(fetch);
+    const id = 'sdk:ffde2caa-90a0-4b14-a533-71eff5238487';
+    const downstream = { connector_id: 'calendar', permission_status: 'enabled' } as const;
+    await expect(api.permissions.patchConnectors('g1', 'instance-A', {
+      connectors: [downstream, { connector_id: id, permission_status: 'enabled' }], capabilities: []
+    })).rejects.toMatchObject({ direction: 'outbound' });
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(api.permissions.patchConnectors('g1', 'instance-A', {
+      connectors: [downstream, { connector_id: id, permission_status: 'disabled' }], capabilities: []
+    })).resolves.toBe('saved');
   });
 
   test('does not send a patch with a missing group identity', async (): Promise<void> => {

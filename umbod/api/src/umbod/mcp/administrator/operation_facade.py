@@ -7,7 +7,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from umbod.core.administrator import AdministratorAccessDenied
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
+from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable
 from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
@@ -49,8 +49,8 @@ class AdministratorOperationFacade:
             ) from None
         except ManagedCatalogUnavailable:
             raise operation_rejected(
-                "portable_catalog_unavailable",
-                "The portable catalog is temporarily unavailable. Inspect connector inventory again before applying changes.",
+                "sdk_catalog_unavailable",
+                "The SDK catalog is temporarily unavailable. Inspect connector inventory again before applying changes.",
                 RetryAdvice.INSPECT_BEFORE_RETRY,
             ) from None
         except PolicyRevisionConflict:

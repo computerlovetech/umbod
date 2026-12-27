@@ -70,7 +70,7 @@ class InMemoryRefreshPorts:
             aggregate_revision=5,
         )
         self.identity = PublicToolIdentity(
-            connector_id="native", tool_name_prefix="native", operation_name="forecast",
+            connector_id="other", tool_name_prefix="other", operation_name="forecast",
         )
         self.requested: list[str] = []
         self.commits: list[ApplyDiscoveredCatalog] = []
@@ -85,13 +85,10 @@ class InMemoryRefreshPorts:
             raise ObsoleteDownstreamCatalogError(command.connector_id)
         self.commits.append(command)
 
-    async def identities(self) -> tuple[PublicToolIdentity, ...]:
-        return (self.identity,)
-
 
 class ConflictingRefreshPorts(InMemoryRefreshPorts):
     async def apply_discovery(self, command: ApplyDiscoveredCatalog) -> None:
-        raise PublicToolNameConflictError("native_forecast", self.identity, self.identity)
+        raise PublicToolNameConflictError("other_forecast", self.identity, self.identity)
 
 
 def successful_discovery() -> DiscoverySucceeded:
@@ -105,7 +102,7 @@ async def test_one_shot_job_probes_once_using_admitted_state_and_applies_empty_c
     result = successful_discovery()
     discovery = ScriptedDiscovery(result)
     ports = InMemoryRefreshPorts(obsolete=False)
-    job = ConnectorRefreshJob(discovery, ports, ports, ports)
+    job = ConnectorRefreshJob(discovery, ports, ports)
 
     outcome = await job.refresh_connector(CONNECTOR_ID)
 
@@ -116,7 +113,6 @@ async def test_one_shot_job_probes_once_using_admitted_state_and_applies_empty_c
     )]
     assert ports.commits == [ApplyDiscoveredCatalog(
         admission=ports.admission,
-        native_identities=(ports.identity,),
         connector_id=CONNECTOR_ID,
         catalog=result.snapshot,
         health=ConnectorHealthy(connector_id=CONNECTOR_ID, checked_at=CHECKED_AT),
@@ -127,7 +123,7 @@ async def test_one_shot_job_probes_once_using_admitted_state_and_applies_empty_c
 @pytest.mark.asyncio
 async def test_failed_probe_keeps_catalog_and_reports_only_sanitized_diagnostic() -> None:
     ports = InMemoryRefreshPorts(obsolete=False)
-    job = ConnectorRefreshJob(ScriptedDiscovery(PROBE_FAILURE), ports, ports, ports)
+    job = ConnectorRefreshJob(ScriptedDiscovery(PROBE_FAILURE), ports, ports)
 
     outcome = await job.refresh_connector(CONNECTOR_ID)
 
@@ -136,7 +132,6 @@ async def test_failed_probe_keeps_catalog_and_reports_only_sanitized_diagnostic(
     assert outcome.diagnostic.reason != PROBE_FAILURE.reason
     assert ports.commits == [ApplyDiscoveredCatalog(
         admission=ports.admission,
-        native_identities=(ports.identity,),
         connector_id=CONNECTOR_ID,
         catalog=KeepCatalog(),
         health=ConnectorUnhealthy(connector_id=CONNECTOR_ID, checked_at=CHECKED_AT, reason=PROBE_FAILURE.reason),
@@ -154,7 +149,7 @@ async def test_rejected_apply_reports_obsolete_instead_of_an_applied_outcome(
     expected_type: type[RefreshObsolete],
 ) -> None:
     ports = InMemoryRefreshPorts(obsolete=True)
-    job = ConnectorRefreshJob(ScriptedDiscovery(discovery_result), ports, ports, ports)
+    job = ConnectorRefreshJob(ScriptedDiscovery(discovery_result), ports, ports)
 
     assert type(await job.refresh_connector(CONNECTOR_ID)) is expected_type
     assert not ports.commits
@@ -167,7 +162,7 @@ async def test_rejected_apply_reports_obsolete_instead_of_an_applied_outcome(
 ])
 async def test_probe_for_another_connector_is_rejected_without_committing(result: DiscoveryResult) -> None:
     ports = InMemoryRefreshPorts(obsolete=False)
-    job = ConnectorRefreshJob(ScriptedDiscovery(result), ports, ports, ports)
+    job = ConnectorRefreshJob(ScriptedDiscovery(result), ports, ports)
 
     outcome = await job.refresh_connector(CONNECTOR_ID)
 
@@ -180,13 +175,13 @@ async def test_probe_for_another_connector_is_rejected_without_committing(result
 @pytest.mark.asyncio
 async def test_public_tool_name_conflict_returns_a_safe_rejection() -> None:
     ports = ConflictingRefreshPorts(obsolete=False)
-    job = ConnectorRefreshJob(ScriptedDiscovery(successful_discovery()), ports, ports, ports)
+    job = ConnectorRefreshJob(ScriptedDiscovery(successful_discovery()), ports, ports)
 
     outcome = await job.refresh_connector(CONNECTOR_ID)
 
     assert isinstance(outcome, RefreshRejected)
     assert outcome.diagnostic.reason == "catalog_name_conflict"
-    assert "native_forecast" not in repr(outcome)
+    assert "other_forecast" not in repr(outcome)
 
 
 @pytest.mark.asyncio
@@ -218,7 +213,7 @@ async def test_admission_skips_ineligible_connectors_without_probing_or_committi
         )))
     discovery = ScriptedDiscovery(successful_discovery())
     ports = InMemoryRefreshPorts(obsolete=False)
-    job = ConnectorRefreshJob(discovery, stores.unit_of_work, ports, ports)
+    job = ConnectorRefreshJob(discovery, stores.unit_of_work, ports)
 
     assert await job.refresh_connector(CONNECTOR_ID) == RefreshSkipped(reason)
     assert not discovery.commands

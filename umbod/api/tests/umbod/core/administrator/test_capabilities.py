@@ -5,10 +5,10 @@ import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.explicit_group_grants import register_group_instance
-from tests.support.portable_revision_application import RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
+from tests.support.sdk_revision_application import RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from umbod.core.activation import create_capability_activation_store
 from umbod.core.administrator.connector_configuration.capabilities import (
-    CapabilityManagement, CapabilitySelection, PortableConfigurationCapabilities, PortableConfigurationSelection,
+    CapabilityManagement, CapabilitySelection, SdkConfigurationCapabilities, SdkConfigurationSelection,
 )
 from umbod.core.administrator.connector_configuration.capability_catalog import CapabilityCatalog
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
@@ -16,11 +16,11 @@ from umbod.core.administrator.connector_configuration.models import (
     CapabilityPatch, SetCapabilityDescription, SetToolExposure, SystemDescriptionState, UseSystemCapabilityDescription,
 )
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
-from umbod.core.connectors.portable.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
-from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
-from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
-from umbod.core.connectors.portable.managed.schema import CAPABILITY_DESCRIPTION_CONNECTOR_ID, MANAGED_CAPABILITY_DESCRIPTION_TABLE
+from umbod.core.connectors.sdk.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
+from umbod.core.connectors.sdk.managed.catalog import SdkConnectorCatalog
+from umbod.core.connectors.sdk.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
+from umbod.core.connectors.sdk.managed.schema import CAPABILITY_DESCRIPTION_CONNECTOR_ID, MANAGED_CAPABILITY_DESCRIPTION_TABLE
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
 from umbod.core.persistence import Database, DeleteQuery, Equals, TransactionMode
 from umbod.core.publishing.factories import create_connector_publishing_store
@@ -34,8 +34,8 @@ def _unused() -> Never:
 
 async def _management(database: Database) -> CapabilityManagement:
     catalog = CapabilityCatalog(
-        native=_unused, downstream=_unused, portable=PortableConnectorCatalog(DatabaseManagedConnectorCatalogStore(database)),
-        portable_description=DatabaseManagedCapabilityDescriptionReader(database).read,
+        downstream=_unused, sdk=SdkConnectorCatalog(DatabaseManagedConnectorCatalogStore(database)),
+        sdk_description=DatabaseManagedCapabilityDescriptionReader(database).read,
         activations=await create_capability_activation_store(database), policies=DatabaseConnectorInvocationPolicyStore(database),
     )
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
@@ -52,7 +52,7 @@ async def test_override_projection_skips_missing_authored_description_only_for_u
     try:
         database = runtime.database
         receipt, _, _ = await prepare_apply_scenario(RevisionApplyScenario(database, RevisionTestRuntime()))
-        selection = PortableConfigurationSelection(receipt.connector_id)
+        selection = SdkConfigurationSelection(receipt.connector_id)
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.delete(
                 MANAGED_CAPABILITY_DESCRIPTION_TABLE,
@@ -60,7 +60,7 @@ async def test_override_projection_skips_missing_authored_description_only_for_u
             )
         management = await _management(database)
         current = await management.read(selection)
-        assert isinstance(current, PortableConfigurationCapabilities)
+        assert isinstance(current, SdkConfigurationCapabilities)
         assert current.override == SystemDescriptionState(state="system", revision=0)
         assert current.description is None
         await register_group_instance(database, "team")
@@ -69,7 +69,7 @@ async def test_override_projection_skips_missing_authored_description_only_for_u
             policy=ProviderExposure(groups={"team": Exposure(mode="deferred")}),
         )
         result = await management.patch(selection, CapabilityPatch(operations=(exposure,)))
-        assert isinstance(result, PortableConfigurationCapabilities)
+        assert isinstance(result, SdkConfigurationCapabilities)
         assert result.override == current.override
         assert result.exposure is not None and result.exposure.revision == 1
         for change in (
@@ -80,8 +80,8 @@ async def test_override_projection_skips_missing_authored_description_only_for_u
                 await management.patch(selection, CapabilityPatch(operations=(change,)))
         assert await management.read(selection) == result
         with pytest.raises(ManagedCatalogUnavailable):
-            await management.read(CapabilitySelection("portable", selection.connector_id, frozenset({"description"})))
+            await management.read(CapabilitySelection("sdk", selection.connector_id, frozenset({"description"})))
         with pytest.raises(ManagedConnectorNotFound):
-            await management.read(PortableConfigurationSelection(uuid4()))
+            await management.read(SdkConfigurationSelection(uuid4()))
     finally:
         await runtime.shutdown()

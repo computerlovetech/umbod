@@ -14,8 +14,8 @@ description: "MCP application composition, capability exposure, authentication a
 - [agent_instructions.py](./agent_instructions.py) — Agent setup guidance resource.
 - [agent_behaviour/](./agent_behaviour/README.md) — Authenticated current playbooks, user-requested diagnostics and durable self-report receipts.
 - [assets/](./assets/) — MCP assets.
-- [portable_authoring.py](./portable_authoring.py) — Administrator MCP resource index and linked references from the installed SDK.
-- [Portable connector authoring guide](./assets/portable-connector-authoring.md) — SDK workflow served as an administrator MCP resource.
+- [sdk_authoring.py](./sdk_authoring.py) — Administrator MCP resource index and linked references from the installed SDK.
+- [SDK connector authoring guide](./assets/sdk-connector-authoring.md) — SDK workflow served as an administrator MCP resource.
 - [auth/](./auth/README.md) — Provider composition, explicit transport authentication and caller capture.
 - [authorization.py](./authorization.py) — FastMCP permission bridge.
 - [connectors/](./connectors/README.md) — Connector-kind discovery, invocation, runtime and personal recovery adapters.
@@ -35,23 +35,22 @@ description: "MCP application composition, capability exposure, authentication a
 - [messaging/](./messaging/README.md) — Event replay and runtime synchronization.
 - [metrics/](./metrics/README.md) — Invocation and protocol metrics.
 - [middleware/](./middleware/README.md) — Protocol middleware.
-- [portable_drafts.py](./portable_drafts.py) — Administrator draft authoring, offline validation, and submission in shared and dedicated hosting modes.
-- [portable_draft_contracts.py](./portable_draft_contracts.py) — Draft, discovery, and submission schemas, receipts, and model-readable validation reports.
-- [portable_draft_names.py](./portable_draft_names.py) — Reserved names for portable authoring.
+- [sdk_drafts.py](./sdk_drafts.py) — Administrator draft authoring, offline validation, and submission in shared and dedicated hosting modes.
+- [sdk_draft_contracts.py](./sdk_draft_contracts.py) — Draft, discovery, and submission schemas, receipts, and model-readable validation reports.
+- [sdk_draft_names.py](./sdk_draft_names.py) — Reserved names for SDK authoring.
 - [connector_setup.py](./connector_setup.py) — Administrator setup operations, authoring visibility and browser or embedded review delivery.
 - [connector_setup_base.py](./connector_setup_base.py) — Immutable contract base for setup and personal OAuth models that rejects extra fields and hides invalid input.
 - [connector_setup_contracts.py](./connector_setup_contracts.py) — Typed operation requests and results with agent-facing recovery guidance.
-- [connector_setup_inspection.py](./connector_setup_inspection.py) — Read-only setup requirements and safe metadata for installed native, downstream MCP and portable connectors.
+- [connector_setup_inspection.py](./connector_setup_inspection.py) — Read-only setup requirements and safe metadata for downstream MCP and managed SDK connectors.
 - [connector_setup_operations.py](./connector_setup_operations.py) — Binds personal OAuth creation and policy replacement to the caller and client and recovers the original review before channel selection.
-- [portable_targets.py](./portable_targets.py) — Registers target-specific proposal, inspection, submission and revision mappings for Admin MCP.
-- [portable_http.py](./portable_http.py) — HTTP proposal fields, non-secret target summaries and browser setup guidance.
-- [portable_setup_submission.py](./portable_setup_submission.py) — Adds the active revision, declared target requirements and eligible target IDs to submission receipts.
+- [sdk_targets.py](./sdk_targets.py) — Registers target-specific proposal, inspection, submission and revision mappings for Admin MCP.
+- [sdk_http.py](./sdk_http.py) — HTTP proposal fields, non-secret target summaries and browser setup guidance.
+- [sdk_setup_submission.py](./sdk_setup_submission.py) — Adds the active revision, declared target requirements and eligible target IDs to submission receipts.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
 - [http_transport.py](./http_transport.py) — Bounded HTTP bodies, authentication-preserving session setup and Events routing header validation.
 - [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, persistent runtime readers, local connector stores and HTTP event polling.
 - [responses/](./responses/README.md) — Built-in outcome metadata, safe argument issues, and explicit operation progress.
 - [runtime_adapters.py](./runtime_adapters.py) — Explicit production construction for injected invocation adapters.
-- [runtime_options.py](./runtime_options.py) — Runtime composition options.
 - [settings.py](./settings.py) — MCP settings.
 - [signals/](./signals/README.md) — Neutral execution events.
 - [telemetry/](./telemetry/README.md) — Required application telemetry and listener composition.

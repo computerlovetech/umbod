@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { connectorSetupHref, connectorWorkspaceHref } from '#lib/admin/unified-connectors.js';
+  import { mcpSetupHref, connectorWorkspaceHref } from '#lib/admin/unified-connectors.js';
   import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
   import McpSetupReview from '#lib/components/connector-setup/McpSetupReview.svelte';
   import { McpSetupReviewState } from '#lib/components/connector-setup/mcp-setup-review-state.svelte.js';
@@ -12,8 +12,8 @@
     window.location.replace(connectorWorkspaceHref({ kind: 'mcp', id }, null));
   }
 
-  function configure(mcpSetupId: string): Promise<void> {
-    return goto(connectorSetupHref('mcp', null), { replace: true, state: { openConnectorSetup: 'mcp', mcpSetupId } });
+  function configure(setupId: string): Promise<void> {
+    return goto(mcpSetupHref(), { replace: true, state: { pendingMcpSetup: { setupId } } });
   }
 </script>
 

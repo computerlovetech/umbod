@@ -19,8 +19,8 @@ def test_install_skill_in_project(tmp_path: Path, harness: str, folder: str) -> 
     assert result.exit_code == 0, result.output
     assert (target / "SKILL.md").is_file()
     for topic in ("connector", "http", "errors", "testing", "examples"):
-        assert (target / f"references/portable-{topic}.md").is_file()
-    assert (target / "references/trusted-plugin.md").is_file()
+        assert (target / f"references/sdk-{topic}.md").is_file()
+    assert (target / "references/packaged-source.md").is_file()
     assert str(target) in result.output
 
 

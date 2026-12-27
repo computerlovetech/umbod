@@ -57,10 +57,10 @@ async def _seed(database: Database) -> None:
                 previously_published=previously_published, revision=1, updated_at="now",
             )))
         for connector_kind, connector_id, capability_kind, capability_key, status in (
-            ("native", "personal", "tool", "same", "enabled"),
-            ("native", "other", "tool", "same", "enabled"),
+            ("sdk", "personal", "tool", "same", "enabled"),
+            ("sdk", "other", "tool", "same", "enabled"),
             ("downstream_mcp", "other", "prompt", "same", "enabled"),
-            ("native", "other", "tool", "disabled", "disabled"),
+            ("sdk", "other", "tool", "disabled", "disabled"),
         ):
             await session.insert(CAPABILITY_ACTIVATION_STATE_TABLE, InsertCommand(
                 row=CapabilityActivationStateRecord(
@@ -97,7 +97,7 @@ async def test_registration_defers_reads_and_resolved_readers_never_query(databa
         assert await state.publishing.is_published("personal")
         assert await state.publishing.was_previously_published("personal")
         assert await state.activations.get_status(
-            CapabilityRef("native", "other", "tool", "same"),
+            CapabilityRef("sdk", "other", "tool", "same"),
         ) == ActivationStatus.ENABLED
     assert (observed.find_one_calls, observed.find_many_calls) == (0, 2)
 
@@ -114,7 +114,7 @@ async def test_empty_inputs_and_empty_state_exclude_populated_database(database:
         assert not await state.publishing.is_published("personal")
         assert not await state.publishing.was_previously_published("personal")
         assert await state.activations.get_status(
-            CapabilityRef("native", "personal", "tool", "same"),
+            CapabilityRef("sdk", "personal", "tool", "same"),
         ) == ActivationStatus.DISABLED
     assert (observed.find_one_calls, observed.find_many_calls) == (0, 0)
 
@@ -132,7 +132,7 @@ async def test_empty_scope_does_not_suppress_independent_scope(
         assert (observed.find_one_calls, observed.find_many_calls) == (0, 1)
     assert await state.publishing.is_published("personal") == bool(publication_ids)
     expected = ActivationStatus.ENABLED if activation_ids else ActivationStatus.DISABLED
-    assert await state.activations.get_status(CapabilityRef("native", "other", "tool", "same")) == expected
+    assert await state.activations.get_status(CapabilityRef("sdk", "other", "tool", "same")) == expected
     assert (observed.find_one_calls, observed.find_many_calls) == (0, 1)
 
 
@@ -143,17 +143,17 @@ async def test_scopes_are_independent_and_activation_requires_complete_identity(
     assert not await state.publishing.is_published("other")
     assert not await state.publishing.was_previously_published("other")
     for ref in (
-        CapabilityRef("native", "other", "tool", "same"),
+        CapabilityRef("sdk", "other", "tool", "same"),
         CapabilityRef("downstream_mcp", "other", "prompt", "same"),
     ):
         assert await state.activations.get_status(ref) == ActivationStatus.ENABLED
     for ref in (
         CapabilityRef("downstream_mcp", "other", "tool", "same"),
-        CapabilityRef("native", "other", "prompt", "same"),
-        CapabilityRef("native", "personal", "tool", "same"),
-        CapabilityRef("native", "missing", "tool", "same"),
-        CapabilityRef("native", "other", "tool", "different"),
-        CapabilityRef("native", "other", "tool", "disabled"),
+        CapabilityRef("sdk", "other", "prompt", "same"),
+        CapabilityRef("sdk", "personal", "tool", "same"),
+        CapabilityRef("sdk", "missing", "tool", "same"),
+        CapabilityRef("sdk", "other", "tool", "different"),
+        CapabilityRef("sdk", "other", "tool", "disabled"),
     ):
         assert await state.activations.get_status(ref) == ActivationStatus.DISABLED
 
@@ -186,7 +186,7 @@ async def test_frozen_plan_reexecution_observes_mutation_without_changing_prior_
         await session.delete(CAPABILITY_ACTIVATION_STATE_TABLE, DeleteQuery(Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, "other")))
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         current = reads.resolve(await plan.execute(session))
-    ref = CapabilityRef("native", "other", "tool", "same")
+    ref = CapabilityRef("sdk", "other", "tool", "same")
     assert await previous.publishing.is_published("personal")
     assert await previous.publishing.was_previously_published("personal")
     assert await previous.activations.get_status(ref) == ActivationStatus.ENABLED
@@ -205,7 +205,7 @@ async def test_large_independent_scopes_are_deduplicated_into_five_batches(datab
                 revision=1, updated_at="now",
             )))
             await session.insert(CAPABILITY_ACTIVATION_STATE_TABLE, InsertCommand(row=CapabilityActivationStateRecord(
-                connector_kind="native", connector_id=identifier, capability_kind="tool",
+                connector_kind="sdk", connector_id=identifier, capability_kind="tool",
                 capability_key="read", status="enabled", updated_at="now",
             )))
         observed = RecordingReadSession(session)
@@ -222,5 +222,5 @@ async def test_large_independent_scopes_are_deduplicated_into_five_batches(datab
         assert await state.publishing.is_published(identifier)
         assert await state.publishing.was_previously_published(identifier)
         expected = ActivationStatus.ENABLED if identifier in activation_ids else ActivationStatus.DISABLED
-        assert await state.activations.get_status(CapabilityRef("native", identifier, "tool", "read")) == expected
+        assert await state.activations.get_status(CapabilityRef("sdk", identifier, "tool", "read")) == expected
     assert (observed.find_one_calls, observed.find_many_calls) == (0, 5)

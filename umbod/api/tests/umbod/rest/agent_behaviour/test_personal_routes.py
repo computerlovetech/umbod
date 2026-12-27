@@ -1,7 +1,6 @@
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 from time import time
 from uuid import UUID, uuid4
 
@@ -72,10 +71,7 @@ async def seed_report(
 
 
 @pytest.fixture
-def api(signing_key: rsa.RSAPrivateKey, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ReportsApi]:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def api(signing_key: rsa.RSAPrivateKey) -> Iterator[ReportsApi]:
     verifier = ProductionJwksJwtVerifier(ISSUER + "jwks", ISSUER, "api")
     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
     jwk["kid"] = "reports-key"
@@ -88,7 +84,7 @@ def api(signing_key: rsa.RSAPrivateKey, tmp_path: Path, monkeypatch: pytest.Monk
         oidc={"issuer_url": ISSUER, "audience": "api"},
     )
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = create_app_with_dependency_factories(factories, admin_verifier=verifier, user_verifier=verifier)
     with TestClient(app) as client:
         assert client.portal is not None
@@ -100,15 +96,10 @@ def api(signing_key: rsa.RSAPrivateKey, tmp_path: Path, monkeypatch: pytest.Monk
         yield ReportsApi(client, headers(signing_key, "alice"), headers(signing_key, "bob"), own_report, other_user_report)
 
 
-def test_default_local_rest_user_can_read_existing_mcp_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def test_default_local_rest_user_can_read_existing_mcp_report() -> None:
     settings = AppConfig(rest={"metrics_enabled": False}, connector_store={"type": "inmemory"})
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         assert client.portal is not None
         client.portal.call(set_reporting, runtime.database, True)

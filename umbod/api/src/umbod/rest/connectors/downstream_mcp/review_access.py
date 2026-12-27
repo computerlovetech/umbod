@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, Request
 
 from umbod.core.connectors.downstream_mcp.setup_identity import SetupActor
 from umbod.rest.authentication.deps import get_verified_access_claims
-from umbod.rest.connectors.portable.setup_errors import setup_not_found
+from umbod.rest.connectors.sdk.setup_errors import setup_not_found
 from umbod.rest.connectors.review_shell import Caller, Config, workspace_reviewer
 from umbod.rest.system_settings.dependencies import require_settings_administrator
 

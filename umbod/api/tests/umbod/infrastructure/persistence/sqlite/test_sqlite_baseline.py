@@ -5,10 +5,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.umbod.infrastructure.persistence.historical_connectors import (
+    HISTORICAL_ROWS, REOPEN_ROWS, assert_reopened_state,
+)
 from tests.umbod.infrastructure.persistence.review_upgrade import V6_REVIEWS, assert_reviews_preserved
 
 from umbod.infrastructure.persistence.schema_preparation import APPLICATION_PERSISTENCE_TABLES
 from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.infrastructure.persistence.migrations import apply_migrations
+from umbod.infrastructure.persistence.sqlite.migrations import SQLiteMigrationHistory
 from umbod.infrastructure.persistence.sqlite.baseline import V1_INDEXES, V1_TABLES
 from umbod.infrastructure.persistence.sqlite.compiler import SQLiteCompiler
 from umbod.infrastructure.persistence.sqlite.factories import create_unpooled_sqlite_database
@@ -19,7 +24,9 @@ from umbod.infrastructure.persistence.sqlite.schema_preparation import (
     V5_DATA_MIGRATIONS,
     V5_PERSONAL_TOOL_CATALOGUE,
     V6_CONNECTOR_DELETION_REVIEWS,
+    V8_INSTALLED_CONNECTORS,
     SQLiteCurrentSchemaPreparation,
+    sqlite_migrations,
 )
 from umbod.infrastructure.persistence.sqlite.value_mapping import SQLiteValueMapper
 
@@ -40,7 +47,14 @@ def test_migrations_match_compiled_application_tables_except_sqlite_specific_def
     reviews = V6_CONNECTOR_DELETION_REVIEWS.replace(
         "connector_deletion_reviews", "administrator_action_reviews"
     ).replace("connector_id", "target_key")
-    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, reviews}
+    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, reviews, *V8_INSTALLED_CONNECTORS}
+    grants = next(statement for statement in statements if '"mcp_group_capability_permissions"' in statement)
+    statements.remove(grants)
+    statements.add(grants.replace('PRIMARY KEY', '"grant_id" TEXT NOT NULL, PRIMARY KEY'))
+    for name in HISTORICAL_ROWS:
+        statement, = (ddl for ddl in statements if ddl.startswith(f'CREATE TABLE IF NOT EXISTS "{name}" '))
+        statements.remove(statement)
+    statements = {statement.replace('"portable_', '"sdk_') for statement in statements}
     assert generic <= statements
     assert len(statements) == len(generic) + 2
 
@@ -58,6 +72,7 @@ async def test_migrate_commits_all_application_tables_and_indexes_once(tmp_path:
         ).fetchall()
     assert {name for kind, name in objects if kind == "table"} == {
         "__umbod_migrations",
+        *HISTORICAL_ROWS,
         *(table.name for table in APPLICATION_PERSISTENCE_TABLES),
     }
     assert {name for kind, name in objects if kind == "index"} == {
@@ -78,25 +93,65 @@ async def test_migrate_commits_all_application_tables_and_indexes_once(tmp_path:
 
 
 @pytest.mark.asyncio
+async def test_reopening_preserves_retired_and_unrelated_records(tmp_path: Path) -> None:
+    path = tmp_path / "populated.sqlite"
+    database = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
+    await SQLiteCurrentSchemaPreparation(database).execute()
+    with closing(sqlite3.connect(path)) as connection, connection:
+        for name, row in REOPEN_ROWS.items():
+            placeholders = ", ".join("?" for _ in row)
+            connection.execute(f'INSERT INTO "{name}" VALUES ({placeholders})', row)
+
+    reopened = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
+    await SQLiteCurrentSchemaPreparation(reopened).execute()
+    await assert_reopened_state(reopened)
+    with closing(sqlite3.connect(path)) as connection:
+        for name, row in REOPEN_ROWS.items():
+            assert connection.execute(f'SELECT * FROM "{name}"').fetchall() == [row]
+
+
+@pytest.mark.asyncio
 async def test_v6_upgrade_preserves_connector_reviews(tmp_path: Path) -> None:
     path = tmp_path / "reviews.sqlite"
     database = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
     preparation = SQLiteCurrentSchemaPreparation(database)
-    await preparation.migrate()
+    async with database.schema_connection() as connection:
+        await apply_migrations(SQLiteMigrationHistory(connection), sqlite_migrations(connection)[:6])
     with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("DELETE FROM __umbod_migrations WHERE version = 7")
-        connection.execute("DROP TABLE administrator_action_reviews")
-        connection.execute(V6_CONNECTOR_DELETION_REVIEWS)
-        connection.execute("CREATE INDEX connector_deletion_reviews_connector_idx ON connector_deletion_reviews(connector_id)")
         connection.execute(V6_REVIEWS)
         original = connection.execute("SELECT * FROM connector_deletion_reviews ORDER BY interaction_id").fetchall()
 
-    assert await preparation.migrate() == (SQLITE_REVISIONS[6],)
+    assert await preparation.migrate() == SQLITE_REVISIONS[6:]
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute(
             "SELECT interaction_id, payload, expires_at, target_key FROM administrator_action_reviews ORDER BY interaction_id"
         ).fetchall() == original
     await assert_reviews_preserved(database)
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_grant_migration_rolls_back_settings_and_history(tmp_path: Path) -> None:
+    path = tmp_path / "interrupted.sqlite"
+    database = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
+    async with database.schema_connection() as connection:
+        await apply_migrations(SQLiteMigrationHistory(connection), sqlite_migrations(connection)[:9])
+    identifier = "portable:aa19eb06-0935-48a5-b80e-5fb21ae43a1c"
+    settings = '{"portable_connectors_enabled":false}'
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("INSERT INTO system_settings VALUES (1, ?)", (settings,))
+        connection.execute(
+            "INSERT INTO mcp_group_capability_permissions VALUES ('engineering', ?, 'tool', 'report', ?)",
+            (identifier, "b" * 32),
+        )
+        connection.execute(
+            "CREATE TRIGGER skip_migration BEFORE UPDATE ON mcp_group_capability_permissions BEGIN SELECT RAISE(IGNORE); END"
+        )
+    with pytest.raises(PersistenceStartupError, match="incomplete identity update"):
+        await SQLiteCurrentSchemaPreparation(database).migrate()
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT MAX(version) FROM __umbod_migrations").fetchone() == (9,)
+        assert connection.execute("SELECT settings FROM system_settings").fetchone() == (settings,)
+        assert connection.execute("SELECT connector_id FROM mcp_group_capability_permissions").fetchone() == (identifier,)
 
 
 @pytest.mark.asyncio

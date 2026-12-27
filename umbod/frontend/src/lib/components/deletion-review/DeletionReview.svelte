@@ -15,7 +15,7 @@
   const resetting = $derived(action === 'reset_provider_group_mappings');
 
   function resourceName(value: Inspection['operation']): string | undefined {
-    return value === 'delete_portable_target_binding' ? 'HTTP binding' : value?.replace('delete_', '').replace('_', ' ');
+    return value === 'delete_sdk_target_binding' ? 'HTTP binding' : value?.replace('delete_', '').replace('_', ' ');
   }
 
   $effect(() => {
@@ -94,7 +94,7 @@
         <h2><bdi>{target.display_name || target.connector_id}</bdi></h2>
         <dl>
           <dt>Connector ID</dt><dd><code><bdi>{target.connector_id}</bdi></code></dd>
-          <dt>Type</dt><dd>{target.connector_kind === 'portable' ? 'Portable' : 'Downstream MCP'}</dd>
+          <dt>Type</dt><dd>{target.connector_kind === 'sdk' ? 'SDK' : 'Downstream MCP'}</dd>
           <dt>Access</dt><dd>{target.personal ? 'Personal' : 'Shared'}</dd>
           <dt>Publication</dt><dd>{target.published ? 'Published' : 'Unpublished'}</dd>
         </dl>

@@ -23,6 +23,7 @@ from umbod.infrastructure.persistence.postgresql.baseline import (
 )
 from umbod.infrastructure.persistence.postgresql.baseline_ddl import create_table
 from umbod.infrastructure.persistence.postgresql.database import PostgreSQLDatabase
+from umbod.infrastructure.persistence.postgresql.sdk_connectors import migrate_sdk_connectors
 from umbod.infrastructure.persistence.postgresql.migrations import (
     PostgreSQLMigrationHistory,
 )
@@ -35,6 +36,9 @@ POSTGRESQL_REVISIONS: tuple[Revision, ...] = (
     Revision(version=5, name="postgresql_personal_tool_catalogue"),
     Revision(version=6, name="postgresql_connector_deletion_reviews"),
     Revision(version=7, name="postgresql_administrator_action_reviews"),
+    Revision(version=8, name="postgresql_installed_connectors"),
+    Revision(version=9, name="postgresql_capability_grant_ids"),
+    Revision(version=10, name="postgresql_sdk_connectors"),
 )
 _FILESYSTEM_PARENT_HASH = ApplicationIndex(
     "__umbod_filesystem_parent_hash", "filesystem_nodes", ("parent_id",), False
@@ -121,6 +125,36 @@ _REVIEW_TARGET = ApplicationIndex(
 )
 
 
+V8_INSTALLED_CONNECTORS = (
+    ("portable_installed_fence", sql.SQL(
+        '"singleton" TEXT COLLATE pg_catalog."C" NOT NULL, "generation" BIGINT NOT NULL, '
+        '"selection_sha256" TEXT COLLATE pg_catalog."C" NOT NULL, "snapshot_sha256" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_e585626b214a64d212750e1b3cb7b952" PRIMARY KEY ("singleton")'
+    )),
+    ("portable_installed_connectors", sql.SQL(
+        '"name" TEXT COLLATE pg_catalog."C" NOT NULL, "directory" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"draft_id" TEXT COLLATE pg_catalog."C" NOT NULL, "connector_id" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"generation" BIGINT NOT NULL, "selected" BOOLEAN NOT NULL, "status" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"candidate_id" TEXT COLLATE pg_catalog."C" NOT NULL, "candidate_sha256" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_9f9713cac765ae0447352a8a4549fc5d" PRIMARY KEY ("name", "directory")'
+    )),
+)
+
+
+async def _add_grant_ids(connection: AsyncConnection[DictRow], schema: str) -> None:
+    table = sql.Identifier(schema, "mcp_group_capability_permissions")
+    await connection.execute(sql.SQL(
+        'ALTER TABLE {} ADD COLUMN "grant_id" TEXT COLLATE pg_catalog."C" NOT NULL '
+        "DEFAULT pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', '')"
+    ).format(table))
+    await connection.execute(sql.SQL('ALTER TABLE {} ALTER COLUMN "grant_id" DROP DEFAULT').format(table))
+
+
+async def _create_installed_connectors(connection: AsyncConnection[DictRow], schema: str) -> None:
+    for name, definition in V8_INSTALLED_CONNECTORS:
+        await connection.execute(create_table(schema, name, definition))
+
+
 async def _migrate_action_reviews(connection: AsyncConnection[DictRow], schema: str) -> None:
     table = sql.Identifier(schema, _REVIEW_TARGET.table)
     await connection.execute(
@@ -158,34 +192,42 @@ async def _create_subscription_grants(
     await connection.execute(create_table(schema, *V3_SUBSCRIPTION_GRANTS))
 
 
+def postgresql_migrations(connection: AsyncConnection[DictRow], schema: str) -> tuple[Migration, ...]:
+    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk = POSTGRESQL_REVISIONS
+    return (
+        Migration(
+            baseline, partial(ensure_baseline, connection, schema, create=True)
+        ),
+        Migration(
+            filesystem_lookup,
+            partial(
+                ensure_index,
+                connection,
+                schema,
+                _FILESYSTEM_PARENT_HASH,
+                method="hash",
+                create=True,
+            ),
+        ),
+        Migration(
+            subscriptions, partial(_create_subscription_grants, connection, schema)
+        ),
+        Migration(setups, partial(_create_skill_source_setups, connection, schema)),
+        Migration(catalogue, partial(_create_personal_tool_catalogue, connection, schema)),
+        Migration(reviews, partial(_create_connector_deletion_reviews, connection, schema)),
+        Migration(actions, partial(_migrate_action_reviews, connection, schema)),
+        Migration(installed, partial(_create_installed_connectors, connection, schema)),
+        Migration(grant_ids, partial(_add_grant_ids, connection, schema)),
+        Migration(sdk, partial(migrate_sdk_connectors, connection, schema)),
+    )
+
+
 async def migrate_postgresql_schema(
     database: PostgreSQLDatabase, schema: str
 ) -> tuple[Revision, ...]:
     async with database.schema_connection() as connection:
-        baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions = POSTGRESQL_REVISIONS
-        migrations = (
-            Migration(
-                baseline, partial(ensure_baseline, connection, schema, create=True)
-            ),
-            Migration(
-                filesystem_lookup,
-                partial(
-                    ensure_index,
-                    connection,
-                    schema,
-                    _FILESYSTEM_PARENT_HASH,
-                    method="hash",
-                    create=True,
-                ),
-            ),
-            Migration(
-                subscriptions, partial(_create_subscription_grants, connection, schema)
-            ),
-            Migration(setups, partial(_create_skill_source_setups, connection, schema)),
-            Migration(catalogue, partial(_create_personal_tool_catalogue, connection, schema)),
-            Migration(reviews, partial(_create_connector_deletion_reviews, connection, schema)),
-            Migration(actions, partial(_migrate_action_reviews, connection, schema)),
-        )
+        baseline, filesystem_lookup, _, setups, *_ = POSTGRESQL_REVISIONS
+        migrations = postgresql_migrations(connection, schema)
         applied = await apply_migrations(
             PostgreSQLMigrationHistory(connection, schema), migrations
         )
@@ -196,6 +238,8 @@ async def migrate_postgresql_schema(
         await check_grant_key(
             connection, schema, _REVIEW_TARGET.table, ["interaction_id"]
         )
+        await check_grant_key(connection, schema, "sdk_installed_fence", ["singleton"])
+        await check_grant_key(connection, schema, "sdk_installed_connectors", ["name", "directory"])
         await ensure_index(connection, schema, _REVIEW_TARGET, method="btree", create=False)
         if setups not in applied:
             await ensure_index(connection, schema, _SETUP_KEY, method="btree", create=False)

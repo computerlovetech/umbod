@@ -1,9 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .models import (
     AgentGuidanceExtensions,
     ClientMetadataExtensions,
+    ConnectorMetadataExtensions,
     OperationState,
     RetryAdvice,
     ToolErrorDetails,
@@ -37,6 +38,7 @@ _INSPECTION_INSTRUCTIONS: dict[OperationState, str] = {
 class ToolResponseMetadataFactory:
     server_version: str
     server_revision: str
+    extensions: ClientMetadataExtensions | ConnectorMetadataExtensions = field(default_factory=ClientMetadataExtensions)
 
     def success(
         self, request_id: str, *, notices: tuple[ToolNotice, ...]
@@ -62,7 +64,7 @@ class ToolResponseMetadataFactory:
                 notices=notices,
                 extensions=AgentGuidanceExtensions(),
             ),
-            extensions=ClientMetadataExtensions(),
+            extensions=self.extensions,
         )
 
     def failure(
@@ -95,5 +97,5 @@ class ToolResponseMetadataFactory:
                 notices=notices,
                 extensions=AgentGuidanceExtensions(),
             ),
-            extensions=ClientMetadataExtensions(),
+            extensions=self.extensions,
         )

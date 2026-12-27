@@ -14,16 +14,16 @@ from umbod.core.invocation.tools.configuration_read import ConnectorToolConfigur
 async def test_configuration_read_joins_only_selected_tools_in_order() -> None:
     store = InMemoryConnectorInvocationPolicyStore()
     await store.compare_and_set_batch((
-        ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("portable", "connector", "exact-Key"), "ask", 0),
-        ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("portable", "connector", "unlisted"), "ask", 0),
-        ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("portable", "other-connector", "exact-key"), "ask", 0),
-        ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("native", "connector", "exact-key"), "ask", 0),
+        ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("sdk", "connector", "exact-Key"), "ask", 0),
+        ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("sdk", "connector", "unlisted"), "ask", 0),
+        ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("sdk", "other-connector", "exact-key"), "ask", 0),
+        ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("downstream_mcp", "connector", "exact-key"), "ask", 0),
     ))
 
     activations = InMemoryActivationStore()
-    await activations.set_status(CapabilityRef("portable", "connector", "tool", "exact-key"), ActivationStatus.ENABLED)
+    await activations.set_status(CapabilityRef("sdk", "connector", "tool", "exact-key"), ActivationStatus.ENABLED)
     snapshots = await read_tool_configuration_snapshots(
-        "portable",
+        "sdk",
         "connector",
         ("exact-key", "exact-Key"),
         activations,

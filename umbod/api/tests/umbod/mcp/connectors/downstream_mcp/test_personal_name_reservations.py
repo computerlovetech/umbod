@@ -4,28 +4,26 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-from tests.mcp_fixtures import build_test_mcp
-from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.connector_plugins import SlackAdminConfiguration
+from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
+from tests.umbod.mcp.connectors.downstream_mcp.test_personal_dispatch_collision import install_shared_alias
+from tests.umbod.mcp.connectors.downstream_mcp.provider_support import InMemoryServerClientFactory
+from umbod.config.connector_encryption import ConnectorCiphers
+from umbod.mcp.auth.transport import configured_mcp_transport_authentication
+from umbod.mcp.public_app import GroupPermissionRuntime, build_mcp_with_adapters
+from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
-from umbod.core.capabilities.tools.refs import ConnectorToolRef
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
-from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.connectors.downstream_mcp.stores.personal.tools.schema import PERSONAL_TOOL_OBSERVATION_TABLE
 from umbod.core.persistence import DeleteQuery, NoFilter, TransactionMode
 from umbod.mcp.tools.gateway.sandbox import FastMcpMontyCodeModeAdapter
-from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
-from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore
 from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import PersonalToolReservationMiddleware
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
-from tests.umbod.mcp.connectors.native.tools.tool_support import ConnectorToolMapping, slack_configuration
 
 __all__ = ["runtime_case"]
 
@@ -33,7 +31,7 @@ __all__ = ["runtime_case"]
 @pytest.mark.asyncio
 @pytest.mark.parametrize("withdrawal", ("identity", "disconnect", "publication", "inventory"))
 @pytest.mark.parametrize("operation", ("read", "never_discovered"))
-async def test_deferred_rejects_native_collision_before_execution(runtime_case: RuntimeCase, withdrawal: str, operation: str) -> None:
+async def test_deferred_rejects_shared_collision_before_execution(runtime_case: RuntimeCase, withdrawal: str, operation: str) -> None:
     execution = await execution_case(runtime_case)
     if withdrawal == "identity":
         execution.contexts.contexts.clear()
@@ -45,30 +43,43 @@ async def test_deferred_rejects_native_collision_before_execution(runtime_case: 
     else:
         await runtime_case.bundle.publishing.unpublish_connector("personal")
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
-    configurations = InMemoryConnectorCurrentConfigurationStore()
-    await configurations.save_current_configuration("Personal", slack_configuration())
-    publications = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
-    await publications.publish_connector("Personal")
-    activations = InMemoryConnectorToolRuntimeStateStore()
-    activations.save_runtime_state(ConnectorToolRuntimeState(key=ConnectorToolRef("Personal", operation), status="enabled"))
-    alternate_calls: list[str] = []
+    persistence = await prepared_inmemory_runtime()
+    try:
+        stores = await create_downstream_mcp_stores_for_test("test-secret", persistence.database)
+        await install_shared_alias(stores, runtime_case.query.now, True, operation)
+        alternate = FastMCP("alternate")
+        alternate_calls: list[str] = []
 
-    def alternate_native_source(value: str) -> dict[str, str]:
-        alternate_calls.append(value)
-        return {"owner": "shared"}
+        @alternate.tool(name=operation)
+        def alternate_source(value: str) -> dict[str, str]:
+            alternate_calls.append(value)
+            return {"owner": "shared"}
 
-    public = await build_test_mcp(MCPAppSettings(mcp=MCPSettings(tool_exposure_default_mode="deferred", _env_file=None), _env_file=None), None, connector_registrations=[{"id": "Personal", "display_name": "Alternate", "capability_description": "Alternate", "description": "Alternate", "configuration_schema": SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping("Personal", operation, "Alternate", alternate_native_source)], connector_tool_runtime_state_store=activations)
-    registry = cast(ToolExposureRuntime, public.tool_exposure_runtime)
-    registry.add_gateway_provider(provider)
-    assert await provider.owns_tool(f"Personal_{operation}")
-    with pytest.raises(ToolError, match="Tool is not available"):
-        await registry.execute_tool(f"Personal_{operation}", {"value": "same"}, UnrestrictedConnectorTools())
-    with pytest.raises(ToolError, match="Tool is not available"):
-        await registry.eligible_search_candidates(UnrestrictedConnectorTools())
-    with pytest.raises(ToolError, match="Tool is not available"):
-        await FastMcpMontyCodeModeAdapter(5).execute(f'Personal_{operation}(value="same")', registry, UnrestrictedConnectorTools())
-    assert alternate_calls == []
-    assert execution.transport.calls == []
+        settings = MCPAppSettings(
+            mcp=MCPSettings(auth_mode="none", tool_exposure_default_mode="deferred", downstream_discovery_enabled=False, _env_file=None),
+            connector_security={"configuration_secret": "test-secret"}, _env_file=None,
+        )
+        factory = InMemoryServerClientFactory({"shared": alternate})
+        public = await build_mcp_with_adapters(
+            settings, configured_mcp_transport_authentication(settings), persistence, GroupPermissionRuntime.UNCONFIGURED,
+            telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=factory,
+            ciphers=ConnectorCiphers.from_settings(settings.connector_security),
+        )
+        registry = cast(ToolExposureRuntime, public.tool_exposure_runtime)
+        assert f"Personal_{operation}" in {candidate.tool_name for candidate in await registry.eligible_search_candidates(UnrestrictedConnectorTools())}
+        registry.add_gateway_provider(provider)
+        assert await provider.owns_tool(f"Personal_{operation}")
+        with pytest.raises(ToolError, match="Tool is not available"):
+            await registry.execute_tool(f"Personal_{operation}", {"value": "same"}, UnrestrictedConnectorTools())
+        with pytest.raises(ToolError, match="Tool is not available"):
+            await registry.eligible_search_candidates(UnrestrictedConnectorTools())
+        with pytest.raises(ToolError, match="Tool is not available"):
+            await FastMcpMontyCodeModeAdapter(5).execute(f'Personal_{operation}(value="same")', registry, UnrestrictedConnectorTools())
+        assert factory.created == []
+        assert alternate_calls == []
+        assert execution.transport.calls == []
+    finally:
+        await persistence.shutdown()
 
 
 @pytest.mark.asyncio

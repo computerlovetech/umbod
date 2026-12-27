@@ -30,7 +30,7 @@ api/src/
 │   │   ├── capabilities/descriptions/stores/
 │   │   ├── activation/stores/
 │   │   ├── connectors/
-│   │   │   ├── native/
+│   │   │   ├── [former in-process plugin module]
 │   │   │   ├── openapi/stores/
 │   │   │   └── downstream_mcp/stores/
 │   │   ├── permissions/stores/

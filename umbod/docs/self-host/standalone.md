@@ -29,7 +29,7 @@ git clone --config core.autocrlf=false https://github.com/computerlovetech/umbod
     printf 'UMBOD_ROOT_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
     ```
 
-2. Build and start the default SQLite stack, or follow [Use PostgreSQL](#use-postgresql) instead:
+2. Build and start the default SQLite stack. For a custom image follow [Select installed connectors](#select-installed-connectors) instead. For another database, see [Use PostgreSQL](#use-postgresql):
 
     ```bash
     docker compose build
@@ -46,6 +46,12 @@ git clone --config core.autocrlf=false https://github.com/computerlovetech/umbod
     | Administrator MCP | Admin-only MCP tools | http://localhost:8013/system/health |
 
 **Check:** every URL above returns `200`, and [http://localhost:3010](http://localhost:3010) opens the workspace.
+
+## Select installed connectors
+
+For [operator delivery](operate.md#deliver-installed-sdk-connectors), build the frontend separately with `docker compose build frontend`. Pull or build the trusted derived core image outside Compose, set `UMBOD_CORE_IMAGE` to its immutable tag and set `UMBOD_INSTALLED_CONNECTORS` to the selection JSON in the same environment. Start with `docker compose up -d --no-build`. API and MCP share that image and selection. Do not run a full Compose build or use `--build` with that tag: the repository build creates the plain core image. Follow the same rule for upgrades and PostgreSQL deployments.
+
+Leave selection unset to skip delivery. To withdraw all installed connectors, deploy a higher generation with an empty package list.
 
 ## Use PostgreSQL
 

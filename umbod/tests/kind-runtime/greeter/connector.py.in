@@ -1,0 +1,40 @@
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector, ToolFailure
+
+
+connector = Connector(
+    id="hallo_world",
+    name="Hallo World",
+    description="Returns a greeting.",
+    capability_description="Greets the caller.",
+    http_targets={"directory": {"description": "Look up visitors", "authentication": "bearer"}},
+    configuration={
+        "type": "object",
+        "properties": {"mode": {"type": "string", "enum": ["ready", "offline"]}},
+        "additionalProperties": False,
+    },
+)
+
+
+@connector.configuration_check
+def check(*, configuration: dict[str, str]) -> ConfigurationCheckResult:
+    if configuration.get("mode", "ready") == "ready":
+        return ConfigurationCheckResult.valid()
+    return ConfigurationCheckResult.invalid(field_messages={"mode": "Choose the active mode."})
+
+
+@connector.tool(description="Return a greeting.", output_schema={"type": "string"})
+def hallo_world(*, configuration: dict[str, str]) -> str:
+    from local_greeting import greet
+    return greet() + " " + configuration.get("mode", "default")
+
+
+@connector.tool(
+    description="Greet a visitor.",
+    parameters={"recipient": "Visitor name."},
+    output_schema={"type": "string"},
+)
+def personal_greeting(*, recipient: str) -> str | ToolFailure:
+    from local_greeting import greet
+    if recipient == "conflict":
+        return ToolFailure(code="conflict")
+    return greet() + " " + recipient

@@ -9,7 +9,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
 )
 from umbod.core.publishing import ConnectorPublishingStore
 
-from .capability_notifications import NativeCapabilityChangeMonitor
+from .capability_notifications import DownstreamCapabilityChangeMonitor
 
 
 class NotifyingDiscoveryCommitter:
@@ -19,13 +19,13 @@ class NotifyingDiscoveryCommitter:
         catalogs: ToolCatalogStore,
         activations: ActivationStore,
         publishing: ConnectorPublishingStore,
-        native_monitor: NativeCapabilityChangeMonitor,
+        downstream_monitor: DownstreamCapabilityChangeMonitor,
     ) -> None:
         self._committer = committer
         self._catalogs = catalogs
         self._activations = activations
         self._publishing = publishing
-        self._native_monitor = native_monitor
+        self._downstream_monitor = downstream_monitor
 
     async def apply_discovery(self, command: ApplyDiscoveredCatalog) -> None:
         if not isinstance(command.catalog, ToolCatalogSnapshot):
@@ -37,9 +37,9 @@ class NotifyingDiscoveryCommitter:
         async def replace_catalog() -> None:
             await self._committer.apply_discovery(command)
 
-        await self._native_monitor.apply_and_notify(replace_catalog)
+        await self._downstream_monitor.apply_and_notify(replace_catalog)
         if previously_enabled and await self._publishing.is_published(command.connector_id):
-            self._native_monitor.notify_tool_list_changed()
+            self._downstream_monitor.notify_tool_list_changed()
 
     async def _had_enabled_tool(self, connector_id: str) -> bool:
         previous = await self._catalogs.get(ConnectorIdQuery(connector_id=connector_id))

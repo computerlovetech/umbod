@@ -5,7 +5,7 @@ from typing import Protocol
 
 from umbod.core.callers import GroupMembership
 from umbod.core.capabilities.domain import CapabilityKind
-from umbod.core.permissions.domain import GroupPermissionSet
+from umbod.core.permissions.domain import GroupPermissionSet, supports_connector_grant
 
 
 @dataclass(frozen=True)
@@ -20,19 +20,15 @@ class ConnectorGrants:
     connector_ids: frozenset[str]
     capabilities: frozenset[ConnectorCapabilityPermission]
 
-    def allows_portable_tool(self, connector_id: str, operation: str) -> bool:
-        return (
-            connector_id in self.connector_ids
-            or ConnectorCapabilityPermission(connector_id, "tool", operation)
-            in self.capabilities
-        )
+    def allows_sdk_capability(self, connector_id: str, kind: CapabilityKind, key: str) -> bool:
+        return ConnectorCapabilityPermission(connector_id, kind, key) in self.capabilities
 
     @classmethod
     def from_groups(cls, grants: Iterable[GroupPermissionSet]) -> "ConnectorGrants":
         connectors: set[str] = set()
         capabilities: set[ConnectorCapabilityPermission] = set()
         for grant in grants:
-            connectors.update(grant.connector_ids)
+            connectors.update(filter(supports_connector_grant, grant.connector_ids))
             capabilities.update(
                 ConnectorCapabilityPermission(ref.connector_id, ref.capability_kind, ref.capability_key)
                 for ref in grant.capabilities
@@ -103,7 +99,8 @@ class InMemoryGroupConnectorToolPermissions:
 def _grant_connector(
     state: GroupConnectorToolPermissionState, group: str, connector_id: str
 ) -> None:
-    state.connector_grants_by_group.setdefault(group, set()).add(connector_id)
+    if supports_connector_grant(connector_id):
+        state.connector_grants_by_group.setdefault(group, set()).add(connector_id)
 
 
 def _grant_tool(
@@ -137,7 +134,7 @@ def _replace_group_permissions(
 ) -> None:
     state.connector_grants_by_group.clear()
     state.connector_grants_by_group.update(
-        {group: set(connector_ids) for group, connector_ids in connector_grants_by_group.items()}
+        {group: set(filter(supports_connector_grant, ids)) for group, ids in connector_grants_by_group.items()}
     )
     state.capability_grants_by_group.clear()
     normalized: dict[str, set[ConnectorCapabilityPermission]] = {}

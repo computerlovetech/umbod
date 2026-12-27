@@ -1,4 +1,4 @@
-from umbod.core.capabilities.tools.names import PublicToolIdentitySource, PublicToolNameConflictError
+from umbod.core.capabilities.tools.names import PublicToolNameConflictError
 from umbod.core.connectors.downstream_mcp.catalog.discovery_commit import (
     DiscoveryResultConnectorMismatch,
     build_discovery_commit,
@@ -37,12 +37,10 @@ class ConnectorRefreshJob:
         discovery: DownstreamDiscovery,
         admitter: DiscoveryAdmitter,
         committer: DiscoveryCommitter,
-        identity_source: PublicToolIdentitySource,
     ) -> None:
         self._discovery = discovery
         self._admitter = admitter
         self._committer = committer
-        self._identity_source = identity_source
 
     async def refresh_connector(self, connector_id: str) -> RefreshOutcome:
         try:
@@ -60,7 +58,7 @@ class ConnectorRefreshJob:
         admission, result = await discover_admitted(self._discovery, admission)
         try:
             command = build_discovery_commit(
-                admission, result, await self._identity_source.identities(), KeepCatalog(), preserve_activation=False,
+                admission, result, KeepCatalog(), preserve_activation=False,
             )
             if isinstance(command, DiscoveryResultConnectorMismatch):
                 return RefreshRejected(RefreshFailureDiagnostic("connector_mismatch", DiscoveryEvidenceUnavailable()))

@@ -20,20 +20,20 @@ from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 pytestmark = pytest.mark.asyncio
 
 _APPROVAL = "require_mcp_file_deletion_approval"
-_PORTABLE = "portable_connectors_enabled"
-_SAVED = {_APPROVAL: False, _PORTABLE: False}
+_SDK = "sdk_connectors_enabled"
+_SAVED = {_APPROVAL: False, _SDK: False}
 _STORAGE_UNAVAILABLE = "^System settings storage is unavailable$"
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-async def test_reset_preserves_explicit_portable_override_without_saving_approval_default(
+async def test_reset_preserves_explicit_sdk_override_without_saving_approval_default(
     database: Database, enabled: bool
 ) -> None:
-    await save_raw_settings(database, {_APPROVAL: False, _PORTABLE: enabled})
+    await save_raw_settings(database, {_APPROVAL: False, _SDK: enabled})
 
     await DatabaseSystemSettingsStore(database).reset_mcp_file_deletion_approval()
 
-    assert await read_raw_settings(database) == [{_PORTABLE: enabled}]
+    assert await read_raw_settings(database) == [{_SDK: enabled}]
 
 
 async def test_reset_sanitizes_validation_failure_of_remaining_overrides(
@@ -43,8 +43,8 @@ async def test_reset_sanitizes_validation_failure_of_remaining_overrides(
     validate = SystemSettings.model_validate
 
     def reject_remaining(overrides: object) -> SystemSettings:
-        if overrides == {_PORTABLE: False}:
-            return validate({_PORTABLE: "private invalid value"})
+        if overrides == {_SDK: False}:
+            return validate({_SDK: "private invalid value"})
         return validate(overrides)
 
     monkeypatch.setattr(SystemSettings, "model_validate", reject_remaining)
@@ -98,7 +98,7 @@ async def test_reset_propagates_unrelated_validation_failure_and_rolls_back(
     async def fail_on_exit(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
         async with open_session(mode=mode) as session:
             yield session
-            SystemSettings.model_validate({_PORTABLE: "unexpected dependency defect"})
+            SystemSettings.model_validate({_SDK: "unexpected dependency defect"})
 
     monkeypatch.setattr(database, "session", fail_on_exit)
 

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import os
@@ -12,7 +13,9 @@ import httpx2
 import pytest
 from fastmcp import Client
 
-from live_runtime_tests.support.deletion import delete_downstream
+from live_runtime_tests.support.deletion import delete_downstream, workspace_client
+from live_runtime_tests.support.echo import installed_echo
+from tests.support.connector_grant_http import patch_connector_grants
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 
@@ -69,6 +72,43 @@ def shared_connector(runtime_endpoints: RuntimeEndpoints, provider: httpx2.Clien
             yield created
         finally:
             delete_downstream(admin, created["connector_id"])
+
+
+@pytest.mark.asyncio
+async def test_downstream_endpoint_does_not_inherit_public_echo_access(
+    runtime_endpoints: RuntimeEndpoints, shared_connector: dict[str, Any], provider: httpx2.Client,
+) -> None:
+    public = runtime_endpoints.mcp_url
+    token = proxy_token(public, runtime_endpoints.bearer_token, provider)
+    identifier = shared_connector["connector_id"]
+    endpoint = f"{_CONNECTORS}/downstream_mcp/{identifier}"
+    capability = {"capability_kind": "tool", "capability_key": "echo_owner"}
+    grant = {"connector_id": identifier, **capability}
+    with workspace_client(runtime_endpoints) as api:
+        echo = installed_echo(api)
+        checked(api.post(f"{endpoint}/publish"))
+        try:
+            checked(api.patch(f"{endpoint}/capabilities?include=tools", json={"operations": [{
+                "operation": "set_capability_activation", **capability, "activation_status": "enabled",
+            }]}))
+            patch_connector_grants(api, "admin", {"capabilities": [{**grant, "permission_status": "enabled"}]})
+            arguments = {"message": "scoped"}
+            async with mcp_client(public, token) as client:
+                async with asyncio.timeout(15):
+                    while not any(tool.name.endswith("_echo_owner") for tool in await client.list_tools()):
+                        await asyncio.sleep(0.25)
+                assert (await client.call_tool(echo.tool, arguments)).structured_content == {
+                    "result": {"instance_name": "Kind", **arguments},
+                }
+            scoped = public.removesuffix("/mcp") + shared_connector["public_path"]
+            async with mcp_client(scoped, token) as client:
+                names = {tool.name for tool in await client.list_tools()}
+                assert "echo_owner" in names and echo.tool not in names
+                denied = await client.call_tool(echo.tool, arguments, raise_on_error=False)
+                assert denied.is_error and not denied.structured_content
+        finally:
+            patch_connector_grants(api, "admin", {"capabilities": [{**grant, "permission_status": "disabled"}]})
+            checked(api.post(f"{endpoint}/unpublish"))
 
 
 def test_failed_combined_save_keeps_original_metadata_and_connection(

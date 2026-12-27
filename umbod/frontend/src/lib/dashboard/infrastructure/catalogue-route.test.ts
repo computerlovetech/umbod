@@ -16,7 +16,7 @@ describe('user catalogue port', () => {
   });
 
   test('HTTP adapter uses the user boundary and validates response through the transport', async (): Promise<void> => {
-    const response = { ...catalogue, connectors: [...catalogue.connectors, { ...sharedConnector, kind: 'portable' }] };
+    const response = { ...catalogue, connectors: [...catalogue.connectors, { ...sharedConnector, kind: 'sdk' }] };
     const requests: TransportRequest<unknown>[] = [];
     const transport: Transport = {
       request: async <T>(request: TransportRequest<T>): Promise<T> => {

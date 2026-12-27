@@ -50,6 +50,9 @@ async def test_postgresql_v1_upgrade_preserves_data_and_history(
         "postgresql_personal_tool_catalogue",
         "postgresql_connector_deletion_reviews",
         "postgresql_administrator_action_reviews",
+        "postgresql_installed_connectors",
+        "postgresql_capability_grant_ids",
+        "postgresql_sdk_connectors",
     ]
     schema = sql.Identifier(namespace.schema)
     history = sql.SQL("SELECT * FROM {}.__umbod_migrations WHERE version=1").format(
@@ -63,11 +66,22 @@ async def test_postgresql_v1_upgrade_preserves_data_and_history(
         ).format(schema),
         (long_name,),
     )
+    await namespace.control.execute(sql.SQL(
+        "INSERT INTO {}.mcp_group_capability_permissions VALUES "
+        "('engineering', 'alpha', 'tool', 'echo'), ('engineering', 'alpha', 'prompt', 'echo')"
+    ).format(schema))
     first, second = await asyncio.gather(commands.apply(), commands.apply())
     assert first + second == before.pending
     assert await commands.apply() == ()
     assert (await commands.status()).applied == before.applied + before.pending
     assert await (await namespace.control.execute(history)).fetchone() == original
+    cursor = await namespace.control.execute(sql.SQL(
+        "SELECT capability_kind, grant_id FROM {}.mcp_group_capability_permissions "
+        "WHERE group_id = 'engineering' AND connector_id = 'alpha' AND capability_key = 'echo'"
+    ).format(schema))
+    grants = await cursor.fetchall()
+    assert {kind for kind, _ in grants} == {"prompt", "tool"}
+    assert len({marker for _, marker in grants if len(marker) == 32}) == 2
     nodes = await namespace.control.execute(
         sql.SQL("SELECT * FROM {}.filesystem_nodes ORDER BY node_id").format(schema)
     )

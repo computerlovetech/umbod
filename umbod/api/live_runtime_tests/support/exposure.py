@@ -38,7 +38,7 @@ async def _wait_for_listing(client: Client[Any], name: str, exposure: Exposure) 
 
 
 async def change_exposure(
-    admin: httpx2.Client, kind: Literal["portable", "downstream_mcp"], connector_id: str,
+    admin: httpx2.Client, kind: Literal["sdk", "downstream_mcp"], connector_id: str,
     granting_groups: tuple[str, ...], previous: Exposure, target: Exposure, *workers: tuple[Client[Any], str],
 ) -> None:
     url = f"/api/admin/connectors/{kind}/{connector_id}/capabilities?include=exposure"

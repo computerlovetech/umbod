@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,18 +22,15 @@ class PersonalVerifier:
 
 @pytest.mark.parametrize("supplied_user_verifier", [False, True])
 def test_admin_verifier_is_never_inherited_by_personal_api(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, supplied_user_verifier: bool,
+    supplied_user_verifier: bool,
 ) -> None:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
         rest={"metrics_enabled": False},
         admin_authentication={"mode": "jwt", "required_membership": "owners"},
         personal_connections={"enabled": True, "identity_namespace": "test:hosting"},
     )
     app = create_rest_app(
-        settings, connector_registrations=[], admin_verifier=AdminVerifier(), oauth_service=None,
+        settings, admin_verifier=AdminVerifier(), oauth_service=None,
         user_verifier=PersonalVerifier() if supplied_user_verifier else None,
     )
     personal_token = "personal-token" if supplied_user_verifier else json.dumps({
@@ -56,19 +52,14 @@ def test_admin_verifier_is_never_inherited_by_personal_api(
 def test_personal_authentication_hook_rejects_unknown_keywords() -> None:
     with pytest.raises(TypeError, match="unexpected keyword argument 'user_verify'"):
         create_rest_app(
-            AppConfig(), connector_registrations=[], admin_verifier=None, oauth_service=None,
+            AppConfig(), admin_verifier=None, oauth_service=None,
             user_verify=PersonalVerifier(),
         )
 
 
-def test_personal_api_is_not_mounted_without_explicit_policy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def test_personal_api_is_not_mounted_without_explicit_policy() -> None:
     app = create_rest_app(
-        AppConfig(rest={"metrics_enabled": False}), connector_registrations=[],
+        AppConfig(rest={"metrics_enabled": False}),
         admin_verifier=AdminVerifier(), oauth_service=None, user_verifier=PersonalVerifier(),
     )
     with TestClient(app) as client:

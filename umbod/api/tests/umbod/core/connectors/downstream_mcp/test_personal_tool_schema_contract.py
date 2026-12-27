@@ -13,7 +13,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools.contract_validation imp
 
 def approved(schema: ValidatedJsonObject) -> ReplacePersonalToolPolicy:
     tool = DiscoveredToolWithoutOutputSchema(identity=ToolIdentity(connector_id="personal", downstream_name="lookup"), title="Lookup", description="Approved", input_schema=schema)
-    return ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool,), native_identities=())
+    return ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool,))
 
 
 @pytest.mark.parametrize("schema,expected_message", [

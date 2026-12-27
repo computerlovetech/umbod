@@ -64,7 +64,7 @@ def test_running_public_plugin_artifacts_use_configured_endpoint(
             assert json.loads(package.read("plugins/umbod/.mcp.json")) == {
                 "mcpServers": {"umbod": {"type": "http", "url": expected_endpoint}},
             }
-            skills = {"run-diagnostics", "create-portable-connector"}
+            skills = {"run-diagnostics", "create-sdk-connector"}
             assert {name for name in package.namelist() if name.startswith("plugins/umbod/skills/")} == {
                 f"plugins/umbod/skills/{skill}/SKILL.md" for skill in skills
             }

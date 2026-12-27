@@ -28,9 +28,8 @@ def create_existing_group_permission_patcher(
     database: Database,
     catalog: ConnectorCapabilityPermissionCatalog,
     notifier: PermissionChangeNotifier,
-    direct_only: frozenset[str],
 ) -> ExistingGroupPermissionPatcher:
-    return ExistingGroupPermissionPatchService(_create_store(database), catalog, notifier, direct_only)
+    return ExistingGroupPermissionPatchService(_create_store(database), catalog, notifier)
 
 
 def _create_store(database: Database) -> GroupPermissionStoreService:

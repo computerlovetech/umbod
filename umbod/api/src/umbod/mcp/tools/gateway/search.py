@@ -1,10 +1,14 @@
 import re
+from collections import Counter
+from keyword import iskeyword
 from typing import Any, Protocol
+from unicodedata import normalize
 
 from pydantic import ConfigDict, Field, model_validator
 
-from umbod.proxies import Model
 from umbod.core.capabilities.descriptions import CapabilityDescription
+from umbod.core.connectors.sdk.managed.tool_names import SDK_CODE_FUNCTION_PREFIX, SDK_PUBLIC_TOOL_PREFIX
+from umbod.proxies import Model
 
 
 _IDENTIFIER_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -23,6 +27,7 @@ class ConnectorToolSearchCandidate(Model):
     )
     operation_name: str
     input_schema: dict[str, Any]
+    output_schema: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
     executors: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
     code_function_name: str = Field(default="", exclude_if=lambda value: not value)
     search_hints: tuple[str, ...] = Field(default=(), exclude=True)
@@ -33,6 +38,29 @@ class ConnectorToolSearchCandidate(Model):
         if isinstance(data, dict) and not data.get("connector_display_name"):
             return {**data, "connector_display_name": data.get("connector_id", "")}
         return data
+
+
+def _python_name(name: str) -> str:
+    identifier = re.sub(r"\W", "_", normalize("NFKC", name))
+    return f"_{identifier}" if identifier[:1].isdigit() else identifier
+
+
+def eligible_code_names(
+    candidates: list[ConnectorToolSearchCandidate], configured: set[str],
+) -> dict[str, str]:
+    aliases = {
+        candidate.tool_name: candidate.code_function_name or _python_name(candidate.tool_name)
+        for candidate in candidates
+    }
+    claims = Counter(aliases.values())
+    claims.update(_python_name(name) for name in configured.difference(aliases))
+    reserved = {"print", "_codemode_print", "_codemode_print_empty"}
+    return {
+        name: alias for name, alias in aliases.items()
+        if claims[alias] == 1 and alias.isidentifier() and not iskeyword(alias)
+        and alias not in reserved
+        and alias.startswith(SDK_CODE_FUNCTION_PREFIX) == name.startswith(SDK_PUBLIC_TOOL_PREFIX)
+    }
 
 
 class ConnectorToolSearchInput(Model):
@@ -151,6 +179,7 @@ def _match(
         connector_capability_description=candidate.connector_capability_description,
         operation_name=candidate.operation_name,
         input_schema=candidate.input_schema,
+        output_schema=candidate.output_schema,
         executors=candidate.executors,
         code_function_name=candidate.code_function_name,
         search_hints=candidate.search_hints,

@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -13,14 +15,14 @@ from umbod.core.administrator.action_reviews import (
     Review, ReviewActor, ReviewDecision, SkillSourceReview, create_action_reviews,
 )
 from umbod.core.connectors.configuration_submission import ConfigurationInvalid, ConfigurationUnavailable
-from umbod.core.connectors.portable.managed.administration import PortableRuntimeConflict, PortableRuntimeUnavailable
-from umbod.core.connectors.portable.managed.binding_batch import BindingBatchMismatch, BindingBatchUnavailable
-from umbod.core.connectors.portable.managed.catalog_models import StaleConfiguration
-from umbod.core.connectors.portable.managed.configuration import RejectedSettings
-from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationError
-from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
-from umbod.core.connectors.portable.managed.ports import (
-    ManagedCatalogUnavailable, ManagedConfigurationWriteUnconfirmed, ManagedConnectorDeletionUnconfirmed, ManagedConnectorNotFound,
+from umbod.core.connectors.sdk.managed.administration import SdkRuntimeConflict, SdkRuntimeUnavailable
+from umbod.core.connectors.sdk.managed.binding_batch import BindingBatchMismatch, BindingBatchUnavailable
+from umbod.core.connectors.sdk.managed.catalog_models import StaleConfiguration
+from umbod.core.connectors.sdk.managed.configuration import ConfigurationAccessDenied, RejectedSettings
+from umbod.core.connectors.sdk.managed.http_authentication import SdkHttpAuthenticationError
+from umbod.core.connectors.sdk.managed.pinned_source import PinnedSdkSourceUnavailable
+from umbod.core.connectors.sdk.managed.ports import (
+    ManagedCatalogUnavailable, ManagedConnectorDeletionUnconfirmed, ManagedConnectorNotFound,
 )
 from umbod.core.filesystem.namespaces import NamespaceDeletionRejection
 from umbod.core.groups import (
@@ -35,12 +37,13 @@ from umbod.core.system_settings.provider_group_mappings import (
     EffectiveProviderGroupMappings, ProviderGroupMappingsRevisionConflict,
 )
 from umbod.review_descriptors import ACTION_REVIEW, DELETION, ReviewDescriptor
-from umbod.rest.connectors.portable.binding_reviews import (
+from umbod.rest.connectors.sdk.binding_reviews import (
     MAX_BATCH_BYTES, ApproveBindings, BindingDecision, BindingService, CancelBindings, CheckSettings, PrepareBindings, binding_error,
 )
-from umbod.rest.connectors.portable.request_body import json_object
-from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_empty_body
-from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
+from umbod.rest.connectors.sdk.configuration import rejection
+from umbod.rest.connectors.sdk.request_body import json_object
+from umbod.rest.connectors.sdk.setup_dependencies import ManagedAuthority, parse_setup_id, require_empty_body, require_managed_human
+from umbod.rest.connectors.sdk.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
 from umbod.rest.connectors.review_shell import (
     Reviewer, browser_shell, require_shell_navigation, require_workspace_origin, workspace_reviewer,
 )
@@ -53,8 +56,8 @@ from umbod.rest.system_settings.dependencies import require_settings_administrat
 
 STORAGE_ERRORS = (OSError, PersistenceStartupError, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError)
 BINDING_ERRORS = (
-    BindingBatchUnavailable, ManagedCatalogUnavailable, PinnedPortableSourceUnavailable,
-    ConfigurationUnavailable, PortableRuntimeUnavailable, PortableRuntimeConflict,
+    BindingBatchUnavailable, ManagedCatalogUnavailable, PinnedSdkSourceUnavailable,
+    ConfigurationUnavailable, SdkRuntimeUnavailable,
 )
 
 
@@ -129,8 +132,8 @@ Reviews = Annotated[ActionReviews, Depends(get_reviews)]
 
 def unavailable(request: Request) -> HTTPException:
     if request.url.path.startswith(ACTION_REVIEW.prefix):
-        if request.url.path.endswith("/portable-bindings"):
-            return HTTPException(503, detail={"code": "portable_bindings_unavailable"})
+        if request.url.path.endswith("/sdk-bindings"):
+            return HTTPException(503, detail={"code": "sdk_bindings_unavailable"})
         operation = getattr(request.state, "review_operation", None)
         if operation == "reset_provider_group_mappings":
             return HTTPException(503, detail={"code": "system_settings_unavailable"})
@@ -221,8 +224,8 @@ def review_router(descriptor: ReviewDescriptor) -> APIRouter:
     ) -> ActionReview:
         try:
             result = await reviews.decide_gui(review.interaction_id, actor, decision, operation=review.operation)
-        except (ManagedCatalogUnavailable, PinnedPortableSourceUnavailable):
-            raise HTTPException(503, detail={"code": "portable_bindings_unavailable"}) from None
+        except (ManagedCatalogUnavailable, PinnedSdkSourceUnavailable):
+            raise HTTPException(503, detail={"code": "sdk_bindings_unavailable"}) from None
         except (*STORAGE_ERRORS, ManagedConnectorDeletionUnconfirmed):
             if connector:
                 raise setup_write_unconfirmed() from None
@@ -237,8 +240,28 @@ def review_router(descriptor: ReviewDescriptor) -> APIRouter:
 router = review_router(ACTION_REVIEW)
 
 
+@contextmanager
+def _binding_failures(request: Request) -> Iterator[None]:
+    try:
+        yield
+    except ConfigurationAccessDenied:
+        raise setup_not_found() from None
+    except StaleConfiguration:
+        raise HTTPException(409, detail={"code": "sdk_binding_changed"}) from None
+    except RejectedSettings as error:
+        raise rejection(error.rejection) from None
+    except ConfigurationInvalid:
+        raise HTTPException(422, detail={"code": "configuration_invalid"}) from None
+    except SdkHttpAuthenticationError as error:
+        raise binding_error(error) from None
+    except SdkRuntimeConflict as error:
+        raise HTTPException(409, detail={"code": "sdk_runtime_not_eligible", "reason": error.reason}) from None
+    except BINDING_ERRORS:
+        raise unavailable(request) from None
+
+
 @router.post(
-    "/portable-bindings", dependencies=[Depends(require_workspace_origin)],
+    "/sdk-bindings", dependencies=[Depends(require_workspace_origin), Depends(require_managed_human)],
     openapi_extra=review_request_schema(PrepareBindings),
 )
 async def prepare_bindings(
@@ -246,22 +269,17 @@ async def prepare_bindings(
 ) -> BindingBatchReview:
     body = await read_review_body(request, PrepareBindings, MAX_BATCH_BYTES)
     try:
-        return await reviews.prepare_binding_batch(body.command(), actor, service)
+        with _binding_failures(request):
+            return await reviews.prepare_binding_batch(body.command(), actor, service)
     except ManagedConnectorNotFound:
         request.state.review_target_not_found = True
-        raise HTTPException(404, detail={"code": "portable_connector_not_found"}) from None
-    except StaleConfiguration:
-        raise HTTPException(409, detail={"code": "portable_binding_changed"}) from None
-    except (RejectedSettings, ConfigurationInvalid):
-        raise HTTPException(422, detail={"code": "configuration_invalid"}) from None
-    except PortableHttpAuthenticationError as error:
-        raise binding_error(error) from None
-    except (*BINDING_ERRORS, *STORAGE_ERRORS):
+        raise HTTPException(404, detail={"code": "sdk_connector_not_found"}) from None
+    except STORAGE_ERRORS:
         raise unavailable(request) from None
 
 
 @router.get(
-    "/{interaction_id}/portable-bindings", dependencies=[Depends(require_workspace_origin), Depends(require_empty_body)],
+    "/{interaction_id}/sdk-bindings", dependencies=[Depends(require_workspace_origin), Depends(require_managed_human), Depends(require_empty_body)],
 )
 async def inspect_bindings(
     request: Request, actor: Actor, identifier: Identifier, reviews: Reviews,
@@ -276,23 +294,26 @@ async def inspect_bindings(
 
 
 @router.post(
-    "/{interaction_id}/portable-bindings", dependencies=[Depends(require_workspace_origin)],
+    "/{interaction_id}/sdk-bindings", dependencies=[Depends(require_workspace_origin)],
     openapi_extra=review_request_schema(ApproveBindings, CancelBindings),
 )
 async def decide_bindings(
     request: Request, actor: Actor, identifier: Identifier, reviews: Reviews, service: BindingService, check: CheckSettings,
+    authority: ManagedAuthority,
 ) -> BindingBatchReview:
+    authority.require_current()
     body = (await read_review_body(request, BindingDecision, MAX_BATCH_BYTES)).root
     try:
         if isinstance(body, CancelBindings):
             result = await reviews.cancel_binding_batch(identifier, actor)
         else:
-            result = await reviews.approve_binding_batch(identifier, actor, body.command(), service, check)
+            with _binding_failures(request):
+                result = await reviews.approve_binding_batch(identifier, actor, body.command(), service, check, guard=authority.guard)
     except BindingBatchMismatch:
-        raise HTTPException(409, detail={"code": "portable_review_mismatch"}) from None
-    except (*BINDING_ERRORS, PortableHttpAuthenticationError):
-        raise unavailable(request) from None
-    except (*STORAGE_ERRORS, ManagedConfigurationWriteUnconfirmed, ManagedConnectorNotFound, StaleConfiguration):
+        raise HTTPException(409, detail={"code": "sdk_review_mismatch"}) from None
+    except ManagedConnectorNotFound:
+        raise HTTPException(409, detail={"code": "sdk_binding_changed"}) from None
+    except STORAGE_ERRORS:
         raise write_unconfirmed() from None
     if result is None:
         raise setup_not_found()

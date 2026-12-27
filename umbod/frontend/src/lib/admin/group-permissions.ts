@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { managedIconSchema, sdkGrantIdSchema } from './connectors.js';
 import { exposureSchema, type Exposure } from './tool-exposure';
 import { nullishOptional } from './infrastructure/schema';
 
@@ -62,7 +63,7 @@ const apiAssignableConnectorSchema = z.object({
   icon_url: nullishOptional(z.string()),
   exposure: exposureSchema,
   direct_only: z.boolean()
-});
+}).refine(({ connector_id, icon_url }) => !isSdkGrant(connector_id) || !icon_url || managedIconSchema.safeParse(icon_url).success);
 
 const apiAssignableCapabilitySchema = z.object({
   connector_id: z.string(),
@@ -81,6 +82,8 @@ const permissionStatusSchema = z.enum(['enabled', 'disabled']);
 const connectorPermissionUpdateSchema = z.strictObject({
   connector_id: z.string().trim().min(1),
   permission_status: permissionStatusSchema
+}).refine((change): boolean => change.permission_status === 'disabled' || !isSdkGrant(change.connector_id), {
+  message: 'Managed connectors require individual tool grants'
 });
 const capabilityPermissionUpdateSchema = z.strictObject({
   connector_id: z.string().trim().min(1),
@@ -189,10 +192,8 @@ export type GroupPermissionsActionResult =
 export const exactMatchGuidance =
   'JWT group values must exactly match the configured group value, including case and punctuation.';
 
-const portableGrantId = /^portable:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-
-export function isPortableGrant(connectorId: string): boolean {
-  return portableGrantId.test(connectorId);
+export function isSdkGrant(connectorId: string): boolean {
+  return sdkGrantIdSchema.safeParse(connectorId).success;
 }
 
 export function capabilityPermissionId(capability: GroupPermissionCapabilityRef): string {

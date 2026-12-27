@@ -3,7 +3,6 @@ from typing import Annotated
 from pydantic import Field, model_validator
 
 from umbod.core.activation.domain import ActivationStatus
-from umbod.core.capabilities.tools.names import PublicToolIdentity
 
 from ...models import DiscoveredTool, DomainModel
 from .contract_validation import contract_fingerprint
@@ -44,7 +43,6 @@ class PersonalToolReview(DomainModel):
 class ActivatePersonalTools(PersonalToolReview):
     expected_revision: str = Field(min_length=1, max_length=128)
     operations: tuple[PersonalToolActivation, ...] = Field(min_length=1, max_length=256)
-    native_identities: tuple[PublicToolIdentity, ...]
 
     @model_validator(mode="after")
     def unique_targets(self) -> "ActivatePersonalTools":

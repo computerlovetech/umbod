@@ -22,7 +22,7 @@ from umbod.core.system_settings import (
     SettingsNotConfigured,
     SettingsSource,
     SettingsStorageUnavailable,
-    UpdatePortableConnectorSettings,
+    UpdateSdkConnectorSettings,
     UpdateSystemSettings,
     create_system_settings_service,
 )
@@ -243,7 +243,7 @@ async def test_update_does_not_translate_validation_failure_outside_merge(
 async def test_update_sanitizes_invalid_merged_overrides_without_writing(
     database: Database,
 ) -> None:
-    saved = {"portable_connectors_enabled": True}
+    saved = {"sdk_connectors_enabled": True}
     await save_raw_settings(database, saved)
     command = UpdateSystemSettings.model_construct(require_mcp_file_deletion_approval=None)
 
@@ -262,8 +262,8 @@ async def test_update_persists_only_explicit_overrides(database: Database) -> No
     store = DatabaseSystemSettingsStore(database)
 
     updated = await store.update(
-        UpdatePortableConnectorSettings(portable_connectors_enabled=False)
+        UpdateSdkConnectorSettings(sdk_connectors_enabled=False)
     )
 
-    assert updated.model_dump(exclude_unset=True) == {"portable_connectors_enabled": False}
-    assert await read_raw_settings(database) == [{"portable_connectors_enabled": False}]
+    assert updated.model_dump(exclude_unset=True) == {"sdk_connectors_enabled": False}
+    assert await read_raw_settings(database) == [{"sdk_connectors_enabled": False}]

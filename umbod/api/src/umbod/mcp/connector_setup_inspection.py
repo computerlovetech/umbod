@@ -5,23 +5,22 @@ from uuid import UUID
 from pydantic import Field
 
 from umbod.core.administrator.connector_configuration.models import ConnectorReference
-from umbod.core.administrator.models import PortableReference
+from umbod.core.administrator.models import SdkReference
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, StaticBearerConnectorDefinition, StaticTokenHeaderType
 from umbod.core.connectors.downstream_mcp.setup.authentication import CredentialAction
 from umbod.core.connectors.downstream_mcp.setup.inspection import inspect_downstream_setup
-from umbod.core.connectors.native.setup import NativeField, NativeSetupService
-from umbod.core.connectors.portable.managed.binding_management import BindingManagement
-from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
-from umbod.core.connectors.portable.setup import SetupFailure
-from umbod.core.connectors.portable.setup.inspection import PortableConfigurationSnapshot, PortableSetupSnapshot, inspect_configuration
+from umbod.core.connectors.sdk.managed.binding_management import BindingManagement
+from umbod.core.connectors.sdk.setup.models import SetupField, setup_fields
+from umbod.core.connectors.sdk.setup import SetupFailure
+from umbod.core.connectors.sdk.setup.inspection import SdkConfigurationSnapshot, SdkSetupSnapshot, inspect_configuration
 from umbod.core.persistence import Database
 from umbod.proxies import Model
 
-from .portable_targets import TargetInspection, inspect_targets
+from .sdk_targets import TargetInspection, inspect_targets
 from .administrator.envelopes import OperationResult
 from .administrator.personal_oauth import OAuthOverview, UnavailableOAuthRead
 from .administrator.personal_oauth_operations import PersonalOAuthOperations
-from .connector_setup_contracts import DownstreamConfiguration, DownstreamReference, NativeReference, SetupContract, SetupRevision
+from .connector_setup_contracts import DownstreamConfiguration, DownstreamReference, SetupContract, SetupRevision
 
 
 class InspectNew(SetupContract):
@@ -62,29 +61,22 @@ class PersonalDownstreamSetup(_DownstreamSetup):
 type ExistingDownstreamSetup = SharedDownstreamSetup | PersonalDownstreamSetup
 
 
-class NativeSetup(SetupContract):
-    connector: NativeReference
-    revision: SetupRevision
-    configuration_saved: bool
-    fields: tuple[NativeField, ...]
-
-
-class PortableSetup(TargetInspection, SetupContract):
-    connector: PortableReference
+class SdkSetup(TargetInspection, SetupContract):
+    connector: SdkReference
     active_revision_id: UUID
     published: bool
     configuration_saved: bool
-    fields: tuple[ManagedConfigurationField, ...]
+    fields: tuple[SetupField, ...]
     missing_required_settings: tuple[str, ...]
 
 
 INSPECT_OUTPUT = OperationResult[Literal["inspect_new"], NewDownstreamSetup]
 
 
-def portable_setup(connector: PortableReference, snapshot: PortableSetupSnapshot) -> PortableSetup:
-    return PortableSetup(
+def sdk_setup(connector: SdkReference, snapshot: SdkSetupSnapshot) -> SdkSetup:
+    return SdkSetup(
         connector=connector, active_revision_id=snapshot.active_revision_id, published=snapshot.published,
-        configuration_saved=snapshot.configuration_saved, fields=snapshot.fields,
+        configuration_saved=snapshot.configuration_saved, fields=setup_fields(snapshot.fields),
         missing_required_settings=tuple(field.name for field in snapshot.fields if field.required and not snapshot.configuration_saved),
         **dict(inspect_targets(snapshot)),
     )
@@ -93,7 +85,6 @@ def portable_setup(connector: PortableReference, snapshot: PortableSetupSnapshot
 @dataclass(frozen=True)
 class ConnectorSetupInspector:
     database: Database
-    native: NativeSetupService
 
     def inspect_new(self, request: InspectNew) -> NewDownstreamSetup:
         return NewDownstreamSetup(
@@ -103,25 +94,13 @@ class ConnectorSetupInspector:
             header_types=("bearer", "basic", "custom"), oauth_modes=("personal",),
         )
 
-    async def portable[M: Model](self, identifier: UUID, bindings: BindingManagement[M]) -> PortableConfigurationSnapshot[M]:
+    async def sdk[M: Model](self, identifier: UUID, bindings: BindingManagement[M]) -> SdkConfigurationSnapshot[M]:
         return await inspect_configuration(self.database, identifier, bindings)
 
     async def existing(
-        self, connector: ConnectorReference, personal_oauth: PersonalOAuthOperations,
-    ) -> ExistingDownstreamSetup | NativeSetup | SetupFailure | Literal["personal_setup_changed"]:
-        if connector.connector_kind == "downstream_mcp":
-            return await self._downstream(DownstreamReference.model_validate(dict(connector)), personal_oauth)
-        native = await self.native.inspect(connector.connector_id)
-        if isinstance(native, SetupFailure):
-            return native
-        return NativeSetup(
-            connector=NativeReference.model_validate(dict(connector)), revision=native.revision,
-            configuration_saved=native.configuration_saved, fields=native.fields,
-        )
-
-    async def _downstream(
-        self, connector: DownstreamReference, personal_oauth: PersonalOAuthOperations,
+        self, reference: ConnectorReference, personal_oauth: PersonalOAuthOperations,
     ) -> ExistingDownstreamSetup | SetupFailure | Literal["personal_setup_changed"]:
+        connector = DownstreamReference.model_validate(dict(reference))
         snapshot = await inspect_downstream_setup(self.database, connector.connector_id)
         if isinstance(snapshot, SetupFailure):
             return snapshot

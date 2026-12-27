@@ -12,7 +12,7 @@ from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
     UnrestrictedConnectorTools,
 )
-from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolRecoveryResult
+from umbod.mcp.connectors.recovery import ConnectorToolRecoveryResult
 from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
 
 
@@ -131,6 +131,30 @@ async def test_sandbox_runtime_failure_preserves_completed_calls_and_printed_out
             sandbox.SuccessfulNestedConnectorCall(tool_name="fake_tool", arguments={}, result={"completed": True})
         ],
     )
+
+
+@pytest.mark.asyncio
+async def test_timeout_during_write_warns_against_replay_without_exposing_arguments() -> None:
+    sends = 0
+
+    async def write() -> ToolResult:
+        nonlocal sends
+        sends += 1
+        await asyncio.Event().wait()
+        raise AssertionError("Unexpected completion")
+
+    result = await sandbox.FastMcpMontyCodeModeAdapter(0.25).execute(
+        'fake_tool(value="private argument")', cast(ToolExposureRuntime, FakeRegistry(write)),
+        UnrestrictedConnectorTools(),
+    )
+
+    assert sends == 1
+    assert isinstance(result, sandbox.TimedOutCodeExecution)
+    assert "Operation state: unknown" in result.error
+    assert "inspect_before_retry" in result.error
+    assert "Do not retry automatically" in result.error
+    assert not result.nested_calls
+    assert "private argument" not in result.model_dump_json()
 
 
 @pytest.mark.asyncio

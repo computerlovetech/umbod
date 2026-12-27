@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
+  import { type ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
   import ConnectorCapabilities from '#lib/components/admin/connectors/ConnectorCapabilities.svelte';
   import Checkbox from '#lib/components/shared/Checkbox.svelte';
   import type { GroupPermissionsState } from './group-permissions-state.svelte';
@@ -14,9 +14,9 @@
 <fieldset disabled={state.saving} aria-labelledby={id}>
   <div class="heading">
     <h4 {id}>Capabilities <span>{picker.ratio(picker.all)}</span></h4>
-    <Checkbox inline id={`${id}-all`} label={`All ${picker.all.length} capabilities`}
-      {...picker.selection(picker.all)} disabled={state.saving}
-      onchange={(event: Event) => picker.set(picker.all, (event.currentTarget as HTMLInputElement).checked)} />
+      <Checkbox inline id={`${id}-all`} label={`All ${picker.all.length} capabilities`}
+        {...picker.selection(picker.all)} disabled={state.saving}
+        onchange={(event: Event) => picker.set(picker.all, (event.currentTarget as HTMLInputElement).checked)} />
   </div>
   <ConnectorCapabilities selected="tools" counts={{
     tools: picker.ratio(picker.groups.tools),

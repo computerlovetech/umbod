@@ -129,7 +129,7 @@ def test_sqlite_boundary_rejects_physical_business_dependencies(source: str, pat
         ("ConfiguredPersistenceRuntimeProvider(memory_config)", BUSINESS_PATH),
         ("create_configured_analytics_runtime(memory_config)", BUSINESS_PATH),
         ("query = Query(field='sqlite'); negative_path = 'missing.sqlite'", BUSINESS_PATH),
-        ("from umbod.mcp.connectors.native import SQLiteConnectorRuntimeStateReader; SQLiteConnectorRuntimeStateReader(registry, store, publications)", BUSINESS_PATH),
+        ("from application import SQLiteReportReader; SQLiteReportReader(store)", BUSINESS_PATH),
         ("cases = ['import sqlite3', 'SQLiteDatabase()']", BUSINESS_PATH),
         ("assert settings.connector_store.type == 'sqlite'", CONFIG_PATH),
         ("SQLiteConnectorStoreConfig(sqlite_path='db')", CONFIG_PATH),

@@ -100,7 +100,7 @@ async def serve_configured_mcp(
                     and settings.mcp_administrator.hosting == "separate"
                 ):
                     administrator = await build_administrator_app(
-                        settings, context.connector_runtime, config.persistence_runtime,
+                        settings, config.persistence_runtime,
                         telemetry=config.telemetry, api_base_url=context.api_base_url or "",
                     )
                     listeners.append(HttpListener(

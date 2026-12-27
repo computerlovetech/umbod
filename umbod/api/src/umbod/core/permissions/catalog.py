@@ -11,7 +11,6 @@ from umbod.core.capabilities import (
     CapabilityNotFoundError,
     CapabilityPublication,
     CapabilityReadiness,
-    NormalizedCapability,
 )
 from umbod.core.permissions.ports import AssignablePermissionCatalog
 
@@ -24,24 +23,19 @@ class CapabilityPermissionCatalog:
         publication: CapabilityPublication,
         activation: CapabilityActivation,
         readiness: CapabilityReadiness,
-        validate_connector_availability: bool,
-        validate_tool_availability: bool,
-        include_connector_without_tools: bool,
     ) -> None:
         self._capabilities = capabilities
         self._connector_kind = connector_kind
         self._publication = publication
         self._activation = activation
         self._readiness = readiness
-        self._validate_connector_availability = validate_connector_availability
-        self._validate_tool_availability = validate_tool_availability
-        self._include_connector_without_tools = include_connector_without_tools
 
     async def has_connector(self, connector_id: str) -> bool:
-        capabilities = await self._connector_capabilities(connector_id)
-        if not self._validate_connector_availability:
-            return bool(capabilities)
-        return any([await self._is_connector_ready(item.identity) for item in capabilities])
+        return any(
+            capability.identity.connector_kind == self._connector_kind
+            and capability.identity.connector_id == connector_id
+            for capability in await self._capabilities.list_capabilities()
+        )
 
     async def has_capability(self, capability: ConnectorCapabilityRef) -> bool:
         identity = CapabilityIdentity(
@@ -54,9 +48,7 @@ class CapabilityPermissionCatalog:
             await self._capabilities.resolve(identity)
         except CapabilityNotFoundError:
             return False
-        if not self._validate_tool_availability:
-            return True
-        return await self._is_assignable(identity)
+        return True
 
     async def list_assignable_targets(self) -> AssignablePermissionTargets:
         capabilities = await self._capabilities.list_capabilities()
@@ -76,7 +68,6 @@ class CapabilityPermissionCatalog:
                         read_only_hint=capability.read_only_hint,
                     )
                 )
-            if await self._include_connector(capability.identity.connector_id, capability_targets):
                 connector_targets[capability.identity.connector_id] = (
                     AssignableConnectorPermissionTarget(
                         connector_id=capability.identity.connector_id,
@@ -85,29 +76,6 @@ class CapabilityPermissionCatalog:
                     )
                 )
         return _targets(connector_targets, capability_targets)
-
-    async def _include_connector(
-        self,
-        connector_id: str,
-        capabilities: list[AssignableCapabilityPermissionTarget],
-    ) -> bool:
-        has_capability = any(item.connector_id == connector_id for item in capabilities)
-        return has_capability or (
-            self._include_connector_without_tools and await self.has_connector(connector_id)
-        )
-
-    async def _connector_capabilities(self, connector_id: str) -> tuple[NormalizedCapability, ...]:
-        return tuple(
-            capability
-            for capability in await self._capabilities.list_capabilities()
-            if capability.identity.connector_kind == self._connector_kind
-            and capability.identity.connector_id == connector_id
-        )
-
-    async def _is_connector_ready(self, identity: CapabilityIdentity) -> bool:
-        return await self._publication.is_published(identity) and await self._readiness.is_ready(
-            identity
-        )
 
     async def _is_assignable(self, identity: CapabilityIdentity) -> bool:
         return (

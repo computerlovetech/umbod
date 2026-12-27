@@ -19,7 +19,7 @@ If you ran [`umbod local serve`](../self-host/local.md), use the MCP URL printed
 
 **Check:** By default, the agent lists individual tools your group can access. For Deferred and Code Mode tools, use `search_tools`. Both modes share the same search results. Each match’s `executors` field tells the agent whether to use `execute_tool` or `execute_code`. Direct tools do not appear in search. See [connector discovery and execution](../reference/built-in-tools.md#connector-discovery-and-execution).
 
-The installer adds one Umbod MCP connection and two skills: `run-diagnostics` and `create-portable-connector`. Installation needs no system administrator rights and stores no credentials.
+The installer adds one Umbod MCP connection and two skills: `run-diagnostics` and `create-sdk-connector`. Installation needs no system administrator rights and stores no credentials.
 
 To build an integration, ask your agent something like “Build a Slack integration that sends direct and channel messages.” The skill reads the connected instance’s authoring guide. Authoring must be enabled and requires Umbod administrator access. If your deployment uses a separate administrator MCP endpoint, connect to it for authoring.
 

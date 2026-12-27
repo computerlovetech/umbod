@@ -7,7 +7,7 @@ description: "Owner-bound MCP transport with bounded protocol and network integr
 # Files
 
 - [__init__.py](./__init__.py) — Public module exports.
-- [Outbound MCP client](../../../../../infrastructure/mcp_client/README.md) — Personal session orchestration and live contract checks.
+- [Outbound MCP client](../../../../../infrastructure/mcp/client/README.md) — Personal session orchestration and live contract checks.
 - [http.py](./http.py) — HTTP client and pool bridge.
 - [inmemory.py](./inmemory.py) — Scripted transport adapter.
 - [network.py](./network.py) — Destination policy, DNS pinning, and TLS enforcement.

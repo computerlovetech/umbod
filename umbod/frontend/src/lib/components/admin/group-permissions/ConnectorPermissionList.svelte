@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isPortableGrant, type ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
+  import { isSdkGrant, type ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
   import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
   import ConnectorIcon from '#lib/components/domains/connectors/ConnectorIcon.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
@@ -25,29 +25,37 @@
     </Button>
   {/snippet}
   {#snippet detail(connector: ConnectorPermissionTarget)}
-    {@const inactiveCount = state.grantsEveryTool(connector.id) ? 0 : state.inactiveToolGrants(connector).length}
+    {@const inactiveCount = state.inactiveCapabilityGrants(connector).length}
     <span class="value">{state.grantedCapabilityCount(connector.id)}/{connector.capabilities.length + inactiveCount} granted</span>
   {/snippet}
   {#snippet actions(connector: ConnectorPermissionTarget)}
-    {@const granted = state.connectorIsGranted(connector.id)}
-    <div class="access">
-      <AdminToggle checked={granted} ariaLabel={`Access to ${connector.displayName}`} disabled={state.saving}
-        onchange={(event: Event) => state.setConnectorPermission(connector.id, (event.currentTarget as HTMLInputElement).checked)} />
-      <span>{granted ? 'Granted' : 'No access'}</span>
-    </div>
+    {#if isSdkGrant(connector.id)}
+      <span class="value">Per capability</span>
+    {:else}
+      {@const granted = state.connectorIsGranted(connector.id)}
+      <div class="access">
+        <AdminToggle checked={granted} ariaLabel={`Access to ${connector.displayName}`} disabled={state.saving}
+          onchange={(event: Event) => state.setConnectorPermission(connector.id, (event.currentTarget as HTMLInputElement).checked)} />
+        <span>{granted ? 'Granted' : 'No access'}</span>
+      </div>
+    {/if}
   {/snippet}
   {#snippet expandedContent(connector: ConnectorPermissionTarget)}
     <div id={panelId(connector)} hidden={state.expandedConnectorId !== connector.id}>
       {#if state.expandedConnectorId === connector.id}
         {@const granted = state.connectorIsGranted(connector.id)}
-        {@const portable = isPortableGrant(connector.id)}
-        {@const editable = granted || connector.personal || portable}
-        {@const inactive = state.inactiveToolGrants(connector)}
+        {@const sdk = isSdkGrant(connector.id)}
+        {@const editable = granted || connector.personal || sdk}
+        {@const inactive = state.inactiveCapabilityGrants(connector)}
         <div class="detail">
           {#if connector.description}<p>{connector.description}</p>{/if}
-          {#if portable}
-            <p>{state.grantsEveryTool(connector.id) ? 'Connector access includes all current and future tools.' : 'Individual selections grant only the selected tools.'}</p>
-          {:else if !granted}
+          {#if sdk && state.selectedConnectorIds.has(connector.id)}
+            <div class="heading">
+              <span>Inactive connector-wide grant</span>
+              <Button variant="secondary" disabled={state.saving} aria-label={`Revoke legacy grant for ${connector.displayName}`}
+                onclick={(): void => state.setConnectorPermission(connector.id, false)}>Revoke</Button>
+            </div>
+          {:else if !sdk && !granted}
             <p>{connector.personal ? 'Tool permissions do not grant connector access. Users need both to use active tools.' : 'Grant connector access to assign capabilities.'}</p>
           {/if}
           {#if editable && connector.capabilities.length}
@@ -56,11 +64,11 @@
             <p>No capabilities available</p>
           {/if}
           {#if inactive.length}
-            <h4>Inactive tools with saved permissions</h4>
-            {#each inactive as grant (grant.key)}
+            <h4>Inactive {sdk ? 'capabilities' : 'tools'} with saved permissions</h4>
+            {#each inactive as grant (`${grant.kind}:${grant.key}`)}
               <div class="heading">
-                <code>{grant.key}</code>
-                <Button variant="secondary" disabled={state.saving} aria-label={`Revoke ${grant.key} permission`}
+                <code>{sdk ? `${grant.kind}: ` : ''}{grant.key}</code>
+                <Button variant="secondary" disabled={state.saving} aria-label={`Revoke ${sdk ? `${grant.kind} ` : ''}${grant.key} permission`}
                   onclick={() => state.setCapabilityPermission(grant, false)}>Revoke</Button>
               </div>
             {/each}

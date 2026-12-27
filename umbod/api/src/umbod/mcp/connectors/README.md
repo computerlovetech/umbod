@@ -4,13 +4,15 @@ title: Connector MCP delivery
 description: Connector-kind discovery, invocation and runtime adapters for MCP delivery.
 ---
 
-# Native tools
+# Interactive uploads
 
-- [Invocation](./native/tools/invocation/README.md) — Argument preparation, execution admission and public failure adaptation.
-- [Runtime](./native/tools/runtime/README.md) — Tool exposure, discovery projections and lifecycle reconciliation.
-- [Native availability](./native/availability.py) — Separates discovery from execution checks for tools, prompts and resources.
-- [Connector runtime state](./native/runtime_state.py) — Reads local configuration and publication state and reconciles the tool registry.
-- [Public MCP composition](../public_app.py) — Wires native connector state and tool reconciliation into the MCP lifespan.
+- [File payloads](./file_app.py) — Strict file conversion and metadata-only approval evidence for managed uploads.
+
+# Shared delivery
+
+- [Approval](./approval.py) — Coordinates permission checks, human confirmation and recovery for invocations.
+- [Client notifications](./client_notifications.py) — Coalesces list-change notifications and manages delivery to open sessions.
+- [Public MCP composition](../public_app.py) — Composes public discovery, invocation and event listeners.
 
 # Downstream MCP
 
@@ -27,6 +29,6 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 - [Personal execution](./downstream_mcp/personal_runtime.py) — Rechecks mapped groups before owner-specific admission and credential retrieval.
 - [Personal recovery](./downstream_mcp/personal_recovery.py) — Safe connection links and authorization or inventory recovery errors.
 
-# Portable
+# SDK
 
-- [Managed tools](./portable/README.md) — Pinned portable tools exposed through authenticated direct listing, deferred execution and codemode.
+- [Managed capabilities](./sdk/README.md) — Pinned tools, interactive uploads, prompts and resources from both managed origins.

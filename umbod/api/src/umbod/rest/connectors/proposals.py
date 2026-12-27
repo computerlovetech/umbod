@@ -8,7 +8,6 @@ from pydantic import TypeAdapter
 
 from umbod.core.connectors.downstream_mcp.setup import ReprepareDownstreamSetup
 from umbod.core.connectors.downstream_mcp.setup_identity import SetupActor
-from umbod.core.connectors.native.setup import NativePending
 from umbod.core.connectors.proposals import ProposalKind, resolve_proposal_kind
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.core.persistence.runtime import PersistenceStartupError
@@ -25,14 +24,13 @@ from .downstream_mcp.errors import setup_conflict
 from .downstream_mcp.setup_approval import (
     DownstreamApproval, ReplacementApproval, UpdateApproval, get_downstream_approval, reprepare_downstream_update,
 )
-from .native import setup_routes as native
-from .portable import setup_routes as portable
-from .portable.dependencies import PortableAdministrationFactory
-from .portable.setup_dependencies import (
-    PortableSetupAccess, parse_setup_id, require_empty_body, require_portable_setup_access, require_setup_access,
+from .sdk import setup_routes as sdk
+from .sdk.dependencies import SdkAdministrationFactory
+from .sdk.setup_dependencies import (
+    ManagedAuthority, SdkSetupAccess, parse_setup_id, require_empty_body, require_managed_setup_access, require_setup_access,
 )
-from .portable.setup_errors import setup_not_found, setup_unavailable
-from .portable.setup_models import SetupApproval, SetupResponse
+from .sdk.setup_errors import setup_not_found, setup_unavailable
+from .sdk.setup_models import SetupApproval, SetupResponse
 from .review_shell import browser_shell, require_shell_navigation
 
 PROPOSALS_PREFIX = PERSONAL_OAUTH.prefix.removeprefix("/api/admin")
@@ -42,8 +40,8 @@ router = APIRouter(
 api = APIRouter(route_class=SubmissionRoute, dependencies=[Depends(require_setup_access)])
 ProposalId = Annotated[UUID, Depends(parse_setup_id)]
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]
-Review = native.Review | downstream.Review | SetupResponse
-Approval = native.NativeApproval | UpdateApproval | ReplacementApproval | SetupApproval
+Review = downstream.Review | SetupResponse
+Approval = UpdateApproval | ReplacementApproval | SetupApproval
 
 
 async def get_proposal_kind(identifier: ProposalId, factories: Factories) -> ProposalKind:
@@ -60,9 +58,10 @@ async def get_proposal_kind(identifier: ProposalId, factories: Factories) -> Pro
 
 async def require_proposal_access(
     kind: Annotated[ProposalKind, Depends(get_proposal_kind)], settings: SystemSettingsAccess,
+    identifier: ProposalId, factories: Factories, authority: ManagedAuthority,
 ) -> ProposalKind:
-    if kind == "portable":
-        await require_portable_setup_access(settings)
+    if kind == "sdk":
+        await require_managed_setup_access(identifier, settings, factories, authority)
     return kind
 
 
@@ -89,24 +88,23 @@ async def browser_review(
 
 @api.get("/{setup_id}", dependencies=[Depends(require_empty_body)])
 async def review_proposal(
-    identifier: ProposalId, kind: AuthorizedKind, actor: ReviewActor, native_setup: native.SetupAccess, factories: Factories,
-    downstream_setup: downstream.SetupAccess, portable_setup: PortableSetupAccess, cipher: native.ConfigurationCipher,
+    identifier: ProposalId, kind: AuthorizedKind, actor: ReviewActor, factories: Factories,
+    downstream_setup: downstream.SetupAccess, sdk_setup: SdkSetupAccess,
 ) -> Review:
-    if kind == "native":
-        return native.review(await native_setup.browser_review(identifier, cipher))
     if kind == "downstream_mcp":
         return downstream.human_review(await downstream_setup.browser_review(identifier, actor=actor), factories)
-    return portable.review(await portable_setup.status_by_id(identifier))
+    return sdk.review(await sdk_setup.status_by_id(identifier))
 
 
-PortableApproval = Callable[[], Awaitable[SetupResponse]]
+SdkApproval = Callable[[], Awaitable[SetupResponse]]
 
 
-def get_portable_approval(
-    identifier: ProposalId, request: Request, setup: PortableSetupAccess, administration: PortableAdministrationFactory,
-) -> PortableApproval:
+def get_sdk_approval(
+    identifier: ProposalId, request: Request, setup: SdkSetupAccess, administration: SdkAdministrationFactory,
+    authority: ManagedAuthority,
+) -> SdkApproval:
     async def approve() -> SetupResponse:
-        return await portable.approve_portable_setup(identifier, request, setup, await administration())
+        return await sdk.approve_sdk_setup(identifier, request, setup, await administration(), authority)
 
     return approve
 
@@ -130,32 +128,24 @@ async def reprepare_proposal(
     }}}},
 })
 async def approve_proposal(
-    identifier: ProposalId, kind: AuthorizedKind, request: Request,
-    native_setup: native.SetupAccess, cipher: native.ConfigurationCipher,
+    identifier: ProposalId, kind: AuthorizedKind,
     approve_downstream: Annotated[DownstreamApproval, Depends(get_downstream_approval)],
-    approve_portable: Annotated[PortableApproval, Depends(get_portable_approval)],
+    approve_sdk: Annotated[SdkApproval, Depends(get_sdk_approval)],
 ) -> Review | SaveResult:
-    if kind == "native":
-        return await native.approve_native_setup(identifier, request, native_setup, cipher)
     if kind == "downstream_mcp":
         return await approve_downstream(identifier)
-    return await approve_portable()
+    return await approve_sdk()
 
 
 @api.post("/{setup_id}/cancel")
 async def cancel_proposal(
-    identifier: ProposalId, kind: AuthorizedKind, actor: ReviewActor, request: Request, native_setup: native.SetupAccess,
-    downstream_setup: downstream.SetupAccess, portable_setup: PortableSetupAccess,
+    identifier: ProposalId, kind: AuthorizedKind, actor: ReviewActor, request: Request,
+    downstream_setup: downstream.SetupAccess, sdk_setup: SdkSetupAccess,
 ) -> Review:
     await require_empty_body(request)
-    if kind == "native":
-        cancelled = await native_setup.cancel(identifier)
-        if isinstance(cancelled, NativePending):
-            raise setup_unavailable()
-        return native.review(cancelled)
     if kind == "downstream_mcp":
         return downstream.review(await downstream_setup.cancel(identifier, actor=actor))
-    return portable.review(await portable_setup.cancel(identifier))
+    return sdk.review(await sdk_setup.cancel(identifier))
 
 
 router.include_router(api)

@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -37,11 +36,11 @@ Replacement = tuple[TestClient, str, dict[str, object]]
 
 
 @pytest.fixture
-def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Workspace]:
-    settings = create_catalogue_settings(tmp_path, monkeypatch, True)
+def workspace(monkeypatch: pytest.MonkeyPatch) -> Iterator[Workspace]:
+    settings = create_catalogue_settings(True)
     origin = settings.endpoints.site_base_url
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = create_app_with_dependency_factories(factories, admin_verifier=WorkspaceVerifier())
     admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
     monkeypatch.setattr(review_host, "browser_html", browser_html)

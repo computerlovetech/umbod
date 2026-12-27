@@ -9,13 +9,13 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [group-permissions-components.test.ts](./group-permissions-components.test.ts) — Permission workspace presentation tests.
 - [group-permissions-catalogue.dom.test.ts](./group-permissions-catalogue.dom.test.ts) — Mounted catalogue updates and named unavailable-grant removal, save and failure interactions.
 - [group-permissions-loader.ts](./group-permissions-loader.ts) — Selected group grant snapshots, assignable targets and display-only connector inventory.
-- [group-permissions-state.svelte.ts](./group-permissions-state.svelte.ts) — Connector grant drafts, eligibility and named unavailable-grant projections.
+- [group-permissions-state.svelte.ts](./group-permissions-state.svelte.ts) — Drafts for connector grants and explicit SDK capability selections, eligibility and unavailable-grant projections.
 - [group-permissions-state.test.ts](./group-permissions-state.test.ts) — Group selection, exact grant eligibility, metadata fallback and disposal fencing tests.
 - [GroupPermissionsManager.svelte](./GroupPermissionsManager.svelte) — Expandable connector grants and permission save controls.
 - [GroupExposureView.svelte](./GroupExposureView.svelte) — Group mode selection, defaults and overrides for built-in providers and connector tools.
 - [group-exposure-state.svelte.ts](./group-exposure-state.svelte.ts) — Independent override drafts, connector batch saves and revision-checked built-in writes.
 - [group-exposure.dom.test.ts](./group-exposure.dom.test.ts) — Mode eligibility, group switching, inheritance, policy preservation and partial saves.
-- [ConnectorPermissionList.svelte](./ConnectorPermissionList.svelte) — Expandable record list with capability counts, access switches and inactive grants.
+- [ConnectorPermissionList.svelte](./ConnectorPermissionList.svelte) — Expandable grants with individual capability selection instead of connector access for managed SDK connectors.
 - [ConnectorCapabilityPicker.svelte](./ConnectorCapabilityPicker.svelte) — Connector-wide selection and counted Tools, Prompts and Resources tabs.
 - [CapabilityInventory.svelte](./CapabilityInventory.svelte) — Search, filtered bulk selection and individual grants for the current tab.
 - [connector-capability-picker.svelte.ts](./connector-capability-picker.svelte.ts) — Category membership, selection summaries and search matching.

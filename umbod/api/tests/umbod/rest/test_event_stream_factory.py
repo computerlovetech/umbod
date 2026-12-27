@@ -15,7 +15,7 @@ def test_rest_factory_selects_database_stream_for_http_transport() -> None:
         mcp=McpConfig(messaging_transport='http'),
         connector_store=InMemoryConnectorStoreConfig(),
     )
-    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
     assert isinstance(factories.event_stream.create(), DatabaseEventStream)
 
 
@@ -29,7 +29,7 @@ async def test_rest_factory_selects_shared_runtime_stream_for_sql_transport() ->
         runtime = create_inmemory_runtime()
         resources.push_async_callback(runtime.shutdown)
         await runtime.readiness.ensure_ready()
-        factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+        factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
         stream = factories.event_stream.create()
         resources.push_async_callback(stream.close)
         appended = await stream.append(

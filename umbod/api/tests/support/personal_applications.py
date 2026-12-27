@@ -8,5 +8,5 @@ from umbod.rest.main import create_app_with_dependency_factories
 
 
 def personal_application(settings: AppConfig, runtime: PersistenceRuntime, verifier: JwtVerifier) -> FastAPI:
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     return create_app_with_dependency_factories(factories, user_verifier=verifier)

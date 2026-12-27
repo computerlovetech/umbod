@@ -7,7 +7,6 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 from contextlib import AsyncExitStack
 from ssl import SSLContext
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 import httpx2
 import jwt
@@ -15,7 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastmcp import Client, FastMCP
 
-from tests.umbod.infrastructure.mcp_client.client_fakes import FastMcpClient
+from tests.umbod.infrastructure.mcp.client.client_fakes import FastMcpClient
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.tools import ToolResult
 from starlette.applications import Starlette
@@ -23,7 +22,6 @@ from umbod.config import AppConfig, McpConfig
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, ProbeCapabilities, ScriptedDownstreamMcpProbe
 from umbod.core.permissions import ConnectorToolRef
 from umbod.core.permissions.domain import CapabilityPermissionUpdate, UpdateGroupPermissionsRequest
-from tests.mcp_fixtures import empty_connector_plugins
 from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_permissions import permission_grants
 from umbod.mcp import public_app
@@ -73,11 +71,6 @@ class DownstreamHttpJourney:
         self.downstream = downstream
         self.context = context
 
-    def grant_permissions(self) -> None:
-        for group_id in ('engineering', 'test', self.context.settings.mcp.test_user_group):
-            self.context.group_permission_runtime_state.grant_connector(group_id, self.connector_id)
-            self.context.group_permission_runtime_state.grant_tool(group_id, self.connector_id, TOOL_NAME)
-
     def transport(self) -> StreamableHttpTransport:
         asgi_transport = httpx2.ASGITransport(app=self.app)
 
@@ -92,13 +85,9 @@ async def _grant_permission(database: Database, connector_id: str) -> None:
     store = await create_group_permission_store(database)
     await store.update_group_permissions(permission_grants(group_id='engineering', connector_ids=(connector_id,), capabilities=(ConnectorToolRef(connector_id, TOOL_NAME).as_capability(),)))
 
-async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime_resources: AsyncExitStack) -> DownstreamHttpJourney:
-    availability_path = tmp_path / 'connector-availability.json'
-    availability_path.write_text('{"connectors": []}', encoding='utf-8')
-    monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
+async def _build_journey(monkeypatch: pytest.MonkeyPatch, runtime_resources: AsyncExitStack) -> DownstreamHttpJourney:
     token = jwt.encode({'sub': 'engineer@example.test', 'email': 'engineer@example.test', 'groups': ['engineering']}, key='', algorithm='none')
     settings = _settings(token)
-    monkeypatch.setattr(public_app, "load_connector_plugins", empty_connector_plugins)
     configured = await public_app.load_configured_public_app_config(settings)
     runtime_resources.push_async_callback(configured.persistence_runtime.shutdown)
     base = configured.persistence_runtime
@@ -111,7 +100,7 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     probe = ScriptedDownstreamMcpProbe((ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=(capability,)), endpoint_url='https://downstream.example.test/mcp'),))
     admin_runtime = AppPersistenceRuntime(database=base.database, readiness=base.readiness)
     admin_factories = ConnectorApiDependencyFactories.from_settings(
-        APISettings.model_validate(settings.model_dump()), admin_runtime, [],
+        APISettings.model_validate(settings.model_dump()), admin_runtime,
     )
     admin_app = create_app_with_dependency_factories(admin_factories)
     mounted_admin = next((route.app for route in admin_app.routes if route.path == '/api/admin'))
@@ -133,7 +122,7 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     assert enabled.status_code == 200
     await _grant_permission(base.database, connector_id)
     downstream = DeterministicDownstream()
-    monkeypatch.setattr('umbod.infrastructure.mcp_client.shared_connection.create_shared_mcp_client', downstream.connect)
+    monkeypatch.setattr('umbod.infrastructure.mcp.client.shared_connection.create_shared_mcp_client', downstream.connect)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     downstream_client_factory = await create_configured_downstream_client_factory(
         settings, base.database, ciphers=ciphers,
@@ -142,10 +131,9 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     return DownstreamHttpJourney(await public_app.build_starlette_app(context), token, admin, connector_id, downstream, context)
 
 @pytest.mark.asyncio
-async def test_admin_registered_downstream_tool_roundtrips_through_public_mcp_http(runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    journey = await _build_journey(tmp_path, monkeypatch, runtime_resources)
+async def test_admin_registered_downstream_tool_roundtrips_through_public_mcp_http(runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch) -> None:
+    journey = await _build_journey(monkeypatch, runtime_resources)
     async with journey.app.router.lifespan_context(journey.app):
-        journey.grant_permissions()
         async with Client(journey.transport()) as client:
             tools = await client.list_tools()
             result = await client.call_tool('Deterministic_downstream_lookup_record', {'record_id': 7})
@@ -158,11 +146,10 @@ async def test_admin_registered_downstream_tool_roundtrips_through_public_mcp_ht
     assert DOWNSTREAM_TEST_BEARER not in repr((tools, result))
 
 @pytest.mark.asyncio
-async def test_downstream_validation_failure_reaches_the_public_mcp_client(runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    journey = await _build_journey(tmp_path, monkeypatch, runtime_resources)
+async def test_downstream_validation_failure_reaches_the_public_mcp_client(runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch) -> None:
+    journey = await _build_journey(monkeypatch, runtime_resources)
     journey.downstream.fail = True
     async with journey.app.router.lifespan_context(journey.app):
-        journey.grant_permissions()
         async with Client(journey.transport()) as client:
             result = await client.call_tool('Deterministic_downstream_lookup_record', {'record_id': 7}, raise_on_error=False)
             tools_after_failure = {tool.name for tool in await client.list_tools()}
@@ -176,9 +163,9 @@ async def test_downstream_validation_failure_reaches_the_public_mcp_client(runti
 @pytest.mark.usefixtures('paused_event_delivery')
 @pytest.mark.asyncio
 async def test_downstream_grant_revoked_during_approval_blocks_dispatch(
-    runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    journey = await _build_journey(tmp_path, monkeypatch, runtime_resources)
+    journey = await _build_journey(monkeypatch, runtime_resources)
     policy = await journey.admin.patch(
         f'/api/admin/connectors/downstream_mcp/{journey.connector_id}/capabilities?include=tools',
         json={"operations": [invocation_policy(TOOL_NAME, "ask", 0)]},
@@ -196,7 +183,6 @@ async def test_downstream_grant_revoked_during_approval_blocks_dispatch(
         return {'value': True}
 
     async with journey.app.router.lifespan_context(journey.app):
-        journey.grant_permissions()
         async with Client(journey.transport(), elicitation_handler=revoke_and_approve) as client:
             result = await client.call_tool(
                 'Deterministic_downstream_lookup_record', {'record_id': 7}, raise_on_error=False,
@@ -208,15 +194,14 @@ async def test_downstream_grant_revoked_during_approval_blocks_dispatch(
 
 @pytest.mark.parametrize('approved', [False, True], ids=['rejected', 'accepted'])
 @pytest.mark.asyncio
-async def test_admin_ask_policy_controls_downstream_http_invocation(runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved: bool) -> None:
-    journey = await _build_journey(tmp_path, monkeypatch, runtime_resources)
+async def test_admin_ask_policy_controls_downstream_http_invocation(runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch, approved: bool) -> None:
+    journey = await _build_journey(monkeypatch, runtime_resources)
     policy = await journey.admin.patch(f'/api/admin/connectors/downstream_mcp/{journey.connector_id}/capabilities?include=tools', json={"operations": [invocation_policy(TOOL_NAME, "ask", 0)]})
     assert policy.status_code == 200
 
     async def approval_handler(message: str, *_args: object) -> dict[str, bool]:
         return {'value': approved}
     async with journey.app.router.lifespan_context(journey.app):
-        journey.grant_permissions()
         async with Client(journey.transport(), elicitation_handler=approval_handler) as client:
             result = await client.call_tool('Deterministic_downstream_lookup_record', {'record_id': 7}, raise_on_error=False)
     assert result.is_error is not approved

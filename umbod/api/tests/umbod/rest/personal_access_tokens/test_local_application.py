@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -38,12 +37,7 @@ class LocalApi:
 
 
 @pytest.fixture
-def local_api(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[LocalApi]:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def local_api() -> Iterator[LocalApi]:
     settings = AppConfig(
         runtime={"profile": "local", "auth": "dev"},
         rest={"metrics_enabled": False},
@@ -56,7 +50,7 @@ def local_api(
         otlp_receiver=OtlpReceiverConfig(enabled=True),
     )
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = create_app_with_dependency_factories(factories)
     collector = FastAPI()
     install_telemetry_receiver(collector, settings)

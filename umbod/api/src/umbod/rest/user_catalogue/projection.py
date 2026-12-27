@@ -47,14 +47,13 @@ def unavailable_provider_tools(
 ) -> frozenset[CapabilityNameKey]:
     blocked: set[CapabilityNameKey] = set()
     for identity in names:
-        source, connector_id, kind, key = identity
+        _, connector_id, kind, key = identity
         if kind != "tool":
             continue
         policy = policies.get(f"connector:{connector_id}", inherited)
         target = ConnectorCapabilityRef(connector_id, "tool", key)
         granting_groups = frozenset(
-            grant.group_id for grant in grants
-            if target in grant.capabilities or (source == "portable" and connector_id in grant.connector_ids)
+            grant.group_id for grant in grants if target in grant.capabilities
         )
         exposure = policy.effective(granting_groups)
         if exposure.searchable:

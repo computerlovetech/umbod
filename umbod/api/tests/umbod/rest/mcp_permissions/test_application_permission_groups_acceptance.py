@@ -1,23 +1,22 @@
-import json
 from dataclasses import dataclass
-from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Literal, Protocol
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.support.capability_operations import activate
+from tests.umbod.rest.mcp_permissions.assignable_support import discover_shared_tools
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.connector_permissions import connector_permissions_from_assignments, permission_grants
-from tests.support.connector_plugins import TestConnectorPlugin
 from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
 from umbod.core.permissions.domain import (
     ConnectorToolRef,
     GroupPermissionSet,
     UpdateGroupPermissionsRequest,
 )
-from umbod.rest.main import create_app
+from tests.persistence_runtime import create_inmemory_runtime
+from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.main import create_app, create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 
 
@@ -294,8 +293,9 @@ def registry_dsl(admin_driver: FastApiPermissionGroupDriver) -> ApplicationPermi
 @pytest.fixture
 def dsl(
     registry_dsl: ApplicationPermissionGroupsDsl, admin_driver: FastApiPermissionGroupDriver,
+    admin_factories: ConnectorApiDependencyFactories,
 ) -> ApplicationPermissionGroupsDsl:
-    _provision_assignable_test_connector(admin_driver.client)
+    discover_shared_tools(admin_driver.client, admin_factories.persistence_runtime)
     return registry_dsl
 
 
@@ -341,11 +341,19 @@ def test_registering_an_empty_group_value_is_rejected(registry_dsl: ApplicationP
 
 
 def test_non_admin_cannot_register_or_delete_permission_groups(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    authorization = _create_non_admin_driver(tmp_path, monkeypatch)
-    assert authorization.non_admin_can_register_permission_group("future-team") is False
-    assert authorization.non_admin_can_delete_permission_group("future-team") is False
+    settings = APISettings(
+        admin_authentication={
+            "mode": "jwt", "jwt_header_name": "X-Forwarded-Access-Token",
+            "jwks_url": "https://identity.example.com/.well-known/jwks.json",
+            "membership_claim": "groups", "required_membership": "umbod-admins",
+        },
+        connector_store={"type": "inmemory"},
+    )
+    with TestClient(create_app(settings=settings)) as client:
+        authorization = FastApiPermissionGroupAuthorizationDriver(client)
+        assert authorization.non_admin_can_register_permission_group("future-team") is False
+        assert authorization.non_admin_can_delete_permission_group("future-team") is False
 
 
 def test_mcp_runtime_reflects_group_permission_changes_without_backend_restart(
@@ -365,65 +373,15 @@ def test_deleting_one_empty_group_does_not_affect_other_groups(
 
 
 @pytest.fixture
-def admin_driver(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> FastApiPermissionGroupDriver:
-    client = _create_client(
-        tmp_path,
-        monkeypatch,
-        APISettings(
-            admin_authentication={"mode": "simulation", "simulated_admin": True},
-            connector_store={"type": "inmemory"},
-        ),
+def admin_factories() -> ConnectorApiDependencyFactories:
+    settings = APISettings(
+        admin_authentication={"mode": "simulation", "simulated_admin": True},
+        connector_store={"type": "inmemory"},
     )
-    return FastApiPermissionGroupDriver(client)
+    return ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
 
 
-def _create_non_admin_driver(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> FastApiPermissionGroupAuthorizationDriver:
-    return FastApiPermissionGroupAuthorizationDriver(
-        _create_client(
-            tmp_path,
-            monkeypatch,
-            APISettings(
-                admin_authentication={
-                    "mode": "jwt",
-                    "jwt_header_name": "X-Forwarded-Access-Token",
-                    "jwks_url": "https://identity.example.com/.well-known/jwks.json",
-                    "membership_claim": "groups",
-                    "required_membership": "umbod-admins",
-                },
-                connector_store={"type": "inmemory"},
-            ),
-        )
-    )
-
-
-def _create_client(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: APISettings
-) -> TestClient:
-    availability_path = tmp_path / "connector-availability.json"
-    availability_path.write_text(json.dumps({"connectors": [{"id": "test"}]}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
-    return TestClient(
-        create_app(settings=settings, connector_registrations=[TestConnectorPlugin.registration()])
-    )
-
-
-def _provision_assignable_test_connector(client: TestClient) -> None:
-    client.put(
-        "/api/admin/connectors/native/test/configuration",
-        json={
-            "configuration": {
-                "instance_name": "Demo",
-                "api_key": "test-key",
-                "default_response": "Hello from test connector",
-            }
-        },
-    )
-    client.post("/api/admin/connectors/native/test/publish")
-    client.patch(
-        "/api/admin/connectors/native/test/capabilities?include=tools",
-        json={"operations": [activate("tool", "echo", "enabled")]},
-    )
+@pytest.fixture
+def admin_driver(admin_factories: ConnectorApiDependencyFactories) -> Iterator[FastApiPermissionGroupDriver]:
+    with TestClient(create_app_with_dependency_factories(admin_factories)) as client:
+        yield FastApiPermissionGroupDriver(client)

@@ -3,7 +3,6 @@ from psycopg_pool import PoolTimeout
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery, personal_policies
 from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
-from umbod.core.capabilities.tools.names import PublicToolIdentity
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUnitOfWorkService, no_downstream_connector_mutation_fault, utc_clock
 from umbod.mcp.signals import SignalToolExecutionPipelineFactory
 from tests.umbod.mcp.connectors.downstream_mcp.signal_support import invocation_signals
@@ -27,16 +26,16 @@ from umbod.core.activation import ActivationStatus
 from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, ConnectorUnhealthy, DiscoveredPrompt, DiscoveredToolWithoutOutputSchema, DiscoveryFailed, DiscoveryResult, DiscoverySucceeded, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionList, ConnectorHealthFound, ConnectorIdQuery, ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential, ToolCatalogFound
 from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
-from umbod.mcp.connectors.native.tools import install_tool_list_changed_notifier
+from umbod.mcp.connectors.client_notifications import install_tool_list_changed_notifier
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime
 from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider
-from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier, NativeCapabilityProjection
+from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier, DownstreamCapabilityProjection
 from umbod.mcp.connectors.downstream_mcp.coordinator import DownstreamDiscoveryAdapters, DownstreamDiscoveryCoordinator, DownstreamDiscoveryCoordinatorOptions, DownstreamDiscoveryStores, create_downstream_discovery_coordinator
 from tests.support import InMemoryMcpMetricsRecorder
 from tests.support.application_failures import CapturingApplicationFailures
 from fastmcp import Client, FastMCP
 
-from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from tests.umbod.infrastructure.mcp.client.client_fakes import wrap_proxy_client
 from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.client.messages import MessageHandler
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
@@ -131,8 +130,8 @@ class CoordinatorFixture:
         self.unit_of_work = DownstreamConnectorUnitOfWorkService(database, AuthenticatedTextCipher("test-key"), no_downstream_connector_mutation_fault, utc_clock)
         self.coordinator = self.build_coordinator(self, self.notifier, maximum_concurrency, refresh_interval_seconds)
 
-    def build_coordinator(self, native_capabilities: NativeCapabilityProjection, notifier: CapabilityListChangeNotifier, maximum_concurrency: int, refresh_interval_seconds: float) -> DownstreamDiscoveryCoordinator:
-        return create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=self.definitions, catalogs=self.catalogs, activations=self.activations, publishing=self.publishing, unit_of_work=self.unit_of_work), DownstreamDiscoveryAdapters(discovery=self.discovery, notifier=notifier, native_capabilities=native_capabilities, monotonic_clock=self.clock, random_source=lambda : 1.0, identity_source=self, application_failures=self.application_failures), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=refresh_interval_seconds, maximum_concurrency=maximum_concurrency, jitter_ratio=0.25, maximum_backoff_seconds=max(40, refresh_interval_seconds)))
+    def build_coordinator(self, downstream_capabilities: DownstreamCapabilityProjection, notifier: CapabilityListChangeNotifier, maximum_concurrency: int, refresh_interval_seconds: float) -> DownstreamDiscoveryCoordinator:
+        return create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=self.definitions, catalogs=self.catalogs, activations=self.activations, publishing=self.publishing, unit_of_work=self.unit_of_work), DownstreamDiscoveryAdapters(discovery=self.discovery, notifier=notifier, downstream_capabilities=downstream_capabilities, monotonic_clock=self.clock, random_source=lambda : 1.0, application_failures=self.application_failures), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=refresh_interval_seconds, maximum_concurrency=maximum_concurrency, jitter_ratio=0.25, maximum_backoff_seconds=max(40, refresh_interval_seconds)))
 
     @classmethod
     async def create(cls, maximum_concurrency: int=2, refresh_interval_seconds: float=10) -> 'CoordinatorFixture':
@@ -140,10 +139,7 @@ class CoordinatorFixture:
         activations = await create_capability_activation_store(database)
         return cls(database, activations, maximum_concurrency, refresh_interval_seconds)
 
-    async def identities(self) -> tuple[PublicToolIdentity, ...]:
-        return ()
-
-    async def native_capability_projection(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
+    async def downstream_capability_projection(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
         prompts: list[object] = []
         resources: list[object] = []
         for definition in (await self.definitions.list()).definitions:
@@ -616,7 +612,7 @@ async def test_manual_refresh_rejects_mismatched_results_without_changing_the_ca
     fixture = await CoordinatorFixture.create()
     await fixture.add("weather")
     queries = DownstreamConnectorQueries(fixture.definitions, fixture.credentials, fixture.catalogs, fixture.health, fixture.publishing)
-    lifecycle = DownstreamConnectorCatalogLifecycle(fixture.discovery, fixture.unit_of_work, queries, fixture)
+    lifecycle = DownstreamConnectorCatalogLifecycle(fixture.discovery, fixture.unit_of_work, queries)
     await lifecycle.refresh("weather")
     query = ConnectorIdQuery(connector_id="weather")
     before = await fixture.catalogs.get(query)
@@ -657,7 +653,7 @@ async def test_probe_admission_rejects_obsolete_credentials_catalog_and_failure(
     fixture.discovery.results["weather"].append(_success("weather", "stale") if result_kind == "success" else _failure("weather"))
     queries = DownstreamConnectorQueries(fixture.definitions, fixture.credentials, fixture.catalogs, fixture.health, fixture.publishing)
     lifecycle = DownstreamConnectorCatalogLifecycle(
-        fixture.discovery, fixture.unit_of_work, queries, fixture,
+        fixture.discovery, fixture.unit_of_work, queries,
     )
     task = asyncio.create_task(lifecycle.refresh("weather") if entrypoint == "manual" else fixture.coordinator.refresh_connector("weather"))
     await fixture.discovery.started.wait()
@@ -666,7 +662,7 @@ async def test_probe_admission_rejects_obsolete_credentials_catalog_and_failure(
     if concurrent_change == "reauthorization":
         await fixture.unit_of_work.replace(ReplaceDownstreamConnectorAggregate(
             expected_generation=await fixture.unit_of_work.configuration_generation("weather"),
-            native_identities=(), definition=definition,
+            definition=definition,
             credential=ReplaceCredential(credential=StaticBearerCredentialState(connector_id="weather", bearer_token="new-secret")),
             catalog=ReplaceCatalog(snapshot=current), health=ReplaceHealth(health=health),
             activation=PreserveActivation(), publication=PreservePublication(),
@@ -674,7 +670,7 @@ async def test_probe_admission_rejects_obsolete_credentials_catalog_and_failure(
     else:
         await fixture.unit_of_work.apply_discovery(ApplyDiscoveredCatalog(
             admission=await fixture.unit_of_work.admit_discovery("weather"),
-            native_identities=(), connector_id="weather", catalog=current,
+            connector_id="weather", catalog=current,
             health=health, operation_names=("current",),
         ))
     events_before = await fixture.events.list_after(0, 100)

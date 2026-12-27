@@ -15,7 +15,7 @@ from .models import (
     SettingsSource,
     SystemSettings,
     UpdateMcpFilesystemSettings,
-    UpdatePortableConnectorSettings,
+    UpdateSdkConnectorSettings,
     UpdateSystemSettings,
 )
 from .ports import SettingsNotConfigured, SystemSettingsReader, SystemSettingsWriter
@@ -39,7 +39,7 @@ __all__ = [
     "SystemSettingsService",
     "SystemSettingsWriter",
     "UpdateMcpFilesystemSettings",
-    "UpdatePortableConnectorSettings",
+    "UpdateSdkConnectorSettings",
     "UpdateSystemSettings",
     "create_system_settings_service",
     "create_system_settings_service_with_defaults",

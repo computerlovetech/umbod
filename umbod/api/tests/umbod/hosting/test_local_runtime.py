@@ -9,7 +9,7 @@ from secrets import token_urlsafe
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx2
 import pytest
@@ -22,7 +22,7 @@ from mcp.types import TextResourceContents
 from pytest import MonkeyPatch
 
 from tests.support.personal_oauth_setup import SuccessfulSetupProvider, install_setup_provider
-from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from tests.umbod.infrastructure.mcp.client.client_fakes import wrap_proxy_client
 from umbod.config import AppConfig, defaults
 from umbod.mcp import runtime_adapters
 from umbod.core.connectors.downstream_mcp.adapters.icon_discovery import FaviconDiscoveringMcpProbe
@@ -32,18 +32,19 @@ from umbod.core.connectors.downstream_mcp.endpoint_access import (
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, ProbeCapabilities
 from umbod.core.mcp_registry import RegistryEndpoint, RegistryPage, RegistryServer
 from umbod.mcp.administrator import composition
-from umbod.core.identity.portable import managed_id_from_permission_id
+from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
+from umbod.core.identity.sdk import managed_id_from_permission_id
 from umbod.hosting import create_rest_app
 from umbod.hosting.local import runtime as local_runtime
 from umbod.hosting.servers import mcp as mcp_server
 from umbod.hosting.frontend import mount_frontend
 from umbod.hosting.transport.listeners import HttpListener, ListenerStartup
-from umbod.hosting.local.runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
+from umbod.hosting.local.runtime import configure_local_runtime, serve_local_runtime
 from umbod.hosting.local.sockets import LOOPBACK, LocalBinding, LocalPort, reserve_local_sockets
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES
 from umbod.mcp.filesystem.nodes.links import FILE_RESOURCE_TEMPLATE
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.sdk_draft_names import SDK_DRAFT_TOOL_NAMES
 
 
 _FILESYSTEM = "/api/me/filesystem"
@@ -53,6 +54,7 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text("UMBOD_OTLP_ENABLED=true\n", encoding="utf-8")
     monkeypatch.setenv("UMBOD_PROFILE", "production")
+    monkeypatch.setenv("UMBOD_INSTALLED_CONNECTORS", '{"generation":1,"packages":[]}')
     monkeypatch.setenv("UMBOD_PUBLIC_SITE_ORIGIN", "https://shared.example.com")
     monkeypatch.setenv("UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED", "false")
     monkeypatch.setenv("UMBOD_MCP_ADMINISTRATOR_HOSTING", "separate")
@@ -61,6 +63,7 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
         tmp_path / "state", ui_port=28000, mcp_port=28001, access_log_enabled=False, log_level="warning",
     )
 
+    assert settings.installed_connectors is None
     assert settings.runtime.auth == "dev"
     assert settings.endpoints.site_base_url == "http://127.0.0.1:28000"
     assert settings.endpoints.mcp_base_url == "http://127.0.0.1:28001"
@@ -81,15 +84,11 @@ def test_local_runtime_preserves_the_requested_log_level(tmp_path: Path, log_lev
 
 
 @pytest.mark.asyncio
-async def test_packaged_local_rest_profile_matches_verified_mcp_identity(
-    tmp_path: Path, monkeypatch: MonkeyPatch,
-) -> None:
+async def test_packaged_local_rest_profile_matches_verified_mcp_identity(tmp_path: Path) -> None:
     settings = configure_local_runtime(
         tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False, log_level="warning",
     )
-    deployment = prepare_local_connectors(tmp_path)
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
-    app = create_rest_app(settings, connector_registrations=[], admin_verifier=None, oauth_service=None)
+    app = create_rest_app(settings, admin_verifier=None, oauth_service=None)
     provider = MCPAuthProviderFactory().create(settings)
     assert provider is not None
 
@@ -120,8 +119,6 @@ async def test_local_mcp_exposes_administrator_tools_on_the_existing_endpoint(
     settings = configure_local_runtime(
         tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False, log_level="warning",
     )
-    deployment = prepare_local_connectors(tmp_path)
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
 
     async def serve(
         listeners: tuple[HttpListener, ...], stopping: asyncio.Event, *, listener_startup: ListenerStartup,
@@ -184,7 +181,6 @@ async def _running_local_http_runtime(
             settings = configure_local_runtime(
                 data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled=False, log_level="warning",
             )
-            monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(prepare_local_connectors(data_dir)))
 
             def mount(app: FastAPI) -> None:
                 admin = next(route.app for route in app.routes if getattr(route, "path", "") == "/api/admin")
@@ -273,27 +269,27 @@ async def _set_switch(rest: httpx2.AsyncClient, path: str, revision: str, enable
     return updated["revision"]
 
 
-_PORTABLE_SETTINGS = "/api/admin/system-settings/portable-connectors"
+_SDK_SETTINGS = "/api/admin/system-settings/sdk-connectors"
 
 
-async def _disable_portable_authoring(rest: httpx2.AsyncClient) -> None:
-    current = (await rest.get(_PORTABLE_SETTINGS)).raise_for_status().json()
-    await _set_switch(rest, _PORTABLE_SETTINGS, current["revision"], False)
+async def _disable_sdk_authoring(rest: httpx2.AsyncClient) -> None:
+    current = (await rest.get(_SDK_SETTINGS)).raise_for_status().json()
+    await _set_switch(rest, _SDK_SETTINGS, current["revision"], False)
 
 
-async def _check_local_portable_authoring(mcp: Client, rest: httpx2.AsyncClient) -> None:
-    current = (await rest.get(_PORTABLE_SETTINGS)).raise_for_status().json()
+async def _check_local_sdk_authoring(mcp: Client, rest: httpx2.AsyncClient) -> None:
+    current = (await rest.get(_SDK_SETTINGS)).raise_for_status().json()
     setting = next(item for item in current["settings"] if item["key"] == "enabled")
     assert setting["value"] is True and setting["source"] == "deployment_default"
-    assert PORTABLE_DRAFT_TOOL_NAMES <= {tool.name for tool in await mcp.list_tools()}
-    drafts = await mcp.call_tool("portable_connector_list_drafts", {})
+    assert SDK_DRAFT_TOOL_NAMES <= {tool.name for tool in await mcp.list_tools()}
+    drafts = await mcp.call_tool("sdk_connector_list_drafts", {})
     assert drafts.structured_content == {"drafts": [], "next_after_draft_id": None}
 
-    await _set_switch(rest, _PORTABLE_SETTINGS, current["revision"], False)
-    assert PORTABLE_DRAFT_TOOL_NAMES.isdisjoint(tool.name for tool in await mcp.list_tools())
-    cached = await mcp.call_tool("portable_connector_list_drafts", {}, raise_on_error=False)
+    await _set_switch(rest, _SDK_SETTINGS, current["revision"], False)
+    assert SDK_DRAFT_TOOL_NAMES.isdisjoint(tool.name for tool in await mcp.list_tools())
+    cached = await mcp.call_tool("sdk_connector_list_drafts", {}, raise_on_error=False)
     assert cached.is_error and cached.meta is not None
-    assert cached.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "portable_drafts_disabled"
+    assert cached.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "sdk_drafts_disabled"
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -318,6 +314,7 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 path = f"/api/admin/connector-proposals/{setup_id}"
                 review = (await rest.get(path)).raise_for_status().json()
                 assert review["status"] == "waiting_for_user"
+                assert review["published"] is False
                 (target,) = review["http_targets"]
                 assert target["target_id"] == "listings" and target["action"] == "configure"
                 assert target["authentication_type"] == authentication_type
@@ -328,7 +325,7 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 assert fields["region"]["choices"] == ["Europe", "Americas"]
                 assert not fields["category"]["required"]
                 assert "bearer_token" not in review
-                connector = f"/api/admin/connectors/portable/{review['connector_id']}"
+                connector = f"/api/admin/connectors/sdk/{review['connector_id']}"
                 configuration_url = f"{connector}/configuration"
                 initial = (await rest.get(configuration_url)).raise_for_status().json()
                 assert initial["http_authentication"]["targets"][0]["authentication"] is None
@@ -349,7 +346,7 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                     assert (await rest.get(path)).json() == review
                     assert (await rest.get(configuration_url)).raise_for_status().json() == initial
                 saved = (await rest.post(f"{path}/approve", json={**body, "configuration": values})).raise_for_status()
-                assert saved.json() == {"status": "ready", "connector_id": review["connector_id"]}
+                assert saved.json() == {"status": "ready", "connector_id": review["connector_id"], "published": False}
                 assert (await rest.get(path)).raise_for_status().json() == saved.json()
                 status = await agent.call_tool("admin_inspect", {
                     "request": {"operation": "read_setup", "setup_id": setup_id},
@@ -481,7 +478,7 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )
             async with Client(transport) as agent:
-                await _disable_portable_authoring(rest)
+                await _disable_sdk_authoring(rest)
                 inspection = await agent.call_tool("admin_inspect", {"request": {
                     "operation": "inspect_new", "connector_kind": "downstream_mcp",
                 }})
@@ -543,7 +540,7 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
 
 
 @pytest.mark.asyncio(loop_scope="module")
-async def test_local_portable_admin_separates_publication_activation_and_grants(
+async def test_local_sdk_admin_separates_publication_activation_and_grants(
     tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int,
 ) -> None:
     async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
@@ -557,10 +554,11 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 proposal = await _prepare_listings_review(agent, "none")
                 path = f"/api/admin/connector-proposals/{proposal['setup_id']}"
                 review = (await rest.get(path)).raise_for_status().json()
-                connector = {"connector_kind": "portable", "connector_id": f"portable:{review['connector_id']}"}
+                connector = {"connector_kind": "sdk", "connector_id": f"sdk:{review['connector_id']}"}
                 inventory = await agent.call_tool("admin_discover", {"request": {"operation": "list_connectors"}})
                 assert {"connector": connector, "display_name": "Listings", "authorization_mode": "shared",
-                        "publication_state": "unpublished"} in inventory.structured_content["result"]["result"]
+                        "publication_state": "unpublished", "status": "unconfigured", "configured": False,
+                        "ready": False, "available_actions": ["configure"]} in inventory.structured_content["result"]["result"]
                 inspect = {"request": {"operation": "read_connector_configuration", "connector": connector}}
                 publication = {"operation": "set_connector_publication", "connector": connector}
                 publish = {"request": {**publication, "publication_state": "published"}}
@@ -572,7 +570,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 enable = {"request": {**update, "desired_state": {"operations": [activation]}}}
                 blocked = (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
                 assert not blocked["can_publish"] and blocked["publication_state"] == "unpublished"
-                for request, code in ((publish, "connector_publication_blocked"), (enable, "portable_runtime_conflict")):
+                for request, code in ((publish, "connector_publication_blocked"), (enable, "sdk_runtime_conflict")):
                     rejected = await agent.call_tool("admin_apply", request, raise_on_error=False)
                     assert rejected.is_error and rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == code
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == blocked
@@ -580,7 +578,8 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                     "http_targets": {"listings": {"origin": review["http_targets"][0]["origin"], "authentication_type": "none"}},
                     "configuration": review["configuration"],
                 })).raise_for_status()
-                await _disable_portable_authoring(rest)
+                await _disable_sdk_authoring(rest)
+                await _admin(agent, "admin_apply", "create_group", group_id="umbod-admins", label="Administrators", description="")
                 initial = await agent.call_tool("admin_inspect", inspect)
                 inspected = initial.structured_content["result"]["result"]
                 details = {key: inspected[key] for key in ("setup", "targets", "bindings_ready", "active_revision_id")}
@@ -590,7 +589,10 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 assert state["publication_state"] == "unpublished"
                 assert state["capabilities"][0]["activation_status"] == "disabled"
                 assert "suggested-team" not in repr(initial) and review["http_targets"][0]["origin"] not in repr(initial)
-                await _admin(agent, "admin_apply", "create_group", group_id="umbod-admins", label="Administrators", description="")
+                group, = state["group_permissions"]
+                assert group["group_id"] == "umbod-admins" and group["instance_id"]
+                capability, = group["capabilities"]
+                assert capability == {"capability_kind": "tool", "capability_key": "search", "status": "disabled"}
                 override = {"mode": "direct", "groups": {"umbod-admins": {"mode": "code_mode"}}}
                 exposure = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": override}
                 for invalid in (
@@ -623,11 +625,10 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                 enabled = (await agent.call_tool("admin_apply", enable)).structured_content["result"]["result"]
                 assert enabled["capabilities"] == [{**state["capabilities"][0], "activation_status": "enabled"}]
                 assert {**enabled, **details} == (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
-                name = f"portable.{review['connector_id'].replace('-', '')}.search"
+                name = sdk_public_tool_name(UUID(review["connector_id"]), "listings", "search")
                 assert name not in {tool.name for tool in await agent.list_tools()}
                 await agent.call_tool("admin_apply", {"request": {
                     "operation": "update_group_permissions", "group_id": "umbod-admins",
-                    "connectors": [{"connector_id": connector["connector_id"], "permission_status": "enabled"}],
                     "capabilities": [{"capability": {"connector_id": connector["connector_id"], "capability_kind": "tool",
                                                       "capability_key": "search"}, "permission_status": "enabled"}],
                 }})
@@ -637,7 +638,13 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
                         await asyncio.sleep(0.1)
                 grants = {"request": {"operation": "read_group_permissions", "group_id": "umbod-admins"}}
                 before = await agent.call_tool("admin_inspect", grants)
-                assert connector["connector_id"] in repr(before.structured_content)
+                permissions = before.structured_content["result"]["result"]
+                assert connector["connector_id"] not in permissions["connector_ids"]
+                assert {"connector_id": connector["connector_id"], "capability_kind": "tool",
+                        "capability_key": "search"} in permissions["capabilities"]
+                assignments = [{**group, "capabilities": [{**capability, "status": "enabled"}]}]
+                state = {**state, "group_permissions": assignments}
+                enabled = {**enabled, "group_permissions": assignments}
                 unpublished = await agent.call_tool("admin_apply", {"request": {**publication, "publication_state": "unpublished"}})
                 assert unpublished.structured_content["result"]["result"] == {**enabled, "publication_state": "unpublished"}
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == {**unpublished.structured_content["result"]["result"], **details}
@@ -670,11 +677,11 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
     source = Path(__file__).with_name("fixtures").joinpath("listings.py").read_text(encoding="utf-8").replace(
         '"listings": "Read available listings"', '"listings": "Read available listings", "calendar": "Read dates"',
     )
-    created = (await agent.call_tool("portable_connector_create_draft", {"source": source})).structured_content
-    submitted = (await agent.call_tool("portable_connector_submit_revision", {
+    created = (await agent.call_tool("sdk_connector_create_draft", {"source": source})).structured_content
+    submitted = (await agent.call_tool("sdk_connector_submit_revision", {
         "draft_id": created["draft_id"], "revision_id": created["revision_id"],
     })).structured_content
-    connector = {"connector_kind": "portable", "connector_id": submitted["connector_id"]}
+    connector = {"connector_kind": "sdk", "connector_id": submitted["connector_id"]}
     request = {"operation": "configure", "connector": connector, "expected_revision": submitted["active_revision_id"]}
 
     async def prepare(configuration: dict[str, object]) -> str:
@@ -714,7 +721,7 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
     (await rest.post(f"{replacement}/approve", json={
         "configuration": {}, "http_targets": {"calendar": targets["calendar"]},
     })).raise_for_status()
-    endpoint = f"/api/admin/connectors/portable/{review['connector_id']}"
+    endpoint = f"/api/admin/connectors/sdk/{review['connector_id']}"
     configuration = (await rest.get(f"{endpoint}/configuration")).raise_for_status().json()
     bindings = configuration["http_authentication"]["targets"]
     assert {item["target_id"]: item["authentication"] for item in bindings} == targets
@@ -728,8 +735,8 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
 
 async def _prepare_listings_review(agent: Client, authentication_type: str) -> dict[str, str]:
     source = Path(__file__).with_name("fixtures").joinpath("listings.py").read_text(encoding="utf-8")
-    created = (await agent.call_tool("portable_connector_create_draft", {"source": source})).structured_content
-    submitted = (await agent.call_tool("portable_connector_submit_revision", {
+    created = (await agent.call_tool("sdk_connector_create_draft", {"source": source})).structured_content
+    submitted = (await agent.call_tool("sdk_connector_submit_revision", {
         "draft_id": created["draft_id"], "revision_id": created["revision_id"],
     })).structured_content
     assert submitted["status"] == "inactive"
@@ -738,7 +745,7 @@ async def _prepare_listings_review(agent: Client, authentication_type: str) -> d
     prepared = await agent.call_tool("admin_apply", {"request": {
         "operation": "update_connector_configuration",
         "proposal": {
-            "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": submitted["connector_id"]},
+            "operation": "configure", "connector": {"connector_kind": "sdk", "connector_id": submitted["connector_id"]},
             "expected_revision": submitted["active_revision_id"],
             "configuration": {
                 "settings": {"workspace": "suggested-team", "region": "Europe"},
@@ -785,8 +792,8 @@ async def test_packaged_local_mcp_oauth_and_files_rest_share_the_same_private_ho
         async with Client(test_transport) as test_bearer:
             names = {tool.name for tool in await test_bearer.list_tools()}
             assert FILESYSTEM_TOOL_NAMES.isdisjoint(names)
-            assert PORTABLE_DRAFT_TOOL_NAMES.isdisjoint(names)
-            assert (await test_bearer.call_tool("portable_connector_list_drafts", {}, raise_on_error=False)).is_error
+            assert SDK_DRAFT_TOOL_NAMES.isdisjoint(names)
+            assert (await test_bearer.call_tool("sdk_connector_list_drafts", {}, raise_on_error=False)).is_error
             assert (await test_bearer.call_tool("filesystem_browse", {"operation": "home"}, raise_on_error=False)).is_error
         async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
             config = (await rest.get("/app-config.json")).raise_for_status().json()
@@ -797,7 +804,7 @@ async def test_packaged_local_mcp_oauth_and_files_rest_share_the_same_private_ho
                 f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
             )
             async with Client(transport) as mcp:
-                await _check_local_portable_authoring(mcp, rest)
+                await _check_local_sdk_authoring(mcp, rest)
                 names = await _check_local_diagnostics(mcp, rest)
                 discovered = [name for name in names if name in FILESYSTEM_TOOL_NAMES]
                 assert sorted(discovered) == sorted(FILESYSTEM_TOOL_NAMES)

@@ -1,6 +1,7 @@
 from aiosqlite import Connection
 
 from umbod.core.administrator.action_reviews.schema import ACTION_REVIEWS
+from umbod.core.connectors.sdk.installed.schema import FENCE, INSTALLATIONS
 from umbod.core.group_grants.schema import GROUP_GRANT_TABLE
 from umbod.core.messaging.stores.subscription_grants import SUBSCRIPTION_GRANT_TABLE
 from umbod.core.persistence.runtime import PersistenceStartupError
@@ -12,6 +13,7 @@ from umbod.infrastructure.persistence.sqlite.baseline import BaselineIndex
 from umbod.infrastructure.persistence.sqlite.schema_validation import (
     validate_non_reusing_key_schema,
 )
+from umbod.infrastructure.persistence.sqlite.sdk_connectors import validate_description_constraint
 
 
 async def _check_primary_key(
@@ -39,6 +41,7 @@ async def validate_current_schema(
         validate_application_columns(
             {(table, column) for table, column in await cursor.fetchall()}
         )
+    await validate_description_constraint(connection)
     for index in indexes:
         async with connection.execute(
             "SELECT c.name, c.desc, c.coll FROM pragma_index_list(?) AS i "
@@ -51,7 +54,7 @@ async def validate_current_schema(
             raise PersistenceStartupError(
                 "SQLite application index is missing or incompatible"
             )
-    for table in (GROUP_GRANT_TABLE, SUBSCRIPTION_GRANT_TABLE, ACTION_REVIEWS):
+    for table in (GROUP_GRANT_TABLE, SUBSCRIPTION_GRANT_TABLE, ACTION_REVIEWS, FENCE, INSTALLATIONS):
         await _check_primary_key(
             connection, table.name, tuple(field.name for field in table.key_codec.fields)
         )

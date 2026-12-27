@@ -12,7 +12,7 @@ test('preserves distinct activation identities for a resource and template shari
     { kind: 'resource', uri: 'kb://guide', activationStatus: 'enabled' },
     { kind: 'resource_template', uriTemplate: 'kb://guide', activationStatus: 'disabled' }
   ]);
-  const snapshot = CapabilitySnapshot.from({ connector_kind: 'native', connector_id: 'guide', resources });
+  const snapshot = CapabilitySnapshot.from({ connector_kind: 'downstream_mcp', connector_id: 'guide', resources });
   expect(snapshot.activations).toEqual({ 'resource:kb://guide': 'enabled', 'resource_template:kb://guide': 'disabled' });
   expect(CapabilitySnapshot.read(snapshot, 'other', 'resources')).toBeUndefined();
   expect(CapabilitySnapshot.read(snapshot, 'guide', 'prompts')).toBeUndefined();

@@ -4,7 +4,7 @@ x-tool-exposure-default-mode: &tool-exposure-default-mode UMBOD_TOOL_EXPOSURE_DE
 
 services:
   api:
-    image: umbod
+    image: &core-image ${UMBOD_CORE_IMAGE:-umbod}
     command: ["umbod", "api", "serve"]
     build:
       context: ..
@@ -104,12 +104,9 @@ services:
       - UMBOD_ADMIN_JWKS_URL
       - UMBOD_ADMIN_MEMBERSHIP_CLAIM
       - UMBOD_MCP_PERMISSION_CLAIM
-      - UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH=${UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH:-/app/config/connector-deployment-availability.json}
+      - UMBOD_INSTALLED_CONNECTORS
     volumes:
       - umbod-data:/app/data
-    configs:
-      - source: connector-deployment-availability
-        target: ${UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH:-/app/config/connector-deployment-availability.json}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/system/health').status==200 else 1)"]
       interval: 15s
@@ -118,7 +115,7 @@ services:
       start_period: 15s
 
   mcp:
-    image: umbod
+    image: *core-image
     command: ["umbod", "mcp", "serve"]
     restart: unless-stopped
     depends_on:
@@ -197,12 +194,9 @@ services:
       - UMBOD_ADMIN_JWKS_URL
       - UMBOD_ADMIN_MEMBERSHIP_CLAIM
       - UMBOD_MCP_PERMISSION_CLAIM
-      - UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH=${UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH:-/app/config/connector-deployment-availability.json}
+      - UMBOD_INSTALLED_CONNECTORS
     volumes:
       - umbod-data:/app/data
-    configs:
-      - source: connector-deployment-availability
-        target: ${UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH:-/app/config/connector-deployment-availability.json}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8011/system/health').status==200 else 1)"]
       interval: 15s
@@ -378,8 +372,3 @@ configs:
               default: [force]
             - name: audience
               default: ["${UMBOD_OIDC_AUDIENCE:-https://umbod.computerlove.tech}"]
-  connector-deployment-availability:
-    content: |
-      {
-        "connectors": []
-      }

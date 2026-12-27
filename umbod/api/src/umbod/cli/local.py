@@ -1,5 +1,4 @@
 import asyncio
-import os
 from enum import StrEnum
 from functools import partial
 from inspect import Parameter, Signature
@@ -26,21 +25,24 @@ class _LogLevel(StrEnum):
 
 def run_local_server(
     data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
-    *, log_level: str,
+    *, log_level: str, installed_connectors: list[Path],
 ) -> None:
     from umbod.hosting.frontend import mount_frontend, validate_frontend_assets
-    from umbod.hosting.local.runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
+    from umbod.hosting.local.runtime import configure_local_runtime, serve_local_runtime
     from umbod.logging import configure_local_server_logging
     from umbod.hosting.logging.mcp import configure_mcp_logging
 
+    if len(installed_connectors) > 1:
+        raise typer.BadParameter("Provide --installed-connectors only once.")
     assets_directory = validate_frontend_assets()
     data_dir = data_dir.expanduser().resolve()
     with reserve_local_sockets(ui_port, mcp_port, binding) as sockets:
         settings = configure_local_runtime(
             data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled, log_level=log_level,
         )
-        deployment = prepare_local_connectors(data_dir)
-        os.environ["UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH"] = str(deployment)
+        if installed_connectors:
+            with installed_connectors[0].expanduser().open("rb") as selection:
+                settings.installed_connectors = selection.read(64 * 1024 + 1).decode("utf-8", errors="surrogateescape")
         configure_mcp_logging(settings.runtime.app_name, settings.runtime.log_level, configure_local_server_logging)
         configure_frontend = partial(
             mount_frontend,
@@ -67,6 +69,12 @@ class ServeCommand:
                 "data_dir", Parameter.KEYWORD_ONLY,
                 default=Path.home() / ".umbod" / "local",
                 annotation=Annotated[Path, typer.Option(help="Directory for local Umbod data.")],
+            ),
+            Parameter(
+                "installed_connectors", Parameter.KEYWORD_ONLY,
+                annotation=Annotated[list[Path], typer.Option(
+                    default_factory=list, metavar="PATH", help="JSON file selecting installed connector sources.",
+                )],
             ),
             Parameter(
                 "ui_port", Parameter.KEYWORD_ONLY, default=None,
@@ -111,7 +119,7 @@ class ServeCommand:
         try:
             run_local_server(
                 options["data_dir"], ui_port, mcp_port, options["access_log"], binding,
-                log_level=options["log_level"].value,
+                log_level=options["log_level"].value, installed_connectors=options["installed_connectors"],
             )
         except ListenerBindError as error:
             typer.echo(format_listener_bind_error(error), err=True)

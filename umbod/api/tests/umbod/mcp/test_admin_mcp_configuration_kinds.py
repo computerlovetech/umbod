@@ -51,11 +51,9 @@ from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.mcp.administrator.operation_facade import AdministratorOperationFacade
 from umbod.mcp.administrator.services import AdministratorServices
 from umbod.mcp.administrator.operation_registration import register_administrator_operation_tools
-from umbod.mcp.administrator.publication import ConnectorPublishers, PublicationOperations
+from umbod.mcp.administrator.publication import PublicationOperations
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import McpInvocationPublisher
-
-ConnectorKind = Literal["native", "downstream_mcp"]
 
 
 def inspect_arguments(connector: dict[str, str]) -> dict[str, Any]:
@@ -96,12 +94,11 @@ def authenticated_administrator() -> Iterator[None]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["native", "downstream_mcp"])
 async def test_mcp_configuration_roundtrip_conflict_and_isolation(
-    kind: ConnectorKind,
     monkeypatch: pytest.MonkeyPatch,
     database: Database,
 ) -> None:
+    kind: Literal["downstream_mcp"] = "downstream_mcp"
     event_stream = DatabaseEventStream(database)
     connectors = tuple(
         ConnectorReference(connector_kind=kind, connector_id=identifier)
@@ -159,7 +156,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         Mock(),
         Mock(),
         downstream=Mock(), setup=Mock(access=Mock(has_author=Mock(return_value=False))), bindings=Mock(), deletion=Mock(), grants=Mock(), skill_sources=Mock(), list_github_app_connections=Mock(),
-        publication=PublicationOperations(ConnectorPublishers(publisher, publisher), publishing),
+        publication=PublicationOperations(publisher, publishing),
         provider_group_mappings=Mock(),
     )
     facade = AdministratorOperationFacade(services)

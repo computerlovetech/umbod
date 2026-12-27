@@ -4,7 +4,6 @@ from dataclasses import dataclass
 
 from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.capabilities.tools.names import PublicToolIdentitySource
 from umbod.core.connectors.downstream_mcp.personal.config import PersonalConnectionsConfig
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolPolicyConflict, PersonalToolPolicyUnavailable
 from umbod.core.connectors.downstream_mcp.personal.tools.activation import ActivatePersonalTools, PersonalToolReview, PersonalTools
@@ -21,7 +20,6 @@ class PersonalToolOperations:
     access: AdministratorAccess
     settings: PersonalConnectionsConfig
     administration: PersonalToolAdministration
-    identities: PublicToolIdentitySource
 
     @contextmanager
     def _authorize(self, principal: AdministratorPrincipal) -> Iterator[str]:
@@ -56,5 +54,5 @@ class PersonalToolOperations:
         with self._authorize(principal) as namespace:
             return await self.administration.activate(ActivatePersonalTools(
                 connector_id=request.connector_id, namespace=namespace, expected_revision=request.expected_revision,
-                operations=request.operations, native_identities=await self.identities.identities(),
+                operations=request.operations,
             ))

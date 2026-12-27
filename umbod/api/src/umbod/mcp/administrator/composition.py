@@ -7,6 +7,7 @@ from time import time
 from uuid import UUID
 
 from fastmcp import FastMCP
+from fastmcp.utilities.authorization import AuthContext
 
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.callers import CallerContext
@@ -18,6 +19,7 @@ from umbod.core.administrator import (
     AdministratorGrantChanges,
 )
 from umbod.core.administrator.connector_configuration.capabilities import CapabilityManagement
+from umbod.core.administrator.connector_configuration.managed import ManagedConfiguration
 from umbod.core.administrator.connector_configuration.capability_catalog import CapabilityCatalog
 from umbod.core.administrator.connector_configuration import AdministratorConnectorConfigurationService
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
@@ -28,14 +30,7 @@ from umbod.core.administrator.human_interaction import HumanInteractionService
 from umbod.core.administrator.connectors.inventory import CatalogConnectorInventory
 from umbod.core.administrator.grants.policy_changes import AdministratorGrantPolicyChanges, GroupGrantOperations
 from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader, ResourceAdministratorGrantWriter
-from umbod.core.administrator.connectors.publication import NativeConnectorPublisher
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
-from umbod.core.configuration import (
-    ConnectorConfigurationService,
-    ConnectorCurrentConfigurationStore,
-)
-from umbod.core.configuration.persistence import TextCipher
-from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_metadata_provider
 from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcpInfrastructureSettings
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle, StoreBackedDownstreamCapabilityCatalog
@@ -46,26 +41,25 @@ from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorP
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.personal.config import PersonalConnectionsConfig
-from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog, RegistryPublicToolIdentitySource
-from umbod.core.connectors.native.configuration_adapter import ConnectorConfigurationSchemaRegistryAdapter
-from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
-from umbod.core.connectors.native.runtime import ConnectorRuntime
-from umbod.core.connectors.native.setup import NativeSetupService
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionReader, ToolCatalogStore
-from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
-from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
-from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, PortableConnectorDrafts
-from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration
-from umbod.core.connectors.portable.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
-from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
-from umbod.core.connectors.portable.managed.factory import create_managed_portable_administration
-from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
-from umbod.core.connectors.portable.managed.binding_management import BindingManagement
-from umbod.core.connectors.portable.managed.http_binding_management import http_binding_management
-from umbod.core.connectors.portable.managed.inventory_registry import MANAGED_TARGETS
-from umbod.core.connectors.portable.managed.pinned_source import find_pinned_targets
-from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
-from umbod.core.connectors.portable.setup import create_portable_setup, utc_now
+from umbod.core.connectors.sdk.draft_validation import SdkDraftValidation
+from umbod.core.connectors.sdk.draft_validation.ports import DraftSourceValidator
+from umbod.core.connectors.sdk.drafts import AdministratorDraftAuthor, DatabaseDraftStore, SdkConnectorDrafts
+from umbod.core.connectors.sdk.managed.administration import ManagedSdkAdministration
+from umbod.core.connectors.sdk.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
+from umbod.core.connectors.sdk.managed.catalog import SdkConnectorCatalog
+from umbod.core.connectors.sdk.managed.administrative_inventory import ManagedAdministrativeInventory
+from umbod.core.connectors.sdk.managed.factory import create_managed_sdk_administration, create_target_readiness
+from umbod.core.connectors.sdk.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.sdk.managed.binding_management import BindingManagement
+from umbod.core.connectors.sdk.managed.http_binding_management import http_binding_management
+from umbod.core.connectors.sdk.managed.inventory_registry import MANAGED_TARGETS
+from umbod.core.connectors.sdk.managed.pinned_source import find_pinned_targets
+from umbod.core.connectors.sdk.managed.http_authentication_store import DatabaseSdkHttpAuthenticationStore
+from umbod.core.connectors.sdk.installed.models import InstalledOrigin
+from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable
+from umbod.core.connectors.sdk.setup import utc_now
+from umbod.core.connectors.sdk.setup.factory import create_authorized_sdk_setup
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
@@ -81,11 +75,7 @@ from umbod.core.identity_directory.store import DatabaseIdentityDirectory
 from umbod.core.mcp_registry import RegistryPage, RegistrySearch, RegistryUnavailable
 from umbod.core.invocation import DatabaseApprovalNonceStore, DatabaseConnectorInvocationPolicyStore
 from umbod.core.permissions import GroupPermissionManagementService, NoopPermissionChangeNotifier
-from umbod.core.permissions.composition import (
-    compose_connector_permission_catalog,
-    compose_native_permission_catalog,
-    direct_only_connectors,
-)
+from umbod.core.permissions.composition import compose_connector_permission_catalog
 from umbod.core.permissions.factories import create_existing_group_permission_patcher, create_group_permission_store
 from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
@@ -100,16 +90,16 @@ from umbod.infrastructure import (
     SetupProviderFactory, create_personal_oauth_administration, oauth_correlation,
     create_downstream_mcp_discovery, create_downstream_mcp_probe, create_filesystem_namespace_management,
     create_namespace_group_access_patcher, open_anonymous_mcp_initialization,
-    open_official_mcp_registry, open_portable_draft_validator,
+    open_official_mcp_registry, open_sdk_draft_validator,
 )
-from umbod.portable_runtime import create_portable_http_store, open_admin_portable_runtime
+from umbod.sdk_runtime import create_sdk_http_store, open_admin_sdk_runtime
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.elicitation import McpConfirmation
-from umbod.mcp.portable_drafts import PortableDraftAccess, PortableDraftSettings, PortableDraftValidationRuntime, register_portable_drafts
+from umbod.mcp.sdk_drafts import SdkDraftAccess, SdkDraftSettings, SdkDraftValidationRuntime, register_sdk_drafts
 from umbod.mcp.connector_setup import ConnectorSetup
 from umbod.mcp.connector_setup_inspection import ConnectorSetupInspector
 from umbod.mcp.connector_setup_operations import ConnectorSetupOperations
-from umbod.mcp.portable_setup_submission import submission_presentation
+from umbod.mcp.sdk_setup_submission import submission_presentation
 from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.tools import McpObservedToolRegistrar, McpToolRegistry
 
@@ -129,14 +119,15 @@ from .provider_group_mappings import AdministratorProviderGroupMappings
 from .operation_facade import AdministratorOperationFacade
 from .services import AdministratorServices, DeletionServices, ListGitHubAppConnections
 from .skill_sources import OpenSkillReader, SkillSourceOperations
-from .portable import PortableOperations
+from .sdk import SdkOperations
+from .principal import current_administrator_principal
 from .revisions import RevisionOperations
-from umbod.core.connectors.portable.managed.http_revision_store import revision_targets
-from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore, DatabaseRevisionReviewStore
+from umbod.core.connectors.sdk.managed.http_revision_store import revision_targets
+from umbod.core.connectors.sdk.managed.revision_application_store import DatabaseRevisionApplicationStore, DatabaseRevisionReviewStore
 from .personal_oauth import PresentedOAuth, present_oauth
 from .personal_oauth_operations import PersonalOAuthOperations
 from .personal_tools import PersonalToolOperations
-from .publication import ConnectorPublishers, PublicationOperations
+from .publication import PublicationOperations
 from .operation_registration import register_administrator_operation_tools
 from .setup_actions import register_setup_actions
 from .setup_app import register_setup_app
@@ -184,25 +175,13 @@ class _DeferredNamespaceManagement:
         return await self._create_management().save(namespace_id, command)
 
 
-async def _native_configuration_store(
-    runtime: ConnectorRuntime, registry: ConnectorRegistry, cipher: TextCipher, database: Database,
-) -> ConnectorCurrentConfigurationStore:
-    if runtime.connector_configuration_store is not None:
-        return runtime.connector_configuration_store
-    return ConnectorConfigurationService(
-        registry=ConnectorConfigurationSchemaRegistryAdapter(registry),
-        store=await create_encrypted_connector_configuration_store(database),
-        cipher=cipher,
-    )
-
-
 _VALIDATION_CONCURRENCY = 1
 _VALIDATION_DEADLINE_SECONDS = 8.0
 
 
-def _build_portable_draft_validation(database: Database, validator: DraftSourceValidator) -> PortableDraftValidation:
-    return PortableDraftValidation(
-        PortableConnectorDrafts(DatabaseDraftStore(database)),
+def _build_sdk_draft_validation(database: Database, validator: DraftSourceValidator) -> SdkDraftValidation:
+    return SdkDraftValidation(
+        SdkConnectorDrafts(DatabaseDraftStore(database)),
         validator,
         max_concurrent_validations=_VALIDATION_CONCURRENCY,
     )
@@ -211,7 +190,6 @@ def _build_portable_draft_validation(database: Database, validator: DraftSourceV
 async def register_administrator_tools(
     server: FastMCP,
     publisher: McpInvocationPublisher,
-    runtime: ConnectorRuntime,
     database: Database,
     *,
     identity: AdministratorIdentityPolicy,
@@ -225,54 +203,60 @@ async def register_administrator_tools(
     setup_provider: SetupProviderFactory,
     downstream_settings: DownstreamMcpInfrastructureSettings,
     require_public_ip: bool,
-    draft_settings: Callable[[], PortableDraftSettings],
-    portable_execution_available: Callable[[], bool],
+    draft_settings: Callable[[], SdkDraftSettings],
+    sdk_execution_available: Callable[[], bool],
     ciphers: ConnectorCiphers,
     application_failures: SignalPublisher[ApplicationFailure],
-) -> PortableDraftValidationRuntime:
+) -> SdkDraftValidationRuntime:
     registrar = McpToolRegistry(server).observed(publisher)
     downstream = await create_downstream_mcp_stores(
         ciphers.downstream_mcp, database,
         oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
     )
-    native = InMemoryConnectorRegistry(
-        runtime.connector_registrations,
-        [str(registration['id']) for registration in runtime.connector_registrations],
-    )
-    draft_validation = PortableDraftValidationRuntime(
+    draft_validation = SdkDraftValidationRuntime(
         open_validator=partial(
-            open_portable_draft_validator,
+            open_sdk_draft_validator,
             max_processes=_VALIDATION_CONCURRENCY,
             deadline_seconds=_VALIDATION_DEADLINE_SECONDS,
         ),
-        build_validation=partial(_build_portable_draft_validation, database),
+        build_validation=partial(_build_sdk_draft_validation, database),
         application_failures=application_failures,
     )
     administrator_authorized = partial(current_administrator_is_authorized, identity.membership_claim, identity.required_membership)
-    access = PortableDraftAccess(
+    access = SdkDraftAccess(
         server, draft_settings, administrator_authorized,
         resolve_author=identity.resolve_author, application_failures=application_failures,
     )
     delivery = create_delivery(access.require_author)
     interactions = HumanInteractionService()
-    http_store = create_portable_http_store(database, ciphers)
-    native_setup = NativeSetupService(database, native, credential_encryption_available=ciphers.bearer_encryption_available, clock=utc_now)
+    http_store = create_sdk_http_store(database, ciphers)
 
     @asynccontextmanager
-    async def portable_administration() -> AsyncIterator[ManagedPortableAdministration]:
-        async with open_admin_portable_runtime() as preparation:
-            yield await create_managed_portable_administration(
+    async def sdk_administration() -> AsyncIterator[ManagedSdkAdministration]:
+        async with open_admin_sdk_runtime() as preparation:
+            yield await create_managed_sdk_administration(
                 database, preparation,
                 http_store,
-                supported_deployment=portable_execution_available(),
+                supported_deployment=sdk_execution_available(),
             )
 
-    portable_setup = create_portable_setup(database, http_store, clock=utc_now)
+    sdk_setup = create_authorized_sdk_setup(database, http_store, clock=utc_now, authoring=access.check_access)
+    sdk_catalog = DatabaseManagedConnectorCatalogStore(database)
+    try:
+        installed = any(isinstance(item.origin, InstalledOrigin) for item in await sdk_catalog.list_connectors())
+    except ManagedCatalogUnavailable:
+        installed = False
+
+    async def setup_access() -> bool:
+        return access.has_author()
+
+    async def authorize_setup(context: AuthContext) -> bool:
+        return access.authorize(context) if installed else await access.authorize_resource(context)
+
     setup = ConnectorSetupOperations(
-        native=native_setup,
-        portable=portable_setup,
+        sdk=sdk_setup,
         downstream=DownstreamSetupService(database, clock=utc_now, cipher=ciphers.downstream_mcp),
-        portable_access=access.check_access,
+        sdk_access=setup_access,
     )
 
     def oauth_workflow() -> PersonalOAuthAdministration[PresentedOAuth]:
@@ -284,10 +268,10 @@ async def register_administrator_tools(
             present=present_oauth,
         )
 
-    inspector = ConnectorSetupInspector(database, native_setup)
+    inspector = ConnectorSetupInspector(database)
     personal_oauth = PersonalOAuthOperations(personal_connections, oauth_workflow)
     await _register_administrator_operations(
-        registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
+        registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, database, downstream=downstream,
         personal_connections=personal_connections, open_skill_reader=open_skill_reader, list_github_app_connections=list_github_app_connections,
         downstream_settings=downstream_settings, require_public_ip=require_public_ip,
         personal_oauth_redirect_uri=personal_oauth_redirect_uri,
@@ -296,27 +280,25 @@ async def register_administrator_tools(
             access, inspector, setup, workspace_origin, personal_oauth, delivery, interactions, require_public_ip,
         ),
         delivery=delivery, interactions=interactions,
-        portable_administration=portable_administration,
-        authors=access, validation=draft_validation, http_store=http_store,
+        sdk_administration=sdk_administration,
+        sdk_inventory=ManagedAdministrativeInventory(database, create_target_readiness(database, http_store), sdk_execution_available),
+        authors=access, validation=draft_validation, http_store=http_store, sdk_catalog=sdk_catalog,
     )
-    review_access = register_setup_app(server, access, delivery, administrator_authorized)
-    register_setup_actions(registrar, access, portable_setup, portable_administration)
-    register_portable_drafts(
-        server, registrar.for_provider(BuiltinProvider.PORTABLE_AUTHORING), database, access, draft_validation,
+    review_access = register_setup_app(server, authorize_setup, delivery, administrator_authorized)
+    register_setup_actions(registrar, authorize_setup, sdk_setup, sdk_administration, access.require_author)
+    register_sdk_drafts(
+        server, registrar.for_provider(BuiltinProvider.SDK_AUTHORING), database, access, draft_validation,
         submission_presentation=submission_presentation(database),
     )
-    server.add_middleware(ConnectorAuthoringVisibility(access, review_access))
+    server.add_middleware(ConnectorAuthoringVisibility(access, review_access, installed=installed))
     return draft_validation
 
 
 async def _register_administrator_operations(
     registrar: McpObservedToolRegistrar,
     identity: AdministratorIdentityPolicy,
-    runtime: ConnectorRuntime,
     database: Database,
     *,
-    ciphers: ConnectorCiphers,
-    native: ConnectorRegistry,
     tool_exposure_default_mode: ExposureMode,
     list_github_app_connections: ListGitHubAppConnections,
     open_skill_reader: OpenSkillReader,
@@ -326,38 +308,29 @@ async def _register_administrator_operations(
     setup: ConnectorSetup,
     delivery: ReviewDelivery,
     interactions: HumanInteractionService,
-    authors: PortableDraftAccess,
-    validation: PortableDraftValidationRuntime,
-    http_store: DatabasePortableHttpAuthenticationStore,
+    authors: SdkDraftAccess,
+    sdk_catalog: DatabaseManagedConnectorCatalogStore,
+    sdk_inventory: ManagedAdministrativeInventory,
+    validation: SdkDraftValidationRuntime,
+    http_store: DatabaseSdkHttpAuthenticationStore,
     personal_oauth_redirect_uri: str,
     personal_connections: PersonalConnectionsConfig,
-    portable_administration: Callable[[], AbstractAsyncContextManager[ManagedPortableAdministration]],
+    sdk_administration: Callable[[], AbstractAsyncContextManager[ManagedSdkAdministration]],
 ) -> None:
     group_permissions = await create_group_permission_store(database)
     activations = await create_capability_activation_store(database)
-    publishing = runtime.connector_publishing_store
-    if publishing is None:
-        publishing = await create_connector_publishing_store(database)
-    configurations = await _native_configuration_store(runtime, native, ciphers.configuration, database)
-    native_permissions = compose_native_permission_catalog(
-        NativeCapabilityCatalog.from_registry(native), native, configurations, publishing, activations,
-    )
-    portable_catalog = DatabaseManagedConnectorCatalogStore(database)
-
+    publishing = await create_connector_publishing_store(database)
     permission_targets = compose_connector_permission_catalog(
-        native_permissions,
         StoreBackedDownstreamCapabilityCatalog(downstream.definitions, downstream.catalogs),
         downstream.definitions, publishing, activations,
-        portable_catalog,
+        sdk_catalog,
     )
     permissions = GroupPermissionManagementService(
         group_permissions, permission_targets, NoopPermissionChangeNotifier(),
     )
-    catalog = AdministratorConfigurationCatalog(
-        lambda: native, downstream.definitions, downstream.catalogs,
-    )
+    catalog = AdministratorConfigurationCatalog(downstream.definitions, downstream.catalogs)
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-    defaults = ExposureDefaults(tool_exposure_default_mode, direct_only_connectors(native))
+    defaults = ExposureDefaults(tool_exposure_default_mode)
     exposure = ExposureStore(database, defaults)
     policies = DatabaseConnectorInvocationPolicyStore(database)
 
@@ -365,17 +338,21 @@ async def _register_administrator_operations(
         return downstream.definitions, downstream.catalogs
 
     capability_catalog = CapabilityCatalog(
-        native=lambda: native, downstream=downstream_catalog, portable=PortableConnectorCatalog(portable_catalog),
-        portable_description=DatabaseManagedCapabilityDescriptionReader(database).read,
+        downstream=downstream_catalog, sdk=SdkConnectorCatalog(sdk_catalog),
+        sdk_description=DatabaseManagedCapabilityDescriptionReader(database).read,
         activations=activations, policies=policies,
     )
 
-    def capability_management(administration: ManagedPortableAdministration) -> CapabilityManagement:
-        async def portable() -> ManagedPortableAdministration:
+    def capability_management(administration: ManagedSdkAdministration) -> ManagedConfiguration:
+        async def sdk() -> ManagedSdkAdministration:
             return administration
 
-        return CapabilityManagement(
-            capability_catalog, descriptions, CapabilityMutation(database, descriptions, defaults), publishing, portable, exposure,
+        capabilities = CapabilityManagement(
+            capability_catalog, descriptions, CapabilityMutation(database, descriptions, defaults), publishing, sdk, exposure,
+        )
+        return ManagedConfiguration(
+            database, capabilities, group_permissions, NoopPermissionChangeNotifier(), access,
+            partial(current_administrator_principal, identity.membership_claim),
         )
 
     reader = CatalogAdministratorConnectorConfigurationReader(
@@ -395,16 +372,10 @@ async def _register_administrator_operations(
     access = AdministratorAccess(identity.required_membership)
     groups = create_group_management(database)
     confirmation = McpConfirmation(DatabaseApprovalNonceStore(database), time, partial(token_urlsafe, 24))
-    identities = RegistryPublicToolIdentitySource(native)
     queries = DownstreamConnectorQueries(
         downstream.definitions, downstream.credentials, downstream.catalogs, downstream.health, publishing,
     )
-    publishers = ConnectorPublishers(
-        native=NativeConnectorPublisher(native, configurations, publishing),
-        downstream=DownstreamConnectorPublisher(
-            publishing, queries, downstream.unit_of_work, identities, personal_oauth_redirect_uri,
-        ),
-    )
+    publisher = DownstreamConnectorPublisher(publishing, queries, downstream.unit_of_work, personal_oauth_redirect_uri)
     revisions = DatabaseRevisionReviewStore(database, revision_targets(http_store))
     administrator_confirmation = AdministratorConfirmation(access, confirmation, identity.membership_claim)
     grant_reader = DatabaseAdministratorGrantReader(database)
@@ -416,7 +387,7 @@ async def _register_administrator_operations(
             AdministratorGrantPolicyChanges(
                 access,
                 create_existing_group_permission_patcher(
-                    database, permission_targets, NoopPermissionChangeNotifier(), defaults.direct_only,
+                    database, permission_targets, NoopPermissionChangeNotifier(),
                 ),
                 create_namespace_group_access_patcher(database=database, issuer=identity.filesystem_issuer),
             ),
@@ -425,7 +396,7 @@ async def _register_administrator_operations(
     directory = DatabaseIdentityDirectory(database)
     services = AdministratorServices(
         AdministratorDiscovery(
-            access, CatalogConnectorInventory(native, downstream.definitions, publishing, portable_catalog),
+            access, CatalogConnectorInventory(downstream.definitions, publishing, sdk_inventory),
             groups, permission_targets,
             directory, namespaces, registry=_PublicMcpRegistry(),
             skills=DatabaseSkillGrantCatalogueReader(database),
@@ -436,18 +407,18 @@ async def _register_administrator_operations(
         AdministratorChanges(access, configuration, permissions, namespaces),
         AdministratorGroupOperations(access, groups),
         identity.membership_claim,
-        PortableOperations(
-            access, portable_administration, capability_management,
+        SdkOperations(
+            access, sdk_administration, capability_management,
             RevisionOperations(
-                access, authors, PortableConnectorDrafts(DatabaseDraftStore(database)), validation, revisions, revisions,
-                DatabaseRevisionApplicationStore(database, revision_targets(http_store)), open_admin_portable_runtime, setup.workspace_origin,
+                access, authors, database, validation, revisions, revisions,
+                DatabaseRevisionApplicationStore(database, revision_targets(http_store)), open_admin_sdk_runtime, setup.workspace_origin,
             ),
         ),
         PersonalToolOperations(
-            access, personal_connections, downstream.personal_tool_administration, identities,
+            access, personal_connections, downstream.personal_tool_administration,
         ),
         InternalExposureOperations(access, InternalExposureSettings(database, tool_exposure_default_mode)),
-        publication=PublicationOperations(publishers, publishing),
+        publication=PublicationOperations(publisher, publishing),
         deletion=DeletionServices(
             ConnectorDeletion(database), administrator_confirmation,
             create_action_reviews(database, namespace_issuer=identity.filesystem_issuer),
@@ -472,7 +443,7 @@ async def _register_administrator_operations(
                 create_downstream_mcp_discovery(
                     downstream_settings, create_downstream_mcp_probe(downstream_settings, downstream.credentials),
                 ),
-                downstream.unit_of_work, queries, identities,
+                downstream.unit_of_work, queries,
             ),
         ),
     )

@@ -10,7 +10,7 @@ from umbod.core.connectors.downstream_mcp.models import EndpointUrl
 from umbod.core.connectors.downstream_mcp.personal.oauth.proposal import PersonalOAuthPrefill, PersonalOAuthProposal, PersonalOAuthReplacement
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthConfigurationResponse
 from umbod.core.connectors.downstream_mcp.setup_identity import ReviewMechanism
-from umbod.core.connectors.portable.managed.http_authentication import canonical_http_origin
+from umbod.core.connectors.sdk.targets.origin import canonical_http_origin
 from umbod.core.connectors.downstream_setup_schema import (
     BrowserCorrection, ConcreteAuthentication, CredentialAction, SetupAuthentication, StaticAuthentication,
     UnspecifiedAuthentication,

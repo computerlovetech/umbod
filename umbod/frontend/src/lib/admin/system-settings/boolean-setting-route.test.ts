@@ -27,12 +27,12 @@ class RecordingTransport implements Transport {
 test.each([
   ['filesystem', approval],
   ['filesystem-mcp', 'enabled'],
-  ['portable-connectors', 'enabled']
+  ['sdk-connectors', 'enabled']
 ])('reads only the target and sends one conditional edit for %s', async (namespace, key): Promise<void> => {
   const unrelated = { key: 'future', schema: { type: 'string' }, value: 'new' };
   const transport = new RecordingTransport({ ...response, namespace, extra: true, settings: [unrelated, { ...target, key }] });
   const api = new AdminApi(transport);
-  const route = namespace === 'portable-connectors' ? api.portableConnectorSettings
+  const route = namespace === 'sdk-connectors' ? api.sdkConnectorSettings
     : namespace === 'filesystem' ? api.filesystemSettings.approval : api.filesystemSettings.mcp;
   const { signal } = new AbortController();
   const saved = await route.get(signal);

@@ -13,8 +13,8 @@ from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims, is_workspace_origin
 from umbod.rest.instance_configuration.dependencies import get_app_config
 
-from .portable.setup_dependencies import is_workspace_caller
-from .portable.setup_errors import setup_not_found
+from .sdk.setup_dependencies import is_workspace_caller
+from .sdk.setup_errors import setup_not_found
 
 
 Config = Annotated[AppConfig, Depends(get_app_config)]

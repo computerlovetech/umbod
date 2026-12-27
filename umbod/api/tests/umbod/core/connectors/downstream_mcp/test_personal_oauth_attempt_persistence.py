@@ -814,7 +814,7 @@ async def test_policy_rotation_erases_authority_and_attempts_preserving_enableme
         connector_id="personal", expected_revision="legacy", settings=confidential_settings(),
     ))
     await install_setup_validation(case.bundle, "personal")
-    await case.bundle.unit_of_work.publish(PublishDownstreamConnectorAggregate(connector_id="personal", native_identities=(), personal_oauth_redirect_uri=SETUP_CALLBACK))
+    await case.bundle.unit_of_work.publish(PublishDownstreamConnectorAggregate(connector_id="personal", personal_oauth_redirect_uri=SETUP_CALLBACK))
     current = await case.bundle.personal_connections.get(case.query.key)
     assert isinstance(current, PersonalConnection)
     command = case.command.model_copy(update={

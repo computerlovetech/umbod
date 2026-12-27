@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import MISSING, UUID4, AfterValidator, AwareDatetime, ConfigDict, Field, model_validator
 
-from umbod.core.administrator.models import PortableReference
+from umbod.core.administrator.models import SdkReference
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.core.capabilities.tools.names import ToolNamePrefix
 from umbod.core.connectors.downstream_mcp.models import PublicPath
@@ -13,14 +13,14 @@ from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupEndpoint, 
 from umbod.core.connectors.downstream_mcp.setup.authentication import (
     NoAuthentication, OAuthAuthentication, StaticAuthentication, UnspecifiedAuthentication,
 )
-from umbod.core.identity.portable import NonPortableConnectorId
-from umbod.core.connectors.portable.setup import AttentionReason
-from umbod.core.connectors.portable.setup.models import ConfigurationInput
+from umbod.core.identity.sdk import NonSdkConnectorId
+from umbod.core.connectors.sdk.setup import AttentionReason
+from umbod.core.connectors.sdk.settings import ConfigurationInput
 from umbod.mcp.administrator.envelopes import OperationResult
 from umbod.mcp.administrator.personal_oauth import OAuthObservation
 
 from .connector_setup_base import SetupContract as SetupContract
-from .portable_targets import TARGET_LABELS, TargetConfiguration
+from .sdk_targets import TARGET_LABELS, TargetConfiguration
 
 
 PRESENT_REVIEW_LINK = "Offer the user Umbod's returned review URL unchanged as Finish connector setup. Never ask for a token in chat."
@@ -41,7 +41,7 @@ def is_setup_operation(name: str, arguments: dict[str, Any]) -> bool:
         return operation in ("inspect_new", "read_setup", "recover_setup")
     return name == "admin_apply" and (
         operation == "prepare_connector_setup"
-        or (operation == "update_connector_configuration" and "proposal" in request and "delete_portable_target_binding" not in request)
+        or (operation == "update_connector_configuration" and "proposal" in request and "delete_sdk_target_binding" not in request)
     )
 
 
@@ -54,7 +54,7 @@ def private_configuration_call(name: str, arguments: dict[str, Any]) -> bool:
         is_setup_operation(name, arguments)
         or (name == "admin_apply" and operation == "update_provider_group_mappings")
         or (name == "admin_inspect" and operation in ("read_provider_group_mappings", "read_interaction"))
-        or (name == "admin_apply" and operation == "update_connector_configuration" and "delete_portable_target_binding" in request)
+        or (name == "admin_apply" and operation == "update_connector_configuration" and "delete_sdk_target_binding" in request)
         or (name == "admin_inspect" and operation in ("read_connector_configuration", "read_skill_source", "validate_skill_source", "read_skill_source_setup"))
         or (name == "admin_discover" and operation in ("list_skill_sources", "list_github_app_connections"))
         or (name == "admin_apply" and operation in ("check_connector_setup", "preview_skill_source", "publish_skill_source", "delete_skill_source", "prepare_skill_source_setup"))
@@ -69,18 +69,18 @@ class SetupProposal(SetupContract):
     idempotency_key: UUID = Field(description="Fresh UUID for this proposal. Reuse only with identical inputs to reconcile a lost response.")
 
 
-class PortableConfiguration(TargetConfiguration, SetupContract):
+class SdkConfiguration(TargetConfiguration, SetupContract):
     settings: ConfigurationInput = Field(
         default_factory=dict, repr=False,
-        description="Declared non-secret single-line strings matching field lengths and choices. Prefill known values on first setup; unknown values are collected in the browser. For updates supply only changed settings. Omitted values are preserved.",
+        description="Declared non-secret single-line strings, booleans, integers or finite numbers matching field constraints. Prefill known values on first setup; unknown values are collected in the browser. For updates supply only changed settings. Omitted values are preserved.",
     )
 
 
-class PreparePortableHttp(SetupProposal):
-    operation: Literal["configure"] = Field(description=f"Review settings, {TARGET_LABELS} targets or both on an unpublished portable connector. Supply an empty configuration for first-time browser entry of declared settings.")
-    connector: PortableReference = Field(description="Exact portable connector reference from inventory or setup inspection.")
+class PrepareSdkHttp(SetupProposal):
+    operation: Literal["configure"] = Field(description=f"Review settings, {TARGET_LABELS} targets or both on an SDK connector without changing publication. Supply an empty configuration for first-time browser entry of declared settings.")
+    connector: SdkReference = Field(description="Exact SDK connector reference from inventory or setup inspection.")
     expected_revision: UUID = Field(description="Current active_revision_id from inspection or submission, not the historical revision_id or draft head.")
-    configuration: PortableConfiguration
+    configuration: SdkConfiguration
 
 
 class NewDownstreamReference(SetupContract):
@@ -88,29 +88,10 @@ class NewDownstreamReference(SetupContract):
 
 
 class DownstreamReference(NewDownstreamReference):
-    connector_id: Annotated[NonPortableConnectorId, Field(min_length=1, description="Exact downstream connector ID from list_connectors.")]
+    connector_id: Annotated[NonSdkConnectorId, Field(min_length=1, description="Exact downstream connector ID from list_connectors.")]
 
 
 SetupRevision = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-
-
-class NativeReference(SetupContract):
-    connector_kind: Literal["native"]
-    connector_id: Annotated[NonPortableConnectorId, Field(min_length=1, description="Exact installed native connector ID from list_connectors.")]
-
-
-class NativeConfiguration(SetupContract):
-    settings: dict[str, str] = Field(
-        default_factory=dict, repr=False,
-        description="Only declared non-secret fields, as strings. Supply a partial set or leave empty for browser entry. Never send secrets.",
-    )
-
-
-class ConfigureNative(SetupProposal):
-    operation: Literal["configure"] = Field(description="Review settings for an installed native connector.")
-    connector: NativeReference
-    expected_revision: SetupRevision = Field(description="Copy setup.revision from read_connector_configuration.")
-    configuration: NativeConfiguration
 
 
 class DownstreamMetadata(SetupContract):
@@ -222,8 +203,8 @@ class RecoverSetup(SetupContract):
     idempotency_key: Annotated[UUID, Field(description="Original preparation UUID, useful after a lost response. Omit setup_id.")]
 
 
-ConfigureNonPortableInput = ConfigureDownstreamMcp | ConfigurePersonalOAuth | ConfigureNative
-ConfigureInput = PreparePortableHttp | ConfigureNonPortableInput
+ConfigureNonSdkInput = ConfigureDownstreamMcp | ConfigurePersonalOAuth
+ConfigureInput = PrepareSdkHttp | ConfigureNonSdkInput
 PrepareSetupInput = PrepareDownstreamMcp | ConfigureInput
 
 
@@ -305,24 +286,18 @@ class DownstreamAttentionOutput(SetupOutput):
     next_action: str
 
 
-class NativeAttentionOutput(SetupOutput):
-    status: Literal["needs_attention"]
-    reason: Literal["expired", "cancelled", "configuration_changed", "connector_unavailable"]
-    next_action: str
-
-
 DownstreamStatusOutput = WaitingOutput | RegisteredOutput | DownstreamAttentionOutput | ReadyOutput | PendingReview | PersonalRegistration
 CreationOutput = DownstreamStatusOutput | EmbeddedReview[PersonalOAuthProposal] | BrowserReview[PersonalOAuthProposal]
-ConfigurationOutput = DownstreamStatusOutput | EmbeddedReview[PersonalOAuthReplacement] | BrowserReview[PersonalOAuthReplacement] | NativeAttentionOutput
+ConfigurationOutput = DownstreamStatusOutput | EmbeddedReview[PersonalOAuthReplacement] | BrowserReview[PersonalOAuthReplacement]
 type SetupStatusOutput = CreationOutput | ConfigurationOutput | AttentionOutput
 
-NON_PORTABLE_OUTPUT = OperationResult[Literal["update_connector_configuration"], ConfigurationOutput]
-NON_PORTABLE_STATUS_OUTPUT = (
-    OperationResult[Literal["read_setup"], DownstreamStatusOutput | NativeAttentionOutput]
+NON_SDK_OUTPUT = OperationResult[Literal["update_connector_configuration"], ConfigurationOutput]
+NON_SDK_STATUS_OUTPUT = (
+    OperationResult[Literal["read_setup"], DownstreamStatusOutput]
     | OperationResult[Literal["recover_setup"], CreationOutput | ConfigurationOutput]
 )
 PREPARE_OUTPUT = OperationResult[Literal["prepare_connector_setup"], CreationOutput]
 CONFIGURE_OUTPUT = OperationResult[Literal["update_connector_configuration"], ConfigurationOutput | AttentionOutput]
-READ_OUTPUT = OperationResult[Literal["read_setup"], DownstreamStatusOutput | NativeAttentionOutput | AttentionOutput]
+READ_OUTPUT = OperationResult[Literal["read_setup"], DownstreamStatusOutput | AttentionOutput]
 RECOVER_OUTPUT = OperationResult[Literal["recover_setup"], SetupStatusOutput]
 STATUS_OUTPUT = READ_OUTPUT | RECOVER_OUTPUT

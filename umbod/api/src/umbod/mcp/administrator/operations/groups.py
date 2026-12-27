@@ -177,14 +177,14 @@ OPERATIONS = (
     inspect(read_grants, "Read stored grants, not effective access. Use the returned instance_id for patch_group_grant, "
             "even when no grants match. A missing group returns group_not_found."),
     change(patch_grant, "Use group_id and instance_id from read_group_grants. Grant or revoke skill use, connector access "
-           "or capability use. patch_connectors applies grants and exposure overrides together. set_namespace_access "
+           "or capability use. For sdk:<UUID>, grant only individual capabilities. patch_connectors applies grants and exposure overrides together. set_namespace_access "
            "replaces only this group's access using the policy revision from list_namespaces.",
            interaction=Interaction.REVERSIBLE,
            recovery="The patch may have applied. Check read_group_grants and any affected policies before retrying."),
     inspect(permissions, "Use an exact group ID. Omit resource_kind for connector and capability grants, or pass 'all' "
             "or a resource kind for typed assignments. These are stored grants, not effective access."),
     change(update_permissions, "Patch at least one connector or capability. Enabled adds a grant; disabled removes it (not a deny). "
-           "Use portable:<UUID> IDs for portable grants. Grant connector access and individual tools independently.",
+           "Use sdk:<UUID> IDs for SDK grants. Grant only individual capabilities on SDK connectors.",
            interaction=Interaction.REVERSIBLE,
            recovery="The grants may already have changed. Call admin_inspect with request.operation read_group_permissions and the same group ID before retrying."),
     change(create, "Creating a group grants no permissions and changes no provider mappings.",

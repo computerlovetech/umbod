@@ -1,4 +1,6 @@
 import asyncio
+from enum import Enum
+from functools import partial
 import logging
 import random
 import secrets
@@ -22,22 +24,16 @@ from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDisco
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, McpPersonalToolRuntime, PersonalExecutionCaller, PersonalDiscoveryMiddleware, PersonalToolReservationMiddleware, personal_tool_permission_check
 
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
-from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService
-from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
-from umbod.core.publishing.factories import ConfiguredConnectorPublishingStoreFactory
-from umbod.core.activation.factories import create_capability_activation_store
-from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.connectors.downstream_mcp.stores.personal.tools.catalogue import import_personal_tool_catalogue
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.infrastructure import (
     ConfiguredPersistenceRuntimeProvider,
-    open_portable_tool_runtime,
+    open_sdk_tool_runtime,
 )
 
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, replace
+from umbod.installed_startup import start_installed_connectors
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
-from functools import partial
 from pathlib import Path
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.http_metadata import HttpMetadataStarlette
@@ -51,37 +47,33 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
-from umbod.core.connectors.native.bootstrap import DefaultConnectorRuntimeFactory
 from umbod.core.invocation import StoredConnectorInvocationPolicy
-from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, InMemoryConnectorRegistry
-from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoveryStores as DownstreamRuntimeStores, DownstreamDiscoveryUnavailable, create_downstream_discovery_runtime
-from umbod.core.capabilities.tools.refs import ConnectorToolRef
-from umbod.core.capabilities.tools.names import PublicToolIdentity
-from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
-from umbod_sdk.connectors.discovery import load_connector_plugins
 from umbod.mcp.agent_instructions import register_agent_instructions
 from umbod.mcp.administrator.gateway import mount_administrator_gateways
 from umbod.mcp.agent_behaviour.composition import register_configured_agent_behaviour
-from umbod.mcp.agent_behaviour.reservations import ensure_connector_tool_name_available
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES
-from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
+from umbod.mcp.sdk_draft_names import SDK_DRAFT_CHANGE_TOOL_NAMES
+from umbod.mcp.sdk_drafts import SdkDraftValidationRuntime
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, reset_request_connector_scope, set_request_connector_scope
-from umbod.core.connectors.portable.managed.inventory_registry import MANAGED_TARGETS
-from umbod.mcp.connectors.portable.http_execution import http_execution_target
-from umbod.mcp.connectors.portable.target_execution import ExecutionTargets
-from umbod.mcp.connectors.portable.execution import PortableToolExecution, PortableToolRuntimePool
-from umbod.mcp.connectors.portable.permissions import CachedPortableToolAuthority
+from umbod.core.connectors.sdk.managed.inventory_registry import MANAGED_TARGETS
+from umbod.mcp.connectors.sdk.http_execution import http_execution_target
+from umbod.mcp.connectors.sdk.target_execution import ExecutionTargets
+from umbod.core.connectors.sdk.managed.pinned_source import DatabasePinnedSdkSourceReader
+from umbod.mcp.connectors.sdk.admission import SdkAccess
+from umbod.mcp.connectors.sdk.execution import SdkExecution, SdkRuntimePool
+from umbod.mcp.connectors.sdk.read_routes import reserve_managed_reads
+from umbod.mcp.connectors.sdk.code_names import managed_tool_name
+from umbod.mcp.connectors.sdk.tool_routes import reserve_managed_tools
+from umbod.mcp.connectors.sdk.permissions import CachedSdkAuthority
 from umbod.mcp.auth.capability_permissions import PersistedCapabilityPermissions, PersistedCapabilityAuthority
 from umbod.core.capabilities import (
-    CapabilityPermissionPolicy, ConnectorStoreCapabilityActivation, UnrestrictedCapabilityPermissionPolicy,
+    CapabilityPermissionPolicy, UnrestrictedCapabilityPermissionPolicy,
 )
-from umbod.mcp.connectors.portable.provider import ManagedPortableToolProvider, PortableToolVisibility
-from umbod.mcp.connectors.portable.request import PortableRequestCaller
-from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
-from umbod.core.connectors.portable.managed.factory import create_target_readiness
-from umbod.portable_runtime import create_portable_http_store
-from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
+from umbod.mcp.connectors.sdk.provider import ManagedSdkProvider, SdkVisibility
+from umbod.mcp.connectors.sdk.request import SdkRequestCaller
+from umbod.core.connectors.sdk.managed.factory import create_target_readiness
+from umbod.sdk_runtime import create_sdk_http_store
+from umbod.core.connectors.sdk.managed.runtime_projection import DatabaseSdkProjection
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_observed_mcp_http_app
 from umbod.mcp.logging.disconnect import create_disconnect_signal
 from umbod.hosting.servers.administrator import ADMINISTRATOR_SENSITIVE_TOOL_NAMES, register_configured_administrator_tools
@@ -96,27 +88,15 @@ from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
 from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
 from umbod.core.invocation import DatabaseApprovalNonceStore
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
-from umbod.mcp.connectors.native import (
-    APPROVAL_TTL_SECONDS,
-    ApprovalStateCodec,
-    ConnectorRuntimeStateSynchronizer,
-    CurrentInvocationApprovalCallerCapture,
-    McpConnectorInvocationApprovalPolicy,
-    StoreBackedConnectorRuntimeStateReader,
-    random_approval_token,
-)
-from umbod.mcp.connectors.native.prompts import ConnectorPromptRegistrationOptions, register_connector_prompts
-from umbod.mcp.connectors.native.resources import ConnectorResourceRegistrationOptions, register_connector_resources
-from umbod.mcp.connectors.native.tools import (
-    InMemoryConnectorToolRuntimeStateStore,
-    install_tool_list_changed_notifier,
-    register_connector_tools,
-)
+from umbod.mcp.connectors.approval import McpConnectorInvocationApprovalPolicy
+from umbod.mcp.connectors.approval_principal import CurrentInvocationApprovalCallerCapture
+from umbod.mcp.connectors.approval_state import APPROVAL_TTL_SECONDS, ApprovalStateCodec, random_approval_token
+from umbod.mcp.connectors.client_notifications import install_tool_list_changed_notifier
 from umbod.mcp.telemetry import McpTelemetryDependencies
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.logging import McpAuditIdentityAdapter
 from umbod.mcp.listeners import create_mcp_signals
-from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolExecutionPipelineFactory, SignalToolExecutionPipelineFactory
+from umbod.mcp.signals import McpInvocationPublisher, SignalToolExecutionPipelineFactory
 from umbod.mcp.connectors.downstream_mcp.inventory import shared_tool_inventory
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
@@ -128,7 +108,8 @@ from umbod.mcp.filesystem import (
     StaticFilesystemGroupClaimFields,
     create_filesystem_mcp_app,
 )
-from umbod.mcp.public_tools import diagnostics_provider, filesystem_provider, install_public_tool_exposure, public_exposure
+from umbod.mcp.public_tools import diagnostics_provider, filesystem_provider, public_exposure
+from umbod.mcp.tools.gateway.composition import install_tool_exposure
 from umbod.mcp.tools import McpToolRegistry
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.connectors.downstream_mcp.adapters.settings import (
@@ -140,7 +121,6 @@ from umbod.mcp.connectors.downstream_mcp.permissions import DownstreamToolPermis
 from umbod.mcp.live_permission_updates import DatabaseGroupPermissionReader, GroupPermissionStateReloader, RuntimeGroupPermissionSynchronizer
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.authorization import agent_aware_capability_permission_check, connector_capability_permission_check
-from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, ConnectorStorePair, LocalConnectorRuntimeStateSourceStrategy, resolve_connector_runtime_state_source_strategy
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config import AppConfig, load_server_app_config
 from umbod.mcp.settings import MCPAppSettings
@@ -158,43 +138,69 @@ _HEALTH_ROUTE = '/system/health'
 _LOGO_ROUTE = '/assets/logo.png'
 _LOGO_FILE = Path(__file__).resolve().parent / 'assets' / 'logo.png'
 logger = logging.getLogger(__name__)
-RuntimeStateArgument = InMemoryConnectorToolRuntimeStateStore | InMemoryGroupConnectorToolPermissions | None
-RuntimeStateStores = tuple[InMemoryConnectorToolRuntimeStateStore | None, InMemoryGroupConnectorToolPermissions | None]
 
-async def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument) -> FastMCP:
+
+class GroupPermissionRuntime(Enum):
+    UNCONFIGURED = "unconfigured"
+
+
+async def build_mcp(
+    settings: MCPAppSettings,
+    auth_provider: MCPAuthProvider | None,
+    persistence_runtime: PersistenceRuntime,
+    group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None,
+) -> FastMCP:
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
     downstream_client_factory = await create_configured_downstream_client_factory(
         settings, persistence_runtime.database, ciphers=ciphers,
     )
     authentication = UnauthenticatedMcpTransport() if auth_provider is None else AuthenticatedMcpTransport(auth_provider)
-    return await build_mcp_with_adapters(settings, authentication, runtime, runtime_state, persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=downstream_client_factory, ciphers=ciphers)
+    return await build_mcp_with_adapters(
+        settings, authentication, persistence_runtime,
+        GroupPermissionRuntime.UNCONFIGURED if group_permission_runtime_state is None else group_permission_runtime_state,
+        telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=downstream_client_factory,
+        ciphers=ciphers,
+    )
 
-async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpTransportAuthentication, runtime: ConnectorRuntime, runtime_state: tuple[RuntimeStateArgument, ...], persistence_runtime: PersistenceRuntime, *, telemetry: McpTelemetryDependencies, downstream_client_factory: DownstreamClientFactory, ciphers: ConnectorCiphers) -> FastMCP:
+
+async def build_mcp_with_adapters(
+    settings: MCPAppSettings,
+    authentication: McpTransportAuthentication,
+    persistence_runtime: PersistenceRuntime,
+    group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | GroupPermissionRuntime,
+    *,
+    telemetry: McpTelemetryDependencies,
+    downstream_client_factory: DownstreamClientFactory,
+    ciphers: ConnectorCiphers,
+) -> FastMCP:
     auth_provider = fastmcp_authentication_provider(authentication)
-    (requested_tool_state, group_permission_runtime_state) = _resolve_runtime_state(runtime_state)
+    if not isinstance(group_permission_runtime_state, (InMemoryGroupConnectorToolPermissions, GroupPermissionRuntime)):
+        raise TypeError("Expected group permissions or GroupPermissionRuntime.UNCONFIGURED")
+    configured_groups = isinstance(group_permission_runtime_state, InMemoryGroupConnectorToolPermissions)
     await persistence_runtime.readiness.ensure_ready()
     await import_personal_tool_catalogue(persistence_runtime.database, ciphers.downstream_mcp)
-    connector_tool_runtime_state_store = requested_tool_state if requested_tool_state is not None else _default_connector_tool_runtime_state_store(runtime)
     audit_recorder = telemetry.audit_recorder
     metrics_recorder = telemetry.metrics_recorder
     invocation_log_sink = telemetry.invocation_log_sink
     signals = create_mcp_signals(invocation_log_sink, metrics_recorder, audit_recorder, telemetry.application_failures)
     usage_runtime = create_mcp_usage_runtime(settings, persistence_runtime.database, signals, telemetry.application_failures)
     publisher = McpInvocationPublisher(signals)
-    portable_pool = PortableToolRuntimePool(open_portable_tool_runtime) if (
-        auth_provider is not None and group_permission_runtime_state is not None
+    sdk_pool = SdkRuntimePool(partial(
+        open_sdk_tool_runtime, maximum_uploaded_file_bytes=settings.mcp.maximum_uploaded_file_bytes,
+    )) if (
+        auth_provider is not None and configured_groups
     ) else None
 
-    draft_validation: PortableDraftValidationRuntime | None = None
+    draft_validation: SdkDraftValidationRuntime | None = None
     shared_administrator = settings.mcp_administrator.hosting == 'shared'
     administrator_tools_enabled = shared_administrator and settings.feature_toggles.mcp_administrator_enabled
-    reserved_builtin_names = ADMINISTRATOR_SENSITIVE_TOOL_NAMES if administrator_tools_enabled else PORTABLE_DRAFT_CHANGE_TOOL_NAMES
+    reserved_builtin_names = ADMINISTRATOR_SENSITIVE_TOOL_NAMES if administrator_tools_enabled else SDK_DRAFT_CHANGE_TOOL_NAMES
 
     @asynccontextmanager
     async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, object]]:
         async with usage_runtime.lifespan(server), AsyncExitStack() as stack:
-            if portable_pool is not None:
-                await stack.enter_async_context(portable_pool.lifespan())
+            if sdk_pool is not None:
+                await stack.enter_async_context(sdk_pool.lifespan())
             if draft_validation is not None:
                 await stack.enter_async_context(draft_validation.lifespan(auth_provider is not None))
             yield {}
@@ -211,8 +217,8 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
     membership_source = ConfiguredGroupMembershipSource(settings, persistence_runtime.database)
     caller_snapshots = McpCallerSnapshotMiddleware(mcp, membership_source, instance_permissions)
     mcp.caller_snapshot_middleware = caller_snapshots
-    if group_permission_runtime_state is not None or agent_auth_enabled:
-        shared_check = connector_capability_permission_check(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else _unrestricted_shared_capability
+    if configured_groups or agent_auth_enabled:
+        shared_check = connector_capability_permission_check(group_permission_runtime_state, mcp) if configured_groups else _unrestricted_shared_capability
         auth_check = agent_aware_capability_permission_check(mcp, personal_tool_permission_check(shared_check))
         if settings.mcp.auth_debug_enabled:
             mcp.add_middleware(MCPAuthDebugMiddleware(auth=auth_check, permission_group_claim=settings.mcp.permission_group_claim))
@@ -226,20 +232,19 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
     mcp.execution_pipelines = SignalToolExecutionPipelineFactory(signals, invocation_policy)
     mcp.metrics_recorder = metrics_recorder
     mcp.persistence_runtime = persistence_runtime
-    mcp.group_connector_tool_permissions = group_permission_runtime_state
-    mcp.capability_activation_store = await create_capability_activation_store(persistence_runtime.database)
+    mcp.group_connector_tool_permissions = group_permission_runtime_state if configured_groups else None
     mcp.permission_group_claim = settings.mcp.permission_group_claim
     mcp.capability_description_overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(persistence_runtime.database).create()
     if shared_administrator:
         draft_validation = await register_configured_administrator_tools(
-            mcp, publisher, settings, runtime, persistence_runtime,
+            mcp, publisher, settings, persistence_runtime,
             ciphers=ciphers, application_failures=telemetry.application_failures,
         )
     tools = McpToolRegistry(mcp)
     filesystem_app = create_filesystem_mcp_app(
         settings, persistence_runtime.database, mcp,
         RuntimeFilesystemGroupClaimFields(group_permission_runtime_state)
-        if group_permission_runtime_state is not None
+        if configured_groups
         else StaticFilesystemGroupClaimFields(settings.mcp.permission_group_claim),
         publisher, telemetry.application_failures,
     )
@@ -260,74 +265,54 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
     )
     capability_authority = PersistedCapabilityAuthority(
         mcp, membership_source,
-        group_permission_runtime_state.group_claim_fields if group_permission_runtime_state is not None else (settings.mcp.permission_group_claim,),
+        group_permission_runtime_state.group_claim_fields if configured_groups else (settings.mcp.permission_group_claim,),
     )
     execution_permissions = (
         PersistedCapabilityPermissions(persistence_runtime.database, capability_authority)
-        if group_permission_runtime_state is not None or auth_provider is not None or settings.mcp.auth_mode != "none"
+        if configured_groups or auth_provider is not None or settings.mcp.auth_mode != "none"
         else UnrestrictedCapabilityPermissionPolicy()
     )
     policies = await public_exposure(persistence_runtime.database, settings)
-    tool_runtime = runtime
-    if runtime.connector_configuration_store is None or runtime.connector_publishing_store is None:
-        tool_runtime = replace(
-            runtime, connector_registrations=(), connector_tool_mappings=(),
-            connector_configuration_store=ConnectorConfigurationService(
-                registry=ConnectorConfigurationRegistry(schemas={}),
-                store=await create_encrypted_connector_configuration_store(persistence_runtime.database),
-                cipher=ciphers.configuration,
-            ),
-            connector_publishing_store=await ConfiguredConnectorPublishingStoreFactory(persistence_runtime.database)(),
-        )
-    exposure = install_public_tool_exposure(
-        mcp, publisher, policies, tool_runtime.connector_tool_mappings, settings.mcp.connector_code_execution_timeout_seconds,
+    exposure = install_tool_exposure(
+        mcp, publisher, policies, timeout_seconds=settings.mcp.connector_code_execution_timeout_seconds,
         connector_mode=settings.mcp.tool_exposure_default_mode,
-    )
-    await _register_connector_capabilities(
-        mcp, tool_runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, exposure,
-        settings.mcp.maximum_uploaded_file_bytes, execution_permissions=execution_permissions,
-        reserved_tool_names=reserved_builtin_names,
     )
     tools.mount_gateway(filesystem_provider(mcp, filesystem_app.provider, exposure.routing.searchable), exposure)
     tools.mount_gateway(diagnostics_provider(mcp, exposure.routing.searchable), exposure)
     if administrator_tools_enabled:
         mount_administrator_gateways(tools, exposure)
-    shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else UnrestrictedDownstreamToolPermissionPolicy()
+    shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if configured_groups else UnrestrictedDownstreamToolPermissionPolicy()
     downstream_permission_policy = InstanceAwareDownstreamToolPermissionPolicy(mcp, shared_downstream_permissions)
-    await _register_downstream_mcp_provider(tools, settings, downstream_permission_policy, execution_permissions, membership_source, persistence_runtime.database, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers, reserved_tool_names=reserved_builtin_names)
-    if portable_pool is not None and group_permission_runtime_state is not None:
-        portable_caller = PortableRequestCaller(mcp)
-        portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
-        portable_http_authentication = create_portable_http_store(persistence_runtime.database, ciphers)
-        target_readiness = create_target_readiness(persistence_runtime.database, portable_http_authentication)
-        portable_execution = PortableToolExecution(
-            persistence_runtime.database, capability_authority, portable_pool, portable_caller,
-            mcp.execution_pipelines, ExecutionTargets(MANAGED_TARGETS, (http_execution_target(portable_http_authentication, oauth_token_provider()),)),
+    await _register_downstream_mcp_provider(tools, settings, downstream_permission_policy, execution_permissions, membership_source, persistence_runtime.database, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers, reserved_tool_names=reserved_builtin_names)
+    sdk_provider: ManagedSdkProvider | None = None
+    if sdk_pool is not None and configured_groups:
+        sdk_caller = SdkRequestCaller(mcp)
+        sdk_visibility = SdkVisibility(sdk_caller, CachedSdkAuthority(mcp, group_permission_runtime_state), sdk_pool)
+        sdk_http_authentication = create_sdk_http_store(persistence_runtime.database, ciphers)
+        target_readiness = create_target_readiness(persistence_runtime.database, sdk_http_authentication)
+        access = SdkAccess(
+            persistence_runtime.database, capability_authority, sdk_caller,
+            ExecutionTargets(MANAGED_TARGETS, (http_execution_target(sdk_http_authentication, oauth_token_provider()),)),
+            settings.mcp.tool_exposure_default_mode,
         )
-        portable_provider = ManagedPortableToolProvider(
-            DatabasePortableToolProjection(persistence_runtime.database, target_readiness),
-            portable_visibility, portable_execution,
+        sdk_execution = SdkExecution(
+            access, DatabasePinnedSdkSourceReader(persistence_runtime.database), sdk_pool,
+            mcp.execution_pipelines, settings.connector_read_operations, approval_state_key.encode(),
+        )
+        sdk_provider = ManagedSdkProvider(
+            DatabaseSdkProjection(persistence_runtime.database, target_readiness),
+            sdk_visibility, sdk_execution, routing=exposure.routing,
+            max_file_bytes=settings.mcp.maximum_uploaded_file_bytes,
             response_factory=ToolResponseMetadataFactory(UMBOD_RELEASE, UMBOD_REVISION),
         )
-        mcp.managed_portable_tool_provider = portable_provider
-        _register_connector_provider(tools, portable_provider)
+        mcp.managed_sdk_provider = sdk_provider
+        _register_connector_provider(tools, sdk_provider)
+    reserve_managed_reads(mcp, sdk_provider)
+    reserve_managed_tools(mcp, sdk_provider)
+    exposure.reserve_namespace(managed_tool_name, sdk_provider)
     register_agent_instructions(mcp)
     mcp.middleware.insert(0, caller_snapshots)
     return mcp
-
-
-@dataclass(frozen=True)
-class RuntimePublicToolIdentitySource:
-    native_runtimes: tuple[ConnectorRuntime, ...]
-
-    async def identities(self) -> tuple[PublicToolIdentity, ...]:
-        identities: list[PublicToolIdentity] = []
-        for runtime in self.native_runtimes:
-            registrations = runtime.connector_registrations
-            registry = InMemoryConnectorRegistry(registrations, [str(registration['id']) for registration in registrations])
-            for definition in registry.list_connector_definitions(ConnectorDefinitionFilter(availability='available')):
-                identities.extend(PublicToolIdentity(connector_id=definition.metadata.id, tool_name_prefix=definition.tool_name_prefix, operation_name=name) for name in definition.tool_descriptions)
-        return tuple(identities)
 
 
 def _unrestricted_shared_capability(_context: AuthContext) -> bool:
@@ -336,13 +321,13 @@ def _unrestricted_shared_capability(_context: AuthContext) -> bool:
 
 def _register_connector_provider(
     tools: McpToolRegistry,
-    provider: ConnectorAwareDownstreamMcpToolProvider | ManagedPortableToolProvider,
+    provider: ConnectorAwareDownstreamMcpToolProvider | ManagedSdkProvider,
 ) -> None:
     tools.mount(provider)
     tools.mount_gateway(provider, tools.server.tool_exposure_runtime)
 
 
-async def _register_downstream_mcp_provider(tools: McpToolRegistry, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, execution_permissions: CapabilityPermissionPolicy, membership_source: ConfiguredGroupMembershipSource, database: Database, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers, reserved_tool_names: frozenset[str]) -> None:
+async def _register_downstream_mcp_provider(tools: McpToolRegistry, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, execution_permissions: CapabilityPermissionPolicy, membership_source: ConfiguredGroupMembershipSource, database: Database, *, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers, reserved_tool_names: frozenset[str]) -> None:
     mcp = tools.server
     infrastructure_settings = downstream_mcp_infrastructure_settings_from_app_config(settings)
     stores = await create_downstream_mcp_stores(
@@ -383,71 +368,49 @@ async def _register_downstream_mcp_provider(tools: McpToolRegistry, settings: MC
     mcp.middleware.insert(0, PersonalDiscoveryMiddleware(provider))
     mcp.add_middleware(PersonalToolReservationMiddleware(provider))
     _register_connector_provider(tools, provider)
-    connector_tool_registry = getattr(mcp, 'connector_tool_registry', None)
-    notifier = connector_tool_registry.client_notifier if connector_tool_registry is not None else install_tool_list_changed_notifier(mcp)
+    notifier = install_tool_list_changed_notifier(mcp)
     mcp.capability_list_change_notifier = notifier
-    mcp.downstream_mcp_discovery_coordinator = create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=stores.definitions, catalogs=stores.catalogs, activations=stores.activations, publishing=stores.publishing, unit_of_work=stores.unit_of_work), DownstreamDiscoveryAdapters(discovery=discovery, notifier=notifier, native_capabilities=provider, monotonic_clock=time.monotonic, random_source=random.random, identity_source=RuntimePublicToolIdentitySource(native_runtimes), application_failures=application_failures), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=settings.mcp.downstream_refresh_interval_seconds, maximum_concurrency=settings.mcp.downstream_discovery_concurrency, jitter_ratio=settings.mcp.downstream_discovery_jitter_ratio, maximum_backoff_seconds=settings.mcp.downstream_discovery_maximum_backoff_seconds))
+    mcp.downstream_mcp_discovery_coordinator = create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=stores.definitions, catalogs=stores.catalogs, activations=stores.activations, publishing=stores.publishing, unit_of_work=stores.unit_of_work), DownstreamDiscoveryAdapters(discovery=discovery, notifier=notifier, downstream_capabilities=provider, monotonic_clock=time.monotonic, random_source=random.random, application_failures=application_failures), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=settings.mcp.downstream_refresh_interval_seconds, maximum_concurrency=settings.mcp.downstream_discovery_concurrency, jitter_ratio=settings.mcp.downstream_discovery_jitter_ratio, maximum_backoff_seconds=settings.mcp.downstream_discovery_maximum_backoff_seconds))
     mcp.downstream_mcp_periodic_discovery_enabled = settings.mcp.downstream_discovery_enabled
-
-def _default_connector_tool_runtime_state_store(runtime: ConnectorRuntime) -> InMemoryConnectorToolRuntimeStateStore:
-    store = InMemoryConnectorToolRuntimeStateStore()
-    for mapping in runtime.connector_tool_mappings:
-        store.save_runtime_state(ConnectorToolRuntimeState(key=ConnectorToolRef(mapping.connector_id, mapping.operation_name), status='enabled'))
-    return store
-
-async def _register_connector_capabilities(mcp: FastMCP, runtime: ConnectorRuntime, connector_tool_runtime_state_store: InMemoryConnectorToolRuntimeStateStore, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, exposure: ToolExposureRuntime, maximum_uploaded_file_bytes: int, *, execution_permissions: CapabilityPermissionPolicy, reserved_tool_names: frozenset[str]) -> None:
-    for mapping in runtime.connector_tool_mappings:
-        ensure_connector_tool_name_available(getattr(mapping, 'tool_name_prefix', '') or mapping.connector_id, mapping.operation_name, additional_reserved_names=reserved_tool_names)
-    await register_connector_tools(
-        mcp, exposure,
-        execution_activation=ConnectorStoreCapabilityActivation("native", mcp.capability_activation_store),
-        execution_permissions=execution_permissions,
-        connector_registrations=runtime.connector_registrations, connector_configuration_store=runtime.connector_configuration_store, connector_publishing_store=runtime.connector_publishing_store, connector_tool_mappings=runtime.connector_tool_mappings, capability_description_overrides=mcp.capability_description_overrides, connector_tool_runtime_state_store=connector_tool_runtime_state_store, signals=signals, execution_pipelines=execution_pipelines, maximum_uploaded_file_bytes=maximum_uploaded_file_bytes)
-    connector_options = {'connector_registrations': runtime.connector_registrations, 'connector_configuration_store': runtime.connector_configuration_store, 'connector_publishing_store': runtime.connector_publishing_store, 'activation_store': mcp.capability_activation_store, 'execution_permissions': execution_permissions}
-    await register_connector_prompts(mcp, ConnectorPromptRegistrationOptions(**connector_options, connector_prompt_mappings=runtime.connector_prompt_mappings))
-    await register_connector_resources(mcp, ConnectorResourceRegistrationOptions(**connector_options, connector_resource_mappings=runtime.connector_resource_mappings))
-
-def _resolve_runtime_state(runtime_state: tuple[RuntimeStateArgument, ...]) -> RuntimeStateStores:
-    if len(runtime_state) > 2:
-        raise TypeError('runtime_state accepts at most two values')
-    connector_tool_runtime_state_store = runtime_state[0] if len(runtime_state) > 0 else None
-    group_permission_runtime_state = runtime_state[1] if len(runtime_state) > 1 else None
-    if connector_tool_runtime_state_store is not None and (not isinstance(connector_tool_runtime_state_store, InMemoryConnectorToolRuntimeStateStore)):
-        raise TypeError('runtime_state[0] must be InMemoryConnectorToolRuntimeStateStore or None')
-    if group_permission_runtime_state is not None and (not isinstance(group_permission_runtime_state, InMemoryGroupConnectorToolPermissions)):
-        raise TypeError('runtime_state[1] must be InMemoryGroupConnectorToolPermissions or None')
-    return (connector_tool_runtime_state_store, group_permission_runtime_state)
 
 async def load_production_public_app_config() -> PublicAppConfig:
     return await load_configured_public_app_config(load_server_app_config('.env'))
 
 async def load_configured_public_app_config(settings: AppConfig) -> PublicAppConfig:
-    private_api_base_url = settings.endpoints.private_api_base_url.strip()
-    api_base_url = settings.endpoints.api_base_url.strip()
     persistence_runtime = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
         await persistence_runtime.readiness.ensure_ready()
-        ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-        return PublicAppConfig(settings=settings, connector_runtime=await DefaultConnectorRuntimeFactory(load_connector_plugins, partial(create_encrypted_connector_configuration_store, persistence_runtime.database), ConfiguredConnectorPublishingStoreFactory(persistence_runtime.database)).create(ciphers.configuration), source_stores=ConnectorRuntimeSourceStores(), api_base_url=private_api_base_url or api_base_url or None, persistence_runtime=persistence_runtime, telemetry=create_configured_mcp_telemetry(settings))
+        if settings.installed_connectors is not None:
+            await start_installed_connectors(persistence_runtime.database, settings.installed_connectors)
+        return PublicAppConfig(
+            settings=settings, api_base_url=api_base_url_from_settings(settings),
+            persistence_runtime=persistence_runtime, telemetry=create_configured_mcp_telemetry(settings),
+        )
     except BaseException:
         await persistence_runtime.shutdown()
         raise
 
 async def create_runtime_context(config: PublicAppConfig, *, downstream_client_factory: DownstreamClientFactory, ciphers: ConnectorCiphers) -> PublicAppRuntimeContext:
     install_umbod_consent_screen()
-    source_strategy = resolve_connector_runtime_state_source_strategy(config.source_stores)
-    connector_tool_runtime_state_store = config.connector_tool_runtime_state_store if config.connector_tool_runtime_state_store is not None else InMemoryConnectorToolRuntimeStateStore()
     group_permission_runtime_state = config.group_permission_runtime_state
     if group_permission_runtime_state is None and (config.settings.mcp.auth_mode != "none" or config.auth_provider is not None):
         group_permission_runtime_state = InMemoryGroupConnectorToolPermissions(group_claim_fields=(config.settings.mcp.permission_group_claim,))
     authentication = await _public_transport_authentication(config)
     persistence_runtime = config.persistence_runtime
-    mcp = await build_mcp_with_adapters(config.settings, authentication, config.connector_runtime, (connector_tool_runtime_state_store, group_permission_runtime_state), persistence_runtime, telemetry=config.telemetry, downstream_client_factory=downstream_client_factory, ciphers=ciphers)
+    mcp = await build_mcp_with_adapters(
+        config.settings, authentication, persistence_runtime,
+        GroupPermissionRuntime.UNCONFIGURED if group_permission_runtime_state is None else group_permission_runtime_state,
+        telemetry=config.telemetry, downstream_client_factory=downstream_client_factory, ciphers=ciphers,
+    )
     http_app = create_observed_mcp_http_app(
         mcp, path=_MCP_HTTP_PATH, max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
         disconnects=create_disconnect_signal(config.telemetry.application_failures),
     )
-    return PublicAppRuntimeContext(mcp=mcp, http_app=http_app, telemetry=config.telemetry, settings=config.settings, connector_runtime=config.connector_runtime, connector_tool_runtime_state_store=connector_tool_runtime_state_store, group_permission_runtime_state=group_permission_runtime_state, target_stores=ConnectorStorePair(connector_configuration_store=config.connector_runtime.connector_configuration_store, connector_publishing_store=config.connector_runtime.connector_publishing_store), source_strategy=source_strategy, api_base_url=config.api_base_url, persistence_runtime=persistence_runtime)
+    return PublicAppRuntimeContext(
+        mcp=mcp, http_app=http_app, telemetry=config.telemetry, settings=config.settings,
+        group_permission_runtime_state=group_permission_runtime_state, api_base_url=config.api_base_url,
+        persistence_runtime=persistence_runtime,
+    )
 
 async def _public_transport_authentication(config: PublicAppConfig) -> McpTransportAuthentication:
     if config.auth_provider is not None:
@@ -559,34 +522,8 @@ async def create_configured_production_app(settings: AppConfig) -> Starlette:
     return await create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
 
 
-def _local_connector_synchronizer(
-    context: PublicAppRuntimeContext, source: LocalConnectorRuntimeStateSourceStrategy,
-) -> ConnectorRuntimeStateSynchronizer:
-    configuration_store = context.target_stores.connector_configuration_store
-    publishing_store = context.target_stores.connector_publishing_store
-    if configuration_store is None or publishing_store is None:
-        raise ValueError('Local native synchronization requires target stores')
-    registrations = context.connector_runtime.connector_registrations
-    connector_registry = InMemoryConnectorRegistry(registrations, [str(registration['id']) for registration in registrations])
-    reader = StoreBackedConnectorRuntimeStateReader(
-        connector_registry, source.connector_configuration_store, source.connector_publishing_store,
-    )
-    shared_stores = (
-        source.connector_configuration_store is configuration_store
-        and source.connector_publishing_store is publishing_store
-    )
-    return ConnectorRuntimeStateSynchronizer(
-        reader=reader,
-        configuration_store=configuration_store,
-        publishing_store=publishing_store,
-        tool_registry=context.mcp.connector_tool_registry,
-        shared_stores=shared_stores,
-    )
-
-
 def create_group_permission_runtime_synchronizer(context: PublicAppRuntimeContext) -> RuntimeGroupPermissionSynchronizer:
-    registry = getattr(context.mcp, 'connector_tool_registry', None)
-    notifier = registry.client_notifier if registry is not None else context.mcp.capability_list_change_notifier
+    notifier = context.mcp.capability_list_change_notifier
     runtime_permissions = context.group_permission_runtime_state
     if runtime_permissions is None:
         raise ValueError("Group permission synchronization requires group permission runtime state")
@@ -616,7 +553,7 @@ def _create_public_http_lifespan(
                     stack.push_async_callback(metrics_server.stop)
                 downstream_coordinator: DownstreamDiscoveryCoordinator | None = getattr(context.mcp, 'downstream_mcp_discovery_coordinator', None)
                 if downstream_coordinator is not None:
-                    await downstream_coordinator.initialize_native_capabilities()
+                    await downstream_coordinator.initialize_downstream_capabilities()
                 start_projection(stack, synchronizer)
                 downstream_task = asyncio.create_task(downstream_coordinator.run()) if downstream_coordinator is not None and getattr(context.mcp, 'downstream_mcp_periodic_discovery_enabled', False) else None
                 try:
@@ -639,29 +576,15 @@ def _create_public_http_lifespan(
 async def _initialize_runtime_projection(
     context: PublicAppRuntimeContext, adapters: McpMessagingAdapterFactory, *, bootstrap_timeout_seconds: float,
 ) -> RuntimeProjectionSynchronizer:
-    if isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
-        await _local_connector_synchronizer(context, context.source_strategy).sync_all()
-
     async def refresh() -> None:
-        tool_registry = getattr(context.mcp, "connector_tool_registry", None)
         exposure = getattr(context.mcp, "tool_exposure_runtime", None)
         policies = await public_exposure(context.persistence_runtime.database, context.settings) if exposure is not None else {}
-        await context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities()
-        for mapping in context.connector_runtime.connector_tool_mappings:
-            ref = CapabilityRef(connector_kind='native', connector_id=mapping.connector_id, capability_kind='tool', capability_key=mapping.operation_name)
-            status = await context.mcp.capability_activation_store.get_status(ref)
-            state = ConnectorToolRuntimeState(key=ConnectorToolRef(mapping.connector_id, mapping.operation_name), status='enabled' if status == ActivationStatus.ENABLED else 'disabled')
-            context.connector_tool_runtime_state_store.save_runtime_state(state)
-        for registry in (getattr(context.mcp, 'connector_prompt_registry', None), getattr(context.mcp, 'connector_resource_registry', None)):
-            if registry is not None:
-                await registry.reconcile_all()
+        await context.mcp.downstream_mcp_discovery_coordinator.reconcile_downstream_capabilities()
         if context.group_permission_runtime_state is not None:
             await create_group_permission_runtime_synchronizer(context).sync_group_permissions()
-        portable_provider: ManagedPortableToolProvider | None = getattr(context.mcp, 'managed_portable_tool_provider', None)
-        if portable_provider is not None:
-            await portable_provider.reconcile()
-        if tool_registry is not None:
-            await tool_registry.reconcile_all()
+        sdk_provider: ManagedSdkProvider | None = getattr(context.mcp, 'managed_sdk_provider', None)
+        if sdk_provider is not None:
+            await sdk_provider.reconcile()
         if exposure is not None:
             exposure.replace_exposure(policies)
 

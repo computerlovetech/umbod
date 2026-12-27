@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,12 +28,9 @@ def settings() -> AppConfig:
 
 @pytest.fixture
 def api(
-    settings: AppConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    settings: AppConfig
 ) -> Iterator[SetupApi]:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         yield SetupApi(client=client, runtime=runtime)

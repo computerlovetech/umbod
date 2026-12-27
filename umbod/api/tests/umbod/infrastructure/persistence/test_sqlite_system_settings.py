@@ -8,7 +8,7 @@ from tests.support.system_settings import read_raw_settings
 from umbod.core.persistence import TransactionMode
 from umbod.core.system_settings import (
     SettingsSource,
-    UpdatePortableConnectorSettings,
+    UpdateSdkConnectorSettings,
     UpdateSystemSettings,
     create_system_settings_service,
 )
@@ -94,7 +94,7 @@ async def test_sqlite_reset_reports_invalid_utf8_as_sanitized_storage_failure(tm
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_sqlite_persists_explicit_portable_flag_after_runtime_reopens(
+async def test_sqlite_persists_explicit_sdk_flag_after_runtime_reopens(
     tmp_path: Path, enabled: bool
 ) -> None:
     database_path = tmp_path / "system-settings.sqlite"
@@ -102,9 +102,9 @@ async def test_sqlite_persists_explicit_portable_flag_after_runtime_reopens(
     try:
         await create_system_settings_service(
             initial.database
-        ).set_portable_connectors_enabled(
+        ).set_sdk_connectors_enabled(
             _ADMINISTRATOR,
-            UpdatePortableConnectorSettings(portable_connectors_enabled=enabled),
+            UpdateSdkConnectorSettings(sdk_connectors_enabled=enabled),
         )
     finally:
         await initial.shutdown()
@@ -112,9 +112,9 @@ async def test_sqlite_persists_explicit_portable_flag_after_runtime_reopens(
     reopened = await prepared_sqlite_runtime(database_path)
     try:
         service = create_system_settings_service(reopened.database)
-        assert await service.get_portable_connectors_enabled(_ADMINISTRATOR) is enabled
+        assert await service.get_sdk_connectors_enabled(_ADMINISTRATOR) is enabled
         assert await read_raw_settings(reopened.database) == [
-            {"portable_connectors_enabled": enabled}
+            {"sdk_connectors_enabled": enabled}
         ]
     finally:
         await reopened.shutdown()

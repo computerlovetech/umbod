@@ -4,8 +4,6 @@ from umbod.mcp.runtime_adapters import create_configured_downstream_client_facto
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.factories import create_connector_publishing_store
-from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
-from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from tests.support.administrator_configuration import policy_revisions
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.models import SetCapabilityInvocationPolicy
@@ -39,7 +37,7 @@ import pytest
 import pytest_asyncio
 from fastmcp import Client, FastMCP
 
-from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from tests.umbod.infrastructure.mcp.client.client_fakes import wrap_proxy_client
 from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.client.client import CallToolResult
 from fastmcp.client.elicitation import ElicitResult
@@ -48,15 +46,12 @@ from fastmcp.server.auth.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import AuthenticatedUser, auth_context_var
 from mcp.types import InputRequiredResult
 from umbod.config import ConnectorStoreConfig
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
-from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.activation import ActivationStatus
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential
 from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context
-from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 CONNECTOR_ID = 'scope-test'
 PUBLIC_PATH = '/mcp/proxies/scope-test'
@@ -117,8 +112,7 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
         expected_revision=defaults.revision, reporting_enabled=True, patterns=defaults.patterns, playbooks=defaults.playbooks,
     ))
     settings = MCPAppSettings(mcp=MCPSettings(metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
-    runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
-    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), api_base_url=None, persistence_runtime=persistence_runtime)
+    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), api_base_url=None, persistence_runtime=persistence_runtime)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     principal = Principal(type=PrincipalType.USER, issuer='https://issuer', id='scope-user')
@@ -252,7 +246,7 @@ class DownstreamApprovalHarness:
                 operation="set_capability_invocation_policy", capability_kind="tool",
                 capability_key="search_tools", mode="direct", expected_revision=1,
             ),),
-            policy_revisions("downstream_mcp", CONNECTOR_ID), publish_tool_events=True,
+            policy_revisions("downstream_mcp", CONNECTOR_ID), "not_required", publish_tool_events=True,
         )
         assert result == (("search_tools", 2),)
 
@@ -265,7 +259,6 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
     persistence_runtime = await prepared_inmemory_runtime()
     await _persist_catalog(persistence_runtime.database)
     settings = MCPAppSettings(mcp=MCPSettings(downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'acceptance-approval-state-key-with-sufficient-entropy'}, _env_file=None)
-    runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     database = persistence_runtime.database
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
     mutation = CapabilityMutation(database, descriptions, ExposureDefaults())
@@ -275,13 +268,13 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
             operation="set_capability_invocation_policy", capability_kind="tool",
             capability_key="search_tools", mode="ask", expected_revision=0,
         ),),
-        policy_revisions("downstream_mcp", CONNECTOR_ID), publish_tool_events=True,
+        policy_revisions("downstream_mcp", CONNECTOR_ID), "not_required", publish_tool_events=True,
     )
     assert result == (("search_tools", 1),)
     recorder = ExecutionRecorder()
     downstream = FastMCP('approval-downstream')
     downstream.tool(name='search_tools')(recorder.search_tools)
-    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), api_base_url=None, persistence_runtime=persistence_runtime)
+    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), api_base_url=None, persistence_runtime=persistence_runtime)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
     harness = DownstreamApprovalHarness(context, mutation, recorder)
@@ -325,10 +318,9 @@ async def test_separate_runtime_contexts_keep_injected_execution_factories_isola
         for recorder in recorders:
             persistence = await prepared_inmemory_runtime()
             await _persist_catalog(persistence.database)
-            runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
             downstream = FastMCP('isolated-downstream')
             downstream.tool(name='search_tools')(recorder.search_tools)
-            config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), api_base_url=None, persistence_runtime=persistence)
+            config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), api_base_url=None, persistence_runtime=persistence)
             ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
             context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
             contexts.append(context)

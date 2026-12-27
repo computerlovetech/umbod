@@ -2,7 +2,6 @@ import os
 import shutil
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from types import MappingProxyType
 
 import pytest
@@ -20,10 +19,7 @@ class BashInstallerAssets:
     api_origin: str
 
 
-def _installer_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def _installer_settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -33,13 +29,13 @@ def _installer_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppC
 
 
 @pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    return _installer_settings(tmp_path, monkeypatch)
+def settings() -> AppConfig:
+    return _installer_settings()
 
 
 @pytest.fixture
 def client(settings: AppConfig) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         yield client
 
 
@@ -54,14 +50,13 @@ def _download_bash_installer(client: TestClient, harness: Harness, api_origin: s
 
 
 @pytest.fixture(scope="module")
-def bash_installers(tmp_path_factory: pytest.TempPathFactory) -> Mapping[Harness, BashInstallerAssets]:
+def bash_installers() -> Mapping[Harness, BashInstallerAssets]:
     if os.name != "posix" or not shutil.which("bash"):
         pytest.skip("Bash installer requires a POSIX environment")
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        configuration = _installer_settings(tmp_path_factory.mktemp("bash-installers"), monkeypatch)
-        api_origin = configuration.endpoints.api_base_url.rstrip("/")
-        with TestClient(create_app(configuration, [])) as client:
-            harnesses: tuple[Harness, ...] = ("claude-code", "codex")
-            return MappingProxyType({harness: _download_bash_installer(client, harness, api_origin) for harness in harnesses})
+    configuration = _installer_settings()
+    api_origin = configuration.endpoints.api_base_url.rstrip("/")
+    with TestClient(create_app(configuration)) as client:
+        harnesses: tuple[Harness, ...] = ("claude-code", "codex")
+        return MappingProxyType({harness: _download_bash_installer(client, harness, api_origin) for harness in harnesses})
 
 

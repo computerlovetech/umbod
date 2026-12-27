@@ -4,21 +4,17 @@ from typing import Annotated, Literal, assert_never, get_args
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import Field, ValidationError
+from pydantic import MISSING, Field, ValidationError
 
 from umbod.config import AppConfig
-from umbod.core.administrator.connectors.native_inventory import (
-    NativeConnectorNotFound,
-    NativeConnectorSummary,
-    NativeInventory,
-)
+from umbod.core.administrator.connectors.inventory import Installation, installation
 from umbod.core.capabilities.descriptions import ConnectorKind
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError
-from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
-from umbod.core.connectors.portable.managed.catalog_models import (
-    ManagedConnectorSummary,
-)
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
+from umbod.core.connectors.sdk.managed.administrative_inventory import AdministrativeSummary, ManagedAdministrativeInventory
+from umbod.core.connectors.sdk.managed.catalog_models import ManagedAction, ManagedStatus
+from umbod.core.connectors.sdk.managed.exposure import supports_sdk_capabilities
+from umbod.core.connectors.sdk.managed.factory import create_target_readiness
+from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable
 from umbod.core.persistence import (
     PersistenceBusyError,
     PersistenceDecodingError,
@@ -47,16 +43,15 @@ from .downstream_mcp.dependencies import (
 from .downstream_mcp.errors import present_downstream_mcp_error
 from .downstream_mcp.presentation import connector_response, summary_response
 from .downstream_mcp.schemas import ConnectorResponse, ConnectorSummaryResponse
-from .native.dependencies import get_connector_registry
-from .portable.dependencies import (
+from .sdk.dependencies import (
     canonical_managed_id,
-    get_portable_catalog_database,
-    get_portable_connector_catalog,
+    get_sdk_catalog_database,
+    get_sdk_http_authentication,
 )
-from .portable.routes import PortableCatalogRoute
+from .sdk.routes import SdkCatalogRoute
 
 
-class InventoryRoute(PortableCatalogRoute):
+class InventoryRoute(SdkCatalogRoute):
     validation_error_code = "invalid_inventory_request"
 
 
@@ -74,18 +69,34 @@ router = APIRouter(
 )
 
 
-class PortableInventorySummary(Model):
+class SdkInventoryFields(Model):
+    description: str
+    status: ManagedStatus
+    configured: bool
+    ready: bool
+    available_actions: tuple[ManagedAction, ...]
+    icon_data_url: str | MISSING = MISSING
+    installation: Installation | MISSING = MISSING
+
+
+def _sdk_fields(summary: AdministrativeSummary) -> SdkInventoryFields:
+    item = summary.connector
+    return SdkInventoryFields(
+        description=item.description, status=item.status, configured=item.configured,
+        ready=summary.ready, available_actions=summary.available_actions,
+        icon_data_url=summary.icon_data_url or MISSING,
+        installation=installation(item.origin, revision_enabled=summary.revision_enabled),
+    )
+
+
+class SdkInventorySummary(SdkInventoryFields):
     id: UUID
     display_name: str
-    description: str
-    status: Literal["inactive"]
-    configured: bool
 
 
-class NativeSection(Model):
-    kind: Literal["native"]
-    status: Literal["available"]
-    connectors: tuple[NativeConnectorSummary, ...]
+class SdkInventoryDetail(SdkInventoryFields):
+    connector_id: UUID
+    name: str
 
 
 class DownstreamSection(Model):
@@ -94,10 +105,10 @@ class DownstreamSection(Model):
     connectors: tuple[ConnectorSummaryResponse, ...]
 
 
-class PortableSection(Model):
-    kind: Literal["portable"]
+class SdkSection(Model):
+    kind: Literal["sdk"]
     status: Literal["available"]
-    connectors: tuple[PortableInventorySummary, ...]
+    connectors: tuple[SdkInventorySummary, ...]
 
 
 class Unavailable(Model):
@@ -106,7 +117,7 @@ class Unavailable(Model):
 
 
 type AvailableSection = Annotated[
-    NativeSection | DownstreamSection | PortableSection,
+    DownstreamSection | SdkSection,
     Field(discriminator="kind"),
 ]
 
@@ -116,7 +127,7 @@ class InventoryResponse(Model):
 
 
 type Publishing = Callable[[], Awaitable[ConnectorPublishingStore]]
-type Detail = NativeConnectorSummary | ConnectorResponse | ManagedConnectorSummary
+type Detail = ConnectorResponse | SdkInventoryDetail
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]
 
 
@@ -128,15 +139,7 @@ def get_inventory_publishing(factories: Factories) -> Publishing:
 class Inventory:
     factories: ConnectorApiDependencyFactories
     publishing: Publishing
-    portable_catalog: Callable[[], Awaitable[PortableConnectorCatalog]]
-
-    async def native_reader(self) -> NativeInventory:
-        return NativeInventory(
-            get_connector_registry(self.factories), self.factories.persistence_runtime.database, await self.publishing(),
-        )
-
-    async def native(self) -> tuple[NativeConnectorSummary, ...]:
-        return await (await self.native_reader()).list_connectors()
+    sdk_catalog: Callable[[], Awaitable[ManagedAdministrativeInventory]]
 
     async def downstream(self) -> tuple[ConnectorSummaryResponse, ...]:
         reader = get_downstream_connector_inventory_reader(
@@ -144,12 +147,11 @@ class Inventory:
         )
         return tuple(summary_response(item) for item in await reader.read())
 
-    async def portable(self) -> tuple[PortableInventorySummary, ...]:
-        connectors = await (await self.portable_catalog()).list_connectors()
+    async def sdk(self) -> tuple[SdkInventorySummary, ...]:
+        connectors = await (await self.sdk_catalog()).list_connectors()
         return tuple(
-            PortableInventorySummary(
-                id=item.connector_id, display_name=item.name, description=item.description,
-                status=item.status, configured=item.configured,
+            SdkInventorySummary(
+                id=item.connector.connector_id, display_name=item.connector.name, **dict(_sdk_fields(item)),
             )
             for item in connectors
         )
@@ -170,12 +172,15 @@ def get_inventory(
     request: Request, factories: Factories, config: Annotated[AppConfig, Depends(get_app_config)],
     publishing: Annotated[Publishing, Depends(get_inventory_publishing)],
 ) -> Inventory:
-    async def portable() -> PortableConnectorCatalog:
+    async def sdk() -> ManagedAdministrativeInventory:
         administrator = require_settings_administrator(request, config, get_verified_access_claims(request))
-        database = await get_portable_catalog_database(administrator, factories)
-        return get_portable_connector_catalog(database)
+        database = await get_sdk_catalog_database(administrator, factories)
+        return ManagedAdministrativeInventory(
+            database, create_target_readiness(database, get_sdk_http_authentication(database, factories)),
+            lambda: supports_sdk_capabilities(factories.settings.mcp.auth_mode),
+        )
 
-    return Inventory(factories, publishing, portable)
+    return Inventory(factories, publishing, sdk)
 
 
 InventoryAccess = Annotated[Inventory, Depends(get_inventory)]
@@ -183,12 +188,10 @@ InventoryAccess = Annotated[Inventory, Depends(get_inventory)]
 
 async def _section(inventory: Inventory, kind: ConnectorKind, *, scoped: bool) -> AvailableSection | Unavailable:
     try:
-        if kind == "native":
-            return NativeSection(kind=kind, status="available", connectors=await inventory.native())
         if kind == "downstream_mcp":
             return DownstreamSection(kind=kind, status="available", connectors=await inventory.downstream())
-        if kind == "portable":
-            return PortableSection(kind=kind, status="available", connectors=await inventory.portable())
+        if kind == "sdk":
+            return SdkSection(kind=kind, status="available", connectors=await inventory.sdk())
         assert_never(kind)
     except (ManagedCatalogUnavailable, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
             PersistenceStartupError, OSError, ValidationError, HTTPException):
@@ -209,13 +212,10 @@ async def list_connectors(
 async def read_connector(connector_kind: ConnectorKind, connector_id: str, inventory: InventoryAccess) -> Detail:
     if connector_kind == "downstream_mcp":
         return await inventory.downstream_detail(connector_id)
-    if connector_kind == "native":
-        reader = await inventory.native_reader()
-        try:
-            return await reader.read_summary(connector_id)
-        except NativeConnectorNotFound:
-            raise HTTPException(404, detail="Connector not found") from None
-    if connector_kind == "portable":
-        catalog = await inventory.portable_catalog()
-        return await catalog.read_summary(canonical_managed_id(connector_id))
+    if connector_kind == "sdk":
+        catalog = await inventory.sdk_catalog()
+        item = await catalog.read_summary(canonical_managed_id(connector_id))
+        return SdkInventoryDetail(
+            connector_id=item.connector.connector_id, name=item.connector.name, **dict(_sdk_fields(item)),
+        )
     assert_never(connector_kind)

@@ -26,10 +26,6 @@ from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABL
 from umbod.core.capabilities.descriptions.stores.schema import (
     CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
 )
-from umbod.core.configuration.persistence.stores.schema import (
-    CONFIGURATION_GENERATIONS as NATIVE_CONFIGURATION_GENERATIONS,
-    CONNECTOR_CONFIGURATION_TABLE,
-)
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.invocation import APPROVAL_NONCE_TABLE
 from umbod.core.invocation import CONNECTOR_INVOCATION_POLICY_TABLE
@@ -40,11 +36,11 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
     CONNECTOR_HEALTH_TABLE,
     TOOL_CATALOG_TABLE,
 )
-from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAFT_TABLES
-from umbod.core.connectors.portable.managed.schema import PORTABLE_MANAGED_CONNECTOR_TABLES
+from umbod.core.connectors.sdk.drafts.schema import SDK_CONNECTOR_DRAFT_TABLES
+from umbod.core.connectors.sdk.installed.schema import FENCE, INSTALLATIONS
+from umbod.core.connectors.sdk.managed.schema import SDK_MANAGED_CONNECTOR_TABLES
 from umbod.core.connectors.downstream_setup_schema import SETUPS as DOWNSTREAM_MCP_SETUPS
-from umbod.core.connectors.native_setup_schema import SETUPS as NATIVE_SETUPS
-from umbod.core.connectors.portable.setup.schema import SETUPS as PORTABLE_HTTP_SETUPS
+from umbod.core.connectors.sdk.setup.schema import SETUPS as SDK_HTTP_SETUPS
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
@@ -86,8 +82,6 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     UPLOAD_TABLE,
     HOME_TABLE,
     NAMESPACE_TABLE,
-    NATIVE_CONFIGURATION_GENERATIONS,
-    CONNECTOR_CONFIGURATION_TABLE,
     PUBLICATION_STATE_TABLE,
     CAPABILITY_ACTIVATION_STATE_TABLE,
     CONNECTOR_INVOCATION_POLICY_TABLE,
@@ -101,10 +95,9 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     *USAGE_TABLES,
     *AGENT_BEHAVIOUR_TABLES,
     *AGENT_CREDENTIAL_TABLES,
-    *PORTABLE_CONNECTOR_DRAFT_TABLES,
-    *PORTABLE_MANAGED_CONNECTOR_TABLES,
-    NATIVE_SETUPS,
-    PORTABLE_HTTP_SETUPS,
+    *SDK_CONNECTOR_DRAFT_TABLES,
+    *SDK_MANAGED_CONNECTOR_TABLES,
+    SDK_HTTP_SETUPS,
     DOWNSTREAM_MCP_SETUPS,
     SYSTEM_SETTINGS_TABLE,
     SKILL_SOURCE_TABLE,
@@ -139,6 +132,8 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     PERSONAL_TOOL_CATALOGUE_TABLE,
     DATA_MIGRATIONS_TABLE,
     ACTION_REVIEWS,
+    FENCE,
+    INSTALLATIONS,
 )
 
 def validate_application_columns(columns: set[tuple[str, str]]) -> None:

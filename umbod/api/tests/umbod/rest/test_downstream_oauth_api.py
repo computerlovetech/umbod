@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import pytest
 
@@ -33,12 +32,7 @@ async def test_begin_maps_optional_scope_input_to_explicit_update(
         await service.close()
 
 
-def test_shared_oauth_api_authentication_contract_and_redaction(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    declaration = tmp_path / "connectors.json"
-    declaration.write_text('{"connectors": []}')
-    monkeypatch.setenv(
-        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(declaration)
-    )
+def test_shared_oauth_api_authentication_contract_and_redaction() -> None:
     settings = APISettings(
         rest={"metrics_enabled": False},
         admin_authentication={
@@ -57,7 +51,7 @@ def test_shared_oauth_api_authentication_contract_and_redaction(monkeypatch: pyt
             }
         )
     }
-    with TestClient(create_app(settings, [], oauth_service=service)) as client:
+    with TestClient(create_app(settings, oauth_service=service)) as client:
         base = "/api/admin/connectors/mcp/oauth"
         assert client.get(base + "/status").status_code == 401
         assert client.post(base + "/fixture/begin", json={}).status_code == 401
@@ -90,7 +84,7 @@ def test_shared_oauth_api_authentication_contract_and_redaction(monkeypatch: pyt
         )
         schema = client.get("/api/admin/openapi.json", headers=headers).json()
         assert "/connectors/mcp/oauth/{connector_id}/begin" in schema["paths"]
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         result = client.get(base + "/fixture", headers=headers)
         assert result.status_code == 503
         assert result.json()["detail"]["code"] == "oauth_host_unavailable"

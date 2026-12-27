@@ -84,7 +84,7 @@ def test_invalid_installer_configuration_returns_sanitized_nonexecutable_failure
     settings: AppConfig, field: str, value: str,
 ) -> None:
     configured = settings.model_copy(update={"endpoints": settings.endpoints.model_copy(update={field: value})})
-    with TestClient(create_app(configured, [])) as client:
+    with TestClient(create_app(configured)) as client:
         response = client.get("/api/install/v1/codex/install.sh")
     assert response.status_code == 503
     assert response.json() == {"detail": "Installation script is unavailable"}
@@ -98,7 +98,7 @@ class UnavailableInstallerSourceReader:
 
 
 def test_missing_installer_resource_returns_sanitized_failure(settings: AppConfig) -> None:
-    app = create_app(settings, [])
+    app = create_app(settings)
 
     def unavailable_sources() -> InstallerSourceReader:
         return UnavailableInstallerSourceReader()

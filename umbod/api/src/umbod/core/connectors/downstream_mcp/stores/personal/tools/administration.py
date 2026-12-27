@@ -45,7 +45,7 @@ class PersonalToolAdministrationStore:
                 session,
                 ReplacePersonalToolPolicy(
                     connector_id=connector_id, expected_revision=command.expected_revision,
-                    tools=selected, native_identities=command.native_identities,
+                    tools=selected,
                 ),
                 frozenset(state.ref.capability_key for state in states),
             )

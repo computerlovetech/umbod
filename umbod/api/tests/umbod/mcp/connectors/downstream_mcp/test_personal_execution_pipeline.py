@@ -85,7 +85,7 @@ async def test_listing_personal_tools_does_not_expose_metric_identities(runtime_
     metrics = InMemoryMcpMetricsRecorder()
     log = InvocationLog()
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), log, metrics)
-    await provider.native_capability_projection()
+    await provider.downstream_capability_projection()
     assert metrics.metric_samples() == ()
     token = set_request_connector_scope(connector_scope)
     try:

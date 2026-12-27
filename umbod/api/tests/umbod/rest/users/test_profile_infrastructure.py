@@ -1,7 +1,6 @@
 import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Event
 from time import time
 
@@ -61,12 +60,7 @@ def fetch_probe(
 
 
 @pytest.fixture
-def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
-    availability = tmp_path / "availability.json"
-    availability.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv(
-        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability)
-    )
+def app() -> FastAPI:
     config = AppConfig(
         rest={"metrics_enabled": False},
         admin_authentication={
@@ -79,7 +73,7 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
         oidc={"issuer_url": ISSUER, "audience": "api", "client_id": "web"},
         user_profile={"mode": "id_token", "jwt_header_name": "X-Custom-Profile"},
     )
-    return create_app(config, [])
+    return create_app(config)
 
 
 @pytest.fixture

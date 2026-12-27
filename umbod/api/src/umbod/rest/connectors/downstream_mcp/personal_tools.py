@@ -4,14 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import ConfigDict, Field
 
 from umbod.proxies import Model
-from umbod.core.capabilities.tools.names import PublicToolIdentitySource
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolPolicyConflict, PersonalToolPolicyUnavailable
 from umbod.core.connectors.downstream_mcp.personal.tools.activation import (
     ActivatePersonalTools, PersonalToolActivation, PersonalToolReview, PersonalTools,
 )
 from umbod.core.connectors.downstream_mcp.personal.tools.ports import PersonalToolAdministration
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
-from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores, get_public_tool_identity_source
+from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
 from umbod.rest.connectors.downstream_mcp.personal_validation import PersonalConfigurationValidationRoute
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -57,12 +56,11 @@ async def get_personal_tools(query: Review, store: Administration) -> PersonalTo
 @router.put("/{connector_id}/personal-tools", response_model=PersonalTools)
 async def activate_personal_tools(
     query: Review, request: ActivatePersonalToolsRequest, store: Administration,
-    identities: Annotated[PublicToolIdentitySource, Depends(get_public_tool_identity_source)],
 ) -> PersonalTools:
     try:
         return await store.activate(ActivatePersonalTools(
             connector_id=query.connector_id, namespace=query.namespace, expected_revision=request.expected_revision,
-            operations=request.operations, native_identities=await identities.identities(),
+            operations=request.operations,
         ))
     except PersonalToolPolicyConflict:
         raise HTTPException(status_code=409, detail={"code": "personal_tools_conflict"}) from None

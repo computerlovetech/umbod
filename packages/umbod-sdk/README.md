@@ -1,257 +1,55 @@
 # Umbod Connector SDK
 
-Public Python connector authoring API and plugin discovery contract for Umbod.
+Write a connector once. Deliver its files through administrator MCP or package them in a wheel for operator selection. Both routes run verified revisions in Monty. Installing the SDK does not install a connector or grant network access.
 
 ## Package
 
 Canonical `umbod-v` tag pushes publish the SDK first, followed by the app, all three images, and the Helm chart at the same release version. Only stable three-component versions and `-beta.N` prereleases without leading zeros are accepted; PyPI uses PEP 440 beta spelling. The tag commit must be on `main` with successful exact-commit main-push CI. Published versions cannot be overwritten. Desktop releases remain independent.
 
-The SDK is published to PyPI as `umbod-sdk` (`pip install umbod-sdk`) and exposes the `umbod_sdk.connectors` Python package. The SDK contains the public contracts used to implement connector plugins, including `umbod_sdk.connectors.plugin_api`, configuration models, registration contracts, uploaded files, and plugin discovery. The separate `umbod` package runs the app.
+Use Python 3.14 and `pip install umbod-sdk` in your development environment. The separate `umbod` package runs the app and provides the offline host validator.
 
 If you previously used `umbod` as the SDK, change that dependency to `umbod-sdk` and rebuild your environment. If you reuse the environment, uninstall the old `umbod` SDK before installing `umbod-sdk`; uninstalling it afterward can remove files shared by both distributions. Your `umbod_sdk` imports stay the same.
 
-The SDK wheel includes the connector-authoring skill at `umbod_sdk/skills/draft-agent-connector/` (`SKILL.md` and its portable and trusted authoring references). The `umbod-sdk skills` CLI lists bundled skills and installs a named skill or all bundled skills into a selected harness. Claude uses `.claude/skills/`; Codex and the shared agents convention use `.agents/skills/`. Installations default to the current project, with options for a different project or the user's home directory. Existing skill directories require explicit replacement. The CLI does not install skills automatically.
+The SDK wheel includes the connector-authoring skill at `umbod_sdk/skills/draft-agent-connector/` (`SKILL.md` and its source and packaging references). The `umbod-sdk skills` CLI lists bundled skills and installs a named skill or all bundled skills into a selected harness. Claude uses `.claude/skills/`; Codex and the shared agents convention use `.agents/skills/`. Installations default to the current project, with options for a different project or the user's home directory. Existing skill directories require explicit replacement. The CLI does not install skills automatically.
 
-The SDK's `umbod-sdk connectors check` command reads a connector project's `pyproject.toml` (the current directory by default, or the directory selected with `--project`) and checks that its `umbod.connectors` entry-point group is nonempty and has well-formed names and module/export targets. Without a version option, it stays offline and checks metadata syntax only.
+## Create a connector
 
-Add `--target RELEASE` to check the declared `umbod-sdk` dependency against a synchronized image release. The CLI reads the SDK-version labels in the public core and connector-builder registry metadata, verifies that supported Linux platform images agree, and checks the version range. It downloads metadata, not image layers, and never invokes Docker. Older releases without these labels cannot be inferred from their tags: obtain their SDK version from the actual runtime and use `--sdk-version VERSION` for an offline declaration check. These options are mutually exclusive. Missing or inconsistent release metadata fails without a compatibility verdict.
+Start with an existing Hatchling project. Give it a static name, version and exactly one runtime requirement: an unconditional, version-constrained `umbod-sdk`. Do not add entry points, build hooks or guest dependencies. Keep test tools separate.
 
-Version checks require exactly one unconditional, version-constrained `umbod-sdk` requirement in static `[project].dependencies`. Dynamic dependencies, conditional SDK requirements, direct SDK URLs, duplicate SDK declarations, and optional-only SDK dependencies cannot be checked. Explicitly selected prerelease versions are evaluated against the declared range; successful checking does not change uv's dependency-resolution policy. No check imports connector code, changes files, checks connector ID consistency, or proves runtime loading or external-service compatibility. The core application's `connectors validate` remains the separate loading check for an installed plugin bundle.
-
-`umbod-sdk connectors init --name my-connector --module my_package.hello_world [--project PATH] [--apply]` previews a complete Hello World connector module and the exact entry-point addition to `pyproject.toml`. Only `--apply` writes. It supports an existing Hatchling project with a `[project]` table, a `src/my_package/__init__.py`, and explicit Hatch wheel inclusion of `src/my_package`. The `--module` package and module names must each be ASCII Python identifiers (not keywords or `__init__`). It refuses existing connector entry-point groups, dynamic entry points, target collisions, and symlinked project paths; it does not edit build configuration, install dependencies, or load the generated connector. An interrupted `--apply` can leave a module and/or partial metadata addition; inspect both reported paths manually. It does not provide a two-file atomic transaction or automatically remove a created module after a metadata failure. Manage dependencies with uv yourself and run `umbod-sdk connectors check` afterward for metadata syntax checking; neither command establishes runtime compatibility.
-
-Concrete connector implementations belong in separate Python distributions. Umbod discovers installed connector distributions through Python package entry points and enables a deployment-specific subset through its connector deployment configuration.
-
-## Plugin system overview
-
-Connector authors build Python distributions against this SDK. The distribution publishes each plugin through the `umbod.connectors` entry-point group and declares its runtime dependencies as normal Python package dependencies.
-
-Connector implementations are distributed separately from the SDK. Docker packages each connector distribution and its dependencies for use by Umbod.
-
-Discovery and availability are separate controls. Entry points identify installed implementations; the Helm deployment availability configuration selects which connector IDs an environment enables.
-
-```mermaid
-flowchart TB
-    Author[Connector author]
-
-    subgraph Authoring[Authoring and packaging]
-        SDK[Umbod Connector SDK]
-        Package[Connector plugin package<br/>Dinero · Rejseplanen · Slack · test]
-        EntryPoints[Python entry points<br/>Plugin discovery metadata]
-        Dependencies[Plugin dependencies]
-
-        Package -->|uses| SDK
-        Package --> EntryPoints
-        Package --> Dependencies
-    end
-
-    Author -->|builds with| SDK
-
-    subgraph Deployment[Docker deployment]
-        PluginBundle[Packaged plugins and dependencies]
-        Availability[Deployment configuration<br/>Enabled connector IDs]
-
-        EntryPoints --> PluginBundle
-        Dependencies --> PluginBundle
-    end
-
-    subgraph Core[Umbod]
-        API[Core API<br/>Administration and configuration]
-        MCP[MCP server<br/>Agent-facing capabilities]
-        Store[(Umbod data)]
-
-        PluginBundle --> API
-        PluginBundle --> MCP
-        Availability --> API
-        Availability --> MCP
-        API <--> Store
-        MCP <--> Store
-    end
-
-    Frontend[Administration frontend] --> API
-    Agent[MCP client or agent] --> MCP
-
-    MCP -->|Dinero plugin| Dinero[Dinero API]
-    MCP -->|Rejseplanen plugin| Rejseplanen[Rejseplanen API]
-    MCP -->|Slack plugin| Slack[Slack API]
-    MCP -->|test plugin| Test[Test connector]
+```bash
+umbod-sdk connectors init --name my-connector --directory my_connector
+umbod-sdk connectors init --name my-connector --directory my_connector --apply
+umbod-sdk connectors check
 ```
 
-The frontend obtains connector definitions and administration state through the core API. The MCP server discovers the enabled plugins and exposes their eligible capabilities to agents.
+Preview before applying. Review the entry in `src/my_connector/connector.py`, the project descriptor `umbod-sources.json` and Hatchling wheel metadata. Use `--project PATH` on SDK commands to select a different project. Repeat with a distinct ID and directory for another connector. Inspect partial changes after an interrupted write; never overwrite another author's work.
 
-## Python runtime loading details
+## Declare capabilities
 
-The core application and plugins are packaged separately, but they execute in the same Python interpreter. The core image provides the application virtual environment and the authoritative Connector SDK. The plugin image resolves each plugin package's declared dependencies into a separate bundle, which Docker makes available to both core processes.
-
-```mermaid
-flowchart LR
-    subgraph CoreBuild[Core image build]
-        CoreProject[Umbod core project]
-        SDKWheel[Connector SDK]
-        CoreVenv[Core virtual environment<br/>Umbod · SDK · core dependencies]
-
-        CoreProject -->|installed into| CoreVenv
-        SDKWheel -->|installed into| CoreVenv
-    end
-
-    subgraph PluginBuild[Plugin image build]
-        PluginProject[Connector plugin package]
-        PluginMetadata[Entry-point metadata<br/>umbod.connectors]
-        PluginRequirements[Declared plugin dependencies<br/>such as httpx]
-        PluginBundle[Plugin bundle<br/>Plugin code · metadata · dependencies]
-
-        PluginProject --> PluginMetadata
-        PluginProject --> PluginRequirements
-        PluginProject -->|installed into| PluginBundle
-        PluginMetadata --> PluginBundle
-        PluginRequirements -->|resolved and installed| PluginBundle
-    end
-
-    SDKBuildCopy[SDK build-time copy] -->|validates plugin installation| PluginBundle
-    PluginBundle -->|SDK copy removed after build| BundledWithoutSDK[Deployable plugin bundle]
-
-    subgraph Runtime[API or MCP Python process]
-        Interpreter[Python interpreter<br/>from the core virtual environment]
-        ImportPaths[Combined import locations<br/>core environment and plugin bundle]
-        Discovery[importlib.metadata<br/>loads connector entry points]
-        LoadedPlugin[Loaded connector plugin]
-        LoadedDependencies[Imported plugin dependencies]
-        CoreSDK[Connector SDK from core environment]
-
-        Interpreter --> ImportPaths
-        ImportPaths --> Discovery
-        Discovery --> LoadedPlugin
-        ImportPaths --> LoadedDependencies
-        LoadedPlugin --> CoreSDK
-        LoadedPlugin --> LoadedDependencies
-    end
-
-    CoreVenv --> Interpreter
-    CoreVenv --> ImportPaths
-    BundledWithoutSDK --> ImportPaths
-```
-
-There is no virtual environment per connector. The API process loads plugins into the API interpreter, and the MCP process loads plugins into the MCP interpreter. Within either process, all enabled plugins share one module namespace and dependency resolution context. Declaring a dependency in a plugin package ensures it is carried in the plugin bundle, but it does not isolate that dependency from core dependencies or dependencies declared by other plugins. Plugins that require mutually incompatible versions need a process or container boundary rather than additional in-process virtual environments.
-
-## Creating a connector distribution
-
-A connector distribution must:
-
-1. Depend on a compatible `umbod-sdk` version.
-2. Implement a connector using the public `umbod_sdk.connectors.plugin_api` interface.
-3. Export the connector plugin object from an importable module.
-4. Declare that exported object in the `umbod.connectors` entry-point group.
-5. Be installed in the Python environment or plugin bundle used by Umbod.
-6. Be enabled by connector ID in the deployment configuration.
-
-A typical distribution layout is:
-
-```text
-my-umbod-connectors/
-├── pyproject.toml
-└── src/
-    └── my_umbod_connectors/
-        └── my_service/
-            ├── __init__.py
-            ├── admin_configuration.py
-            ├── api_client.py
-            └── configuration_check.py
-```
-
-The public [connector authoring guide](https://umbod.ai/docs/extend/build-a-connector/) describes the supported image build and deployment workflow.
-
-## Tool schemas
-
-The tool decorator requires `description` and accepts optional `name`, `parameters`, `input_schema`, and `output_schema` settings. Without `input_schema`, the SDK derives it from public function parameters and annotations, as before. Parameters without defaults and required Pydantic `Field(...)` declarations are required. Shared model definitions live in the input schema's root `$defs`, with references resolved from that root. Injected arguments such as `configuration` are excluded from the agent-facing schema. An explicit `input_schema` replaces inference and cannot declare `configuration` as a public argument. References that describe the argument object itself must use a local JSON Pointer; the SDK does not fetch remote schemas. `UploadedFile` tools continue to use inference.
-
-Declaration validation deliberately rejects duplicate tool operation names within a connector and unknown prompt/resource decorator options. Prompt and resource decorators accept only `name`, `description`, and `parameters`.
-
-An explicit `output_schema` must be a JSON Schema dictionary. Omitting it means no declared output schema, which is distinct from supplying an empty dictionary; `None` is invalid. Registration metadata represents this distinction with `output_schema_status` set to `absent` or `present`, and includes `output_schema` when present.
-
-These SDK contracts are separate from Umbod's built-in filesystem tools. For personal/shared namespace discovery and administrator-managed group access, see the [Files guide](https://umbod.ai/docs/use/files/#shared-namespace-administration).
-
-## Portable connector manifests
-
-For portable connectors, start with the [SDK reference](src/umbod_sdk/skills/draft-agent-connector/references/portable-connector.md) or [complete examples](src/umbod_sdk/skills/draft-agent-connector/references/portable-examples.md). The installed skill and administrator MCP serve the same reference files. Open `umbod://admin/portable-connectors/authoring` in MCP for the index and submission workflow.
-
-Installed plugins use a Pydantic `Model` with `registration()`; portable connectors use explicit JSON Schemas with `manifest()`.
-
-- [HTTP contracts and credentials](src/umbod_sdk/skills/draft-agent-connector/references/portable-http.md)
-- [Tool failures and recovery](src/umbod_sdk/skills/draft-agent-connector/references/portable-errors.md)
-- [Offline testing and sandbox compatibility](src/umbod_sdk/skills/draft-agent-connector/references/portable-testing.md)
-
-## Declaring plugin discovery metadata
-
-Use the standardized Python package entry-point metadata in the connector distribution's `pyproject.toml`:
-
-```toml
-[project]
-name = "my-umbod-connectors"
-version = "0.1.0"
-requires-python = ">=3.14"
-dependencies = [
-    "umbod-sdk>=0.1.0,<0.2.0",
-]
-
-[project.entry-points."umbod.connectors"]
-my-service = "my_umbod_connectors.my_service:MyServiceConnectorPlugin"
-```
-
-Each entry has three parts:
-
-- `my-service` is the entry-point name recorded in package metadata.
-- `my_umbod_connectors.my_service` is the importable Python module.
-- `MyServiceConnectorPlugin` is the plugin object exported by that module.
-
-Umbod loads entries from the `umbod.connectors` group with `importlib.metadata`. An entry may resolve directly to a connector plugin object or to a callable that returns one.
-
-The entry-point name identifies the package metadata entry, but deployment selection uses the ID declared by the loaded connector:
+The module-level `connector` owns the check and handlers. This declaration from the [complete label connector](src/umbod_sdk/skills/draft-agent-connector/references/sdk-examples.md) requires a non-secret string setting:
 
 ```python
+from umbod_sdk.connectors import Connector
+
+
 connector = Connector(
-    id="my-service",
-    name="My Service",
-    description="Connects agents to My Service.",
-    capability_description="Read records from My Service.",
-    configuration=MyServiceAdminConfiguration,
+    id="labels",
+    name="Labels",
+    description="Format inventory labels offline.",
+    capability_description="Create a label from a stock number.",
+    configuration={
+        "type": "object",
+        "properties": {"prefix": {"type": "string", "minLength": 1}},
+        "required": ["prefix"],
+        "additionalProperties": False,
+    },
 )
-
-MyServiceConnectorPlugin = connector
 ```
 
-Keep the entry-point name, `Connector.id`, and deployment configuration ID identical. Although discovery ultimately indexes the loaded plugin by `Connector.id`, using one stable identifier prevents ambiguity across packaging and deployment configuration. Connector IDs must be unique across all installed plugins.
+Add one offline check and at least one tool, prompt or resource in the same file. Ordinary tools can infer inputs from typed parameters with descriptions or accept an explicit schema. Declare only the hidden keywords you need. Return raw JSON or a typed business failure, not an MCP response. See the [authoring contract](src/umbod_sdk/skills/draft-agent-connector/references/sdk-connector.md), [HTTP boundary](src/umbod_sdk/skills/draft-agent-connector/references/sdk-http.md) and [failure guidance](src/umbod_sdk/skills/draft-agent-connector/references/sdk-errors.md).
 
-## Enabling an installed connector
+## Verify and deliver
 
-Installing a connector distribution makes its plugin discoverable; it does not automatically make the connector available in a deployment. The deployment configuration must also include its `Connector.id`:
-
-```json
-{
-  "connectors": [
-    {
-      "id": "my-service"
-    }
-  ]
-}
-```
-
-The Helm chart renders this availability configuration from `plugins.availableConnectorIds`.
-
-The distinction is intentional:
-
-- Entry-point metadata declares which connector implementations are installed and discoverable.
-- Deployment configuration declares which discovered connectors are enabled in that environment.
-- A discovered connector omitted from deployment configuration remains disabled.
-- An enabled connector whose plugin is not discoverable causes startup validation to fail.
-
-## Building and verifying the distribution
-
-Use the versioned `ghcr.io/computerlovetech/umbod-connector-builder` image to lock dependencies and build the connector distribution. The image contains Python, `uv`, and the matching SDK. Package connector code, distribution metadata, and third-party runtime dependencies into the plugin bundle without copying the SDK. The matching Umbod core image validates the completed bundle before deployment.
-
-## Directory-based development plugins
-
-Umbod can also discover Python files from the directory selected by `UMBOD_CONNECTOR_PLUGIN_DIR`. Each non-private `.py` file may expose `plugin`, a `plugins` list, or plugin-shaped module values. This mechanism is intended for development and externally mounted plugin files. Installable connector distributions should use package entry points because entry points preserve package ownership, dependencies, versioning, and standard Python installation behavior.
-
-## Package boundary
-
-This SDK distribution contains connector authoring and discovery contracts and the connector-authoring skill. Concrete connector implementations are distributed separately, such as the repository's `umbod-connectors` package.
+- `umbod-sdk connectors check` checks project structure, declared files, wheel inclusion settings and dependency compatibility with the installed SDK. Use `--sdk-version VERSION` for another known version or `--target RELEASE` for a registry metadata check against synchronized core and builder images. Missing or conflicting labels cannot establish compatibility. Neither mode imports the connector or builds a wheel.
+- [Validate offline](src/umbod_sdk/skills/draft-agent-connector/references/sdk-testing.md) with the host for the intended environment. From a separate working tree, run `umbod connectors validate-sources --project PATH` with an absolute path outside Python import paths. Compare the project with the unpacked wheel using `umbod connectors validate-sources --dist-info PATH`. The wheel descriptor belongs at `<distribution>.dist-info/extra_metadata/umbod-sources.json`. These checks do not prove live connectivity or activate the connector.
+- For MCP, open `umbod://admin/sdk-connectors/authoring` and submit the entry text and all extras for one directory. For [package delivery](../../umbod/docs/extend/build-a-connector.md), copy validated wheel data into a trusted derived core image outside import paths and select the declared directories. Identical bundles share a digest, not a deployment identity, credentials or grants.

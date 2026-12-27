@@ -56,6 +56,7 @@ case "$1 ${2:-} ${3:-}" in
             exec sleep 10
         fi
         ;;
+    'run --rm --network') if [[ "$FAIL_VALIDATION" == true ]]; then exit 45; fi ;;
     'image inspect --format') printf "%s\\n" "$TAG_COUNT" ;;
     'image inspect '*) grep -Fxq -- "$3" "$IMAGE_TAGS" ;;
     'image tag '*)
@@ -87,13 +88,15 @@ if [[ "$1" == load && "$FAIL_LOAD" == true ]]; then sleep "$LOAD_DELAY"; exit 41
 if [[ "$3" == get && "$4" == deployment/umbod-core && "$6" == *UMBOD_PUBLIC_SITE_ORIGIN* ]]; then
     printf '%s' 'https://umbod.test'
 fi
-if [[ "$3" == exec ]]; then printf '%s\\n' "$*" >> "$COMMAND_LOG"; fi''',
+if [[ "$3" =~ ^(exec|scale|wait|patch)$ ]]; then printf '%s\\n' "$*" >> "$COMMAND_LOG"; fi''',
         "helm": 'printf "helm %s\\n" "$*" >> "$COMMAND_LOG"\n'
         'if [[ "$3" == test ]]; then exit 43; fi',
         "curl": "true",
         "uv": '''case "$4" in
     */select_tests.py) printf '%s\\n' "$STAGES" ;;
     */setup_personal_runtime.py)
+        printf '%s\\n' "$*" >> "$COMMAND_LOG"
+        if [[ "$5" == --add-signed-workers ]]; then exit 0; fi
         for name in bearer-a bearer-b bearer-member; do echo test > "$5/$name"; done ;;
     *) if [[ "$3" == pytest ]]; then printf '%s\\n' "$*" >> "$COMMAND_LOG"; fi ;;
 esac''',
@@ -113,6 +116,7 @@ esac''',
         "IMAGE_TAGS": str(image_tags),
         "FAIL_TAG_ID": "",
         "FAIL_LOAD": "true",
+        "FAIL_VALIDATION": "false",
         "CREATE_STATUS": "0",
         "CANCEL": "false",
         "HANDLE_TERM": "false",
@@ -141,6 +145,60 @@ def test_targeted_run_executes_only_collected_stages_and_required_setup(
     assert "kind delete cluster --name umbod-runtime-unit-test" in commands
 
 
+def test_signed_mapping_and_exposure_precede_isolated_installed_upgrades(runner_environment: dict[str, str]) -> None:
+    stages = ("development", "unmapped_identity", "signed_identity", "deferred", "codemode", "installed")
+    runner_environment.update(FAIL_LOAD="false", STAGES="\n".join(stages))
+    result = run_runtime("--feature", "connectors", environment=runner_environment)
+    commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
+
+    assert result.returncode == 0, result.stderr
+    assert [line.split(" -m ")[1] for line in commands if " pytest " in line] == [
+        f"live_{stage} live_runtime_tests/connectors" for stage in (*stages, "installed", "installed")
+    ]
+    assert result.stderr.index("phase=pytest_unmapped_identity ") < result.stderr.index("phase=signed_identity_bootstrap ")
+    assert result.stderr.index("phase=signed_identity_bootstrap ") < result.stderr.index("phase=pytest_signed_identity ")
+    codemode = next(index for index, line in enumerate(commands) if "live_codemode " in line)
+    assert not any(" upgrade umbod " in line or " scale deployment/" in line for line in commands[:codemode])
+
+
+@pytest.mark.parametrize("arguments", [(), ("--prebuilt-images", *IMAGE_IDS)])
+def test_installed_rollouts_share_one_target_without_echo_bootstrap(
+    runner_environment: dict[str, str], arguments: tuple[str, ...],
+) -> None:
+    runner_environment.update(FAIL_LOAD="false", STAGES="installed")
+    result = run_runtime("--stage", "installed", *arguments, environment=runner_environment)
+    commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
+
+    assert result.returncode == 0, result.stderr
+    assert [line.split(" -m ")[1] for line in commands if " pytest " in line] == [
+        "live_installed live_runtime_tests"
+    ] * 3
+    assert "phase=signed_identity_bootstrap " not in result.stderr
+    upgrades = [line for line in commands if " upgrade umbod " in line]
+    assert len(upgrades) == 3
+    install, = [line for line in commands if " install umbod " in line]
+    assert "installed-values.yaml" not in install
+    assert "UMBOD_OTLP_ALLOW_UNAUTHENTICATED=true" in install
+    assert not any("UMBOD_INSTALLED_CONNECTORS" in line for line in commands)
+    previous = commands.index(install)
+    for generation, upgrade in enumerate(upgrades, 1):
+        rollout = commands.index(upgrade)
+        assert any("scale deployment/umbod-core --replicas=0" in line for line in commands[previous:rollout])
+        assert any("wait --for=delete pod" in line for line in commands[previous:rollout])
+        assert "installed-values.yaml" in upgrade
+        assert "UMBOD_OTLP_ALLOW_UNAUTHENTICATED" not in upgrade
+        assert f"--set installedConnectors.generation={generation}" in upgrade
+        assert ("--set-json installedConnectors.packages=[]" in upgrade) == (generation == 3)
+        assert upgrade.endswith("-a" if generation == 1 else "-b")
+        assert commands[rollout + 1].endswith("--add-signed-workers")
+        assert commands[rollout + 2].endswith("-- python - greeter")
+        assert commands[rollout + 3].endswith("-- python - mixed")
+        assert "live_installed" in commands[rollout + 4]
+        previous = rollout + 4
+        assert f"phase=installed_{generation}_rollout " in result.stderr
+        assert f"phase=installed_{generation}_pytest " in result.stderr
+
+
 def test_empty_selection_fails_before_build_or_cluster_creation(runner_environment: dict[str, str]) -> None:
     result = run_runtime("--feature", "missing", environment=runner_environment)
 
@@ -155,15 +213,19 @@ def test_conflicting_readiness_profiles_fail_before_cluster_creation(runner_envi
     assert not Path(runner_environment["COMMAND_LOG"]).exists()
 
 
-def test_source_mode_builds_and_loads_all_three_images(runner_environment: dict[str, str]) -> None:
+def test_source_mode_loads_derived_images_and_frontend_only(runner_environment: dict[str, str]) -> None:
     result = run_runtime(environment=runner_environment)
     commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
 
     assert result.returncode == 41
     builds = [command for command in commands if command.startswith("docker build --tag ")]
     tags = [command.split()[3] for command in builds]
-    assert len(set(tags)) == 3
-    assert f"kind load docker-image --name umbod-runtime-unit-test {' '.join(tags)}" in commands
+    base, frontend, first, second = tags
+    assert len(set(tags)) == 4
+    for build, version in zip(builds[2:], ("A", "B"), strict=True):
+        assert f"--build-arg CORE_IMAGE={base}" in build
+        assert build.endswith(f"/packages/{version}")
+    assert f"kind load docker-image --name umbod-runtime-unit-test {first} {frontend} {second}" in commands
     assert "kind delete cluster --name umbod-runtime-unit-test" in commands
 
 
@@ -188,15 +250,28 @@ def test_prebuilt_mode_installs_and_cleans_up_only_run_tags(
     install = next(command for command in commands if " install umbod " in command)
     test = next(command for command in commands if " test umbod " in command)
     assert commands.index(load) < commands.index(install) < commands.index(test)
-    tag_overrides = ",".join(
-        f"{component}.image.tag={alias.rsplit(':', 1)[1]}"
-        for component, alias in zip(("core", "frontend", "plugins"), aliases, strict=True)
-    )
-    assert f"--set-string {tag_overrides}" in install
+    assert f"--set-string core.image.tag={aliases[0].split(':')[1]}" in install
+    assert f"core.image.repository={aliases[0].split(':')[0]},frontend.image.tag={aliases[1].split(':')[1]}" in install
+    validations = [command for command in commands if "connectors validate-sources" in command]
+    assert len(validations) == 3
+    for command, image, package in zip(validations, (aliases[0], aliases[0], aliases[2]), ("echo", "greeter", "greeter"), strict=True):
+        assert f"--network none --entrypoint umbod {image}" in command
+        assert command.endswith(f"--dist-info /opt/umbod-connectors/kind-{package}/kind_{package}-1.0.dist-info")
     assert ("--set readinessProbe.initialDelaySeconds=0,readinessProbe.periodSeconds=2" in install) == fast_readiness
     assert [command for command in commands if command.startswith("docker image rm ")] == [
         f"docker image rm {alias}" for alias in aliases
     ]
+    assert "kind delete cluster --name umbod-runtime-unit-test" in commands
+
+
+def test_failed_source_validation_stops_before_image_import_and_cleans_tags(runner_environment: dict[str, str]) -> None:
+    runner_environment["FAIL_VALIDATION"] = "true"
+    result = run_runtime("--prebuilt-images", *IMAGE_IDS, environment=runner_environment)
+    commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
+
+    assert result.returncode == 45
+    assert not any(command.startswith(("kind load ", "helm ")) for command in commands)
+    assert len([command for command in commands if command.startswith("docker image rm ")]) == 3
     assert "kind delete cluster --name umbod-runtime-unit-test" in commands
 
 
@@ -249,7 +324,7 @@ def test_partial_tagging_failure_removes_tags_already_created(runner_environment
     created_alias = Path(runner_environment["IMAGE_TAGS"]).read_text().strip()
 
     assert result.returncode == 42
-    assert created_alias.startswith("ghcr.io/computerlovetech/umbod:kind-run-")
+    assert created_alias.startswith("umbod-kind-core:kind-run-")
     assert [command for command in commands if command.startswith("docker image rm ")] == [
         f"docker image rm {created_alias}"
     ]

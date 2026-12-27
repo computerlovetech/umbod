@@ -42,6 +42,21 @@ def test_runtime_permission_protocol_evaluates_membership_not_adapter_metadata()
     assert permissions.allowed_capabilities(groups) == set()
 
 
+def test_runtime_cache_discards_only_canonical_managed_connector_grants() -> None:
+    state = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
+    membership = GroupMembership(group_ids=("team",))
+    managed = "sdk:aaaaaaaa-1111-2222-3333-444444444444"
+    others = {"sdk:legacy", "personal", "downstream", "sdk:AAAAAAAA-1111-2222-3333-444444444444"}
+
+    state.replace_group_permissions({"team": (*others, managed)}, {})
+    state.grant_connector("team", managed)
+
+    assert state.explicitly_granted_connector_ids(membership) == others
+    assert state.allowed_connector_ids(membership) == others
+    state.grant_tool("team", managed, "probe")
+    assert state.allowed_tools(membership) == {ConnectorToolPermission(managed, "probe")}
+
+
 def test_hosting_runtime_reexport_identity_and_constructor_remain_compatible() -> None:
     from umbod.hosting import InMemoryGroupConnectorToolPermissions as HostedPermissions
     from umbod.hosting.contracts import InMemoryGroupConnectorToolPermissions as ContractPermissions

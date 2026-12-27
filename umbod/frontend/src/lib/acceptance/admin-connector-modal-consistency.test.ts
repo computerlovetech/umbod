@@ -4,9 +4,7 @@ import { describe, expect, test } from 'vitest';
 const sharedShell = readFileSync('src/lib/components/shared/ModalShell.svelte', 'utf8');
 const select = readFileSync('src/lib/components/primitives/selection/Select.svelte', 'utf8');
 const publicationModal = readFileSync('src/lib/components/admin/connectors/PublicationConfirmationModal.svelte', 'utf8');
-const catalogModal = readFileSync('src/lib/components/admin/connectors/ConnectorCatalogModal.svelte', 'utf8');
-const catalogPage = readFileSync('src/routes/admin/(connector-workspace)/connectors/+page.svelte', 'utf8');
-const connectorConfigurationForm = readFileSync('src/lib/components/admin/connectors/ConnectorConfigurationForm.svelte', 'utf8');
+const picker = readFileSync('src/lib/components/admin/connectors/AddConnector.svelte', 'utf8');
 const mcpModal = readFileSync('src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpSetupModal.svelte', 'utf8');
 const mcpWorkspace = readFileSync('src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte', 'utf8');
 const mcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpPageContent.svelte', 'utf8');
@@ -51,19 +49,12 @@ const mcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors
     expect(select).toContain('onclick={() => choose(option.value)}');
   });
 
-  test('connector catalog exposes an accessible add flow for only unconfigured connectors', () => {
-    expect(catalogPage).toContain("kind: 'native'");
-    expect(catalogPage).toContain('data.connectors.filter((connector) => connector.isConfigured)');
-    expect(catalogModal).toContain('connectors.filter((connector) => !connector.isConfigured)');
-    expect(catalogModal).toContain('<ModalShell');
-    expect(catalogModal).toContain('aria-label="Available connectors"');
-    expect(catalogModal).toContain('<ConnectorConfigurationForm');
-    expect(catalogModal).toContain('onsaved={state.close}');
-  });
-
-  test('plugin connector configuration uses the neutral panel treatment', () => {
-    expect(connectorConfigurationForm).toContain('class="configuration admin-panel"');
-    expect(connectorConfigurationForm).not.toContain('class="configuration admin-panel admin-panel-accent"');
+  test('connector picker exposes accessible setup for eligible unconfigured SDK connectors', (): void => {
+    expect(picker).toContain('<ModalShell');
+    expect(picker).toContain('aria-label="SDK connectors"');
+    expect(picker).toContain('sdkRows.filter((row) => !row.configured)');
+    expect(picker).toContain("row.availableActions.includes('configure')");
+    expect(picker).toContain('destination.selectedConnectorId === row.id');
   });
 
   test('MCP workspace buttons expose pointer and disabled cursor styles', () => {

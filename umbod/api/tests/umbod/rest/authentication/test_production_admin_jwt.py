@@ -4,7 +4,6 @@ import urllib.request
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from pathlib import Path
 from threading import Event
 from time import time
 from urllib.error import URLError
@@ -47,13 +46,9 @@ def signing_key_fetch() -> SigningKeyFetch:
 @pytest.fixture
 def client(
     signing_key: rsa.RSAPrivateKey,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     signing_key_fetch: SigningKeyFetch,
 ) -> Iterator[TestClient]:
-    availability = tmp_path / "availability.json"
-    availability.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
     public_key = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
     public_key["kid"] = "trusted-key"
     jwks = json.dumps({"keys": [public_key]}).encode("utf-8")
@@ -77,7 +72,7 @@ def client(
         admin_authentication={"mode": "jwt", "environment": "production", "jwt_header_name": "X-Auth-Request-Access-Token", "jwks_url": "https://identity.example.com/jwks"},
         oidc={"issuer_url": "https://identity.example.com/", "audience": "umbod-api"},
     )
-    app = create_app(settings, [])
+    app = create_app(settings)
 
     @app.get("/api/probe")
     def probe(request: Request) -> dict[str, object]:
@@ -284,14 +279,11 @@ def test_forwarded_access_token_takes_precedence_over_wrong_audience_id_token(
 
 @pytest.mark.parametrize("issuer,audience", [("", "umbod-api"), ("https://identity.example.com/", "")])
 def test_production_admin_configuration_requires_issuer_and_audience(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, issuer: str, audience: str
+    issuer: str, audience: str
 ) -> None:
-    availability = tmp_path / "availability.json"
-    availability.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
     settings = APISettings(admin_authentication={"mode": "jwt", "environment": "production"}, oidc={"issuer_url": issuer, "audience": audience})
     with pytest.raises(ValueError, match="issuer and audience"):
-        create_app(settings, [])
+        create_app(settings)
 
 
 @pytest.mark.parametrize("path", ["/api/probe", "/api/me/docs", "/api/me/filesystem/browse"])

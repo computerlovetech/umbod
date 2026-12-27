@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { sdkGrantIdSchema } from '#lib/admin/connectors.js';
 import { defaultMappings, mappingOverride } from '#lib/admin/system-settings/domain/provider-group-mappings.js';
 
 export const referenceSchema = z.strictObject({
   interactionId: z.uuidv4().lowercase(),
-  operation: z.enum(['delete_connector', 'delete_group', 'delete_namespace', 'delete_skill_source', 'delete_portable_target_binding', 'reset_provider_group_mappings']),
+  operation: z.enum(['delete_connector', 'delete_group', 'delete_namespace', 'delete_skill_source', 'delete_sdk_target_binding', 'reset_provider_group_mappings']),
   mechanism: z.enum(['browser_review', 'embedded_review'])
 });
 
@@ -14,16 +15,14 @@ export const inspectionSchema = referenceSchema.extend({
 export const decisionSchema = z.strictObject({ decision: z.enum(['approve', 'cancel']) });
 
 const connector = z.strictObject({
-  connector_kind: z.enum(['downstream_mcp', 'portable']),
+  connector_kind: z.enum(['downstream_mcp', 'sdk']),
   connector_id: z.string().regex(/\S/)
 });
 
-const portableId = /^portable:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-
 export const prepareSchema = connector.refine(({ connector_kind, connector_id }): boolean =>
-  connector_kind === 'portable'
-    ? portableId.test(connector_id)
-    : connector_id.trim() === connector_id && !connector_id.toLowerCase().startsWith('portable:') && !/\p{C}/u.test(connector_id));
+  connector_kind === 'sdk'
+    ? sdkGrantIdSchema.safeParse(connector_id).success
+    : connector_id.trim() === connector_id && !connector_id.toLowerCase().startsWith('sdk:') && !/\p{C}/u.test(connector_id));
 
 const prepareGroupSchema = z.strictObject({
   operation: z.literal('delete_group'), group_id: z.string(), expected_revision: z.int().positive()
@@ -64,10 +63,10 @@ export const conflictSchema = z.strictObject({
     .or(z.enum(['connector_has_grants', 'connector_changed', 'skill_source_deletion_unavailable'])) })
 });
 
-export const bindingRejection = z.enum(['portable_connector_not_found', 'portable_binding_changed']);
+export const bindingRejection = z.enum(['sdk_connector_not_found', 'sdk_binding_changed']);
 export const httpTargetId = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 const binding = z.strictObject({
-  connector: z.strictObject({ connector_kind: z.literal('portable'), connector_id: z.string().regex(portableId) }),
+  connector: z.strictObject({ connector_kind: z.literal('sdk'), connector_id: sdkGrantIdSchema }),
   target: z.strictObject({ kind: z.literal('http'), target_id: httpTargetId })
 });
 
@@ -96,7 +95,7 @@ const reviewSchema = z.discriminatedUnion('operation', [
     target: mappingOverride, receipt: defaultMappings.nullable(), rejection: resetRejection.optional()
   }),
   common.extend({
-    operation: z.literal('delete_portable_target_binding'),
+    operation: z.literal('delete_sdk_target_binding'),
     rejection: bindingRejection.optional(),
     target: binding.extend({ active_revision_id: z.uuid().lowercase(), binding_version: z.uuid().lowercase() }),
     receipt: binding.extend({ deleted: z.literal(true) }).nullable()
@@ -134,7 +133,7 @@ const reviewSchema = z.discriminatedUnion('operation', [
   if (operation === 'reset_provider_group_mappings') return status !== 'stale' || !!review.rejection;
   if (operation === 'delete_skill_source' && status === 'stale' && !review.rejection) return false;
   if (!receipt) return true;
-  if (operation === 'delete_portable_target_binding') return sameBinding(target, receipt);
+  if (operation === 'delete_sdk_target_binding') return sameBinding(target, receipt);
   if (operation === 'delete_skill_source') return receipt.source_id === target.source_id;
   if (operation === 'delete_namespace') return receipt.namespace_id === target.namespace_id;
   return operation === 'delete_group' ? receipt.group_id === target.group_id : matchesTarget(target, receipt.connector);

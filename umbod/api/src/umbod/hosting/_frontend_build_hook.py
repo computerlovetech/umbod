@@ -6,7 +6,7 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
 
 _ASSETS = "umbod/hosting/frontend_assets"
-_STANDALONE = ("connector-setup/index.html", "connector-deletion-review/index.html")
+_STANDALONE = ("connector-setup/index.html", "connector-deletion-review/index.html", "connector-upload/index.html")
 
 
 def _standalone_assets(directory: Path) -> dict[str, str]:
@@ -14,7 +14,7 @@ def _standalone_assets(directory: Path) -> dict[str, str]:
     for entry in _STANDALONE:
         path = directory / entry
         if not path.is_file() or not path.stat().st_size:
-            raise ValueError(f"UMBOD_STANDALONE_BUILD_DIR must contain a nonempty {entry}: {directory}")
+            raise ValueError(f"Frontend build must contain a nonempty {entry}: {directory}")
         assets[str(path)] = f"{_ASSETS}/{entry}"
     return assets
 
@@ -39,4 +39,5 @@ class FrontendBuildHook(BuildHookInterface):
                 "UMBOD_FRONTEND_BUILD_DIR must point to a Svelte build directory containing "
                 f"200.html and _app/: {assets_directory}"
             )
+        _standalone_assets(assets_directory)
         build_data["force_include"][str(assets_directory)] = _ASSETS

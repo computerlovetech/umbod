@@ -36,7 +36,7 @@ def app(runtime: PersistenceRuntime) -> FastAPI:
     app = FastAPI()
     app.include_router(router, prefix="/api/me")
     factories = ConnectorApiDependencyFactories.from_settings(
-        APISettings(connector_store={"type": "inmemory"}), runtime, []
+        APISettings(connector_store={"type": "inmemory"}), runtime
     )
 
     def get_factories() -> ConnectorApiDependencyFactories:

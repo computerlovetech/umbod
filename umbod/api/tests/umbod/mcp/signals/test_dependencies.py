@@ -28,8 +28,6 @@ def test_removed_invocation_implementations_and_compatibility_paths_are_absent()
         "tools/invocation/lifecycle.py",
         "tools/invocation/diagnostics.py",
         "tools/invocation/telemetry.py",
-        "connectors/native/tools/invocation/lifecycle.py",
-        "connectors/native/tools/invocation/telemetry.py",
     )
     assert [path for path in removed if (source_root / path).exists()] == []
 
@@ -54,8 +52,6 @@ def test_source_imports_use_only_canonical_invocation_modules() -> None:
         "umbod.mcp.logging.invocation.context",
         "umbod.mcp.logging.invocation.recorder",
         "umbod.mcp.tools.invocation",
-        "umbod.mcp.connectors.native.tools.invocation.lifecycle",
-        "umbod.mcp.connectors.native.tools.invocation.telemetry",
     )
     violations: list[str] = []
     for path in source_root.rglob("*.py"):
@@ -75,9 +71,9 @@ def test_source_imports_use_only_canonical_invocation_modules() -> None:
 
 
 CONCRETE_MODULES = (
-    "connectors/native/tools/registration.py",
-    "connectors/native/tools/runtime/registry.py",
-    "connectors/native/tools/invocation/identity.py",
+    "connectors/sdk/provider.py",
+    "connectors/sdk/execution.py",
+    "connectors/approval.py",
     "connectors/downstream_mcp/provider.py",
     "connectors/downstream_mcp/tool_invocation.py",
     "connectors/downstream_mcp/inventory.py",

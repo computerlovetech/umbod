@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 from runpy import run_path
 from typing import Any
@@ -10,10 +11,9 @@ from umbod_sdk.connectors import Connector
 from umbod_sdk.connectors.api.http import HttpFormRequest, HttpRequest, HttpRequestBoundary, RawHttpResponse
 from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
 from umbod_sdk.connectors.http import HttpContext
-from umbod_sdk.connectors.proxies import Model
 
 
-CONNECTOR_FILE = Path(__file__).with_name("fixtures") / "portable_operations.py"
+CONNECTOR_FILE = Path(__file__).with_name("fixtures") / "sdk_operations.py"
 
 
 async def _echo(request: dict[str, Any]) -> dict[str, Any]:
@@ -36,8 +36,8 @@ def test_operation_manifest_and_call_match_in_cpython_and_monty(
 ) -> None:
     namespace = run_path(str(CONNECTOR_FILE))
     manifest = namespace["connector"].manifest()
-    assert manifest["manifest_version"] == 2
-    assert manifest["http_operations"] == namespace["operations"]
+    expected_manifest = json.loads(CONNECTOR_FILE.with_suffix(".v2.json").read_text())
+    assert manifest == expected_manifest
 
     async def verify() -> None:
         boundary = HttpRequestBoundary(
@@ -49,7 +49,7 @@ def test_operation_manifest_and_call_match_in_cpython_and_monty(
         async with AsyncMonty() as pool, pool.checkout(external_modules=modules) as session:
             await session.feed_run("import umbod_sdk.connectors.http", mount=sdk_mount, cwd="/sdk")
             await session.feed_run(CONNECTOR_FILE.read_text())
-            assert validate_manifest_schemas(await session.feed_run("connector.manifest()")) == manifest
+            assert validate_manifest_schemas(await session.feed_run("connector.manifest()")) == expected_manifest
             sandbox = await session.feed_run(
                 "from http_binding import dispatch\n"
                 "context = HttpContext(dispatch=dispatch)\n"
@@ -109,19 +109,7 @@ def test_explicit_operations_require_a_nonempty_object(operations: Any) -> None:
         )
 
 
-def test_native_connector_rejects_operations() -> None:
-    with pytest.raises(TypeError, match="http_operations"):
-        Connector(
-            id="items",
-            name="Items",
-            description="Manage items.",
-            capability_description="Change item names.",
-            configuration=Model,
-            http_operations=run_path(str(CONNECTOR_FILE))["operations"],
-        )
-
-
-def test_plugin_manifest_checks_operation_targets() -> None:
+def test_manifest_checks_operation_targets() -> None:
     namespace = run_path(str(CONNECTOR_FILE))
     namespace["operations"]["change"]["target"] = "undeclared"
 

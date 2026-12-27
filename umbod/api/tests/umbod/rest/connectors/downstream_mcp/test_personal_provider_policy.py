@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,10 +13,7 @@ SECRET = "personal-policy-secret-must-not-be-reflected"
 
 
 @pytest.fixture
-def policy_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> APISettings:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def policy_settings(request: pytest.FixtureRequest) -> APISettings:
     return APISettings(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -34,7 +30,7 @@ def validation_client(downstream_routes: FastApiTestApplicationFactory, policy_s
 
 @pytest.fixture
 def client(policy_settings: APISettings) -> Iterator[TestClient]:
-    with TestClient(create_app(settings=policy_settings, connector_registrations=[])) as transport:
+    with TestClient(create_app(settings=policy_settings)) as transport:
         yield transport
 
 

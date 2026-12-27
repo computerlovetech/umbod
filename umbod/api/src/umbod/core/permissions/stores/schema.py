@@ -9,7 +9,7 @@ from umbod.core.groups.stores.schema import (
 )
 from typing import cast
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field as ModelField
 
 from umbod.proxies import Model
 from umbod.core.persistence.query import (
@@ -44,6 +44,7 @@ class GroupCapabilityPermissionRecord(Model):
     connector_id: str
     capability_kind: str
     capability_key: str
+    grant_id: str = ModelField(pattern=r"^[0-9a-f]{32}$")
 
 
 class GroupCapabilityPermissionKey(Model):
@@ -112,6 +113,7 @@ CAPABILITY_PERMISSION_KIND = Field[GroupCapabilityPermissionRecord, str](
 CAPABILITY_PERMISSION_KEY = Field[GroupCapabilityPermissionRecord, str](
     CAPABILITY_PERMISSION_IDENTITY, "capability_key", TextCodec()
 )
+_GRANT_ID = Field[GroupCapabilityPermissionRecord, str](CAPABILITY_PERMISSION_IDENTITY, "grant_id", TextCodec())
 _CAPABILITY_PERMISSION_FIELDS = cast(
     tuple[Field[GroupCapabilityPermissionRecord, object], ...],
     (
@@ -123,7 +125,7 @@ _CAPABILITY_PERMISSION_FIELDS = cast(
 )
 CAPABILITY_PERMISSION_TABLE = Table(
     CAPABILITY_PERMISSION_IDENTITY,
-    RowCodec(GroupCapabilityPermissionRecord, _CAPABILITY_PERMISSION_FIELDS),
+    RowCodec(GroupCapabilityPermissionRecord, (*_CAPABILITY_PERMISSION_FIELDS, _GRANT_ID)),
     KeyCodec(GroupCapabilityPermissionKey, _CAPABILITY_PERMISSION_FIELDS),
 )
 CAPABILITY_PERMISSION_GROUP_ID_PROJECTION = Fields(

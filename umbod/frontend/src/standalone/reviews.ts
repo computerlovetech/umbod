@@ -46,12 +46,12 @@ function deletionReview(route: keyof typeof reviewPaths): (input: Input) => Rend
   return review({
     handoff: z.strictObject({
       operation: route === 'action'
-        ? deletion.shape.operation.exclude(['delete_connector', 'delete_portable_target_binding', 'reset_provider_group_mappings'])
+        ? deletion.shape.operation.exclude(['delete_connector', 'delete_sdk_target_binding', 'reset_provider_group_mappings'])
           .or(z.enum(['update_connector_configuration', 'update_provider_group_mappings']))
         : z.literal('delete_connector'),
       result: embedded.extend({ interaction_id: deletion.shape.interactionId })
     }).transform(({ operation, result }) => ({
-      operation: operation === 'update_connector_configuration' ? 'delete_portable_target_binding' as const
+      operation: operation === 'update_connector_configuration' ? 'delete_sdk_target_binding' as const
         : operation === 'update_provider_group_mappings' ? 'reset_provider_group_mappings' as const : operation,
       id: result.interaction_id
     })),

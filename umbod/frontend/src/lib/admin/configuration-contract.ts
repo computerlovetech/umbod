@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { connectorTargetSchema } from './connector-target';
 
 export const checkUnavailableSchema = z.object({
-  detail: z.object({ code: z.enum(['configuration_unavailable', 'portable_runtime_unavailable']) })
+  detail: z.object({ code: z.enum(['configuration_unavailable', 'sdk_runtime_unavailable']) })
 });
 
 export const approvalUnavailableSchema = z.union([
@@ -19,17 +19,22 @@ const fieldName = z.string().min(1).refine((name) =>
   !name.startsWith('__') && !['constructor', 'prototype', 'connectorId'].includes(name) && !name.includes(',')
 );
 
-export const configurationInputSchema = z.strictObject({
-  configuration: z.record(fieldName, z.string()),
-  expected_revision: revision.optional()
-});
-
 const scalar = z.union([z.string(), z.boolean(), z.number()]);
 type Scalar = z.infer<typeof scalar>;
 
-export const nativeConfigurationInputSchema = configurationInputSchema.extend({
-  configuration: z.record(fieldName, scalar)
-});
+export function publicSettingText(text: string): boolean {
+  const compact = text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return !/accesskey|apikey|authentication|authorization|bearer|credential|passphrase|password|passwd|privatekey|secret|signingkey|token/.test(compact);
+}
+
+export const settingName = fieldName.regex(/^[A-Za-z][A-Za-z0-9_-]{0,47}$/).refine(publicSettingText);
+export const settingNumber = z.number().refine((value) => !Object.is(value, -0) && (!Number.isInteger(value) || Number.isSafeInteger(value)));
+export const settingScalar = z.union([
+  z.string().refine((value) => !/[\r\n]/.test(value) && [...value].length <= 1024), z.boolean(), settingNumber
+]);
+export const settingValues = z.record(settingName, settingScalar).refine((values) => Object.keys(values).length <= 16);
+export const configurationInputSchema = z.strictObject({ configuration: settingValues, expected_revision: revision.optional() });
+export const connectionTestInput = z.strictObject({ expected_revision: revision });
 
 const propertyShape = z.strictObject({
   type: z.enum(['string', 'integer', 'number', 'boolean']),
@@ -40,13 +45,8 @@ const propertyShape = z.strictObject({
   maxLength: z.int().nonnegative().optional(),
   enum: z.array(scalar).min(1).optional(),
   format: z.literal('uri').optional(),
-  pattern: z.string().optional(),
-  default: scalar.optional(),
   minimum: z.number().optional(),
-  maximum: z.number().optional(),
-  exclusiveMinimum: z.number().optional(),
-  exclusiveMaximum: z.number().optional(),
-  multipleOf: z.number().positive().optional()
+  maximum: z.number().optional()
 });
 
 type Property = z.infer<typeof propertyShape>;
@@ -61,18 +61,16 @@ function accepted(field: Property, value: Scalar): boolean {
       && (!field.format || z.url().safeParse(value).success);
   }
   return typeof value === 'number' && (field.type === 'number' || Number.isSafeInteger(value))
-    && value >= (field.minimum ?? -Infinity) && value <= (field.maximum ?? Infinity)
-    && value > (field.exclusiveMinimum ?? -Infinity) && value < (field.exclusiveMaximum ?? Infinity);
+    && value >= (field.minimum ?? -Infinity) && value <= (field.maximum ?? Infinity);
 }
 
 const property = propertyShape.refine((field) => {
   const { minLength: min = 0, maxLength: max = Infinity, enum: choices = [] } = field;
-  if (field.type !== 'string' && (field.writeOnly || field.format || field.pattern !== undefined ||
+  if (field.type !== 'string' && (field.writeOnly || field.format ||
     field.minLength !== undefined || field.maxLength !== undefined)) return false;
-  if (field.type !== 'integer' && field.type !== 'number' && [field.minimum, field.maximum, field.exclusiveMinimum,
-    field.exclusiveMaximum, field.multipleOf].some((value) => value !== undefined)) return false;
+  if (field.type !== 'integer' && field.type !== 'number' && [field.minimum, field.maximum].some((value) => value !== undefined)) return false;
   return min <= max && new Set(choices).size === choices.length &&
-    choices.every((value) => accepted(field, value)) && (field.default === undefined || accepted(field, field.default));
+    choices.every((value) => accepted(field, value));
 });
 
 const configurationSchema = z.strictObject({
@@ -82,7 +80,7 @@ const configurationSchema = z.strictObject({
   properties: z.record(fieldName, property)
 });
 
-export const configurationDocument = z.object({
+const configurationDocument = z.object({
   resource: connectorTargetSchema.strip(),
   display_name: z.string().min(1),
   description: z.string(),
@@ -104,18 +102,14 @@ export const configurationDocument = z.object({
     && (!configured || Object.hasOwn(values, name) || secrets.includes(name)))) return false;
   if (!Object.entries(values).every(([name, value]) => Object.hasOwn(schema.properties, name)
     && accepted(schema.properties[name], value))) return false;
-  if (resource.kind !== 'native' && Object.values(schema.properties).some((field) =>
-    field.type !== 'string' || field.pattern !== undefined || field.default !== undefined)) return false;
-  if (resource.kind === 'portable') {
-    return Object.values(schema.properties).every((field) => !field.writeOnly && field.minLength !== undefined &&
-      field.maxLength !== undefined && field.maxLength <= 1024 && !field.format)
-      && Object.values(values).every((value) => typeof value === 'string' && !/[\r\n]/.test(value));
+  if (resource.kind === 'sdk') {
+    return Object.values(schema.properties).every((field) => !field.writeOnly && !field.format);
   }
-  return !downstream || (configured && Object.entries(schema.properties).every(([name, field]) =>
-    field.writeOnly === (name === 'bearer_token')) && schema.properties.bearer_token?.writeOnly &&
-    secrets.includes('bearer_token') === (values.auth_mode === 'static_bearer'));
+  return configured && Object.entries(schema.properties).every(([name, field]) =>
+    field.type === 'string' && field.writeOnly === (name === 'bearer_token')) && schema.properties.bearer_token?.writeOnly &&
+    secrets.includes('bearer_token') === (values.auth_mode === 'static_bearer');
 });
 
-export function configurationFor(kind: z.infer<typeof connectorTargetSchema>['kind'], id: string, saved: boolean): typeof configurationDocument {
-  return configurationDocument.refine((form) => form.resource.id === id && form.resource.kind === kind && (!saved || form.configured));
+export function configurationFor(kind: z.infer<typeof connectorTargetSchema>['kind'], id: string): typeof configurationDocument {
+  return configurationDocument.refine((form) => form.resource.id === id && form.resource.kind === kind);
 }

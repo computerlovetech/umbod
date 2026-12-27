@@ -15,15 +15,14 @@ from .search import InMemoryFuzzyConnectorToolSearch
 
 def install_tool_exposure(
     server: FastMCP, publisher: McpInvocationPublisher, policies: ProviderExposureMap, *,
-    direct_only: frozenset[str], tool_identities: dict[str, tuple[str, str]], timeout_seconds: float,
-    connector_mode: ExposureMode,
+    timeout_seconds: float, connector_mode: ExposureMode,
 ) -> ToolExposureRuntime:
-    routing = ProviderRouting(server, policies, connector_mode=connector_mode, direct_only=direct_only)
+    routing = ProviderRouting(server, policies, connector_mode=connector_mode)
     runtime = ToolExposureRuntime(
         routing, InMemoryFuzzyConnectorToolSearch(), FastMcpMontyCodeModeAdapter(timeout_seconds),
     )
     server.tool_exposure_runtime = runtime
-    server.add_transform(DirectToolExposure(routing, tool_identities))
+    server.add_transform(DirectToolExposure(routing))
     tools = McpToolRegistry(server)
     provider, registrar = tools.new_observed_provider(publisher)
     register_connector_search_tool(server, registrar, provider, routing)

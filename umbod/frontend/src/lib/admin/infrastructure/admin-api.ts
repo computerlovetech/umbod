@@ -15,12 +15,10 @@ import { ConnectorConfigurationRoute } from '../connector-configuration-api';
 import { DownstreamMcpConnectorsRoute } from '../downstream-mcp-connectors-api';
 import { McpSetupRoute } from '../mcp-setup-api.js';
 import type { McpSetup } from '../mcp-setup.js';
-import { NativeSetupRoute } from '../native-setup/route.js';
-import type { NativeSetup } from '../native-setup/port.js';
-import { PortableSetupRoute } from '../portable-connectors/portable-setup-route.js';
-import type { PortableSetup } from '../portable-connectors/portable-setup-port.js';
-import { PortableConnectorsRoute } from '../portable-connectors/http-route';
-import type { PortableConnectors } from '../portable-connectors/port';
+import { SdkSetupRoute } from '../sdk-connectors/sdk-setup-route.js';
+import type { SdkSetup } from '../sdk-connectors/sdk-setup-port.js';
+import { SdkConnectorsRoute } from '../sdk-connectors/http-route';
+import type { SdkConnectors } from '../sdk-connectors/port';
 import { GroupPermissionsApi } from '../group-permissions-api';
 import { HttpInstanceConfigurationRoute } from '../instance-configuration-api';
 import { McpEndpointSetupRoute } from '../mcp-endpoint-setup-api';
@@ -47,7 +45,7 @@ export class AdminApi {
   readonly namespaces: NamespacesRoute;
   readonly internalProviders: InternalProvidersRoute;
   readonly filesystemSettings: FilesystemSettingsAdministration;
-  readonly portableConnectorSettings: BooleanSettingRoute;
+  readonly sdkConnectorSettings: BooleanSettingRoute;
   readonly providerGroupMappings: ProviderGroupMappingsRoute;
   readonly agentTokens: AgentTokens;
   readonly groups: GroupsRoute;
@@ -59,10 +57,9 @@ export class AdminApi {
   readonly groupPermissions: GroupPermissionsApi;
   readonly instanceConfiguration: HttpInstanceConfigurationRoute;
   readonly downstreamMcpConnectors: DownstreamMcpConnectorsRoute;
-  readonly portableConnectors: PortableConnectors;
+  readonly sdkConnectors: SdkConnectors;
   readonly mcpSetup: McpSetup;
-  readonly nativeSetup: NativeSetup;
-  readonly portableSetup: PortableSetup;
+  readonly sdkSetup: SdkSetup;
   readonly mcpEndpointSetup: McpEndpointSetup;
   readonly gitHubAppConnections: GitHubAppConnections;
   readonly skillSourceSetups: SkillSourceSetups;
@@ -76,7 +73,7 @@ export class AdminApi {
       approval: new BooleanSettingRoute(transport, 'filesystem'),
       mcp: new BooleanSettingRoute(transport, 'filesystem-mcp')
     };
-    this.portableConnectorSettings = new BooleanSettingRoute(transport, 'portable-connectors');
+    this.sdkConnectorSettings = new BooleanSettingRoute(transport, 'sdk-connectors');
     this.providerGroupMappings = new ProviderGroupMappingsRoute(transport);
     this.agentTokens = new AgentTokensRoute(transport);
     this.groups = new GroupsRoute(transport);
@@ -90,10 +87,9 @@ export class AdminApi {
     this.instanceConfiguration = new HttpInstanceConfigurationRoute(transport);
     this.downstreamMcpConnectors = new DownstreamMcpConnectorsRoute(transport, this.inventory);
     this.configuration = new ConnectorConfigurationRoute(transport, this.downstreamMcpConnectors);
-    this.portableConnectors = new PortableConnectorsRoute(transport, this.configuration.portable, this.capabilities, this.publication, this.inventory);
+    this.sdkConnectors = new SdkConnectorsRoute(transport, this.configuration.sdk, this.capabilities, this.publication, this.inventory);
     this.mcpSetup = new McpSetupRoute(transport);
-    this.nativeSetup = new NativeSetupRoute(transport);
-    this.portableSetup = new PortableSetupRoute(transport);
+    this.sdkSetup = new SdkSetupRoute(transport);
     this.mcpEndpointSetup = new McpEndpointSetupRoute(transport);
     this.gitHubAppConnections = new GitHubAppConnectionsRoute(transport);
     this.skillSourceSetups = new SkillSourceSetupsRoute(transport);

@@ -1,0 +1,68 @@
+from local_greeting import greeting
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector, UploadedFile
+from umbod_sdk.connectors.http import HttpContext
+
+
+connector = Connector(
+    id="mixed_greeter",
+    name="Mixed Greeter",
+    description="Local greetings and uploaded documents.",
+    capability_description="Greet visitors and inspect a document.",
+    http_targets={},
+    configuration={
+        "type": "object",
+        "properties": {
+            "workspace": {"type": "string", "minLength": 1},
+            "suffix": {"type": "string"},
+            "optional": {"type": "string"},
+            "enabled": {"type": "boolean"},
+            "copies": {"type": "integer", "minimum": 0, "maximum": 2},
+            "scale": {"type": "number", "enum": [0.5, 1.5]},
+        },
+        "required": ["workspace", "enabled", "copies", "scale"],
+        "additionalProperties": False,
+    },
+)
+empty = {"type": "object", "properties": {}, "additionalProperties": False}
+visitor = {
+    "type": "object",
+    "properties": {"visitor": {"type": "string"}},
+    "required": ["visitor"],
+    "additionalProperties": False,
+}
+
+
+@connector.configuration_check
+async def check(*, configuration: dict[str, object], context: HttpContext) -> ConfigurationCheckResult:
+    if configuration["enabled"]:
+        return ConfigurationCheckResult.invalid(field_messages={"enabled": "Use local mode."})
+    return ConfigurationCheckResult.valid()
+
+
+@connector.tool(name="greet", description="Greet a workspace.", input_schema=empty)
+async def greet(*, configuration: dict[str, object], context: HttpContext) -> str:
+    return greeting(configuration["workspace"])
+
+
+@connector.prompt(name="greet", description="Greet a visitor.", input_schema=visitor)
+async def prompt(*, visitor: str, configuration: dict[str, object], context: HttpContext) -> str:
+    return greeting(configuration["workspace"]) + ", " + visitor
+
+
+@connector.resource("welcome://local", name="overview", description="Local greeting.", input_schema=empty)
+async def overview(*, configuration: dict[str, object], context: HttpContext) -> str:
+    return greeting(configuration["workspace"])
+
+
+@connector.resource("welcome://local/{visitor}", name="details", description="Visitor details.", input_schema=visitor)
+async def details(*, visitor: str, configuration: dict[str, object], context: HttpContext) -> dict[str, object]:
+    return {"visitor": visitor, "settings": configuration, "message": greeting(configuration["workspace"])}
+
+
+@connector.tool(name="inspect", description="Inspect a document.", upload="document")
+async def inspect_document(*, document: UploadedFile, configuration: dict[str, object], context: HttpContext) -> list[object]:
+    data = document.read()
+    return [
+        greeting(configuration["workspace"]), document.filename, document.media_type, document.size,
+        data[:10] == b"%PDF-kind-" and data[10:] == b"secret-upload-12345678",
+    ]

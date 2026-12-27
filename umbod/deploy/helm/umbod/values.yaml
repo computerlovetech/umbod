@@ -64,21 +64,6 @@ config:
     mcp:
       administratorEnabled: true
 
-plugins:
-  deploymentConfigurationPath: /app/config/connector-deployment-availability.json
-  availableConnectorIds: []
-  image:
-    repository: ""
-    tag: ""
-    pullPolicy: IfNotPresent
-  resources:
-    requests:
-      cpu: 10m
-      memory: 32Mi
-    limits:
-      cpu: 250m
-      memory: 256Mi
-
 core:
   replicaCount: 1
   image:

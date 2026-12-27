@@ -17,14 +17,14 @@ _BASE = "/api/admin/system-settings"
 @pytest.fixture
 def durable_client(jwt_settings: APISettings, admin_headers: dict[str, str]) -> Iterator[TestClient]:
     jwt_settings.connector_store = PostgreSQLConnectorStoreConfig(dsn=SecretStr("dbname=umbod"))
-    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, create_inmemory_runtime(), [])
+    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, create_inmemory_runtime())
     with TestClient(create_app_with_dependency_factories(factories), headers=admin_headers) as client:
         yield client
 
 
 def test_durable_discovery_lists_all_namespaces_in_order(durable_client: TestClient) -> None:
     assert durable_client.get(_BASE).json() == {"items": [
-        {"namespace": "filesystem"}, {"namespace": "filesystem-mcp"}, {"namespace": "portable-connectors"},
+        {"namespace": "filesystem"}, {"namespace": "filesystem-mcp"}, {"namespace": "sdk-connectors"},
     ]}
 
 
@@ -75,7 +75,7 @@ def test_mounted_openapi_describes_namespace_responses_and_sanitized_errors(
     models = schema["components"]["schemas"]
     assert "/system-settings/filesystem/mcp" not in paths
     assert "/system-settings/filesystem" not in paths
-    assert "/system-settings/portable-connectors" not in paths
+    assert "/system-settings/sdk-connectors" not in paths
     discovery = paths["/system-settings"]["get"]["responses"]
     assert discovery["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/NamespaceList")
     namespace = paths["/system-settings/{namespace}"]

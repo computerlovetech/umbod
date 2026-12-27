@@ -190,6 +190,18 @@ def test_release_workflow_preserves_sdk_stamping_and_multiarch_images(workflow: 
     assert 'format(\'UMBOD_RELEASE={0}\', needs.plan.outputs.image_version)' in workflow
 
 
+def test_release_excludes_connector_fixtures_before_publishing_images(jobs: dict[str, Any]) -> None:
+    steps = jobs["images"]["steps"]
+    verification = next(index for index, step in enumerate(steps) if step.get("name") == "Verify SDK in local image")
+    publish = next(index for index, step in enumerate(steps) if "build-push-action" in step.get("uses", ""))
+    assert verification < publish
+    assert steps[verification]["if"] == "${{ matrix.name != 'frontend' }}"
+    command = steps[verification]["run"]
+    assert "extra_metadata/umbod-sources.json" in command
+    assert "/opt/umbod-connector-sdk/tests" in command
+    assert "/opt/umbod-connectors" in command
+
+
 def test_release_smoke_tests_the_core_image_in_local_mode_before_publishing(jobs: dict[str, Any]) -> None:
     images = jobs["images"]
     core, = (entry for entry in images["strategy"]["matrix"]["include"] if entry["name"] == "core")
@@ -209,7 +221,7 @@ def test_release_workflow_stamps_and_validates_chart_with_same_image_version(wor
     assert "repository: ghcr.io/computerlovetech/umbod" in chart
     assert "repository: ghcr.io/computerlovetech/umbod-frontend" in chart
     assert '"${RUNNER_TEMP}/umbod/scripts/validate.sh"' in chart
-    assert chart.index("scripts/validate.sh") < chart.index("helm package") < chart.index("helm push")
+    assert chart.index("scripts/validate.sh") < chart.index("helm package") < chart.index("scripts/validate-connectors.py") < chart.index("helm push")
     assert 'shown="$(helm show chart' in chart
 
 

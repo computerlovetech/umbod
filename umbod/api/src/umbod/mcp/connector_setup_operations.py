@@ -13,19 +13,19 @@ from umbod.core.connectors.downstream_mcp.setup import (
     DownstreamSetupResult, DownstreamSetupService, PrepareDownstreamSetup, PreparePersonalReplacement,
 )
 from umbod.core.connectors.downstream_mcp.setup_identity import SetupActor, SetupOwner
-from umbod.core.connectors.native.setup import NativePending, NativeReady, NativeSetupService
-from umbod.core.connectors.portable.drafts import DraftAuthorRequired
-from umbod.core.connectors.portable.setup import PortableSetupService, PrepareSetup, SetupFailure, SetupResult
-from umbod.core.identity.portable import managed_id_from_permission_id
+from umbod.core.connectors.sdk.drafts import DraftAuthorRequired
+from umbod.core.connectors.sdk.managed.catalog_store import KeepSettings
+from umbod.core.connectors.sdk.setup import SdkSetupService, PrepareSetup, SetupFailure, SetupResult
+from umbod.core.identity.sdk import managed_id_from_permission_id
 from umbod.review_descriptors import PERSONAL_OAUTH
 from umbod.mcp.elicitation.protocol import ConfirmationCall, ConfirmationUnavailable
 
 from .administrator.review_delivery import ReviewDelivery, ReviewPresentation
-from .portable_targets import target_proposals
-from .connector_setup_contracts import ConfigureDownstreamMcp, ConfigureNative, PrepareDownstreamMcp, PreparePortableHttp, ReadSetup, SetupStatusInput
+from .sdk_targets import target_proposals
+from .connector_setup_contracts import ConfigureDownstreamMcp, PrepareDownstreamMcp, PrepareSdkHttp, ReadSetup, SetupStatusInput
 
 
-type ConnectorSetupResult = SetupResult | DownstreamSetupResult | NativePending | NativeReady
+type ConnectorSetupResult = SetupResult | DownstreamSetupResult
 
 
 def downstream_command(request: PrepareDownstreamMcp | ConfigureDownstreamMcp) -> PrepareDownstreamSetup:
@@ -93,24 +93,20 @@ class PersonalReview:
 
 @dataclass(frozen=True)
 class ConnectorSetupOperations:
-    native: NativeSetupService
-    portable: PortableSetupService
+    sdk: SdkSetupService
     downstream: DownstreamSetupService
-    portable_access: Callable[[], Awaitable[bool]]
+    sdk_access: Callable[[], Awaitable[bool]]
 
-    async def prepare(self, request: PreparePortableHttp | ConfigureNative | PrepareDownstreamMcp | ConfigureDownstreamMcp) -> ConnectorSetupResult:
-        if isinstance(request, ConfigureNative):
-            return await self.native.prepare(
-                request.connector.connector_id, request.expected_revision, request.configuration.settings, request.idempotency_key,
-            )
+    async def prepare(self, request: PrepareSdkHttp | PrepareDownstreamMcp | ConfigureDownstreamMcp) -> ConnectorSetupResult:
         if isinstance(request, (PrepareDownstreamMcp, ConfigureDownstreamMcp)):
             return await self.downstream.prepare(downstream_command(request))
-        if not await self.portable_access():
+        if not await self.sdk_access():
             return SetupFailure("not_found")
-        return await self.portable.prepare(PrepareSetup(
+        return await self.sdk.prepare(PrepareSetup(
             connector_id=managed_id_from_permission_id(request.connector.connector_id), expected_active_revision_id=request.expected_revision,
             targets=target_proposals(request.configuration),
-            idempotency_key=request.idempotency_key, configuration=request.configuration.settings,
+            idempotency_key=request.idempotency_key,
+            configuration=request.configuration.settings if "settings" in request.configuration.model_fields_set else KeepSettings.UNCHANGED,
         ))
 
     async def status(self, request: SetupStatusInput, *, caller: PersonalReviewContext | Literal["unbound"]) -> ConnectorSetupResult:
@@ -121,14 +117,8 @@ class ConnectorSetupOperations:
             result = await self.downstream.status_by_key(request.idempotency_key, owner=owner)
         if not isinstance(result, SetupFailure) or result.code != "not_found":
             return result
-        if isinstance(request, ReadSetup):
-            result = await self.native.status_by_id(request.setup_id)
-        else:
-            result = await self.native.status_by_key(request.idempotency_key)
-        if not isinstance(result, SetupFailure) or result.code != "not_found":
-            return result
-        if not await self.portable_access():
+        if not await self.sdk_access():
             return SetupFailure("not_found")
         if isinstance(request, ReadSetup):
-            return await self.portable.receipt_by_id(request.setup_id)
-        return await self.portable.status_by_key(request.idempotency_key)
+            return await self.sdk.receipt_by_id(request.setup_id)
+        return await self.sdk.status_by_key(request.idempotency_key)

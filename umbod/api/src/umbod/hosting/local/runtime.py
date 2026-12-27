@@ -82,12 +82,6 @@ def configure_local_runtime(
     return settings
 
 
-def prepare_local_connectors(data_dir: Path) -> Path:
-    deployment = data_dir / "connectors.json"
-    _initialize_file(deployment, '{"connectors":[]}\n')
-    return deployment
-
-
 def _restrict_local_host(app: Starlette) -> None:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[LOOPBACK])
 

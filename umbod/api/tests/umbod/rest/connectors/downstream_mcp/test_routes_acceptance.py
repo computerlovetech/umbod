@@ -36,7 +36,6 @@ from umbod.rest.connectors.dependencies import get_connector_capability_descript
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 from .connector_http import (
-    connector_availability as connector_availability,
     scripted_probe,
     downstream_client,
     install_probe,
@@ -79,10 +78,14 @@ def capability_client(validation_app: FastAPI) -> Iterator[TestClient]:
 
 
 @pytest.mark.parametrize(("kind", "method", "suffix"), [
-    ("mcp", "GET", ""),
+    ("catalog", "PUT", ""),
+    ("unknown", "PUT", ""),
+    ("catalog", "POST", "/validations"),
+    ("unknown", "POST", "/validations"),
+    ("SDK", "PUT", ""),
+    ("SDK", "POST", "/validations"),
     ("mcp", "PUT", ""),
     ("mcp", "POST", "/validations"),
-    ("downstream_mcp", "GET", ""),
     ("downstream_mcp", "POST", "/validations"),
 ])
 def test_rejected_configuration_operations_leave_downstream_connector_unchanged(
@@ -239,6 +242,30 @@ def test_invalid_configuration_does_not_echo_credentials_or_change_the_connectio
     assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json() == created
 
 
+@pytest.mark.parametrize("kind", ["catalog", "unknown", "SDK", "mcp", "downstream_mcp"])
+def test_only_sdk_configuration_can_be_read(kind: str) -> None:
+    with downstream_client() as client:
+        created = client.post("/api/admin/connectors/mcp", json=connector_payload()).raise_for_status().json()
+        identifier = created["connector_id"]
+        response = client.get(f"/api/admin/connectors/{kind}/{identifier}/configuration")
+        assert response.status_code == 405
+        assert "secret" not in response.text
+        assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{identifier}").json() == created
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "text/vendor+json"}, {"Content-Type": "text/plain"}])
+def test_configuration_save_requires_json_media_type(validation_client: TestClient, headers: dict[str, str]) -> None:
+    created = validation_client.post("/api/admin/connectors/mcp", json=connector_payload()).raise_for_status().json()
+    identifier = created["connector_id"]
+    response = validation_client.put(
+        f"/api/admin/connectors/downstream_mcp/{identifier}/configuration", headers=headers,
+        content='{"configuration":{"endpoint_url":"https://changed.example/mcp","auth_mode":"none"}}',
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_configuration_request"}}
+    assert validation_client.get(f"/api/admin/connectors/inventory/downstream_mcp/{identifier}").json() == created
+
+
 def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     client = downstream_client()
     response = client.get('/api/admin/openapi.json')
@@ -250,21 +277,24 @@ def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     assert set(paths['/connectors/mcp']) == {'post'}
     assert set(paths['/connectors/inventory']) == {'get'}
     configuration = '/connectors/{connector_kind}/{connector_id}/configuration'
-    assert set(paths[configuration]) == {'get', 'put'}
+    assert set(paths[configuration]) == {'put'}
+    assert set(paths['/connectors/sdk/{connector_id}/configuration']) == {'get'}
+    assert set(paths['/connectors/{connector_kind}/{connector_id}/capabilities']) == {'get', 'patch'}
+    assert {path for path in paths if path.startswith("/connectors/") and path.endswith("/configuration")} == {
+        configuration, "/connectors/sdk/{connector_id}/configuration",
+    }
     assert set(paths[f'{configuration}/validations']) == {'post'}
     save = paths[configuration]["put"]
     validate = paths[f"{configuration}/validations"]["post"]
     for operation, kinds in (
-        (paths[configuration]["get"], {"native"}),
-        (save, {"native", "downstream_mcp"}),
-        (validate, {"native", "portable"}),
+        (save, {"downstream_mcp"}),
+        (validate, {"sdk"}),
     ):
         kind = next(parameter["schema"] for parameter in operation["parameters"] if parameter["name"] == "connector_kind")
         allowed = set(kind["enum"]) if "enum" in kind else {kind["const"]}
         assert allowed == kinds
     body = validate["requestBody"]["content"]["application/json"]["schema"]
-    native, downstream = save["requestBody"]["content"]["application/json"]["schema"]["anyOf"]
-    assert native["properties"] == body["properties"]
+    downstream = save["requestBody"]["content"]["application/json"]["schema"]
     assert "metadata" not in body["properties"]
     assert downstream["required"] == ["configuration"]
     assert not downstream["additionalProperties"]
@@ -278,18 +308,18 @@ def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     assert not body["additionalProperties"]
     scalar = body["properties"]["configuration"]["additionalProperties"]
     assert {item["type"] for item in scalar["anyOf"]} == {"string", "integer", "number", "boolean"}
-    assert save["responses"]["200"] == paths[configuration]["get"]["responses"]["200"]
+    assert save["responses"]["200"]["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/ConfigurationResponse"}
     components = response.json()["components"]["schemas"]
-    for operation in (paths[configuration]["get"], save, validate):
+    for operation in (save, validate):
         for status, model in (("409", "ConfigurationConflictResponse"), ("422", "ConfigurationValidationResponse")):
             documented = operation["responses"][status]["content"]["application/json"]["schema"]
             assert documented == {"$ref": f"#/components/schemas/{model}"}
     invalid = components["ConfigurationValidationResponse"]["properties"]["detail"]["anyOf"]
     assert {item.get("$ref", item.get("type")) for item in invalid} == {
-        "#/components/schemas/InvalidConfiguration", "#/components/schemas/PortableFieldError",
-        "#/components/schemas/DownstreamMcpErrorDetail", "array",
+        "#/components/schemas/InvalidConfiguration", "#/components/schemas/SdkFieldError",
+        "#/components/schemas/DownstreamMcpErrorDetail",
     }
-    assert "configuration_changed" in components["ConfigurationStateConflict"]["properties"]["code"]["enum"]
+    assert components["ConfigurationStateConflict"]["properties"]["code"]["const"] == "configuration_changed"
     assert "invalid_configuration_request" in components["InvalidConfiguration"]["properties"]["code"]["enum"]
 
 @pytest.mark.asyncio
@@ -343,7 +373,7 @@ async def test_list_and_detail_discriminate_system_and_overridden_capability_des
 
 def _deletion_client() -> tuple[TestClient, ConnectorApiDependencyFactories]:
     settings = APISettings(runtime={"profile": "local", "auth": "dev"}, connector_store={"type": "inmemory"}, admin_authentication={"mode": "simulation", "simulated_admin": True})
-    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
     app = create_app_with_dependency_factories(factories)
     install_probe(app, scripted_probe((DownstreamConnectorValidationSucceeded(),), "https://example.test/mcp", DiscoveredCapabilities(tools=())))
     return TestClient(app, base_url=settings.endpoints.site_base_url), factories

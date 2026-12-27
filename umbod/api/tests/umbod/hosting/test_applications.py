@@ -2,7 +2,6 @@ import asyncio
 from umbod.mcp.telemetry import McpTelemetryDependencies
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from dataclasses import dataclass, replace
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -41,10 +40,7 @@ class UsageSink:
 
 
 @pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    declaration = tmp_path / "connectors.json"
-    declaration.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(declaration))
+def settings() -> AppConfig:
     return AppConfig.model_validate({
         "rest": {"metrics_enabled": False},
         "mcp": {"metrics_enabled": False, "auth_mode": "none", "messaging_transport": "sql"},
@@ -67,7 +63,7 @@ def test_explicit_rest_settings_and_verifiers_are_isolated(
                 "jwt_header_name": f"X-{owner}",
             }),
         })
-        app = create_rest_app(selected_settings, connector_registrations=[], admin_verifier=OwnerVerifier(owner), oauth_service=None)
+        app = create_rest_app(selected_settings, admin_verifier=OwnerVerifier(owner), oauth_service=None)
         with TestClient(app) as client:
             response = client.get("/api/admin/groups", headers={f"X-{owner}": owner})
             assert response.status_code == 200
@@ -176,23 +172,24 @@ async def test_mcp_construction_failure_closes_persistence(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stage", ["readiness", "runtime"])
+@pytest.mark.parametrize("stage", ["readiness", "reconciliation"])
 async def test_configuration_acquisition_failure_closes_persistence(
     settings: AppConfig, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     persistence = AsyncMock()
-    runtime = AsyncMock()
-    stages = {"readiness": persistence.readiness.ensure_ready, "runtime": runtime}
+    settings.installed_connectors = '{"generation":1,"packages":[]}'
+    reconciliation = AsyncMock()
+    stages = {"readiness": persistence.readiness.ensure_ready, "reconciliation": reconciliation}
     stages[stage].side_effect = RuntimeError(stage)
     monkeypatch.setattr(public_app.ConfiguredPersistenceRuntimeProvider, "create", lambda self: persistence)
-    monkeypatch.setattr(public_app.DefaultConnectorRuntimeFactory, "create", runtime)
+    monkeypatch.setattr(public_app, "start_installed_connectors", reconciliation)
     with pytest.raises(RuntimeError, match=stage):
         await create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
     persistence.shutdown.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stage", ["readiness", "runtime"])
+@pytest.mark.parametrize("stage", ["readiness", "reconciliation"])
 async def test_task_cancellation_during_acquisition_closes_persistence(
     settings: AppConfig, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
@@ -208,7 +205,8 @@ async def test_task_cancellation_during_acquisition_closes_persistence(
     if stage == "readiness":
         persistence.readiness.ensure_ready.side_effect = wait_for_cancellation
     else:
-        monkeypatch.setattr(public_app.DefaultConnectorRuntimeFactory, "create", wait_for_cancellation)
+        settings.installed_connectors = '{"generation":1,"packages":[]}'
+        monkeypatch.setattr(public_app, "start_installed_connectors", wait_for_cancellation)
     task = asyncio.create_task(create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None))
     await asyncio.wait_for(entered.wait(), timeout=5)
     task.cancel()
@@ -233,7 +231,7 @@ async def test_rest_lifespan_does_not_close_host_owned_oauth(
         return SimpleNamespace(database=runtime.database, readiness=persistence.readiness, shutdown=persistence.shutdown)
 
     monkeypatch.setattr(public_app.ConfiguredPersistenceRuntimeProvider, "create", create_persistence)
-    app = create_rest_app(settings, connector_registrations=[], admin_verifier=OwnerVerifier("owner"), oauth_service=oauth)
+    app = create_rest_app(settings, admin_verifier=OwnerVerifier("owner"), oauth_service=oauth)
     if failure:
         with pytest.raises(RuntimeError, match="readiness failed"):
             async with app.router.lifespan_context(app):

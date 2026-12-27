@@ -28,7 +28,7 @@ Records are accepted unless marked **Proposed**. Two records share the number AD
 - [ADR-002: Client-owned MCP credentials](./ADR-002-client-side-credential-storage.md) — **Proposed.** Provider credential ownership and authentication.
 - [ADR-008: Event-synchronized tool runtime](./ADR-008-event-synchronized-tool-runtime.md) — Tool registration, discovery, routing, synchronization, and invocation.
 - [ADR-012: Permission-aware MCP tool visibility](./ADR-012-permission-aware-mcp-tool-visibility.md) — Tool discovery follows the current login’s permission to call a tool, independently of resource access.
-- [ADR-014: Built-in and portable tool responses and agent guidance](./ADR-014-built-in-mcp-response-guidance.md) — Response DTOs, content and metadata, extensions, confirmation, and elicitation.
+- [ADR-014: Built-in and SDK tool responses and agent guidance](./ADR-014-built-in-mcp-response-guidance.md) — Response DTOs, content and metadata, extensions, confirmation, and elicitation.
 - [ADR-015: Self-describing built-in tool contracts](./ADR-015-self-describing-built-in-mcp-tool-contracts.md) — Input schemas, discovery descriptions, and client rendering compatibility.
 - [ADR-017: Keep Admin MCP independent of deployment](./ADR-017-deployment-independent-admin-mcp.md) — **Proposed.** One tool composition across hosts. Admin MCP reuses REST’s core services and adds only MCP-specific behaviour.
 - [ADR-018: Human control and trust boundaries in Admin MCP](./ADR-018-human-control-in-admin-mcp.md) — Approval safeguards and GUI-only secret entry. ADR-019 replaces rule 3 and ADR-020 replaces rule 1.

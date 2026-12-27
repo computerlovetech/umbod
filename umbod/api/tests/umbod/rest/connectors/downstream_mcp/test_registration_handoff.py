@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -33,7 +32,7 @@ from umbod.core.connectors.downstream_mcp.setup.authentication import NoAuthenti
 from umbod.core.connectors.downstream_mcp.setup_identity import SetupActor
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
 from umbod.core.connectors.setup import SetupFailure
-from umbod.core.connectors import native_setup_schema as native
+from umbod.core.connectors.sdk.setup import schema as sdk
 from umbod.core.persistence import Database, InsertCommand, TransactionMode
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from umbod.rest.connectors.downstream_mcp.setup_routes import get_downstream_setup_service
@@ -57,10 +56,7 @@ class Workspace:
 
 
 @pytest.fixture(params=[True, False], ids=["packaged", "development"])
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> APISettings:
-    deployment = tmp_path / "availability.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def settings(request: pytest.FixtureRequest) -> APISettings:
     return APISettings(
         rest={"metrics_enabled": False},
         runtime={"profile": "local", "auth": "dev"},
@@ -77,7 +73,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
 @pytest.fixture
 def workspace(settings: APISettings) -> Iterator[Workspace]:
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = create_app_with_dependency_factories(factories)
     admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
     success = ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=_ENDPOINT)
@@ -140,22 +136,34 @@ def test_registration_associates_corrected_endpoint_without_publishing(
     assert len(workspace.probe.commands) == (1 if mode == "shared" else 0)
 
 
+@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel"), ("POST", "/reprepare")])
+def test_unknown_proposal_is_hidden_before_body_validation(workspace: Workspace, method: str, suffix: str) -> None:
+    response = workspace.client.request(
+        method, f"/api/admin/connector-proposals/{uuid4()}{suffix}",
+        content="private-input" if method == "POST" else None, headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 404
+    assert response.json() == {"detail": {"code": "connector_setup_not_found"}}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+
+
 def test_ambiguous_proposal_cannot_be_reviewed_or_changed(workspace: Workspace) -> None:
     identifier = workspace.pending.setup_id
 
-    async def insert_native_proposal() -> None:
+    async def insert_sdk_proposal() -> None:
         expires = int(workspace.pending.expires_at.timestamp())
-        row = native.SetupRow(
+        row = sdk.SetupRow(
             setup_id=str(identifier), idempotency_key=str(uuid4()), purge_at=expires,
-            record=native.SetupRecord(
-                connector_id="native", revision="1", fingerprint="native", expires_at=expires,
-                state=native.Pending(kind="pending", settings={}),
+            record=sdk.SetupRecord(
+                connector_id=uuid4(), revision_id=uuid4(), fingerprint="sdk", expires_at=expires,
+                state=sdk.Pending(kind="pending", targets=(), expected_revision="a" * 64, edit_settings=True, configuration={}),
             ),
         )
         async with workspace.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            await session.insert(native.SETUPS, InsertCommand(row=row))
+            await session.insert(sdk.SETUPS, InsertCommand(row=row))
 
-    workspace.client.portal.call(insert_native_proposal)
+    workspace.client.portal.call(insert_sdk_proposal)
     path = f"/api/admin/connector-proposals/{identifier}"
     for method, suffix in (("GET", ""), ("POST", "/approve"), ("POST", "/reprepare"), ("POST", "/cancel")):
         response = workspace.client.request(method, path + suffix)

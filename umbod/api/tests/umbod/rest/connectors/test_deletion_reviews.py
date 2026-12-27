@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -40,11 +39,8 @@ def runtime() -> PersistenceRuntime:
 
 @pytest.fixture
 def client(
-    runtime: PersistenceRuntime, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+    runtime: PersistenceRuntime, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
 ) -> Iterator[TestClient]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     local = getattr(request, "param", "production") == "local"
     config = AppConfig(
         runtime={"profile": "local", "auth": "dev"} if local else {"profile": "production", "auth": "auth0"},
@@ -55,7 +51,7 @@ def client(
         },
         oidc={"issuer_url": "https://identity.example/", "audience": "umbod-api"},
     )
-    factories = ConnectorApiDependencyFactories.from_settings(config, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(config, runtime)
     app = create_app_with_dependency_factories(factories, admin_verifier=None if local else WorkspaceVerifier())
     monkeypatch.setattr(review_host, "browser_html", browser_html)
     with TestClient(app, base_url=_ORIGIN, headers={} if local else _ADMIN) as transport:
@@ -308,7 +304,7 @@ def test_workspace_preparation_hides_readiness_failure(
 def test_preparation_requires_strict_json_and_canonical_identity(client: TestClient) -> None:
     identifier = "abcdef01-2345-4678-8910-abcdef012345"
     for content in (
-        'not-json', '[]', '{}', '{"connector_id":"alpha"}', '{"connector_kind":"portable"}',
+        'not-json', '[]', '{}', '{"connector_id":"alpha"}', '{"connector_kind":"sdk"}',
         '{"connector_kind":"downstream_mcp","connector_id":"alpha","connector_id":"alpha"}',
         '{"connector_kind":"downstream_mcp","connector_id":"alpha","decision":"approve"}',
         '{"connector_kind":"downstream_mcp","connector_id":true}',
@@ -321,9 +317,9 @@ def test_preparation_requires_strict_json_and_canonical_identity(client: TestCli
     assert client.post(_PREFIX, headers=_WEB, data=_TARGET).status_code == 422
     for kind, connector_id in (
         ("mcp", "alpha"), ("downstream_mcp", ""), ("downstream_mcp", " alpha"), ("downstream_mcp", "a\nb"),
-        ("downstream_mcp", "portable:" + identifier), ("downstream_mcp", "PORTABLE:invalid"),
-        ("portable", identifier), ("portable", "portable:" + identifier.upper()),
-        ("portable", "portable:" + identifier.replace("-", "")), ("portable", "portable:invalid"),
+        ("downstream_mcp", "sdk:" + identifier), ("downstream_mcp", "SDK:invalid"),
+        ("sdk", identifier), ("sdk", "sdk:" + identifier.upper()),
+        ("sdk", "sdk:" + identifier.replace("-", "")), ("sdk", "sdk:invalid"),
     ):
         body = {"connector_kind": kind, "connector_id": connector_id}
         assert client.post(_PREFIX, headers=_WEB, json=body).status_code == 422

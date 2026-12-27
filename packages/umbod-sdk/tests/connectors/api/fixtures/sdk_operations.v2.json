@@ -1,0 +1,117 @@
+{
+  "manifest_version": 2,
+  "http_targets": {
+    "api": "Manage items."
+  },
+  "http_operations": {
+    "submit": {
+      "target": "api",
+      "method": "POST",
+      "path": [
+        "items"
+      ],
+      "request_encoding": "form",
+      "request_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "change": {
+      "target": "api",
+      "method": "PATCH",
+      "path": [
+        "items",
+        "{id}"
+      ],
+      "headers": {
+        "X-API-Key": {
+          "source": "token"
+        },
+        "X-Client": {
+          "source": "token",
+          "slot": "client_id"
+        },
+        "X-Version": {
+          "type": "string",
+          "const": "1"
+        },
+        "X-View": {
+          "type": "string",
+          "enum": [
+            "short",
+            "full"
+          ]
+        }
+      },
+      "response_headers": [
+        "ETag"
+      ],
+      "error_schemas": {
+        "409": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "request_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "connector_id": "items",
+  "display_name": "Items",
+  "description": "Manage items.",
+  "capability_description": "Change item names.",
+  "configuration_schema": {
+    "type": "object"
+  },
+  "configuration_check_handler_id": "configuration_check",
+  "tools": [
+    {
+      "operation_name": "submit",
+      "description": "Submit an item.",
+      "handler_id": "tool:submit",
+      "input_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "operation_name": "rename",
+      "description": "Rename an item.",
+      "handler_id": "tool:rename",
+      "input_schema": {
+        "type": "object"
+      }
+    }
+  ]
+}

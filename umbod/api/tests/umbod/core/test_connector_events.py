@@ -18,10 +18,10 @@ def test_connector_configuration_event_contains_only_identity() -> None:
 
 
 def test_capability_activation_event_does_not_capture_authorization_state() -> None:
-    event = connector_capability_activation_changed_event("native", "slack", "tool", "read")
+    event = connector_capability_activation_changed_event("downstream_mcp", "slack", "tool", "read")
     assert event.event_type == "connector.capability_activation.changed"
     assert event.metadata == {
-        "connector_kind": "native",
+        "connector_kind": "downstream_mcp",
         "connector_id": "slack",
         "capability_kind": "tool",
         "capability_key": "read",

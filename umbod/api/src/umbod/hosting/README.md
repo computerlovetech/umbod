@@ -26,7 +26,7 @@ description: "Supported composition boundary for REST, MCP, telemetry services a
 
 # Browser assets
 
-- [_frontend_build_hook.py](./_frontend_build_hook.py) — Opt-in bundling of the static frontend when building a wheel.
+- [_frontend_build_hook.py](./_frontend_build_hook.py) — Packages the full workspace or just the standalone connector setup, upload and deletion review interfaces in a wheel.
 - [frontend.py](./frontend.py) — Serves the bundled workspace and public Local mode configuration beside REST.
 - [review_host.py](./review_host.py) — Loads the standalone browser bundle and verifies support for the requested review.
 

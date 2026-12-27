@@ -54,9 +54,6 @@ async def test_assignable_downstream_tools_expose_descriptions_and_declared_read
         UnrestrictedCapabilityPublication(),
         UnrestrictedCapabilityActivation(),
         UnrestrictedCapabilityReadiness(),
-        validate_connector_availability=True,
-        validate_tool_availability=True,
-        include_connector_without_tools=False,
     )
 
     (target,) = (await catalog.list_assignable_targets()).capabilities

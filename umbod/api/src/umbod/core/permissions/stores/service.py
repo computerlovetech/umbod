@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from messaging.events import McpGroupPermissionChanged
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.groups import GroupInstance
@@ -5,7 +7,12 @@ from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.groups.stores.registration import register_group_in_session
 from umbod.core.connectors.downstream_mcp.stores.discovery_generation import discovery_generations
-from umbod.core.connectors.portable.managed.pinned_source import require_managed_permission_target
+from umbod.core.connectors.sdk.managed.evidence import InventoryRecord, read_inventory_record
+from umbod.core.connectors.sdk.managed.pinned_source import (
+    find_pinned_manifest, read_managed_connector, require_managed_permission_target,
+)
+from umbod.core.identity.sdk import managed_id_from_permission_id
+from umbod.core.connectors.sdk.managed.ports import ManagedConnectorNotFound
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
@@ -17,6 +24,8 @@ from umbod.core.permissions.domain import (
     GroupPermissionSummary,
     UpdateGroupPermissionsRequest,
     _capability_sort_key,
+    contains_managed_connector_grant,
+    supports_connector_grant,
 )
 from umbod.core.system_settings.provider_exposure import (
     ExposureRejection,
@@ -51,10 +60,47 @@ from umbod.core.persistence.query import (
 )
 
 
-def _enabled_ids(patch: ConnectorPermissionPatch) -> set[str]:
-    return {item.connector_id for item in patch.connectors if item.permission_status == "enabled"} | {
-        item.capability.connector_id for item in patch.capabilities if item.permission_status == "enabled"
-    }
+def _target_ids(patch: ConnectorPermissionPatch) -> frozenset[str]:
+    return frozenset(
+        {item.connector_id for item in patch.connectors if item.permission_status == "enabled"}
+        | {item.capability.connector_id for item in patch.capabilities if item.permission_status == "enabled"}
+        | {item.connector_id for item in patch.exposures}
+    )
+
+
+async def _grant_targets(session: ReadSession, ids: frozenset[str]) -> GrantTargetSnapshot:
+    revisions: dict[str, str] = {}
+    for key in ids:
+        if not supports_connector_grant(key):
+            record = await read_inventory_record(session, str(managed_id_from_permission_id(key)))
+            if isinstance(record, InventoryRecord):
+                revisions[key] = record.checksum
+    return GrantTargetSnapshot(ids, await discovery_generations(session, ids), revisions)
+
+
+async def _managed_restrictions(
+    session: ReadSession, patch: ConnectorPermissionPatch,
+) -> frozenset[str]:
+    direct_only: set[str] = set()
+    for key in _target_ids(patch):
+        if supports_connector_grant(key):
+            continue
+        await require_managed_permission_target(session, key)
+        managed = await read_managed_connector(session, managed_id_from_permission_id(key))
+        manifest = await find_pinned_manifest(session, managed)
+        if not isinstance(manifest, tuple):
+            raise ManagedConnectorNotFound()
+        capabilities = manifest[0].inventory.capabilities
+        if capabilities.direct_only:
+            direct_only.add(key)
+        requested = {
+            (item.capability.capability_kind, item.capability.capability_key)
+            for item in patch.capabilities
+            if item.capability.connector_id == key and item.permission_status == "enabled"
+        }
+        if requested - capabilities.identities:
+            raise ManagedConnectorNotFound()
+    return frozenset(direct_only)
 
 
 class GroupPermissionStoreService:
@@ -104,15 +150,15 @@ class GroupPermissionStoreService:
         return tuple(permission_sets)
 
     async def grant_targets(self, patch: ConnectorPermissionPatch) -> GrantTargetSnapshot:
-        ids = frozenset(_enabled_ids(patch)).union(item.connector_id for item in patch.exposures)
         async with self._database.read_session() as session:
-            return GrantTargetSnapshot(ids, await discovery_generations(session, ids))
+            return await _grant_targets(session, _target_ids(patch))
 
     async def write_validated_group_permissions(
         self, request: UpdateGroupPermissionsRequest, targets: GrantTargetSnapshot,
     ) -> bool:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            if await discovery_generations(session, targets.connector_ids) != targets.downstream_revisions:
+            patch = ConnectorPermissionPatch(request.connectors, request.capabilities)
+            if await _grant_targets(session, _target_ids(patch)) != targets:
                 return False
             await self._write(session, request)
             return True
@@ -132,46 +178,55 @@ class GroupPermissionStoreService:
         session: DatabaseSession,
         request: UpdateGroupPermissionsRequest,
     ) -> None:
+        if contains_managed_connector_grant(request.connectors):
+            raise ManagedConnectorNotFound()
+        patch = ConnectorPermissionPatch(request.connectors, request.capabilities)
+        await _managed_restrictions(session, patch)
         await register_group_in_session(session, request.group_id)
-        await self._apply_patch(
-            session, request.group_id, ConnectorPermissionPatch(request.connectors, request.capabilities)
-        )
+        await self._apply_patch(session, request.group_id, patch)
 
     async def write_existing_group_permissions(
         self, group: GroupInstance, patch: ConnectorPermissionPatch, targets: GrantTargetSnapshot,
     ) -> ConnectorPermissionPatchWriteResult:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            if await read_group_instance(session, group.group_id) != group:
-                return ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED
-            if await discovery_generations(session, targets.connector_ids) != targets.downstream_revisions:
-                return ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
-            exposures: dict[str, ExposureState] = {}
-            for update in patch.exposures:
-                await require_managed_permission_target(session, update.connector_id)
-                current = await read_exposure_state(session, update.provider_key, "direct")
-                change = await prepare_exposure(
-                    session, update.provider_key, update.expected_revision,
-                    update.apply(group.group_id, current.policy), current.policy.mode,
-                )
-                if isinstance(change, ExposureRejection):
-                    return ConnectorPermissionPatchFailure(change.code)
-                if change is not None:
-                    exposures[update.provider_key] = change
-            previous = await self.list_group_permissions_in_session(session, group.group_id)
-            await self._apply_patch(session, group.group_id, patch)
-            current = await self.list_group_permissions_in_session(session, group.group_id)
-            for key, state in exposures.items():
-                await save_exposure_state(session, key, state)
-            if previous == current and not exposures:
-                return "unchanged"
-            await _append_permission_changes(session, previous, current)
-            return "changed"
+            return await self.write_existing_group_in_session(session, group, patch, targets)
+
+    async def write_existing_group_in_session(
+        self, session: DatabaseSession, group: GroupInstance, patch: ConnectorPermissionPatch, targets: GrantTargetSnapshot,
+    ) -> ConnectorPermissionPatchWriteResult:
+        if contains_managed_connector_grant(patch.connectors):
+            return ConnectorPermissionPatchFailure.UNSUPPORTED_RESOURCE_KIND
+        if await read_group_instance(session, group.group_id) != group:
+            return ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED
+        if await _grant_targets(session, _target_ids(patch)) != targets:
+            return ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
+        direct_only = await _managed_restrictions(session, patch)
+        exposures: dict[str, ExposureState] = {}
+        for update in patch.exposures:
+            if update.connector_id in direct_only and update.mode not in ("inherit", "direct"):
+                return ConnectorPermissionPatchFailure.DIRECT_TOOLS_REQUIRED
+            current = await read_exposure_state(session, update.provider_key, "direct")
+            change = await prepare_exposure(
+                session, update.provider_key, update.expected_revision,
+                update.apply(group.group_id, current.policy), current.policy.mode,
+            )
+            if isinstance(change, ExposureRejection):
+                return ConnectorPermissionPatchFailure(change.code)
+            if change is not None:
+                exposures[update.provider_key] = change
+        previous = await self.list_group_permissions_in_session(session, group.group_id)
+        await self._apply_patch(session, group.group_id, patch)
+        current = await self.list_group_permissions_in_session(session, group.group_id)
+        for key, state in exposures.items():
+            await save_exposure_state(session, key, state)
+        if previous == current and not exposures:
+            return "unchanged"
+        await _append_permission_changes(session, previous, current)
+        return "changed"
 
     async def _apply_patch(
         self, session: DatabaseSession, group_id: str, patch: ConnectorPermissionPatch
     ) -> None:
-        for connector_id in _enabled_ids(patch):
-            await require_managed_permission_target(session, connector_id)
         for connector in patch.connectors:
             await self._update_connector_permission(session, group_id, connector)
         for capability in patch.capabilities:
@@ -198,6 +253,9 @@ class GroupPermissionStoreService:
     async def _update_capability_permission(
         self, session: DatabaseSession, group_id: str, update: CapabilityPermissionUpdate
     ) -> None:
+        if update.permission_status == "enabled":
+            await self._insert_capability_permission(session, group_id, update.capability)
+            return
         query = DeleteQuery(
             AllOf(
                 (
@@ -209,8 +267,6 @@ class GroupPermissionStoreService:
             )
         )
         await session.delete(self._capability_permissions, query)
-        if update.permission_status == "enabled":
-            await self._insert_capability_permission(session, group_id, update.capability)
 
     async def _insert_connector_permission(
         self, session: DatabaseSession, group_id: str, connector_id: str
@@ -229,6 +285,7 @@ class GroupPermissionStoreService:
             self._capability_permissions,
             InsertCommand(
                 row=GroupCapabilityPermissionRecord(
+                    grant_id=uuid4().hex,
                     group_id=group_id,
                     connector_id=capability.connector_id,
                     capability_kind=capability.capability_kind,

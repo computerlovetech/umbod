@@ -144,8 +144,7 @@ def test_non_rejection_raised_failure_preserves_recorded_evidence(evidence: Reco
 @pytest.mark.parametrize(
     ("connector_kind", "origin"),
     [
-        ("native", InvocationFailureOrigin.CONNECTOR),
-        ("portable", InvocationFailureOrigin.CONNECTOR),
+        ("sdk", InvocationFailureOrigin.CONNECTOR),
         ("downstream_mcp", InvocationFailureOrigin.MCP),
         ("unknown", InvocationFailureOrigin.INTERNAL),
         ("", InvocationFailureOrigin.INTERNAL),
@@ -192,7 +191,7 @@ def test_returned_downstream_tool_error_differs_from_backend_diagnostics(
     diagnostic: InvocationFailureDiagnostic, category: InvocationFailureCategory, preserved_exception: bool,
 ) -> None:
     evidence = exception_evidence(RuntimeError("private-source"), InvocationFailureOrigin.MCP) if preserved_exception else InvocationReturnedFailure(InvocationFailureOrigin.MCP)
-    assessment = assess_returned_invocation_failure("native", diagnostic=diagnostic, evidence=evidence)
+    assessment = assess_returned_invocation_failure("sdk", diagnostic=diagnostic, evidence=evidence)
 
     assert assessment.category == (InvocationFailureCategory.CONNECTOR_ERROR if preserved_exception else category)
     assert assessment.evidence is evidence

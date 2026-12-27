@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Upload a file · Umbod</title>
+    <style>
+      :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
+      body { margin: 0; padding: 1rem; }
+      main { max-width: 32rem; margin: auto; overflow-wrap: anywhere; }
+      label { position: relative; display: grid; gap: .5rem; border: 2px dashed GrayText; border-radius: .75rem; padding: 1rem; }
+      label:focus-within { border-color: Highlight; }
+      input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+      button { font: inherit; padding: .5rem 1.5rem; border-radius: .5rem; border: 0; }
+      button:enabled { color: white; background: #2456b8; cursor: pointer; }
+      button:enabled:hover { background: #19428f; }
+    </style>
+  </head>
+  <body>
+    <main>Waiting for the upload request…</main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

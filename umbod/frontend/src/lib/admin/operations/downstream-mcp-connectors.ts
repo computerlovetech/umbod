@@ -171,5 +171,5 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
   },
   publish: publication('publish'),
   unpublish: publication('unpublish'),
-  ...capabilityOperations('downstream_mcp')
+  ...capabilityOperations
 };

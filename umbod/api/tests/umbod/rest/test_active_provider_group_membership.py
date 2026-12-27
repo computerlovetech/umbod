@@ -1,7 +1,6 @@
 import json
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
-from pathlib import Path
 from time import time
 from typing import Annotated
 
@@ -88,19 +87,14 @@ def factories(
         monkeypatch.setenv(name, value)
     settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False
-    return ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), ())
+    return ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
 
 
 @pytest.fixture
 def app(
     factories: ConnectorApiDependencyFactories,
     signing_key: rsa.RSAPrivateKey,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> FastAPI:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     verifier = ProductionJwksJwtVerifier(_ISSUER + "jwks", _ISSUER, "api")
     public_key = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
     public_key["kid"] = "group-membership"

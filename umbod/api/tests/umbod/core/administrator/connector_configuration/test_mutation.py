@@ -4,6 +4,8 @@ import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
+from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, SaveConnectorDefinition
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.activation.stores.service import CapabilityActivationStoreService
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
@@ -53,9 +55,6 @@ from umbod.core.tool_exposure import ExposureDefaults, Exposure, ExposureState, 
 
 
 class CatalogStore:
-    def requires_direct_tools(self, connector: ConnectorReference) -> bool:
-        return False
-
     async def has_connector(self, connector: ConnectorReference) -> bool:
         return connector.connector_id == "inventory"
 
@@ -113,8 +112,13 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
         FailingPermissionMutation(permissions), ExposureDefaults(),
     )
     await register_group_instance(database, "engineering")
+    await ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE).save(
+        SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
+            connector_id="inventory", display_name="Inventory", endpoint_url="https://inventory.example.test/mcp",
+        ))
+    )
     before = await DatabaseEventStream(database).list_after(0, 100)
-    connector = ConnectorReference(connector_kind="native", connector_id="inventory")
+    connector = ConnectorReference(connector_kind="downstream_mcp", connector_id="inventory")
     request = UpsertConnectorConfiguration(
         principal=AdministratorPrincipal(memberships=("umbod-administrators",)),
         connector=connector,
@@ -162,13 +166,13 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
         await mutation.upsert(request)
 
     activation = await activations.get_status(
-        CapabilityRef("native", "inventory", "tool", "listItems")
+        CapabilityRef("downstream_mcp", "inventory", "tool", "listItems")
     )
     policy = await policies.get(
-        ConnectorInvocationPolicyKey("native", "inventory", "listItems")
+        ConnectorInvocationPolicyKey("downstream_mcp", "inventory", "listItems")
     )
     description = await descriptions.get(
-        ConnectorCapabilityDescriptionKey(kind="native", connector_id="inventory")
+        ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id="inventory")
     )
     group_permissions = await permissions.list_group_permissions("engineering")
 
@@ -210,7 +214,7 @@ async def test_unknown_group_noop_does_not_persist_group_or_events(revoke: bool)
     )
     request = UpsertConnectorConfiguration(
         principal=AdministratorPrincipal(memberships=("umbod-administrators",)),
-        connector=ConnectorReference(connector_kind="native", connector_id="inventory"),
+        connector=ConnectorReference(connector_kind="downstream_mcp", connector_id="inventory"),
         desired_state=ConnectorDesiredState(operations=(UpdateGroupPermissions(
             operation="update_group_permissions", group_id="unknown",
             connector_status="disabled" if revoke else None,

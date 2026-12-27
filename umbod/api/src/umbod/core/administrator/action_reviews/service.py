@@ -7,10 +7,10 @@ from uuid import UUID, uuid4
 
 from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletableKind, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.human_interaction import Mechanism
-from umbod.core.connectors.portable.managed.binding_deletion import (
+from umbod.core.connectors.sdk.managed.binding_deletion import (
     BindingFailure, PreparedBindingDeletion, delete_binding_in_session, prepare_binding_in_session, recheck_binding_in_session,
 )
-from umbod.core.connectors.portable.managed.binding_management import BindingSelection
+from umbod.core.connectors.sdk.managed.binding_management import BindingSelection
 from umbod.core.filesystem.namespaces import NamespaceDeletionRejection, PreparedNamespaceDeletion
 from umbod.core.filesystem.stores.namespaces import (
     delete_prepared_namespace_in_session, prepare_delete_namespace_in_session, recheck_namespace_deletion_in_session,
@@ -55,10 +55,10 @@ def _pending(target: PreparedAction, state: ReviewState, owner: ReviewOwner, dig
         )
     if isinstance(target, PreparedBindingDeletion):
         return BindingPayload(
-            purpose="admin_delete_portable_target_binding:v1", source=owner.source, initiator=owner.initiator,
+            purpose="admin_delete_sdk_target_binding:v1", source=owner.source, initiator=owner.initiator,
             client_id=owner.client_id, challenge_digest=digest, target=target, decision="undecided",
             review=BindingReview(
-                **state.model_dump(), operation="delete_portable_target_binding",
+                **state.model_dump(), operation="delete_sdk_target_binding",
                 target=BindingReviewTarget.from_prepared(target), receipt=None,
             ),
         )
@@ -387,7 +387,7 @@ class ActionReviews(BindingBatchReviews):
     async def decide_gui(
         self, interaction_id: UUID, actor: ReviewActor, decision: ReviewDecision, *,
         operation: Literal[
-            "delete_connector", "delete_group", "delete_namespace", "delete_skill_source", "delete_portable_target_binding",
+            "delete_connector", "delete_group", "delete_namespace", "delete_skill_source", "delete_sdk_target_binding",
             "reset_provider_group_mappings",
         ],
     ) -> ActionReview | None:

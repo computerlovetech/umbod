@@ -1,0 +1,89 @@
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from umbod.core.persistence import (
+    AllFields, AllOf, DatabaseSession, DeleteQuery, Field, InsertCommand, PersistenceDecodingError,
+    Query, ReadSession, Table, Unordered,
+)
+
+from ..queries import matches_text
+from .catalog_models import ManagedInventoryAvailable
+from .http_inventory import HTTP_INVENTORY
+from .inventory_registry import MANAGED_TARGETS
+from .schema import (
+    HTTP_TARGET_CONNECTOR_ID, HTTP_TARGET_REVISION_ID, MANAGED_HTTP_TARGET_TABLE, ManagedTargetKey, ManagedTargetRow,
+)
+from .target_inventory import InventoryKind, TargetDeclaration, TargetGroup, TargetInventory
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryRows:
+    key: InventoryKind[Any]
+    table: Table[ManagedTargetRow, ManagedTargetKey]
+    connector: Field[ManagedTargetRow, str]
+    revision: Field[ManagedTargetRow, str]
+
+
+    async def insert(
+        self, session: DatabaseSession, connector_id: UUID, revision_id: UUID, targets: Sequence[TargetDeclaration],
+        conflict: type[Exception],
+    ) -> None:
+        for target in targets:
+            row = ManagedTargetRow(
+                connector_id=str(connector_id), revision_id=str(revision_id),
+                target_id=target.target_id, description=target.description,
+            )
+            if not await session.insert(self.table, InsertCommand(row=row)):
+                raise conflict()
+
+    async def clear(self, session: DatabaseSession, connector_id: str) -> None:
+        condition = matches_text(self.connector, connector_id)
+        await session.delete(self.table, DeleteQuery(condition))
+
+    async def read(
+        self, session: ReadSession, connector_id: UUID, revision_id: UUID, inventory: ManagedInventoryAvailable,
+    ) -> TargetGroup[Any]:
+        rows = await session.find_many(
+            self.table,
+            Query[ManagedTargetRow, ManagedTargetRow](AllOf((
+                matches_text(self.connector, str(connector_id)),
+                matches_text(self.revision, str(revision_id)),
+            )), AllFields(), Unordered()),
+        )
+        descriptions = {row.target_id: row.description for row in rows}
+        try:
+            if len(descriptions) != len(rows):
+                raise ValueError("Duplicate stored target")
+            return inventory.restore(self.key, descriptions)
+        except ValueError:
+            failure = PersistenceDecodingError(self.table.name, "target", ValueError("Invalid stored target"))
+        raise failure from None
+
+
+HTTP_ROWS = InventoryRows(
+    HTTP_INVENTORY, MANAGED_HTTP_TARGET_TABLE, HTTP_TARGET_CONNECTOR_ID, HTTP_TARGET_REVISION_ID,
+
+)
+INVENTORY_ROWS = (HTTP_ROWS,)
+
+if {rows.key for rows in INVENTORY_ROWS} != set(MANAGED_TARGETS.kinds) or len(INVENTORY_ROWS) != len(MANAGED_TARGETS.kinds):
+    raise ValueError("Missing or duplicate managed inventory storage")
+
+
+async def insert_target_inventory(
+    session: DatabaseSession, connector_id: UUID, revision_id: UUID, inventory: TargetInventory, conflict: type[Exception],
+) -> None:
+    MANAGED_TARGETS.require_complete(inventory)
+    for rows in INVENTORY_ROWS:
+        await rows.insert(session, connector_id, revision_id, inventory.for_kind(rows.key).declarations, conflict)
+
+
+async def read_target_inventory(
+    session: ReadSession, connector_id: UUID, revision_id: UUID, inventory: ManagedInventoryAvailable,
+) -> TargetInventory:
+    groups = [await rows.read(session, connector_id, revision_id, inventory) for rows in INVENTORY_ROWS]
+    result = TargetInventory(tuple(groups))
+    MANAGED_TARGETS.require_complete(result)
+    return result

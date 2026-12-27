@@ -74,7 +74,7 @@ def _catalogue_source(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind,capability_kind,output_schema", [
-    pytest.param("native", "tool", AbsentCapabilityOutputSchema(), id="tool-without-output-schema"),
+    pytest.param("downstream_mcp", "tool", AbsentCapabilityOutputSchema(), id="tool-without-output-schema"),
     pytest.param(
         "downstream_mcp", "tool",
         PresentCapabilityOutputSchema(schema={"type": "object", "properties": {"result": {"type": "string"}}}),
@@ -117,7 +117,7 @@ async def test_catalogue_contract_serializes_available_capabilities(
 async def test_catalogue_contract_requires_every_current_shared_gate(
     published: bool, active: bool, ready: bool,
 ) -> None:
-    capability = _capability("native", "tool", AbsentCapabilityOutputSchema())
+    capability = _capability("downstream_mcp", "tool", AbsentCapabilityOutputSchema())
     grants = CurrentGrants(_explicit_grant("tool"))
     source = _catalogue_source(capability, AvailabilityGates(published, active, ready), grants)
 
@@ -126,7 +126,7 @@ async def test_catalogue_contract_requires_every_current_shared_gate(
 
 @pytest.mark.asyncio
 async def test_catalogue_contract_tracks_explicit_capability_grants() -> None:
-    capability = _capability("native", "tool", AbsentCapabilityOutputSchema())
+    capability = _capability("downstream_mcp", "tool", AbsentCapabilityOutputSchema())
     grants = CurrentGrants(())
     source = _catalogue_source(capability, AvailabilityGates(True, True, True), grants)
 

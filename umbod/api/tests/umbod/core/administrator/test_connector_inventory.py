@@ -3,45 +3,34 @@ from uuid import UUID
 
 import pytest
 
-from umbod.core.administrator.models import PortableReference
-from umbod.core.connectors.portable.managed.catalog_models import ManagedConnectorSummary
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorCatalogStore
+from umbod.core.administrator.models import SdkReference
+from umbod.core.connectors.sdk.installed.models import McpOrigin
+from umbod.core.connectors.sdk.managed.catalog_models import ManagedConnectorSummary
+from umbod.core.connectors.sdk.managed.administrative_inventory import AdministrativeSummary, ManagedAdministrativeInventory
 
 from umbod.core.administrator.connector_configuration.models import ConnectorReference
 from umbod.core.administrator import ConnectorInventory, ConnectorInventoryEntry
-from umbod.core.administrator.connectors.inventory import CatalogConnectorInventory
+from umbod.core.administrator.connectors.inventory import CatalogConnectorInventory, ManagedInventoryEntry
 from umbod.core.connectors.downstream_mcp.catalog.definitions import InMemoryConnectorDefinitionReader
 from umbod.core.connectors.downstream_mcp.models import (
     OAuthConnectorDefinition,
     StaticBearerConnectorDefinition,
 )
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionList
-from umbod.core.connectors.native.registry import InMemoryConnectorRegistry
 from umbod.core.publishing.stores.reads import PublicationReadState
 from umbod.core.publishing.stores.schema import PublicationStateRecord
-from umbod.proxies import Model
 
 
 @pytest.mark.asyncio
 async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> None:
-    portable = AsyncMock(spec=ManagedConnectorCatalogStore)
+    sdk = AsyncMock(spec=ManagedAdministrativeInventory)
     identifier = UUID("5f05abe5-5399-4bab-88ae-f36ddc822209")
-    portable.list_connectors.return_value = (ManagedConnectorSummary(identifier, "Monitor", "Status", "inactive", True),)
+    sdk.list_connectors.return_value = (AdministrativeSummary(
+        ManagedConnectorSummary(identifier, "Monitor", "Status", "published", True, McpOrigin.MCP),
+        False, ("configure", "unpublish"), False, "data:image/svg+xml;base64,private",
+    ),)
     inventory: ConnectorInventory = CatalogConnectorInventory(
-        portable=portable,
-        native_registry=InMemoryConnectorRegistry(
-            [
-                {
-                    "id": "native-z",
-                    "display_name": "Unavailable Native",
-                    "description": "Not currently available",
-                    "capability_description": "Access connector capabilities.",
-                    "extension": {"source": "built-in"},
-                    "configuration_schema": Model,
-                },
-            ],
-            [],
-        ),
+        sdk=sdk,
         downstream_reader=InMemoryConnectorDefinitionReader(
             ConnectorDefinitionList(
                 definitions=(
@@ -70,7 +59,7 @@ async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> 
         publication_reader=PublicationReadState(
             (
                 PublicationStateRecord(
-                    connector_id=f"portable:{identifier}", published=True, previously_published=True,
+                    connector_id=f"sdk:{identifier}", published=True, previously_published=True,
                     revision=1, updated_at="2026-01-01T00:00:00Z",
                 ),
                 PublicationStateRecord(
@@ -81,8 +70,8 @@ async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> 
                     updated_at="2026-01-01T00:00:00Z",
                 ),
                 PublicationStateRecord(
-                    connector_id="native-z",
-                    published=False,
+                    connector_id="orphaned-publication",
+                    published=True,
                     previously_published=True,
                     revision=2,
                     updated_at="2026-01-01T00:00:00Z",
@@ -104,14 +93,9 @@ async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> 
             publication_state="unpublished",
             authorization_mode="shared",
         ),
-        ConnectorInventoryEntry(
-            connector=ConnectorReference(connector_kind="native", connector_id="native-z"),
-            display_name="Unavailable Native",
-            publication_state="unpublished",
-            authorization_mode="shared",
-        ),
-        ConnectorInventoryEntry(
-            connector=PortableReference(connector_kind="portable", connector_id=f"portable:{identifier}"),
+        ManagedInventoryEntry(
+            status="published", configured=True, ready=False, available_actions=("configure", "unpublish"),
+            connector=SdkReference(connector_kind="sdk", connector_id=f"sdk:{identifier}"),
             display_name="Monitor", publication_state="published", authorization_mode="shared",
         ),
     )
@@ -120,8 +104,7 @@ async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> 
 @pytest.mark.asyncio
 async def test_inventory_returns_empty_tuple_when_no_connectors_are_registered() -> None:
     inventory: ConnectorInventory = CatalogConnectorInventory(
-        portable=AsyncMock(spec=ManagedConnectorCatalogStore, list_connectors=AsyncMock(return_value=())),
-        native_registry=InMemoryConnectorRegistry([], []),
+        sdk=AsyncMock(spec=ManagedAdministrativeInventory, list_connectors=AsyncMock(return_value=())),
         downstream_reader=InMemoryConnectorDefinitionReader(ConnectorDefinitionList(definitions=())),
         publication_reader=PublicationReadState(()),
     )

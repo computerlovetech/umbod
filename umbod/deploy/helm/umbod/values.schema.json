@@ -7,7 +7,6 @@
     "config",
     "deploymentMode",
     "database",
-    "plugins",
     "frontend",
     "readinessProbe",
     "persistence",
@@ -117,63 +116,46 @@
         }
       }
     },
-    "plugins": {
+    "installedConnectors": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "deploymentConfigurationPath",
-        "availableConnectorIds",
-        "image",
-        "resources"
-      ],
+      "required": ["generation", "packages"],
       "properties": {
-        "deploymentConfigurationPath": {
-          "type": "string",
-          "minLength": 1
-        },
-        "availableConnectorIds": {
+        "generation": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+        "packages": {
           "type": "array",
+          "maxItems": 16,
           "uniqueItems": true,
           "items": {
-            "type": "string",
-            "pattern": "^.*\\S.*$"
-          }
-        },
-        "image": {
-          "$ref": "#/definitions/optionalImage"
-        },
-        "resources": {
-          "type": "object"
-        }
-      },
-      "allOf": [
-        {
-          "if": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "dist_info", "directories"],
             "properties": {
-              "availableConnectorIds": {
-                "minItems": 1
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "image": {
-                "properties": {
-                  "repository": {
-                    "minLength": 1
-                  },
-                  "tag": {
-                    "minLength": 1
-                  }
+              "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+              "dist_info": {
+                "type": "string",
+                "pattern": "^/[^/]+",
+                "not": { "pattern": "[^ -~]|[*?\\[\\]\\\\]|/\\.\\.(/|$)" }
+              },
+              "directories": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+                  "not": { "pattern": "(?i)^(con|prn|aux|nul|(com|lpt)[1-9])$" }
                 }
               }
             }
           }
         }
-      ]
+      }
     },
     "core": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "replicaCount",
         "image",
@@ -736,53 +718,9 @@
         }
       }
     },
-    "optionalImage": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "repository",
-        "tag",
-        "pullPolicy"
-      ],
-      "properties": {
-        "repository": {
-          "type": "string"
-        },
-        "tag": {
-          "type": "string"
-        },
-        "pullPolicy": {
-          "enum": [
-            "Always",
-            "IfNotPresent",
-            "Never"
-          ]
-        }
-      },
-      "if": {
-        "properties": {
-          "repository": {
-            "minLength": 1
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "tag": {
-            "minLength": 1
-          }
-        }
-      },
-      "else": {
-        "properties": {
-          "tag": {
-            "const": ""
-          }
-        }
-      }
-    },
     "coreWorkload": {
       "type": "object",
+      "propertyNames": { "enum": ["port", "env", "resources", "administrator"] },
       "required": [
         "port",
         "env",
@@ -799,6 +737,8 @@
           "propertyNames": {
             "not": {
               "enum": [
+                "UMBOD_INSTALLED_CONNECTORS",
+                "PYTHONPATH",
                 "UMBOD_MCP_REQUIRE_PUBLIC_IP",
                 "UMBOD_TOOL_EXPOSURE_DEFAULT_MODE",
                 "UMBOD_DEPLOYMENT_MODE",

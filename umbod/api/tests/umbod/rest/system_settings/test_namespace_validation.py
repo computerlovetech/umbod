@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 _FILESYSTEM = "/api/admin/system-settings/filesystem"
-_PORTABLE = "/api/admin/system-settings/portable-connectors"
+_SDK = "/api/admin/system-settings/sdk-connectors"
 _FIELD = "require_mcp_file_deletion_approval"
 _RESET = {"operation": "reset", "key": _FIELD}
 _SET = {"operation": "set", "key": _FIELD, "value": True}
@@ -94,15 +94,15 @@ def test_invalid_operations_are_redacted_and_preserve_override(
         {"operation": "set", "key": "enabled", "value": True, "private": True},
     ],
 )
-def test_portable_only_accepts_strict_set(
+def test_sdk_only_accepts_strict_set(
     validation_client: TestClient, admin_headers: dict[str, str], operation: dict[str, object]
 ) -> None:
-    initial = validation_client.get(_PORTABLE, headers=admin_headers).json()
+    initial = validation_client.get(_SDK, headers=admin_headers).json()
     response = validation_client.patch(
-        _PORTABLE, headers=admin_headers,
+        _SDK, headers=admin_headers,
         json={"expected_revision": initial["revision"], "operations": [operation]},
     )
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
     assert "private" not in response.text
-    assert validation_client.get(_PORTABLE, headers=admin_headers).json() == initial
+    assert validation_client.get(_SDK, headers=admin_headers).json() == initial

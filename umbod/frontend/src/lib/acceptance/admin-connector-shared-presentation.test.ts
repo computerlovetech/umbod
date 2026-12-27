@@ -1,18 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
-const connectorPage = readFileSync('src/routes/admin/(connector-workspace)/connectors/+page.svelte', 'utf8');
+const connectorPage = readFileSync('src/routes/admin/(connector-workspace)/sdk-connectors/+page.svelte', 'utf8');
 const downstreamMcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpPageContent.svelte', 'utf8');
 const downstreamMcpRoute = readFileSync('src/routes/admin/(connector-workspace)/downstream-mcp-connectors/+page.svelte', 'utf8');
-const connectorList = readFileSync('src/lib/components/admin/connectors/ConnectorList.svelte', 'utf8');
+const connectorList = readFileSync('src/lib/components/admin/sdk-connectors/SdkConnectorWorkspace.svelte', 'utf8');
 const downstreamMcpWorkspace = readFileSync('src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte', 'utf8');
-const nativeState = readFileSync('src/lib/components/admin/connectors/connector-list-state.svelte.ts', 'utf8');
 const downstreamState = readFileSync('src/lib/components/admin/downstream-mcp-connectors/downstream-mcp-workspace-state.svelte.ts', 'utf8');
 const selectionController = readFileSync('src/lib/components/admin/shared/selection-detail-controller.svelte.ts', 'utf8');
 const gettingStarted = readFileSync('src/lib/components/getting-started/GettingStarted.svelte', 'utf8');
 const sidebarList = readFileSync('src/lib/components/domains/connectors/ConnectorSidebarList.svelte', 'utf8');
 const workspaceFrame = readFileSync('src/lib/components/admin/connectors/ConnectorWorkspaceFrame.svelte', 'utf8');
-const publicationAction = readFileSync('src/lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte', 'utf8');
 const detailSummary = readFileSync('src/lib/components/domains/connectors/ConnectorDetailSummary.svelte', 'utf8');
 
 const connectorLayout = readFileSync('src/routes/admin/(connector-workspace)/+layout.svelte', 'utf8');
@@ -47,14 +45,14 @@ describe('admin connector shared presentation', () => {
     for (const list of connectorLists) expect(list).not.toContain('$effect');
   });
 
-  test('all connector workspaces use shared selection detail and centralized URL replacement', () => {
-    for (const state of [nativeState, downstreamState]) expect(state).toContain('SelectionDetailController');
+  test('connector workspaces centralize selection URLs and MCP uses shared detail loading', () => {
+    expect(downstreamState).toContain('SelectionDetailController');
     expect(selectionController).toContain('MountedDetailProxy');
     for (const component of connectorLists) {
       expect(component).not.toContain("searchParams.set('connector'");
       expect(component).not.toContain('function selectConnector');
     }
-    expect(connectorList).toContain('BrowserSelectionUrlAdapter');
+    expect(connectorList).toContain('navigate(connectorWorkspaceHref(row, state.requestedCapability))');
     expect(downstreamMcpPage).toContain('BrowserSelectionUrlAdapter');
   });
 
@@ -77,21 +75,18 @@ describe('admin connector shared presentation', () => {
     expect(sidebarList).toContain('{@render actions(item)}');
   });
 
-  test('native catalog uses shared publication submission behavior', () => {
-    expect(connectorList).toContain('import ConnectorPublicationMenuAction');
-    expect(connectorList).toContain('<ConnectorPublicationMenuAction');
-    expect(connectorList).not.toContain('<form method="POST" action={connector.canPublish');
-
-    expect(publicationAction).toContain('method="POST"');
-    expect(publicationAction).toContain('<input type="hidden" name="connectorId"');
-    expect(publicationAction).toContain('use:browserSubmit');
-    expect(publicationAction).toContain('pendingState.start');
-    expect(publicationAction).toContain('pendingState.stop');
-    expect(publicationAction).toContain('loadingLabel={`${actionLabel}ing...`}');
-    expect(publicationAction).toContain('onrequest(event, connectorName, actionLabel)');
+  test('connector workspaces share publication confirmation and own their mutations', (): void => {
+    for (const workspace of connectorLists) {
+      expect(workspace).toContain('<PublicationConfirmationModal');
+      expect(workspace).toContain('state.requestPublication(');
+      expect(workspace).toContain('state.confirmPublication');
+      expect(workspace).toContain('state.cancelPublication');
+    }
+    expect(connectorList).toContain('loading={runtime.isSavingPublication()}');
+    expect(connectorList).toContain('disabled={runtime.controlsDisabled}');
   });
 
-  test('native catalog uses shared detail summary presentation', () => {
+  test('SDK workspace uses shared detail summary presentation', (): void => {
     expect(connectorList).toContain('import ConnectorDetailSummary');
     expect(connectorList).toContain('<ConnectorDetailSummary');
     expect(connectorList).toContain('{#snippet statusOverview()}');

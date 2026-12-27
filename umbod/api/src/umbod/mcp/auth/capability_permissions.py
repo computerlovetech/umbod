@@ -13,10 +13,7 @@ from umbod.core.callers.membership import GroupMembershipResolver
 from umbod.core.groups import GroupInstance
 from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.stores.reads import (
-    plan_capability_permission_reads,
-    plan_connector_permission_reads,
-)
+from umbod.core.permissions.stores.reads import plan_capability_permission_reads
 from umbod.core.persistence import Database, ReadPlan, ReadSession
 from umbod.mcp.auth.agent_tokens import is_agent_access_token, verified_agent_identity
 from umbod.mcp.auth.caller import authentication_provenance_for_token
@@ -27,6 +24,9 @@ class CapabilityMembershipRules(Protocol):
     async def capture_in_session(
         self, session: ReadSession
     ) -> GroupMembershipResolver: ...
+
+
+type ExactCapabilityGrants = frozenset[tuple[str, str]]
 
 
 class PersistedCapabilityAuthority:
@@ -42,24 +42,24 @@ class PersistedCapabilityAuthority:
 
     async def allows(
         self, session: ReadSession, token: AccessToken, ref: ConnectorCapabilityRef,
-        *, allow_connector_grant: bool,
     ) -> bool:
+        return bool(await self.exact_grants(session, token, ref))
+
+    async def exact_grants(
+        self, session: ReadSession, token: AccessToken, ref: ConnectorCapabilityRef,
+    ) -> ExactCapabilityGrants:
         group_ids = await self._group_ids(session, token)
         if not group_ids:
-            return False
+            return frozenset()
         plan = ReadPlan()
-        connectors = plan_connector_permission_reads(plan, group_ids) if allow_connector_grant else ()
         capabilities = plan_capability_permission_reads(plan, group_ids)
         results = await plan.execute(session)
-        return any(
-            row.connector_id == ref.connector_id
-            for handle in connectors
-            for row in results.get(handle)
-        ) or any(
-            (row.connector_id, row.capability_kind, row.capability_key)
-            == (ref.connector_id, ref.capability_kind, ref.capability_key)
+        return frozenset(
+            (row.group_id, row.grant_id)
             for handle in capabilities
             for row in results.get(handle)
+            if (row.connector_id, row.capability_kind, row.capability_key)
+            == (ref.connector_id, ref.capability_kind, ref.capability_key)
         )
 
     async def _group_ids(
@@ -105,8 +105,6 @@ class PersistedCapabilityPermissions:
         )
         try:
             async with self._database.read_session() as session:
-                return await self._authority.allows(
-                    session, token, ref, allow_connector_grant=False
-                )
+                return await self._authority.allows(session, token, ref)
         except Exception:
             return False

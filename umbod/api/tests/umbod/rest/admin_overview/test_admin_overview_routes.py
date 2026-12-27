@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -14,17 +13,14 @@ from umbod.rest.settings import APISettings
 
 
 @pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    availability = tmp_path / "availability.json"
-    availability.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
+def client() -> Iterator[TestClient]:
     settings = APISettings(
         admin_authentication={"mode": "simulation", "simulated_admin": True},
         connector_store={"type": "inmemory"},
         rest={"metrics_enabled": False},
     )
     with TestClient(
-        create_app(settings=settings, connector_registrations=[]), raise_server_exceptions=False,
+        create_app(settings=settings), raise_server_exceptions=False,
     ) as transport:
         yield transport
 

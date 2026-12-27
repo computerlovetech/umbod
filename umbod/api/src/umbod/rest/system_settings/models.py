@@ -47,7 +47,7 @@ class SettingsPatch(Model):
         description=(
             "One operation per distinct registered key, limited to its available_actions. "
             "filesystem: require_mcp_file_deletion_approval (set or reset). "
-            "filesystem-mcp and portable-connectors: enabled (set only)."
+            "filesystem-mcp and sdk-connectors: enabled (set only)."
         ),
     )
 

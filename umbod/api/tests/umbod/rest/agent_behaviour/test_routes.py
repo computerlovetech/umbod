@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 from unittest.mock import create_autospec
 from uuid import uuid4
 
@@ -33,17 +32,14 @@ class BehaviourApi:
 
 
 @pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def settings() -> AppConfig:
     return AppConfig(rest={"metrics_enabled": False}, connector_store={"type": "inmemory"}, admin_authentication={"mode": "simulation", "simulated_admin": True})
 
 
 @pytest.fixture
 def api(settings: AppConfig) -> Iterator[BehaviourApi]:
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     root = create_app_with_dependency_factories(factories)
     admin = next(route.app for route in root.routes if isinstance(route, Mount) and route.path == "/api/admin")
     assert isinstance(admin, FastAPI)
@@ -212,7 +208,7 @@ def test_missing_report_detail_and_deletion(api: BehaviourApi, method: str) -> N
 @pytest.mark.parametrize("authentication,status", [(AdminAuthConfig(mode="jwt"), 401), (AdminAuthConfig(mode="simulation", simulated_admin=False), 403)])
 def test_existing_admin_boundary_denies_direct_access(settings: AppConfig, path: str, authentication: AdminAuthConfig, status: int) -> None:
     denied_settings = settings.model_copy(update={"admin_authentication": authentication})
-    with TestClient(create_app(denied_settings, [])) as client:
+    with TestClient(create_app(denied_settings)) as client:
         response = client.get(PATH + path)
     assert response.status_code == status
     assert response.headers["cache-control"] == "no-store"

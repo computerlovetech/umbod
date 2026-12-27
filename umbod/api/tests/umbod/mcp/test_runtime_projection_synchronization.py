@@ -29,7 +29,7 @@ from umbod.mcp import public_app
 from umbod.mcp.messaging import lifecycle
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
-from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
+from umbod.mcp.connectors.client_notifications import ToolListChangedClientNotifier
 
 
 @pytest.fixture
@@ -669,24 +669,25 @@ async def test_cancellation_during_apply_preserves_health_without_publishing_or_
 
 
 @pytest.mark.asyncio
-async def test_sql_bootstrap_without_api_url_never_copies_authoritative_store_state(monkeypatch: pytest.MonkeyPatch, events: EventStream, checkpoints: EventCheckpointStore) -> None:
-    configuration = Mock()
-    publishing = Mock()
-    coordinator = SimpleNamespace(reconcile_native_capabilities=AsyncMock(), initialize_native_capabilities=AsyncMock(), stop=Mock())
-    from umbod.mcp.connectors.native.tools.infrastructure.client_notifications import ToolListChangedClientNotifier
-
-    registry = SimpleNamespace(reconcile_all=AsyncMock(), replace_exposure=Mock())
+async def test_sql_bootstrap_without_api_url_reconciles_both_providers(monkeypatch: pytest.MonkeyPatch, events: EventStream, checkpoints: EventCheckpointStore) -> None:
+    coordinator = SimpleNamespace(reconcile_downstream_capabilities=AsyncMock(), initialize_downstream_capabilities=AsyncMock(), stop=Mock())
+    managed = SimpleNamespace(reconcile=AsyncMock())
     context = SimpleNamespace(
         api_base_url=None,
-        source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(),
         settings=SimpleNamespace(endpoints=SimpleNamespace(mcp_base_url='http://test'), mcp=SimpleNamespace(messaging_transport='sql', metrics_enabled=False, metrics_port=0)),
         persistence_runtime=SimpleNamespace(database=create_inmemory_runtime().database, readiness=SimpleNamespace(ensure_ready=AsyncMock()), shutdown=AsyncMock()),
         http_app=StarletteWithLifespan(),
         metrics_recorder=Mock(),
         telemetry=SimpleNamespace(application_failures=CapturingApplicationFailures()),
         group_permission_runtime_state=None,
-        connector_runtime=SimpleNamespace(connector_tool_mappings=[], connector_configuration_store=configuration, connector_publishing_store=publishing),
-        mcp=SimpleNamespace(capability_list_change_notifier=MagicMock(spec=ToolListChangedClientNotifier), usage_runtime=Mock(spec=McpUsageRuntime), runtime_projection_health=RuntimeProjectionHealth(), downstream_mcp_discovery_runtime=Mock(), downstream_mcp_discovery_coordinator=coordinator, connector_tool_registry=registry, connector_prompt_registry=SimpleNamespace(reconcile_all=AsyncMock()), connector_resource_registry=SimpleNamespace(reconcile_all=AsyncMock())),
+        mcp=SimpleNamespace(
+            capability_list_change_notifier=MagicMock(spec=ToolListChangedClientNotifier),
+            usage_runtime=Mock(spec=McpUsageRuntime),
+            runtime_projection_health=RuntimeProjectionHealth(),
+            downstream_mcp_discovery_runtime=Mock(),
+            downstream_mcp_discovery_coordinator=coordinator,
+            managed_sdk_provider=managed,
+        ),
     )
     async def shutdown() -> None:
         context.mcp.usage_runtime.stop.assert_awaited_once()
@@ -697,11 +698,7 @@ async def test_sql_bootstrap_without_api_url_never_copies_authoritative_store_st
     app = await public_app.build_starlette_app(context)
     async with app.router.lifespan_context(app):
         assert context.mcp.runtime_projection_health.ready
-        coordinator.reconcile_native_capabilities.assert_awaited_once()
-        registry.reconcile_all.assert_awaited_once()
-        assert configuration.mock_calls == []
-        assert publishing.mock_calls == []
-    assert configuration.mock_calls == []
-    assert publishing.mock_calls == []
+        coordinator.reconcile_downstream_capabilities.assert_awaited_once()
+        managed.reconcile.assert_awaited_once()
     context.mcp.usage_runtime.stop.assert_awaited_once()
     context.persistence_runtime.shutdown.assert_awaited_once()

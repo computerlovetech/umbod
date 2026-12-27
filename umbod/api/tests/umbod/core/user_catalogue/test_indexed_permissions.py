@@ -28,7 +28,7 @@ class CurrentGrants:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("connector_kind", ["native", "portable", "downstream_mcp"])
+@pytest.mark.parametrize("connector_kind", ["sdk", "downstream_mcp"])
 async def test_index_captures_each_group_once_and_reuses_union_for_all_checks(
     connector_kind: ConnectorKind,
 ) -> None:
@@ -64,7 +64,7 @@ async def test_index_requires_exact_explicit_capability_grant(
         "team", ("connector", "other"), (ConnectorCapabilityRef("connector", "tool", "read"),),
     )})
     policy: CapabilityPermissionPolicy = await IndexedCapabilityPermissions.capture(grants, ("team",))
-    assert not await policy.allows(identity("native", connector_id, capability_kind, key))
+    assert not await policy.allows(identity("sdk", connector_id, capability_kind, key))
 
 
 @pytest.mark.asyncio
@@ -75,7 +75,7 @@ async def test_empty_missing_and_connector_only_grants_deny_capabilities(groups:
         "other-owner": GroupPermissionSet("other-owner", (), (ConnectorCapabilityRef("connector", "tool", "read"),)),
     })
     policy: CapabilityPermissionPolicy = await IndexedCapabilityPermissions.capture(grants, groups)
-    assert not await policy.allows(identity("native", "connector", "tool", "read"))
+    assert not await policy.allows(identity("sdk", "connector", "tool", "read"))
     assert grants.calls == list(groups)
 
 
@@ -87,7 +87,7 @@ async def test_new_capture_observes_revocation_without_mutating_previous_request
     previous: CapabilityPermissionPolicy = await IndexedCapabilityPermissions.capture(grants, ("team",))
     grants.groups["team"] = GroupPermissionSet("team", (), ())
     current: CapabilityPermissionPolicy = await IndexedCapabilityPermissions.capture(grants, ("team",))
-    target = identity("native", "connector", "tool", "read")
+    target = identity("sdk", "connector", "tool", "read")
     assert await previous.allows(target)
     assert not await current.allows(target)
     assert grants.calls == ["team", "team"]

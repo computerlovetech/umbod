@@ -228,6 +228,8 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
     )
     selection_enabled = resolve_personal_connections_enabled(operator)
     return AppConfig(
+        connector_read_operations=operator.connector_read_operations,
+        installed_connectors=operator.installed_connectors,
         runtime=RuntimeConfig(
             deployment_mode=operator.deployment_mode,
             app_name=operator.app_name,

@@ -1,0 +1,5 @@
+from pathlib import Path
+
+
+def greeting(workspace: str) -> str:
+    return Path("/bundle/message.txt").read_text().strip() + " A " + workspace

@@ -121,7 +121,7 @@ async def test_grant_validated_before_deletion_cannot_commit_afterward(existing_
             async with runtime.database.read_session() as session:
                 group = await read_group_instance(session, "team")
             assert group is not None
-            patcher = create_existing_group_permission_patcher(runtime.database, catalog, NoopPermissionChangeNotifier(), frozenset())
+            patcher = create_existing_group_permission_patcher(runtime.database, catalog, NoopPermissionChangeNotifier())
             result = await patcher.patch_existing_group(group, ConnectorPermissionPatch(grants, ()))
             assert result == ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
         else:

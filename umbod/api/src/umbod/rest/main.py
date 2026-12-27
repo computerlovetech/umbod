@@ -2,7 +2,7 @@ from umbod.core.connectors.downstream_mcp.stores.personal.tools.catalogue import
 from umbod.core.connectors.downstream_mcp.oauth.service import OAuthService
 from umbod.rest.connectors.downstream_mcp.oauth import get_oauth_service, router as oauth_router
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, cast
@@ -11,7 +11,6 @@ from fastapi import APIRouter, FastAPI, Request, Response
 from starlette._utils import get_route_path
 from starlette.middleware import Middleware
 from starlette.routing import BaseRoute
-from umbod.core.connectors.native.registry import ConnectorRegistration
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.telemetry.analytics import TelemetryAnalyticsRuntime
 from umbod.infrastructure import create_configured_analytics_runtime
@@ -82,17 +81,18 @@ from umbod.rest.install import router as install_router
 from umbod.rest.system import router as system_router
 from umbod.rest.system_settings.routes import router as system_settings_router
 from umbod.rest.connectors.icons import install_icon_diagnostics
-from umbod.rest.connectors.portable import (
-    PORTABLE_CONNECTORS_PREFIX,
-    router as portable_connector_router,
+from umbod.rest.connectors.sdk import (
+    SDK_CONNECTORS_PREFIX,
+    router as sdk_connector_router,
 )
-from umbod.rest.connectors.portable.diagnostics import install_portable_diagnostics
-from umbod.portable_runtime import open_admin_portable_runtime
+from umbod.rest.connectors.sdk.diagnostics import install_sdk_diagnostics
+from umbod.installed_startup import start_installed_connectors
+from umbod.sdk_runtime import open_admin_sdk_runtime
 from umbod.rest.action_reviews import router as action_reviews_router
 from umbod.rest.connectors.deletion_reviews import router as deletion_reviews_router
 from umbod.rest.connectors.proposals import router as proposals_router
 from umbod.rest.setup_privacy import SetupPrivacyMiddleware
-from umbod.rest.connectors.portable.setup_routes import router as portable_setup_router
+from umbod.rest.connectors.sdk.setup_routes import router as sdk_setup_router
 from umbod.rest.system.routes import health
 from umbod.rest.system.schemas import HealthResponse
 from umbod.rest.personal_access_tokens import router as personal_access_tokens_router
@@ -117,7 +117,6 @@ OAuthDependencyOverrides = Mapping[Callable[..., object], Callable[..., object]]
 @dataclass(frozen=True)
 class _CreateAppArguments:
     settings: APISettings | None
-    connector_registrations: Sequence[ConnectorRegistration] | None
     admin_verifier: JwtVerifier | None
     oauth_dependencies: OAuthDependencyOverrides
     user_verifier_factory: JwtVerifierFactory
@@ -134,27 +133,19 @@ def _create_oauth_dependency_overrides(service: object) -> OAuthDependencyOverri
 
 
 def _resolve_create_app_arguments(*args: Any, **kwargs: Any) -> _CreateAppArguments:
-    if len(args) > 2:
-        raise TypeError("create_app() takes from 0 to 2 positional arguments")
-    unknown_keywords = set(kwargs) - {"settings", "connector_registrations", "admin_verifier", "oauth_service", "user_verifier"}
+    if len(args) > 1:
+        raise TypeError("create_app() takes from 0 to 1 positional arguments")
+    unknown_keywords = set(kwargs) - {"settings", "admin_verifier", "oauth_service", "user_verifier"}
     if unknown_keywords:
         unknown_keyword = next(iter(unknown_keywords))
         raise TypeError(
             f"create_app() got an unexpected keyword argument '{unknown_keyword}'"
         )
     settings = cast(APISettings | None, args[0] if args else kwargs.get("settings"))
-    connector_registrations = cast(
-        Sequence[ConnectorRegistration] | None,
-        args[1] if len(args) > 1 else kwargs.get("connector_registrations"),
-    )
     if args and "settings" in kwargs:
         raise TypeError("create_app() got multiple values for argument 'settings'")
-    if len(args) > 1 and "connector_registrations" in kwargs:
-        raise TypeError(
-            "create_app() got multiple values for argument 'connector_registrations'"
-        )
     return _CreateAppArguments(
-        settings=settings, connector_registrations=connector_registrations,
+        settings=settings,
         admin_verifier=cast(JwtVerifier | None, kwargs.get("admin_verifier")),
         oauth_dependencies=_create_oauth_dependency_overrides(kwargs.get("oauth_service")),
         user_verifier_factory=(
@@ -222,11 +213,11 @@ def _mount_admin_app(
     admin_router.include_router(deletion_reviews_router)
     admin_router.include_router(action_reviews_router)
     admin_router.include_router(proposals_router)
-    admin_router.include_router(portable_setup_router)
+    admin_router.include_router(sdk_setup_router)
     admin_router.include_router(downstream_mcp_connector_router)
     admin_router.include_router(instance_configuration_router)
     admin_router.include_router(system_settings_router)
-    admin_router.include_router(portable_connector_router)
+    admin_router.include_router(sdk_connector_router)
     filesystem_routes = filesystem.admin_route_descriptions().routes
     admin_app = SubApiAppFactory(
         title="umbod-admin-api", router=admin_router,
@@ -240,7 +231,7 @@ def _mount_admin_app(
 
     _attach_dependency_factories(admin_app, dependency_factories)
     install_oauth_diagnostics(admin_app, application_failures)
-    install_portable_diagnostics(admin_app, application_failures)
+    install_sdk_diagnostics(admin_app, application_failures)
     install_icon_diagnostics(admin_app, application_failures)
     install_analytics_dependencies(admin_app, analytics_runtime)
     install_collection_dependency(admin_app, analytics_runtime)
@@ -252,7 +243,7 @@ def _mount_admin_app(
         request: Request, call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         response = await call_next(request)
-        portable_path = f"/api/admin{PORTABLE_CONNECTORS_PREFIX}"
+        sdk_path = f"/api/admin{SDK_CONNECTORS_PREFIX}"
         if (
             request.url.path.startswith("/api/admin/activity/")
             or get_route_path(request.scope) == "/permissions/group-grants"
@@ -263,8 +254,8 @@ def _mount_admin_app(
                     "/capabilities", "/publish", "/unpublish", "/configuration", "/configuration/validations",
                 ))
             )
-            or request.url.path == portable_path
-            or request.url.path.startswith(f"{portable_path}/")
+            or request.url.path == sdk_path
+            or request.url.path.startswith(f"{sdk_path}/")
             or "/agent-behaviour" in request.url.path
             or "/personal-oauth" in request.url.path
         ):
@@ -374,6 +365,8 @@ def _create_configured_lifespan(
         )
         try:
             await persistence_runtime.readiness.ensure_ready()
+            if settings.installed_connectors is not None:
+                await start_installed_connectors(persistence_runtime.database, settings.installed_connectors)
             await import_personal_tool_catalogue(persistence_runtime.database, factories.connector_ciphers.downstream_mcp)
             if manage_analytics:
                 await analytics_runtime.ensure_ready()
@@ -385,10 +378,10 @@ def _create_configured_lifespan(
                     await metrics_server.stop()
                 raise
             try:
-                async with open_admin_portable_runtime() as portable_runtime:
+                async with open_admin_sdk_runtime() as sdk_runtime:
                     yield {
                         "profile_signing_key_resolver": resolver,
-                        "admin_portable_runtime": portable_runtime,
+                        "admin_sdk_runtime": sdk_runtime,
                     }
             finally:
                 if metrics_enabled:
@@ -420,8 +413,8 @@ def create_app_with_dependency_factories(
     *args: Any, **kwargs: Any,
 ) -> FastAPI:
     create_app_arguments = _resolve_create_app_arguments(*args, **kwargs)
-    if create_app_arguments.settings is not None or create_app_arguments.connector_registrations is not None:
-        raise TypeError("create_app_with_dependency_factories() uses settings and connector registrations from its factories")
+    if create_app_arguments.settings is not None:
+        raise TypeError("create_app_with_dependency_factories() uses settings from its factories")
     app_settings = dependency_factories.settings
     return _assemble_application(
         create_app_arguments, app_settings,
@@ -440,9 +433,7 @@ def create_app_with_shared_persistence(
     arguments = _resolve_create_app_arguments(*args, **kwargs)
     settings = arguments.settings or load_server_app_config(".env")
     settings.validate_rest_authentication()
-    factories = ConnectorApiDependencyFactories.from_settings(
-        settings, persistence_runtime, arguments.connector_registrations,
-    )
+    factories = ConnectorApiDependencyFactories.from_settings(settings, persistence_runtime)
     return _assemble_application(
         arguments, settings, analytics_runtime, False, metrics_recorder, factories, False,
     )
@@ -458,9 +449,7 @@ def _create_application(
     persistence_runtime = ConfiguredPersistenceRuntimeProvider(
         app_settings.connector_store
     ).create()
-    dependency_factories = ConnectorApiDependencyFactories.from_settings(
-        app_settings, persistence_runtime, create_app_arguments.connector_registrations
-    )
+    dependency_factories = ConnectorApiDependencyFactories.from_settings(app_settings, persistence_runtime)
     return _assemble_application(
         create_app_arguments, app_settings, analytics_runtime, True,
         metrics_recorder, dependency_factories, True,
@@ -478,7 +467,6 @@ def _assemble_application(
 ) -> FastAPI:
     app_settings.validate_rest_authentication()
     persistence_runtime = dependency_factories.persistence_runtime
-    dependency_factories.validate_startup()
     metrics_server = create_rest_metrics_http_server(
         metrics_recorder, app_settings.rest.metrics_port
     )

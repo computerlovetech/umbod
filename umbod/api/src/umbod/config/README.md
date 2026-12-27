@@ -11,6 +11,7 @@ description: "Operator settings, validation and conversion into runtime applicat
 - [app.py](./app.py) — Assembles runtime settings and requires PostgreSQL and S3-compatible file storage in cluster mode.
 - [build.py](./build.py) — Operator-to-runtime assembly, S3 backend selection, and local content directory normalization.
 - [connector_encryption.py](./connector_encryption.py) — Shared API and MCP selection of ciphers for saved connector credentials.
+- [connector_reads.py](./connector_reads.py) — Decodes the operator’s exact read approvals and rejects duplicate JSON fields.
 - [defaults.py](./defaults.py) — Configuration defaults.
 - [derive.py](./derive.py) — Configuration loading and durable storage checks for API and MCP startup.
 - [group_membership.py](./group_membership.py) — Loads provider mapping rules and registered Umbod group IDs for caller resolution.

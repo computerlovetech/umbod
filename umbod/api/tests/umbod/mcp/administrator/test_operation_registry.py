@@ -99,6 +99,6 @@ def test_confirmed_changes_require_continuations_and_are_direct_only() -> None:
     assert registry.resolve({"operation": "update_provider_group_mappings", "change": {}}) not in registry.direct_only
     assert registry.resolve({"operation": "update_provider_group_mappings", "reset": {}}) in registry.direct_only
     assert registry.resolve({"operation": "update_connector_configuration", "desired_state": {}}) not in registry.direct_only
-    assert registry.resolve({"operation": "update_connector_configuration", "delete_portable_target_binding": {}}) in registry.direct_only
+    assert registry.resolve({"operation": "update_connector_configuration", "delete_sdk_target_binding": {}}) in registry.direct_only
     assert "InputRequiredResult" not in repr(TypeAdapter(registry.response_type).json_schema())
     assert not DISCOVER.direct_only and not INSPECT.direct_only

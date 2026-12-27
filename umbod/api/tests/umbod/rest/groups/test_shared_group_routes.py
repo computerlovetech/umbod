@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 from unittest.mock import create_autospec
 from uuid import uuid4
 
@@ -27,13 +26,6 @@ def group_record(group_id: str) -> dict[str, object]:
     return {"group_id": group_id, "label": group_id, "description": "", "revision": 1}
 
 
-@pytest.fixture(autouse=True)
-def connector_availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    path = tmp_path / "availability.json"
-    path.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(path))
-
-
 @pytest.fixture
 def group_settings() -> APISettings:
     return APISettings(
@@ -45,7 +37,7 @@ def group_settings() -> APISettings:
 
 @pytest.fixture
 def client(group_settings: APISettings) -> Iterator[TestClient]:
-    with TestClient(create_app(settings=group_settings, connector_registrations=[])) as client:
+    with TestClient(create_app(settings=group_settings)) as client:
         yield client
 
 
@@ -64,7 +56,7 @@ def test_disabled_admin_auth_preserves_complete_reads_but_denies_paging(group_se
     settings = group_settings.model_copy(update={
         "admin_authentication": group_settings.admin_authentication.model_copy(update={"mode": "disabled"}),
     })
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         assert client.get("/api/admin/groups").json() == {"groups": []}
         denied = client.get("/api/admin/groups?page_size=1")
         assert denied.status_code == 403
@@ -395,7 +387,7 @@ def test_unauthenticated_group_routes_reject_requests() -> None:
         rest={"metrics_enabled": False},
     )
     with TestClient(
-        create_app(settings=settings, connector_registrations=[])
+        create_app(settings=settings)
     ) as client:
         assert client.get("/api/admin/groups").status_code == 401
         assert (

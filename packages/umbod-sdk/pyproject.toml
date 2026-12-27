@@ -1,7 +1,7 @@
 [project]
 name = "umbod-sdk"
 version = "0.1.0"
-description = "Public connector authoring and discovery SDK for Umbod"
+description = "Public connector authoring and validation SDK for Umbod"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [

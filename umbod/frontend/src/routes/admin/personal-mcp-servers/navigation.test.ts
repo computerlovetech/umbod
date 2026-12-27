@@ -17,7 +17,7 @@ describe('unified MCP administration navigation', () => {
     expect(api.list).not.toHaveBeenCalled();
   });
   test('deep-links personal details without requesting shared catalogues or activations', async () => {
-    api.list.mockResolvedValue({ native: { status: 'available', connectors: [] }, portable: { status: 'available', connectors: [] }, downstream_mcp: { status: 'available', connectors: [summaryFixture(), { ...summaryFixture('shared'), authorization_mode: 'shared', auth_mode: 'none' }] } });
+    api.list.mockResolvedValue({ sdk: { status: 'available', connectors: [] }, downstream_mcp: { status: 'available', connectors: [summaryFixture(), { ...summaryFixture('shared'), authorization_mode: 'shared', auth_mode: 'none' }] } });
     api.overview.mockResolvedValue(overviewFixture());
     const result = await workspaceLoad({ url: new URL('https://umbod.test/admin/downstream-mcp-connectors?connector=personal'), fetch: vi.fn() } as never);
     expect(result).toMatchObject({ selectedConnectorId: 'personal', selectedDetail: serverFixture(), connectors: [summaryFixture(), { connector_id: 'shared' }] });

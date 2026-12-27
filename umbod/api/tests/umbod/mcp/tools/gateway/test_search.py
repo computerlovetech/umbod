@@ -103,6 +103,7 @@ def test_omitted_and_empty_connector_scope_preserve_global_search() -> None:
         == ["calendar_list", "notes_list"]
     )
     assert omitted.matches[0].model_dump().keys() == empty.matches[0].model_dump().keys()
+    assert all("output_schema" not in match for match in omitted.model_dump(mode="json")["matches"])
 
 
 def test_connector_scope_is_normalized_to_immutable_tuple() -> None:

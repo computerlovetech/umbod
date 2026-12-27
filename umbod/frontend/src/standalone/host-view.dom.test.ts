@@ -53,7 +53,7 @@ function start(pin: string): {
   return { execute, send, open };
 }
 
-test('replacing a portable handoff disposes its session and loads only the authoritative embedded review', async (): Promise<void> => {
+test('replacing an SDK handoff disposes its session and loads only the authoritative embedded review', async (): Promise<void> => {
   const { execute, send } = start(location.origin);
   view.show(result({
     status: 'waiting_for_user', setup_id: id, expires_at: deletion.expires_at,
@@ -74,8 +74,18 @@ test('replacing a portable handoff disposes its session and loads only the autho
   expect(document.body.childElementCount).toBe(0);
 });
 
+test('does not open a malformed setup handoff', (): void => {
+  const { execute, send, open } = start('');
+  view.show(result({
+    status: 'waiting_for_user', setup_id: id, expires_at: deletion.expires_at, review_url: `https://workspace.example/setup/unknown/${id}`
+  }, 'update_connector_configuration'));
+  expect(document.querySelector('button')).toBeNull();
+  expect(open).not.toHaveBeenCalled();
+  expect(execute).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
 test.each([
-  ['update_connector_configuration', 'native'],
   ['update_connector_configuration', 'mcp'],
   ['prepare_connector_setup', 'mcp']
 ])('%s opens %s setup only as a link without a trusted pin', (operation, kind): void => {
@@ -146,15 +156,15 @@ test('only an update interaction can open the pinned HTTP binding review', async
   const { send, execute } = start(location.origin);
   const operation = 'update_connector_configuration';
   const review = {
-    ...pending(), mechanism: 'embedded_review', operation: 'delete_portable_target_binding', receipt: null,
+    ...pending(), mechanism: 'embedded_review', operation: 'delete_sdk_target_binding', receipt: null,
     consequences: ['Remove the saved destination and credentials from Umbod.'],
     target: {
-      connector: { connector_kind: 'portable', connector_id: `portable:${crypto.randomUUID()}` },
+      connector: { connector_kind: 'sdk', connector_id: `sdk:${crypto.randomUUID()}` },
       target: { kind: 'http', target_id: 'reports' }, active_revision_id: crypto.randomUUID(), binding_version: crypto.randomUUID()
     }
   };
   view.show(result(deletion, review.operation));
-  view.show(result(deletion, 'save_portable_bindings'));
+  view.show(result(deletion, 'save_sdk_bindings'));
   view.show(result({ ...deletion, setup_id: id }, operation));
   expect(send).not.toHaveBeenCalled();
   const handoff = result(deletion, operation);
@@ -192,7 +202,7 @@ test('personal preparation and recovery use the private proposal route, never th
   expect(execute).not.toHaveBeenCalled();
 });
 
-test('non-actionable personal references cannot load a review or fall through to portable setup', (): void => {
+test('non-actionable personal references cannot load a review or fall through to SDK setup', (): void => {
   const { send, execute } = start(location.origin);
   const link = { status: personal.status, setup_id: id, review_url: `https://workspace.example/setup/${id}` };
   view.show(result({ ...link, mechanism: 'browser_review' }, 'update_connector_configuration'));

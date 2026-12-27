@@ -36,7 +36,7 @@ def test_rest_service_loads_environment_and_configures_logging(
     configure.assert_called_once()
     assert configure.call_args.args == (settings.runtime.app_name, settings.runtime.log_level)
     assert set(configure.call_args.kwargs["adapters"]) == {"httpx", "httpx2"}
-    build.assert_called_once_with(settings, connector_registrations=None, admin_verifier=None, oauth_service=None)
+    build.assert_called_once_with(settings, admin_verifier=None, oauth_service=None)
 
 
 @pytest.mark.asyncio
@@ -169,12 +169,7 @@ async def verify() -> None:
 
 asyncio.run(verify())
 '''
-    declaration = tmp_path / "connectors.json"
-    declaration.write_text('{"connectors": []}')
-    import os
-
-    environment = dict(os.environ, UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH=str(declaration))
-    result = subprocess.run([sys.executable, "-c", program], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=30)
+    result = subprocess.run([sys.executable, "-c", program], cwd=tmp_path, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -191,14 +186,13 @@ def test_rest_cli_uses_supervised_api_host(monkeypatch: pytest.MonkeyPatch) -> N
     assert run.call_args.kwargs == {"host": "0.0.0.0", "port": 8000, "reload": False}
 
 
-def test_legacy_rest_factory_accepts_positional_and_keyword_settings(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_rest_factory_accepts_settings_but_rejects_registration_injection() -> None:
     from umbod.rest.main import create_app
 
-    declaration = tmp_path / "connectors.json"
-    declaration.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(declaration))
     settings = AppConfig()
-    assert isinstance(create_app(settings, []), FastAPI)
-    assert isinstance(create_app(settings=settings, connector_registrations=[]), FastAPI)
+    assert isinstance(create_app(settings), FastAPI)
+    assert isinstance(create_app(settings=settings), FastAPI)
+    with pytest.raises(TypeError, match="positional"):
+        create_app(settings, [])
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        create_app(settings=settings, connector_registrations=[])

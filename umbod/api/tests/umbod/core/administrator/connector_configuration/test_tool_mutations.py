@@ -49,24 +49,22 @@ def _policy(name: str, mode: Literal["ask", "direct"], revision: int) -> SetCapa
     )
 
 
-@pytest.mark.parametrize(("kind", "publish"), (
-    ("native", True), ("downstream_mcp", True), ("downstream_mcp", False),
-))
+@pytest.mark.parametrize("publish", [True, False])
 async def test_combined_update_emits_only_changed_published_activations_and_all_policy_changes(
-    database: Database, mutation: CapabilityMutation, kind: Literal["native", "downstream_mcp"], publish: bool,
+    database: Database, mutation: CapabilityMutation, publish: bool,
 ) -> None:
-    key = ConnectorCapabilityDescriptionKey(kind=kind, connector_id="connector")
+    key = ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id="connector")
     events = DatabaseEventStream(database)
     for revision in (0, 1):
         result = await mutation.apply_and_read(
             key, (_enable("tool"), _policy("tool", "ask", revision)),
-            policy_revisions(key.kind, key.connector_id), publish_tool_events=publish,
+            policy_revisions(key.kind, key.connector_id), "not_required", publish_tool_events=publish,
         )
         assert result == (("tool", 1),)
 
     activations = await create_capability_activation_store(database)
-    assert await activations.get_status(CapabilityRef(kind, "connector", "tool", "tool")) == ActivationStatus.ENABLED
-    policy = await DatabaseConnectorInvocationPolicyStore(database).get(ConnectorInvocationPolicyKey(kind, "connector", "tool"))
+    assert await activations.get_status(CapabilityRef(key.kind, "connector", "tool", "tool")) == ActivationStatus.ENABLED
+    policy = await DatabaseConnectorInvocationPolicyStore(database).get(ConnectorInvocationPolicyKey(key.kind, "connector", "tool"))
     assert policy is not None
     assert (policy.mode, policy.revision) == ("ask", 1)
     emitted = [entry.event for entry in await events.list_after(0, 10)]
@@ -74,7 +72,7 @@ async def test_combined_update_emits_only_changed_published_activations_and_all_
     if publish:
         expected.append("connector.capability_activation.changed")
     assert sorted(event.event_type for event in emitted) == sorted(expected)
-    assert all(event.metadata["connector_kind"] == kind for event in emitted)
+    assert all(event.metadata["connector_kind"] == key.kind for event in emitted)
 
 
 async def test_all_stale_policies_reported_without_persisting_other_changes_or_events(
@@ -83,7 +81,7 @@ async def test_all_stale_policies_reported_without_persisting_other_changes_or_e
     key = ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id="connector")
     initial = await mutation.apply_and_read(
         key, (_policy("first", "ask", 0), _policy("second", "ask", 0)),
-        policy_revisions(key.kind, key.connector_id), publish_tool_events=True,
+        policy_revisions(key.kind, key.connector_id), "not_required", publish_tool_events=True,
     )
     assert initial == (("first", 1), ("second", 1))
     events = DatabaseEventStream(database)
@@ -92,7 +90,7 @@ async def test_all_stale_policies_reported_without_persisting_other_changes_or_e
     conflict = await mutation.apply_and_read(
         key,
         (_enable("activation"), _policy("fresh", "ask", 0), _policy("first", "direct", 0), _policy("second", "direct", 0)),
-        policy_revisions(key.kind, key.connector_id), publish_tool_events=True,
+        policy_revisions(key.kind, key.connector_id), "not_required", publish_tool_events=True,
     )
 
     assert isinstance(conflict, ConnectorInvocationPolicyRevisionConflict)

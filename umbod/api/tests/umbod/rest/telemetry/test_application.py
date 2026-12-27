@@ -1,7 +1,6 @@
 import logging
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import httpx2
 import pytest
@@ -58,7 +57,7 @@ def test_standalone_receiver_serves_only_collection_and_health(signal: str) -> N
         assert client.get("/ready").status_code == 200
         assert client.post(f"/v1/{signal}", json={}, headers={"Authorization": "Bearer collector-test"}).status_code == 200
         assert client.post(f"/v1/{signal}", json={}).status_code == 401
-        assert client.get("/api/admin/connectors").status_code == 404
+        assert client.get("/api/admin/connectors/inventory").status_code == 404
 
 
 def test_receiver_can_be_mounted_with_explicit_lifespan() -> None:
@@ -123,18 +122,15 @@ async def test_standalone_analytics_retains_records_across_application_reconstru
 
 
 def test_api_never_includes_ingestion(
-    subtests: pytest.Subtests, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    subtests: pytest.Subtests,
 ) -> None:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
         connector_store={"type": "inmemory"},
         telemetry_analytics=TelemetryAnalyticsConfig(enabled=False),
         rest=RestConfig(metrics_enabled=False),
         otlp_receiver=OtlpReceiverConfig(enabled=True),
     )
-    app = create_app(settings=settings, connector_registrations=())
+    app = create_app(settings=settings)
     with TestClient(app) as client:
         for signal in ("logs", "metrics", "traces"):
             with subtests.test(signal=signal):

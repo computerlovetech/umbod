@@ -89,7 +89,7 @@ class RejectingInterceptor:
 def _request() -> ToolExecutionRequest:
     return ToolExecutionRequest(
         identity=CapabilityIdentity(
-            connector_kind="native",
+            connector_kind="sdk",
             connector_id="slack",
             capability_kind="tool",
             capability_key="search_messages",

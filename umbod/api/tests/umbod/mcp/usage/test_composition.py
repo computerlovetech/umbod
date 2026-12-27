@@ -21,7 +21,7 @@ async def test_inprocess_client_starts_worker_and_flushes_real_completion_receiv
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = AppConfig(personal_usage=PersonalUsageConfig(flush_interval_seconds=0.001))
-    server = await build_test_mcp(settings=settings, connector_registrations=[])
+    server = await build_test_mcp(settings=settings)
     actor = McpInvocationActor(usage_owner=UsageOwner(kind='owned', owner_id='a' * 64))
     monkeypatch.setattr(McpAuditIdentityAdapter, 'invocation_actor', lambda self, context: actor)
 
@@ -63,8 +63,7 @@ async def test_inprocess_client_starts_worker_and_flushes_real_completion_receiv
 
 @pytest.mark.asyncio
 async def test_disabled_public_composition_has_no_usage_receivers_or_worker() -> None:
-    server = await build_test_mcp(settings=AppConfig(personal_usage=PersonalUsageConfig(enabled=False)),
-                                  connector_registrations=[])
+    server = await build_test_mcp(settings=AppConfig(personal_usage=PersonalUsageConfig(enabled=False)))
     try:
         assert not server.invocation_signals.invocation_completed.is_connected('mcp.invocation.usage')
         assert not server.invocation_signals.capability_completed.is_connected('mcp.capability.usage')

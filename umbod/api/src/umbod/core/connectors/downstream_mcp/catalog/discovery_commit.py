@@ -1,4 +1,3 @@
-from umbod.core.capabilities.tools.names import PublicToolIdentity
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     ApplyDiscoveredCatalog,
     DeleteCatalog,
@@ -20,7 +19,6 @@ class DiscoveryResultConnectorMismatch:
 def build_discovery_commit(
     admission: DiscoveryAdmission,
     result: DiscoveryResult,
-    native_identities: tuple[PublicToolIdentity, ...],
     failed_catalog: DeleteCatalog | KeepCatalog,
     *,
     preserve_activation: bool,
@@ -32,7 +30,6 @@ def build_discovery_commit(
     if isinstance(result, DiscoverySucceeded):
         return ApplyDiscoveredCatalog(
             admission=admission,
-            native_identities=native_identities,
             connector_id=connector_id,
             catalog=result.snapshot,
             preserve_activation=preserve_activation,
@@ -41,7 +38,6 @@ def build_discovery_commit(
         )
     return ApplyDiscoveredCatalog(
         admission=admission,
-        native_identities=native_identities,
         connector_id=connector_id,
         catalog=failed_catalog,
         health=ConnectorUnhealthy(connector_id=connector_id, checked_at=result.attempted_at, reason=result.reason),

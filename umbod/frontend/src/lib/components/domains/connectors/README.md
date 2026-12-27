@@ -12,5 +12,5 @@ description: Reusable identity and configuration presentation without administra
 - [Detail item](ConnectorDetailItem.svelte) — Individual name and value inside a reference group.
 - [Connector icon](ConnectorIcon.svelte) — Decorative image with an initials fallback; callers provide the accessible name.
 - [Initials](connector-icon.ts) — Shared fallback text for connector rows.
-- [Setup fields](setup/README.md) — Nonsecret native, downstream MCP and portable HTTP inputs for host-owned forms.
-- [Portable HTTP](portable/README.md) — Review, status and destination fields without workspace or API dependencies.
+- [Setup fields](setup/README.md) — Nonsecret downstream MCP and SDK HTTP inputs for host-owned forms.
+- [SDK HTTP](sdk/README.md) — Review, status and destination fields without workspace or API dependencies.

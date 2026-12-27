@@ -15,7 +15,7 @@ from tests.umbod.mcp.integration.public_app_support import build_public_app
 @pytest.mark.asyncio
 async def test_public_initialization_and_server_card_share_build_identity() -> None:
     async with AsyncExitStack() as runtime_resources:
-        app, token, _context, _publishing_store = await build_public_app(runtime_resources)
+        app, token, _context, echo = await build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 card = await client.get("/.well-known/mcp/server-card.json")
@@ -23,13 +23,24 @@ async def test_public_initialization_and_server_card_share_build_identity() -> N
                 initialized = await initialize_session(client)
                 failed = await client.post("/mcp", json={
                     "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                    "params": {"name": "echo_echo_message", "arguments": {}},
+                    "params": {"name": echo.route("echo_message"), "arguments": {}},
                 }, headers=HEADERS)
     assert card.json()["version"] == UMBOD_RELEASE
     assert rpc_result(initialized)["serverInfo"]["version"] == UMBOD_RELEASE
     failure = rpc_result(failed)
     assert failure["isError"]
-    assert failure["_meta"][RESPONSE_METADATA_KEY] == {
+    metadata = failure["_meta"][RESPONSE_METADATA_KEY]
+    guidance = metadata["guidance"]
+    assert guidance["outcome"] == "failure"
+    assert guidance["operation_state"] == "not_started"
+    assert guidance["error"]["code"] == "invalid_arguments"
+    assert guidance["recovery"]["retry"] == "after_correction"
+    assert metadata == {
+        "schema_version": 1,
+        "guidance": guidance,
+        "extensions": {"computerlove.tech/umbod/connector": {
+            "schema_version": 1, "connector_id": echo.identity, "operation_name": "echo_message",
+        }},
         "server_version": UMBOD_RELEASE,
         "server_revision": UMBOD_REVISION,
         "request_id": failed.headers["X-Request-ID"],
@@ -44,7 +55,7 @@ async def test_public_initialization_and_server_card_share_build_identity() -> N
 async def test_invocation_log_correlates_with_generated_http_request_id(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, logger="umbod.structured")
     async with AsyncExitStack() as runtime_resources:
-        app, token, _context, _publishing_store = await build_public_app(runtime_resources)
+        app, token, _context, echo = await build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 client.headers["Authorization"] = f"Bearer {token}"
@@ -53,7 +64,7 @@ async def test_invocation_log_correlates_with_generated_http_request_id(caplog: 
                 response = await client.post("/mcp", json={
                     "jsonrpc": "2.0", "id": 71, "method": "tools/call",
                     "params": {
-                        "name": "echo_echo_message", "arguments": {"message": "hello"},
+                        "name": echo.route("echo_message"), "arguments": {"message": "hello"},
                         "_meta": {"traceparent": f"00-{'d' * 32}-{'e' * 16}-01", "tracestate": "vendor=private"},
                     },
                 }, headers={

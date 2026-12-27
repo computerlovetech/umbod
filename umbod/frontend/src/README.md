@@ -7,11 +7,12 @@ description: Workspace routes, shared UI, and feature state.
 # Files
 
 - [Routes](routes/README.md) — Pages and navigation.
+- [Standalone documents](standalone/README.md) — Connector review and interactive MCP upload entrypoints.
 - [Components](lib/components/README.md) — Shared UI.
 - [Collection pages](lib/collection-page.ts) — Opt-in cursor queries and response validation for filesystem and administration lists.
 - [Page test support](lib/collection-page.test-support.ts) — In-memory continuations for collection adapters.
 - [Page contracts](lib/collection-page.test.ts) — Transport and validation checks for paged and complete reads.
-- [Portable HTTP fields](lib/portable-http.ts) — Shared validation for HTTPS origins, credential slots and token entry.
+- [SDK HTTP fields](lib/sdk-http.ts) — Shared validation for HTTPS origins, credential slots and token entry.
 - [Administration](lib/admin/README.md) — Admin state and APIs.
 - [Agent behaviour](lib/agent-behaviour/README.md) — Atomic definition editing and original diagnostic report snapshots.
 - [Workspace](lib/workspace/README.md) — Workspace composition.

@@ -37,7 +37,7 @@ test('confirms only a matching connector, complete batch, and advanced policy re
   const combined = { name: 'tool-1', title: 'Run', description: '', input_schema: {}, output_schema: null, activation_status: 'enabled', invocation_mode: 'ask', policy_revision: 2 } as const;
   const activation = { ...combined, name: 'tool-2', activation_status: 'disabled', invocation_mode: 'direct', policy_revision: 0 } as const;
   const response: Capabilities<'tools'> = {
-    connector_kind: 'portable', connector_id: 'connector-1', tools_status: 'available', discovered_at: null,
+    connector_kind: 'sdk', connector_id: 'connector-1', tools_status: 'available', discovered_at: null,
     tools: [activation, combined, { ...combined, name: 'unchanged' }]
   };
   expect(acknowledgesToolSettings('connector-1', request, response)).toBe(true);

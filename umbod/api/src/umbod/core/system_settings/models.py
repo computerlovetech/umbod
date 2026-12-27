@@ -18,7 +18,7 @@ class FilesystemSettings(Model):
 
 
 class SystemSettings(FilesystemSettings):
-    portable_connectors_enabled: StrictBool = False
+    sdk_connectors_enabled: StrictBool = False
     mcp_filesystem_enabled: StrictBool = True
     provider_exposure: dict[ProviderKey, ExposureState] = Field(default_factory=dict)
 
@@ -32,7 +32,7 @@ class SettingsSource(StrEnum):
 class SettingsNamespace(StrEnum):
     FILESYSTEM = "filesystem"
     FILESYSTEM_MCP = "filesystem-mcp"
-    PORTABLE_CONNECTORS = "portable-connectors"
+    SDK_CONNECTORS = "sdk-connectors"
 
 
 class ResetSetting(Model):
@@ -84,7 +84,7 @@ class UpdateMcpFilesystemSettings(Model):
     mcp_filesystem_enabled: StrictBool
 
 
-class UpdatePortableConnectorSettings(Model):
+class UpdateSdkConnectorSettings(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    portable_connectors_enabled: StrictBool
+    sdk_connectors_enabled: StrictBool

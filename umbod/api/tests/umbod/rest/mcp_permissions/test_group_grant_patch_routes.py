@@ -1,6 +1,4 @@
-import json
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -10,10 +8,12 @@ from pydantic import JsonValue
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate
-from tests.support.connector_plugins import TestConnectorPlugin
 from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
 from umbod.config import AppConfig
+from umbod.core.persistence import PersistenceRuntime
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
+from tests.umbod.rest.mcp_permissions.assignable_support import discover_shared_tools
+from tests.umbod.rest.user_catalogue.managed_inventory import publish_managed_inventory
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 
@@ -35,16 +35,15 @@ class TestDeploymentVerifier:
 
 
 @pytest.fixture
+def grant_runtime() -> PersistenceRuntime:
+    return create_inmemory_runtime()
+
+
+@pytest.fixture
 def grant_client(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    grant_runtime: PersistenceRuntime,
     request: pytest.FixtureRequest,
 ) -> Iterator[TestClient]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text(
-        json.dumps({"connectors": [{"id": "test"}]}), encoding="utf-8"
-    )
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     config = AppConfig(
         runtime={"profile": "production", "auth": "auth0"},
         mcp={"tool_exposure_default_mode": "code_mode"},
@@ -57,11 +56,7 @@ def grant_client(
         },
         oidc={"issuer_url": "https://identity.example/", "audience": "umbod-api"},
     )
-    runtime = create_inmemory_runtime()
-    registration = {
-        **TestConnectorPlugin.registration(),
-        "requires_direct_tools": getattr(request, "param", "verified") == "direct_only",
-    }
+    runtime = grant_runtime
     if getattr(request, "param", "verified") == "local":
         config = AppConfig(
             runtime={"profile": "local", "auth": "dev"},
@@ -70,12 +65,12 @@ def grant_client(
             admin_authentication={"mode": "simulation", "simulated_admin": True},
         )
         factories = ConnectorApiDependencyFactories.from_settings(
-            config, runtime, [registration]
+            config, runtime
         )
         app = create_app_with_dependency_factories(factories)
     else:
         factories = ConnectorApiDependencyFactories.from_settings(
-            config, runtime, [registration]
+            config, runtime
         )
         app = create_app_with_dependency_factories(
             factories, admin_verifier=TestDeploymentVerifier()
@@ -94,22 +89,12 @@ def group_headers(grant_client: TestClient) -> dict[str, str]:
 
 
 @pytest.fixture
-def provisioned_connector(grant_client: TestClient) -> str:
-    connector = "/api/admin/connectors/native/test"
-    configuration = {
-        "configuration": {
-            "instance_name": "Test",
-            "api_key": "test-key",
-            "default_response": "test",
-        }
-    }
-    assert grant_client.put(
-        f"{connector}/configuration", headers=_ADMIN, json=configuration
-    ).is_success
-    assert grant_client.post("/api/admin/connectors/native/test/publish", headers=_ADMIN).is_success
+def provisioned_connector(grant_client: TestClient, grant_runtime: PersistenceRuntime) -> str:
+    discover_shared_tools(grant_client, grant_runtime)
+    assert grant_client.post("/api/admin/connectors/downstream_mcp/test/publish", headers=_ADMIN).is_success
     activation = {"operations": [activate("tool", "echo", "enabled")]}
     assert grant_client.patch(
-        "/api/admin/connectors/native/test/capabilities?include=tools", headers=_ADMIN, json=activation
+        "/api/admin/connectors/downstream_mcp/test/capabilities?include=tools", headers=_ADMIN, json=activation
     ).is_success
     return "test"
 
@@ -186,7 +171,7 @@ def test_exposure_only_changes_keep_other_groups_and_default_and_inherit_removes
     assert grant_client.post(_GROUPS, json={"group_id": "other"}, headers=_ADMIN).is_success
     policy = {"mode": "code_mode", "groups": {"other": {"mode": "direct"}}}
     seeded = grant_client.patch(
-        f"/api/admin/connectors/native/{provisioned_connector}/capabilities?include=exposure",
+        f"/api/admin/connectors/downstream_mcp/{provisioned_connector}/capabilities?include=exposure",
         headers=_ADMIN,
         json={"operations": [{"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}]},
     )
@@ -221,17 +206,24 @@ def test_stale_exposure_refuses_connector_and_capability_grants(
     assert _exposure_target(grant_client)["exposure"] == {"revision": 0, "policy": {"mode": "code_mode", "groups": {}}}
 
 
-@pytest.mark.parametrize("grant_client", ["direct_only"], indirect=True)
-def test_native_uploaded_file_connector_is_direct_only_on_reads_and_writes(
-    grant_client: TestClient, group_headers: dict[str, str], provisioned_connector: str,
+def test_managed_uploaded_file_connector_is_direct_only_on_reads_and_writes(
+    grant_client: TestClient, group_headers: dict[str, str], grant_runtime: PersistenceRuntime,
 ) -> None:
+    assert grant_client.portal is not None
+    provisioned_connector = grant_client.portal.call(
+        publish_managed_inventory, grant_runtime.database, True,
+    )
     target = _exposure_target(grant_client)
     assert target["direct_only"] is True
     assert target["exposure"] == {"revision": 0, "policy": {"mode": "direct", "groups": {}}}
     update = {"connector_id": provisioned_connector, "expected_revision": 0, "mode": "code_mode"}
     result = grant_client.patch(
         _GRANTS, params=_GROUP, headers=group_headers,
-        json={**_connector_batch(provisioned_connector, "echo"), "exposures": [update]},
+        json={
+            "operation": "patch_connectors",
+            "capabilities": _connector_batch(provisioned_connector, "greet")["capabilities"],
+            "exposures": [update],
+        },
     )
     assert result.status_code == 422, result.text
     assert result.json() == {"detail": {"code": "direct_tools_required"}}

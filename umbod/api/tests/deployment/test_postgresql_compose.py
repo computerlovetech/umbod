@@ -67,6 +67,22 @@ def bundled_configuration(bundled_configuration_json: str) -> dict[str, Any]:
     return json.loads(bundled_configuration_json)
 
 
+@pytest.mark.parametrize("packages", [[], [{"name": "sample", "dist_info": "/opt/sample-1.dist-info", "directories": ["sample"]}]])
+def test_compose_shares_derived_image_and_exact_selection(packages: list[dict[str, Any]]) -> None:
+    document = json.dumps({"generation": 2, "packages": packages})
+    image = "registry.example.test/derived:2"
+    settings = {"UMBOD_CORE_IMAGE": image, "UMBOD_INSTALLED_CONNECTORS": document}
+    services = json.loads(_configuration_json(settings, BASE_FILE))["services"]
+    for service in ("api", "mcp"):
+        worker = services[service]
+        assert worker["image"] == image
+        assert worker["environment"]["UMBOD_INSTALLED_CONNECTORS"] == document
+        assert "PYTHONPATH" not in worker["environment"]
+        assert not worker.get("configs")
+        assert [volume["target"] for volume in worker["volumes"]] == ["/app/data"]
+    assert "UMBOD_INSTALLED_CONNECTORS" not in services["frontend"]["environment"]
+
+
 def test_base_compose_keeps_shared_sqlite_without_postgresql_settings() -> None:
     configuration = json.loads(_configuration_json({}, BASE_FILE))
     services = configuration["services"]
@@ -75,6 +91,9 @@ def test_base_compose_keeps_shared_sqlite_without_postgresql_settings() -> None:
     assert set(configuration["volumes"]) == {"umbod-data"}
     for service in ("api", "mcp"):
         environment = services[service]["environment"]
+        assert services[service]["image"] == "umbod"
+        assert environment.get("UMBOD_INSTALLED_CONNECTORS") is None
+        assert not services[service].get("configs")
         assert environment["UMBOD_DEPLOYMENT_MODE"] == "standalone"
         assert environment["UMBOD_CONNECTOR_STORE"] == "sqlite"
         assert environment["UMBOD_MCP_MESSAGING_TRANSPORT"] == "sql"

@@ -7,11 +7,10 @@ from fastmcp import Client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN
 from live_runtime_tests.support.mcp import checked
-from live_runtime_tests.support.portable import configuration_changes
 
 _REVIEWS = "/api/admin/connector-deletion-reviews"
 _ACTION_REVIEWS = "/api/admin/action-reviews"
-_Kind = Literal["downstream_mcp", "portable"]
+_Kind = Literal["downstream_mcp", "sdk"]
 
 
 def workspace_client(runtime_endpoints: RuntimeEndpoints) -> httpx2.Client:
@@ -21,7 +20,7 @@ def workspace_client(runtime_endpoints: RuntimeEndpoints) -> httpx2.Client:
     )
 
 
-def _workspace_headers() -> dict[str, str]:
+def workspace_headers() -> dict[str, str]:
     return {
         "Origin": os.environ["UMBOD_TEST_PUBLIC_SITE_ORIGIN"],
         "Sec-Fetch-Site": "same-origin",
@@ -30,13 +29,13 @@ def _workspace_headers() -> dict[str, str]:
 
 
 def prepare_group_deletion(client: httpx2.Client, group_id: str, revision: int) -> httpx2.Response:
-    return client.post(_ACTION_REVIEWS, headers=_workspace_headers(), json={
+    return client.post(_ACTION_REVIEWS, headers=workspace_headers(), json={
         "operation": "delete_group", "group_id": group_id, "expected_revision": revision,
     })
 
 
 def prepare_mapping_reset(client: httpx2.Client, expected_revision: str) -> httpx2.Response:
-    return client.post(_ACTION_REVIEWS, headers=_workspace_headers(), json={
+    return client.post(_ACTION_REVIEWS, headers=workspace_headers(), json={
         "operation": "reset_provider_group_mappings", "expected_revision": expected_revision,
     })
 
@@ -54,7 +53,7 @@ def delete_namespace(client: httpx2.Client, namespace_id: str) -> None:
     namespaces = checked(client.get(NAMESPACE_ADMIN))["namespaces"]
     namespace, = (item for item in namespaces if item["id"] == namespace_id)
     identity = {"namespace_id": namespace_id}
-    review = checked(client.post(_ACTION_REVIEWS, headers=_workspace_headers(), json={
+    review = checked(client.post(_ACTION_REVIEWS, headers=workspace_headers(), json={
         "operation": "delete_namespace", **identity,
         "expected_revision": namespace["revision"], "expected_root_revision": namespace["root_revision"],
     }))
@@ -67,7 +66,7 @@ def delete_namespace(client: httpx2.Client, namespace_id: str) -> None:
 
 def delete_skill_source(client: httpx2.Client, source_id: str, version: int) -> None:
     identity = {"source_id": source_id}
-    review = checked(client.post(_ACTION_REVIEWS, headers=_workspace_headers(), json={
+    review = checked(client.post(_ACTION_REVIEWS, headers=workspace_headers(), json={
         "operation": "delete_skill_source", **identity, "expected_configuration_version": version,
     }))
     assert review["operation"] == "delete_skill_source" and review["status"] == "pending"
@@ -78,36 +77,15 @@ def delete_skill_source(client: httpx2.Client, source_id: str, version: int) -> 
 def approve_action(client: httpx2.Client, review: dict[str, Any], receipt: dict[str, Any]) -> None:
     interaction_id = review["interaction_id"]
     result = checked(client.post(
-        f"{_ACTION_REVIEWS}/{interaction_id}/decision", headers=_workspace_headers(), json={"decision": "approve"},
+        f"{_ACTION_REVIEWS}/{interaction_id}/decision", headers=workspace_headers(), json={"decision": "approve"},
     ))
     assert result["interaction_id"] == interaction_id
     assert result["status"] == "completed" and result["mutation"] == "completed"
     assert result["receipt"] == receipt
 
 
-def review_binding_removal(
-    admin: httpx2.Client, connector_id: str, form: dict[str, Any], target_id: str, settings: dict[str, str],
-) -> None:
-    headers = _workspace_headers()
-    changes = {**configuration_changes(form, **{target_id: None}), "configuration": settings}
-    command = {"connector_id": connector_id, "changes": changes}
-    pending = checked(admin.post(f"{_ACTION_REVIEWS}/portable-bindings", headers=headers, json={
-        "operation": "save_portable_bindings", **command,
-    }))
-    target = {
-        "connector_id": connector_id, "active_revision_id": changes["expected_active_revision_id"],
-        "removed": [target_id], "updated": [], "settings": "replace",
-    }
-    assert pending["status"] == "pending" and pending["target"] == target
-    path = f'{_ACTION_REVIEWS}/{pending["interaction_id"]}/portable-bindings'
-    result = checked(admin.post(path, headers=headers, json={"decision": "approve", **command}))
-    assert result["interaction_id"] == pending["interaction_id"]
-    assert result["status"] == result["mutation"] == "completed"
-    assert result["receipt"] == {**target, "saved": True}
-
-
 def prepare_deletion(client: httpx2.Client, kind: _Kind, connector_id: str) -> httpx2.Response:
-    response = client.post(_REVIEWS, headers=_workspace_headers(), json={
+    response = client.post(_REVIEWS, headers=workspace_headers(), json={
         "connector_kind": kind, "connector_id": connector_id,
     })
     assert response.headers["cache-control"] == "no-store"
@@ -123,7 +101,7 @@ def approve_deletion(client: httpx2.Client, prepared: httpx2.Response, kind: _Ki
     assert review["consequences"]
     interaction_id = review["interaction_id"]
     result = checked(client.post(
-        f"{_REVIEWS}/{interaction_id}/decision", headers=_workspace_headers(), json={"decision": "approve"},
+        f"{_REVIEWS}/{interaction_id}/decision", headers=workspace_headers(), json={"decision": "approve"},
     ))
     assert result["interaction_id"] == interaction_id
     assert result["status"] == "completed" and result["mutation"] == "completed"
@@ -166,7 +144,7 @@ def open_deletion_review(browser: httpx2.Client, handoff: dict[str, Any], collec
 async def assert_action_receipt(
     admin: Client[Any], request: dict[str, Any], target: dict[str, Any], identity: dict[str, Any],
 ) -> None:
-    operation = "delete_portable_target_binding" if "delete_portable_target_binding" in request else request["operation"]
+    operation = "delete_sdk_target_binding" if "delete_sdk_target_binding" in request else request["operation"]
     await assert_browser_receipt(admin, request, operation, target, {**identity, "deleted": True})
 
 

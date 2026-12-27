@@ -73,8 +73,6 @@
   onMount(() => { if (initialSelectionId && initialSelectionId !== data.selectedConnectorId) workspace.selectConnector(initialSelectionId); void registration.reload(); return () => { handoff.dispose(); setup?.dispose(); registration.dispose(); workspace.personalSetup.dispose(); workspace.operations.dispose(); }; });
   onMount(() => addConnector.registerSetup({
     kind: 'mcp',
-    nativeAvailable: () => data.nativeAvailable ?? false,
-    nativeUnavailable: () => data.unavailableKinds?.includes('native') ?? false,
     disabled: () => workspace.operations.locked,
     create: (trigger, setupId) => { void beginSetup(trigger, setupId); }
   }));

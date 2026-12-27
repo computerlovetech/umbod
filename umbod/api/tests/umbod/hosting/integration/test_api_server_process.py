@@ -80,8 +80,6 @@ def test_api_command_serves_private_collector_and_shared_analytics(
 ) -> None:
     api_port, collector_port, rest_metrics, mcp_port, mcp_metrics = _ports(5)
     origins = (f"http://127.0.0.1:{api_port}", f"http://127.0.0.1:{collector_port}")
-    declaration = tmp_path / "connectors.json"
-    declaration.write_text('{"connectors": []}')
     pids = tmp_path / "listener-pids.txt"
     pids.write_text("")
     (tmp_path / "sitecustomize.py").write_text(
@@ -113,7 +111,6 @@ def test_api_command_serves_private_collector_and_shared_analytics(
             "UMBOD_TELEMETRY_ANALYTICS_SQLITE_PATH": str(
                 tmp_path / "analytics.sqlite3"
             ),
-            "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH": str(declaration),
             "UMBOD_DATA_DIR": str(tmp_path / "data"),
             "LISTENER_TEST_PID_PATH": str(pids),
             "PYTHONPATH": str(tmp_path) + os.pathsep + os.environ.get("PYTHONPATH", ""),

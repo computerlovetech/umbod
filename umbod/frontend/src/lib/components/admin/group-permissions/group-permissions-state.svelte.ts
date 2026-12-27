@@ -1,5 +1,5 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { capabilityPermissionId, isPortableGrant, permissionSetDifference, type GroupExposureChange, type ConnectorPermissionWriteResult, type UpdateGroupPermissionsRequest, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionCapabilityRef, type GroupPermissionSnapshot, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
+import { capabilityPermissionId, isSdkGrant, permissionSetDifference, type GroupExposureChange, type ConnectorPermissionWriteResult, type UpdateGroupPermissionsRequest, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionCapabilityRef, type GroupPermissionSnapshot, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import { AuthenticationRequiredError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { BrowserGroupPermissionsLoader, type GroupPermissionsLoader, type ConnectorPresentationSummary } from './group-permissions-loader';
@@ -570,15 +570,17 @@ export class GroupPermissionsState {
     }
 
     const target = this.connectors.find((connector) => connector.id === connectorId);
-    if (checked && !target) return;
+    if (checked && (!target || isSdkGrant(connectorId))) return;
 
-    if (!checked && !target?.personal && this.expandedConnectorId === connectorId) {
+    const independentTools = target && (target.personal || isSdkGrant(connectorId));
+    const removeCapabilities = !checked && !independentTools;
+    if (removeCapabilities && this.expandedConnectorId === connectorId) {
       this.expandedConnectorId = null;
     }
 
     const draft = permissionSetForStaging(this.pageData, this.selectedGroupId);
     setConnectorAccess(draft, connectorId, checked);
-    if (!checked && !target?.personal) {
+    if (removeCapabilities) {
       draft.capabilities = draft.capabilities.filter((capability) => capability.connectorId !== connectorId);
     }
     this.pageData = withStagedPermissionSet(this.pageData, draft);
@@ -588,18 +590,16 @@ export class GroupPermissionsState {
     this.expandedConnectorId = this.expandedConnectorId === connectorId ? null : connectorId;
   };
 
-  inactiveToolGrants = (connector: ConnectorPermissionTarget): GroupPermissionCapabilityRef[] => {
-    if (!connector.personal && !isPortableGrant(connector.id)) return [];
-    const assignable = new SvelteSet(connector.capabilities.filter((item) => item.kind === 'tool').map((item) => item.key));
+  inactiveCapabilityGrants = (connector: ConnectorPermissionTarget): GroupPermissionCapabilityRef[] => {
+    if (!connector.personal && !isSdkGrant(connector.id)) return [];
+    const assignable = new SvelteSet(connector.capabilities.map(({ kind, key }) =>
+      capabilityPermissionId({ connectorId: connector.id, kind, key })));
     return (this.selectedPermissionSet?.capabilities ?? []).filter((item) =>
-      item.connectorId === connector.id && item.kind === 'tool' && !assignable.has(item.key)
+      item.connectorId === connector.id && (!connector.personal || item.kind === 'tool') && !assignable.has(capabilityPermissionId(item))
     );
   };
 
   grantedCapabilityCount = (connectorId: string): number => {
-    if (this.grantsEveryTool(connectorId)) {
-      return this.connectors.find((connector) => connector.id === connectorId)?.capabilities.length ?? 0;
-    }
     return this.grantedCapabilityCounts.get(connectorId) ?? 0;
   };
 
@@ -641,18 +641,9 @@ export class GroupPermissionsState {
       if (ids.size !== refs.length || refs.some((ref) => !assignable.has(capabilityPermissionId(ref)))) return;
     }
     const draft = permissionSetForStaging(this.pageData, this.selectedGroupId);
-    if (connector && this.grantsEveryTool(connectorId) &&
-      connector.capabilities.some(({ kind, key }) => ids.has(capabilityPermissionId({ connectorId, kind, key })))) {
-      if (checked) return;
-      setConnectorAccess(draft, connectorId, false);
-      draft.capabilities = draft.capabilities.filter((entry) => entry.connectorId !== connectorId);
-      for (const { kind, key } of connector.capabilities) {
-        draft.capabilities.push({ connectorId, kind, key });
-      }
-    }
     draft.capabilities = draft.capabilities.filter((entry) => !ids.has(capabilityPermissionId(entry)));
     if (checked) draft.capabilities.push(...refs);
-    if (!connector?.personal && !isPortableGrant(connectorId)) {
+    if (!connector?.personal && !isSdkGrant(connectorId)) {
       setConnectorAccess(draft, connectorId, draft.capabilities.some((entry) => entry.connectorId === connectorId));
     }
     this.pageData = withStagedPermissionSet(this.pageData, draft);
@@ -662,18 +653,11 @@ export class GroupPermissionsState {
     this.setCapabilityPermission({ connectorId: tool.connectorId, kind: 'tool', key: tool.operationName }, checked);
   };
 
-  grantsEveryTool = (connectorId: string): boolean =>
-    isPortableGrant(connectorId) && this.selectedConnectorIds.has(connectorId);
+  connectorIsGranted = (connectorId: string): boolean =>
+    isSdkGrant(connectorId) ? this.grantedCapabilityCounts.has(connectorId) : this.selectedConnectorIds.has(connectorId);
 
-  connectorIsGranted = (connectorId: string): boolean => {
-    return this.selectedConnectorIds.has(connectorId) ||
-      (isPortableGrant(connectorId) && this.grantedCapabilityCounts.has(connectorId));
-  };
-
-  capabilityIsGranted = (capability: GroupPermissionCapabilityRef): boolean => {
-    return (capability.kind === 'tool' && this.grantsEveryTool(capability.connectorId)) ||
-      this.selectedCapabilityIds.has(capabilityPermissionId(capability));
-  };
+  capabilityIsGranted = (capability: GroupPermissionCapabilityRef): boolean =>
+    this.selectedCapabilityIds.has(capabilityPermissionId(capability));
 
   toolIsGranted = (tool: GroupPermissionToolRef): boolean => {
     return this.capabilityIsGranted({ connectorId: tool.connectorId, kind: 'tool', key: tool.operationName });

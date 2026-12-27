@@ -169,7 +169,8 @@ def test_read_schemas_exclude_patterns_references_and_nested_constraints(
 
 
 @pytest.mark.parametrize("template", [
-    "DOCS://records", "docs://", "docs://user@records", "docs://records:443", "docs://récords", "docs://records/",
+    "DOCS://records", "docs://", "docs://.", "docs://../item", "docs://user@records", "docs://records:443",
+    "docs://récords", "docs://records/",
     "docs://records//item", "docs://records/.", "docs://records/..", "docs://records/%2e", "docs://records/a\\b",
     "docs://records/x?", "docs://records/x#", "docs://records/x\n", "docs://records/x y", "docs://records/ü",
 ])

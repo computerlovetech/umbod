@@ -338,12 +338,12 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
                     prompts.append(self._materialize_prompt(entry.connector_id, entry.capability))
             return prompts
 
-    async def native_capability_projection(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
+    async def downstream_capability_projection(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
         await self.reconcile_runtime()
         snapshot = self._discovery_runtime.capture()
         self._signals.tool_inventory_observed.send(shared_tool_inventory(snapshot.records))
         catalogs = await self._eligible_catalogs(snapshot)
-        return DownstreamCapabilityIndex(catalogs).native_projection()
+        return DownstreamCapabilityIndex(catalogs).downstream_projection()
 
     async def is_eligible(self, connector_id: str, operation_name: str) -> bool:
         if self._active_scope() and self._active_scope() != connector_id:

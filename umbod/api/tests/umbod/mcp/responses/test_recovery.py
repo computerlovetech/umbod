@@ -92,7 +92,7 @@ def test_admin_apply_inspects_the_affected_target_before_retry(
 
 
 @pytest.mark.parametrize("field, guidance", [
-    ("delete_portable_target_binding", "Never retry deletion automatically"),
+    ("delete_sdk_target_binding", "Never retry deletion automatically"),
     ("proposal", "recover_setup"),
 ])
 @pytest.mark.parametrize("state", [OperationState.UNKNOWN, OperationState.COMPLETED])

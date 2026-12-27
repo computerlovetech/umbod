@@ -107,7 +107,7 @@ class PersonalToolPolicyStoreService:
             expected = ToolCatalogSnapshot(connector_id=previous.connector_id, discovered_at=previous.approved_at, tools=previous.tools)
             if catalog is not None and ToolCatalogSnapshot.model_validate(catalog.snapshot) == expected:
                 return PersonalToolPolicyReplacement(policy=previous, changed_tools=(), revoked_grants=()), False
-        identities = list(command.native_identities)
+        identities: list[PublicToolIdentity] = []
         identities.extend(PublicToolIdentity(connector_id=command.connector_id, tool_name_prefix=definition.tool_name_prefix, operation_name=tool.identity.downstream_name) for tool in command.tools)
         for other in await session.find_many(CONNECTOR_DEFINITION_TABLE, _query(NoFilter())):
             if other.connector_id == command.connector_id:

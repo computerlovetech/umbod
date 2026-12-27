@@ -7,31 +7,31 @@ import pytest
 from connector import check_configuration, connector, list_users, send_message
 from pydantic_monty import AsyncMonty
 from umbod.config import InMemoryConnectorStoreConfig
-from umbod.core.connectors.portable import PortableExecutionError
-from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
-from umbod.core.connectors.portable.draft_validation.models import ValidatedSource
-from umbod.core.connectors.portable.drafts import (
+from umbod.core.connectors.sdk import SdkExecutionError
+from umbod.core.connectors.sdk.draft_validation import SdkDraftValidation
+from umbod.core.connectors.sdk.draft_validation.models import ValidatedSource
+from umbod.core.connectors.sdk.drafts import (
     AdministratorDraftAuthor,
     DatabaseDraftStore,
     DraftAuthor,
-    PortableConnectorDrafts,
+    SdkConnectorDrafts,
 )
-from umbod.core.connectors.portable.managed import (
+from umbod.core.connectors.sdk.managed import (
     DatabaseManagedConnectorStore,
     ManagedHttpTargetDeclaration,
-    PortableConnectorSubmit,
+    SdkConnectorSubmit,
 )
-from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
-from umbod.core.connectors.portable.managed.pinned_source import (
-    DatabasePinnedPortableSourceReader,
+from umbod.core.connectors.sdk.managed.http_inventory import HTTP_INVENTORY
+from umbod.core.connectors.sdk.managed.pinned_source import (
+    DatabasePinnedSdkSourceReader,
 )
-from umbod.core.connectors.portable.targets import HttpBinding
+from umbod.core.connectors.sdk.targets import HttpBinding
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
-from umbod.infrastructure.portable_connectors import (
+from umbod.infrastructure.sdk_connectors import (
     MontyDraftSourceValidator,
-    portable_sdk_mount,
+    sdk_mount,
 )
-from umbod.infrastructure.portable_connectors.offline import open_portable_tool_runtime
+from umbod.infrastructure.sdk_connectors.offline import open_sdk_tool_runtime
 from umbod_sdk.connectors.api.http import (
     HttpPostRequest,
     HttpRequest,
@@ -123,10 +123,10 @@ async def test_list_users_requests_one_page_with_opaque_cursor(source: str, mont
     cursor = "previous+/="
 
     if monty:
-        async with open_portable_tool_runtime() as runtime:
+        async with open_sdk_tool_runtime() as runtime:
             prepared = await runtime.prepare(source)
             result = await runtime.invoke_tool(
-                prepared, "list_users", _CONFIG, {"cursor": cursor}, HttpBinding(_ALLOWED_TARGETS, transport),
+                prepared, "list_users", _CONFIG, {"cursor": cursor}, HttpBinding(_ALLOWED_TARGETS, transport, {"slack": "https://slack.com"}),
             )
     else:
         result = await list_users(configuration=_CONFIG, context=_context(transport), cursor=cursor)
@@ -145,10 +145,10 @@ async def test_send_message_posts_plain_text_once_and_returns_slack_channel_and_
     text = "Hello *team* & <!here>"
 
     if monty:
-        async with open_portable_tool_runtime() as runtime:
+        async with open_sdk_tool_runtime() as runtime:
             prepared = await runtime.prepare(source)
             result = await runtime.invoke_tool(
-                prepared, "send_message", _CONFIG, {"text": text}, HttpBinding(_ALLOWED_TARGETS, transport),
+                prepared, "send_message", _CONFIG, {"text": text}, HttpBinding(_ALLOWED_TARGETS, transport, {"slack": "https://slack.com"}),
             )
     else:
         result = await send_message(configuration=_CONFIG, context=_context(transport), text=text)
@@ -230,10 +230,10 @@ async def test_largest_accepted_cursor_can_be_sent_back_even_with_multibyte_text
 async def test_monty_send_message_preserves_unknown_delivery_without_retry(source: str) -> None:
     transport = RecordingTransport(TimeoutError("private upstream details"))
 
-    async with open_portable_tool_runtime() as runtime:
+    async with open_sdk_tool_runtime() as runtime:
         prepared = await runtime.prepare(source)
         result = await runtime.invoke_tool(
-            prepared, "send_message", _CONFIG, {"text": "Hello"}, HttpBinding(_ALLOWED_TARGETS, transport),
+            prepared, "send_message", _CONFIG, {"text": "Hello"}, HttpBinding(_ALLOWED_TARGETS, transport, {"slack": "https://slack.com"}),
         )
 
     assert result == {"error": "outcome_unknown"}
@@ -242,7 +242,7 @@ async def test_monty_send_message_preserves_unknown_delivery_without_retry(sourc
 
 async def test_monty_checks_configuration_and_rejects_extra_public_inputs(source: str) -> None:
     transport = RecordingTransport(TimeoutError())
-    async with open_portable_tool_runtime() as runtime:
+    async with open_sdk_tool_runtime() as runtime:
         prepared = await runtime.prepare(source)
         assert prepared.manifest == loads(dumps(connector.manifest()))
         assert (await runtime.check_configuration(prepared, _CONFIG)).valid
@@ -251,13 +251,13 @@ async def test_monty_checks_configuration_and_rejects_extra_public_inputs(source
         assert rejected.field_messages == {
             "channel": "Enter a Slack channel ID starting with C or G, followed by capital letters or digits.",
         }
-        with pytest.raises(PortableExecutionError, match="Invalid portable configuration"):
+        with pytest.raises(SdkExecutionError, match="Invalid SDK configuration"):
             await runtime.check_configuration(prepared, {**_CONFIG, "extra": "x"})
-        with pytest.raises(PortableExecutionError, match="Invalid portable tool arguments"):
-            await runtime.invoke_tool(prepared, "list_users", _CONFIG, {"limit": 201}, HttpBinding(_ALLOWED_TARGETS, transport))
-        with pytest.raises(PortableExecutionError, match="Invalid portable tool arguments"):
+        with pytest.raises(SdkExecutionError, match="Invalid SDK tool arguments"):
+            await runtime.invoke_tool(prepared, "list_users", _CONFIG, {"limit": 201}, HttpBinding(_ALLOWED_TARGETS, transport, {"slack": "https://slack.com"}))
+        with pytest.raises(SdkExecutionError, match="Invalid SDK tool arguments"):
             await runtime.invoke_tool(
-                prepared, "send_message", _CONFIG, {"text": "Hello", "channel": "G0123456789"}, HttpBinding(_ALLOWED_TARGETS, transport),
+                prepared, "send_message", _CONFIG, {"text": "Hello", "channel": "G0123456789"}, HttpBinding(_ALLOWED_TARGETS, transport, {"slack": "https://slack.com"}),
             )
     assert not transport.requests
 
@@ -267,22 +267,22 @@ async def test_local_draft_validation_and_submission_pin_inactive_slack_target(s
     try:
         await persistence.readiness.ensure_ready()
         database = persistence.database
-        drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
+        drafts = SdkConnectorDrafts(DatabaseDraftStore(database))
         author = AdministratorDraftAuthor(DraftAuthor("https://issuer.example", "offline-admin"))
         revision = await drafts.create(author, source)
-        with portable_sdk_mount() as mount:
+        with sdk_mount() as mount:
             async with AsyncMonty(max_processes=1) as pool:
                 validator = MontyDraftSourceValidator(pool, mount, 8)
-                validation = PortableDraftValidation(drafts, validator, max_concurrent_validations=1)
+                validation = SdkDraftValidation(drafts, validator, max_concurrent_validations=1)
                 report = await validation.validate_revision(author, revision.draft_id, revision.revision_id)
                 assert isinstance(report.outcome, ValidatedSource), report.outcome
                 assert report.outcome.manifest.manifest_version == 2
                 assert report.outcome.manifest.http_targets == connector.manifest()["http_targets"]
-                service = PortableConnectorSubmit(drafts, lambda: validation, DatabaseManagedConnectorStore(database))
+                service = SdkConnectorSubmit(drafts, lambda: validation, DatabaseManagedConnectorStore(database))
                 receipt = await service.submit(author, revision.draft_id, revision.revision_id)
         assert receipt.status == "inactive"
         assert receipt.revision_id == revision.revision_id
-        pinned = await DatabasePinnedPortableSourceReader(database).read_pinned_bundle(receipt.connector_id)
+        pinned = await DatabasePinnedSdkSourceReader(database).read_pinned_bundle(receipt.connector_id)
         assert pinned.source.source == source
         assert pinned.targets.for_kind(HTTP_INVENTORY).declarations == (ManagedHttpTargetDeclaration(
             target_id="slack", description=connector.manifest()["http_targets"]["slack"],

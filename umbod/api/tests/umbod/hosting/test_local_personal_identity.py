@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastapi import Request
@@ -21,10 +20,7 @@ class AcceptingVerifier:
 
 
 @pytest.fixture
-def local_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def local_settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         admin_authentication={
@@ -40,7 +36,7 @@ def local_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig
 
 @pytest.fixture
 def local_client(local_settings: AppConfig) -> Iterator[TestClient]:
-    app = create_rest_app(local_settings, connector_registrations=[], admin_verifier=None, oauth_service=None)
+    app = create_rest_app(local_settings, admin_verifier=None, oauth_service=None)
     personal_app = next(route.app for route in app.routes if getattr(route, "path", "") == "/api/me")
 
     @personal_app.get("/identity")
@@ -77,13 +73,13 @@ def test_local_personal_api_uses_configured_identity_only(local_client: TestClie
 
 
 def test_supplied_personal_verifier_remains_strict_for_missing_token(local_settings: AppConfig) -> None:
-    app = create_rest_app(local_settings, connector_registrations=[], admin_verifier=None, oauth_service=None, user_verifier=AcceptingVerifier())
+    app = create_rest_app(local_settings, admin_verifier=None, oauth_service=None, user_verifier=AcceptingVerifier())
     with TestClient(app) as client:
         assert client.get("/api/me/connectors/mcp").status_code == 401
 
 
 def test_supplied_admin_verifier_does_not_control_local_personal_identity(local_settings: AppConfig) -> None:
-    app = create_rest_app(local_settings, connector_registrations=[], admin_verifier=AcceptingVerifier(), oauth_service=None)
+    app = create_rest_app(local_settings, admin_verifier=AcceptingVerifier(), oauth_service=None)
     with TestClient(app) as client:
         assert client.get("/api/me/connectors/mcp").status_code == 200
         assert client.get("/api/admin/groups").status_code == 403
@@ -107,7 +103,7 @@ def test_supplied_admin_verifier_does_not_control_local_personal_identity(local_
 def test_local_identity_policy_fails_closed(local_settings: AppConfig, section: str, updates: dict[str, object]) -> None:
     settings = local_settings.model_copy(update={section: getattr(local_settings, section).model_copy(update=updates)})
     assert not local_personal_identity_enabled(personal_identity_policy_from_app_config(settings))
-    app = create_rest_app(settings, connector_registrations=[], admin_verifier=None, oauth_service=None)
+    app = create_rest_app(settings, admin_verifier=None, oauth_service=None)
     with TestClient(app) as client:
         expected_status = (
             403 if section == "personal_connections" and settings.personal_connections.enabled

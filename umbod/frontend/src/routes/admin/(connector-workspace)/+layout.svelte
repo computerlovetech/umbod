@@ -18,7 +18,7 @@
 
 <SubpageContainer headingId="mcp-workspace-heading" title="Connectors">
   {#snippet actions()}
-    <AddConnector state={addConnector} unifiedRows={active?.kind === 'portable' ? active.items : page.data.unifiedRows} unavailableKinds={page.data.unavailableKinds} />
+    <AddConnector state={addConnector} unifiedRows={active?.kind === 'sdk' ? active.items : page.data.unifiedRows} unavailableKinds={page.data.unavailableKinds} />
   {/snippet}
   <ConnectorWorkspaceFrame {active} unifiedRows={page.data.unifiedRows} unavailableKinds={page.data.unavailableKinds} {capability} detail={children} />
 </SubpageContainer>

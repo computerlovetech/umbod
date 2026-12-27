@@ -5,7 +5,7 @@ from typing import Literal, Protocol
 from umbod.core.capabilities.domain import CapabilityKind
 
 
-ActivationConnectorKind = Literal["native", "downstream_mcp", "portable"]
+ActivationConnectorKind = Literal["downstream_mcp", "sdk"]
 
 
 class ActivationStatus(str, Enum):

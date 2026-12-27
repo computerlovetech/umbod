@@ -25,7 +25,7 @@ async def test_unavailable_personal_namespace_blocks_normalized_shared_collision
     execution = await execution_case(runtime_case)
     execution.contexts.contexts.clear()
     await _prefix(runtime_case, "personal", personal_prefix)
-    await install_shared_alias(runtime_case, True)
+    await install_shared_alias(runtime_case.bundle, runtime_case.query.now, True, "read")
     await _prefix(runtime_case, "shared", shared_prefix)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     name = mangle_public_tool_name(shared_prefix, "read")
@@ -37,20 +37,20 @@ async def test_unavailable_personal_namespace_blocks_normalized_shared_collision
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("personal_prefix", "native_prefix"), (("Personal-tools", "Personal_tools"), ("__Personal", "Personal"), ("Personal", "Personal_read")))
-async def test_unavailable_personal_namespace_blocks_normalized_native_collisions(runtime_case: RuntimeCase, personal_prefix: str, native_prefix: str) -> None:
+@pytest.mark.parametrize(("personal_prefix", "local_prefix"), (("Personal-tools", "Personal_tools"), ("__Personal", "Personal"), ("Personal", "Personal_read")))
+async def test_unavailable_personal_namespace_blocks_normalized_local_collisions(runtime_case: RuntimeCase, personal_prefix: str, local_prefix: str) -> None:
     execution = await execution_case(runtime_case)
     execution.contexts.contexts.clear()
     await _prefix(runtime_case, "personal", personal_prefix)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
-    public = FastMCP("normalized-native", providers=[provider], middleware=[PersonalToolReservationMiddleware(provider)])
-    name = mangle_public_tool_name(native_prefix, "read")
+    public = FastMCP("normalized-local", providers=[provider], middleware=[PersonalToolReservationMiddleware(provider)])
+    name = mangle_public_tool_name(local_prefix, "read")
     calls: list[str] = []
 
     @public.tool(name=name)
     def alternate() -> str:
-        calls.append("native")
-        return "native"
+        calls.append("local")
+        return "local"
 
     async with Client(public) as client:
         assert name not in {tool.name for tool in await client.list_tools()}

@@ -1,7 +1,6 @@
 from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -48,11 +47,7 @@ class CatalogueVerifier:
 
 @pytest.fixture
 def catalogue_http(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[tuple[TestClient, ConnectorApiDependencyFactories, QueryCounts]]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -61,7 +56,7 @@ def catalogue_http(
     )
     counts = QueryCounts()
     runtime = CountingRuntime(create_inmemory_runtime(), counts)
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     root = create_app_with_dependency_factories(factories, user_verifier=CatalogueVerifier())
     with TestClient(root, headers={"Authorization": "Bearer reader"}) as client:
         yield client, factories, counts

@@ -52,7 +52,7 @@ export default defineConfig(
           message: 'Use #lib/ for cross-folder imports so component boundaries are explicit.',
         },
         {
-          regex: String.raw`^(?:\$app/(?!types$)|(?:#lib|\$lib|src/lib)/(?!(?:styles/|components/(?:${allowed})/${layer === 'domains' ? '|portable-http\\.js$' : ''})))`,
+          regex: String.raw`^(?:\$app/(?!types$)|(?:#lib|\$lib|src/lib)/(?!(?:styles/|components/(?:${allowed})/${layer === 'domains' ? '|sdk-http\\.js$' : ''})))`,
           message: `${layer} may use ${allowed.split('|').join(', ')} and shared styles. Supply actor data and actions through props.`,
         },
       ],

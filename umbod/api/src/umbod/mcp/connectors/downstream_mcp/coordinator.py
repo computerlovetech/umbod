@@ -2,7 +2,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from umbod.core.activation import ActivationStore
-from umbod.core.capabilities.tools.names import PublicToolIdentitySource
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUnitOfWork
 from umbod.core.connectors.downstream_mcp.probe import DownstreamDiscovery
 from umbod.core.connectors.downstream_mcp.refresh import ConnectorRefreshJob
@@ -13,8 +12,8 @@ from umbod.core.signals import SignalPublisher
 
 from .capability_notifications import (
     CapabilityListChangeNotifier,
-    NativeCapabilityChangeMonitor,
-    NativeCapabilityProjection,
+    DownstreamCapabilityChangeMonitor,
+    DownstreamCapabilityProjection,
 )
 from .catalog_reconciliation import NotifyingDiscoveryCommitter
 from .discovery_execution import (
@@ -60,10 +59,9 @@ class DownstreamDiscoveryStores:
 class DownstreamDiscoveryAdapters:
     discovery: DownstreamDiscovery
     notifier: CapabilityListChangeNotifier
-    native_capabilities: NativeCapabilityProjection
+    downstream_capabilities: DownstreamCapabilityProjection
     monotonic_clock: Callable[[], float]
     random_source: Callable[[], float]
-    identity_source: PublicToolIdentitySource
     application_failures: SignalPublisher[ApplicationFailure]
 
 
@@ -72,7 +70,7 @@ class DownstreamDiscoveryComponents:
     runner: PeriodicDiscoveryRunner
     configured_refresher: ConfiguredConnectorRefresher
     connector_refresher: BoundedConnectorDiscoveryRefresher
-    native_monitor: NativeCapabilityChangeMonitor
+    downstream_monitor: DownstreamCapabilityChangeMonitor
 
 
 class DownstreamDiscoveryCoordinator:
@@ -91,11 +89,11 @@ class DownstreamDiscoveryCoordinator:
     async def refresh_connector(self, connector_id: str) -> None:
         await self._components.connector_refresher.refresh(connector_id, force=True)
 
-    async def initialize_native_capabilities(self) -> None:
-        await self._components.native_monitor.initialize()
+    async def initialize_downstream_capabilities(self) -> None:
+        await self._components.downstream_monitor.initialize()
 
-    async def reconcile_native_capabilities(self) -> None:
-        await self._components.native_monitor.reconcile()
+    async def reconcile_downstream_capabilities(self) -> None:
+        await self._components.downstream_monitor.reconcile()
 
 
 def create_downstream_discovery_coordinator(
@@ -104,11 +102,11 @@ def create_downstream_discovery_coordinator(
     options: DownstreamDiscoveryCoordinatorOptions,
 ) -> DownstreamDiscoveryCoordinator:
     schedule = _create_schedule(adapters, options)
-    native_monitor = NativeCapabilityChangeMonitor(adapters.native_capabilities, adapters.notifier)
+    downstream_monitor = DownstreamCapabilityChangeMonitor(adapters.downstream_capabilities, adapters.notifier)
     committer = NotifyingDiscoveryCommitter(
-        stores.unit_of_work, stores.catalogs, stores.activations, stores.publishing, native_monitor,
+        stores.unit_of_work, stores.catalogs, stores.activations, stores.publishing, downstream_monitor,
     )
-    job = ConnectorRefreshJob(adapters.discovery, stores.unit_of_work, committer, adapters.identity_source)
+    job = ConnectorRefreshJob(adapters.discovery, stores.unit_of_work, committer)
     connector_refresher = BoundedConnectorDiscoveryRefresher(
         job, schedule, options.maximum_concurrency, adapters.application_failures,
     )
@@ -124,7 +122,7 @@ def create_downstream_discovery_coordinator(
     )
     return DownstreamDiscoveryCoordinator(
         DownstreamDiscoveryComponents(
-            runner, configured_refresher, connector_refresher, native_monitor
+            runner, configured_refresher, connector_refresher, downstream_monitor
         )
     )
 

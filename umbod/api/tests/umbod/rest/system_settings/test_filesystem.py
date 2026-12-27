@@ -73,14 +73,14 @@ def test_explicit_false_is_shared_across_clients(
 
 
 def test_simulated_admin_reset_uses_startup_deployment_default(
-    availability: None, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("UMBOD_PROFILE", "local")
     monkeypatch.setenv("UMBOD_AUTH", "dev")
     monkeypatch.setenv("UMBOD_REQUIRE_MCP_FILE_DELETION_APPROVAL", "off")
     settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         inherited = client.get(_SETTINGS_PATH).json()
         setting = inherited["settings"][0]
         assert setting["value"] is False
@@ -109,7 +109,7 @@ def test_corrupt_persisted_settings_return_503_without_repair(
     jwt_settings.filesystem.require_mcp_file_deletion_approval = False
     corrupt_document = {_FIELD: "not-a-boolean"}
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime)
 
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         assert client.portal is not None
@@ -149,7 +149,7 @@ def test_request_time_readiness_failure_is_sanitized(
     failure: Exception,
 ) -> None:
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness(failure))
-    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime)
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
         response = client.request(
             method, _SETTINGS_PATH, json=_patch("token", _RESET), headers=admin_headers
@@ -165,7 +165,7 @@ def test_unexpected_readiness_error_is_not_treated_as_storage_unavailability(
 ) -> None:
     failure = RuntimeError("readiness programming defect")
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness(failure))
-    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime)
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
         with pytest.raises(RuntimeError, match="readiness programming defect"):
             client.get(_SETTINGS_PATH, headers=admin_headers)
@@ -183,9 +183,9 @@ def test_access_denials_precede_validation_and_availability(
     if access != "anonymous":
         headers.update(jwt_headers("caller", "umbod-users" if access == "non-admin" else "umbod-admins"))
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, UnexpectedReadiness())
-    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime)
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
-        for path in ("", "/filesystem", "/filesystem-mcp", "/portable-connectors", "/unknown"):
+        for path in ("", "/filesystem", "/filesystem-mcp", "/sdk-connectors", "/unknown"):
             url = "/api/admin/system-settings" + path
             responses = [client.get(url, headers=headers)]
             if path:
@@ -200,12 +200,12 @@ def test_discovery_and_rejected_namespaces_skip_readiness(
     jwt_settings: APISettings, admin_headers: dict[str, str],
 ) -> None:
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, UnexpectedReadiness())
-    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime)
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
         discovery = client.get("/api/admin/system-settings", headers=admin_headers)
         assert discovery.status_code == 200
         assert discovery.headers["Cache-Control"] == "no-store"
-        assert discovery.json() == {"items": [{"namespace": "filesystem"}, {"namespace": "portable-connectors"}]}
+        assert discovery.json() == {"items": [{"namespace": "filesystem"}, {"namespace": "sdk-connectors"}]}
         body = _patch("token", {"operation": "set", "key": "enabled", "value": False})
         for method in ("GET", "PATCH"):
             unavailable = client.request(method, _MCP_SETTINGS_PATH, headers=admin_headers, json=body)

@@ -82,7 +82,7 @@ async def test_reconciliation_preserves_legacy_identities_and_all_policy_rows(
             CAPABILITY_PERMISSION_TABLE,
             InsertCommand(
                 row=GroupCapabilityPermissionRecord(
-                    group_id=" Mixed ",
+                    grant_id=uuid4().hex, group_id=" Mixed ",
                     connector_id="legacy",
                     capability_kind="tool",
                     capability_key="key",

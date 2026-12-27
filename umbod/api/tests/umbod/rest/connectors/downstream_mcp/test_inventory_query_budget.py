@@ -1,6 +1,5 @@
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import cast
 
 import pytest
@@ -42,10 +41,7 @@ InventoryHttp = tuple[TestClient, DownstreamMcpStores, QueryCounts]
 
 
 @pytest.fixture
-def inventory_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[InventoryHttp]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def inventory_http() -> Iterator[InventoryHttp]:
     settings = AppConfig(
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
@@ -53,7 +49,7 @@ def inventory_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     )
     counts = QueryCounts()
     runtime = CountingRuntime(create_inmemory_runtime(), counts)
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         stores = client.portal.call(get_downstream_stores, factories)
         yield client, stores, counts

@@ -1,0 +1,25 @@
+persistence:
+  enabled: true
+config:
+  profile: production
+  publicOrigins:
+    api: https://umbod-runtime.kind.invalid
+  authentication:
+    mode: auth0
+    oidc:
+      domain: identity.personal-runtime.kind.invalid
+      clientId: kind-client
+      audience: kind-client
+      issuerUrl: https://identity.personal-runtime.kind.invalid/
+core:
+  api:
+    env:
+      UMBOD_MCP_MAXIMUM_UPLOADED_FILE_BYTES: "32"
+  mcp:
+    env:
+      UMBOD_MCP_MAXIMUM_UPLOADED_FILE_BYTES: "32"
+installedConnectors:
+  packages:
+    - name: kind-greeter
+      dist_info: /opt/umbod-connectors/kind-greeter/kind_greeter-1.0.dist-info
+      directories: [greeter, mixed]

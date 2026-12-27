@@ -12,9 +12,8 @@ from umbod.core.connectors.downstream_setup_schema import (
     IDEMPOTENCY_KEY, PURGE_AT, SETUP_ID, SETUPS, Closed, PersonalReview, Proposal, Registration,
     ReplacementIntent, ReplacementProposal, ReviewKey, ReviewRecord, ReviewRow,
 )
-from umbod.core.connectors import native_setup_schema as native
 from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS, SetupFailure, utc_now
-from umbod.core.connectors.portable.setup import schema as portable
+from umbod.core.connectors.sdk.setup import schema as sdk
 from umbod.core.connectors.setup_queries import find_setup, key_in_use, purge_setups
 from umbod.core.persistence import (
     AllFields, Database, DatabaseSession, Equals, Field, NoFilter, PersistenceBusyError,
@@ -369,10 +368,7 @@ class _Reservation:
         return sha256(self.proposal.model_dump_json(exclude_defaults=True).encode()).hexdigest()
 
     async def occupied(self) -> bool:
-        return (
-            await key_in_use(self.session, portable.SETUPS, portable.IDEMPOTENCY_KEY, self.key, self.now)
-            or await key_in_use(self.session, native.SETUPS, native.IDEMPOTENCY_KEY, self.key, self.now)
-        )
+        return await key_in_use(self.session, sdk.SETUPS, sdk.IDEMPOTENCY_KEY, self.key, self.now)
 
     async def insert(self, proposal: Proposal | ReplacementProposal, review: PersonalReview | MISSING) -> ReviewRow:
         record = ReviewRecord(

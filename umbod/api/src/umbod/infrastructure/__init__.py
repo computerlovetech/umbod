@@ -29,21 +29,21 @@ if TYPE_CHECKING:
     )
     from umbod.infrastructure.http import OutboundHttpClientFactory, OutboundHttpClientOptions
     from umbod.infrastructure.http.logging import create_http_log_adapters
-    from umbod.infrastructure.mcp_client.proxy import (
+    from umbod.infrastructure.mcp.client.proxy import (
         DownstreamMcpProxyClient,
         create_proxy_prompt,
         create_proxy_resource,
         create_proxy_template,
         create_proxy_tool,
     )
-    from umbod.infrastructure.mcp_client.shared_composition import (
+    from umbod.infrastructure.mcp.client.shared_composition import (
         DownstreamMcpConnections,
         create_downstream_mcp_client_factory,
         create_downstream_mcp_connections,
         create_downstream_mcp_discovery,
         create_downstream_mcp_probe,
     )
-    from umbod.infrastructure.mcp_oauth.personal_composition import (
+    from umbod.infrastructure.mcp.oauth.personal_composition import (
         SetupProviderFactory,
         create_personal_connector_inventory,
         create_personal_oauth_administration,
@@ -51,10 +51,10 @@ if TYPE_CHECKING:
         personal_callback_policy,
         oauth_correlation,
     )
-    from umbod.infrastructure.mcp_client.personal_composition import create_personal_mcp_transport
-    from umbod.infrastructure.mcp_client.client import is_mcp_client_error
-    from umbod.infrastructure.mcp_endpoint_access import open_anonymous_mcp_initialization
-    from umbod.infrastructure.mcp_registry import open_official_mcp_registry
+    from umbod.infrastructure.mcp.client.personal_composition import create_personal_mcp_transport
+    from umbod.infrastructure.mcp.client.client import is_mcp_client_error
+    from umbod.infrastructure.mcp.endpoint_access import open_anonymous_mcp_initialization
+    from umbod.infrastructure.mcp.registry import open_official_mcp_registry
     from umbod.infrastructure.key_value.encrypted_file import create_encrypted_file_key_value
     from umbod.infrastructure.skills.composition import open_github_skill_reader
     from umbod.infrastructure.skills.github_app_secrets import create_github_app_private_key_store
@@ -69,10 +69,13 @@ if TYPE_CHECKING:
         create_receiver_app_with_registry,
         install_telemetry_receiver,
     )
-    from umbod.infrastructure.portable_connectors import open_portable_draft_validator
-    from umbod.infrastructure.portable_connectors.https import create_bound_portable_https_transport
-    from umbod.infrastructure.portable_connectors.oauth import oauth_token_provider
-    from umbod.infrastructure.portable_connectors.offline import open_portable_tool_runtime
+    from umbod.infrastructure.sdk_connectors import open_sdk_draft_validator
+    from umbod.infrastructure.sdk_connectors.installed_selection import create_installed_connector_input
+    from umbod.infrastructure.sdk_connectors.installed_sources import read_installed_sources, read_project_sources
+    from umbod.infrastructure.sdk_connectors.authenticated_http import SdkHttpBindingFactory
+    from umbod.infrastructure.sdk_connectors.https import create_bound_sdk_https_transport
+    from umbod.infrastructure.sdk_connectors.oauth import oauth_token_provider
+    from umbod.infrastructure.sdk_connectors.offline import open_sdk_tool_runtime
 
     from umbod.infrastructure.key_value import create_inmemory_key_value_driver, create_request_cache
     from umbod.infrastructure.telemetry import (
@@ -188,10 +191,14 @@ __all__ = [
     "create_content_driver",
     "create_namespace_driver",
     "create_filesystem",
-    "create_bound_portable_https_transport",
+    "SdkHttpBindingFactory",
+    "create_bound_sdk_https_transport",
     "oauth_token_provider",
-    "open_portable_draft_validator",
-    "open_portable_tool_runtime",
+    "open_sdk_draft_validator",
+    "create_installed_connector_input",
+    "read_installed_sources",
+    "read_project_sources",
+    "open_sdk_tool_runtime",
 ]
 
 _EXPORTS: dict[str, str] = {
@@ -243,26 +250,26 @@ _EXPORTS: dict[str, str] = {
     "OutboundHttpClientFactory": ".http",
     "OutboundHttpClientOptions": ".http",
     "create_http_log_adapters": ".http.logging",
-    "DownstreamMcpProxyClient": ".mcp_client.proxy",
-    "create_proxy_prompt": ".mcp_client.proxy",
-    "create_proxy_resource": ".mcp_client.proxy",
-    "create_proxy_template": ".mcp_client.proxy",
-    "create_proxy_tool": ".mcp_client.proxy",
-    "DownstreamMcpConnections": ".mcp_client.shared_composition",
-    "create_downstream_mcp_client_factory": ".mcp_client.shared_composition",
-    "create_downstream_mcp_connections": ".mcp_client.shared_composition",
-    "create_downstream_mcp_discovery": ".mcp_client.shared_composition",
-    "create_downstream_mcp_probe": ".mcp_client.shared_composition",
-    "SetupProviderFactory": ".mcp_oauth.personal_composition",
-    "create_personal_connector_inventory": ".mcp_oauth.personal_composition",
-    "create_personal_oauth_administration": ".mcp_oauth.personal_composition",
-    "open_personal_refresh_service": ".mcp_oauth.personal_composition",
-    "personal_callback_policy": ".mcp_oauth.personal_composition",
-    "oauth_correlation": ".mcp_oauth.personal_composition",
-    "create_personal_mcp_transport": ".mcp_client.personal_composition",
-    "is_mcp_client_error": ".mcp_client.client",
-    "open_anonymous_mcp_initialization": ".mcp_endpoint_access",
-    "open_official_mcp_registry": ".mcp_registry",
+    "DownstreamMcpProxyClient": ".mcp.client.proxy",
+    "create_proxy_prompt": ".mcp.client.proxy",
+    "create_proxy_resource": ".mcp.client.proxy",
+    "create_proxy_template": ".mcp.client.proxy",
+    "create_proxy_tool": ".mcp.client.proxy",
+    "DownstreamMcpConnections": ".mcp.client.shared_composition",
+    "create_downstream_mcp_client_factory": ".mcp.client.shared_composition",
+    "create_downstream_mcp_connections": ".mcp.client.shared_composition",
+    "create_downstream_mcp_discovery": ".mcp.client.shared_composition",
+    "create_downstream_mcp_probe": ".mcp.client.shared_composition",
+    "SetupProviderFactory": ".mcp.oauth.personal_composition",
+    "create_personal_connector_inventory": ".mcp.oauth.personal_composition",
+    "create_personal_oauth_administration": ".mcp.oauth.personal_composition",
+    "open_personal_refresh_service": ".mcp.oauth.personal_composition",
+    "personal_callback_policy": ".mcp.oauth.personal_composition",
+    "oauth_correlation": ".mcp.oauth.personal_composition",
+    "create_personal_mcp_transport": ".mcp.client.personal_composition",
+    "is_mcp_client_error": ".mcp.client.client",
+    "open_anonymous_mcp_initialization": ".mcp.endpoint_access",
+    "open_official_mcp_registry": ".mcp.registry",
     "create_encrypted_file_key_value": ".key_value.encrypted_file",
     "create_github_app_private_key_store": ".skills.github_app_secrets",
     "open_github_skill_reader": ".skills.composition",
@@ -273,10 +280,14 @@ _EXPORTS: dict[str, str] = {
     "create_telemetry_app": ".metrics.collector.composition",
     "create_receiver_app_with_registry": ".metrics.collector.composition",
     "install_telemetry_receiver": ".metrics.collector.composition",
-    "create_bound_portable_https_transport": ".portable_connectors.https",
-    "oauth_token_provider": ".portable_connectors.oauth",
-    "open_portable_draft_validator": ".portable_connectors",
-    "open_portable_tool_runtime": ".portable_connectors.offline",
+    "SdkHttpBindingFactory": ".sdk_connectors.authenticated_http",
+    "create_bound_sdk_https_transport": ".sdk_connectors.https",
+    "oauth_token_provider": ".sdk_connectors.oauth",
+    "open_sdk_draft_validator": ".sdk_connectors",
+    "create_installed_connector_input": ".sdk_connectors.installed_selection",
+    "read_installed_sources": ".sdk_connectors.installed_sources",
+    "read_project_sources": ".sdk_connectors.installed_sources",
+    "open_sdk_tool_runtime": ".sdk_connectors.offline",
 }
 
 

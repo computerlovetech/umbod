@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -28,22 +27,11 @@ def filesystem_persistence_config() -> InMemoryConnectorStoreConfig:
     return InMemoryConnectorStoreConfig()
 
 
-@pytest.fixture(scope="session")
-def filesystem_deployment_configuration(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    path = tmp_path_factory.mktemp("filesystem-deployment") / "deployment.json"
-    path.write_text('{"connectors": []}', encoding="utf-8")
-    return path
-
-
 @pytest.fixture
 def filesystem_settings(
-    filesystem_deployment_configuration: Path, monkeypatch: pytest.MonkeyPatch,
     filesystem_upload_max_bytes: int, filesystem_persistence_config: PersistenceConfig,
     filesystem_personal_enabled: bool,
 ) -> AppConfig:
-    monkeypatch.setenv(
-        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(filesystem_deployment_configuration),
-    )
     return AppConfig(
         rest={"metrics_enabled": False},
         filesystem={"upload_max_bytes": filesystem_upload_max_bytes},
@@ -79,6 +67,6 @@ def filesystem_http(filesystem_unseeded_http: FilesystemHttp) -> SeededFilesyste
 
 @pytest.fixture
 def filesystem_full_http(filesystem_settings: AppConfig) -> Iterator[FilesystemHttp]:
-    root = create_app(filesystem_settings, [], user_verifier=AcceptedTestVerifier())
+    root = create_app(filesystem_settings, user_verifier=AcceptedTestVerifier())
     with filesystem_client(root) as http:
         yield http

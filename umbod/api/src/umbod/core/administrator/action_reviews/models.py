@@ -7,13 +7,14 @@ from pydantic import MISSING, AwareDatetime, Field, UUID4, field_validator, mode
 
 from umbod.core.administrator.connectors.deletion import DeletableKind, PreparedConnectorDeletion
 from umbod.core.administrator.human_interaction import Mechanism
-from umbod.core.administrator.models import AdministratorModel, PortableReference
-from umbod.core.connectors.portable.managed.binding_batch import PreparedBindingBatch
-from umbod.core.connectors.portable.managed.binding_deletion import (
+from umbod.core.administrator.models import AdministratorModel, SdkReference
+from umbod.core.connectors.sdk.managed.binding_batch import PreparedBindingBatch
+from umbod.core.connectors.sdk.managed.binding_deletion import (
     HTTP_REMOVAL_CONSEQUENCE, BindingFailure, PreparedBindingDeletion,
 )
 from umbod.core.filesystem.namespaces import NamespaceDeletionCode, PreparedNamespaceDeletion
 from umbod.core.groups import GroupDeletionCode, GroupRevision, PreparedGroupDeletion
+from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.skills.configuration import ConfigurationVersion
 from umbod.core.skills.deletion import SourceDeletionFailure, SourceDeletionTarget
 from umbod.core.system_settings.ports import SettingsNotConfigured
@@ -180,7 +181,7 @@ class BindingTarget(AdministratorModel):
 
 
 class BindingReviewTarget(AdministratorModel):
-    connector: PortableReference
+    connector: SdkReference
     target: BindingTarget
     active_revision_id: UUID
     binding_version: UUID
@@ -188,14 +189,14 @@ class BindingReviewTarget(AdministratorModel):
     @classmethod
     def from_prepared(cls, target: PreparedBindingDeletion) -> Self:
         return cls(
-            connector=PortableReference(connector_kind="portable", connector_id=f"portable:{target.connector_id}"),
+            connector=SdkReference(connector_kind="sdk", connector_id=sdk_permission_id(target.connector_id)),
             target=BindingTarget(kind="http", target_id=target.target_id),
             active_revision_id=target.active_revision_id, binding_version=target.version,
         )
 
 
 class BindingReceipt(_ConfirmedDeletion):
-    connector: PortableReference
+    connector: SdkReference
     target: BindingTarget
 
 
@@ -263,13 +264,13 @@ class _BindingState(_CheckedOutcome):
 
 
 class BindingReview(_BindingState):
-    operation: Literal["delete_portable_target_binding"]
+    operation: Literal["delete_sdk_target_binding"]
     target: BindingReviewTarget
     receipt: BindingReceipt | None
 
 
 class BindingBatchReview(_BindingState):
-    operation: Literal["save_portable_bindings"]
+    operation: Literal["save_sdk_bindings"]
     mechanism: Literal["browser_review"]
     target: BindingBatchTarget
     receipt: BindingBatchReceipt | None
@@ -297,6 +298,21 @@ class Reservation:
     created: bool
 
 
+def _binding_consequences(target: PreparedBindingDeletion | PreparedBindingBatch) -> tuple[str, ...]:
+    effects: list[str] = []
+    if isinstance(target, PreparedBindingBatch):
+        if target.settings == "replace":
+            effects.append("This replaces the connector settings with the reviewed values.")
+        if target.updated:
+            effects.append("This saves or replaces the selected HTTP destinations and authentication.")
+    if isinstance(target, PreparedBindingDeletion) or target.removed:
+        effects.extend((
+            HTTP_REMOVAL_CONSEQUENCE,
+            "The connector will not be ready until all removed bindings are configured again.",
+        ))
+    return (*effects, "Target declarations and publication are unchanged.")
+
+
 def consequences(target: PreparedAction | PreparedBindingBatch) -> tuple[str, ...]:
     if isinstance(target, PreparedMappingReset):
         return (
@@ -304,11 +320,7 @@ def consequences(target: PreparedAction | PreparedBindingBatch) -> tuple[str, ..
             "Users may lose access granted through mapped groups. Groups, grants and administrator membership are unchanged.",
         )
     if isinstance(target, (PreparedBindingDeletion, PreparedBindingBatch)):
-        return (
-            HTTP_REMOVAL_CONSEQUENCE,
-            "The connector will not be ready until all removed bindings are configured again.",
-            "Target declarations, publication and other unchanged settings are retained.",
-        )
+        return _binding_consequences(target)
     if isinstance(target, PreparedGroupDeletion):
         return (
             "This permanently deletes the Umbod group and its group exposure overrides.",
@@ -321,7 +333,7 @@ def consequences(target: PreparedAction | PreparedBindingBatch) -> tuple[str, ..
             "This permanently deletes the source configuration, pending preview, published snapshot and skill grants.",
             "Users lose access to these skills. Upstream content and saved connections are unchanged.",
         )
-    if target.connector_kind == "portable":
+    if target.connector_kind == "sdk":
         effect = "This removes the managed deployment, HTTP bindings and saved authentication, not the source draft."
     elif target.personal:
         effect = "This removes all users’ saved connections, credentials and personal tool settings for this connector."

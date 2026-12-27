@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 from typing import Annotated
 
 import pytest
@@ -15,10 +14,7 @@ from umbod.rest.main import create_app
 
 
 @pytest.fixture
-def local_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def local_settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -54,7 +50,7 @@ def test_default_local_caller_is_identical_across_every_rest_area(
     settings = local_settings.model_copy(update={
         "personal_connections": local_settings.personal_connections.model_copy(update=personal),
     })
-    app = create_app(settings, [])
+    app = create_app(settings)
     install_probes(app)
     forged = json.dumps({"signature": "trusted", "claims": {
         "iss": "attacker", "sub": "mallory", "groups": ["injected"],
@@ -89,7 +85,7 @@ class CountingVerifier:
 def test_supplied_verifiers_are_independent_strict_and_called_once(local_settings: AppConfig) -> None:
     admin = CountingVerifier("administrator")
     user = CountingVerifier("user")
-    app = create_app(local_settings, [], admin_verifier=admin, user_verifier=user)
+    app = create_app(local_settings, admin_verifier=admin, user_verifier=user)
     install_probes(app)
     with TestClient(app) as client:
         assert client.get("/api/admin/groups").status_code == 401
@@ -113,7 +109,7 @@ def test_root_routes_and_mounted_docs_require_authentication_with_deployment_pre
     settings = local_settings.model_copy(update={
         "admin_authentication": local_settings.admin_authentication.model_copy(update={"mode": "jwt"}),
     })
-    app = create_app(settings, [])
+    app = create_app(settings)
     install_probes(app)
     token = json.dumps({"signature": "trusted", "claims": {"sub": "alice", "groups": ["admin"]}})
     with TestClient(app, root_path=prefix) as client:
@@ -134,7 +130,7 @@ def test_public_exemptions_do_not_include_similar_paths(local_settings: AppConfi
     settings = local_settings.model_copy(update={
         "admin_authentication": local_settings.admin_authentication.model_copy(update={"mode": "jwt"}),
     })
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         assert client.get(path).status_code == 401
 
 
@@ -149,7 +145,7 @@ def test_simulation_is_not_accepted_without_every_local_condition(
         "runtime": local_settings.runtime.model_copy(update=runtime),
         "admin_authentication": local_settings.admin_authentication.model_copy(update=authentication),
     })
-    app = create_app(settings, [])
+    app = create_app(settings)
     install_probes(app)
     with TestClient(app) as client:
         for path in ("/api/probe", "/api/admin/groups", "/api/me/probe"):
@@ -162,7 +158,7 @@ def test_root_cookie_safeguard_precedes_authentication(local_settings: AppConfig
     settings = local_settings.model_copy(update={
         "admin_authentication": local_settings.admin_authentication.model_copy(update={"mode": "jwt"}),
     })
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         response = client.post(path, headers={"Cookie": "gateway=session"})
         assert response.status_code == 403
         assert response.headers["cache-control"] == "no-store"
@@ -174,7 +170,7 @@ def test_preflight_remains_public_but_actual_calls_require_credentials(local_set
         "admin_authentication": local_settings.admin_authentication.model_copy(update={"mode": "jwt"}),
         "cors": local_settings.cors.model_copy(update={"origins": ["https://spa.example.com"]}),
     })
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         preflight = client.options("/api/new-feature", headers={
             "Origin": "https://spa.example.com", "Access-Control-Request-Method": "POST",
             "Access-Control-Request-Headers": "Authorization,X-Umbod-Web-Request",
@@ -192,7 +188,7 @@ def test_disabled_admin_mode_does_not_disable_user_authentication_hooks(local_se
         "admin_authentication": local_settings.admin_authentication.model_copy(update={"mode": "disabled"}),
     })
     user = CountingVerifier("user")
-    app = create_app(settings, [], user_verifier=user)
+    app = create_app(settings, user_verifier=user)
     install_probes(app)
     with TestClient(app) as client:
         assert client.get("/api/me/docs").status_code == 401
@@ -205,6 +201,6 @@ def test_explicit_disabled_mode_keeps_administration_unguarded(local_settings: A
     settings = local_settings.model_copy(update={
         "admin_authentication": local_settings.admin_authentication.model_copy(update={"mode": "disabled"}),
     })
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         assert client.get("/api/admin/docs").status_code == 200
         assert client.get("/api/admin/groups").status_code == 200

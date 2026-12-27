@@ -6,9 +6,6 @@ from umbod.core.capabilities.descriptions.stores.service import ConnectorCapabil
 from umbod.core.capabilities.descriptions.factories import (
     ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory as InfrastructureConnectorCapabilityDescriptionOverrideStoreFactory,
 )
-from umbod.core.configuration.persistence.factories import (
-    create_encrypted_connector_configuration_store,
-)
 from umbod.core.publishing.factories import (
     ConfiguredConnectorPublishingStoreFactory as InfrastructureConnectorPublishingStoreFactory,
 )
@@ -19,7 +16,6 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from functools import cached_property
 from typing import TYPE_CHECKING, Final, Protocol
-from umbod_sdk.connectors.discovery import load_connector_plugins
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.openapi.utils import get_openapi
 from starlette.routing import BaseRoute
@@ -27,24 +23,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from umbod.core.messaging import DatabaseEventStream
 from messaging.ports import EventStream
-from umbod.core.configuration import (
-    ConnectorConfigurationService,
-    ConnectorCurrentConfigurationStore,
-)
-from umbod.core.connectors.native.configuration_adapter import (
-    ConnectorConfigurationSchemaRegistryAdapter,
-)
-from umbod.core.connectors.native.deployment import (
-    CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH_VARIABLE,
-    deployment_connector_availability_source_from_environment,
-)
 from umbod.core.publishing import ConnectorPublishingStore
-from umbod.core.connectors.native.registry import (
-    ConnectorRegistration,
-    ConnectorRegistry,
-    InMemoryConnectorRegistry,
-)
-from umbod.core.connectors.native.runtime import connector_registrations_from_plugins
 from umbod.core.activation import ActivationStore
 from umbod.core.connectors.downstream_mcp.stores import (
     ConnectorDefinitionStore,
@@ -77,18 +56,6 @@ from umbod.rest.settings import APISettings
 
 if TYPE_CHECKING:
     from umbod.rest.user_catalogue.ports import PersonalCatalogueStoreSupplier
-
-
-class ConnectorRegistryFactory(Protocol):
-    def create(self) -> ConnectorRegistry: ...
-
-
-class ConnectorRegistrationSource(Protocol):
-    def load(self) -> Sequence[ConnectorRegistration]: ...
-
-
-class ConnectorCurrentConfigurationStoreFactory(Protocol):
-    async def create(self) -> ConnectorCurrentConfigurationStore: ...
 
 
 class ConnectorPublishingStoreFactory(Protocol):
@@ -226,8 +193,6 @@ class ConnectorApiDependencyFactories:
     def __init__(
         self,
         *,
-        connector_registry: ConnectorRegistryFactory,
-        connector_current_configuration_store: ConnectorCurrentConfigurationStoreFactory,
         connector_publishing_store: ConnectorPublishingStoreFactory,
         capability_activation_store: CapabilityActivationStoreFactory,
         event_stream: EventStreamFactory,
@@ -244,10 +209,6 @@ class ConnectorApiDependencyFactories:
     ) -> None:
         self.settings = settings
         self.group_membership_source: Final[ConfiguredGroupMembershipSource] = group_membership_source
-        self.connector_registry = connector_registry
-        self.connector_current_configuration_store = (
-            connector_current_configuration_store
-        )
         self.connector_publishing_store = connector_publishing_store
         self.capability_activation_store = capability_activation_store
         self.persistence_runtime = persistence_runtime
@@ -265,27 +226,16 @@ class ConnectorApiDependencyFactories:
         self.personal_catalogue_stores = personal_catalogue_stores
         self.connector_ciphers = connector_ciphers
 
-    def validate_startup(self) -> None:
-        self.connector_registry.create()
-
     @classmethod
     def from_settings(
         cls,
         settings: APISettings,
         persistence_runtime: PersistenceRuntime,
-        *connector_registrations: Sequence[ConnectorRegistration] | None,
     ) -> "ConnectorApiDependencyFactories":
         from umbod.rest.user_catalogue.store_supplier import ConfiguredPersonalCatalogueStoreSupplier
 
-        connector_registry = ConfiguredConnectorRegistryFactory(
-            *connector_registrations
-        )
         connector_ciphers = ConnectorCiphers.from_settings(settings.connector_security)
         return cls(
-            connector_registry=connector_registry,
-            connector_current_configuration_store=ConfiguredConnectorCurrentConfigurationStoreFactory(
-                connector_ciphers.configuration, connector_registry, persistence_runtime.database
-            ),
             connector_publishing_store=ConfiguredConnectorPublishingStoreFactory(
                 persistence_runtime.database
             ),
@@ -316,81 +266,6 @@ class ConnectorApiDependencyFactories:
             persistence_runtime=persistence_runtime,
             group_membership_source=ConfiguredGroupMembershipSource(settings, persistence_runtime.database),
         )
-
-
-class StaticConnectorRegistrationSource:
-    def __init__(
-        self, connector_registrations: Sequence[ConnectorRegistration]
-    ) -> None:
-        self.connector_registrations = connector_registrations
-
-    def load(self) -> Sequence[ConnectorRegistration]:
-        return self.connector_registrations
-
-
-class PluginConnectorRegistrationSource:
-    def load(self) -> Sequence[ConnectorRegistration]:
-        return connector_registrations_from_plugins(load_connector_plugins(False))
-
-
-class ConfiguredConnectorRegistryFactory:
-    def __init__(
-        self, *connector_registrations: Sequence[ConnectorRegistration] | None
-    ) -> None:
-        self.registration_source = self._registration_source_from_arguments(
-            connector_registrations
-        )
-
-    def create(self) -> ConnectorRegistry:
-        return self._connector_registry
-
-    @cached_property
-    def _connector_registry(self) -> InMemoryConnectorRegistry:
-        availability = deployment_connector_availability_source_from_environment(
-            CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH_VARIABLE
-        ).load()
-        return InMemoryConnectorRegistry(
-            self.registration_source.load(),
-            available_connector_ids=availability.connector_ids,
-        )
-
-    def _registration_source_from_arguments(
-        self,
-        connector_registrations: tuple[Sequence[ConnectorRegistration] | None, ...],
-    ) -> ConnectorRegistrationSource:
-        if len(connector_registrations) > 1:
-            raise TypeError(
-                "ConfiguredConnectorRegistryFactory() takes from 0 to 1 positional arguments"
-            )
-        if connector_registrations and connector_registrations[0] is not None:
-            return StaticConnectorRegistrationSource(connector_registrations[0])
-        return PluginConnectorRegistrationSource()
-
-
-class ConfiguredConnectorCurrentConfigurationStoreFactory:
-    def __init__(
-        self,
-        cipher: TextCipher,
-        connector_registry: ConnectorRegistryFactory,
-        database: Database,
-    ) -> None:
-        self.cipher = cipher
-        self.connector_registry = connector_registry
-        self.database = database
-        self._store: ConnectorConfigurationService | None = None
-
-    async def create(self) -> ConnectorCurrentConfigurationStore:
-        if self._store is None:
-            self._store = ConnectorConfigurationService(
-                registry=ConnectorConfigurationSchemaRegistryAdapter(
-                    self.connector_registry.create()
-                ),
-                store=await create_encrypted_connector_configuration_store(
-                    self.database
-                ),
-                cipher=self.cipher,
-            )
-        return self._store
 
 
 class ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory:

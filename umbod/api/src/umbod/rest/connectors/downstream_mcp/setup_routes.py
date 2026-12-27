@@ -15,7 +15,7 @@ from umbod.core.connectors.downstream_mcp.setup import (
 )
 from umbod.core.connectors.downstream_mcp.setup.authentication import ConcreteAuthentication, CredentialAction, SetupAuthentication
 from umbod.proxies import Model
-from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
+from umbod.rest.connectors.sdk.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 

@@ -12,7 +12,7 @@ from tests.umbod.rest.user_catalogue.test_catalogue_query_budget import seed_sha
 from umbod.core.activation import ActivationStatus, CapabilityActivationState, CapabilityRef
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, TOOL_CATALOG_TABLE
-from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE
+from umbod.core.connectors.sdk.managed.schema import MANAGED_CONNECTOR_TABLE
 from umbod.core.groups.stores.schema import GROUP_TABLE
 from umbod.core.permissions import AssignablePermissionCatalog
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE

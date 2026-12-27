@@ -53,8 +53,8 @@ _REGISTRY: Final = {
     SettingsNamespace.FILESYSTEM_MCP: {
         "enabled": _Binding("mcp_filesystem_enabled", ("set",)),
     },
-    SettingsNamespace.PORTABLE_CONNECTORS: {
-        "enabled": _Binding("portable_connectors_enabled", ("set",)),
+    SettingsNamespace.SDK_CONNECTORS: {
+        "enabled": _Binding("sdk_connectors_enabled", ("set",)),
     },
 }
 

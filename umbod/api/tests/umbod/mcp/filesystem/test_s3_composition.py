@@ -45,7 +45,7 @@ async def test_mcp_composes_s3_once_and_retains_operation_scoped_services(
         "type": "s3", "bucket": "umbod-content", "region": "us-east-1",
         "endpoint_url": endpoint, "prefix": prefix, "addressing_style": style,
     }})
-    server = await build_test_mcp(settings=settings, connector_registrations=[])
+    server = await build_test_mcp(settings=settings)
     try:
         assert len(selected) == 1
         assert isinstance(selected[0], S3ContentConfig)

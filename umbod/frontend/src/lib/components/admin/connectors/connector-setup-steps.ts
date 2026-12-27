@@ -1,9 +1,8 @@
 export const connectorSetupTypeStep = 'Type';
 
 export const connectorSetupBranchSteps = {
-  native: ['Choose connector', 'Configure', 'Review & save'],
   mcp: ['Source', 'Endpoint', 'Access', 'Configure'],
-  portable: ['Choose connector', 'Configure']
+  sdk: ['Choose connector', 'Configure']
 } as const;
 
 export function connectorSetupSteps(

@@ -24,9 +24,8 @@ from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_setup_provider
 from umbod.core.connectors.downstream_mcp.adapters.settings import downstream_mcp_infrastructure_settings_from_app_config
-from umbod.core.connectors.native.runtime import ConnectorRuntime
-from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DraftAuthorRequired, require_draft_author
-from umbod.core.connectors.portable.managed.exposure import supports_portable_tools
+from umbod.core.connectors.sdk.drafts import AdministratorDraftAuthor, DraftAuthorRequired, require_draft_author
+from umbod.core.connectors.sdk.managed.exposure import supports_sdk_capabilities
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.signals import SignalPublisher
 from umbod.core.skills.github_app_store import DatabaseGitHubAppConnections
@@ -45,7 +44,7 @@ from umbod.mcp.auth import MCPAuthProviderFactory
 from umbod.mcp.auth.agent_tokens import effective_oauth_provider
 from umbod.mcp.auth.caller import authentication_provenance_for_token
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
-from umbod.mcp.connectors.native.tools import install_tool_list_changed_notifier
+from umbod.mcp.connectors.client_notifications import install_tool_list_changed_notifier
 from umbod.mcp.messaging import RuntimeProjectionHealth
 from umbod.mcp.messaging.lifecycle import (
     INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS, bootstrap_projection, projection_adapters, start_projection,
@@ -59,14 +58,14 @@ from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.logging import McpAuditIdentityAdapter
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
-from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
+from umbod.mcp.sdk_draft_names import SDK_DRAFT_TOOL_NAMES
+from umbod.mcp.sdk_drafts import SdkDraftValidationRuntime
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 
-ADMINISTRATOR_SENSITIVE_TOOL_NAMES = PORTABLE_DRAFT_TOOL_NAMES | {"connector_setup_action"}
+ADMINISTRATOR_SENSITIVE_TOOL_NAMES = SDK_DRAFT_TOOL_NAMES | {"connector_setup_action"}
 
 
 def _proxy_client_id(proxy: OAuthProxy) -> str:
@@ -132,12 +131,11 @@ async def register_configured_administrator_tools(
     server: FastMCP,
     publisher: McpInvocationPublisher,
     settings: MCPAppSettings,
-    runtime: ConnectorRuntime,
     persistence_runtime: PersistenceRuntime,
     *,
     ciphers: ConnectorCiphers,
     application_failures: SignalPublisher[ApplicationFailure],
-) -> PortableDraftValidationRuntime | None:
+) -> SdkDraftValidationRuntime | None:
     if not settings.feature_toggles.mcp_administrator_enabled:
         return None
     database = persistence_runtime.database
@@ -150,14 +148,14 @@ async def register_configured_administrator_tools(
         resolve_author=partial(_resolve_author, settings),
     )
 
-    def portable_execution_available() -> bool:
-        return supports_portable_tools(settings.mcp.auth_mode)
+    def sdk_execution_available() -> bool:
+        return supports_sdk_capabilities(settings.mcp.auth_mode)
 
     storage = settings.oauth_storage
     connections = DatabaseGitHubAppConnections(database, create_github_app_private_key_store(storage.directory, storage.encryption_key))
     origin = validate_site_origin(settings.endpoints.site_base_url)
     return await register_administrator_tools(
-        server, publisher, runtime, database,
+        server, publisher, database,
         list_github_app_connections=connections.list_connections,
         open_skill_reader=partial(open_github_skill_reader, connections),
         personal_connections=settings.personal_connections,
@@ -178,14 +176,13 @@ async def register_configured_administrator_tools(
         draft_settings=partial(
             create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings),
         ),
-        portable_execution_available=portable_execution_available,
+        sdk_execution_available=sdk_execution_available,
         ciphers=ciphers, application_failures=application_failures,
     )
 
 
 async def build_administrator_mcp(
     settings: MCPAppSettings,
-    runtime: ConnectorRuntime,
     persistence_runtime: PersistenceRuntime,
     *,
     telemetry: McpTelemetryDependencies,
@@ -235,7 +232,7 @@ async def build_administrator_mcp(
     await import_personal_tool_catalogue(persistence_runtime.database, ciphers.downstream_mcp)
     publisher = McpInvocationPublisher(signals)
     draft_validation = await register_configured_administrator_tools(
-        mcp, publisher, settings, runtime, persistence_runtime,
+        mcp, publisher, settings, persistence_runtime,
         ciphers=ciphers,
         application_failures=telemetry.application_failures,
     )
@@ -249,7 +246,7 @@ async def build_administrator_mcp(
         mcp.middleware.insert(0, snapshots)
         exposure = install_tool_exposure(
             mcp, publisher, await administrator_exposure(database, settings.mcp.tool_exposure_default_mode),
-            direct_only=frozenset(), tool_identities={}, connector_mode="direct",
+            connector_mode="direct",
             timeout_seconds=settings.mcp.connector_code_execution_timeout_seconds,
         )
         mount_administrator_gateways(McpToolRegistry(mcp), exposure)
@@ -258,13 +255,12 @@ async def build_administrator_mcp(
 
 async def build_administrator_app(
     settings: MCPAppSettings,
-    runtime: ConnectorRuntime,
     persistence_runtime: PersistenceRuntime,
     *,
     telemetry: McpTelemetryDependencies,
     api_base_url: str,
 ) -> Starlette:
-    mcp = await build_administrator_mcp(settings, runtime, persistence_runtime, telemetry=telemetry)
+    mcp = await build_administrator_mcp(settings, persistence_runtime, telemetry=telemetry)
     notifier = install_tool_list_changed_notifier(mcp)
     health = RuntimeProjectionHealth()
     http_app = create_observed_mcp_http_app(

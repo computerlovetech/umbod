@@ -22,13 +22,11 @@ from umbod.rest.connectors.downstream_mcp.review_access import ReviewActor
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.downstream_mcp.errors import setup_conflict
 from umbod.rest.connectors.downstream_mcp.setup_routes import get_downstream_setup_service
-from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_setup_access
+from umbod.rest.connectors.sdk.setup_dependencies import parse_setup_id, require_setup_access
 from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.core.identity import AggregateConnectorIdentityCatalog, ConnectorIdentity
 from umbod.core.publishing import ConnectorPublishingStore
-from umbod.core.capabilities.tools.names import PublicToolIdentitySource, PublicToolNameValidator
-from umbod.core.connectors.native.capabilities import RegistryPublicToolIdentitySource
-from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
+from umbod.core.capabilities.tools.names import PublicToolNameValidator
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle
 from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorCreator,
@@ -47,7 +45,6 @@ from umbod.core.connectors.downstream_mcp.adapters.settings import (
 from umbod.rest.connectors.dependencies import (
     get_connector_publishing_store,
 )
-from umbod.rest.connectors.native.dependencies import get_connector_registry
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]
@@ -141,30 +138,19 @@ def get_downstream_connector_queries(stores: Annotated[DownstreamMcpStores, Depe
 def get_public_tool_name_validator() -> PublicToolNameValidator:
     return PublicToolNameValidator()
 
-def get_public_tool_identity_source(registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)]) -> PublicToolIdentitySource:
-    return RegistryPublicToolIdentitySource(registry)
+def get_downstream_connector_updater(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], publishing: Annotated[ConnectorPublishingStore, Depends(get_connector_publishing_store)], preparation: Annotated[DownstreamConnectorPreparation, Depends(get_downstream_connector_preparation)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)], validator: Annotated[PublicToolNameValidator, Depends(get_public_tool_name_validator)]) -> DownstreamConnectorUpdater:
+    return DownstreamConnectorUpdater(stores.credentials, publishing, stores.unit_of_work, preparation, queries, validator)
 
-def get_downstream_connector_updater(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], publishing: Annotated[ConnectorPublishingStore, Depends(get_connector_publishing_store)], preparation: Annotated[DownstreamConnectorPreparation, Depends(get_downstream_connector_preparation)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)], validator: Annotated[PublicToolNameValidator, Depends(get_public_tool_name_validator)], identity_source: Annotated[PublicToolIdentitySource, Depends(get_public_tool_identity_source)]) -> DownstreamConnectorUpdater:
-    return DownstreamConnectorUpdater(stores.credentials, publishing, stores.unit_of_work, preparation, queries, validator, identity_source)
-
-def get_downstream_connector_catalog_lifecycle(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], probe: Annotated[DownstreamMcpProbe, Depends(get_downstream_connector_probe)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)], factories: Factories, identity_source: Annotated[PublicToolIdentitySource, Depends(get_public_tool_identity_source)]) -> DownstreamConnectorCatalogLifecycle:
+def get_downstream_connector_catalog_lifecycle(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], probe: Annotated[DownstreamMcpProbe, Depends(get_downstream_connector_probe)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)], factories: Factories) -> DownstreamConnectorCatalogLifecycle:
     discovery = create_downstream_mcp_discovery(downstream_mcp_infrastructure_settings_from_app_config(factories.settings), probe)
-    return DownstreamConnectorCatalogLifecycle(discovery, stores.unit_of_work, queries, identity_source)
+    return DownstreamConnectorCatalogLifecycle(discovery, stores.unit_of_work, queries)
 
-def get_downstream_connector_publisher(factories: Factories, stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], publishing: Annotated[ConnectorPublishingStore, Depends(get_connector_publishing_store)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)], identity_source: Annotated[PublicToolIdentitySource, Depends(get_public_tool_identity_source)]) -> DownstreamConnectorPublisher:
-    return DownstreamConnectorPublisher(publishing, queries, stores.unit_of_work, identity_source, factories.settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback")
+def get_downstream_connector_publisher(factories: Factories, stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], publishing: Annotated[ConnectorPublishingStore, Depends(get_connector_publishing_store)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)]) -> DownstreamConnectorPublisher:
+    return DownstreamConnectorPublisher(publishing, queries, stores.unit_of_work, factories.settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback")
 
 async def get_downstream_connector_deleter(factories: Factories) -> DownstreamConnectorDeleter:
     await factories.persistence_runtime.readiness.ensure_ready()
     return DownstreamConnectorDeleter(factories.persistence_runtime.database)
-
-class RegistryIdentitySource:
-
-    def __init__(self, registry: ConnectorRegistry) -> None:
-        self._registry = registry
-
-    async def identities(self) -> tuple[ConnectorIdentity, ...]:
-        return tuple((ConnectorIdentity(connector_id=item.metadata.id, connector_type='built_in') for item in self._registry.list_connector_definitions(ConnectorDefinitionFilter(availability='registered'))))
 
 class DownstreamIdentitySource:
 
@@ -174,8 +160,8 @@ class DownstreamIdentitySource:
     async def identities(self) -> tuple[ConnectorIdentity, ...]:
         return tuple((ConnectorIdentity(connector_id=item.connector_id, connector_type='downstream_mcp') for item in (await self._store.list()).definitions))
 
-def get_connector_identity_catalog(registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)], definitions: Annotated[ConnectorDefinitionStore, Depends(get_definition_store)]) -> AggregateConnectorIdentityCatalog:
-    return AggregateConnectorIdentityCatalog((RegistryIdentitySource(registry), DownstreamIdentitySource(definitions)))
+def get_connector_identity_catalog(definitions: Annotated[ConnectorDefinitionStore, Depends(get_definition_store)]) -> AggregateConnectorIdentityCatalog:
+    return AggregateConnectorIdentityCatalog((DownstreamIdentitySource(definitions),))
 
 def get_downstream_connector_creator(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], identity_catalog: Annotated[AggregateConnectorIdentityCatalog, Depends(get_connector_identity_catalog)], preparation: Annotated[DownstreamConnectorPreparation, Depends(get_downstream_connector_preparation)]) -> DownstreamConnectorCreator:
     return DownstreamConnectorCreator(stores.definitions, UuidDownstreamConnectorIdGenerator(), identity_catalog, preparation, stores.unit_of_work)

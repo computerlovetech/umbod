@@ -3,7 +3,6 @@ import socket
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
-from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import httpx2
@@ -38,12 +37,7 @@ class TrackedPersistence:
 
 
 @pytest_asyncio.fixture
-async def configured_runtime(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> AsyncIterator[tuple[PublicAppConfig, TrackedPersistence]]:
-    declaration = tmp_path / "connectors.json"
-    declaration.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(declaration))
+async def configured_runtime() -> AsyncIterator[tuple[PublicAppConfig, TrackedPersistence]]:
     settings = AppConfig.model_validate({
         "mcp": {"auth_mode": "none", "metrics_enabled": False, "messaging_transport": "sql"},
         "connector_store": {"type": "inmemory"},

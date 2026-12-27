@@ -15,6 +15,7 @@ description: SQLite query adaptation, provider-injected database operations and 
 - [compiler.py](./compiler.py) — Typed persistence query compilation to SQLite statements.
 - [identifiers.py](./identifiers.py) — SQLite identifier validation and quoting.
 - [value_mapping.py](./value_mapping.py) — Typed column encoding and SQLite value decoding.
+- [sdk_connectors.py](./sdk_connectors.py) — Revision 10 SDK table renames, description constraints and transactional data upgrade.
 - [schema_preparation.py](./schema_preparation.py) — Applies and validates schema revisions, including the in-place upgrade from connector deletion reviews to administrator action reviews.
 - [current_schema.py](./current_schema.py) — Checks required application columns, key policies and SQLite indexes.
 - [legacy_schema.py](./legacy_schema.py) — SQLite-specific upgrades and backfills for existing application data.

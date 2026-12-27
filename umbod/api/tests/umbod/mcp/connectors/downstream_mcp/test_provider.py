@@ -19,7 +19,7 @@ from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationDenied
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, ReplaceToolCatalog, SaveConnectorDefinition, ToolCatalogFound
 from umbod.core.permissions import ConnectorCapabilityPermission, ConnectorToolPermission, InMemoryGroupConnectorToolPermissions
-from umbod.mcp.connectors.native import ModernConnectorApprovalRequired
+from umbod.mcp.connectors.approval import ModernConnectorApprovalRequired
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolRuntime
 from umbod.mcp.connectors.downstream_mcp import GroupDownstreamToolPermissionPolicy, UnrestrictedDownstreamToolPermissionPolicy
 from umbod.mcp.logging import McpAuditRecorder
@@ -28,7 +28,7 @@ from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationL
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from tests.support import InMemoryMcpMetricsRecorder
 from umbod.mcp.metrics import McpMetricsRecorder
-from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier, NativeCapabilityChangeMonitor
+from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier, DownstreamCapabilityChangeMonitor
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ValidationError as ToolValidationError
@@ -216,7 +216,7 @@ async def test_fastmcp_exposes_only_namespaced_tools_and_preserves_result() -> N
 async def test_fastmcp_forwards_prompt_arguments_and_resource_reads(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level('INFO', logger='umbod.structured')
     (provider, factory, _, _, _) = await build_provider({'weather': downstream_server()})
-    public = await build_test_mcp(connector_registrations=[])
+    public = await build_test_mcp()
     public.add_provider(provider)
     completions: list[McpCapabilityCompleted] = []
     public.invocation_signals.capability_completed.connect('test.capture', completions.append)
@@ -414,7 +414,7 @@ async def test_collision_receiver_failure_preserves_listing_and_capability_notif
         UnrestrictedDownstreamToolPermissionPolicy(), application_failures=signal,
     )
     notifier = Mock(spec=CapabilityListChangeNotifier)
-    monitor = NativeCapabilityChangeMonitor(provider, notifier)
+    monitor = DownstreamCapabilityChangeMonitor(provider, notifier)
     await monitor.initialize()
 
     await _add_resource_entries(catalogs, activations, "weather", "resource", "data://shared/secret")
@@ -545,8 +545,8 @@ async def test_metrics_initialization_failure_preserves_listing_and_dispatch(dis
     recorder.initialize_invocation.side_effect = RuntimeError('Recorder unavailable')
     calls: list[str] = []
     provider, _, _, _, _ = await build_provider({'weather': downstream_server(calls)}, metrics_recorder=recorder)
-    await provider.native_capability_projection()
-    await provider.native_capability_projection()
+    await provider.downstream_capability_projection()
+    await provider.downstream_capability_projection()
     assert [tool.name for tool in await provider.list_tools()] == ['weather_forecast']
     public = FastMCP('public', providers=[provider])
     if dispatch == 'deferred':
@@ -570,8 +570,8 @@ async def test_shared_inventory_seeds_shared_routes_without_traffic_or_private_l
     recorder = Mock(spec=McpMetricsRecorder, wraps=metrics)
     personal = Mock(spec=PersonalToolRuntime)
     provider, factory, _, _, _ = await build_provider({'weather': downstream_server()}, metrics_recorder=recorder, personal_runtime=personal)
-    await provider.native_capability_projection()
-    await provider.native_capability_projection()
+    await provider.downstream_capability_projection()
+    await provider.downstream_capability_projection()
     samples = metrics.metric_samples()
     assert {sample.labels['tool_name'] for sample in samples} == {'weather_forecast', 'forecast'}
     assert {sample.labels['connector_name'] for sample in samples} == {'weather'}
@@ -581,10 +581,10 @@ async def test_shared_inventory_seeds_shared_routes_without_traffic_or_private_l
     recorder.record_completed_invocation.assert_not_called()
 
 @pytest.mark.asyncio
-async def test_native_projection_initializes_new_shared_tools_without_resetting_counts() -> None:
+async def test_downstream_projection_initializes_new_shared_tools_without_resetting_counts() -> None:
     metrics = InMemoryMcpMetricsRecorder()
     provider, factory, _, _, catalogs = await build_provider({'weather': downstream_server()}, metrics_recorder=metrics)
-    await provider.native_capability_projection()
+    await provider.downstream_capability_projection()
     async with Client(FastMCP('public', providers=[provider])) as client:
         await client.call_tool_mcp('weather_forecast', {'city': 'Copenhagen'})
     result = await catalogs.get(ConnectorIdQuery(connector_id='weather'))
@@ -592,8 +592,8 @@ async def test_native_projection_initializes_new_shared_tools_without_resetting_
     snapshot = result.snapshot
     new_tool = snapshot.tools[0].model_copy(update={'identity': ToolIdentity(connector_id='weather', downstream_name='tomorrow')})
     await catalogs.replace(ReplaceToolCatalog(snapshot=snapshot.model_copy(update={'tools': (*snapshot.tools, new_tool)})))
-    await provider.native_capability_projection()
-    await provider.native_capability_projection()
+    await provider.downstream_capability_projection()
+    await provider.downstream_capability_projection()
     samples = metrics.metric_samples()
     assert {sample.labels['tool_name'] for sample in samples} == {'weather_forecast', 'forecast', 'weather_tomorrow', 'tomorrow'}
     assert all(sample.value == 0 for sample in samples if sample.labels['tool_name'] != 'weather_forecast')
@@ -628,8 +628,8 @@ async def test_shared_inventory_skips_persisted_personal_oauth_catalog() -> None
     await definitions.save(SaveConnectorDefinition(definition=OAuthConnectorDefinition(
         connector_id='weather', display_name='Weather', tool_name_prefix='Private', endpoint_url='https://weather.example/mcp', authorization_mode='personal',
     )))
-    await provider.native_capability_projection()
-    await provider.native_capability_projection()
+    await provider.downstream_capability_projection()
+    await provider.downstream_capability_projection()
     assert metrics.metric_samples() == ()
     assert factory.created == []
     personal.execute.assert_not_called()
@@ -639,7 +639,7 @@ async def test_shared_inventory_skips_persisted_personal_oauth_catalog() -> None
 @pytest.mark.parametrize("operation", ["list_drafts", "read_draft"])
 @pytest.mark.parametrize("reserve_draft_names", [False, True])
 async def test_draft_discovery_name_only_blocks_downstream_tool_when_reserved(operation: str, reserve_draft_names: bool) -> None:
-    connector_id = "portable_connector"
+    connector_id = "sdk_connector"
     name = f"{connector_id}_{operation}"
     reserved_tool_names = frozenset({name}) if reserve_draft_names else frozenset()
     downstream = downstream_server()
@@ -658,7 +658,7 @@ async def test_draft_discovery_name_only_blocks_downstream_tool_when_reserved(op
     await activations.set_status(CapabilityRef(
         connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="tool", capability_key=operation,
     ), ActivationStatus.ENABLED)
-    await provider.native_capability_projection()
+    await provider.downstream_capability_projection()
     async with Client(FastMCP("public", providers=[provider])) as client:
         assert (name in {tool.name for tool in await client.list_tools()}) != reserve_draft_names
         result = await client.call_tool(name, {"city": "Copenhagen"}, raise_on_error=False)
@@ -674,7 +674,7 @@ async def test_diagnostic_name_collision_does_not_hide_unrelated_downstream_tool
     reserved = catalog.snapshot.tools[0].model_copy(update={"identity": ToolIdentity(connector_id="weather", downstream_name="report_diagnostic")})
     await catalogs.replace(ReplaceToolCatalog(snapshot=catalog.snapshot.model_copy(update={"tools": (*catalog.snapshot.tools, reserved)})))
     await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id="weather", capability_kind="tool", capability_key="report_diagnostic"), ActivationStatus.ENABLED)
-    await provider.native_capability_projection()
+    await provider.downstream_capability_projection()
     token = set_request_connector_scope(scope)
     try:
         assert [tool.name for tool in await provider.list_tools()] == ["forecast" if scope else "weather_forecast"]

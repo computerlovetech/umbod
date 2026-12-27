@@ -8,18 +8,18 @@ from fastmcp import Client
 from jsonschema import Draft202012Validator
 from mcp.types import Tool
 
-from tests.support.connector_plugins import TestConnectorPlugin
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
-from umbod.core.persistence import Database
+from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, GroupConnectorPermissionRecord
+from umbod.core.persistence import Database, InsertCommand, TransactionMode
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import update_connector
+from .test_application import submit_connector, update_connector
 from .test_application import descriptor_snapshot as descriptor_snapshot
 from .test_application import descriptors as descriptors
-from .test_publication import NATIVE, configure_native, inspect, publication
+from .test_publication import DOWNSTREAM, configure_downstream, inspect, publication
 from tests.umbod.mcp.administrator.application_support import (
     application,
     application_settings,
@@ -29,8 +29,8 @@ from tests.umbod.mcp.administrator.application_support import (
 
 
 GROUP = " Team "
-CONNECTOR = {"kind": "connector", "connector_id": "test"}
-CAPABILITY = {"kind": "connector_capability", "connector_id": "test", "capability_kind": "tool", "capability_key": "echo"}
+CONNECTOR = {"kind": "connector", "connector_id": "reports"}
+CAPABILITY = {"kind": "connector_capability", "connector_id": "reports", "capability_kind": "prompt", "capability_key": "summary"}
 READ = {"request": {"operation": "read_group_grants", "group_id": GROUP}}
 
 
@@ -87,6 +87,31 @@ async def test_empty_selection_returns_identity_for_exact_skill_grant_and_revoke
 
 
 @pytest.mark.asyncio
+async def test_stale_managed_grant_can_only_be_revoked(telemetry: McpTelemetryDependencies) -> None:
+    settings = application_settings()
+    connector_id = f"sdk:{uuid4()}"
+    resource = {"kind": "connector", "connector_id": connector_id}
+
+    async def provision(database: Database) -> None:
+        await _register(database)
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await session.insert(CONNECTOR_PERMISSION_TABLE, InsertCommand(row=GroupConnectorPermissionRecord(
+                group_id=GROUP, connector_id=connector_id,
+            )))
+
+    async with application(settings, telemetry, provision=provision) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        before = await _snapshot(client)
+        identity = before["instance_id"]
+        assert before["grants"] == [{"resource": resource, "action": "access"}]
+        await client.call_tool("admin_apply", _write(identity, operation="revoke", resource=resource, action="access"))
+        assert (await _snapshot(client))["grants"] == []
+        grant = _write(identity, operation="grant", resource=resource, action="access")
+        rejected = await client.call_tool("admin_apply", grant, raise_on_error=False)
+        assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "unsupported_resource_kind"
+        assert (await _snapshot(client))["grants"] == []
+
+
+@pytest.mark.asyncio
 async def test_missing_group_has_no_identity_and_patch_does_not_register_it(telemetry: McpTelemetryDependencies) -> None:
     settings = application_settings()
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
@@ -111,20 +136,22 @@ async def test_stale_registration_cannot_grant_a_skill(telemetry: McpTelemetryDe
 
 
 @asynccontextmanager
-async def _connector_client(telemetry: McpTelemetryDependencies, *, direct_only: bool) -> AsyncGenerator[Client[Any]]:
+async def _connector_client(telemetry: McpTelemetryDependencies) -> AsyncGenerator[tuple[Client[Any], str]]:
     settings = application_settings()
-    registration = {**TestConnectorPlugin.registration(), "requires_direct_tools": direct_only}
+    upload_id: str
 
     async def provision(database: Database) -> None:
+        nonlocal upload_id
         await _register(database)
-        await configure_native(settings, database)
+        await configure_downstream(database)
+        upload_id = (await submit_connector(database, direct_only=True))["connector_id"]
 
     async with (
-        application(settings, telemetry, provision=provision, registrations=[registration]) as app,
+        application(settings, telemetry, provision=provision) as app,
         Client(transport(app, settings.mcp.test_bearer_token)) as client,
     ):
-        await client.call_tool("admin_apply", publication(NATIVE, "published"))
-        yield client
+        await client.call_tool("admin_apply", publication(DOWNSTREAM, "published"))
+        yield client, upload_id
 
 
 @pytest.mark.asyncio
@@ -132,12 +159,12 @@ async def _connector_client(telemetry: McpTelemetryDependencies, *, direct_only:
 async def test_exposure_failure_rolls_back_batch_grants(
     telemetry: McpTelemetryDependencies, direct_only: bool, revision: int, failure: str,
 ) -> None:
-    async with _connector_client(telemetry, direct_only=direct_only) as client:
+    async with _connector_client(telemetry) as (client, upload_id):
         before = await _snapshot(client)
         patch = _write(
             before["instance_id"], operation="patch_connectors",
-            connectors=[{"connector_id": "test", "permission_status": "enabled"}],
-            exposures=[{"connector_id": "test", "mode": "deferred", "expected_revision": revision}],
+            connectors=[{"connector_id": "reports", "permission_status": "enabled"}],
+            exposures=[{"connector_id": upload_id if direct_only else "reports", "mode": "deferred", "expected_revision": revision}],
         )
         rejected = await client.call_tool("admin_apply", patch, raise_on_error=False)
         assert rejected.is_error and rejected.meta is not None
@@ -146,23 +173,36 @@ async def test_exposure_failure_rolls_back_batch_grants(
 
 
 @pytest.mark.asyncio
+async def test_mixed_managed_wildcard_rejects_both_group_patch_operations(telemetry: McpTelemetryDependencies) -> None:
+    async with _connector_client(telemetry) as (client, upload_id):
+        before = await _snapshot(client)
+        changes = [{"connector_id": key, "permission_status": "enabled"} for key in ("reports", upload_id)]
+        batch = _write(before["instance_id"], operation="patch_connectors", connectors=changes)
+        update = {"request": {"operation": "update_group_permissions", "group_id": GROUP, "connectors": changes}}
+        for patch, code in ((batch, "unsupported_resource_kind"), (update, "group_permission_update_rejected")):
+            rejected = await client.call_tool("admin_apply", patch, raise_on_error=False)
+            assert rejected.is_error and rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == code
+            assert await _snapshot(client) == before
+
+
+@pytest.mark.asyncio
 async def test_connector_batch_applies_grants_and_exposure_then_exact_revokes_preserve_other_targets(
     telemetry: McpTelemetryDependencies,
 ) -> None:
-    async with _connector_client(telemetry, direct_only=False) as client:
+    async with _connector_client(telemetry) as (client, _):
         activate = update_connector([{
-            "operation": "set_capability_activation", "capability_kind": "tool", "capability_key": "echo", "activation_status": "enabled",
+            "operation": "set_capability_activation", "capability_kind": "prompt", "capability_key": "summary", "activation_status": "enabled",
         }])
-        await client.call_tool("admin_apply", {"request": {**activate, "connector": NATIVE}})
+        await client.call_tool("admin_apply", {"request": {**activate, "connector": DOWNSTREAM}})
         identity = (await _snapshot(client))["instance_id"]
         patch = _write(
             identity, operation="patch_connectors",
-            connectors=[{"connector_id": "test", "permission_status": "enabled"}],
-            capabilities=[{"connector_id": "test", "capability_kind": "tool", "capability_key": "echo", "permission_status": "enabled"}],
-            exposures=[{"connector_id": "test", "mode": "deferred", "expected_revision": 0}],
+            connectors=[{"connector_id": "reports", "permission_status": "enabled"}],
+            capabilities=[{"connector_id": "reports", "capability_kind": "prompt", "capability_key": "summary", "permission_status": "enabled"}],
+            exposures=[{"connector_id": "reports", "mode": "deferred", "expected_revision": 0}],
         )
         await client.call_tool("admin_apply", patch)
-        assert (await inspect(client, NATIVE))["exposure"]["policy"]["groups"] == {GROUP: {"mode": "deferred"}}
+        assert (await inspect(client, DOWNSTREAM))["exposure"]["policy"]["groups"] == {GROUP: {"mode": "deferred"}}
         connector = {"resource": CONNECTOR, "action": "access"}
         capability = {"resource": CAPABILITY, "action": "use"}
         assert (await _snapshot(client))["grants"] == [connector, capability]

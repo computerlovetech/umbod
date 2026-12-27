@@ -5,7 +5,7 @@ from uuid import UUID
 from fastmcp import Context
 from fastmcp.apps import UI_EXTENSION_ID, UI_MIME_TYPE
 
-from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor
+from umbod.core.connectors.sdk.drafts import AdministratorDraftAuthor
 from umbod.review_descriptors import ReviewDescriptor
 
 from .setup_app import SETUP_APP_URI, review_app_available

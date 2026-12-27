@@ -1,6 +1,10 @@
 from dataclasses import replace
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled
 from umbod.core.activation import ActivationStatus, CapabilityRef
+from umbod.core.capabilities.descriptions.stores.schema import (
+    CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
+    CapabilityDescriptionOverrideRecord,
+)
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import DiscoveryActivationConflict
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import ApplyDiscoveredCatalog, DeleteCatalog, InvalidateDownstreamConnectorAggregate
@@ -16,7 +20,21 @@ from tests.support.downstream_mcp_aggregates import (
     database_harness,
     delete_aggregate,
 )
-from umbod.core.persistence import Database
+from umbod.core.invocation import (
+    ConnectorInvocationPolicyKey,
+    ConnectorInvocationPolicyUpdate,
+    DatabaseConnectorInvocationPolicyStore,
+)
+from umbod.core.permissions.stores.connector_grants import connector_grant_groups
+from umbod.core.permissions.stores.schema import (
+    CAPABILITY_PERMISSION_TABLE,
+    CONNECTOR_PERMISSION_TABLE,
+    GroupCapabilityPermissionRecord,
+    GroupConnectorPermissionRecord,
+)
+from umbod.core.persistence import Database, InsertCommand, TransactionMode
+from umbod.core.system_settings.provider_exposure import read_exposure_state, save_exposure_state
+from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
@@ -65,6 +83,130 @@ async def test_create_failure_at_each_phase_rolls_back_all_state(factory: Callab
     assert (await harness.catalogs.get(query)).found is False
     assert (await harness.health.get(query)).found is False
 
+@pytest.mark.parametrize("kind", ("connector", "tool", "resource"))
+@pytest.mark.asyncio
+async def test_orphan_grants_prevent_identity_claim_without_mutation(shared_database: Database, kind: str) -> None:
+    harness = await database_harness(shared_database, lambda phase: None)
+    async with shared_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        if kind == "connector":
+            await session.insert(CONNECTOR_PERMISSION_TABLE, InsertCommand(row=GroupConnectorPermissionRecord(
+                connector_id="alpha", group_id="old",
+            )))
+        else:
+            await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=GroupCapabilityPermissionRecord(
+                connector_id="alpha", group_id="old", capability_kind=kind, capability_key="search", grant_id="a" * 32,
+            )))
+    before = await harness.events.list_after(0, 100)
+    with pytest.raises(DownstreamConnectorConflictError):
+        await harness.unit_of_work.create(published_prefix_command("alpha", "Fresh"))
+    query = ConnectorIdQuery(connector_id="alpha")
+    assert not (await harness.definitions.get(query)).found
+    assert not (await harness.credentials.get(query)).found
+    assert not (await harness.catalogs.get(query)).found
+    assert await harness.events.list_after(0, 100) == before
+    async with shared_database.read_session() as session:
+        assert await connector_grant_groups(session, "alpha", capabilities="all") == ("old",)
+    await harness.unit_of_work.create(published_prefix_command("other", "Fresh"))
+
+
+@pytest.mark.asyncio
+async def test_orphan_exposure_is_not_inherited_by_a_new_connector(shared_database: Database) -> None:
+    harness = await database_harness(shared_database, lambda phase: None)
+    state = ExposureState(revision=3, policy=ProviderExposure(groups={"old": Exposure(mode="code_mode")}))
+    async with shared_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await save_exposure_state(session, "connector:alpha", state)
+    before = await harness.events.list_after(0, 100)
+    with pytest.raises(DownstreamConnectorConflictError):
+        await harness.unit_of_work.create(aggregate_command())
+    assert not (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
+    async with shared_database.read_session() as session:
+        assert await read_exposure_state(session, "connector:alpha", "direct") == state
+    assert await harness.events.list_after(0, 100) == before
+
+
+@pytest.mark.parametrize("kind", ("native", "downstream_mcp"))
+@pytest.mark.asyncio
+async def test_existing_description_reserves_its_unqualified_identity(shared_database: Database, kind: str) -> None:
+    harness = await database_harness(shared_database, lambda phase: None)
+    async with shared_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(CAPABILITY_DESCRIPTION_OVERRIDE_TABLE, InsertCommand(row=CapabilityDescriptionOverrideRecord(
+            connector_id="alpha", connector_kind=kind, state="overridden", description="Previous owner", revision=2,
+        )))
+    with pytest.raises(DownstreamConnectorConflictError):
+        await harness.unit_of_work.create(aggregate_command())
+    assert not (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
+    await harness.unit_of_work.create(published_prefix_command("other", "Fresh"))
+
+
+@pytest.mark.parametrize("factory", (detached_inmemory_harness, database_inmemory_harness), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.asyncio
+async def test_orphan_activation_cannot_enable_a_new_owner(factory: Callable[[Callable[[str], None]], Awaitable[AggregateHarness]]) -> None:
+    harness = await factory(lambda phase: None)
+    target = CapabilityRef("downstream_mcp", "alpha", "tool", "search")
+    await harness.activations.set_status(target, ActivationStatus.ENABLED)
+    before = await harness.events.list_after(0, 100)
+    with pytest.raises(DownstreamConnectorConflictError):
+        await harness.unit_of_work.create(published_prefix_command("alpha", "Fresh"))
+    assert await harness.activations.get_status(target) == ActivationStatus.ENABLED
+    assert not (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
+    assert await harness.events.list_after(0, 100) == before
+
+
+@pytest.mark.asyncio
+async def test_orphan_invocation_policy_blocks_a_new_owner(shared_database: Database) -> None:
+    harness = await database_harness(shared_database, lambda phase: None)
+    policies = DatabaseConnectorInvocationPolicyStore(shared_database)
+    key = ConnectorInvocationPolicyKey("downstream_mcp", "alpha", "search")
+    await policies.compare_and_set_batch((ConnectorInvocationPolicyUpdate(key, "ask", 0),))
+    saved = await policies.get(key)
+    assert saved is not None
+    with pytest.raises(DownstreamConnectorConflictError):
+        await harness.unit_of_work.create(published_prefix_command("alpha", "Fresh"))
+    assert await policies.get(key) == saved
+    assert not (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
+
+
+@pytest.mark.asyncio
+async def test_personal_connection_cannot_be_claimed_by_a_new_owner(shared_database: Database) -> None:
+    harness = await database_harness(shared_database, lambda phase: None)
+    key = PersonalConnectionKey(principal=CanonicalPrincipal(namespace="trusted", subject="old"), connector_id="alpha")
+    saved = await harness.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=True))
+    with pytest.raises(DownstreamConnectorConflictError):
+        await harness.unit_of_work.create(aggregate_command())
+    assert await harness.personal_connections.get(key) == saved
+    assert not (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
+
+
+@pytest.mark.parametrize("published", (True, False))
+@pytest.mark.asyncio
+async def test_orphan_publication_prevents_identity_reuse(shared_database: Database, published: bool) -> None:
+    harness = await database_harness(shared_database, lambda phase: None)
+    await harness.publishing.publish_connector("alpha")
+    if not published:
+        await harness.publishing.unpublish_connector("alpha")
+    before = await harness.events.list_after(0, 100)
+    with pytest.raises(DownstreamConnectorConflictError):
+        await harness.unit_of_work.create(aggregate_command())
+    assert not (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
+    assert await harness.publishing.was_previously_published("alpha")
+    assert await harness.publishing.is_published("alpha") is published
+    assert await harness.events.list_after(0, 100) == before
+
+
+@pytest.mark.asyncio
+async def test_concurrent_claims_cannot_replace_the_first_owner(shared_database: Database) -> None:
+    first = await database_harness(shared_database, lambda phase: None)
+    second = await database_harness(shared_database, lambda phase: None)
+    claims = (published_prefix_command("alpha", "First"), published_prefix_command("alpha", "Second"))
+    results = await asyncio.gather(
+        first.unit_of_work.create(claims[0]), second.unit_of_work.create(claims[1]), return_exceptions=True,
+    )
+    assert sum(isinstance(result, DownstreamConnectorConflictError) for result in results) == 1
+    stored = await first.definitions.get(ConnectorIdQuery(connector_id="alpha"))
+    assert stored.definition == claims[results.index(None)].definition
+    assert len(await first.events.list_after(0, 100)) == 1
+
+
 @pytest.mark.parametrize("failed_phase", ("none", "credential", "definition", "publication"))
 @pytest.mark.asyncio
 async def test_connector_deletion_personal_cleanup_is_atomic(
@@ -101,7 +243,7 @@ async def test_concurrent_prefix_updates_commit_only_one_conflicting_claim(share
     await first.unit_of_work.create(beta)
     await first.publishing.publish_connector('alpha')
     await first.publishing.publish_connector('beta')
-    results = await asyncio.gather(first.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(connector_id=alpha.definition.connector_id, changes={"tool_name_prefix": "Shared"}, native_identities=())), second.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(connector_id=beta.definition.connector_id, changes={"tool_name_prefix": "Shared"}, native_identities=())), return_exceptions=True)
+    results = await asyncio.gather(first.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(connector_id=alpha.definition.connector_id, changes={"tool_name_prefix": "Shared"})), second.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(connector_id=beta.definition.connector_id, changes={"tool_name_prefix": "Shared"})), return_exceptions=True)
     assert sum(isinstance(result, StaticBearerConnectorDefinition) for result in results) == 1
     assert sum((isinstance(result, PublicToolNameConflictError) for result in results)) == 1
     stored_alpha = await first.definitions.get(ConnectorIdQuery(connector_id='alpha'))
@@ -119,7 +261,7 @@ async def test_stale_probe_cannot_restore_a_previous_connection(
     await harness.unit_of_work.create(created)
     pending = ReplaceDownstreamConnectorAggregate(
         expected_generation=await harness.unit_of_work.configuration_generation("alpha"),
-        native_identities=(), definition=created.definition, credential=created.credential,
+        definition=created.definition, credential=created.credential,
         catalog=created.catalog, health=created.health, activation=created.activation, publication=created.publication,
     )
     changed = created.definition.model_copy(update={"endpoint_url": "https://new.test/mcp"})
@@ -150,7 +292,6 @@ async def test_interrupted_combined_save_cannot_replace_the_working_aggregate(
     checked_at = datetime(2026, 2, 1, tzinfo=UTC)
     pending = ReplaceDownstreamConnectorAggregate(
         expected_generation=await harness.unit_of_work.configuration_generation("alpha"),
-        native_identities=(),
         definition=created.definition.model_copy(update={
             "display_name": "Rejected", "endpoint_url": "https://new.test/mcp", "public_path": "/mcp/proxies/beta",
             "tool_name_prefix": "Claimed",
@@ -162,7 +303,7 @@ async def test_interrupted_combined_save_cannot_replace_the_working_aggregate(
     )
     if interruption == "metadata":
         await harness.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(
-            connector_id="alpha", changes={"display_name": "Concurrent"}, native_identities=(),
+            connector_id="alpha", changes={"display_name": "Concurrent"},
         ))
     if interruption == "path":
         await harness.unit_of_work.create(published_prefix_command("beta", "Beta"))
@@ -196,11 +337,10 @@ async def test_metadata_write_preserves_configuration_changed_after_command_crea
     created = published_prefix_command("alpha", "Alpha")
     await harness.unit_of_work.create(created)
     metadata = UpdateDownstreamConnectorMetadata(
-        connector_id="alpha", changes={"display_name": "Renamed Alpha"}, native_identities=(),
+        connector_id="alpha", changes={"display_name": "Renamed Alpha"},
     )
     replacement = ReplaceDownstreamConnectorAggregate(
         expected_generation=await harness.unit_of_work.configuration_generation("alpha"),
-        native_identities=(),
         definition=created.definition.model_copy(update={"endpoint_url": "https://new.test/mcp"}),
         credential=created.credential,
         catalog=created.catalog,
@@ -236,7 +376,7 @@ async def test_reconnect_preserves_tool_choices(
         if interruption == "discovery_failure":
             await harness.unit_of_work.apply_discovery(ApplyDiscoveredCatalog(
                 admission=await harness.unit_of_work.admit_discovery("alpha"),
-                native_identities=(), connector_id="alpha", catalog=DeleteCatalog(), health=health, operation_names=(),
+                connector_id="alpha", catalog=DeleteCatalog(), health=health, operation_names=(),
             ))
         else:
             await harness.unit_of_work.invalidate(InvalidateDownstreamConnectorAggregate(connector_id="alpha", health=health))
@@ -252,7 +392,7 @@ async def test_reconnect_preserves_tool_choices(
     for _ in range(2):
         await harness.unit_of_work.apply_discovery(ApplyDiscoveredCatalog(
                 admission=await harness.unit_of_work.admit_discovery("alpha"),
-            native_identities=(), connector_id="alpha", catalog=snapshot, health=command.health.health,
+            connector_id="alpha", catalog=snapshot, health=command.health.health,
             operation_names=("search", "disabled", "new"),
         ))
         assert await harness.activations.get_status(enabled) == ActivationStatus.ENABLED
@@ -313,7 +453,7 @@ async def test_stale_discovery_does_not_restore_deleted_connector(
     with pytest.raises((DownstreamConnectorNotFoundError, DownstreamConnectorUnavailableError)):
         await harness.unit_of_work.apply_discovery(ApplyDiscoveredCatalog(
             admission=admission,
-            native_identities=(), connector_id="alpha", catalog=command.catalog.snapshot,
+            connector_id="alpha", catalog=command.catalog.snapshot,
             health=command.health.health, operation_names=(),
         ))
     assert not (await harness.catalogs.get(ConnectorIdQuery(connector_id="alpha"))).found
@@ -333,12 +473,12 @@ async def test_catalog_generation_rejects_a_later_commit_even_when_content_is_id
     admission = await harness.unit_of_work.admit_discovery("alpha")
     newer = command.catalog.snapshot
     await harness.unit_of_work.apply_discovery(ApplyDiscoveredCatalog(
-        admission=admission, native_identities=(), connector_id="alpha",
+        admission=admission, connector_id="alpha",
         catalog=newer, health=command.health.health, operation_names=(),
     ))
     with pytest.raises(ObsoleteDownstreamCatalogError):
         await harness.unit_of_work.apply_discovery(ApplyDiscoveredCatalog(
-            admission=admission, native_identities=(), connector_id="alpha",
+            admission=admission, connector_id="alpha",
             catalog=command.catalog.snapshot, health=command.health.health, operation_names=(),
         ))
     persisted = await harness.catalogs.get(ConnectorIdQuery(connector_id="alpha"))
@@ -360,7 +500,7 @@ async def test_guarded_commit_rejects_loss_of_activation_saved_after_admission(
     admission = await harness.unit_of_work.admit_discovery("alpha")
     attempted_at = datetime(2026, 2, 1, tzinfo=UTC)
     command = ApplyDiscoveredCatalog(
-        admission=admission, native_identities=(), connector_id="alpha",
+        admission=admission, connector_id="alpha",
         catalog=ToolCatalogSnapshot(connector_id="alpha", discovered_at=attempted_at, tools=()),
         health=ConnectorHealthy(connector_id="alpha", checked_at=attempted_at),
         operation_names=(), preserve_activation=True,

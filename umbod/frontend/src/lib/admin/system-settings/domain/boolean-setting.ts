@@ -3,7 +3,7 @@ import { z } from 'zod';
 const keys = {
   filesystem: 'require_mcp_file_deletion_approval',
   'filesystem-mcp': 'enabled',
-  'portable-connectors': 'enabled'
+  'sdk-connectors': 'enabled'
 } as const;
 
 export type SettingNamespace = keyof typeof keys;

@@ -1,12 +1,9 @@
 from tests.support.personal_renewal import UnsupportedRenewal
 from tests.support.tool_exposure import provider_exposure
-from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from dataclasses import replace
-from typing import cast
 
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.listeners import create_mcp_signals
-from umbod.mcp.signals import SignalToolExecutionPipelineFactory
 from tests.support.mcp_metrics import InMemoryMcpMetricsRecorder
 from umbod.mcp.logging import create_default_mcp_audit_recorder
 
@@ -18,15 +15,14 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizat
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import ExecutionCase, execution_case, renewal_for
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalToolInventory
 from umbod.core.connectors.downstream_mcp.personal.tools.service import PersonalToolDiscoveryService
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, McpPersonalToolRuntime, PersonalDiscoveryMiddleware, PersonalToolReservationMiddleware, personal_tool_permission_check
-from tests.support.public_tools import register_public_connector_tools
-from umbod.mcp.tools.gateway.runtime import ToolExposureRuntime
+from umbod.mcp.tools.gateway.composition import install_tool_exposure
+from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
 from tests.umbod.mcp.personal_caller_support import personal_settings
 
@@ -61,17 +57,9 @@ async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
         public.add_provider(provider)
         return public
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), create_default_mcp_audit_recorder("test", application_failures=application_failures), application_failures=application_failures)
-    await register_public_connector_tools(
-        public,
-        connector_code_execution_timeout_seconds=30.0,
-        signals=signals,
-        execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),
-        connector_registrations=[],
-        connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
-        connector_publishing_store=case.bundle.publishing,
-        connector_tool_mappings=[],
-        **native_tool_options(enabled_native_tool_states()),
-        provider_exposure=provider_exposure(exposure, case.query.key.connector_id),
+    registry = install_tool_exposure(
+        public, McpInvocationPublisher(signals), provider_exposure(exposure, case.query.key.connector_id),
+        timeout_seconds=30.0, connector_mode="direct",
     )
-    cast(ToolExposureRuntime, public.tool_exposure_runtime).add_gateway_provider(provider)
+    registry.add_gateway_provider(provider)
     return public

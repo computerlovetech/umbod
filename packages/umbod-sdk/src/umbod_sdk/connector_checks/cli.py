@@ -1,54 +1,40 @@
+from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from umbod_sdk.connector_checks import (
-    create_checker,
-    create_compatibility_checker,
-    create_release_reader,
-)
-from umbod_sdk.connector_checks.checker import MetadataCheckError
-from umbod_sdk.connector_checks.compatibility import (
-    ReleaseMetadataError,
-    ReleaseRequest,
-    SdkVersion,
-)
-from umbod_sdk.connector_checks.models import MetadataRequest
-from umbod_sdk.connector_checks.port import MetadataReadError
+from umbod_sdk.connector_checks import create_checker, create_release_reader
+from umbod_sdk.connector_checks.compatibility import ReleaseMetadataError, ReleaseRequest
 
 connectors_app = typer.Typer(help="Check and initialize connector projects.", no_args_is_help=True)
 
 
 @connectors_app.command("check")
 def check(
-    project: Annotated[Path, typer.Option(help="Connector project directory (defaults to current directory).")] = Path("."),
-    target: Annotated[str | None, typer.Option(help="Published synchronized image release; reads core and builder registry metadata.")] = None,
-    sdk_version: Annotated[str | None, typer.Option(help="Explicit SDK version for an offline declaration check; does not verify an image.")] = None,
+    project: Annotated[Path, typer.Option(default_factory=Path, show_default=False, help="Connector project directory (defaults to current directory).")],
+    target: Annotated[str | None, typer.Option(default_factory=lambda: None, show_default=False, help="Published synchronized image release; reads core and builder registry metadata.")],
+    sdk_version: Annotated[str | None, typer.Option(default_factory=lambda: None, show_default=False, help="Offline SDK version check instead of the installed SDK.")],
 ) -> None:
     if target is not None and sdk_version is not None:
         raise typer.BadParameter("Use --target or --sdk-version, not both")
-    request = MetadataRequest(project_directory=str(project))
     try:
-        result = create_checker().check(request)
-        if target is None and sdk_version is None:
-            typer.echo(
-                f"Valid connector entry-point metadata for {len(result.entry_names)} entry(s) in {project / 'pyproject.toml'}. "
-                "Runtime loading and target-release compatibility were not checked."
-            )
-            return
-        candidate = create_release_reader().read(ReleaseRequest(release=target)) if target is not None else SdkVersion(version=sdk_version)
-        compatibility = create_compatibility_checker().check(request, candidate)
-        if not compatibility.compatible:
-            raise MetadataCheckError(
-                f"{project / 'pyproject.toml'}: {compatibility.requirement} does not accept SDK {compatibility.sdk_version}. "
-                "Choose a compatible SDK target or review the declared requirement; no files were changed."
-            )
-    except (MetadataReadError, MetadataCheckError, ReleaseMetadataError) as error:
-        typer.echo(str(error), err=True)
+        if target is not None:
+            candidate = create_release_reader().read(ReleaseRequest(release=target)).version
+            provenance = f"published target {target}"
+        elif sdk_version is not None:
+            candidate = sdk_version
+            provenance = "explicit SDK version; image not verified"
+        else:
+            candidate = version("umbod-sdk")
+            provenance = "installed SDK; image not verified"
+        directories = create_checker().check(project, candidate)
+    except (ValueError, OSError, ReleaseMetadataError) as error:
+        typer.echo(f"{project}: project check failed: {error}", err=True)
         raise typer.Exit(code=1) from error
-    provenance = f"published target {target}" if target is not None else "explicit SDK version; image not verified"
     typer.echo(
-        f"Entry-point metadata passed. Declared dependency {compatibility.requirement} accepts SDK "
-        f"{compatibility.sdk_version} ({provenance}). Runtime loading and external-service compatibility were not checked."
+        f"Static project structure passed for {', '.join(directories)}. "
+        f"Declared dependency accepts SDK {candidate} ({provenance}). "
+        "Run umbod connectors validate-sources --project PATH for offline host validation. "
+        "Activation and live connectivity were not checked."
     )

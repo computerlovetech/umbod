@@ -19,7 +19,7 @@ description: Buttons, fields, selection controls, form containers, and their sha
 - [LoadingButton](../src/lib/components/primitives/buttons/LoadingButton.svelte) — Button with delayed loading feedback, native attribute forwarding, and immediate pending protection; supports the same variants and sizes.
 - [AdminSaveAction](../src/lib/components/admin/shared/AdminSaveAction.svelte) — Save button with status feedback; use when a save action needs loading, success, or error presentation.
 - [ConfigurationField](../src/lib/components/primitives/fields/ConfigurationField.svelte) — Labelled text, password, or URL field; use for configuration inputs with helper text, validation, or existing-secret handling.
-- [Connector setup fields](connectors.md) — Domain-specific configuration, destination and token controls for Portable connectors.
+- [Connector setup fields](connectors.md) — Domain-specific configuration, destination and token controls for SDK connectors.
 - [WriteOnlyTokenField](../src/lib/components/primitives/fields/WriteOnlyTokenField.svelte) — Password entry with blank-retain or fresh-token guidance for connector auth; callers own draft handling, validation, and saves.
 - [SegmentedRadio](../src/lib/components/shared/SegmentedRadio.svelte) — Controlled native radios as segments or described option cards. Pass an accessible name when the group has no visible legend.
 - [Select](../src/lib/components/primitives/selection/Select.svelte) — Keyboard-accessible select with optional compact trigger labels, search or multiline suggestions, and caller-managed validation.

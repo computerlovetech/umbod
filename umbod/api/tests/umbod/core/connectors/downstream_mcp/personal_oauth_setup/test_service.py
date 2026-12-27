@@ -65,7 +65,7 @@ async def case() -> AsyncIterator[SetupCase]:
 
 
 def publication(callback: str = SETUP_CALLBACK) -> PublishDownstreamConnectorAggregate:
-    return PublishDownstreamConnectorAggregate(connector_id="personal", native_identities=(), personal_oauth_redirect_uri=callback)
+    return PublishDownstreamConnectorAggregate(connector_id="personal", personal_oauth_redirect_uri=callback)
 
 
 @pytest.mark.asyncio

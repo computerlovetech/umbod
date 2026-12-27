@@ -35,7 +35,7 @@ async def test_policy_event_append_failure_restores_policy_catalog_and_events(da
     )))
     policy_store: PersonalToolPolicyStore = stores.personal_tool_policies
     original = await policy_store.replace(ReplacePersonalToolPolicy(
-        connector_id="personal", expected_revision="unconfigured", tools=(tool("old"),), native_identities=(),
+        connector_id="personal", expected_revision="unconfigured", tools=(tool("old"),),
     ))
     events = DatabaseEventStream(database)
     previous_events = await events.list_after(0, 100)
@@ -65,7 +65,7 @@ async def test_policy_event_append_failure_restores_policy_catalog_and_events(da
     with pytest.raises(RuntimeError, match="event append failed"):
         await rejecting_stores.personal_tool_policies.replace(ReplacePersonalToolPolicy(
             connector_id="personal", expected_revision=original.policy.revision,
-            tools=(tool("new"),), native_identities=(),
+            tools=(tool("new"),),
         ))
     assert successful_events == ([] if event_type == "connector.configuration.changed" else ["connector.configuration.changed"])
     assert await policy_store.get(ConnectorIdQuery(connector_id="personal")) == original.policy
@@ -84,11 +84,11 @@ async def test_policy_replace_publishes_sanitized_events_once_and_noop_publishes
     )))
     policy_store: PersonalToolPolicyStore = stores.personal_tool_policies
     replacement = await policy_store.replace(ReplacePersonalToolPolicy(
-        connector_id="personal", expected_revision="unconfigured", tools=(tool("read"),), native_identities=(),
+        connector_id="personal", expected_revision="unconfigured", tools=(tool("read"),),
     ))
     await policy_store.replace(ReplacePersonalToolPolicy(
         connector_id="personal", expected_revision=replacement.policy.revision,
-        tools=replacement.policy.tools, native_identities=(),
+        tools=replacement.policy.tools,
     ))
     events = await DatabaseEventStream(database).list_after(0, 100)
     assert [entry.event.event_type for entry in events] == [

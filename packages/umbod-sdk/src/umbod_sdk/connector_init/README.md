@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Connector initialization
-description: Planning and applying connector scaffolding within an existing Hatch src-package project.
+description: Planning and applying connector scaffolding within an existing Hatchling project.
 ---
 
 # Files
@@ -11,7 +11,7 @@ description: Planning and applying connector scaffolding within an existing Hatc
 - [cli.py](./cli.py) — Connector init command.
 - [models.py](./models.py) — Requests and plans.
 - [port.py](./port.py) — Project file contract.
-- [service.py](./service.py) — Initialization planning and application.
+- [service.py](./service.py) — Plans a connector entry, descriptor and wheel changes, then rechecks the preview before applying.
 
 # Related links
 

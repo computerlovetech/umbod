@@ -25,7 +25,7 @@ def test_production_rejects_insecure_rest_authentication_even_without_personal_c
         "admin_authentication": settings.admin_authentication.model_copy(update=authentication),
     })
     with pytest.raises(ValueError, match="Production REST requires"):
-        create_app(overridden, [])
+        create_app(overridden)
 
 
 @pytest.mark.parametrize("mode", ["simulation", "disabled"])

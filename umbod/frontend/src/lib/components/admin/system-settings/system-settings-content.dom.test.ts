@@ -29,7 +29,7 @@ const settingsPath = '/admin/system-settings';
 const exposurePath = `${settingsPath}?section=tool-exposure`;
 const reportingPath = `${settingsPath}?section=agent-diagnostics`;
 const mappingsPath = `${settingsPath}?section=provider-group-mappings`;
-const portableConnectorsPath = `${settingsPath}?section=portable-connectors`;
+const sdkConnectorsPath = `${settingsPath}?section=sdk-connectors`;
 const patternsPath = '/admin/agent-diagnostics';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -67,7 +67,7 @@ const builtInMappings: ProviderGroupMappings = { revision: '26b32c57f25fc6fa8254
 function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: BooleanSettingAdministration['get'] = () => Promise.resolve(filesystemValue), mappings: MappingsDependencies = {
   providerGroupMappings: { get: () => Promise.resolve(builtInMappings), update: () => Promise.resolve(builtInMappings) },
   groups: { list: () => Promise.resolve([]) }
-}, portableConnectorSettings: BooleanSettingAdministration = { get: () => Promise.resolve(toggleSnapshot(false, 'initial')), update: vi.fn() }): (nextPath: string) => void {
+}, sdkConnectorSettings: BooleanSettingAdministration = { get: () => Promise.resolve(toggleSnapshot(false, 'initial')), update: vi.fn() }): (nextPath: string) => void {
   const current = writable(new URL(path, origin).searchParams);
   const query = fromStore(current);
   const filesystemSettings = {
@@ -76,7 +76,7 @@ function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: Boolea
   };
   component = mount(SystemSettingsContent, {
     target: document.body,
-    props: { get query(): URLSearchParams { return query.current; }, filesystemSettings, portableConnectorSettings, ...mappings, groupDirectory: mappings.groupDirectory ?? new InMemoryIdentityDirectory(), diagnosticsConfiguration: api.configuration }
+    props: { get query(): URLSearchParams { return query.current; }, filesystemSettings, sdkConnectorSettings, ...mappings, groupDirectory: mappings.groupDirectory ?? new InMemoryIdentityDirectory(), diagnosticsConfiguration: api.configuration }
   });
   return (nextPath: string): void => current.set(new URL(nextPath, origin).searchParams);
 }
@@ -165,16 +165,16 @@ test('loads diagnostics once on first visit and preserves both drafts across sec
   expect(get).toHaveBeenCalledTimes(1);
 });
 
-test('loads the portable connectors section on demand and saves both on and off explicitly', async (): Promise<void> => {
+test('loads the SDK connectors section on demand and saves both on and off explicitly', async (): Promise<void> => {
   const get = vi.fn<BooleanSettingAdministration['get']>().mockResolvedValue(toggleSnapshot(false, 'initial'));
   const update = vi.fn<BooleanSettingAdministration['update']>()
     .mockResolvedValueOnce(toggleSnapshot(true, 'updated')).mockResolvedValueOnce(toggleSnapshot(false, 'final'));
   const navigate = mountSettings(configuredDiagnostics(), settingsPath, undefined, undefined, { get, update });
-  const link = element<HTMLAnchorElement>(`a[href="${portableConnectorsPath}"]`);
+  const link = element<HTMLAnchorElement>(`a[href="${sdkConnectorsPath}"]`);
   expect(get).not.toHaveBeenCalled();
 
   navigate(link.getAttribute('href') ?? settingsPath);
-  const toggle = await afterPendingUpdates(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
+  const toggle = await afterPendingUpdates(() => element<HTMLInputElement>('input[aria-label="Enable SDK connector authoring"]'));
   expect(link.getAttribute('aria-current')).toBe('location');
   expect(toggle.checked).toBe(false);
   expect(document.body.textContent).toContain('collaborate on drafts and submit revisions using MCP');
@@ -197,27 +197,27 @@ test('loads the portable connectors section on demand and saves both on and off 
   expect(update).toHaveBeenCalledTimes(2);
 });
 
-test('does not show Off while loading portable connector settings has failed', async (): Promise<void> => {
+test('does not show Off while loading SDK connector settings has failed', async (): Promise<void> => {
   const get = vi.fn<BooleanSettingAdministration['get']>()
     .mockRejectedValueOnce(new HttpError(503, 'Service unavailable', null))
     .mockResolvedValue(toggleSnapshot(true, 'initial'));
-  mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
+  mountSettings(configuredDiagnostics(), sdkConnectorsPath, undefined, undefined, {
     get, update: vi.fn()
   });
-  const selector = 'input[aria-label="Enable portable connector authoring"]';
-  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Could not load portable connector settings.'));
+  const selector = 'input[aria-label="Enable SDK connector authoring"]';
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Could not load SDK connector settings.'));
   expect(document.querySelector(selector)).toBeNull();
 
   button('Try again').click();
   await afterPendingUpdates(() => expect(element<HTMLInputElement>(selector).checked).toBe(true));
 });
 
-test('retains the portable connector draft after a failed save so it can be retried or discarded', async (): Promise<void> => {
+test('retains the SDK connector draft after a failed save so it can be retried or discarded', async (): Promise<void> => {
   const update = vi.fn<BooleanSettingAdministration['update']>().mockRejectedValue(new HttpError(503, 'Service unavailable', null));
-  mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
+  mountSettings(configuredDiagnostics(), sdkConnectorsPath, undefined, undefined, {
     get: () => Promise.resolve(toggleSnapshot(false, 'initial')), update
   });
-  const toggle = await afterPendingUpdates(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
+  const toggle = await afterPendingUpdates(() => element<HTMLInputElement>('input[aria-label="Enable SDK connector authoring"]'));
   toggle.click();
   await tick();
   button('Save changes').click();
@@ -226,7 +226,7 @@ test('retains the portable connector draft after a failed save so it can be retr
   expect(toggle.checked).toBe(true);
   expect(button('Save changes').disabled).toBe(false);
   button('Discard changes').click();
-  const selector = 'input[aria-label="Enable portable connector authoring"]';
+  const selector = 'input[aria-label="Enable SDK connector authoring"]';
   await afterPendingUpdates(() => expect(element<HTMLInputElement>(selector).checked).toBe(false));
 });
 

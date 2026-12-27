@@ -82,7 +82,7 @@ def _assert_harness_resources(
     else:
         assert catalog["owner"]["name"] == "Computerlove"
         assert catalog["plugins"][0]["source"] == "./plugins/umbod"
-    skills = {"run-diagnostics", "create-portable-connector"}
+    skills = {"run-diagnostics", "create-sdk-connector"}
     assert {name for name in package.namelist() if name.startswith("plugins/umbod/skills/")} == {
         f"plugins/umbod/skills/{skill}/SKILL.md" for skill in skills
     }
@@ -108,7 +108,7 @@ def test_invalid_configured_endpoint_is_rejected_without_leaking_configuration(
     configured = settings.model_copy(update={
         "endpoints": settings.endpoints.model_copy(update={"mcp_base_url": endpoint}),
     })
-    with TestClient(create_app(configured, [])) as client:
+    with TestClient(create_app(configured)) as client:
         response = client.get("/api/install/v1/codex/package.zip")
     assert response.status_code == 503
     assert response.json() == {"detail": "Installation endpoint is not configured"}

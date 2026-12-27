@@ -1,6 +1,5 @@
 import json
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,14 +23,7 @@ def jwt_headers(subject: str, membership: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    path = tmp_path / "availability.json"
-    path.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(path))
-
-
-@pytest.fixture
-def jwt_settings(availability: None) -> APISettings:
+def jwt_settings() -> APISettings:
     return APISettings(
         rest={"metrics_enabled": False},
         admin_authentication={
@@ -66,5 +58,5 @@ def validation_client(settings_routes: FastApiTestApplicationFactory, jwt_settin
 
 @pytest.fixture
 def client(jwt_settings: APISettings) -> Iterator[TestClient]:
-    with TestClient(create_app(jwt_settings, [])) as transport:
+    with TestClient(create_app(jwt_settings)) as transport:
         yield transport

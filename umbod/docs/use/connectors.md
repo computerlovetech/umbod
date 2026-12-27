@@ -1,34 +1,54 @@
 ---
-description: Add a portable or MCP connector, publish it, and grant groups access.
+description: Add an SDK or MCP connector, publish it, and grant groups access.
 ---
 
 # Connectors
 
-A connector gives agents tools from an API or an MCP server. Every connector follows the same three steps: add it, publish it, and grant a group access. Nothing is visible to anyone until all three are done.
+A connector gives agents access to tools, prompts or resources. For group-based access, add the connector, publish it and grant the intended permissions.
 
 | You have | Add |
 | --- | --- |
-| An HTTP API | [A portable connector](#add-an-api) |
+| An HTTP API | [An SDK connector](#add-an-api) |
 | An MCP server | [An MCP connector](#add-an-mcp-server) |
-| A need for trusted code or custom dependencies | [A native connector plugin](../extend/build-a-connector.md) |
+| A connector source project | [A packaged SDK connector](../extend/build-a-connector.md) |
 
-You need to be an administrator. Manage submitted connectors and MCP servers in **Administration → Connectors**.
+You need to be an administrator. Manage SDK connectors and downstream MCP servers in **Administration → Connectors**.
 
 ## Add an API
 
-1. Use the SDK to [author a portable connector](../extend/portable-connector-http.md). An agent can use an OpenAPI document as a reference to select the operations and fields your tools need. Umbod does not import the document.
-2. Validate and submit the connector through administrator MCP. Review the source and all declared HTTP operations before granting network access.
-3. Open **Configuration** and set the HTTPS origin and authentication for each target.
-4. Activate the tools you want to offer and publish the connector.
-5. In **Administration → Access → Permissions**, grant a group access to the connector and its tools.
+1. [Author an SDK connector](../extend/sdk-connector-http.md). An agent can use an OpenAPI document as a reference to select the operations and fields your tools need. Umbod does not import the document.
+2. Validate and submit an SDK connector through administrator MCP or have an operator [deliver an installed connector](../self-host/operate.md#deliver-installed-sdk-connectors). Review the source and all declared HTTP operations before granting network access.
+3. In **Administration → Connectors**, choose **Add connector** and select an SDK connector. Check whether it was installed or submitted through MCP, especially if names match. Open **Configuration**, complete the settings and set the HTTPS origin and authentication for each target. Save and check readiness before publishing.
+4. Activate the tools, prompts, fixed resources or resource templates you want to offer and publish the connector.
+5. In **Administration → Access → Permissions**, grant the group the individual capabilities it needs.
 
-**Check:** sign in as a member of that group, [connect an agent](connect-agents.md), and confirm it can [find the tools](#choose-how-agents-find-tools).
+**Check:** sign in as a member of that group, [connect an agent](connect-agents.md), and confirm it can discover and use the granted capabilities. A connector with only prompts or resources needs no tools.
+
+**Connector status:** `unconfigured` means no settings saved yet. `draft` means settings were saved, even an empty object, before first publication. `published` and `unpublished` reflect publication history, not readiness. Check readiness separately and use the available actions to configure, publish or unpublish. A missing binding can leave a published connector unavailable. The workspace shows the approved revision’s icon or initials, never a pending replacement.
+
+**Test a saved connection:** If the active revision declares a test, save your changes, check readiness and choose **Test connection** in Configuration. This is separate from the offline settings check and can run before publication. Umbod makes at most one fixed GET to the saved target, without redirects or retries. Only a 2xx response succeeds. Targets requiring named token headers cannot use this test. The result does not change readiness or prove other operations work.
+
+**Prompts and resources:** These run locally unless the operator [approves specific reads](../self-host/operate.md#approve-sdk-reads). Use the names and URIs from the client’s lists. Fill only declared template segments; do not add escapes, queries or fragments.
+
+**File tools:** Use an MCP Apps client. Calling the tool with no arguments opens a picker; it does not run the handler. Select one nonempty PDF, JPEG, PNG, GIF or WebP file within the configured limit (10 MiB by default, `UMBOD_MCP_MAXIMUM_UPLOADED_FILE_BYTES`). The App submits the file, not a filesystem link or a tool argument. Ask approval binds the filename, media type, size and digest, not stored file bytes. Continue with the same file. If access or configuration changes, reopen the picker and obtain fresh approval.
+
+### Review an installed connector
+
+Check the distribution, directory, delivery generation and status in **Administration → Connectors**. Installed connectors have no editable draft. Administrators can configure them and review revisions even with draft authoring off.
+
+**Current** means the delivered source matches the active revision, not that it is published. **Delivery failed** means the replacement is unavailable. **Update pending** means the active revision stays in use until you [review and apply the change](../extend/sdk-connector-http.md#update-a-published-connector). Publish the original revision first, even if an update has already arrived. Cancelling leaves it unchanged.
+
+### Change settings or rotate credentials
+
+In **Configuration**, edit the settings, destinations or credentials for an installed or MCP-authored connector. A reviewed public-settings change can retain an untouched binding only while the reviewed version, target and approved scope still match. Changes to authentication require explicit human confirmation in the GUI, even without secrets. Enter the complete set of fresh credentials for each replacement. Review the connector, active revision and all edits before confirming. Cancelling leaves the previous configuration in place. If the result is uncertain, check the review status before trying again.
+
+Before publishing, you can save in stages. After publication, Umbod checks the full settings offline and requires every target to be locally ready, even if you only rotate a token. The previous configuration stays in use until all changes succeed together. This does not test the remote service. You do not need to republish, reactivate capabilities or renew grants.
 
 ### Remove a saved HTTP destination
 
-In **Configuration**, select the binding to remove and choose **Save**. Check the connector, active revision and each target in the review. Confirm only if the other destination and settings changes are also correct. They save together. Going back cancels the review; enter any new credentials again before saving.
+**Removal interrupts access to the connector.** In **Configuration**, select the bindings to remove and check the targets before confirming. On a published connector, review removals separately from settings and replacements. To rotate credentials without interrupting access, replace them instead.
 
-Removal deletes the saved destination and credentials from Umbod, not the target declaration. Revoke credentials separately at the provider if needed. The connector stays published if it was published, but is not ready until the target is configured again.
+Removal permanently deletes the selected destinations and credentials from Umbod, not the target declarations. Revoke credentials separately at the provider if needed. If published, the connector stays published but unavailable. Restore all missing targets and fix any other configuration issues in one reviewed save to resume access without republishing.
 
 ## Add an MCP server
 
@@ -90,13 +110,13 @@ Self-hosting? Personal connectors need [one extra setting](../self-host/operate.
 
 ## Choose how agents find tools
 
-All connectors and built-in tools inherit the [deployment default](../self-host/operate.md), initially **Direct**. Connectors with file upload tools always use Direct.
+All connectors and built-in tools inherit the [deployment default](../self-host/operate.md), initially **Direct**. Connectors with file upload tools always use Direct. Even a disabled or ungranted SDK upload forces Direct exposure for every tool in that connector. This does not bypass Ask.
 
 Open **Administration → Access → Permissions → Tool exposure**. Select a group in the sidebar. Choose **Use default** to follow future changes to the deployment default, or select **Direct**, **Deferred** or **Code Mode** for this group. Choose **Save changes**. Connector overrides save together, then built-in providers save individually. If a save fails, review the reported changes before retrying.
 
-Under **Permissions → Connectors**, use the access switch for connector access. Under **Capabilities**, select individual items, all items on a tab or all current capabilities across tabs. **Resources** includes resource templates. Search limits the tab’s select and clear actions to matches; the connector-wide checkbox always covers all tabs. Bulk selection covers only currently listed capabilities.
+Under **Permissions → Connectors**, use the access switch where connector access is available. Under **Capabilities**, select individual items, all items on a tab or all current capabilities across tabs. **Resources** includes resource templates. Search limits the tab’s select and clear actions to matches; the connector-wide checkbox always covers all tabs. Bulk selection covers only currently listed capabilities.
 
-For Portable connectors, the access switch grants **all current and future tools**. To grant only specific tools, expand the connector and select them individually instead. Unchecking a tool under a connector-wide grant replaces that grant with individual grants for the remaining listed tools.
+For **SDK connectors**, whether installed or submitted through MCP, grant each capability by kind and key. A tool and prompt sharing a name need separate grants. Resources use the declared URI or template, not a display name or a single substituted URI. **Select all** grants only the displayed capabilities. Older connector-wide grants no longer authorize access. Existing individual grants survive a revision switch; new capabilities start disabled and ungranted. You can stage individual grants for the active revision before activation, readiness or publication. They grant no early access and cannot target a pending addition. Activation alone does not give a group access.
 
 Choose **Save permissions** to apply connector access and capability grants.
 
@@ -126,9 +146,11 @@ OAuth sign-ins need saved mappings for ordinary group access, even when a provid
 
 ### Delete a connector
 
-Remove all group grants for the connector in **Administration → Access → Permissions**. Unpublishing alone does not remove grants.
+Installed SDK connectors cannot be deleted here. Ask the operator to [withdraw the selection](../self-host/operate.md#deliver-installed-sdk-connectors) instead. This preserves settings and grants.
 
-In **Administration → Connectors**, select the Shared, Personal or managed portable connector and choose **Delete**. Check the connector and the effects shown in the review. Only approval deletes the connector. If the connector changes or the review expires, start a new review. If the result is uncertain, check the review status before taking further action.
+For other deletable connectors, remove all group grants for the connector in **Administration → Access → Permissions**. Unpublishing alone does not remove grants.
+
+In **Administration → Connectors**, select the Shared, Personal or MCP-authored SDK connector and choose **Delete**. Check the connector and the effects shown in the review. Only approval deletes the connector. If the connector changes or the review expires, start a new review. If the result is uncertain, check the review status before taking further action.
 
 ## When a user cannot see or use a tool
 
@@ -136,7 +158,7 @@ First check [the exposure mode](#choose-how-agents-find-tools). A tool missing f
 
 1. The connector is published.
 2. The user's group has a grant in **Administration → Access → Permissions**.
-3. For MCP servers: the tool is active and the user's groups have permission to use it.
+3. For SDK connectors and MCP servers: the tool is active and the user's groups have permission to use it.
 4. For Personal: the user also has explicit connector access, chose **Enable access**, signed in and discovered the active revision. If discovery failed, choose **Retry loading tools**.
 5. The sign-in has not expired. Umbod does not renew it silently: the user chooses **Renew access** or signs in again.
 

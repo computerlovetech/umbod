@@ -8,11 +8,10 @@ from umbod.proxies import PydanticModel
 
 if TYPE_CHECKING:
     from .downstream_setup_schema import ReviewRow
-    from .native_setup_schema import SetupRow as NativeRow
-    from .portable.setup.schema import SetupRow as PortableRow
+    from .sdk.setup.schema import SetupRow as SdkRow
 
 
-type _RetainedSetup = ReviewRow | NativeRow | PortableRow
+type _RetainedSetup = ReviewRow | SdkRow
 
 
 async def purge_setups[Row: PydanticModel, Key: PydanticModel](

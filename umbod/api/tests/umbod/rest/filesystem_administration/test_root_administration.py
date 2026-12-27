@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -10,10 +9,7 @@ from umbod.config import AppConfig
 from umbod.rest.main import create_app
 
 @pytest.fixture
-def admin_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def admin_settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -25,7 +21,7 @@ def admin_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig
 
 @pytest.fixture
 def admin_client(admin_settings: AppConfig) -> Iterator[TestClient]:
-    with TestClient(create_app(admin_settings, []), raise_server_exceptions=False) as client:
+    with TestClient(create_app(admin_settings), raise_server_exceptions=False) as client:
         yield client
 
 
@@ -40,7 +36,7 @@ def test_nested_admin_filesystem_records_the_canonical_route_template(
     recorder = InMemoryRestMetricsRecorder()
     monkeypatch.setattr("umbod.rest.main.create_rest_metrics_recorder", lambda: recorder)
 
-    with TestClient(create_app(admin_settings, [])) as client:
+    with TestClient(create_app(admin_settings)) as client:
         response = client.request(
             "PUT", f"/api/admin/filesystem/namespaces/{uuid4()}",
             json={},

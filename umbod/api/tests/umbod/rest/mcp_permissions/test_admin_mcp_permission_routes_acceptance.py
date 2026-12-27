@@ -2,8 +2,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 
-import json
-from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -13,23 +11,22 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import register_group, request_connector_grant_patch
 from tests.support.connector_permissions import connector_permissions_from_assignments
-from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp
+from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp, SHARED_ICON_URL, discover_shared_tools
 from tests.umbod.rest.user_catalogue.test_catalogue_query_budget import seed_shared_tools
 from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app, create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
-from tests.support.connector_plugins import TestConnectorPlugin
-NATIVE_ICON_URL = 'data:image/svg+xml;base64,PHN2Zy8+'
 
 
 DIFF_UPDATE_PERMISSION_CHANGE_METADATA: list[dict[str, str]] = [{'group_id': 'engineering', 'action': 'grant', 'target_kind': 'tool', 'connector_id': 'test', 'operation_name': 'get_default_response', 'capability_kind': 'tool', 'capability_key': 'get_default_response'}, {'group_id': 'engineering', 'action': 'grant', 'target_kind': 'tool', 'connector_id': 'test', 'operation_name': 'echo', 'capability_kind': 'tool', 'capability_key': 'echo'}, {'group_id': 'engineering', 'action': 'revoke', 'target_kind': 'tool', 'connector_id': 'test', 'operation_name': 'get_default_response', 'capability_kind': 'tool', 'capability_key': 'get_default_response'}]
 
 class FastApiAdminMcpPermissionApi:
 
-    def __init__(self, client: TestClient) -> None:
+    def __init__(self, client: TestClient, runtime: PersistenceRuntime) -> None:
         self.client = client
+        self.runtime = runtime
 
     def get_group(self, group_id: str) -> dict[str, object]:
         response = self.client.get('/api/admin/permissions/group-grants', params={'group_id': group_id})
@@ -62,17 +59,15 @@ class FastApiAdminMcpPermissionApi:
         assert response.status_code == 200
         return response.json()
 
-    def configure_test_connector(self) -> tuple[int, dict[str, object]]:
-        response = self.client.put('/api/admin/connectors/native/test/configuration', json={'configuration': {'instance_name': 'Demo', 'api_key': 'test-key', 'default_response': 'Hello from test connector'}})
-        return (response.status_code, response.json())
+    def configure_test_connector(self) -> None:
+        discover_shared_tools(self.client, self.runtime)
 
-    def publish_test_connector(self) -> tuple[int, dict[str, object]]:
-        response = self.client.post('/api/admin/connectors/native/test/publish')
-        return (response.status_code, response.json())
+    def publish_test_connector(self) -> None:
+        self.client.post('/api/admin/connectors/downstream_mcp/test/publish').raise_for_status()
 
 @pytest.fixture
-def unseeded_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FastApiAdminMcpPermissionApi]:
-    with _create_api(tmp_path, monkeypatch, create_inmemory_runtime()) as permission_api:
+def unseeded_api() -> Iterator[FastApiAdminMcpPermissionApi]:
+    with _create_api(create_inmemory_runtime()) as permission_api:
         yield permission_api
 
 @pytest.fixture
@@ -174,22 +169,18 @@ def test_unknown_permission_targets_are_rejected(api: FastApiAdminMcpPermissionA
     assert tool_response == {'detail': {'code': 'connector_capability_not_found'}}
     assert api.get_group('engineering') == {'group_id': 'engineering', 'connector_ids': [], 'capabilities': []}
 
-def test_permission_targets_require_configured_published_connector_and_enabled_tool(registered_group_api: FastApiAdminMcpPermissionApi) -> None:
-    _assert_test_connector_and_echo_tool_are_rejected(registered_group_api)
-    (configure_status, _) = registered_group_api.configure_test_connector()
-    assert configure_status == 200
-    _assert_test_connector_and_echo_tool_are_rejected(registered_group_api)
-    (publish_status, _) = registered_group_api.publish_test_connector()
-    (published_connector_status, _) = registered_group_api.grant_connector('engineering', 'test')
-    (published_tool_status, published_tool_response) = registered_group_api.grant_tool('engineering', 'test', 'echo')
-    assert publish_status == 200
-    assert published_connector_status == 204
-    assert published_tool_status == 404
-    assert published_tool_response == {'detail': {'code': 'connector_capability_not_found'}}
-    (enable_status, _) = _enable_tools(registered_group_api, 'test', 'echo')
-    (enabled_tool_status, _) = registered_group_api.grant_tool('engineering', 'test', 'echo')
-    assert enable_status == 200
-    assert enabled_tool_status == 204
+def test_downstream_grants_can_be_staged_but_only_published_enabled_tools_are_listed(registered_group_api: FastApiAdminMcpPermissionApi) -> None:
+    api = registered_group_api
+    _assert_test_connector_and_echo_tool_are_rejected(api)
+    api.configure_test_connector()
+    assert api.grant_connector('engineering', 'test')[0] == 204
+    assert api.grant_tool('engineering', 'test', 'echo')[0] == 204
+    targets = '/api/admin/permissions/assignable-targets'
+    assert api.client.get(targets).raise_for_status().json() == {'connectors': [], 'capabilities': []}
+    api.publish_test_connector()
+    assert api.client.get(targets).raise_for_status().json() == {'connectors': [], 'capabilities': []}
+    assert _enable_tools(api, 'test', 'echo')[0] == 200
+    assert [item['capability_key'] for item in api.client.get(targets).raise_for_status().json()['capabilities']] == ['echo']
 
 def _assert_test_connector_and_echo_tool_are_rejected(api: FastApiAdminMcpPermissionApi) -> None:
     (connector_status, connector_response) = api.grant_connector('engineering', 'test')
@@ -199,12 +190,13 @@ def _assert_test_connector_and_echo_tool_are_rejected(api: FastApiAdminMcpPermis
     assert tool_status == 404
     assert tool_response == {'detail': {'code': 'connector_capability_not_found'}}
 
-def test_diff_update_rejects_disabled_tool_then_succeeds_after_enabling_tool(registered_group_api: FastApiAdminMcpPermissionApi) -> None:
-    registered_group_api.configure_test_connector()
-    registered_group_api.publish_test_connector()
+def test_diff_update_rejects_undiscovered_tool_then_succeeds_after_discovery(registered_group_api: FastApiAdminMcpPermissionApi) -> None:
     (disabled_status, disabled_response) = registered_group_api.update_group('engineering', {'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'permission_status': 'enabled'}]})
     assert disabled_status == 404
-    assert disabled_response == {'detail': {'code': 'connector_capability_not_found'}}
+    assert disabled_response == {'detail': {'code': 'connector_not_found'}}
+    assert registered_group_api.get_group('engineering') == {'group_id': 'engineering', 'connector_ids': [], 'capabilities': []}
+    registered_group_api.configure_test_connector()
+    registered_group_api.publish_test_connector()
     (enable_status, _) = _enable_tools(registered_group_api, 'test', 'echo')
     (enabled_status, _) = registered_group_api.update_group('engineering', {'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'permission_status': 'enabled'}]})
     assert enable_status == 200
@@ -213,7 +205,7 @@ def test_diff_update_rejects_disabled_tool_then_succeeds_after_enabling_tool(reg
 def test_diff_update_shared_permissions_can_revoke_and_grant_tools(admin_permission_http: AdminPermissionHttp) -> None:
     client, _, factories, _ = admin_permission_http
     client.portal.call(seed_shared_tools, factories, 2)
-    api = FastApiAdminMcpPermissionApi(client)
+    api = FastApiAdminMcpPermissionApi(client, factories.persistence_runtime)
     register_group(client, 'engineering')
     assert api.grant_tool('engineering', 'shared', 'read_0')[0] == 204
     saved_status, _ = api.update_group('engineering', {
@@ -239,27 +231,24 @@ def test_admin_can_list_assignable_permission_targets(unseeded_api: FastApiAdmin
     _enable_tools(unseeded_api, 'test', 'echo')
     assigned_response = unseeded_api.client.get('/api/admin/permissions/assignable-targets')
     assert assigned_response.status_code == 200
-    assert assigned_response.json() == {'connectors': [{'connector_id': 'test', 'display_name': 'Test Connector', 'icon_url': NATIVE_ICON_URL}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
+    assert assigned_response.json() == {'connectors': [{'connector_id': 'test', 'display_name': 'Test Connector', 'icon_url': SHARED_ICON_URL}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
 
-def test_non_admin_cannot_manage_permissions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    availability_path = tmp_path / 'connector-availability.json'
-    availability_path.write_text(json.dumps({'connectors': [{'id': 'test'}]}), encoding='utf-8')
-    monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
+def test_non_admin_cannot_manage_permissions() -> None:
     settings = APISettings(rest={'metrics_enabled': False}, admin_authentication={'mode': 'jwt', 'jwt_header_name': 'X-Forwarded-Access-Token', 'jwks_url': 'https://identity.example.com/.well-known/jwks.json', 'membership_claim': 'groups', 'required_membership': 'umbod-admins'}, connector_store={'type': 'inmemory'})
-    with TestClient(create_app(settings=settings, connector_registrations=[TestConnectorPlugin.registration()])) as client:
+    with TestClient(create_app(settings=settings)) as client:
         response = client.get('/api/admin/permissions/assignable-targets')
         assert response.status_code == 401
 
-def test_permissions_remain_visible_through_recreated_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_permissions_remain_visible_through_recreated_app() -> None:
     runtime = create_inmemory_runtime()
-    with _create_api(tmp_path, monkeypatch, runtime) as first_api:
+    with _create_api(runtime) as first_api:
         register_group(first_api.client, 'engineering')
         _provision_assignable_test_connector(first_api)
         assert first_api.grant_tool('engineering', 'test', 'echo')[0] == 204
         second_runtime = AppPersistenceRuntime(
             database=runtime.database, readiness=runtime.readiness,
         )
-        second_app = _permission_app(tmp_path, monkeypatch, second_runtime)
+        second_app = _permission_app(second_runtime)
         assert second_app is not first_api.client.app
 
         async def read_recreated_group() -> None:
@@ -305,26 +294,23 @@ def test_admin_diff_update_publishes_permission_change_events(api: FastApiAdminM
     assert status_code == 204
     assert [stream_event['event']['metadata'] for stream_event in events] == DIFF_UPDATE_PERMISSION_CHANGE_METADATA
 
-def _permission_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: PersistenceRuntime) -> FastAPI:
-    availability_path = tmp_path / 'connector-availability.json'
-    availability_path.write_text(json.dumps({'connectors': [{'id': 'test'}]}), encoding='utf-8')
-    monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
+def _permission_app(runtime: PersistenceRuntime) -> FastAPI:
     settings = APISettings(
         rest={'metrics_enabled': False},
         admin_authentication={'mode': 'simulation', 'simulated_admin': True},
         connector_store={'type': 'inmemory'},
     )
     factories = ConnectorApiDependencyFactories.from_settings(
-        settings, runtime, [{**TestConnectorPlugin.registration(), 'icon_data_url': NATIVE_ICON_URL}],
+        settings, runtime,
     )
     return create_app_with_dependency_factories(factories)
 
 @contextmanager
 def _create_api(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: PersistenceRuntime,
+    runtime: PersistenceRuntime,
 ) -> Iterator[FastApiAdminMcpPermissionApi]:
-    with TestClient(_permission_app(tmp_path, monkeypatch, runtime)) as client:
-        yield FastApiAdminMcpPermissionApi(client)
+    with TestClient(_permission_app(runtime)) as client:
+        yield FastApiAdminMcpPermissionApi(client, runtime)
 
 def _provision_assignable_test_connector(api: FastApiAdminMcpPermissionApi) -> None:
     api.configure_test_connector()
@@ -334,7 +320,7 @@ def _provision_assignable_test_connector(api: FastApiAdminMcpPermissionApi) -> N
 
 def _enable_tools(api: FastApiAdminMcpPermissionApi, connector_id: str, *operation_names: str) -> tuple[int, dict[str, object]]:
     response = api.client.patch(
-        f'/api/admin/connectors/native/{connector_id}/capabilities?include=tools',
+        f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools',
         json={"operations": [activate("tool", name, "enabled") for name in operation_names]},
     )
     return (response.status_code, response.json())

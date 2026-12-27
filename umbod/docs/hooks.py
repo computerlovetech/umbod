@@ -25,7 +25,10 @@ VALUE_SECTIONS = {
     "database": ("Application database", "Select the backend. PostgreSQL requires an existing Secret containing the DSN and a provisioned schema."),
     "readinessProbe": ("Readiness probe timing", "Set the initial delay and interval for the core and frontend readiness probes."),
     "config": ("Application configuration", "Set the runtime profile, logging, authentication, authorization, public origins, features, and analytics backend."),
-    "plugins": ("Connector plugins", "Configure available connectors and their deployment image and resources."),
+    "installedConnectors": (
+        "Installed connectors",
+        "Select wheel data in the shared core image. Omit to skip reconciliation. A higher generation with no packages withdraws all.",
+    ),
     "core": ("Core API and MCP workloads", "Configure the shared core image and the API and MCP containers."),
     "telemetry": ("Private telemetry collector", "Configure the private collector listener, advertised client URL and service port."),
     "frontend": ("Frontend workload", "Configure the web frontend image, replicas, environment, and resources."),
@@ -62,7 +65,7 @@ def _merge_schema(schema: dict[str, Any], definitions: dict[str, Any]) -> dict[s
 
 
 def _constraint_text(schema: dict[str, Any]) -> str:
-    constraint_keys = ("const", "enum", "minimum", "maximum", "minLength", "minItems", "uniqueItems")
+    constraint_keys = ("const", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "uniqueItems")
     constraints = [f"{key}: {json.dumps(schema[key], separators=(',', ':'))}" for key in constraint_keys if key in schema]
     return ", ".join(constraints) or "—"
 
@@ -94,6 +97,21 @@ def _reference_rows(
             continue
         value_type = _type_text(value, property_schema)
         rows.append(f"| `{path}` | `{value_type}` | `{_value_text(value)}` | {_constraint_text(property_schema)} |")
+    return rows
+
+
+def _selection_rows(selection: dict[str, Any]) -> list[str]:
+    rows = [f"| `installedConnectors` | `{selection['type']}` | Omitted | Optional |"]
+    packages = selection["properties"]["packages"]
+    for prefix, fields in (
+        ("installedConnectors", selection["properties"]),
+        ("installedConnectors.packages[]", packages["items"]["properties"]),
+    ):
+        for field, definition in fields.items():
+            rows.append(
+                f"| `{prefix}.{field}` | `{definition['type']}` | Required when selected | "
+                f"{_constraint_text(definition)} |"
+            )
     return rows
 
 
@@ -152,8 +170,13 @@ def on_config(config: MkDocsConfig) -> MkDocsConfig:
     values = yaml.safe_load(values_text)
     schema = json.loads(schema_path.read_text())
     sections: list[str] = []
-    for key, value in values.items():
+    for key in dict.fromkeys((*values, "installedConnectors")):
         title, description = VALUE_SECTIONS[key]
+        rows = (
+            _selection_rows(schema["properties"][key])
+            if key == "installedConnectors"
+            else _reference_rows({key: values[key]}, schema, schema.get("definitions", {}))
+        )
         sections.extend(
             [
                 f"## {title} (`{key}`)",
@@ -162,7 +185,7 @@ def on_config(config: MkDocsConfig) -> MkDocsConfig:
                 "",
                 "| Value | Type | Default | Constraints |",
                 "| --- | --- | --- | --- |",
-                *_reference_rows({key: value}, schema, schema.get("definitions", {})),
+                *rows,
                 "",
             ]
         )

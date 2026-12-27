@@ -22,21 +22,18 @@ from umbod.core.administrator.connector_configuration.models import CapabilityPa
 from umbod.core.administrator.connector_configuration.results import (
     ConfigurationRejected,
 )
-from umbod.core.administrator.connectors.native_inventory import NativeConnectorNotFound
 from umbod.core.capabilities.descriptions import (
     CapabilityDescriptionTargetNotFoundError,
     ConnectorKind,
     ConnectorKindMismatchError,
 )
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError
-from umbod.core.connectors.native.registry import ConnectorRegistry
-from umbod.core.connectors.portable.managed.administration import (
-    ManagedPortableAdministration,
-    PortableRuntimeDiagnostic,
+from umbod.core.connectors.sdk.managed.administration import (
+    ManagedSdkAdministration,
+    SdkRuntimeDiagnostic,
 )
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
+from umbod.core.connectors.sdk.managed.ports import ManagedConnectorNotFound
 from umbod.core.invocation import ConnectorInvocationPolicyRevisionConflict
-from umbod.core.permissions.composition import direct_only_connectors
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.system_settings.provider_exposure import ExposureStore
 from umbod.core.tool_exposure import ExposureDefaults, ExposureState
@@ -49,13 +46,12 @@ from umbod.rest.system_settings.dependencies import require_settings_administrat
 from .capability_catalog import get_capability_catalog
 from .dependencies import get_connector_publishing_store
 from .invocation_policy import invocation_policy_conflict_response
-from .native.dependencies import get_connector_registry
-from .portable.dependencies import (
+from .sdk.dependencies import (
     canonical_managed_id,
-    portable_administration,
+    sdk_administration,
 )
-from .portable.request_body import decode_json_object
-from .portable.routes import PortableCatalogRoute
+from .sdk.request_body import decode_json_object
+from .sdk.routes import SdkCatalogRoute
 from .schemas import ConnectorToolInvocationPolicyConflictResponse
 
 
@@ -70,23 +66,22 @@ class ExposureConflict(TypedDict):
 
 
 class RuntimeConflict(TypedDict):
-    code: Literal["portable_runtime_not_eligible"]
-    reason: PortableRuntimeDiagnostic
+    code: Literal["sdk_runtime_not_eligible"]
+    reason: SdkRuntimeDiagnostic
 
 
 class CapabilityConflictDetail(TypedDict):
     detail: DescriptionConflict | RuntimeConflict | ExposureConflict
 
 
-class CapabilityRoute(PortableCatalogRoute):
+class CapabilityRoute(SdkCatalogRoute):
     validation_error_code = "invalid_capability_request"
 
 
 router = APIRouter(prefix="/connectors", tags=["connector capabilities"], route_class=CapabilityRoute)
 _PATH = "/{connector_kind}/{connector_id}/capabilities"
-_COMMON: frozenset[Section] = frozenset({"tools", "description", "exposure"})
-_ALL: frozenset[Section] = _COMMON | {"prompts", "resources"}
-_NOT_FOUND = (NativeConnectorNotFound, DownstreamConnectorNotFoundError, CapabilityDescriptionTargetNotFoundError, ConnectorKindMismatchError)
+_ALL: frozenset[Section] = frozenset({"tools", "prompts", "resources", "description", "exposure"})
+_NOT_FOUND = (DownstreamConnectorNotFoundError, CapabilityDescriptionTargetNotFoundError, ConnectorKindMismatchError)
 
 
 def get_selection(
@@ -94,38 +89,35 @@ def get_selection(
     config: Annotated[AppConfig, Depends(get_app_config)],
     include: Annotated[list[Section], Query(default_factory=list)],
 ) -> CapabilitySelection:
-    supported = _ALL
-    if connector_kind == "portable":
+    if connector_kind == "sdk":
         require_settings_administrator(request, config, get_verified_access_claims(request))
         try:
             canonical_managed_id(connector_id)
         except ManagedConnectorNotFound:
             raise HTTPException(404, detail="Connector not found") from None
-        supported = _COMMON
     if not connector_id.strip() or connector_id.strip() != connector_id:
         raise HTTPException(404, detail="Connector not found")
-    if set(include) - supported or len(set(include)) != len(include):
+    if len(set(include)) != len(include):
         raise HTTPException(422, detail={"code": "invalid_capability_projection"})
-    return CapabilitySelection(connector_kind, connector_id, frozenset(include) or supported - {"exposure"})
+    return CapabilitySelection(connector_kind, connector_id, frozenset(include) or _ALL - {"exposure"})
 
 
 async def get_management(
     request: Request,
     config: Annotated[AppConfig, Depends(get_app_config)],
-    registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
     catalog: Annotated[CapabilityCatalog, Depends(get_capability_catalog)],
     publishing: Annotated[ConnectorPublishingStore, Depends(get_connector_publishing_store)],
 ) -> CapabilityManagement:
     database = factories.persistence_runtime.database
-    defaults = ExposureDefaults(config.mcp.tool_exposure_default_mode, direct_only_connectors(registry))
+    defaults = ExposureDefaults(config.mcp.tool_exposure_default_mode)
     descriptions = await factories.connector_capability_description_override_store.create()
 
-    async def portable() -> ManagedPortableAdministration:
-        return await portable_administration(catalog.portable, factories, request)
+    async def sdk() -> ManagedSdkAdministration:
+        return await sdk_administration(catalog.sdk, factories, request)
 
     return CapabilityManagement(
-        catalog, descriptions, CapabilityMutation(database, descriptions, defaults), publishing, portable,
+        catalog, descriptions, CapabilityMutation(database, descriptions, defaults), publishing, sdk,
         ExposureStore(database, defaults),
     )
 
@@ -172,6 +164,6 @@ async def patch_capabilities(
             raise HTTPException(409, detail={
                 "code": "capability_description_revision_conflict", "current": current.model_dump()["description"],
             })
-        status = 404 if code in {"capability_not_found", "portable_tool_not_found"} else 422
+        status = 404 if code == "capability_not_found" else 422
         raise HTTPException(status, detail={"code": code})
     return result

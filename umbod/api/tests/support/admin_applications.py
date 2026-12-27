@@ -1,14 +1,13 @@
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from fastapi import FastAPI
 
 from tests.persistence_runtime import create_inmemory_runtime
-from umbod.core.connectors.native.registry import ConnectorRegistration
 from umbod.logging import create_application_failure_signal
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_diagnostics import install_oauth_diagnostics
 from umbod.rest.connectors.icons import install_icon_diagnostics
-from umbod.rest.connectors.portable.diagnostics import install_portable_diagnostics
+from umbod.rest.connectors.sdk.diagnostics import install_sdk_diagnostics
 from umbod.rest.authentication import (
     AdminAuthenticationMiddleware, AdminAuthenticationStrategyFactory, AdminAuthorizationServiceFactory, JwtVerifierFactory,
 )
@@ -22,12 +21,12 @@ from umbod.rest.settings import APISettings
 
 @asynccontextmanager
 async def admin_runtime(
-    settings: APISettings, *, registrations: Sequence[ConnectorRegistration] = (),
+    settings: APISettings,
 ) -> AsyncIterator[dict[str, object]]:
     persistence = create_inmemory_runtime()
     try:
         await persistence.readiness.ensure_ready()
-        factories = ConnectorApiDependencyFactories.from_settings(settings, persistence, registrations)
+        factories = ConnectorApiDependencyFactories.from_settings(settings, persistence)
         yield {DEPENDENCY_FACTORIES_STATE_KEY: factories}
     finally:
         await persistence.shutdown()
@@ -47,7 +46,7 @@ def admin_application(
     admin.dependency_overrides.setdefault(get_app_config, configuration)
     failures = create_application_failure_signal()
     install_icon_diagnostics(admin, failures)
-    install_portable_diagnostics(admin, failures)
+    install_sdk_diagnostics(admin, failures)
     install_oauth_diagnostics(admin, failures)
     app = LifespanRootApiAppFactory(settings, lifespan).create()
     app.mount(mount_path, admin)

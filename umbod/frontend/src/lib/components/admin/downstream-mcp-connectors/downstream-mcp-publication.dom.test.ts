@@ -98,18 +98,18 @@ function renderWorkspace(published: boolean): { api: ReturnType<typeof mutationA
   return { api, navigate };
 }
 
-test('links to an unconfigured Portable connector with its setup status in the sidebar', (): void => {
-  const portable: UnifiedConnectorRow = { kind: 'portable', id: 'portable', name: 'Portable connector', description: 'Looks up records', configured: false };
+test('links to an unconfigured SDK connector with its setup status in the sidebar', (): void => {
+  const sdk: UnifiedConnectorRow = { kind: 'sdk', id: 'sdk', name: 'SDK connector', description: 'Looks up records', configured: false, ready: false, status: 'unconfigured', availableActions: ['configure'] };
   const state = new DownstreamMcpWorkspaceState();
   ownedOperations = state.operations;
   component = mount(DownstreamMcpWorkspace, {
     target: document.body,
-    props: { connectors: [], state, unifiedRows: [portable] }
+    props: { connectors: [], state, unifiedRows: [sdk] }
   });
   const link = document.querySelector<HTMLAnchorElement>('ul[aria-label="Connectors"] a');
-  expect(link?.getAttribute('href')).toBe('/admin/portable-connectors?connector=portable&capability=tools');
-  expect(link?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`${portable.name} Portable · Not configured`);
-  expect(link?.querySelector('.connector-meta')?.textContent).toBe('Portable · Not configured');
+  expect(link?.getAttribute('href')).toBe('/admin/sdk-connectors?connector=sdk&capability=tools');
+  expect(link?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`${sdk.name} SDK · Unconfigured · Submitted via MCP`);
+  expect(link?.querySelector('.connector-meta')?.textContent).toBe('SDK · Unconfigured · Submitted via MCP');
 });
 
 test('shallow capability navigation uses the selected connector URL rather than the last loaded page URL', async (): Promise<void> => {
@@ -588,7 +588,7 @@ test('the persistent frame never restores a deleted connector while refreshing o
   const { decide } = stubDeletionReview('downstream_mcp', id);
   const inventory: UnifiedConnectorRow[] = [
     { kind: 'mcp', id, name, status: 'Unpublished' },
-    { kind: 'portable', id: 'peer', name: 'Peer', configured: true, description: '' }
+    { kind: 'sdk', id: 'peer', name: 'Peer', configured: true, ready: false, status: 'draft', availableActions: ['configure'], description: '' }
   ];
   navigationPage.data.unifiedRows = inventory;
   const sidebar = new sidebarContext.ConnectorWorkspaceSidebarState();

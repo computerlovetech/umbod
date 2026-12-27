@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints, WithJsonSchema
 
 from umbod.core.administrator import ConnectorInventoryEntry, ObservedUserMatches, SearchObservedUsers
+from umbod.core.administrator.connectors.inventory import ManagedInventoryEntry
 from umbod.core.administrator.skills.discovery import (
     GroupSkillPage, PublishedSkillPage, PublishedSkillSearch, RegisteredGroupSkillPage,
 )
@@ -22,7 +23,7 @@ from umbod.mcp.administrator.services import AdministratorServices
 
 class ListConnectors(OperationInput):
     operation: Literal["list_connectors"] = Field(
-        description="List connectors and their kind and ID for configuration calls."
+        description="List connectors and their kind and ID for configuration calls. Managed status tracks publication history; ready and available_actions report separate runtime eligibility."
     )
 
 
@@ -76,7 +77,7 @@ class ListNamespaces(OperationInput):
     )
 
 
-async def connectors(services: AdministratorServices, principal: AdministratorPrincipal, _request: ListConnectors) -> tuple[ConnectorInventoryEntry, ...]:
+async def connectors(services: AdministratorServices, principal: AdministratorPrincipal, _request: ListConnectors) -> tuple[ManagedInventoryEntry | ConnectorInventoryEntry, ...]:
     return await services.discovery.list_connectors(principal)
 
 

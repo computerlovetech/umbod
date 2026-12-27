@@ -405,7 +405,9 @@ jobs:
         run: bash deploy/helm/umbod/scripts/validate-replicas.sh "$RUNNER_TEMP"
 
       - name: Package chart
-        run: helm package deploy/helm/umbod --destination chart-package
+        run: |
+          helm package deploy/helm/umbod --destination chart-package
+          python3 deploy/helm/umbod/scripts/validate-connectors.py chart-package/umbod-*.tgz
 
   helm-kubernetes-schema:
     needs: changes
@@ -463,6 +465,15 @@ jobs:
 
       - name: Install and test chart in Kind
         run: bash deploy/helm/umbod/scripts/kind-install-test.sh
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.14'
+          enable-cache: true
+          cache-dependency-glob: umbod/api/uv.lock
+
+      - name: Verify live runtime with installed connector deliveries
+        run: bash tests/kind-runtime/run.sh
 
   ci-complete:
     name: umbod CI

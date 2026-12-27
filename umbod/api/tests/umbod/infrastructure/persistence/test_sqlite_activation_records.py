@@ -30,15 +30,15 @@ from umbod.core.persistence import (
 async def test_sqlite_activation_records_survive_runtime_recreation(tmp_path: Path) -> None:
     path = tmp_path / "activation.sqlite3"
     initial = CapabilityActivationStateRecord(
-        connector_kind="native", connector_id="target", capability_kind="tool",
+        connector_kind="downstream_mcp", connector_id="target", capability_kind="tool",
         capability_key='shared 雪 "quoted" \\path', status="enabled",
         updated_at="2026-01-02T03:04:05.123456+00:00",
     )
     neighbors = (
         initial.model_copy(update={"capability_kind": "prompt"}),
         initial.model_copy(update={"capability_kind": "resource_template", "status": "disabled"}),
-        initial.model_copy(update={"connector_kind": "mcp"}),
-        initial.model_copy(update={"connector_kind": "portable", "status": "disabled"}),
+        initial.model_copy(update={"capability_kind": "resource"}),
+        initial.model_copy(update={"connector_kind": "sdk", "status": "disabled"}),
         initial.model_copy(update={"connector_id": "neighbor"}),
         initial.model_copy(update={"capability_key": "other-key"}),
     )

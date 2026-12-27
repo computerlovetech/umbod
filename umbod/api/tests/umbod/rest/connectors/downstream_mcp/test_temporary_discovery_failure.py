@@ -1,5 +1,4 @@
 from contextlib import nullcontext
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -44,11 +43,8 @@ def _client(probe: ScriptedDownstreamMcpProbe) -> TestClient:
     [("unreachable", True), ("invalid_mcp_protocol", False)],
 )
 def test_create_and_save_reject_failed_discovery_without_automatic_retry(
-    code: ProbeFailureCode, retryable: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    code: ProbeFailureCode, retryable: bool,
 ) -> None:
-    availability = tmp_path / "connector-availability.json"
-    availability.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
     endpoint = "https://example.test/mcp"
     failure = ProbeFailed(code=code)
     success = ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=endpoint)

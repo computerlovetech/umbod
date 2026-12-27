@@ -1,7 +1,6 @@
 import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -55,12 +54,7 @@ def registry_provider(monkeypatch: pytest.MonkeyPatch) -> InMemoryRegistry:
 
 
 @pytest.fixture
-def registry_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> APISettings:
-    availability = tmp_path / "availability.json"
-    availability.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv(
-        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability)
-    )
+def registry_settings() -> APISettings:
     return APISettings(
         connector_store={"type": "inmemory"},
         rest={"metrics_enabled": False},
@@ -80,7 +74,7 @@ def validation_client(downstream_routes: FastApiTestApplicationFactory, registry
 
 @pytest.fixture
 def client(registry_settings: APISettings) -> Iterator[TestClient]:
-    with TestClient(create_app(registry_settings, [])) as transport:
+    with TestClient(create_app(registry_settings)) as transport:
         yield transport
 
 

@@ -13,7 +13,7 @@ import pytest
 import pytest_asyncio
 from fastmcp import Client, FastMCP
 
-from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from tests.umbod.infrastructure.mcp.client.client_fakes import wrap_proxy_client
 from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
@@ -199,7 +199,7 @@ async def test_previously_materialized_tool_rechecks_ownership(ownership: Owners
     assert ownership.factory.created == []
 
 
-async def _native_capability_action(
+async def _downstream_capability_action(
     ownership: OwnershipFixture, kind: str,
 ) -> Callable[[], Awaitable[object]]:
     if kind == "prompt":
@@ -214,8 +214,8 @@ async def _native_capability_action(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["prompt", "resource", "template"])
-async def test_previously_materialized_native_capability_rechecks_ownership(ownership: OwnershipFixture, kind: str) -> None:
-    invoke = await _native_capability_action(ownership, kind)
+async def test_previously_materialized_downstream_capability_rechecks_ownership(ownership: OwnershipFixture, kind: str) -> None:
+    invoke = await _downstream_capability_action(ownership, kind)
     await ownership.make_personal()
     with pytest.raises(ToolError, match="not available"):
         await invoke()
@@ -294,7 +294,7 @@ async def test_held_capability_rechecks_full_admission(
             result = await client.call_tool_mcp("invoke_held", {})
         assert result.is_error
     else:
-        invoke = await _native_capability_action(ownership, kind)
+        invoke = await _downstream_capability_action(ownership, kind)
         await revoke_capability(ownership, stage, kind, key)
         with pytest.raises(ToolError, match="not available"):
             await invoke()

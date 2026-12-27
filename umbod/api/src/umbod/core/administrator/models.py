@@ -5,6 +5,7 @@ from typing import Annotated
 from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from umbod.proxies import Model
+from umbod.core.identity.sdk import SDK_PERMISSION_ID_PATTERN
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorPermissionUpdate,
@@ -18,18 +19,18 @@ class AdministratorModel(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-PortableConnectorId = Annotated[str, Field(
-    pattern=r"^portable:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-    description="Use the exact portable:<managed UUID> ID from list_connectors or portable_connector_submit_revision, not a draft ID or operation name.",
+SdkConnectorId = Annotated[str, Field(
+    pattern=SDK_PERMISSION_ID_PATTERN,
+    description="Use the exact sdk:<managed UUID> ID from list_connectors or sdk_connector_submit_revision, not a draft ID or operation name.",
 )]
 
 
-class PortableReference(AdministratorModel):
-    connector_kind: Literal["portable"]
-    connector_id: PortableConnectorId
+class SdkReference(AdministratorModel):
+    connector_kind: Literal["sdk"]
+    connector_id: SdkConnectorId
 
 
-InventoryReference = Annotated[ConnectorReference | PortableReference, Field(discriminator="connector_kind")]
+InventoryReference = Annotated[ConnectorReference | SdkReference, Field(discriminator="connector_kind")]
 
 
 class ConnectorInventoryEntry(AdministratorModel):

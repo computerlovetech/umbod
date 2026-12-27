@@ -10,7 +10,7 @@ class ConfiguredSystemSettingsDefaults:
         if approval is not None:
             values["require_mcp_file_deletion_approval"] = approval
         if config.mcp.packaged_local_mode:
-            values["portable_connectors_enabled"] = True
+            values["sdk_connectors_enabled"] = True
         self._defaults = SystemSettings.model_validate(values) if values else SettingsNotConfigured.UNSET
 
     async def read(self) -> SystemSettings | SettingsNotConfigured:

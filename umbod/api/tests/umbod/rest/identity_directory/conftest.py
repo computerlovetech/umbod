@@ -2,7 +2,6 @@ import json
 import urllib.request
 from collections.abc import Iterator
 from io import BytesIO
-from pathlib import Path
 from time import time
 
 import jwt
@@ -18,11 +17,8 @@ ISSUER = "https://identity.example.com/"
 
 @pytest.fixture
 def client(
-    signing_key: rsa.RSAPrivateKey, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    signing_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     public_key = json.loads(
         jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key())
     )
@@ -54,7 +50,7 @@ def client(
         oidc={"issuer_url": ISSUER, "audience": "umbod-api", "client_id": "web-client"},
         user_profile={"mode": "id_token"},
     )
-    with TestClient(create_app(config, [])) as transport:
+    with TestClient(create_app(config)) as transport:
         yield transport
 
 

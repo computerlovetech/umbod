@@ -1,12 +1,11 @@
 from dataclasses import replace
-from typing import Optional, Sequence
+from typing import Optional
 
 from fastapi import FastAPI
 from starlette.applications import Starlette
 
 from umbod.hosting.contracts import (
     AppConfig,
-    ConnectorRegistration,
     InMemoryGroupConnectorToolPermissions,
     JwtVerifier,
     MCPAuthProvider,
@@ -26,7 +25,6 @@ from umbod.rest.main import create_app as _create_rest_app
 def create_rest_app(
     settings: AppConfig,
     *,
-    connector_registrations: Optional[Sequence[ConnectorRegistration]],
     admin_verifier: Optional[JwtVerifier],
     oauth_service: Optional[OAuthService],
     **user_authentication: object,
@@ -37,7 +35,6 @@ def create_rest_app(
         raise TypeError(f"create_rest_app() got an unexpected keyword argument '{keyword}'")
     return _create_rest_app(
         settings,
-        connector_registrations=connector_registrations,
         admin_verifier=admin_verifier,
         oauth_service=oauth_service,
         user_verifier=user_authentication.get("user_verifier"),

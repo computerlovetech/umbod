@@ -10,7 +10,7 @@ description: "Service startup, configuration inspection, connector validation an
 - [api.py](./api.py) — REST service commands.
 - [cleanup.py](./cleanup.py) — Explicit one-shot retention jobs and shared persistence lifetime.
 - [config.py](./config.py) — Configuration inspection commands.
-- [connectors.py](./connectors.py) — Structural connector validation with Python/SDK environment identification and explicit verification limits.
+- [connectors.py](./connectors.py) — Validates SDK projects or unpacked distributions offline against the target runtime.
 - [local.py](./local.py) — Launches the standalone workspace and announces its resolved loopback URLs after startup.
 - [local_boot.py](./local_boot.py) — Styles the Local mode terminal wordmark and ready endpoint summary.
 - [main.py](./main.py) — Command registration.

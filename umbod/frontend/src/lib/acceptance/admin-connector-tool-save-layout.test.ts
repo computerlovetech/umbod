@@ -3,10 +3,9 @@ import { describe, expect, test } from 'vitest';
 
 const catalog = readFileSync('src/lib/components/admin/tools/ToolCatalog.svelte', 'utf8');
 const connectors = [
-  'connectors/ConnectorList',
   'downstream-mcp-connectors/DownstreamMcpToolCatalog',
   'personal-mcp-servers/PersonalToolCatalog',
-  'portable-connectors/PortableConnectorTools'
+  'sdk-connectors/SdkConnectorTools'
 ];
 const saveBar = readFileSync('src/lib/components/patterns/catalogues/ToolSaveBar.svelte', 'utf8');
 const scrollableCatalog = readFileSync('src/lib/components/patterns/catalogues/ScrollableToolCatalog.svelte', 'utf8');

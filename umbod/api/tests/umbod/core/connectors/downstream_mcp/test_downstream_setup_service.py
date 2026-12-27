@@ -15,7 +15,7 @@ from umbod.core.connectors.downstream_mcp.setup import (
     ClosedDownstreamSetup, DownstreamSetupConflict, DownstreamSetupService, PendingDownstreamSetup,
     PendingDownstreamUpdate, PrepareDownstreamSetup, ReprepareDownstreamSetup, register_setup_in_session,
 )
-from umbod.core.connectors.portable.setup import SetupFailure
+from umbod.core.connectors.sdk.setup import SetupFailure
 from umbod.core.persistence import TransactionMode
 
 pytestmark = pytest.mark.asyncio

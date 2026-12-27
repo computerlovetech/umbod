@@ -107,7 +107,7 @@ async def publication(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Publica
         oidc=OIDCSettings(issuer_url=_ISSUER),
         personal_usage=PersonalUsageConfig(flush_interval_seconds=0.01),
     )
-    server = await build_test_mcp(settings, provider, connector_registrations=[])
+    server = await build_test_mcp(settings, provider)
     runtime = server.persistence_runtime
     try:
         database = runtime.database

@@ -133,17 +133,17 @@ test('the root supplies the same Local mode control to administration on desktop
 test('shallow connector selections retain operation feedback and workspace DOM until a full navigation', async (): Promise<void> => {
   vi.mocked(workspaceApi).mockReturnValue({ profile: { get: async (): Promise<WorkspaceProfile> => profile } });
   const route = new WorkspaceRoute();
-  route.navigate('/admin/connectors?connector=first');
+  route.navigate('/admin/downstream-mcp-connectors?connector=first');
   navigation.route = route;
   component = mount(WorkspaceRootHarness, { target: document.body, props: { route } });
   await tick();
   navigation.after!({ shallow: false });
   const feedback = { status: 'saved', successMessage: 'Saved' };
-  const owner = { route: '/admin/connectors', connectorId: 'first' };
+  const owner = { route: '/admin/downstream-mcp-connectors', connectorId: 'first' };
   operationState.replace(feedback, owner);
   const sidebar = document.querySelector('[aria-label="Workspace sidebar"]');
   expect(sidebar).not.toBeNull();
-  route.navigate('/admin/connectors?connector=second&capability=prompts');
+  route.navigate('/admin/downstream-mcp-connectors?connector=second&capability=prompts');
   await tick();
   navigation.after!({ shallow: true });
   expect(operationState.forOwner(owner)).toEqual(feedback);

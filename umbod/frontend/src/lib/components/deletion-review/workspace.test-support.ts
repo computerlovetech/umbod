@@ -3,7 +3,7 @@ import { vi } from 'vitest';
 import { decisionSchema, prepareSchema } from './domain/review.js';
 import { completed, pending } from './review.test-support.js';
 
-export function stubDeletionReview(kind: 'downstream_mcp' | 'portable', rawId: string): {
+export function stubDeletionReview(kind: 'downstream_mcp' | 'sdk', rawId: string): {
   prepare: ReturnType<typeof vi.fn>;
   decide: ReturnType<typeof vi.fn>;
 } {
@@ -11,7 +11,7 @@ export function stubDeletionReview(kind: 'downstream_mcp' | 'portable', rawId: s
   stubDecisionLocks();
   const prior = globalThis.fetch;
   const path = '/api/admin/connector-deletion-reviews';
-  const connector = { connector_kind: kind, connector_id: kind === 'portable' ? `portable:${rawId}` : rawId };
+  const connector = { connector_kind: kind, connector_id: kind === 'sdk' ? `sdk:${rawId}` : rawId };
   const initial = pending();
   const review = { ...initial, target: { ...initial.target, ...connector } };
   const interaction = `${path}/${review.interaction_id}`;

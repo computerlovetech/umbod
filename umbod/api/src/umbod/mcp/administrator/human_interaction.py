@@ -13,9 +13,9 @@ from umbod.core.administrator.action_reviews.models import PreparedAction
 from umbod.core.administrator.human_interaction import Fresh, Mechanism, Recovered, Requirement, Started
 from umbod.core.callers import CallerSnapshot, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.downstream_mcp.adapters.identity import machine_identity
-from umbod.core.connectors.portable.managed.binding_deletion import BindingFailure
-from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletionUnconfirmed
+from umbod.core.connectors.sdk.managed.binding_deletion import BindingFailure
+from umbod.core.connectors.sdk.managed.pinned_source import PinnedSdkSourceUnavailable
+from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletionUnconfirmed
 from umbod.core.filesystem.namespaces import NamespaceDeletionRejection
 from umbod.core.groups import GroupDeletionRejection
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
@@ -32,7 +32,7 @@ from .services import AdministratorServices, DeletionServices
 
 
 REVIEW_FAILURES = (
-    ManagedCatalogUnavailable, ManagedConnectorDeletionUnconfirmed, PinnedPortableSourceUnavailable,
+    ManagedCatalogUnavailable, ManagedConnectorDeletionUnconfirmed, PinnedSdkSourceUnavailable,
     PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
 )
 _DECISIONS = {

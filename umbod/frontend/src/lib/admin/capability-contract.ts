@@ -12,8 +12,8 @@ export const capabilitySelectionSchema = z.strictObject({
   kind: connectorKindSchema,
   id: key.refine((value) => value === value.trim() && value !== '.' && value !== '..'),
   include: z.array(section).refine((value) => new Set(value).size === value.length)
-}).refine(({ kind, id, include }) => kind !== 'portable' || (
-  z.uuid().safeParse(id).success && id === id.toLowerCase() && include.every((field) => field === 'tools' || field === 'description')
+}).refine(({ kind, id }) => kind !== 'sdk' || (
+  z.uuid().safeParse(id).success && id === id.toLowerCase()
 ));
 
 export const capabilityPatchSchema = z.strictObject({
@@ -55,8 +55,8 @@ const fields = z.strictObject({
   tools: z.array(tool).refine((tools) => new Set(tools.map((item) => item.name)).size === tools.length),
   tools_status: z.enum(['available', 'unavailable']),
   discovered_at: z.string().nullable(),
-  prompts: z.array(promptSchema),
-  resources: z.array(resourceWireSchema),
+  prompts: z.array(promptSchema).refine((items) => new Set(items.map((item) => item.name)).size === items.length),
+  resources: z.array(resourceWireSchema).refine((items) => new Set(items.map((item) => `${item.kind}:${item.uri}`)).size === items.length),
   description: capabilityDescriptionResponseSchema
 });
 
@@ -73,7 +73,7 @@ export type Capabilities<S extends CapabilitySection = never> = z.infer<typeof i
   Pick<Fields, S | ('tools' extends S ? 'tools_status' | 'discovered_at' : never)>;
 
 export function capabilitiesSchema(kind: ConnectorKind, id: string, include: readonly CapabilitySection[]): z.ZodType<Capabilities> {
-  const selected = new Set<string>(include.length ? include : kind === 'portable' ? ['tools', 'description'] : defaults);
+  const selected = new Set<string>(include.length ? include : defaults);
   if (selected.has('tools')) {
     selected.add('tools_status');
     selected.add('discovered_at');

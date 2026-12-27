@@ -21,7 +21,7 @@ async def test_configured_downstream_factory_preserves_options_and_shared_creden
     settings = MCPAppSettings(connector_security={'configuration_secret': 'adapter-secret'}, mcp={'downstream_oauth_enabled': oauth_enabled})
     connection_constructor = Mock()
     monkeypatch.setattr(
-        "umbod.infrastructure.mcp_client.shared_composition.FastMCPDownstreamConnectionFactory",
+        "umbod.infrastructure.mcp.client.shared_composition.FastMCPDownstreamConnectionFactory",
         connection_constructor,
     )
     try:

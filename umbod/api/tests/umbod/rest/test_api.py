@@ -1,10 +1,7 @@
-import json
-from pathlib import Path
-
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.support.connector_plugins import TestConnectorPlugin
+from tests.umbod.rest.connectors.downstream_mcp.connector_http import connector_payload, downstream_client
 from umbod.config import AppConfig
 from umbod.rest.main import create_app
 
@@ -14,57 +11,30 @@ def server_root_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UMBOD_ROOT_SECRET", "persistent-route-acceptance-test-root")
 
 
-def test_health_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _set_empty_deployment_file(tmp_path, monkeypatch)
-    client = TestClient(create_app(
-        settings=AppConfig(rest={"metrics_enabled": False}, connector_store={"type": "inmemory"}),
-        connector_registrations=[],
-    ))
-
-    response = client.get("/system/health")
+def test_health_endpoint() -> None:
+    settings = AppConfig(rest={"metrics_enabled": False}, connector_store={"type": "inmemory"})
+    with TestClient(create_app(settings=settings)) as client:
+        response = client.get("/system/health")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "service": "umbod-api"}
 
 
-def test_connector_configuration_round_trips_through_routes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _set_test_deployment_file(tmp_path, monkeypatch)
-    client = TestClient(create_app(
-        settings=AppConfig(
-            rest={"metrics_enabled": False},
-            connector_store={"type": "inmemory"},
-            admin_authentication={"mode": "simulation", "simulated_admin": True},
-        ),
-        connector_registrations=[TestConnectorPlugin.registration()],
-    ))
-
-    response = client.put(
-        "/api/admin/connectors/native/test/configuration",
-        json={
-            "configuration": {
-                "instance_name": "Demo",
-                "api_key": "test-key",
-                "default_response": "Hello from test connector",
-            }
-        },
-    )
-    configuration_response = client.get("/api/admin/connectors/native/test/configuration")
+def test_connector_configuration_round_trips_through_routes() -> None:
+    with downstream_client() as client:
+        created = client.post("/api/admin/connectors/mcp", json=connector_payload()).raise_for_status()
+        connector_id = created.json()["connector_id"]
+        response = client.put(
+            f"/api/admin/connectors/downstream_mcp/{connector_id}/configuration",
+            json={
+                "metadata": {"display_name": "Demo"},
+                "configuration": {"auth_mode": "none", "endpoint_url": created.json()["endpoint_url"]},
+            },
+        )
+        configuration = client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}")
 
     assert response.status_code == 200
-    assert configuration_response.status_code == 200
-    assert configuration_response.json()["values"]["instance_name"] == "Demo"
-
-
-def _set_empty_deployment_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    deployment_file = tmp_path / "connectors.json"
-    deployment_file.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
-
-
-def _set_test_deployment_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    deployment_file = tmp_path / "connectors.json"
-    deployment_file.write_text(json.dumps({"connectors": [{"id": "test"}]}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
+    assert configuration.status_code == 200
+    assert configuration.json()["display_name"] == "Demo"
+    assert configuration.json()["auth_mode"] == "none"
+    assert response.json()["configured_secrets"] == []

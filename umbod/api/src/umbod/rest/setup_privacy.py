@@ -8,14 +8,14 @@ from umbod.rest.authentication.rest_paths import within_namespace
 from umbod.rest.connectors.proposals import PROPOSALS_PREFIX
 from umbod.rest.skills.setup_routes import SKILL_SETUP_PREFIX
 
-from umbod.rest.connectors.portable.setup_errors import setup_not_found
-from umbod.rest.connectors.portable.setup_routes import PORTABLE_SETUP_PREFIX
+from umbod.rest.connectors.sdk.setup_errors import setup_not_found
+from umbod.rest.connectors.sdk.setup_routes import SDK_SETUP_PREFIX
 
 
 _REVIEW_PREFIXES = (DELETION.prefix, ACTION_REVIEW.prefix)
 _PRIVATE_SETUP_PREFIXES = (
-    *_REVIEW_PREFIXES, f"/api/admin{PORTABLE_SETUP_PREFIX}", f"/api/admin{PROPOSALS_PREFIX}",
-    f"/api/admin{SKILL_SETUP_PREFIX}", "/api/admin/connectors/portable/http-setup",
+    *_REVIEW_PREFIXES, f"/api/admin{SDK_SETUP_PREFIX}", f"/api/admin{PROPOSALS_PREFIX}",
+    f"/api/admin{SKILL_SETUP_PREFIX}", "/api/admin/connectors/sdk/http-setup",
 )
 
 

@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 from pydantic import MISSING, AfterValidator, ConfigDict, Field
 
-from umbod.core.connectors.portable.managed.http_authentication import canonical_http_origin
+from umbod.core.connectors.sdk.targets.origin import canonical_http_origin
 from umbod.core.network import validate_public_address
 from umbod.proxies import Model
 

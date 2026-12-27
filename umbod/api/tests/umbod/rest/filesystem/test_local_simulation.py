@@ -1,7 +1,6 @@
 from umbod.core.filesystem.namespace import ROOT_ID
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -18,12 +17,7 @@ BASE = "/api/me/filesystem"
 
 
 @pytest.fixture
-def local_filesystem_settings(
-    filesystem_deployment_configuration: Path, monkeypatch: pytest.MonkeyPatch,
-) -> AppConfig:
-    monkeypatch.setenv(
-        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(filesystem_deployment_configuration),
-    )
+def local_filesystem_settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -48,7 +42,7 @@ async def local_filesystem_runtime() -> AsyncIterator[PersistenceRuntime]:
 @asynccontextmanager
 async def _local_filesystem_client(settings: AppConfig, runtime: PersistenceRuntime) -> AsyncIterator[AsyncClient]:
     application_runtime = AppPersistenceRuntime(database=runtime.database, readiness=runtime.readiness)
-    factories = ConnectorApiDependencyFactories.from_settings(settings, application_runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, application_runtime)
     app = create_app_with_dependency_factories(factories)
     async with app.router.lifespan_context(app), AsyncClient(
         transport=ASGITransport(app=app), base_url="http://testserver",

@@ -96,10 +96,10 @@ it('requires the selected skill source version and an exact source receipt', asy
 });
 
 it('requires a receipt for the exact HTTP binding, not another target on the connector', async (): Promise<void> => {
-  const connector = { connector_kind: 'portable', connector_id: `portable:${crypto.randomUUID()}` };
+  const connector = { connector_kind: 'sdk', connector_id: `sdk:${crypto.randomUUID()}` };
   const target = { kind: 'http', target_id: 'reports' };
   const review = {
-    ...completed(), operation: 'delete_portable_target_binding',
+    ...completed(), operation: 'delete_sdk_target_binding',
     target: { connector, target, active_revision_id: crypto.randomUUID(), binding_version: crypto.randomUUID() },
     receipt: { connector, target, deleted: true }
   };
@@ -116,7 +116,7 @@ it('binds a workspace-only receipt to sorted, disjoint edits and distinguishes e
     removed: ['a', 'b'], updated: ['c'], settings: 'replace'
   };
   const review = bindingBatchReviewSchema.parse({
-    ...completed(), operation: 'save_portable_bindings', target, receipt: { ...target, saved: true }
+    ...completed(), operation: 'save_sdk_bindings', target, receipt: { ...target, saved: true }
   });
   const changes = {
     expected_revision: 'f'.repeat(64), expected_active_revision_id: target.active_revision_id,
@@ -125,10 +125,12 @@ it('binds a workspace-only receipt to sorted, disjoint edits and distinguishes e
   } as const;
   expect(matchesBindingBatch(review, target.connector_id, changes)).toBe(false);
   expect(matchesBindingBatch(review, target.connector_id, { ...changes, configuration: {} })).toBe(true);
-  for (const removed of [[], ['b', 'a'], ['a', 'a'], ['a', 'c']]) {
+  for (const removed of [['b', 'a'], ['a', 'a'], ['a', 'c']]) {
     const changed = { ...target, removed };
     expect(bindingBatchReviewSchema.safeParse({ ...review, target: changed, receipt: { ...changed, saved: true } }).success).toBe(false);
   }
+  const empty = { ...target, removed: [], updated: [], settings: 'unchanged' };
+  expect(bindingBatchReviewSchema.safeParse({ ...review, target: empty, receipt: { ...empty, saved: true } }).success).toBe(false);
   expect(bindingBatchReviewSchema.safeParse({ ...review, target: { ...target, updated: [] } }).success).toBe(false);
   await expect(respondingWith(review).inspect({ ...reference, operation: undefined }, new AbortController().signal))
     .rejects.toBeInstanceOf(SchemaValidationError);
@@ -147,9 +149,9 @@ it('rejects unsafe ids before sending', async (): Promise<void> => {
   const send = vi.fn<typeof fetch>();
   const reviews = new ReviewApi(new HttpTransport({ fetch: send }));
   const { signal } = new AbortController();
-  await expect(reviews.prepare({ connector_kind: 'portable', connector_id: reference.interactionId }, signal))
+  await expect(reviews.prepare({ connector_kind: 'sdk', connector_id: reference.interactionId }, signal))
     .rejects.toMatchObject({ direction: 'outbound' });
-  await expect(reviews.prepare({ connector_kind: 'downstream_mcp', connector_id: 'PORTABLE:foo' }, signal))
+  await expect(reviews.prepare({ connector_kind: 'downstream_mcp', connector_id: 'SDK:foo' }, signal))
     .rejects.toMatchObject({ direction: 'outbound' });
   await expect(reviews.inspect({ ...reference, interactionId: '../x' }, signal)).rejects.toMatchObject({ direction: 'outbound' });
   expect(send).not.toHaveBeenCalled();

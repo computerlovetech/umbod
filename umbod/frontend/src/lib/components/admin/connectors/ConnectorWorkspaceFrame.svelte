@@ -1,7 +1,8 @@
 <script lang="ts">
   import { refreshAll } from '$app/navigation';
   import type { Snippet } from 'svelte';
-  import { connectorWorkspaceHref, portableConfigurationStatus, portableDuplicateReference, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { connectorPublicationStatusLabels } from '#lib/admin/connectors.js';
+  import { connectorWorkspaceHref, sdkOrigin, sdkDuplicateReference, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import { useToast } from '#lib/components/feedback/index.js';
   import LoadingButton from '#lib/components/primitives/buttons/LoadingButton.svelte';
   import { FormPendingState } from '#lib/components/admin/shared/form-pending-state.svelte.js';
@@ -18,9 +19,9 @@
     detail: Snippet;
   } = $props();
 
-  const labels = { native: 'Native', mcp: 'MCP', portable: 'Portable' } satisfies Record<UnifiedConnectorKind, string>;
+  const labels = { mcp: 'MCP', sdk: 'SDK' } satisfies Record<UnifiedConnectorKind, string>;
   const items = $derived(active?.items ?? []);
-  const portableInventory = $derived(active?.kind === 'portable' ? items : unifiedRows ?? []);
+  const sdkInventory = $derived(active?.kind === 'sdk' ? items : unifiedRows ?? []);
   const peerRows = $derived(unifiedRows?.filter((row) => row.kind !== active?.kind));
   const linkedItems = $derived(peerRows?.map((row) => ({
     key: workspaceRowKey(row),
@@ -39,9 +40,10 @@
   }
 
   function metadataFor(row: UnifiedConnectorRow): string {
-    if (row.kind !== 'portable') return `${labels[row.kind]} · ${row.status}`;
-    const reference = portableDuplicateReference(row, portableInventory);
-    return `${labels.portable} · ${portableConfigurationStatus(row.configured)}${reference ? ` · ${reference}` : ''}`;
+    if (row.kind !== 'sdk') return `${labels[row.kind]} · ${row.status}`;
+    const reference = sdkDuplicateReference(row, sdkInventory);
+    const readiness = row.status === 'published' && !row.ready ? ' · Not ready' : '';
+    return `${labels.sdk} · ${connectorPublicationStatusLabels[row.status]}${readiness}${reference ? ` · ${reference}` : ''} · ${sdkOrigin(row.installation)}`;
   }
 
   async function retryInventory(): Promise<void> {

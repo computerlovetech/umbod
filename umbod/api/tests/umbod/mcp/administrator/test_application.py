@@ -11,11 +11,10 @@ from fastmcp import Client
 from jsonschema import Draft202012Validator
 from mcp.types import Tool
 
-from tests.support.connector_plugins import TestConnectorPlugin
-from tests.support.portable_revision_application import AUTHOR, BASELINE_SOURCE, RevisionApplyScenario, RevisionTestRuntime
-from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
+from tests.support.sdk_revision_application import AUTHOR, BASELINE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, mixed_revision
+from umbod.core.connectors.sdk.managed.models import ManagedConnectorReceipt
 from umbod.core.administrator.connector_configuration.service import AdministratorConnectorConfigurationService
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
+from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable
 from umbod.core.mcp_registry import McpRegistry, RegistryEndpoint, RegistryPage, RegistrySearch, RegistryServer, RegistryUnavailable
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.tool_exposure import seed_provider_exposure
@@ -23,10 +22,9 @@ from umbod.core.persistence import Database
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposure
 from umbod.hosting.servers.administrator import build_administrator_app, build_administrator_mcp
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.sdk_draft_names import SDK_DRAFT_TOOL_NAMES
 from umbod.mcp.tools import ObservedFunctionTool
 from umbod.mcp.messaging import RuntimeProjectionHealth
-from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 from tests.umbod.mcp.administrator.application_support import (
     application_settings,
@@ -38,10 +36,10 @@ from tests.umbod.mcp.administrator.application_support import (
 )
 
 ADMIN_TOOLS = {"admin_discover", "admin_inspect", "admin_apply"}
-CONNECTOR = {"connector_kind": "native", "connector_id": "existing"}
+CONNECTOR = {"connector_kind": "downstream_mcp", "connector_id": "existing"}
 INSPECT_MISSING = {
     "operation": "read_connector_configuration",
-    "connector": {"connector_kind": "native", "connector_id": "missing"},
+    "connector": {"connector_kind": "downstream_mcp", "connector_id": "missing"},
 }
 NAMESPACE_ID = "894ab745-8260-49c4-9e73-cb35dab8e639"
 
@@ -66,42 +64,52 @@ async def test_admin_server_registers_distinct_tool_owners(telemetry: McpTelemet
     settings = application_settings()
     persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
-        runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
-        server = await build_administrator_mcp(settings, runtime, persistence, telemetry=telemetry)
+        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry)
         tools = await server.local_provider.list_tools()
         owners = {tool.name: tool.owner for tool in tools if isinstance(tool, ObservedFunctionTool)}
         assert owners == {
             **dict.fromkeys(ADMIN_TOOLS, BuiltinProvider.ADMINISTRATOR),
-            **dict.fromkeys(PORTABLE_DRAFT_TOOL_NAMES, BuiltinProvider.PORTABLE_AUTHORING),
+            **dict.fromkeys(SDK_DRAFT_TOOL_NAMES, BuiltinProvider.SDK_AUTHORING),
             "connector_setup_action": "infrastructure",
         }
     finally:
         await persistence.shutdown()
 
 
+async def submit_connector(database: Database, *, direct_only: bool) -> dict[str, str]:
+    runtime = RevisionTestRuntime()
+    if direct_only:
+        runtime.manifests[BASELINE_SOURCE] = mixed_revision(runtime.manifests[BASELINE_SOURCE])
+    scenario = RevisionApplyScenario(database, runtime)
+    draft = await scenario.drafts.create(AUTHOR, BASELINE_SOURCE)
+    receipt = await scenario.submission.submit(AUTHOR, draft.draft_id, draft.revision_id)
+    assert isinstance(receipt, ManagedConnectorReceipt)
+    return {"connector_kind": "sdk", "connector_id": f"sdk:{receipt.connector_id}"}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("direct_only", [True, False])
-async def test_native_exposure_respects_uploaded_file_constraints(
+async def test_managed_exposure_respects_uploaded_file_constraints(
     telemetry: McpTelemetryDependencies, direct_only: bool,
 ) -> None:
     settings = application_settings()
     settings = settings.model_copy(update={
         "mcp": settings.mcp.model_copy(update={"tool_exposure_default_mode": "deferred"}),
     })
-    registration = {**TestConnectorPlugin.registration(), "requires_direct_tools": direct_only}
-    connector = {"connector_kind": "native", "connector_id": "test"}
+    connector: dict[str, str] = {}
     inspect = {"request": {"operation": "read_connector_configuration", "connector": connector}}
     mode = "direct" if direct_only else "deferred"
     policy = {"mode": mode, "groups": {"team": {"mode": "code_mode"}}}
     change = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}
 
     async def provision(database: Database) -> None:
+        connector.update(await submit_connector(database, direct_only=direct_only))
         await register_group_instance(database, "team")
         await seed_provider_exposure(database, {
             "internal:administrator": ProviderExposure(groups={"administrators": Exposure(mode="direct")}),
         })
 
-    async with application(settings, telemetry, registrations=[registration], provision=provision) as app, Client(
+    async with application(settings, telemetry, provision=provision) as app, Client(
         transport(app, settings.mcp.test_bearer_token)
     ) as client:
         before = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
@@ -115,20 +123,19 @@ async def test_native_exposure_respects_uploaded_file_constraints(
             assert updated.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "direct_tools_required"
             assert after == before
         else:
-            assert after == {
-                **updated.structured_content["result"]["result"], "setup": before["setup"],
-                "publication_state": "unpublished", "can_publish": False, "diagnostic": "not_configured",
-            } == {
-                **before, "exposure": {"revision": 1, "policy": policy},
+            assert not updated.is_error
+            assert after == {**before, "exposure": {"revision": 1, "policy": policy}}
+            assert updated.structured_content["result"]["result"] == {
+                key: value for key, value in after.items() if key not in {"setup", "targets", "bindings_ready", "active_revision_id"}
             }
 
 
 @pytest.mark.asyncio
-async def test_inventory_reports_a_safe_retry_when_portable_catalog_is_unavailable(
+async def test_inventory_reports_a_safe_retry_when_sdk_catalog_is_unavailable(
     telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "umbod.mcp.administrator.composition.DatabaseManagedConnectorCatalogStore.list_connectors",
+        "umbod.mcp.administrator.composition.ManagedAdministrativeInventory.list_connectors",
         AsyncMock(side_effect=ManagedCatalogUnavailable("private database detail")),
     )
     settings = application_settings()
@@ -136,7 +143,7 @@ async def test_inventory_reports_a_safe_retry_when_portable_catalog_is_unavailab
         failed = await client.call_tool("admin_discover", {"request": {"operation": "list_connectors"}}, raise_on_error=False)
         assert failed.is_error and "private database detail" not in repr(failed)
         guidance = failed.meta["computerlove.tech/umbod"]["guidance"]
-        assert guidance["error"]["code"] == "portable_catalog_unavailable"
+        assert guidance["error"]["code"] == "sdk_catalog_unavailable"
         assert guidance["recovery"]["retry"] == "inspect_before_retry"
 
 
@@ -150,18 +157,14 @@ async def test_inventory_reports_a_safe_retry_when_portable_catalog_is_unavailab
     ],
     ids=["trimmed", "at-limit", "over-limit", "over-limit-before-trimming", "blank", "tab", "newline", "c1-control"],
 )
-async def test_portable_description_changes_respect_published_validation_rules(
+async def test_sdk_description_changes_respect_published_validation_rules(
     telemetry: McpTelemetryDependencies, description: str, valid: bool,
 ) -> None:
     settings = application_settings()
-    connector = {"connector_kind": "portable"}
+    connector = {"connector_kind": "sdk"}
 
     async def provision(database: Database) -> None:
-        scenario = RevisionApplyScenario(database, RevisionTestRuntime())
-        draft = await scenario.drafts.create(AUTHOR, BASELINE_SOURCE)
-        receipt = await scenario.submission.submit(AUTHOR, draft.draft_id, draft.revision_id)
-        assert isinstance(receipt, ManagedConnectorReceipt)
-        connector["connector_id"] = f"portable:{receipt.connector_id}"
+        connector.update(await submit_connector(database, direct_only=False))
 
     async with application(settings, telemetry, provision=provision) as app, Client(
         transport(app, settings.mcp.test_bearer_token)
@@ -185,11 +188,11 @@ async def test_portable_description_changes_respect_published_validation_rules(
 
 
 @pytest.mark.asyncio
-async def test_dedicated_portable_actions_reject_missing_connectors_and_unsupported_patches(
+async def test_dedicated_sdk_actions_reject_missing_connectors_and_unsupported_patches(
     telemetry: McpTelemetryDependencies,
 ) -> None:
     settings = application_settings()
-    connector = {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}
+    connector = {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}
     activation = {
         "operation": "set_capability_activation", "capability_kind": "tool",
         "capability_key": "lookup", "activation_status": "enabled",
@@ -201,6 +204,11 @@ async def test_dedicated_portable_actions_reject_missing_connectors_and_unsuppor
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         schema = next(tool.input_schema for tool in await client.list_tools() if tool.name == "admin_apply")
         validator = Draft202012Validator(schema)
+        for kind in ("prompt", "resource", "resource_template"):
+            request = {**update_connector([{**activation, "capability_kind": kind}]), "connector": connector}
+            validator.validate({"request": request})
+            rejected = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
+            assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "sdk_connector_not_found"
         for operations in ([policy], [restore], [activation, policy, description, exposure]):
             validator.validate({"request": {**update_connector(operations), "connector": connector}})
         for tool, request in (
@@ -212,7 +220,7 @@ async def test_dedicated_portable_actions_reject_missing_connectors_and_unsuppor
         ):
             rejected = await client.call_tool(tool, {"request": request}, raise_on_error=False)
             assert rejected.is_error
-            assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "portable_connector_not_found"
+            assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "sdk_connector_not_found"
         for operations in ([description, restore], [exposure, exposure]):
             assert not validator.is_valid({"request": {**update_connector(operations), "connector": connector}})
         for operation in (
@@ -226,9 +234,8 @@ async def test_dedicated_portable_actions_reject_missing_connectors_and_unsuppor
             rejected = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
             assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "invalid_arguments"
         for invalid in (
-            {**update_connector([{**activation, "capability_kind": "prompt"}]), "connector": connector},
             {**update_connector([]), "connector": {**connector, "connector_id": NAMESPACE_ID}},
-            {"operation": "set_portable_publication", "connector": connector, "publication_state": "published"},
+            {"operation": "set_sdk_publication", "connector": connector, "publication_state": "published"},
             {"operation": "set_connector_publication", "connector": CONNECTOR, "publication_state": "toggle"},
             {"operation": "set_connector_publication", "connector": CONNECTOR, "publication_state": "published", "approved": True},
         ):
@@ -334,10 +341,10 @@ async def test_unavailable_administrator_tools_cannot_be_called(
 ) -> None:
     settings = application_settings(administrator=administrator, enabled=enabled)
     administration = AsyncMock()
-    monkeypatch.setattr("umbod.mcp.administrator.composition.create_managed_portable_administration", administration)
+    monkeypatch.setattr("umbod.mcp.administrator.composition.create_managed_sdk_administration", administration)
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         assert await client.list_tools() == []
-        portable = {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}
+        sdk = {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}
         for tool, request in (
             ("admin_discover", {"operation": "search_observed_groups"}),
             ("admin_inspect", {"operation": "read_provider_group_mappings"}),
@@ -345,8 +352,8 @@ async def test_unavailable_administrator_tools_cannot_be_called(
                 "operation": "set", "expected_revision": "a" * 64, "mappings": [],
             }}),
             ("admin_inspect", INSPECT_MISSING),
-            ("admin_inspect", {**INSPECT_MISSING, "connector": portable}),
-            ("admin_apply", {**update_connector([policy_operation("tool")]), "connector": portable}),
+            ("admin_inspect", {**INSPECT_MISSING, "connector": sdk}),
+            ("admin_apply", {**update_connector([policy_operation("tool")]), "connector": sdk}),
         ):
             assert (await client.call_tool(tool, {"request": request}, raise_on_error=False)).is_error
         administration.assert_not_awaited()
@@ -398,8 +405,8 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "recover_setup", "idempotency_key": NAMESPACE_ID},
             {"operation": "read_connector_configuration", "connector": CONNECTOR},
             {"operation": "read_internal_tool_exposure", "provider": "filesystem"},
-            {"operation": "read_connector_configuration", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
-            {"operation": "read_portable_revision_status", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
+            {"operation": "read_connector_configuration", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}},
+            {"operation": "read_sdk_revision_status", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}},
             {"operation": "read_personal_tools", "connector_id": "personal"},
             {"operation": "read_group_permissions", "group_id": " Team "},
             {"operation": "read_group_grants", "group_id": " Team "},
@@ -435,10 +442,10 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "set_connector_publication", "connector": {
                 "connector_kind": "downstream_mcp", "connector_id": "operations",
             }, "publication_state": "published"},
-            {"operation": "set_connector_publication", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}, "publication_state": "published"},
+            {"operation": "set_connector_publication", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}, "publication_state": "published"},
             {"operation": "update_connector_configuration", "connector": CONNECTOR, "desired_state": {}},
             {"operation": "update_connector_configuration", "connector": {
-                "connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}",
+                "connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}",
             }, "desired_state": {"operations": [{
                 "operation": "set_tool_exposure", "expected_revision": 0,
                 "policy": {"mode": "deferred", "groups": {"team": {"mode": "code_mode"}}},
@@ -465,13 +472,13 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             }},
             {"operation": "patch_group_grant", "group_id": "ops", "instance_id": "a" * 32,
              "patch": {"operation": "grant", "resource": {"kind": "connector", "connector_id": "operations"}, "action": "access"}},
-            {"operation": "update_connector_configuration", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"},
-             "delete_portable_target_binding": {
+            {"operation": "update_connector_configuration", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"},
+             "delete_sdk_target_binding": {
                  "target": {"kind": "http", "target_id": "api"}, "expected_active_revision_id": NAMESPACE_ID, "expected_binding_version": NAMESPACE_ID,
              }},
             {"operation": "delete_namespace", "namespace_id": NAMESPACE_ID, "expected_revision": 1, "expected_root_revision": 2},
             {"operation": "delete_connector", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
-            {"operation": "delete_connector", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
+            {"operation": "delete_connector", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}},
             {"operation": "create_namespace", "namespace": {"name": "Shared", "groups": []}},
             {"operation": "update_namespace", "namespace_id": NAMESPACE_ID,
              "namespace": {"name": "Shared", "groups": [], "expected_revision": 1}},
@@ -517,8 +524,8 @@ def test_downstream_operations_accept_only_saved_downstream_references(
             assert not validator.is_valid({"request": {**request, "expected_revision": invalid_revision}})
     validator.validate({"request": request})
     for invalid in (
-        {"connector": CONNECTOR},
-        {"connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}},
+        {"connector": {**connector, "connector_kind": "SDK"}},
+        {"connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}},
         {"connector": {**connector, "connector_id": ""}},
         {"connector": {**connector, "endpoint_url": "https://other.example/mcp"}},
         {"endpoint_url": "https://other.example/mcp"}, {"headers": {}}, {"credential": "not-accepted"},
@@ -558,7 +565,7 @@ def test_tools_list_requires_nonempty_nested_connector_ids(
         ("admin_inspect", INSPECT_MISSING),
         ("admin_apply", update_connector([])),
     ):
-        connector = {"connector_kind": "native"}
+        connector = {"connector_kind": "downstream_mcp"}
         if connector_id is not None:
             connector["connector_id"] = connector_id
         assert not Draft202012Validator(descriptors[tool_name].input_schema).is_valid(
@@ -636,7 +643,7 @@ async def test_invalid_connector_identifiers_are_rejected_before_service_admissi
     upsert = AsyncMock()
     monkeypatch.setattr(AdministratorConnectorConfigurationService, "read", read)
     monkeypatch.setattr(AdministratorConnectorConfigurationService, "upsert", upsert)
-    connector = {"connector_kind": "native"}
+    connector = {"connector_kind": "downstream_mcp"}
     if connector_id is not None:
         connector["connector_id"] = connector_id
     operation = INSPECT_MISSING if tool_name == "admin_inspect" else update_connector([])
@@ -729,8 +736,7 @@ async def test_administrator_lifespan_does_not_close_caller_persistence(
     shutdown = AsyncMock(wraps=persistence.shutdown)
     monkeypatch.setattr(type(persistence), 'shutdown', shutdown)
     try:
-        runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
-        app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry, api_base_url="")
+        app = await build_administrator_app(settings, persistence, telemetry=telemetry, api_base_url="")
         async with app.router.lifespan_context(app):
             pass
         shutdown.assert_not_awaited()

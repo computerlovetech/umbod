@@ -48,7 +48,7 @@ async def test_sqlite_group_and_permission_records_survive_runtime_recreation(tm
     )
     permissions = tuple(
         GroupCapabilityPermissionRecord(
-            group_id=group_id, connector_id=connector_id,
+            grant_id=uuid4().hex, group_id=group_id, connector_id=connector_id,
             capability_kind=capability_kind, capability_key=capability_key,
         )
         for group_id, connector_id, capability_kind, capability_key in (

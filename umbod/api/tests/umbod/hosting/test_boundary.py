@@ -13,7 +13,7 @@ import umbod.rest as rest
 
 def test_public_exports_and_explicit_keyword_only_signatures() -> None:
     expected_exports = {
-        "AccessToken", "AppConfig", "ConnectorRegistration",
+        "AccessToken", "AppConfig",
         "InMemoryGroupConnectorToolPermissions", "JwtClaims", "JwtVerificationError",
         "JwtVerifier", "MCPAuthProvider", "McpToolInvocationEvent",
         "McpToolInvocationLogSink", "OAuthService", "TokenVerifier",
@@ -36,7 +36,7 @@ def test_public_exports_and_explicit_keyword_only_signatures() -> None:
     assert not hasattr(hosting, "PublicAppConfig")
     assert not hasattr(hosting, "PublicAppRuntimeContext")
     for factory, expected_names in (
-        (hosting.create_rest_app, ("settings", "connector_registrations", "admin_verifier", "oauth_service", "user_authentication")),
+        (hosting.create_rest_app, ("settings", "admin_verifier", "oauth_service", "user_authentication")),
         (hosting.create_mcp_app, ("settings", "auth_provider", "group_permission_runtime_state", "invocation_log_sink")),
     ):
         original = getattr(import_module("umbod.hosting.applications"), factory.__name__)

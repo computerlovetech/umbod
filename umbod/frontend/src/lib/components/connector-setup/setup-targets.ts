@@ -1,17 +1,17 @@
 import type { Component } from 'svelte';
-import type { PortableSetupApproval, PortableSetupApprovalField, PortableSetupReview } from '#lib/admin/portable-connectors/domain/portable-setup.js';
-import { targetViews } from '#lib/components/domains/connectors/portable/target-views.js';
+import type { SdkSetupApproval, SdkSetupApprovalField, SdkSetupReview } from '#lib/admin/sdk-connectors/domain/sdk-setup.js';
+import { targetViews } from '#lib/components/domains/connectors/sdk/target-views.js';
 import HttpSetupTargets from './HttpSetupTargets.svelte';
 import { HttpSetupDraft } from './http-setup-draft.js';
 
-type Pending = Extract<PortableSetupReview, { status: 'waiting_for_user' }>;
+type Pending = Extract<SdkSetupReview, { status: 'waiting_for_user' }>;
 type Create = (review: Pending, change: () => void) => SetupDraft;
 
 export interface SetupDraft {
   readonly populated: boolean;
   validate(): string | undefined;
-  approval(): Partial<Omit<PortableSetupApproval, 'configuration'>>;
-  reject(fields: readonly PortableSetupApprovalField[]): void;
+  approval(): Partial<Omit<SdkSetupApproval, 'configuration'>>;
+  reject(fields: readonly SdkSetupApprovalField[]): void;
   clear(): void;
   retry(): Create;
 }

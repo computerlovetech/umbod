@@ -68,7 +68,7 @@ async def test_fixed_supplier_returns_existing_validated_bundle() -> None:
 async def test_composed_supplier_returns_fresh_stores_over_application_database() -> None:
     runtime = await prepared_inmemory_runtime()
     try:
-        factories = ConnectorApiDependencyFactories.from_settings(APISettings(), runtime, [])
+        factories = ConnectorApiDependencyFactories.from_settings(APISettings(), runtime)
         supplier: PersonalCatalogueStoreSupplier = factories.personal_catalogue_stores
         first = await supplier.create()
         second = await supplier.create()

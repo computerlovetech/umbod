@@ -54,4 +54,4 @@ The audit and regression fixes provide concrete examples, not evidence that ever
 ## Supporting material
 
 - [Exception-handling advisory rules](../../../.semgrep/python-advisory.yml)
-- [Filesystem ownership store](../../api/src/umbod/core/filesystem/stores/access_control.py), [HTTPS request validation](../../api/src/umbod/infrastructure/portable_connectors/https.py), and [archive replay](../../api/src/umbod/core/telemetry/analytics/replay.py)
+- [Filesystem ownership store](../../api/src/umbod/core/filesystem/stores/access_control.py), [HTTPS request validation](../../api/src/umbod/infrastructure/sdk_connectors/https.py), and [archive replay](../../api/src/umbod/core/telemetry/analytics/replay.py)

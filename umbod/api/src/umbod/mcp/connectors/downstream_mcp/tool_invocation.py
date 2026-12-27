@@ -48,10 +48,10 @@ from umbod.core.invocation import (
     ConnectorInvocationDenied,
 )
 from umbod.core.invocation.tools.execution import PreparedToolExecution, ToolExecutionRequest, ToolExecutionPipeline, prepare_tool_execution
-from umbod.mcp.connectors.native import ModernConnectorApprovalRequired
+from umbod.mcp.connectors.approval import ModernConnectorApprovalRequired
 from umbod.mcp.signals import McpToolIdentity
 from umbod.mcp.tools.errors import ToolAuthorizationDenied
-from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolRecoveryResult
+from umbod.mcp.connectors.recovery import ConnectorToolRecoveryResult
 
 
 class _InitialDownstreamContext:

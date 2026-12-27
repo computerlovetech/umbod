@@ -19,6 +19,7 @@ RUNTIME_STAGES = {
     "live_signed_identity": "Signed identity with group mappings and direct tool exposure",
     "live_deferred": "Signed identity with deferred tool exposure",
     "live_codemode": "Signed identity with codemode tool exposure",
+    "live_installed": "Signed identity across inert connector deployments",
 }
 
 

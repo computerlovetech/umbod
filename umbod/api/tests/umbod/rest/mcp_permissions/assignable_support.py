@@ -1,7 +1,16 @@
+from datetime import UTC, datetime
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests.umbod.rest.user_catalogue.query_budget_support import QueryCounts
+from umbod.core.connectors.downstream_mcp.models import (
+    DiscoveredServerIcon, DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition,
+    NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity,
+)
+from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
+from umbod.core.persistence import PersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.mcp_permissions.schemas import AssignablePermissionTargetsResponse
 
@@ -35,3 +44,27 @@ def assert_shared_targets(
     ]
 
 
+
+SHARED_ICON_URL = "data:image/svg+xml;base64,PHN2Zy8+"
+
+
+async def _discover_shared_tools(runtime: PersistenceRuntime) -> None:
+    stores = await create_downstream_mcp_stores_for_test("permissions-test-secret", runtime.database)
+    await stores.definitions.save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
+        connector_id="test", display_name="Test Connector", tool_name_prefix="test",
+        endpoint_url="https://example.invalid/mcp",
+    )))
+    await stores.credentials.save(SaveCredential(credential=NoAuthCredentialState(connector_id="test")))
+    await stores.catalogs.replace(ReplaceToolCatalog(snapshot=ToolCatalogSnapshot(
+        connector_id="test", discovered_at=datetime(2026, 1, 1, tzinfo=UTC),
+        server_icons=(DiscoveredServerIcon(src=SHARED_ICON_URL),),
+        tools=tuple(DiscoveredToolWithoutOutputSchema(
+            identity=ToolIdentity(connector_id="test", downstream_name=key),
+            title=title, description=title, input_schema={"type": "object"},
+        ) for key, title in (("echo", "Echo"), ("get_default_response", "Default response"))),
+    )))
+
+
+def discover_shared_tools(client: TestClient, runtime: PersistenceRuntime) -> None:
+    assert client.portal is not None
+    client.portal.call(_discover_shared_tools, runtime)

@@ -17,11 +17,11 @@ async def test_personal_namespace_reservations_hide_shared_tools_even_when_perso
         public_path="/mcp/proxies/personal", authorization_mode="personal",
     )
     connector = CatalogueConnector(
-        connector_id="shared", kind="native", display_name="Shared",
+        connector_id="shared", kind="sdk", display_name="Shared",
         capability_description="Shared capabilities", ownership="shared",
         capabilities=(CatalogueToolCapability(kind="tool", key="lookup", name="Lookup", description="Lookup", input_schema={}, output_schema=AbsentCapabilityOutputSchema()),),
     )
-    names = {("native", "shared", "tool", "lookup"): "reserved_prefix_lookup"}
+    names = {("sdk", "shared", "tool", "lookup"): "reserved_prefix_lookup"}
     source: CatalogueSource = CollisionSafeSource(
         InMemoryCatalogueSource((connector,)), names, PersonalNamespace((definition,)), frozenset(),
     )
@@ -30,7 +30,7 @@ async def test_personal_namespace_reservations_hide_shared_tools_even_when_perso
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("conflict", ["personal_observations", "provider_names", "reserved_native"])
+@pytest.mark.parametrize("conflict", ["personal_observations", "provider_names", "reserved_sdk"])
 async def test_gateway_global_invalidity_suppresses_every_tool_but_preserves_personal_selection(
     conflict: str,
 ) -> None:
@@ -41,13 +41,13 @@ async def test_gateway_global_invalidity_suppresses_every_tool_but_preserves_per
     )
     tool = CatalogueToolCapability(kind="tool", key="read", name="Read", description="Read", input_schema={}, output_schema=AbsentCapabilityOutputSchema())
     connectors = (
-        CatalogueConnector(connector_id="healthy", kind="native", display_name="Healthy",
+        CatalogueConnector(connector_id="healthy", kind="sdk", display_name="Healthy",
                            capability_description="Healthy capabilities", ownership="shared", capabilities=(tool,)),
         CatalogueConnector(connector_id="personal", kind="downstream_mcp", display_name="Personal",
                            capability_description="Personal capabilities", ownership="personal", capabilities=(tool,)),
     )
     names = {
-        ("native", "healthy", "tool", "read"): "Healthy_read",
+        ("sdk", "healthy", "tool", "read"): "Healthy_read",
         ("downstream_mcp", "personal", "tool", "read"): "Personal_read",
     }
     if conflict == "personal_observations":
@@ -56,7 +56,7 @@ async def test_gateway_global_invalidity_suppresses_every_tool_but_preserves_per
         names[("downstream_mcp", "first", "tool", "lookup")] = "Shared_lookup"
         names[("downstream_mcp", "second", "tool", "lookup")] = "Shared_lookup"
     else:
-        names[("native", "unpublished", "tool", "reserved")] = "Personal_reserved"
+        names[("sdk", "unpublished", "tool", "reserved")] = "Personal_reserved"
     namespace = PersonalNamespace((definition,))
     assert gateway_tools_unavailable(names, namespace, frozenset(("personal",)))
     source: CatalogueSource = CollisionSafeSource(

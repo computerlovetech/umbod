@@ -2,7 +2,6 @@ from typing import Callable, Literal, Protocol, TypedDict
 from uuid import UUID
 
 from umbod.core.capabilities.domain import CapabilityKind
-from umbod.core.capabilities.tools.names import PublicToolIdentity
 from umbod.core.invocation.tools.configuration_read import ConnectorActivationReader
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamConnectorUnavailableError
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings
@@ -112,7 +111,6 @@ class CreatePersonalOAuthConnectorAggregate(DomainModel):
 class ReplaceDownstreamConnectorAggregate(DomainModel):
     setup_id: UpdateSetupSource = "standalone"
     review_version: int = 0
-    native_identities: tuple[PublicToolIdentity, ...]
     definition: ConnectorDefinition
     credential: CredentialMutation
     catalog: CatalogMutation
@@ -128,7 +126,6 @@ class ReplaceDownstreamConnectorAggregate(DomainModel):
 
 class PublishDownstreamConnectorAggregate(DomainModel):
     connector_id: str
-    native_identities: tuple[PublicToolIdentity, ...]
     personal_oauth_redirect_uri: str = ""
 
     def require_capabilities(self, snapshot: ToolCatalogSnapshot) -> None:
@@ -146,7 +143,6 @@ class ConnectorMetadataChanges(TypedDict, total=False):
 class UpdateDownstreamConnectorMetadata(DomainModel):
     connector_id: str
     changes: ConnectorMetadataChanges
-    native_identities: tuple[PublicToolIdentity, ...]
 
     def apply(self, current: ConnectorDefinition) -> ConnectorDefinition:
         if uses_personal_oauth(current):
@@ -169,7 +165,6 @@ class DiscoveryActivationConflict(DownstreamConnectorConflictError):
 
 class ApplyDiscoveredCatalog(DomainModel):
     admission: DiscoveryAdmission
-    native_identities: tuple[PublicToolIdentity, ...]
     connector_id: str
     catalog: ToolCatalogSnapshot | DeleteCatalog | KeepCatalog
     health: ConnectorHealth

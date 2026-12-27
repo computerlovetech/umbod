@@ -12,7 +12,7 @@ needs a writable file is only listed once the caller has one.
 
 - ordinary (default): the filesystem and sharing tools, file resources and agent
   diagnostics, with every request acting as the test user "alice".
-- administrator: the administrator tools and portable connector authoring, as a
+- administrator: the administrator tools and SDK connector authoring, as a
   verified administrator. prompt.py and call_mcp.py send the sign-in it needs.
 
 --setup FILE names a Python file defining `async def setup(lab)`. It runs before
@@ -71,15 +71,12 @@ from fastmcp.server.auth.providers.jwt import StaticTokenVerifier  # noqa: E402
 
 from tests.mcp_telemetry_fixtures import RecordingApplicationMetricsRecorder, RecordingAuditSink, RecordingMetricsServerFactory  # noqa: E402
 from tests.persistence_runtime import prepared_inmemory_runtime  # noqa: E402
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore  # noqa: E402
 from tests.umbod.mcp.filesystem.conftest import FilesystemMcp, create_filesystem_server, filesystem_state  # noqa: E402
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults  # noqa: E402
 from umbod.core.agent_behaviour import create_agent_behaviour_service  # noqa: E402
-from umbod.core.connectors.native.runtime import ConnectorRuntime  # noqa: E402
 from umbod.core.persistence import Database  # noqa: E402
-from umbod.core.publishing.factories import create_connector_publishing_store  # noqa: E402
 from umbod.core.system_settings import create_system_settings_service_with_defaults  # noqa: E402
-from umbod.core.system_settings.models import UpdatePortableConnectorSettings  # noqa: E402
+from umbod.core.system_settings.models import UpdateSdkConnectorSettings  # noqa: E402
 from umbod.logging import create_application_failure_signal  # noqa: E402
 from umbod.hosting.servers.administrator import build_administrator_mcp  # noqa: E402
 from umbod.mcp.agent_behaviour.composition import register_agent_behaviour  # noqa: E402
@@ -136,11 +133,6 @@ async def administrator() -> AsyncIterator[Lab]:
     )
     persistence = await prepared_inmemory_runtime()
     try:
-        runtime = ConnectorRuntime(
-            connector_registrations=[], connector_tool_mappings=[],
-            connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
-            connector_publishing_store=await create_connector_publishing_store(persistence.database),
-        )
         failures = create_application_failure_signal()
         telemetry = McpTelemetryDependencies(
             audit_recorder=McpAuditRecorder(RecordingAuditSink(), "verify-mcp", failures),
@@ -148,7 +140,7 @@ async def administrator() -> AsyncIterator[Lab]:
             invocation_log_sink=InMemoryMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter()),
             metrics_server_factory=RecordingMetricsServerFactory(), application_failures=failures,
         )
-        server = await build_administrator_mcp(settings, runtime, persistence, telemetry=telemetry)
+        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry)
         # There is no identity provider here, and draft authoring needs a verified identity,
         # so sign-in is replaced by a fixed token of a verified administrator.
         server.auth = StaticTokenVerifier(tokens={TOKEN: {
@@ -157,7 +149,7 @@ async def administrator() -> AsyncIterator[Lab]:
         }})
         await create_system_settings_service_with_defaults(
             persistence.database, defaults=ConfiguredSystemSettingsDefaults(settings),
-        ).set_portable_connectors_enabled("administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=True))
+        ).set_sdk_connectors_enabled("administrator", UpdateSdkConnectorSettings(sdk_connectors_enabled=True))
         yield Lab(server, persistence.database, settings=settings)
     finally:
         await persistence.shutdown()

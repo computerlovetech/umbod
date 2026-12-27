@@ -1,16 +1,7 @@
 import { z } from 'zod';
 import type { ConnectorKind } from './capability-descriptions';
-import { connectorApiItemSchema } from './connectors';
 import { downstreamMcpConnectorSchema, downstreamMcpConnectorSummarySchema, type DownstreamMcpConnectorSummary } from './downstream-mcp-connectors';
-import { portableConnectorSummarySchema } from './portable-connectors/domain/schemas';
-
-const actions = connectorApiItemSchema.shape.available_actions;
-const nativeSummary = connectorApiItemSchema.strip().extend({
-  extension: connectorApiItemSchema.shape.extension.strip(),
-  available_actions: z.array(z.string()).transform((values) =>
-    values.filter((value): value is z.infer<typeof actions.element> => actions.element.safeParse(value).success)
-  )
-});
+import { sdkConnectorSummarySchema } from './sdk-connectors/domain/schemas';
 
 const downstreamSummary = downstreamMcpConnectorSummarySchema.strip().omit({ connector_id: true }).extend({
   id: downstreamMcpConnectorSummarySchema.shape.connector_id,
@@ -18,9 +9,9 @@ const downstreamSummary = downstreamMcpConnectorSummarySchema.strip().omit({ con
   endpoint_url: z.never().optional()
 }).transform(({ id, ...summary }): DownstreamMcpConnectorSummary => ({ ...summary, connector_id: id }));
 
-const portableSummary = portableConnectorSummarySchema.omit({ connector_id: true, name: true }).extend({
-  id: portableConnectorSummarySchema.shape.connector_id,
-  display_name: portableConnectorSummarySchema.shape.name
+const sdkSummary = sdkConnectorSummarySchema.omit({ connector_id: true, name: true }).extend({
+  id: sdkConnectorSummarySchema.shape.connector_id,
+  display_name: sdkConnectorSummarySchema.shape.name
 }).transform(({ id, display_name, ...summary }) => ({ ...summary, connector_id: id, name: display_name }));
 
 function filtered<T extends z.ZodType>(kind: ConnectorKind, summary: T): z.ZodType<{
@@ -32,9 +23,8 @@ function filtered<T extends z.ZodType>(kind: ConnectorKind, summary: T): z.ZodTy
 }
 
 export const filteredSchemas = {
-  native: filtered('native', nativeSummary),
   downstream_mcp: filtered('downstream_mcp', downstreamSummary),
-  portable: filtered('portable', portableSummary)
+  sdk: filtered('sdk', sdkSummary)
 };
 
 function section<T>(items: unknown[], kind: ConnectorKind, schema: z.ZodType<T>): T | { status: 'unavailable' } {
@@ -44,15 +34,13 @@ function section<T>(items: unknown[], kind: ConnectorKind, schema: z.ZodType<T>)
 }
 
 export const inventorySchema = z.object({ items: z.array(z.unknown()) }).transform(({ items }) => ({
-  native: section(items, 'native', filteredSchemas.native),
   downstream_mcp: section(items, 'downstream_mcp', filteredSchemas.downstream_mcp),
-  portable: section(items, 'portable', filteredSchemas.portable)
+  sdk: section(items, 'sdk', filteredSchemas.sdk)
 }));
 
 export const detailSchemas = {
-  native: connectorApiItemSchema,
   downstream_mcp: downstreamMcpConnectorSchema,
-  portable: portableConnectorSummarySchema.strict()
+  sdk: sdkConnectorSummarySchema.strict()
 };
 
 export type Inventory = z.infer<typeof inventorySchema>;

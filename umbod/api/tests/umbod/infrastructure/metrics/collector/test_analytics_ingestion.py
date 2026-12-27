@@ -3,7 +3,6 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import jwt
 import pytest
@@ -118,10 +117,7 @@ def anyio_backend() -> str:
 
 
 @pytest.fixture
-def configuration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def configuration() -> AppConfig:
     return AppConfig(
         otlp_receiver=OtlpReceiverConfig(enabled=True),
         connector_store={"type": "inmemory"},
@@ -158,7 +154,7 @@ async def _applications(
         stack.push_async_callback(runtime.shutdown)
         await runtime.ensure_ready()
         api = create_app_with_shared_persistence(
-            persistence, runtime, metrics, settings=configuration, connector_registrations=(),
+            persistence, runtime, metrics, settings=configuration,
             admin_verifier=_user_verifier(signing_key), user_verifier=user_verifier,
         )
         collector = create_receiver_app_with_registry(configuration, runtime, metrics.registry)

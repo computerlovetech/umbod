@@ -8,7 +8,7 @@ from umbod.core.connectors.downstream_mcp.stores.ports import (
     ConnectorDefinitionReader,
     ToolCatalogStore,
 )
-from umbod.core.connectors.portable.managed.capability_descriptions import (
+from umbod.core.connectors.sdk.managed.capability_descriptions import (
     DatabaseManagedCapabilityDescriptionReader,
 )
 from umbod.core.invocation.policy import ConnectorInvocationPolicyStore
@@ -17,7 +17,7 @@ from umbod.rest.connectors.dependencies import (
     get_connector_invocation_policy_store,
 )
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
-from umbod.rest.connectors.portable.dependencies import get_portable_connector_catalog
+from umbod.rest.connectors.sdk.dependencies import get_sdk_connector_catalog
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
@@ -32,10 +32,9 @@ def get_capability_catalog(
         return stores.definitions, stores.catalogs
 
     return CapabilityCatalog(
-        native=factories.connector_registry.create,
         downstream=downstream,
-        portable=get_portable_connector_catalog(factories.persistence_runtime.database),
-        portable_description=DatabaseManagedCapabilityDescriptionReader(factories.persistence_runtime.database).read,
+        sdk=get_sdk_connector_catalog(factories.persistence_runtime.database),
+        sdk_description=DatabaseManagedCapabilityDescriptionReader(factories.persistence_runtime.database).read,
         activations=activations,
         policies=policies,
     )

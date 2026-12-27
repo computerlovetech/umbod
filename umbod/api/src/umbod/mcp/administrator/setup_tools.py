@@ -9,18 +9,18 @@ from mcp.types import ListToolsRequest, ToolAnnotations
 from pydantic import Field, PrivateAttr, TypeAdapter
 
 from umbod.mcp.connector_setup import (
-    INSPECT_DESCRIPTION, PORTABLE_INSPECT_DESCRIPTION, PORTABLE_PREPARE_DESCRIPTION,
+    INSPECT_DESCRIPTION, SDK_INSPECT_DESCRIPTION, SDK_PREPARE_DESCRIPTION,
     PREPARE_DESCRIPTION, STATUS_DESCRIPTION, ConnectorSetup, SetupAccess,
 )
 from umbod.mcp.connector_setup_contracts import (
-    CONFIGURE_OUTPUT, NON_PORTABLE_OUTPUT, NON_PORTABLE_STATUS_OUTPUT, PREPARE_OUTPUT, STATUS_OUTPUT,
-    ConfigureConnector, ConfigureInput, ConfigureNonPortableInput, PrepareConnectorSetup, SetupWrite,
+    CONFIGURE_OUTPUT, NON_SDK_OUTPUT, NON_SDK_STATUS_OUTPUT, PREPARE_OUTPUT, STATUS_OUTPUT,
+    ConfigureConnector, ConfigureInput, ConfigureNonSdkInput, PrepareConnectorSetup, SetupWrite,
     SetupRequest, SetupStatusInput, is_setup_operation,
 )
 from umbod.mcp.connector_setup_inspection import (
     INSPECT_OUTPUT, InspectNew,
 )
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.sdk_draft_names import SDK_DRAFT_TOOL_NAMES
 
 from .operations import APPLY, AUTHOR_APPLY, AUTHOR_INSPECT, BASE_APPLY, BASE_INSPECT, INSPECT
 from .registry import OperationRegistry
@@ -53,7 +53,7 @@ class AdminSetupTool(Tool):
             self.annotations = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
         else:
             self._adapter = TypeAdapter(SetupRequest[SetupWrite])
-        self.parameters, self.output_schema, suffix = _schemas(admin.name, portable=True)
+        self.parameters, self.output_schema, suffix = _schemas(admin.name, sdk=True)
         self.description = f"{admin.description} {suffix}"
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -63,34 +63,34 @@ class AdminSetupTool(Tool):
 
 
 @cache
-def _schemas(name: str, *, portable: bool) -> tuple[dict[str, Any], dict[str, Any], str]:
+def _schemas(name: str, *, sdk: bool) -> tuple[dict[str, Any], dict[str, Any], str]:
     if name == "admin_inspect":
-        registry = INSPECT if portable else AUTHOR_INSPECT
+        registry = INSPECT if sdk else AUTHOR_INSPECT
         request = registry.request_type | InspectNew | SetupStatusInput
-        result = registry.response_type | INSPECT_OUTPUT | (STATUS_OUTPUT if portable else NON_PORTABLE_STATUS_OUTPUT)
+        result = registry.response_type | INSPECT_OUTPUT | (STATUS_OUTPUT if sdk else NON_SDK_STATUS_OUTPUT)
         suffix = f"{INSPECT_DESCRIPTION} {STATUS_DESCRIPTION}"
-        if portable:
-            suffix += f" {PORTABLE_INSPECT_DESCRIPTION}"
+        if sdk:
+            suffix += f" {SDK_INSPECT_DESCRIPTION}"
     else:
-        registry = APPLY if portable else AUTHOR_APPLY
-        request = _author_requests(registry, portable=portable, gateway=False)
-        result = registry.response_type | PREPARE_OUTPUT | (CONFIGURE_OUTPUT if portable else NON_PORTABLE_OUTPUT)
+        registry = APPLY if sdk else AUTHOR_APPLY
+        request = _author_requests(registry, sdk=sdk, gateway=False)
+        result = registry.response_type | PREPARE_OUTPUT | (CONFIGURE_OUTPUT if sdk else NON_SDK_OUTPUT)
         suffix = PREPARE_DESCRIPTION
-        if portable:
-            suffix += f" {PORTABLE_PREPARE_DESCRIPTION}"
+        if sdk:
+            suffix += f" {SDK_PREPARE_DESCRIPTION}"
     output = AdminResponse[result].model_json_schema()
     return _parameters(request), output, suffix
 
 
-def _author_requests(registry: OperationRegistry, *, portable: bool, gateway: bool) -> Any:
-    proposal = ConfigureInput if portable else ConfigureNonPortableInput
+def _author_requests(registry: OperationRegistry, *, sdk: bool, gateway: bool) -> Any:
+    proposal = ConfigureInput if sdk else ConfigureNonSdkInput
     return registry.requests(gateway=gateway, proposal=ConfigureConnector[proposal]) | PrepareConnectorSetup
 
 
 @cache
-def gateway_parameters(*, author: bool, portable: bool) -> dict[str, Any]:
-    registry = APPLY if portable else AUTHOR_APPLY
-    request = _author_requests(registry, portable=portable, gateway=True) if author else BASE_APPLY.requests(gateway=True)
+def gateway_parameters(*, author: bool, sdk: bool) -> dict[str, Any]:
+    registry = APPLY if sdk else AUTHOR_APPLY
+    request = _author_requests(registry, sdk=sdk, gateway=True) if author else BASE_APPLY.requests(gateway=True)
     return _parameters(request)
 
 
@@ -107,7 +107,8 @@ def _base_schemas(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 class ConnectorAuthoringVisibility(Middleware):
-    def __init__(self, access: SetupAccess, review_access: Callable[[], bool]) -> None:
+    def __init__(self, access: SetupAccess, review_access: Callable[[], bool], *, installed: bool) -> None:
+        self._installed = installed
         self._access = access
         self._review_access = review_access
 
@@ -116,10 +117,13 @@ class ConnectorAuthoringVisibility(Middleware):
     ) -> Sequence[Tool]:
         tools = await call_next(context)
         author = self._access.has_author()
-        portable = author and await self._access.discoverable()
-        if not portable:
-            tools = [self._restricted(tool, author) for tool in tools if tool.name not in PORTABLE_DRAFT_TOOL_NAMES]
-        if not setup_app_available() or not (portable or self._review_access()):
+        editor = author and await self._access.discoverable()
+        sdk = editor or (author and self._installed)
+        if not editor:
+            tools = [tool for tool in tools if tool.name not in SDK_DRAFT_TOOL_NAMES]
+        if not sdk:
+            tools = [self._restricted(tool, author) for tool in tools]
+        if not setup_app_available() or not (sdk or self._review_access()):
             return tools
         return [self._with_app(tool) if tool.name == APPLY.tool else tool for tool in tools]
 
@@ -133,7 +137,7 @@ class ConnectorAuthoringVisibility(Middleware):
         if tool.name not in (INSPECT.tool, APPLY.tool):
             return tool
         if author:
-            parameters, output, suffix = _schemas(tool.name, portable=False)
+            parameters, output, suffix = _schemas(tool.name, sdk=False)
             base = inspection_description(AUTHOR_INSPECT) if tool.name == INSPECT.tool else application_description(AUTHOR_APPLY)
             description = f"{base} {suffix}"
         else:

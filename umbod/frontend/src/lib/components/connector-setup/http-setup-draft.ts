@@ -1,6 +1,6 @@
-import type { ProposedTarget } from '#lib/admin/portable-connectors/domain/http-setup-fields.js';
-import { httpTargetInput } from '#lib/admin/portable-connectors/domain/http-authentication.js';
-import type { PortableSetupApproval, PortableSetupApprovalField } from '#lib/admin/portable-connectors/domain/portable-setup.js';
+import type { ProposedTarget } from '#lib/admin/sdk-connectors/domain/http-setup-fields.js';
+import { httpTargetInput } from '#lib/admin/sdk-connectors/domain/http-authentication.js';
+import type { SdkSetupApproval, SdkSetupApprovalField } from '#lib/admin/sdk-connectors/domain/sdk-setup.js';
 import { TargetDraft, type Destination } from './target-draft.svelte.js';
 import type { SetupDraft } from './setup-targets.js';
 
@@ -21,11 +21,11 @@ export class HttpSetupDraft implements SetupDraft {
     return this.targets.every((target) => target.valid) ? undefined : '';
   }
 
-  approval(): Pick<PortableSetupApproval, 'http_targets'> {
+  approval(): Pick<SdkSetupApproval, 'http_targets'> {
     return { http_targets: Object.fromEntries(this.targets.map((target) => [target.proposal.target_id, httpTargetInput(target)])) };
   }
 
-  reject(fields: readonly PortableSetupApprovalField[]): void {
+  reject(fields: readonly SdkSetupApprovalField[]): void {
     for (const target of this.targets) target.reject(fields);
   }
 

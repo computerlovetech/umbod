@@ -4,13 +4,15 @@ core:
 frontend:
   image:
     tag: ci
-plugins:
-  availableConnectorIds:
-    - test
-    - rejseplanen
-  image:
-    repository: ghcr.io/computerlovetech/umbod-plugins
-    tag: ci
+installedConnectors:
+  generation: 1
+  packages:
+    - name: first
+      dist_info: /opt/umbod-connectors/first/first-1.dist-info
+      directories: [alpha, beta]
+    - name: second
+      dist_info: /opt/umbod-connectors/second/second-1.dist-info
+      directories: [gamma]
 ingress:
   enabled: true
   className: nginx

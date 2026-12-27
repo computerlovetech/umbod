@@ -89,15 +89,29 @@ Revision 1 establishes the baseline for new and supported unversioned databases.
 
 **Revision 7 requires a coordinated upgrade.** Drain all old API and MCP workers before migrating SQLite or PostgreSQL. Do not mix revision 6 and 7 writers. Revision 7 renames the connector deletion review table to `administrator_action_reviews` and its lookup column to `target_key`. Existing connector review IDs, deadlines and receipts survive. Old group prompts without a stored review cannot resume; check the group and start a fresh review if still needed.
 
-Deploy the matching API, MCP, workspace and standalone review assets together before reopening traffic. Both standalone bundles must include `<meta name="umbod-action-review-v5" content="enabled" />`. No further schema migration is required. Earlier receipts remain readable. Old skill source and mapping reset prompts without a stored review cannot resume. Inspect current state before requesting fresh approval. Replace direct group, namespace and skill source DELETE requests with [deletion reviews](../reference/rest-api.md#group-shared-namespace-and-skill-source-deletion).
+Deploy the matching API, MCP, workspace and standalone review assets together before reopening traffic. Both standalone bundles must include `<meta name="umbod-action-review-v5" content="enabled" />`. Earlier receipts remain readable. Old skill source and mapping reset prompts without a stored review cannot resume. Inspect current state before requesting fresh approval. Replace direct group, namespace and skill source DELETE requests with [deletion reviews](../reference/rest-api.md#group-shared-namespace-and-skill-source-deletion).
 
 Replace mapping reset PATCH requests with [action reviews](../reference/rest-api.md#provider-group-mappings). Drain all old workers before enabling writes. New workers read legacy mapping arrays, but every save writes a versioned object incompatible with array-only readers and writers.
 
-Do not keep old writers serving traffic: they can bypass [portable binding review](../reference/rest-api.md#portable-connector-configuration) through configuration PUT. Supply the same centrally managed `UMBOD_ROOT_SECRET` to every worker so each derives the same approval key. Without that key, workspace removal reviews cannot be prepared or approved. Status checks and cancellation remain available.
+Do not keep old writers serving traffic: they can bypass [SDK configuration review](../reference/rest-api.md#sdk-connector-configuration) through configuration PUT. Supply the same centrally managed `UMBOD_ROOT_SECRET` to every worker so each derives the same approval key. Without that key, workspace configuration reviews cannot be prepared or approved. Status checks and cancellation remain available.
+
+Complete or cancel pending SDK setup reviews before upgrading. An older review without the required configuration snapshot cannot authorize a save. Inspect the connector after deployment and request a new review if changes are still needed. Do not reset storage or delete saved configurations.
+
+**Revision 10 upgrades SDK connector identities.** Stop all writers and deploy matching API, MCP and workspace versions together. Keep the existing database and root secret. The migration preserves connector UUIDs, revisions, settings, credentials, capability grants and the authoring preference. If migration reports conflicting identities, keep writers stopped and resolve the conflict before retrying. Do not edit migration history or reset the database.
+
+Refresh MCP discovery and update clients to use the returned tool names and `sdk:<uuid>` references. Use the [current REST paths](../reference/rest-api.md#sdk-connector-inventory) and reinstall the [agent skills](../use/connect-agents.md) where applicable. Completed review receipts remain readable. Inspect saved state and prepare a fresh review if an earlier approval no longer matches.
+
+### Replacing executable connectors
+
+Before upgrading, inventory the connectors, settings, destinations, group assignments and callers you still need. Back up the database and root secret. Stop old workers and remove the former `plugins` chart values, image loaders, import paths and availability mounts. Do not reuse those values during the Helm upgrade. Keep the existing database and secret. Umbod neither converts nor deletes the historical records; they are not available through the new application.
+
+[Port the required handlers](../extend/build-a-connector.md) to SDK declarations with mapping-based settings, an offline check and host-mediated HTTP. Deliver the source through administrator MCP or the shared core image. Treat each replacement as a new managed connector: review the source, enter credentials in the GUI, check settings, publish, activate capabilities and grant each one explicitly. Update callers to the new identities. Old settings, publication and permissions do not transfer.
 
 ### Upgrading from 0.2.0-beta.2
 
-The standalone OpenAPI connector is no longer available. Before upgrading, record the operations and group grants you use. Recreate those operations as [portable HTTP connectors](../extend/portable-connector-http.md) and review their credentials and permissions before granting access. Umbod does not import the OpenAPI document or convert existing connectors.
+Review **Administration → Access → Permissions** before upgrading. Connector-wide grants no longer authorize managed SDK capabilities. Assign the required capabilities individually for each group and revoke obsolete connector-wide grants. No automatic conversion occurs. Downstream permissions are unchanged.
+
+The standalone OpenAPI connector is no longer available. Before upgrading, record the operations and group grants you use. Recreate those operations as [SDK HTTP connectors](../extend/sdk-connector-http.md) and review their credentials and permissions before granting access. Umbod does not import the OpenAPI document or convert existing connectors.
 
 ### Upgrading from 0.0.1-beta.9
 
@@ -148,15 +162,15 @@ Administrators can manage Umbod from an agent through three tools: `admin_discov
 | Serve administrator tools on the regular MCP endpoint | `core.mcp.administrator.hosting=shared` |
 | Use another port or origin | `core.mcp.administrator.port` and `.baseUrl`, and register `<baseUrl>/auth/callback` with your OIDC provider |
 
-[Portable connector authoring](../reference/built-in-tools.md#portable-connector-authoring) is available on the administrator listener in `separate` mode and on the regular MCP endpoint in `shared` mode. It requires a verified administrator. In configured deployments it is off by default; change it under **Administration → System settings → Portable connectors**. The setting does not affect access to published portable tools.
+[SDK connector authoring](../reference/built-in-tools.md#sdk-connector-authoring) is available on the administrator listener in `separate` mode and on the regular MCP endpoint in `shared` mode. It requires a verified administrator. In configured deployments it is off by default; change it under **Administration → System settings → SDK connectors**. The setting does not affect access to published SDK capabilities.
 
-Administrators with connector setup access can [create personal OAuth connectors](../reference/built-in-tools.md#create-a-personal-oauth-connector), [edit policies](../reference/built-in-tools.md#edit-a-personal-oauth-policy) and [inspect and check setup](../reference/built-in-tools.md#check-personal-oauth-setup) without portable authoring. Enable personal connections for creation and edits. Only creation can fetch provider metadata during preparation; inspection and receipt reads are local. Checks require a working [personal connector deployment](#personal-connectors). A missing OAuth callback can leave a connector saved but not ready. Both confidential client types require configured encryption.
+Administrators with connector setup access can [create personal OAuth connectors](../reference/built-in-tools.md#create-a-personal-oauth-connector), [edit policies](../reference/built-in-tools.md#edit-a-personal-oauth-policy) and [inspect and check setup](../reference/built-in-tools.md#check-personal-oauth-setup) without SDK authoring. Enable personal connections for creation and edits. Only creation can fetch provider metadata during preparation; inspection and receipt reads are local. Checks require a working [personal connector deployment](#personal-connectors). A missing OAuth callback can leave a connector saved but not ready. Both confidential client types require configured encryption.
 
 Never add a public ingress for the private listener.
 
 ### Enable embedded connector review
 
-Trust a host only if you control and have verified it. Trust covers connector, group, shared namespace, skill source and portable binding deletion, mapping resets and personal OAuth creation and edits, not portable authoring. Deletion prefers native confirmation. Personal OAuth setup never uses elicitation: it requires a verified MCP client and selects the trusted App first, then an authenticated browser if the App is unavailable. Deploy matching review bundles on the administrator MCP and API services. Without an eligible destination, preparation does not start. Once selected, the channel cannot change.
+Trust a host only if you control and have verified it. Trust covers connector, group, shared namespace, skill source and SDK binding deletion, mapping resets and personal OAuth creation and edits, not SDK authoring. Deletion prefers native confirmation. Personal OAuth setup never uses elicitation: it requires a verified MCP client and selects the trusted App first, then an authenticated browser if the App is unavailable. Deploy matching review bundles on the administrator MCP and API services. Without an eligible destination, preparation does not start. Once selected, the channel cannot change.
 
 1. Configure OIDC on the MCP listener and sign in to the workspace as an administrator. Serve the workspace and its authenticated `/api` routes on the configured public site origin.
 2. Give the host its own HTTPS OAuth Client ID Metadata Document (CIMD) URL. Use only exact HTTPS redirect URIs controlled exclusively by that host, with no wildcards, shared callbacks, open redirects or loopback redirects. Protect the host's OAuth tokens from the agent. Do not use the upstream OIDC client ID or a shared proxy registration.
@@ -194,9 +208,38 @@ To stop future imports, remove the repository from the GitHub App installation's
 
 Back up the Umbod database and the existing OAuth storage directory together, and retain the Umbod root secret. Restore the directory to the same absolute path. Keep it on persistent storage shared by any API replicas that use the same database. If a crash or incomplete restore leaves a connection without its key, use **Rotate key** to enter a valid replacement.
 
-## Portable connector HTTP credentials
+## Deliver installed SDK connectors
 
-In the Portable Connector workspace, open **Configuration** and enter the API's HTTPS origin under **HTTP authentication**. Use a public DNS name without a port, path, query, or fragment. Save the origin even for a public API.
+The standard core image needs no packages. Administrator MCP authoring, built-ins and downstream MCP work independently of delivery. Omitting selection skips reconciliation without withdrawing previously delivered connectors. An empty string is invalid.
+
+1. [Validate the unpacked distribution and build a derived core image](../extend/build-a-connector.md#build-a-wheel). Keep the recorded wheel metadata and sibling directories together outside Python import paths. Use the same immutable image on every API and MCP worker that shares the database.
+2. In Helm, set `core.image.repository` and `core.image.tag` and supply `installedConnectors` as an object. The chart serializes it to `UMBOD_INSTALLED_CONNECTORS` for both workers and rolls the Pods when selection changes. Do not override selection through worker environment settings or secrets. Outside Helm, supply identical JSON to all hosted workers and restart them; Umbod does not watch files. [Local mode](local.md#run-the-app-locally) uses a file instead. Use at most 64 KiB with only `generation` and `packages`. Duplicate keys and unknown fields are invalid.
+   - `generation` is an integer from 1 to 9223372036854775807, not a boolean. Increase it for every selection, path or content change, rollback and retry after failure. When upgrading the SDK validation profile, increase the generation for existing deliveries even if the files and selection are unchanged. The profile is part of the delivery snapshot.
+   - `packages` is an array of up to 16 objects with exactly three fields. Use a unique canonical Python distribution `name` matching verified metadata, a unique absolute POSIX `dist_info` path to its unpacked `.dist-info` directory without traversal, and `directories`, an array of 1–16 exact declared directory names. No case-insensitive duplicates, globs or inferred additions.
+3. Check startup diagnostics and **Administration → Connectors**. The first committed snapshot for a generation wins across the database. Older generations and identical retries do nothing; conflicting snapshots at the same generation do not overwrite it. Correct discrepancies and deploy a higher generation.
+
+Invalid JSON or selection structure leaves persisted state unchanged. A storage error rolls back reconciliation; local files never substitute for saved revisions. Missing, mismatched or invalid selected data is a failed delivery, not a removal. Independent packages can succeed. Check startup diagnostics for first-delivery failures. A failed replacement clears the pending candidate but preserves prior availability and the active revision. It cannot restore a withdrawn connector.
+
+The administrator overview counts each selected managed connector once, including prompt-only connectors. Tool totals count only active-revision tool declarations, with enabled totals restricted to those tools. Pending additions do not count. A failed delivery or pending icon change cannot replace the verified active icon.
+
+A valid higher generation omitting a previously selected directory withdraws it and invalidates outstanding reviews. An empty `packages` array withdraws all installed connectors. Neither withdrawal nor removing files deletes history, configuration or grants. Successful reselection at a higher generation can restore access under the existing publication, readiness and permission rules. Review saved access before reselecting.
+
+## Approve SDK reads
+
+Prompts and resources run offline by default for both installed and MCP-authored connectors. Binding a target, publishing, granting a tool or testing a connection does not authorize network reads. Before approving a named GET, review the entire bundle, including helpers. Verify that every allowed path and parameter combination is side-effect-free and safe with the saved credentials. A GET can still change state or disclose data.
+
+Set `UMBOD_CONNECTOR_READ_OPERATIONS` consistently on all workers and restart them together. Leave it unset or use an empty JSON array to allow no reads. Otherwise supply a JSON array of objects with exactly these string fields, without wildcards, duplicates within an object or extra fields:
+
+- `source_sha256`: the 64 lowercase hexadecimal digits of the [validated source bundle digest](../extend/build-a-connector.md#validate-sdk-sources-offline), not the manifest digest, package hash or revision UUID.
+- `operation_id`: the exact declared GET operation name.
+- `target_id`: that operation’s declared target ID.
+- `origin`: the saved canonical HTTPS origin, with a lowercase DNS hostname and no trailing slash, path, port, query or fragment.
+
+The rule applies to **every** matching deployment of that source, not a particular connector UUID, handler or group. Review the access of each prompt and resource before enabling it. Raw requests, writes, redirects and undeclared operations are not allowed. The same restrictions apply inside helpers. A changed helper, asset or origin requires a matching approval. Remove obsolete entries when rolling out new policy, including after withdrawal, so reverting to earlier code cannot reuse them. Tool invocation follows its own target bindings.
+
+## SDK connector HTTP credentials
+
+In the SDK connector workspace, open **Configuration** and enter the API's HTTPS origin under **HTTP authentication**. Use a public DNS name without a port, path, query, or fragment. Save the origin even for a public API.
 
 The connector declares what the API requires. As an administrator, choose how Umbod satisfies it:
 
@@ -212,7 +255,7 @@ For **OAuth 2.0 client credentials**, register a confidential application with t
 
 Verify the token endpoint independently of the API origin. The endpoint can use another public HTTPS host and must include its path, without a port, query, or fragment. Enter the client ID and secret, and approve only the scopes the integration needs. With no requested scopes, provider defaults may apply. Saving checks the configuration, not whether the provider will issue a token.
 
-Umbod encrypts stored credentials with the native connector configuration key. Switching providers or rotating credentials requires fresh values but no new connector revision or restart. The previous credentials remain in place until the replacement succeeds. Removing the binding blocks further use in Umbod; revoke credentials at the provider if they may have been exposed.
+Umbod encrypts stored credentials with a key derived from the deployment root secret. A reviewed public-settings change can retain an untouched binding only while the reviewed version, target and approved scope still match. Changes to authentication require explicit human confirmation in the GUI, even without secrets. Switching providers or rotating credentials requires fresh values but no new connector revision or restart. Review the complete change before confirming. The previous credentials remain in place until the replacement succeeds. On a published connector, [removal](../use/connectors.md#remove-a-saved-http-destination) is a separate, irreversible action that blocks use until all targets are configured again. Revoke credentials at the provider if they may have been exposed.
 
 At invocation time, Umbod requests a token from the approved endpoint and sends only the Bearer token to the API. Workers reuse tokens in memory until shortly before expiry. Tokens without a stated lifetime are not cached. A 401 response invalidates the rejected token for the next call. Umbod does not automatically replay a business request after an authentication failure.
 

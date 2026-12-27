@@ -9,8 +9,8 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.authorization import (
     PersonalOAuthProviderUnsupported,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.metadata import DiscoverPersonalOAuthMetadata, PersonalOAuthMetadataProvider, PersonalOAuthMetadataResult
-from umbod.rest.connectors.portable.setup_dependencies import require_setup_access
-from umbod.rest.connectors.portable.setup_errors import invalid_setup_request
+from umbod.rest.connectors.sdk.setup_dependencies import require_setup_access
+from umbod.rest.connectors.sdk.setup_errors import invalid_setup_request
 from .personal_validation import Factories, require_personal_configuration_available, validate_json_body
 from .review_access import Caller, Config, require_review_actor
 from .preview_validation import BoundedPreviewRoute

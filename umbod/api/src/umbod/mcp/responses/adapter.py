@@ -30,6 +30,10 @@ from .rendering import render_failure_guidance, render_response_guidance, serial
 RESPONSE_METADATA_KEY = "computerlove.tech/umbod"
 
 
+class AppControlToolResult(ToolResult):
+    pass
+
+
 class GuidedToolResult(ToolResult):
     def failure_guidance(self) -> str:
         if not self.is_error or not self.meta:
@@ -184,7 +188,7 @@ class GuidedToolResponseAdapter:
                 is_error=result.is_error, _meta=result.meta,
             )
         content = list(wire.content)
-        if not wire.is_error and wire.structured_content is not None:
+        if not wire.is_error and wire.structured_content is not None and not isinstance(result, AppControlToolResult):
             content.extend(serialized_payload_content(content, wire.structured_content))
         content.extend(render_response_guidance(metadata))
         response = wire.model_copy(update={

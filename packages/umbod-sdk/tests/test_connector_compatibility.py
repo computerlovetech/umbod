@@ -6,24 +6,27 @@ import pytest
 from typer.testing import CliRunner
 
 from umbod_sdk.cli import app
-from umbod_sdk.connector_checks import (
-    InMemoryMetadataReader,
-    MetadataContent,
-    MetadataRequest,
-)
-from umbod_sdk.connector_checks.checker import MetadataCheckError
-from umbod_sdk.connector_checks.compatibility import (
-    ConnectorCompatibilityChecker,
-    InMemorySdkReleaseMetadataReader,
-    SdkCompatibilityChecker,
-    SdkVersion,
-)
+from umbod_sdk.connector_checks.compatibility import ReleaseMetadataError, ReleaseRequest, SdkVersion
+from umbod_sdk.connector_init import InitRequest, create_initializer
+from umbod_sdk.connector_sources.compatibility import validate_dependencies
+from umbod_sdk.connector_sources.descriptor import parse_descriptor
+from umbod_sdk.connector_sources.project import validate_project_metadata
+
+
+class MemoryReleaseReader:
+    def __init__(self, versions: dict[str, SdkVersion]) -> None:
+        self.versions = versions
+
+    def read(self, request: ReleaseRequest) -> SdkVersion:
+        if request.release not in self.versions:
+            raise ReleaseMetadataError("no SDK version metadata")
+        return self.versions[request.release]
 
 
 def _metadata(requirements: list[str]) -> str:
     return (
-        '[project]\ndependencies = ' + json.dumps(requirements) + '\n'
-        '[project.entry-points."umbod.connectors"]\nsample = "never_import:plugin"\n'
+        '[project]\nname = "sample"\nversion = "1"\ndependencies = ' + json.dumps(requirements) + '\n'
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
     )
 
 
@@ -40,12 +43,11 @@ def _metadata(requirements: list[str]) -> str:
     ],
 )
 def test_declared_sdk_range_acceptance(requirement: str, version: str, compatible: bool) -> None:
-    checker: SdkCompatibilityChecker = ConnectorCompatibilityChecker(
-        InMemoryMetadataReader(MetadataContent(text=_metadata([requirement])))
-    )
-    result = checker.check(MetadataRequest(project_directory="."), SdkVersion(version=version))
-    assert result.compatible is compatible
-    assert result.sdk_version == version
+    if compatible:
+        validate_dependencies([requirement], version)
+    else:
+        with pytest.raises(ValueError, match="does not accept"):
+            validate_dependencies([requirement], version)
 
 
 @pytest.mark.parametrize(
@@ -58,38 +60,42 @@ def test_declared_sdk_range_acceptance(requirement: str, version: str, compatibl
         (["umbod-sdk"], "specifier"),
         (["umbod-sdk @ https://example.com/sdk.whl"], "direct URL"),
         (["umbod-sdk>=0.1; python_version >= '3.14'"], "conditional"),
-        (["not a requirement ???"], "malformed dependency"),
+        (["not a requirement ???"], "Malformed dependency"),
+        (["umbod-sdk>=0.1", "httpx>=0.1"], "exactly one"),
+        (["umbod-sdk[extra]>=0.1"], "extras"),
     ],
 )
 def test_unsupported_dependency_declarations_fail(requirements: list[str], message: str) -> None:
-    checker: SdkCompatibilityChecker = ConnectorCompatibilityChecker(
-        InMemoryMetadataReader(MetadataContent(text=_metadata(requirements)))
-    )
-    with pytest.raises(MetadataCheckError, match=message):
-        checker.check(MetadataRequest(project_directory="."), SdkVersion(version="0.1.0"))
+    with pytest.raises(ValueError, match=message):
+        validate_dependencies(requirements, "0.1.0")
+
+
+def _validate(text: str) -> None:
+    declarations = parse_descriptor(b'{"version":1,"connectors":[{"directory":"sample","files":["connector.py"]}]}')
+    validate_project_metadata(text.encode(), declarations, "0.1.0")
 
 
 @pytest.mark.parametrize("dynamic", ['["dependencies"]', '"dependencies"', '[1]'])
 def test_dynamic_or_malformed_dependency_metadata_fails(dynamic: str) -> None:
     text = _metadata(["umbod-sdk>=0.1"]).replace("[project]\n", f"[project]\ndynamic = {dynamic}\n")
-    checker: SdkCompatibilityChecker = ConnectorCompatibilityChecker(InMemoryMetadataReader(MetadataContent(text=text)))
-    with pytest.raises(MetadataCheckError, match="dynamic"):
-        checker.check(MetadataRequest(project_directory="."), SdkVersion(version="0.1.0"))
+    with pytest.raises(ValueError, match="dynamic"):
+        _validate(text)
 
 
 @pytest.mark.parametrize("value", ['"umbod-sdk>=0.1"', '[1]', '{}'])
 def test_dependency_list_must_contain_strings(value: str) -> None:
     text = _metadata([]).replace("dependencies = []", f"dependencies = {value}")
-    checker: SdkCompatibilityChecker = ConnectorCompatibilityChecker(InMemoryMetadataReader(MetadataContent(text=text)))
-    with pytest.raises(MetadataCheckError, match="static list"):
-        checker.check(MetadataRequest(project_directory="."), SdkVersion(version="0.1.0"))
+    with pytest.raises(ValueError, match="static list"):
+        _validate(text)
 
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
     (tmp_path / "pyproject.toml").write_text(_metadata(["umbod-sdk>=0.1,<0.2"]))
     (tmp_path / "uv.lock").write_text("preserve lock")
-    (tmp_path / "never_import.py").write_text('raise RuntimeError("must not import")')
+    initializer = create_initializer()
+    initializer.apply(initializer.plan(InitRequest(str(tmp_path), "sample", "sample")))
+    (tmp_path / "src/sample/connector.py").write_text('raise RuntimeError("must not import")')
     return tmp_path
 
 
@@ -100,12 +106,12 @@ def test_explicit_sdk_cli_is_read_only_and_offline(project: Path, monkeypatch: p
         pytest.fail("Offline check accessed release metadata")
 
     monkeypatch.setattr(cli, "create_release_reader", reject_network)
-    before = {path.name: path.read_bytes() for path in project.iterdir()}
+    before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
     result = CliRunner().invoke(app, ["connectors", "check", "--project", str(project), "--sdk-version", "0.1.5"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
     assert "image not verified" in result.output
-    assert "Runtime loading" in result.output
-    assert {path.name: path.read_bytes() for path in project.iterdir()} == before
+    assert "offline host validation" in result.output
+    assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == before
 
 
 @pytest.mark.parametrize("version", ["0.2.0", "latest", ""])
@@ -116,7 +122,7 @@ def test_bad_sdk_cli_target_fails_without_traceback(project: Path, version: str)
 
 
 def test_cli_target_uses_release_reader(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    reader = InMemorySdkReleaseMetadataReader({"0.1.1-beta.1": SdkVersion(version="0.1.1b1")})
+    reader = MemoryReleaseReader({"0.1.1-beta.1": SdkVersion(version="0.1.1b1")})
     monkeypatch.setattr("umbod_sdk.connector_checks.cli.create_release_reader", lambda: reader)
     result = CliRunner().invoke(app, ["connectors", "check", "--project", str(project), "--target", "0.1.1-beta.1"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
@@ -129,7 +135,7 @@ def test_cli_rejects_conflicting_options(project: Path) -> None:
 
 
 def test_cli_missing_release_metadata_does_not_claim_success(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    reader = InMemorySdkReleaseMetadataReader({})
+    reader = MemoryReleaseReader({})
     monkeypatch.setattr("umbod_sdk.connector_checks.cli.create_release_reader", lambda: reader)
     result = CliRunner().invoke(app, ["connectors", "check", "--project", str(project), "--target", "0.1.1"], catch_exceptions=False)
     assert result.exit_code == 1

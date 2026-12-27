@@ -10,7 +10,7 @@ import umbod.infrastructure as infrastructure
 import umbod.core.connectors.downstream_mcp as downstream_mcp
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.capabilities.descriptions.stores.service import ConnectorCapabilityDescriptionOverrideStoreService
-from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
+from umbod.core.connectors.sdk.managed.factory import create_target_readiness
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.activation import create_capability_activation_store
@@ -98,14 +98,14 @@ def test_downstream_mcp_core_contracts_do_not_import_fastmcp() -> None:
 
 def test_outbound_fastmcp_client_imports_are_only_in_infrastructure() -> None:
     root = Path(__file__).parents[4] / "src" / "umbod"
-    client_root = root / "infrastructure" / "mcp_client"
+    client_root = root / "infrastructure" / "mcp" / "client"
     violations: list[str] = []
     for path in root.rglob("*.py"):
         if path.is_relative_to(client_root):
             continue
         for statement in _source_facts(path).imports:
             if any(module.startswith("fastmcp.client") for module in statement.modules) or (
-                statement.modules == ("fastmcp",) and "Client" in statement.from_names
+                statement.modules == ("fastmcp",) and not {"Client", "client"}.isdisjoint(statement.from_names)
             ):
                 violations.append(f"{path}:{statement.lineno}")
     assert violations == []
@@ -195,12 +195,19 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'create_filesystem_creation',
         'create_filesystem_uploads',
         'create_filesystem_sharing',
-        'create_bound_portable_https_transport',
+        'SdkHttpBindingFactory',
+        'create_bound_sdk_https_transport',
         'oauth_token_provider',
-        'open_portable_draft_validator',
-        'open_portable_tool_runtime',
+        'open_sdk_draft_validator',
+        'create_installed_connector_input',
+        'read_installed_sources',
+        'read_project_sources',
+        'open_sdk_tool_runtime',
     }
     forbidden = {
+        'InstalledDistributionReader',
+        'InvalidInstalledSelection',
+        'parse_installed_selection',
         'InMemoryDatabase',
         'InMemoryKeyValueDriver',
         'SQLiteDatabase',
@@ -304,7 +311,7 @@ def test_connector_event_wrappers_are_absent_from_core() -> None:
 
 def test_core_has_no_thin_backend_named_store_aliases() -> None:
     core_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'core'
-    forbidden_names = {'InMemoryEncryptedConnectorConfigurationStore', 'SQLiteEncryptedConnectorConfigurationStore', 'InMemoryConnectorDefinitionStore', 'InMemoryConnectorHealthStore', 'SQLiteConnectorDefinitionStore', 'SQLiteConnectorHealthStore', 'InMemoryConnectorPublishingStore', 'SQLiteConnectorPublishingStore', 'SQLiteActivationStore', 'InMemoryGroupPermissionStore', 'SQLiteGroupPermissionStore', 'InMemoryConnectorCapabilityDescriptionOverrideStore', 'SQLiteConnectorCapabilityDescriptionOverrideStore'}
+    forbidden_names = {'InMemoryManagedConnectorStore', 'SQLiteManagedConnectorStore', 'InMemoryConnectorDefinitionStore', 'InMemoryConnectorHealthStore', 'SQLiteConnectorDefinitionStore', 'SQLiteConnectorHealthStore', 'InMemoryConnectorPublishingStore', 'SQLiteConnectorPublishingStore', 'SQLiteActivationStore', 'InMemoryGroupPermissionStore', 'SQLiteGroupPermissionStore', 'InMemoryConnectorCapabilityDescriptionOverrideStore', 'SQLiteConnectorCapabilityDescriptionOverrideStore'}
     violations: list[str] = []
     for path in core_root.rglob('*.py'):
         for lineno, name in _source_facts(path).definitions:
@@ -334,7 +341,7 @@ def test_domain_store_services_originate_in_core() -> None:
 def test_domain_store_factories_originate_in_core() -> None:
     assert create_group_permission_store.__module__ == 'umbod.core.permissions.factories'
     assert create_connector_publishing_store.__module__ == 'umbod.core.publishing.factories'
-    assert create_encrypted_connector_configuration_store.__module__ == 'umbod.core.configuration.persistence.factories'
+    assert create_target_readiness.__module__ == 'umbod.core.connectors.sdk.managed.factory'
     assert create_capability_activation_store.__module__ == 'umbod.core.activation.factories'
     assert ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory.__module__ == 'umbod.core.capabilities.descriptions.factories'
 
@@ -373,16 +380,19 @@ def test_infrastructure_contains_only_approved_io_composition_and_drivers() -> N
         'filesystem',
         'http',
         'key_value',
-        'mcp_client',
-        'mcp_endpoint_access',
-        'mcp_oauth',
-        'mcp_registry',
+        'mcp',
         'metrics',
         'persistence',
-        'portable_connectors',
+        'sdk_connectors',
         'skills',
         'telemetry',
     }
+
+
+def test_infrastructure_mcp_contains_only_approved_adapters() -> None:
+    mcp_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'infrastructure' / 'mcp'
+    source_entries = {path.relative_to(mcp_root).parts[0] for path in mcp_root.rglob('*.py')}
+    assert source_entries == {'__init__.py', 'client', 'endpoint_access', 'oauth', 'registry'}
 
 
 def test_driver_packages_export_adapter_types() -> None:
@@ -424,7 +434,7 @@ def test_permission_composition_has_no_sqlite_or_backend_config_dependencies() -
 
 def test_store_factories_do_not_call_ensure_schema() -> None:
     source_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'core'
-    paths = (source_root / 'publishing' / 'factories.py', source_root / 'permissions' / 'factories.py', source_root / 'connectors' / 'downstream_mcp' / 'stores' / 'factory.py', source_root / 'configuration' / 'persistence' / 'factories.py', source_root / 'activation' / 'factories.py')
+    paths = (source_root / 'publishing' / 'factories.py', source_root / 'permissions' / 'factories.py', source_root / 'connectors' / 'downstream_mcp' / 'stores' / 'factory.py', source_root / 'connectors' / 'sdk' / 'managed' / 'factory.py', source_root / 'activation' / 'factories.py')
     violations: list[str] = []
     for path in paths:
         source = _read_source(path)

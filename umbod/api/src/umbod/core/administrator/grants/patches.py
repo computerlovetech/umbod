@@ -43,7 +43,7 @@ class NamespaceGrantPatch(AdministratorModel):
 
 
 class ConnectorKey(AdministratorModel):
-    connector_id: str = Field(min_length=1, description="Exact connector ID, including portable: prefix when applicable.")
+    connector_id: str = Field(min_length=1, description="Exact connector ID, including sdk: prefix when applicable.")
 
 
 class CapabilityKey(ConnectorKey):

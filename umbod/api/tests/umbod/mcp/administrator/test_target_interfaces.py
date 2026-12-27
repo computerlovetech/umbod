@@ -5,14 +5,14 @@ import pytest
 from pydantic import ValidationError
 from umbod_sdk.connectors.api.targets import TargetKindId, TargetRef
 
-from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY, ManagedHttpTargetDeclaration
-from umbod.core.connectors.portable.managed.target_inventory import InventoryKind, InventoryRegistry, TargetInventory
-from umbod.core.connectors.portable.setup.inspection import PortableSetupSnapshot
-from umbod.core.connectors.portable.setup.interfaces import TargetInterfaces
-from umbod.core.connectors.portable.setup.models import HttpTargetReview
-from umbod.mcp.connector_setup_contracts import PortableConfiguration
-from umbod.mcp.portable_http import HttpInspection
-from umbod.mcp.portable_targets import TARGETS, McpTarget, target_proposals
+from umbod.core.connectors.sdk.managed.http_inventory import HTTP_INVENTORY, ManagedHttpTargetDeclaration
+from umbod.core.connectors.sdk.managed.target_inventory import InventoryKind, InventoryRegistry, TargetInventory
+from umbod.core.connectors.sdk.setup.inspection import SdkSetupSnapshot
+from umbod.core.connectors.sdk.setup.interfaces import TargetInterfaces
+from umbod.core.connectors.sdk.setup.models import HttpTargetReview
+from umbod.mcp.connector_setup_contracts import SdkConfiguration
+from umbod.mcp.sdk_http import HttpInspection
+from umbod.mcp.sdk_targets import TARGETS, McpTarget, target_proposals
 from umbod.proxies import Model
 
 
@@ -52,7 +52,7 @@ def test_registered_inspection_and_review_keep_identical_ids_separate() -> None:
         target_id="shared", description="HTTP", origin="https://api.example", authentication_type="none", action="replace",
     )
     inventory = TargetInventory((_LOOKUP.group((lookup,), ""), HTTP_INVENTORY.group((declaration,), "")))
-    snapshot = PortableSetupSnapshot(
+    snapshot = SdkSetupSnapshot(
         uuid4(), False, True, (), inventory, frozenset({TargetRef(HTTP_INVENTORY.kind, "shared")}),
     )
     result = registry.project(_Mixed, lambda entry: entry.inspect(snapshot))
@@ -83,10 +83,10 @@ def test_registration_rejects_missing_duplicate_and_forged_target_ownership() ->
 
 
 def test_mcp_configuration_remains_closed_to_credentials_and_unregistered_fields() -> None:
-    assert target_proposals(PortableConfiguration.model_validate({"settings": {"team": "blue"}})) == ()
+    assert target_proposals(SdkConfiguration.model_validate({"settings": {"team": "blue"}})) == ()
     target = {"target_id": "shared", "origin": "https://api.example", "authentication_type": "bearer"}
     payloads: tuple[dict[str, object], ...] = ({"lookups": []}, {"http_targets": [{**target, "bearer_token": "private-value"}]})
     for payload in payloads:
         with pytest.raises(ValidationError) as error:
-            PortableConfiguration.model_validate(payload)
+            SdkConfiguration.model_validate(payload)
         assert "private-value" not in str(error.value)

@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -27,18 +25,9 @@ class ObservedRuntime:
 def supplied_factories() -> tuple[ConnectorApiDependencyFactories, ObservedRuntime]:
     runtime = ObservedRuntime(create_inmemory_runtime())
     settings = AppConfig(rest={"metrics_enabled": False})
-    return ConnectorApiDependencyFactories.from_settings(settings, runtime, []), runtime
+    return ConnectorApiDependencyFactories.from_settings(settings, runtime), runtime
 
 
-@pytest.fixture
-def connector_deployment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "deployment.json"
-    path.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(path))
-    return path
-
-
-@pytest.mark.usefixtures("connector_deployment")
 def test_supplied_factories_reuse_the_runtime_and_own_its_shutdown(
     supplied_factories: tuple[ConnectorApiDependencyFactories, ObservedRuntime], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -55,7 +44,6 @@ def test_supplied_factories_reuse_the_runtime_and_own_its_shutdown(
     assert runtime.shutdown_calls == 1
 
 
-@pytest.mark.usefixtures("connector_deployment")
 def test_supplied_runtime_is_closed_when_readiness_fails(
     supplied_factories: tuple[ConnectorApiDependencyFactories, ObservedRuntime], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -70,11 +58,9 @@ def test_supplied_runtime_is_closed_when_readiness_fails(
     assert runtime.shutdown_calls == 1
 
 
-@pytest.mark.parametrize("argument", ["settings", "connector_registrations"])
 def test_supplied_factories_reject_competing_configuration(
-    supplied_factories: tuple[ConnectorApiDependencyFactories, ObservedRuntime], argument: str,
+    supplied_factories: tuple[ConnectorApiDependencyFactories, ObservedRuntime],
 ) -> None:
     factories, _ = supplied_factories
-    value = factories.settings if argument == "settings" else []
     with pytest.raises(TypeError, match="from its factories"):
-        create_app_with_dependency_factories(factories, **{argument: value})
+        create_app_with_dependency_factories(factories, settings=factories.settings)

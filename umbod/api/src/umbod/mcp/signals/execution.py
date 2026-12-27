@@ -23,7 +23,7 @@ from umbod.core.invocation.failure_evidence import (
     exception_evidence,
 )
 from umbod.core.invocation.tools.execution import ToolExecutionContext, ToolExecutionFailed, ToolExecutionOutcome, ToolExecutionRequest, ToolExecutionSucceeded
-from umbod.mcp.connectors.native.approval import ModernConnectorApprovalRequired
+from umbod.mcp.connectors.approval import ModernConnectorApprovalRequired
 from umbod.mcp.signals.channels import McpSignals
 from umbod.mcp.signals.events import McpToolIdentity, McpToolInvocationFailureCategory
 from umbod.mcp.signals.lifecycle import McpToolInvocationLifecycle, UnavailableToolInvocationLifecycle

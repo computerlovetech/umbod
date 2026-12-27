@@ -9,8 +9,7 @@ from umbod.core.administrator.human_interaction import Blocked, HumanInteraction
 from umbod.core.connectors.downstream_mcp.setup import (
     ClosedDownstreamSetup, PendingDownstreamSetup, PendingPersonalCreation, PendingPersonalReplacement, PreparePersonalReplacement, RegisteredDownstreamSetup,
 )
-from umbod.core.connectors.native.setup import NativePending, NativeReady
-from umbod.core.connectors.portable.setup import (
+from umbod.core.connectors.sdk.setup import (
     NeedsAttention, Ready, SetupFailure, SetupStatus, WaitingForUser,
 )
 from umbod.core.connectors.setup import SetupReceipt
@@ -19,14 +18,14 @@ from umbod.core.system_settings import SettingsStorageUnavailable
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
 from umbod.mcp.tools.errors import BuiltinToolRejected
 
-from .portable_targets import TARGETS
+from .sdk_targets import TARGETS
 from .administrator.envelopes import AdminResponse, OperationResult
 from .administrator.review_delivery import ReviewDelivery, ReviewPresentation
 from .administrator.personal_oauth_operations import PersonalOAuthOperations
 from .administrator.setup_app import SETUP_APP_URI
 from .connector_setup_contracts import (
     CONFIGURE_OUTPUT, PREPARE_OUTPUT, PRESENT_REVIEW_LINK, RECOVER_PREPARE, READ_OUTPUT, RECOVER_OUTPUT, AttentionOutput,
-    ConfigureConnector, ConfigureDownstreamMcp, ConfigureNative, ConfigurePersonalOAuth, DownstreamAttentionOutput, NativeAttentionOutput, NativeReference,
+    ConfigureConnector, ConfigureDownstreamMcp, ConfigurePersonalOAuth, DownstreamAttentionOutput,
     BrowserReview, EmbeddedReview, PendingReview, PersonalAuthentication, PersonalRegistration,
     PrepareConnectorSetup, PrepareDownstreamMcp, PrepareSetupInput, ReadSetup, ReadyOutput, RegisteredOutput,
     SetupStatusInput, SetupStatusOutput, SetupWrite, WaitingOutput,
@@ -44,9 +43,8 @@ _FAILURES = {
     "review_unavailable": ("Personal setup did not start. Use a verified client with secure review and personal connections enabled.", RetryAdvice.AFTER_CORRECTION),
     "connector_missing": ("Check the connector kind and exact ID from list_connectors.", RetryAdvice.AFTER_CORRECTION),
     "not_found": (_NOT_FOUND, RetryAdvice.AFTER_CORRECTION),
-    "native_ineligible": ("Check that the installed native connector supports setup. Use its current inspected revision and only declared non-secret settings as strings.", RetryAdvice.AFTER_CORRECTION),
     "downstream_ineligible": ("Check the proposed metadata and authentication. For configure, inspect setup.revision and either the allowed shared credential actions or setup.personal_oauth.policy.revision. Do not include secrets.", RetryAdvice.AFTER_CORRECTION),
-    "ineligible": ("Inspect the unpublished connector and active revision. Check settings against declared fields and each distinct target against its permitted action. Propose at least one change.", RetryAdvice.AFTER_CORRECTION),
+    "ineligible": ("Inspect the connector and active revision. Check settings against declared fields and each distinct target against its permitted action. Propose at least one change.", RetryAdvice.AFTER_CORRECTION),
     "idempotency_conflict": ("This idempotency key belongs to a different proposal. Check status by the original key rather than retrying with changed inputs.", RetryAdvice.AFTER_CORRECTION),
     "unavailable": ("Setup storage is temporarily unavailable. Retry reads after restoring access. Check status before repeating a preparation.", RetryAdvice.AFTER_BACKOFF),
     "write_unconfirmed": ("Umbod could not confirm the setup request was recorded.", RetryAdvice.INSPECT_BEFORE_RETRY),
@@ -64,7 +62,7 @@ def _failure(code: str) -> BuiltinToolRejected:
     return BuiltinToolRejected(message, details=ToolErrorDetails(code=f"connector_setup_{code}", message=message, issues=()), retry=retry)
 
 
-type ConnectorSetupStatus = SetupStatus | NativePending | NativeReady | PendingDownstreamSetup | PendingPersonalReplacement | RegisteredDownstreamSetup | ClosedDownstreamSetup
+type ConnectorSetupStatus = SetupStatus | PendingDownstreamSetup | PendingPersonalReplacement | RegisteredDownstreamSetup | ClosedDownstreamSetup
 
 _REGISTERED = "Registered means only that the connector was saved. It does not confirm OAuth completion, account connection, discovery or publication."
 
@@ -117,15 +115,17 @@ async def _status_payload(
             return _personal_waiting(result, presentation)
         case PendingDownstreamSetup():
             return _waiting(result, f"{workspace_origin}/setup/mcp")
-        case NativePending():
-            return _waiting(result, f"{workspace_origin}/setup/native")
         case WaitingForUser():
             waiting, guidance = _waiting(result, f"{workspace_origin}/setup")
-            return waiting, (
-                "Ask the user to finish configuration in the setup app when available or use the secure link. "
-                "Publication is a separate choice after saving. Never assume publication from a saved setup. "
-                f"{guidance}"
+            review = (
+                "Ask the user to finish configuration using the secure browser link."
+                if result.targets else "Ask the user to finish configuration in the setup app when available or use the secure link."
             )
+            publication = (
+                "Saving preserves publication." if result.published
+                else "Publication is a separate choice after saving. Never assume publication from a saved setup."
+            )
+            return waiting, f"{review} {publication} {guidance}"
         case RegisteredDownstreamSetup(authorization_mode="personal"):
             observation, guidance = await personal_oauth.observe(result)
             return PersonalRegistration(
@@ -150,7 +150,7 @@ async def _status_payload(
                 ),
                 f"Setup needs attention ({result.reason}). {action}",
             )
-        case Ready() | NativeReady():
+        case Ready():
             return (
                 ReadyOutput(setup_id=result.setup_id, expires_at=result.expires_at, status="ready"),
                 "The reviewed changes were saved and are still current. This does not confirm the connector is published or tested.",
@@ -224,7 +224,7 @@ class ConnectorSetup:
             context.presentation if context and not isinstance(request, ReadSetup) and self.personal_oauth.settings.enabled else "status_only",
         )
         if isinstance(request, PrepareConnectorSetup):
-            if isinstance(payload, NativeAttentionOutput | AttentionOutput):
+            if isinstance(payload, AttentionOutput):
                 raise TypeError("Downstream creation returned a non-downstream setup outcome")
             return _present(PREPARE_OUTPUT(operation=request.operation, result=payload), guidance)
         if isinstance(request, ConfigureConnector):
@@ -237,8 +237,6 @@ class ConnectorSetup:
 def _rejection(result: SetupFailure, command: InspectNew | PrepareSetupInput | SetupStatusInput) -> BuiltinToolRejected:
     if result.code != "write_unconfirmed":
         operation_rejected_before_work()
-    if result.code == "ineligible" and isinstance(command, ConfigureNative) and isinstance(command.connector, NativeReference):
-        return _failure("native_ineligible")
     if result.code == "ineligible" and isinstance(command, (PrepareDownstreamMcp, ConfigureDownstreamMcp, ConfigurePersonalOAuth)):
         return _failure("downstream_ineligible")
     return _failure(result.code)
@@ -259,7 +257,6 @@ INSPECT_DESCRIPTION = (
     "To edit, use update_connector_configuration with proposal.expected_revision from setup.revision and "
     "proposal.expected_policy_revision from setup.personal_oauth.policy.revision. "
     "To check, copy setup.personal_oauth.setup.revision verbatim to check_connector_setup.expected_revision, never setup.revision or policy.revision. "
-    "For an installed native connector read_connector_configuration returns revision, configuration_saved and field metadata without saved values. "
     "Never request credentials in chat."
 )
 PREPARE_DESCRIPTION = (
@@ -274,7 +271,7 @@ PREPARE_DESCRIPTION = (
     "For human review of existing connectors use request.operation update_connector_configuration with request.proposal "
     "instead of desired_state. Set proposal.operation to configure, proposal.idempotency_key to a fresh UUID and "
     "proposal.connector to the inspected reference. Copy setup.revision from read_connector_configuration as "
-    "proposal.expected_revision for downstream servers and native connectors. "
+    "proposal.expected_revision for downstream servers. "
     "For personal OAuth also copy setup.personal_oauth.policy.revision as proposal.expected_policy_revision, never the check revision. "
     "Supply only configuration.personal_oauth: {} for GUI-only editing or non-secret prefill. Use the selected App or browser review. "
     "Omission preserves compatible settings; requested_scopes: [] clears scopes. "
@@ -282,8 +279,6 @@ PREPARE_DESCRIPTION = (
     "For a shared server supply only changed fields. "
     "Omit authentication to preserve credentials. Only on explicit request set configuration.credential_action to replace with static_bearer "
     "(fresh token in browser) or remove with none. Shared OAuth allows preserve only. "
-    "For installed native connectors supply only declared "
-    "non-secret strings in configuration.settings. Supply a partial set or {} for browser entry. "
     "Preparation does not register, configure or publish. "
     f"{PRESENT_REVIEW_LINK} {RECOVER_PREPARE}"
 )
@@ -291,19 +286,18 @@ STATUS_DESCRIPTION = (
     "Set request.operation to read_setup with setup_id or recover_setup with the original idempotency_key. Supply exactly one identifier. "
     "For explicit personal OAuth, read_setup never opens a review. recover_setup can restore only the original review. "
     "Delivery pending means no handoff. Trust readiness only for personal_oauth.observation current. "
-    "For native connectors ready confirms current saved settings, not publication or connectivity. "
     f"Check when the user returns or to reconcile an uncertain preparation; do not poll continuously. {_REGISTERED}"
 )
 
 
-PORTABLE_INSPECT_DESCRIPTION = (
-    "For portable connectors read_connector_configuration returns configuration fields, binding status and eligible targets, not saved values. "
+SDK_INSPECT_DESCRIPTION = (
+    "For SDK connectors read_connector_configuration returns configuration fields, binding status and eligible targets, not saved values. "
     "Ready confirms the approved changes are current, not that the connector is published or tested."
 )
-PORTABLE_PREPARE_DESCRIPTION = (
-    "Use update_connector_configuration with proposal.operation configure for an unpublished portable connector. "
-    "Read setup metadata with read_connector_configuration and copy proposal.connector (connector_kind portable and exact portable:<UUID> connector_id). "
-    "Set proposal.expected_revision to active_revision_id. Prefill configuration.settings with known non-secret strings or just changed fields. "
+SDK_PREPARE_DESCRIPTION = (
+    "Use update_connector_configuration with proposal.operation configure for an SDK connector, including a published one. "
+    "Read setup metadata with read_connector_configuration and copy proposal.connector (connector_kind sdk and exact sdk:<UUID> connector_id). "
+    "Set proposal.expected_revision to active_revision_id. Prefill configuration.settings with known non-secret values of the declared scalar types or just changed fields. "
     + "".join(entry.prepare for entry in TARGETS.entries)
     + "This does not configure or publish the connector, grant access, or contact the service."
 )

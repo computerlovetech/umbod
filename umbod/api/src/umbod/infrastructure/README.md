@@ -11,13 +11,10 @@ description: "Concrete storage and metrics adapters with explicit infrastructure
 - [filesystem/](./filesystem/README.md) — Filesystem composition and content storage.
 - [http/](./http/README.md) — Shared asynchronous outbound HTTP clients.
 - [key_value/](./key_value/README.md) — Key-value driver composition.
-- [mcp_client/](./mcp_client/README.md) — Low-level outbound MCP sessions and the FastMCP proxy bridge.
-- [mcp_endpoint_access/](./mcp_endpoint_access/README.md) — Anonymous MCP initialization probe with deployment-configured destination checks.
-- [mcp_oauth/](./mcp_oauth/README.md) — Shared MCP OAuth metadata discovery and host composition.
-- [mcp_registry/](./mcp_registry/README.md) — Official MCP Registry search driver and composition.
+- [mcp/](./mcp/README.md) — Outbound MCP sessions, endpoint checks, OAuth discovery and registry search.
 - [metrics/](./metrics/README.md) — Metrics exporters, vendor clients, and HTTP scrape listeners.
 - [persistence/](./persistence/README.md) — Database drivers, schema readiness and explicit personal-discovery preparation.
-- [portable_connectors/](./portable_connectors/README.md) — Isolated Monty adapter for portable connector source.
+- [sdk_connectors/](./sdk_connectors/README.md) — Isolated Monty adapter for SDK connector source.
 - [Skills](./skills/README.md) — Bounded, commit-pinned public GitHub skill imports.
 - [telemetry/](./telemetry/README.md) — Independently configured SQLite analytics drivers and runtime composition.
 

@@ -19,7 +19,7 @@ def _ref(
     connector_id: str,
     capability_key: str,
     *,
-    connector_kind: str = "native",
+    connector_kind: str = "sdk",
     capability_kind: str = "tool",
 ) -> CapabilityRef:
     return CapabilityRef(
@@ -77,16 +77,16 @@ async def test_statuses_are_scoped_by_kind_connector_and_key(store: ActivationSt
 async def test_connector_status_reads_do_not_mix_concurrent_batches(database: Database) -> None:
     writer = await create_capability_activation_store(database)
     reader = await create_capability_activation_store(database)
-    first = _ref("connector", "a", connector_kind="portable")
-    second = _ref("connector", "b", connector_kind="portable")
+    first = _ref("connector", "a", connector_kind="sdk")
+    second = _ref("connector", "b", connector_kind="sdk")
     enabled = ActivationStatus.ENABLED
     disabled = ActivationStatus.DISABLED
     before = (CapabilityActivationState(first, enabled), CapabilityActivationState(second, disabled))
     after = (CapabilityActivationState(first, disabled), CapabilityActivationState(second, enabled))
     await writer.set_statuses(before)
-    await writer.set_status(_ref("connector", "unrelated"), enabled)
-    await writer.set_status(_ref("other", "unrelated", connector_kind="portable"), enabled)
-    await writer.set_status(_ref("connector", "unrelated", connector_kind="portable", capability_kind="prompt"), enabled)
+    await writer.set_status(_ref("connector", "unrelated", connector_kind="downstream_mcp"), enabled)
+    await writer.set_status(_ref("other", "unrelated", connector_kind="sdk"), enabled)
+    await writer.set_status(_ref("connector", "unrelated", connector_kind="sdk", capability_kind="prompt"), enabled)
 
     async def replace_batches() -> None:
         for _ in range(12):
@@ -95,7 +95,7 @@ async def test_connector_status_reads_do_not_mix_concurrent_batches(database: Da
 
     async def read_batches() -> None:
         for _ in range(24):
-            assert await reader.get_connector_statuses("portable", "connector", "tool") in (
+            assert await reader.get_connector_statuses("sdk", "connector", "tool") in (
                 {"a": enabled, "b": disabled}, {"a": disabled, "b": enabled},
             )
 
@@ -110,7 +110,7 @@ async def test_reconcile_removes_stale_keys_for_kind(store: ActivationStore) -> 
     await store.set_status(keep, ActivationStatus.ENABLED)
     await store.set_status(drop, ActivationStatus.ENABLED)
     await store.set_status(prompt, ActivationStatus.ENABLED)
-    await store.reconcile("native", "github", "tool", ("search_issues",))
+    await store.reconcile("sdk", "github", "tool", ("search_issues",))
     assert await store.get_status(keep) == ActivationStatus.ENABLED
     assert await store.get_status(drop) == ActivationStatus.DISABLED
     assert await store.get_status(prompt) == ActivationStatus.ENABLED

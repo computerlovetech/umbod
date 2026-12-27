@@ -1,50 +1,46 @@
 import subprocess
-import sys
-from importlib import import_module
-from importlib.metadata import EntryPoint, distribution
+from importlib.metadata import distribution
+from importlib.util import find_spec
 from pathlib import Path
-from types import ModuleType
+from typing import Any, get_type_hints
 from zipfile import ZipFile
 
 import pytest
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel
 
-from umbod_sdk.connectors import ConfigurationCheckResult, Connector, discovery
-from umbod_sdk.connectors.proxies import Model
-
-
-class ConnectorConfiguration(Model):
-    model_config = ConfigDict(extra="forbid")
-
-    endpoint: str = Field(description="Connector endpoint.")
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector, declaration
+from umbod_sdk.connectors.types import ConnectorOptions
 
 
-def _connector(connector_id: str = "sample") -> Connector:
-    connector = Connector(
-        id=connector_id,
-        name="Sample",
-        description="Sample connector.",
-        capability_description="Read sample records.",
-        configuration=ConnectorConfiguration,
-    )
-
-    @connector.configuration_check
-    def check_configuration(configuration: ConnectorConfiguration) -> ConfigurationCheckResult:
-        return ConfigurationCheckResult.valid()
-
-    @connector.tool(description="Read a sample record.")
-    def read_record(
-        record_id: str = Field(description="Record identifier."),
-    ) -> dict[str, str]:
-        return {"record_id": record_id}
-
-    return connector
+REMOVED_MODULES = (
+    "plugin_api", "discovery", "proxies", "output_schema",
+    "api.definition", "api.registration", "api.parameters",
+)
 
 
-def test_plugin_api_is_exposed_from_umbod_sdk_namespace() -> None:
-    plugin_api = import_module("umbod_sdk.connectors.plugin_api")
+@pytest.mark.parametrize("module", REMOVED_MODULES)
+def test_removed_connector_contracts_are_not_importable(module: str) -> None:
+    assert find_spec(f"umbod_sdk.connectors.{module}") is None
 
-    assert plugin_api.Connector is Connector
+
+def test_connector_imports_resolve_to_one_declaration_class() -> None:
+    assert Connector is declaration.Connector
+    assert ConfigurationCheckResult is declaration.ConfigurationCheckResult
+
+
+def test_connector_configuration_and_projection_types_resolve_at_runtime() -> None:
+    assert get_type_hints(Connector.__init__)["configuration"] == dict[str, Any]
+    assert get_type_hints(Connector.manifest)["return"] == dict[str, Any]
+    assert set(get_type_hints(ConnectorOptions)) == {"http_targets", "http_operations", "connection_test"}
+
+
+@pytest.mark.parametrize("configuration", [BaseModel, None, [], "schema"])
+def test_connector_rejects_non_schema_configuration(configuration: Any) -> None:
+    with pytest.raises(ValueError, match="explicit JSON Schema configuration"):
+        Connector(
+            id="sample", name="Sample", description="Sample connector.",
+            capability_description="Read sample records.", configuration=configuration,
+        )
 
 
 def test_wheel_contains_connector_authoring_skill(tmp_path: Path) -> None:
@@ -57,6 +53,8 @@ def test_wheel_contains_connector_authoring_skill(tmp_path: Path) -> None:
     wheel = next(tmp_path.glob("*.whl"))
 
     with ZipFile(wheel) as archive:
+        for module in REMOVED_MODULES:
+            assert f"umbod_sdk/connectors/{module.replace('.', '/')}.py" not in archive.namelist()
         skill_files = {
             name for name in archive.namelist()
             if name.startswith("umbod_sdk/skills/draft-agent-connector/")
@@ -64,12 +62,12 @@ def test_wheel_contains_connector_authoring_skill(tmp_path: Path) -> None:
 
     assert skill_files == {
         "umbod_sdk/skills/draft-agent-connector/SKILL.md",
-        "umbod_sdk/skills/draft-agent-connector/references/portable-connector.md",
-        "umbod_sdk/skills/draft-agent-connector/references/portable-http.md",
-        "umbod_sdk/skills/draft-agent-connector/references/portable-errors.md",
-        "umbod_sdk/skills/draft-agent-connector/references/portable-testing.md",
-        "umbod_sdk/skills/draft-agent-connector/references/portable-examples.md",
-        "umbod_sdk/skills/draft-agent-connector/references/trusted-plugin.md",
+        "umbod_sdk/skills/draft-agent-connector/references/sdk-connector.md",
+        "umbod_sdk/skills/draft-agent-connector/references/sdk-http.md",
+        "umbod_sdk/skills/draft-agent-connector/references/sdk-errors.md",
+        "umbod_sdk/skills/draft-agent-connector/references/sdk-testing.md",
+        "umbod_sdk/skills/draft-agent-connector/references/sdk-examples.md",
+        "umbod_sdk/skills/draft-agent-connector/references/packaged-source.md",
     }
 
 
@@ -79,30 +77,25 @@ def test_distribution_does_not_expose_legacy_connectors_namespace() -> None:
     assert not any(str(installed_file).startswith("connectors/") for installed_file in installed_files)
 
 
-def test_connector_registration_uses_sdk_owned_contracts() -> None:
-    registration = _connector().registration()
+def test_connector_manifest_uses_sdk_owned_contracts() -> None:
+    connector = Connector(
+        id="sample", name="Sample", description="Sample connector.",
+        capability_description="Read sample records.", configuration={},
+    )
 
-    assert registration["capability_description"] == "Read sample records."
-    tool_description = registration["tool_descriptions"][0]
-    assert tool_description["operation_name"] == "read_record"
-    assert tool_description["output_schema_status"] == "absent"
+    @connector.configuration_check
+    def check_configuration(configuration: dict[str, str]) -> ConfigurationCheckResult:
+        return ConfigurationCheckResult.valid()
 
+    @connector.tool(description="Read a sample record.", parameters={"record_id": "Record identifier."})
+    def read_record(record_id: str) -> dict[str, str]:
+        return {"record_id": record_id}
 
-def test_discovery_index_rejects_duplicate_connector_ids(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module = ModuleType("duplicate_connectors")
-    monkeypatch.setattr(module, "first", _connector(), raising=False)
-    monkeypatch.setattr(module, "second", _connector(), raising=False)
-    monkeypatch.setitem(sys.modules, module.__name__, module)
-
-    def sample_entry_points(*, group: str) -> tuple[EntryPoint, ...]:
-        return tuple(
-            EntryPoint(name=name, value=f"{module.__name__}:{name}", group=group)
-            for name in ("first", "second")
-        )
-
-    monkeypatch.setattr(discovery, "entry_points", sample_entry_points)
-    monkeypatch.setenv(discovery.CONNECTOR_PLUGIN_DIR_ENVIRONMENT_VARIABLE, str(tmp_path))
-    with pytest.raises(ValueError, match="duplicate connector id: sample"):
-        discovery.load_connector_plugins(include_diagnostics=True)
+    manifest = connector.manifest()
+    assert manifest["capability_description"] == "Read sample records."
+    assert check_configuration(configuration={}).valid is True
+    tool, = manifest["tools"]
+    assert tool["operation_name"] == "read_record"
+    assert tool["input_schema"]["required"] == ["record_id"]
+    assert tool["input_schema"]["properties"]["record_id"]["description"] == "Record identifier."
+    assert "output_schema" not in tool

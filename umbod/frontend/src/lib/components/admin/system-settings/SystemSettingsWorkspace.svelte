@@ -1,22 +1,22 @@
 <script module lang="ts">
-  export type SystemSettingsSection = 'filesystem' | 'provider-group-mappings' | 'agent-diagnostics' | 'portable-connectors';
+  export type SystemSettingsSection = 'filesystem' | 'provider-group-mappings' | 'agent-diagnostics' | 'sdk-connectors';
 </script>
 
 <script lang="ts">
   import { resolve } from '$app/paths';
   import type { ResolvedPathname } from '$app/types';
   import type { Snippet } from 'svelte';
-  import { agentDiagnosticsReportingHref, portableConnectorSettingsHref, providerGroupMappingsHref, systemSettingsHref } from '#lib/workspace/navigation.js';
+  import { agentDiagnosticsReportingHref, sdkConnectorSettingsHref, providerGroupMappingsHref, systemSettingsHref } from '#lib/workspace/navigation.js';
   import SplitWorkspace from '#lib/components/patterns/workspace/SplitWorkspace.svelte';
   import AdminSettingsActions from '../shared/AdminSettingsActions.svelte';
   import AdminToggleSetting from '../shared/AdminToggleSetting.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import type { FilesystemSettingsState } from './filesystem-settings-state.svelte';
-  import type { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
+  import type { SdkConnectorSettingsState } from './sdk-connector-settings-state.svelte';
 
-  let { state, portableConnectors, section, diagnosticsAllowed, diagnostics, providerMappings }: {
+  let { state, sdkConnectors, section, diagnosticsAllowed, diagnostics, providerMappings }: {
     state: FilesystemSettingsState;
-    portableConnectors: PortableConnectorSettingsState;
+    sdkConnectors: SdkConnectorSettingsState;
     section: SystemSettingsSection;
     diagnosticsAllowed: boolean;
     diagnostics: Snippet;
@@ -27,7 +27,7 @@
     filesystem: 'Filesystem settings',
     'provider-group-mappings': 'Group mapping settings',
     'agent-diagnostics': 'Agent diagnostics settings',
-    'portable-connectors': 'Portable connector settings'
+    'sdk-connectors': 'SDK connector settings'
   };
 </script>
 
@@ -43,7 +43,7 @@
   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h7m-7 10h7m3-10 5 5-5 5m-3-5h8" /></svg>
 {/snippet}
 
-{#snippet portableConnectorsIcon()}
+{#snippet sdkConnectorsIcon()}
   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16" /></svg>
 {/snippet}
 
@@ -56,7 +56,7 @@
   </li>
 {/snippet}
 
-<SplitWorkspace ariaLabel="System settings workspace" sidebarLabel="Settings sections" sidebarHeading="Settings sections" count={1 + Number(state.canNavigateToProtectedSettings) + Number(diagnosticsAllowed) + Number(portableConnectors.allowed)} detailLabel={detailLabels[section]}>
+<SplitWorkspace ariaLabel="System settings workspace" sidebarLabel="Settings sections" sidebarHeading="Settings sections" count={1 + Number(state.canNavigateToProtectedSettings) + Number(diagnosticsAllowed) + Number(sdkConnectors.allowed)} detailLabel={detailLabels[section]}>
   {#snippet sidebar()}
     <nav aria-label="Available sections">
       <ul class="sections">
@@ -67,8 +67,8 @@
         {#if diagnosticsAllowed}
           {@render sectionLink(resolve(agentDiagnosticsReportingHref), 'Agent diagnostics', 2, section === 'agent-diagnostics' ? 'location' : undefined, diagnosticsIcon)}
         {/if}
-        {#if portableConnectors.allowed}
-          {@render sectionLink(resolve(portableConnectorSettingsHref), 'Portable connectors', 1, section === 'portable-connectors' ? 'location' : undefined, portableConnectorsIcon)}
+        {#if sdkConnectors.allowed}
+          {@render sectionLink(resolve(sdkConnectorSettingsHref), 'SDK connectors', 1, section === 'sdk-connectors' ? 'location' : undefined, sdkConnectorsIcon)}
         {/if}
       </ul>
     </nav>
@@ -80,9 +80,9 @@
       {@render diagnostics()}
     {:else if section === 'provider-group-mappings'}
       {@render providerMappings(providerMappingsHeader)}
-    {:else if section === 'portable-connectors'}
-      {@render detailHeader('Portable connectors', 'Instance-wide controls for portable connector drafts.', portableConnectorsIcon)}
-      {@render portableConnectorSettings()}
+    {:else if section === 'sdk-connectors'}
+      {@render detailHeader('SDK connectors', 'Instance-wide controls for SDK connector drafts.', sdkConnectorsIcon)}
+      {@render sdkConnectorSettings()}
     {:else}
       {@render detailHeader('Filesystem', 'Controls for file operations on this instance.', folderIcon)}
       {@render filesystem()}
@@ -140,19 +140,19 @@
   {/if}
 {/snippet}
 
-{#snippet portableConnectorSettings()}
-  {#if portableConnectors.loading}
-    <p role="status">Loading portable connector settings…</p>
+{#snippet sdkConnectorSettings()}
+  {#if sdkConnectors.loading}
+    <p role="status">Loading SDK connector settings…</p>
   {/if}
-  {#if portableConnectors.failure}
-    <p class="notice" role="alert">{portableConnectors.failure}</p>
+  {#if sdkConnectors.failure}
+    <p class="notice" role="alert">{sdkConnectors.failure}</p>
   {/if}
-  {#if portableConnectors.canRetry}
-    <Button variant="secondary" onclick={portableConnectors.load}>{portableConnectors.conflicted ? 'Reload' : 'Try again'}</Button>
+  {#if sdkConnectors.canRetry}
+    <Button variant="secondary" onclick={sdkConnectors.load}>{sdkConnectors.conflicted ? 'Reload' : 'Try again'}</Button>
   {/if}
-  {#if portableConnectors.ready}
-    <AdminToggleSetting title="Enable portable connector authoring" description="Let administrators collaborate on drafts and submit revisions using MCP. This does not affect published tools." checked={portableConnectors.checked} disabled={!portableConnectors.canSet} onChange={portableConnectors.change} />
-    <AdminSettingsActions busy={portableConnectors.busy} dirty={portableConnectors.dirty} onDiscard={portableConnectors.discard} onSave={portableConnectors.save} />
+  {#if sdkConnectors.ready}
+    <AdminToggleSetting title="Enable SDK connector authoring" description="Let administrators collaborate on drafts and submit revisions using MCP. This does not affect published tools." checked={sdkConnectors.checked} disabled={!sdkConnectors.canSet} onChange={sdkConnectors.change} />
+    <AdminSettingsActions busy={sdkConnectors.busy} dirty={sdkConnectors.dirty} onDiscard={sdkConnectors.discard} onSave={sdkConnectors.save} />
   {/if}
 {/snippet}
 

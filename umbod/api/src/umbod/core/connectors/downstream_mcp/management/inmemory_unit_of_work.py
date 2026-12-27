@@ -28,6 +28,7 @@ from uuid import UUID
 
 from umbod.core.connectors.downstream_mcp.errors import (
     DownstreamConnectorNotFoundError,
+    DownstreamConnectorConflictError,
     DownstreamConnectorUnavailableError,
     DownstreamPublicPathConflictError,
     PersonalDiscoveryUnavailableError,
@@ -37,6 +38,7 @@ from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitio
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameValidator
 from umbod.core.activation import ActivationStore
+from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.stores import (
     ConnectorDefinitionStore,
     ConnectorHealthStore,
@@ -176,7 +178,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
             if not isinstance(catalog, ToolCatalogFound):
                 raise DownstreamConnectorUnavailableError(command.connector_id)
             command.require_capabilities(catalog.snapshot)
-        await self._validate_namespace(definition, command.native_identities, True)
+        await self._validate_namespace(definition, True)
         return True
 
     async def check_publication(self, command: PublishDownstreamConnectorAggregate) -> None:
@@ -199,10 +201,9 @@ class InMemoryDownstreamConnectorUnitOfWork:
     async def _validate_namespace(
         self,
         candidate: ConnectorDefinition,
-        native_identities: tuple[PublicToolIdentity, ...],
         include_candidate: bool,
     ) -> None:
-        identities = list(native_identities)
+        identities: list[PublicToolIdentity] = []
         for definition in (await self._definitions.list()).definitions:
             is_candidate = definition.connector_id == candidate.connector_id
             if not (include_candidate and is_candidate) and not await self._publishing.is_published(definition.connector_id):
@@ -227,7 +228,6 @@ class InMemoryDownstreamConnectorUnitOfWork:
             await self._replace(
                 ReplaceDownstreamConnectorAggregate(
                     expected_generation=self._discovery_revisions.get(command.connector_id, 0),
-                    native_identities=command.native_identities,
                     definition=definition,
                     credential=KeepCredential(),
                     catalog=KeepCatalog(),
@@ -245,7 +245,6 @@ class InMemoryDownstreamConnectorUnitOfWork:
         async def mutate() -> None:
             await self._replace(ReplaceDownstreamConnectorAggregate(
                 expected_generation=self._discovery_revisions.get(command.connector_id, 0),
-                native_identities=(),
                 definition=await self._definition(command.connector_id),
                 credential=KeepCredential(),
                 catalog=DeleteCatalog(),
@@ -267,7 +266,6 @@ class InMemoryDownstreamConnectorUnitOfWork:
             catalog = command.catalog
             await self._replace(ReplaceDownstreamConnectorAggregate(
                 expected_generation=self._discovery_revisions.get(command.connector_id, 0),
-                native_identities=command.native_identities,
                 definition=await self._definition(command.connector_id),
                 credential=KeepCredential(),
                 catalog=ReplaceCatalog(snapshot=catalog) if isinstance(catalog, ToolCatalogSnapshot) else catalog,
@@ -289,14 +287,29 @@ class InMemoryDownstreamConnectorUnitOfWork:
         if isinstance(owner, ConnectorDefinitionFound) and owner.definition.connector_id != definition.connector_id:
             raise DownstreamPublicPathConflictError(definition.public_path)
 
-    async def _replace(
+    async def _require_ownership(
         self, command: CreateDownstreamConnectorAggregate | ReplaceDownstreamConnectorAggregate
     ) -> None:
         source = command.registration_source if isinstance(command, CreateDownstreamConnectorAggregate) else command.setup_id
         if source != "standalone":
             raise DownstreamSetupConflict
         query = ConnectorIdQuery(connector_id=command.definition.connector_id)
+        if isinstance(command, CreateDownstreamConnectorAggregate):
+            if (await self._definitions.get(query)).found or await self._publishing.was_previously_published(query.connector_id):
+                raise DownstreamConnectorConflictError(query.connector_id)
+            kinds: tuple[CapabilityKind, ...] = ("tool", "prompt", "resource", "resource_template")
+            for kind in kinds:
+                if await self._activations.get_connector_statuses("downstream_mcp", query.connector_id, kind):
+                    raise DownstreamConnectorConflictError(query.connector_id)
+        else:
+            await self._definition(query.connector_id)
         await self._require_available_path(command.definition)
+
+    async def _replace(
+        self, command: CreateDownstreamConnectorAggregate | ReplaceDownstreamConnectorAggregate
+    ) -> None:
+        await self._require_ownership(command)
+        query = ConnectorIdQuery(connector_id=command.definition.connector_id)
         self._phase("definition")
         await self._definitions.save(SaveConnectorDefinition(definition=command.definition))
         if not isinstance(command.credential, KeepCredential):
@@ -325,7 +338,7 @@ class InMemoryDownstreamConnectorUnitOfWork:
                 "downstream_mcp", command.definition.connector_id, "tool", command.activation.operation_names
             )
         if isinstance(command, ReplaceDownstreamConnectorAggregate):
-            await self._validate_namespace(command.definition, command.native_identities, False)
+            await self._validate_namespace(command.definition, False)
         await self._apply_publication_mutation(command)
 
     async def _apply_publication_mutation(

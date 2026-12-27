@@ -31,6 +31,6 @@ async def test_validation_receipt_survives_runtime_recreation_and_gates_publicat
         actual = await restored.personal_oauth_setup.get(query)
         assert actual == expected
         assert isinstance(actual.state, SetupValidated)
-        assert await restored.unit_of_work.publish(PublishDownstreamConnectorAggregate(connector_id="personal", native_identities=(), personal_oauth_redirect_uri=SETUP_CALLBACK))
+        assert await restored.unit_of_work.publish(PublishDownstreamConnectorAggregate(connector_id="personal", personal_oauth_redirect_uri=SETUP_CALLBACK))
     finally:
         await reader.shutdown()

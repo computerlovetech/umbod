@@ -5,8 +5,8 @@ from pydantic import ConfigDict, Field as DiscriminatorField, RootModel, UUID4, 
 
 from umbod.core.administrator.connectors.deletion import PreparedConnectorDeletion
 from umbod.core.administrator.models import AdministratorModel
-from umbod.core.connectors.portable.managed.binding_batch import PreparedBindingBatch
-from umbod.core.connectors.portable.managed.binding_deletion import PreparedBindingDeletion
+from umbod.core.connectors.sdk.managed.binding_batch import PreparedBindingBatch
+from umbod.core.connectors.sdk.managed.binding_deletion import PreparedBindingDeletion
 from umbod.core.filesystem.namespaces import PreparedNamespaceDeletion
 from umbod.core.groups import PreparedGroupDeletion
 from umbod.core.persistence import (
@@ -142,7 +142,7 @@ class MappingResetPayload(_Binding):
 
 
 class BindingPayload(_Binding):
-    purpose: Literal["admin_delete_portable_target_binding:v1"]
+    purpose: Literal["admin_delete_sdk_target_binding:v1"]
     source: Literal["mcp"]
     target: PreparedBindingDeletion
     review: BindingReview
@@ -161,7 +161,7 @@ class BindingPayload(_Binding):
 
 
 class BindingBatchPayload(_Binding):
-    purpose: Literal["workspace_save_portable_bindings:v1"]
+    purpose: Literal["workspace_save_sdk_bindings:v1"]
     source: Literal["workspace"]
     client_id: Literal[""]
     challenge_digest: Literal[""]

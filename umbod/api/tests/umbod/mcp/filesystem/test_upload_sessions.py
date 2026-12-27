@@ -90,11 +90,8 @@ async def byte_stream(payload: bytes) -> ByteStream:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("payload", [b"", b"\x00\xff\xfe", b"x" * (10_485_760 + 1)], ids=["empty", "binary", "above-inline-cap"])
 async def test_shared_inmemory_local_storage_mcp_begin_capability_only_rest_put_mcp_complete(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: bytes,
+    tmp_path: Path, payload: bytes,
 ) -> None:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     content_config = LocalContentConfig(type="local", directory=tmp_path / "content")
     settings = AppConfig(
         rest={"metrics_enabled": False}, runtime={"profile": "test"},
@@ -105,7 +102,7 @@ async def test_shared_inmemory_local_storage_mcp_begin_capability_only_rest_put_
         runtime = create_inmemory_runtime()
         stack.push_async_callback(runtime.shutdown)
         app = create_app_with_shared_persistence(
-            runtime, create_disabled_analytics_runtime(), create_rest_metrics_recorder(), settings, [],
+            runtime, create_disabled_analytics_runtime(), create_rest_metrics_recorder(), settings,
         )
         await stack.enter_async_context(app.router.lifespan_context(app))
         rest = await stack.enter_async_context(httpx2.AsyncClient(

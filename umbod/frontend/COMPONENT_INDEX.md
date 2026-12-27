@@ -13,7 +13,7 @@ tags:
 ## Start with the feature
 
 - [Tools and catalogues](component-index/tools.md) — Complete administrator and dashboard listings, their tool cards, schema presenters and catalogue patterns.
-- [Connectors](component-index/connectors.md) — Workspace entry points, setup controls, connector identity and links to capability listings.
+- [Connectors](component-index/connectors.md) — Workspace entry points, typed setup fields, connector identity and links to capability listings.
 - [Other domain components](component-index/domain-components.md) — Deletion and provider mapping reset reviews, Dashboard charts, Activity, agent reports, file previews and feature compositions.
 
 ## Controls and layout

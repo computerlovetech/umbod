@@ -24,7 +24,7 @@ from .models import (
     NamespaceSnapshot,
     SystemSettings,
     UpdateMcpFilesystemSettings,
-    UpdatePortableConnectorSettings,
+    UpdateSdkConnectorSettings,
     UpdateSystemSettings,
 )
 from .ports import SettingsNotConfigured
@@ -51,9 +51,9 @@ async def read_settings_in_session(session: ReadSession) -> SystemSettings:
     return SystemSettings() if row is None else row.settings
 
 
-async def portable_authoring_disabled_in_session(session: ReadSession) -> bool:
+async def sdk_authoring_disabled_in_session(session: ReadSession) -> bool:
     settings = await read_settings_in_session(session)
-    return "portable_connectors_enabled" in settings.model_fields_set and not settings.portable_connectors_enabled
+    return "sdk_connectors_enabled" in settings.model_fields_set and not settings.sdk_connectors_enabled
 
 
 async def save_settings_in_session(session: DatabaseSession, settings: SystemSettings) -> None:
@@ -114,7 +114,7 @@ class DatabaseSystemSettingsStore:
         return patch.snapshot(await self._mutate(patch.apply))
 
     async def update(
-        self, command: UpdateSystemSettings | UpdatePortableConnectorSettings | UpdateMcpFilesystemSettings
+        self, command: UpdateSystemSettings | UpdateSdkConnectorSettings | UpdateMcpFilesystemSettings
     ) -> SystemSettings:
         def merge(current: SystemSettings) -> dict[str, object]:
             return current.model_dump(exclude_unset=True) | command.model_dump(exclude_unset=True)

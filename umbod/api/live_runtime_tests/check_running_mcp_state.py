@@ -1,140 +1,85 @@
 import argparse
 import asyncio
 import json
-import re
 import sys
 from dataclasses import asdict, dataclass
 from typing import Any
-from urllib.request import Request, urlopen
 
+import httpx2
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
 
-@dataclass(frozen=True)
-class ToolActivation:
+@dataclass(frozen=True, order=True)
+class ManagedTool:
     connector_id: str
     operation_name: str
-    activation_status: str
-    expected_mcp_tool_name: str
-
-
-@dataclass(frozen=True)
-class ConnectorState:
-    connector_id: str
-    publication_status: str
-    tools: list[ToolActivation]
 
 
 @dataclass(frozen=True)
 class RuntimeCheckResult:
     api_base_url: str
     mcp_url: str
-    connectors: list[ConnectorState]
     mcp_tool_names: list[str]
-    expected_enabled_tool_names: list[str]
-    unexpected_mcp_tool_names: list[str]
-    missing_mcp_tool_names: list[str]
+    expected: list[ManagedTool]
+    unexpected: list[ManagedTool]
+    missing: list[ManagedTool]
 
     @property
     def ok(self) -> bool:
-        return not self.unexpected_mcp_tool_names and not self.missing_mcp_tool_names
+        return not self.unexpected and not self.missing
 
 
 def main() -> None:
-    args = _parse_args()
-    result = asyncio.run(
-        check_runtime_state(
-            api_base_url=args.api_base_url,
-            mcp_url=args.mcp_url,
-            bearer_token=args.bearer_token,
-        )
-    )
-    print(json.dumps(asdict(result), indent=2, sort_keys=True))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--api-base-url", default="http://localhost:18010")
+    parser.add_argument("--mcp-url", default="http://localhost:8011/mcp")
+    parser.add_argument("--bearer-token", required=True)
+    parser.add_argument("--api-bearer-token")
+    args = parser.parse_args()
+    result = asyncio.run(check_runtime_state(
+        args.api_base_url, args.mcp_url, args.bearer_token, args.api_bearer_token or args.bearer_token,
+    ))
+    sys.stdout.write(json.dumps(asdict(result), indent=2, sort_keys=True) + "\n")
     if not result.ok:
         sys.exit(1)
 
 
+async def _search(client: Client[Any], tool: ManagedTool) -> set[ManagedTool]:
+    response = await client.call_tool("search_tools", {
+        "query": tool.operation_name, "connector_ids": [tool.connector_id], "limit": 50,
+    })
+    assert response.structured_content is not None
+    return {
+        ManagedTool(match["connector_id"], match["operation_name"])
+        for match in response.structured_content["matches"]
+    }
+
+
 async def check_runtime_state(
-    api_base_url: str, mcp_url: str, bearer_token: str | None
+    api_base_url: str, mcp_url: str, bearer_token: str, api_bearer_token: str,
 ) -> RuntimeCheckResult:
-    connectors = _load_connector_states(api_base_url)
-    mcp_tool_names = await _load_mcp_tool_names(mcp_url, bearer_token)
-    expected_enabled_tool_names = sorted(
-        tool.expected_mcp_tool_name
-        for connector in connectors
-        if connector.publication_status == "published"
-        for tool in connector.tools
-        if tool.activation_status == "enabled"
-    )
-    expected_set = set(expected_enabled_tool_names)
-    actual_set = set(mcp_tool_names)
-    return RuntimeCheckResult(
-        api_base_url=api_base_url,
-        mcp_url=mcp_url,
-        connectors=connectors,
-        mcp_tool_names=mcp_tool_names,
-        expected_enabled_tool_names=expected_enabled_tool_names,
-        unexpected_mcp_tool_names=sorted(actual_set - expected_set),
-        missing_mcp_tool_names=sorted(expected_set - actual_set),
-    )
-
-
-def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--api-base-url", default="http://localhost:18010")
-    parser.add_argument("--mcp-url", default="http://localhost:8011/mcp")
-    parser.add_argument(
-        "--bearer-token",
-        default="eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJsb2NhbC10ZXN0LXVzZXIiLCJlbWFpbCI6InRlc3QtdXNlckBleGFtcGxlLmNvbSIsIm5hbWUiOiJMb2NhbCBUZXN0IFVzZXIiLCJncm91cHMiOlsidGVzdCJdfQ.",
-    )
-    return parser.parse_args()
-
-
-def _load_connector_states(api_base_url: str) -> list[ConnectorState]:
-    connectors_payload = _get_json(f"{api_base_url.rstrip('/')}/api/admin/connectors/inventory?kind=native")
-    connectors: list[ConnectorState] = []
-    for connector in connectors_payload["items"][0]["connectors"]:
-        connector_id = connector["id"]
-        tools_payload = _get_json(
-            f"{api_base_url.rstrip('/')}/api/admin/connectors/native/{connector_id}/capabilities?include=tools"
-        )
-        connectors.append(
-            ConnectorState(
-                connector_id=connector_id,
-                publication_status=connector["publication_status"],
-                tools=[
-                    ToolActivation(
-                        connector_id=connector_id,
-                        operation_name=tool["name"],
-                        activation_status=tool["activation_status"],
-                        expected_mcp_tool_name=_mangle_tool_name(
-                            connector_id, tool["name"]
-                        ),
-                    )
-                    for tool in tools_payload["tools"]
-                ],
-            )
-        )
-    return connectors
-
-
-def _get_json(url: str) -> dict[str, Any]:
-    request = Request(url, headers={"Accept": "application/json"})
-    with urlopen(request, timeout=10) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-async def _load_mcp_tool_names(mcp_url: str, bearer_token: str | None) -> list[str]:
-    headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else None
-    transport = StreamableHttpTransport(mcp_url, headers=headers)
+    async with httpx2.AsyncClient(
+        base_url=api_base_url, headers={"Authorization": f"Bearer {api_bearer_token}"}, timeout=15,
+    ) as api:
+        catalogue = (await api.get("/api/me/connectors")).raise_for_status().json()
+    expected = {
+        ManagedTool(connector["connector_id"], capability["key"])
+        for connector in catalogue["connectors"] if connector["kind"] == "sdk"
+        for capability in connector["capabilities"] if capability["kind"] == "tool"
+    }
+    transport = StreamableHttpTransport(mcp_url, headers={"Authorization": f"Bearer {bearer_token}"})
     async with Client(transport) as client:
         tools = await client.list_tools()
-    return sorted(tool.name for tool in tools)
-
-
-def _mangle_tool_name(connector_id: str, operation_name: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_-]+", "_", f"{connector_id}_{operation_name}").strip("_")
+        names = sorted(tool.name for tool in tools)
+        actual = {
+            ManagedTool(tool.meta["connector_id"], tool.meta["operation_name"])
+            for tool in tools if tool.meta and tool.meta.get("connector_id", "").startswith("sdk:")
+        }
+        if "search_tools" in names:
+            for missing in sorted(expected - actual):
+                actual.update(await _search(client, missing))
+    return RuntimeCheckResult(api_base_url, mcp_url, names, sorted(expected), sorted(actual - expected), sorted(expected - actual))
 
 
 if __name__ == "__main__":

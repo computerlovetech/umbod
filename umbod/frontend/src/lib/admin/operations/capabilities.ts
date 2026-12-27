@@ -8,7 +8,6 @@ import { isOperationalError } from '../infrastructure/transport';
 import { invocationPolicyDrafts } from '../invocation-policy';
 import { acknowledgesToolSettings, decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation, type PresentedSaveFailure } from '../tool-activation-reconciliation';
 
-type Kind = 'native' | 'downstream_mcp';
 type Section = 'tools' | 'prompts' | 'resources';
 type Operation = CapabilityPatch['operations'][number];
 type Activation = Extract<Operation, { operation: 'set_capability_activation' }>;
@@ -48,15 +47,12 @@ function changes(section: Section, data: FormData): CapabilityPatch | undefined 
 
 const draftFields = { tools: 'toolActivations', prompts: 'promptActivations', resources: 'resourceActivations' };
 
-function failure(kind: Kind, section: Section, connectorId: string, error: unknown): PresentedSaveFailure {
+function failure(section: Section, connectorId: string, error: unknown): PresentedSaveFailure {
   const policyConflicts = section === 'tools' ? decodeInvocationPolicyConflicts(error) : undefined;
   if (policyConflicts) return {
     status: 409, data: { status: 'conflict', connectorId, message: 'Invocation policies changed by another administrator.', policyConflicts }
   };
   if (!isOperationalError(error)) throw error;
-  if (kind === 'native') return {
-    status: 503, data: { status: 'failed', connectorId, errorMessage: `${labels[section]} changes could not be saved.` }
-  };
   const presented = presentDownstreamMcpActionError(error, labels[section] + ' activation');
   return { status: presented.statusCode, data: { ...presented.data, connectorId } };
 }
@@ -81,25 +77,23 @@ function hasTools(response: Capabilities): response is Capabilities<'tools'> {
   return response.tools !== undefined;
 }
 
-function save(kind: Kind, section: Section): BrowserOperation {
+function save(section: Section): BrowserOperation {
   return async (api, data) => {
     const connectorId = formText(data, 'connectorId');
     const patch = changes(section, data);
     if (!connectorId || !patch) return operationFailure(422, { status: 'invalid', message: labels[section] + ' changes are invalid.' });
-    if (kind === 'downstream_mcp') {
-      try { await api.downstreamMcpConnectors.requireShared(connectorId); }
-      catch (error) {
-        const original = failure(kind, section, connectorId, error);
-        return operationFailure(original.status, original.data);
-      }
+    try { await api.downstreamMcpConnectors.requireShared(connectorId); }
+    catch (error) {
+      const original = failure(section, connectorId, error);
+      return operationFailure(original.status, original.data);
     }
     try {
-      return saved(connectorId, await api.capabilities.patch(kind, connectorId, patch, [section]), patch);
+      return saved(connectorId, await api.capabilities.patch('downstream_mcp', connectorId, patch, [section]), patch);
     } catch (error) {
       const presented = await presentSaveFailureWithReconciliation({
         originalError: error,
-        presentOriginal: () => failure(kind, section, connectorId, error),
-        loadAuthoritative: () => api.capabilities.get(kind, connectorId, [section]),
+        presentOriginal: () => failure(section, connectorId, error),
+        loadAuthoritative: () => api.capabilities.get('downstream_mcp', connectorId, [section]),
         presentAuthoritative: (response) => ({ snapshot: CapabilitySnapshot.from(response) })
       });
       return operationFailure(presented.status, presented.data);
@@ -107,10 +101,8 @@ function save(kind: Kind, section: Section): BrowserOperation {
   };
 }
 
-export function capabilityOperations(kind: Kind): BrowserOperations {
-  return {
-    saveToolActivations: save(kind, 'tools'),
-    savePromptActivations: save(kind, 'prompts'),
-    saveResourceActivations: save(kind, 'resources')
-  };
-}
+export const capabilityOperations: BrowserOperations = {
+  saveToolActivations: save('tools'),
+  savePromptActivations: save('prompts'),
+  saveResourceActivations: save('resources')
+};

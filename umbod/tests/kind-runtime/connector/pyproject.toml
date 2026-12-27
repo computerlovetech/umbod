@@ -1,15 +1,14 @@
-[project]
-name = "umbod-kind-test-connector"
-version = "0.0.1"
-requires-python = ">=3.14"
-dependencies = ["umbod-sdk>=0.1.0,<0.2.0"]
-
-[project.entry-points."umbod.connectors"]
-test = "umbod_kind_test_connector:plugin"
-
 [build-system]
-requires = ["hatchling>=1.27.0,<2"]
+requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
+[project]
+name = "kind-echo"
+version = "1.0"
+dependencies = ["umbod-sdk>=0.1.0"]
+
 [tool.hatch.build.targets.wheel]
-packages = ["src/umbod_kind_test_connector"]
+packages = ["src/echo", "src/other"]
+
+[tool.hatch.build.targets.wheel.extra-metadata]
+"umbod-sources.json" = "umbod-sources.json"

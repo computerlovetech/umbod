@@ -1,3 +1,4 @@
+from uuid import uuid4
 from tests.support.personal_renewal import UnsupportedRenewal
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support import read_available
 
@@ -43,14 +44,14 @@ def approved_tool(name: str) -> DiscoveredTool:
 
 async def replace_policy(case: RuntimeCase, tools: tuple[DiscoveredTool, ...]) -> PersonalToolPolicy:
     previous = await case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal"))
-    result = await case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=previous.revision, tools=tools, native_identities=()))
+    result = await case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=previous.revision, tools=tools))
     return result.policy
 
 
 async def enable_tool(case: RuntimeCase, name: str) -> None:
     await case.bundle.activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id="personal", capability_kind="tool", capability_key=name), ActivationStatus.ENABLED)
     async with case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await session.upsert(CAPABILITY_PERMISSION_TABLE, UpsertCommand(key=GroupCapabilityPermissionKey(group_id="team", connector_id="personal", capability_kind="tool", capability_key=name), row=GroupCapabilityPermissionRecord(group_id="team", connector_id="personal", capability_kind="tool", capability_key=name)))
+        await session.upsert(CAPABILITY_PERMISSION_TABLE, UpsertCommand(key=GroupCapabilityPermissionKey(group_id="team", connector_id="personal", capability_kind="tool", capability_key=name), row=GroupCapabilityPermissionRecord(grant_id=uuid4().hex, group_id="team", connector_id="personal", capability_kind="tool", capability_key=name)))
 
 
 async def save_matches(case: RuntimeCase, policy: PersonalToolPolicy) -> SavePersonalToolObservation:
@@ -66,7 +67,7 @@ async def test_unchanged_policy_retains_revision_activation_and_grants(runtime_c
     policy = await replace_policy(runtime_case, (tool,))
     await enable_tool(runtime_case, "read")
     await save_matches(runtime_case, policy)
-    result = await runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(tool,), native_identities=()))
+    result = await runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(tool,)))
     assert result.policy == policy
     assert result.changed_tools == result.revoked_grants == ()
     records = await read_available(runtime_case.bundle, runtime_case.query)
@@ -86,7 +87,7 @@ async def test_metadata_schema_change_preserves_tool_grants_activation_and_priva
     async with runtime_case.database.session(mode=TransactionMode.READ_WRITE) as session:
         previous_grants = await session.find_many(CAPABILITY_PERMISSION_TABLE, grants_query)
     changed = first.model_copy(update={"input_schema": {"type": "object"}})
-    result = await runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(changed, second), native_identities=()))
+    result = await runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(changed, second)))
     assert result.changed_tools == ("read",)
     assert result.revoked_grants == ()
     assert await read_available(runtime_case.bundle, runtime_case.query) == private_inventory
@@ -127,7 +128,7 @@ async def test_policy_compare_and_swap_and_explicit_empty_contract(runtime_case:
     policy = await replace_policy(runtime_case, ())
     assert policy.tools == ()
     with pytest.raises(PersonalToolPolicyConflict):
-        await runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(), native_identities=()))
+        await runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=()))
     recreated = await create_downstream_mcp_stores("runtime-secret", runtime_case.database)
     assert await recreated.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal")) == policy
 
@@ -146,7 +147,7 @@ async def test_policy_fault_rolls_back_metadata_and_projection_changes(runtime_c
 
     store = PersonalToolPolicyStoreService(runtime_case.database, lambda: runtime_case.query.now, fail)
     with pytest.raises(RuntimeError, match="injected"):
-        await store.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(), native_identities=()))
+        await store.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=()))
     assert await runtime_case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal")) == policy
     assert len(await read_available(runtime_case.bundle, runtime_case.query)) == 1
     catalog = await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))
@@ -304,9 +305,7 @@ async def test_live_schema_difference_becomes_private_inventory_after_explicit_d
     assert (await read_available(runtime_case.bundle, runtime_case.query))[0].tool == changed
 
 
-@pytest.mark.asyncio
-async def test_collision_with_unpublished_connector_or_native_tool_is_denied(runtime_case: RuntimeCase) -> None:
-    from umbod.core.capabilities.tools.names import PublicToolIdentity
+async def _install_conflicting_tool(runtime_case: RuntimeCase) -> None:
     from umbod.core.connectors.downstream_mcp.models import StaticBearerConnectorDefinition, ToolCatalogSnapshot
     from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition
 
@@ -314,19 +313,22 @@ async def test_collision_with_unpublished_connector_or_native_tool_is_denied(run
     other = StaticBearerConnectorDefinition(connector_id="other", display_name="Personal", endpoint_url="https://other.example/mcp", tool_name_prefix="Personal")
     await runtime_case.bundle.definitions.save(SaveConnectorDefinition(definition=other))
     await runtime_case.bundle.catalogs.replace(ReplaceToolCatalog(snapshot=ToolCatalogSnapshot(connector_id="other", discovered_at=runtime_case.query.now, tools=(tool.model_copy(update={"identity": ToolIdentity(connector_id="other", downstream_name="read")}),))))
-    command = ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool,), native_identities=())
+
+
+@pytest.mark.asyncio
+async def test_collision_with_unpublished_connector_is_denied(runtime_case: RuntimeCase) -> None:
+    await _install_conflicting_tool(runtime_case)
+    tool = approved_tool("read")
+    command = ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool,))
     with pytest.raises(PersonalToolPolicyInvalid):
         await runtime_case.bundle.personal_tool_policies.replace(command)
-    await runtime_case.bundle.catalogs.delete(ConnectorIdQuery(connector_id="other"))
-    with pytest.raises(PersonalToolPolicyInvalid):
-        await runtime_case.bundle.personal_tool_policies.replace(command.model_copy(update={"native_identities": (PublicToolIdentity(connector_id="native", tool_name_prefix="Personal", operation_name="read"),)}))
 
 
 @pytest.mark.asyncio
 async def test_noop_restores_only_missing_projection_without_reenabling_tool(runtime_case: RuntimeCase) -> None:
     policy = await replace_policy(runtime_case, (approved_tool("read"),))
     await runtime_case.bundle.catalogs.delete(ConnectorIdQuery(connector_id="personal"))
-    result = await runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=policy.tools, native_identities=()))
+    result = await runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=policy.tools))
     assert result.policy == policy
     assert result.changed_tools == result.revoked_grants == ()
     assert await read_available(runtime_case.bundle, runtime_case.query) == ()
@@ -336,7 +338,7 @@ async def test_noop_restores_only_missing_projection_without_reenabling_tool(run
 @pytest.mark.asyncio
 async def test_policy_concurrent_compare_and_swap_has_exactly_one_winner(runtime_case: RuntimeCase) -> None:
     policy = await replace_policy(runtime_case, ())
-    outcomes = await asyncio.gather(*(runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(approved_tool(name),), native_identities=())) for name in ("read", "write")), return_exceptions=True)
+    outcomes = await asyncio.gather(*(runtime_case.bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(approved_tool(name),))) for name in ("read", "write")), return_exceptions=True)
     assert sum(isinstance(result, PersonalToolPolicyConflict) for result in outcomes) == 1
 
 
@@ -400,25 +402,23 @@ def test_local_schema_references_and_explicit_empty_output_contract() -> None:
 
 @pytest.mark.asyncio
 async def test_personal_publication_checks_approved_names_but_allows_catalogue_free(runtime_case: RuntimeCase) -> None:
-    from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError
+    from umbod.core.capabilities.tools.names import PublicToolNameConflictError
     from umbod.core.connectors.downstream_mcp.management.queries import DownstreamConnectorQueries
     from umbod.core.connectors.downstream_mcp.publishing.service import DownstreamConnectorPublisher
-
-    class NativeIdentities:
-        async def identities(self) -> tuple[PublicToolIdentity, ...]:
-            return (PublicToolIdentity(connector_id="native", tool_name_prefix="Personal", operation_name="read"),)
 
     bundle = runtime_case.bundle
     queries = DownstreamConnectorQueries(bundle.definitions, bundle.credentials, bundle.catalogs, bundle.health, bundle.publishing)
     from tests.support.personal_oauth_setup import SETUP_CALLBACK, install_setup_validation
 
-    publisher = DownstreamConnectorPublisher(bundle.publishing, queries, bundle.unit_of_work, NativeIdentities(), SETUP_CALLBACK)
+    publisher = DownstreamConnectorPublisher(bundle.publishing, queries, bundle.unit_of_work, SETUP_CALLBACK)
     await install_setup_validation(bundle, "personal")
     await bundle.publishing.unpublish_connector("personal")
     await publisher.publish("personal")
     assert await bundle.publishing.is_published("personal")
     await replace_policy(runtime_case, (approved_tool("read"),))
     await bundle.publishing.unpublish_connector("personal")
+    await _install_conflicting_tool(runtime_case)
+    await bundle.publishing.publish_connector("other")
     with pytest.raises(PublicToolNameConflictError):
         await publisher.publish("personal")
     assert not await bundle.publishing.is_published("personal")

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import PortableHttpTokenFields from '#lib/components/domains/connectors/portable/PortableHttpTokenFields.svelte';
-  import PortableSetupTarget from '#lib/components/domains/connectors/setup/PortableSetupTarget.svelte';
+  import SdkHttpTokenFields from '#lib/components/domains/connectors/sdk/SdkHttpTokenFields.svelte';
+  import SdkSetupTarget from '#lib/components/domains/connectors/setup/SdkSetupTarget.svelte';
   import { HttpSetupDraft } from './http-setup-draft.js';
   import type { SetupDraft } from './setup-targets.js';
 
@@ -12,9 +12,9 @@
 </script>
 
 {#each targets as target (target.proposal.target_id)}
-  <PortableSetupTarget target={target.destinationFields} proposal={target.proposal} requirement={target.requirements.authentication}>
+  <SdkSetupTarget target={target.destinationFields} proposal={target.proposal} requirement={target.requirements.authentication}>
     {#snippet children(targetId)}
-      <PortableHttpTokenFields id={targetId} draft={target} required readonly={!target.destination} />
+      <SdkHttpTokenFields id={targetId} draft={target} required readonly={!target.destination} />
     {/snippet}
-  </PortableSetupTarget>
+  </SdkSetupTarget>
 {/each}

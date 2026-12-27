@@ -2,8 +2,8 @@
   import { onMount } from 'svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import PublicationStep from '#lib/components/domains/connectors/setup/PublicationStep.svelte';
-  import PortableSetupProposal from '#lib/components/domains/connectors/portable/PortableSetupProposal.svelte';
-  import PortableConfigurationFields from '#lib/components/domains/connectors/portable/PortableConfigurationFields.svelte';
+  import SdkSetupProposal from '#lib/components/domains/connectors/sdk/SdkSetupProposal.svelte';
+  import SdkConfigurationFields from '#lib/components/domains/connectors/sdk/SdkConfigurationFields.svelte';
   import type { SetupSession } from './setup-session.svelte.js';
 
   let { session }: { session: SetupSession } = $props();
@@ -34,15 +34,15 @@
   {:else}
     <h1>Finish connector setup</h1>
     {#if session.proposal}
-      <PortableSetupProposal proposal={{
+      <SdkSetupProposal proposal={{
         connectorName: session.proposal.connector_name, connectorId: session.proposal.connector_id,
         revisionId: session.proposal.active_revision_id, hasTargets: session.phase === 'handoff'
       }} />
     {/if}
-    {#if session.phase === 'edit' || session.phase === 'saving'}
+    {#if session.proposal && (session.phase === 'edit' || session.phase === 'saving')}
       <form method="post" autocomplete="off" novalidate onsubmit={submit}>
-        <PortableConfigurationFields state={session} disabled={session.phase === 'saving'} />
-        <p>Saving settings does not publish this connector.</p>
+        <SdkConfigurationFields state={session} disabled={session.phase === 'saving'} />
+        <p>{session.proposal.published ? 'This connector will stay published.' : 'Saving settings does not publish this connector.'}</p>
         <Button type="submit" disabled={session.phase === 'saving'}>{session.phase === 'saving' ? 'Saving…' : 'Save settings'}</Button>
       </form>
     {:else}
@@ -57,7 +57,7 @@
         {#if session.phase === 'handoff'}
           <Button onclick={session.open}>Open secure setup</Button>
         {/if}
-        {#if session.request.portable}
+        {#if session.request.sdk}
           <Button variant="secondary" onclick={session.check}>Check status</Button>
         {/if}
       </div>

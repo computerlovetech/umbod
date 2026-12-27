@@ -131,6 +131,16 @@ helm --kube-context "${kube_context}" install "${release_name}" "${chart_directo
 core_pod="$(kubectl --context "${kube_context}" get pods \
     --selector "app.kubernetes.io/instance=${release_name},app.kubernetes.io/component=core" \
     --output jsonpath='{.items[0].metadata.name}')"
+for worker in api mcp; do
+    kubectl --context "${kube_context}" exec "${core_pod}" --container "${worker}" -- python -c '
+import os
+from pathlib import Path
+
+assert "UMBOD_INSTALLED_CONNECTORS" not in os.environ
+assert "PYTHONPATH" not in os.environ
+assert not Path("/opt/umbod-connectors").exists()
+'
+done
 kubectl --context "${kube_context}" exec "${core_pod}" --container api -- python -c '
 import os
 import sqlite3
@@ -191,12 +201,17 @@ fi
 "${kube[@]}" logs "job/${release_name}-migrate" | grep -q "migration history"
 test "$("${kube[@]}" get deployment "${release_name}-core" -o jsonpath='{.spec.replicas}')" = 0
 fixture 'import sqlite3
+from umbod.infrastructure.persistence.migrations.sdk_connectors import SDK_TABLES
+from umbod.infrastructure.persistence.sqlite.baseline import CREATE_CAPABILITY_DESCRIPTION_OVERRIDES
 with sqlite3.connect("/app/data/umbod.sqlite3") as db:
     assert db.execute("SELECT name FROM __umbod_migrations ORDER BY version DESC LIMIT 1").fetchone() == ("future",)
-    assert db.execute("SELECT COUNT(*) FROM administrator_action_reviews").fetchone() == (0,)
-    db.execute("DROP TABLE administrator_action_reviews")
-    db.execute("DELETE FROM __umbod_migrations WHERE version > 1")
-    db.execute("DROP INDEX filesystem_nodes_parent_name_idx")'
+    assert db.execute("SELECT COUNT(*) FROM connector_capability_description_overrides").fetchone() == (0,)
+    db.execute("DELETE FROM __umbod_migrations WHERE version > 9")
+    for previous, current in SDK_TABLES.items():
+        db.execute(f"ALTER TABLE {current} RENAME TO {previous}")
+    db.execute("DROP TABLE connector_capability_description_overrides")
+    db.execute(CREATE_CAPABILITY_DESCRIPTION_OVERRIDES)
+    db.execute("INSERT INTO portable_connector_shared_drafts VALUES (?)", ("8c45b1a3-71a5-40d1-a503-4ed1ca09846a",))'
 helm --kube-context "${kube_context}" upgrade "${release_name}" "${chart_directory}" \
     --values "${chart_directory}/ci/kind-values.yaml" \
     --set telemetry.enabled=true \
@@ -212,7 +227,8 @@ core_pod="$(kubectl --context "${kube_context}" get pods \
 "${kube[@]}" exec "${core_pod}" -c api -- umbod migrate status --check
 "${kube[@]}" exec "${core_pod}" -c api -- python -c 'import sqlite3
 with sqlite3.connect("file:/app/data/umbod.sqlite3?mode=ro", uri=True) as db:
-    assert db.execute("SELECT sequence FROM messaging_checkpoints WHERE consumer_id=?", ("upgrade-test",)).fetchone() == (42,)'
+    assert db.execute("SELECT sequence FROM messaging_checkpoints WHERE consumer_id=?", ("upgrade-test",)).fetchone() == (42,)
+    assert db.execute("SELECT 1 FROM sdk_connector_shared_drafts WHERE draft_id=?", ("8c45b1a3-71a5-40d1-a503-4ed1ca09846a",)).fetchone() == (1,)'
 collector_url="http://${release_name}-telemetry:14319"
 kubectl --context "${kube_context}" exec -i "${core_pod}" --container api -- python - http://127.0.0.1:8000 "${collector_url}" < "${script_directory}/verify-otlp.py"
 kubectl --context "${kube_context}" exec "${core_pod}" --container api -- python -c 'from pathlib import Path; Path("/app/data/cohost-marker").touch()'

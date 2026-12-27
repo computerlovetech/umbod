@@ -1,6 +1,5 @@
 from datetime import UTC, datetime
 
-from umbod.core.capabilities.tools.names import PublicToolIdentitySource
 from umbod.core.connectors.downstream_mcp.catalog.discovery_commit import (
     DiscoveryResultConnectorMismatch,
     build_discovery_commit,
@@ -29,12 +28,10 @@ class DownstreamConnectorCatalogLifecycle:
         discovery: DownstreamDiscovery,
         unit_of_work: DownstreamConnectorUnitOfWork,
         queries: DownstreamConnectorQueries,
-        identity_source: PublicToolIdentitySource,
     ) -> None:
         self._discovery = discovery
         self._unit_of_work = unit_of_work
         self._queries = queries
-        self._identity_source = identity_source
 
     async def refresh(self, connector_id: str) -> DiscoveryResult:
         return await self._refresh(connector_id, preserve_activation=False)
@@ -57,7 +54,7 @@ class DownstreamConnectorCatalogLifecycle:
                 reason="Downstream discovery failed",
             )
         command = build_discovery_commit(
-            admission, result, await self._identity_source.identities(), DeleteCatalog(),
+            admission, result, DeleteCatalog(),
             preserve_activation=preserve_activation,
         )
         if isinstance(command, DiscoveryResultConnectorMismatch):

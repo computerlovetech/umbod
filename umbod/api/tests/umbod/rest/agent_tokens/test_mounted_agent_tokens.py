@@ -2,7 +2,6 @@ import json
 from collections.abc import Iterator
 from contextlib import ExitStack, closing
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -43,10 +42,7 @@ def _create_agent(client: TestClient, headers: dict[str, str], **overrides: obje
 
 
 @pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -67,7 +63,7 @@ def admin_headers() -> dict[str, str]:
 
 @pytest.fixture
 def client(settings: AppConfig) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, [])) as transport:
+    with TestClient(create_app(settings)) as transport:
         yield transport
 
 
@@ -91,7 +87,7 @@ def test_readiness_errors_return_sanitized_uncached_responses(
     settings: AppConfig, admin_headers: dict[str, str], failure: Exception, status: int, detail: str,
 ) -> None:
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness(failure))
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
         response = client.get(BASE, headers=admin_headers)
 
@@ -298,7 +294,7 @@ def test_agent_management_fails_closed_when_admin_authentication_is_disabled(
     settings = settings.model_copy(update={
         "admin_authentication": settings.admin_authentication.model_copy(update={"mode": "disabled"}),
     })
-    with TestClient(create_app(settings, [])) as disabled:
+    with TestClient(create_app(settings)) as disabled:
         assert disabled.get("/api/admin/groups").status_code == 200
         for method, path in (("GET", BASE), ("POST", BASE), ("POST", BASE + "/invalid/rotate"), ("DELETE", BASE + "/invalid")):
             response = disabled.request(method, path, headers=admin_headers)
@@ -417,8 +413,8 @@ def test_issued_agent_bearer_is_not_a_rest_identity(
         "admin_authentication": settings.admin_authentication.model_copy(update={"mode": mode}),
     })
     with ExitStack() as clients:
-        rest = clients.enter_context(TestClient(create_app(rest_settings, [])))
-        issuer = clients.enter_context(TestClient(create_app(settings, []))) if mode == "disabled" else rest
+        rest = clients.enter_context(TestClient(create_app(rest_settings)))
+        issuer = clients.enter_context(TestClient(create_app(settings))) if mode == "disabled" else rest
         issuance_headers = {} if mode == "simulation" else admin_headers
         _register_group(issuer, issuance_headers)
         issued = _create_agent(issuer, issuance_headers)

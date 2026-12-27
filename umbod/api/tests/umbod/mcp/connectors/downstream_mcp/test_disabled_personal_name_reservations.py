@@ -4,7 +4,6 @@ from fastmcp import Client
 from tests.support.tool_exposure import provider_exposure, seed_provider_exposure
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
-from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.persistence import Database
 from umbod.mcp.public_app import build_mcp
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
@@ -33,8 +32,7 @@ async def test_disabled_personal_profile_keeps_private_namespace_reserved(runtim
     await seed_provider_exposure(runtime_case.database, provider_exposure("direct", runtime_case.query.key.connector_id))
     public = await build_mcp(
         settings, None,
-        ConnectorRuntime(connector_registrations=(), connector_configuration_store=None, connector_publishing_store=None, connector_tool_mappings=()),
-        BorrowedDatabaseRuntime(runtime_case.database),
+        BorrowedDatabaseRuntime(runtime_case.database), None,
     )
     alternate_calls: list[str] = []
 

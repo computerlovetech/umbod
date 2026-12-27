@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -19,16 +18,13 @@ PATH = "/api/admin/filesystem/namespaces"
 
 
 @pytest.fixture
-def namespace_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def namespace_settings() -> AppConfig:
     return AppConfig(rest={"metrics_enabled": False}, connector_store={"type": "inmemory"}, admin_authentication={"mode": "simulation", "simulated_admin": True})
 
 
 @pytest.fixture
 def namespace_client(namespace_settings: AppConfig) -> Iterator[TestClient]:
-    with TestClient(create_app(namespace_settings, []), raise_server_exceptions=False) as client:
+    with TestClient(create_app(namespace_settings), raise_server_exceptions=False) as client:
         yield client
 
 
@@ -228,7 +224,7 @@ def test_namespace_administration_requires_admin_membership(
     namespace_settings: AppConfig, authentication: AdminAuthConfig, status: int, method: str,
 ) -> None:
     settings = namespace_settings.model_copy(update={"admin_authentication": authentication})
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         path = PATH + "/" + str(uuid4()) if method == "PUT" else PATH
         body = {"name": "Shared", "groups": [], "expected_revision": 1}
         response = client.request(method, path, json=body)

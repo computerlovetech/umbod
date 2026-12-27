@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 from time import time
 from unittest.mock import AsyncMock
 
@@ -87,12 +86,7 @@ def test_setup_rejects_simulation_outside_strict_local_gate(
 def test_setup_accepts_verified_nonadministrator_and_denies_missing_or_forged_login(
     settings: AppConfig,
     signing_key: rsa.RSAPrivateKey,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings.admin_authentication.mode = "jwt"
     settings.admin_authentication.environment = "production"
     settings.admin_authentication.jwks_url = ISSUER + "jwks"
@@ -109,7 +103,7 @@ def test_setup_accepts_verified_nonadministrator_and_denies_missing_or_forged_lo
         signing_key, algorithm="RS256", headers={"kid": "setup-key"},
     ))
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     with TestClient(create_app_with_dependency_factories(
         factories, admin_verifier=verifier, user_verifier=verifier,
     )) as client:

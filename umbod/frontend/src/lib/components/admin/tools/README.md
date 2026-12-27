@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Administrator tool catalogue
-description: Shared tool listing and controls for native, downstream MCP, personal MCP and portable connectors.
+description: Shared tool listing and controls for downstream MCP, personal MCP and SDK connectors.
 ---
 
 # Composition

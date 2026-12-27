@@ -1,3 +1,35 @@
+{{- define "umbod.installedConnectors" -}}
+{{- $selection := .Values.installedConnectors -}}
+{{- $generation := mustToJson $selection.generation -}}
+{{- if and (kindIs "float64" $selection.generation) (ge $selection.generation 9007199254740992.0) -}}
+{{- fail "Use --set installedConnectors.generation for integers above the exact YAML number range" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,18}$" $generation)) (and (eq (len $generation) 19) (gt $generation "9223372036854775807")) -}}
+{{- fail "installedConnectors.generation must be a positive signed 64-bit integer" -}}
+{{- end -}}
+{{- $document := mustToJson $selection -}}
+{{- if gt (len $document) 65536 -}}
+{{- fail "installedConnectors exceeds 64 KiB" -}}
+{{- end -}}
+{{- $names := dict -}}
+{{- $paths := dict -}}
+{{- range $package := $selection.packages -}}
+{{- $path := lower (clean $package.dist_info) -}}
+{{- if or (eq $path "/") (hasKey $paths $path) (hasKey $names $package.name) -}}
+{{- fail "installedConnectors requires distinct distribution names and absolute distribution paths" -}}
+{{- end -}}
+{{- $_ := set $names $package.name true -}}
+{{- $_ := set $paths $path true -}}
+{{- $directories := dict -}}
+{{- range $directory := $package.directories -}}
+{{- if hasKey $directories (lower $directory) -}}
+{{- fail "installedConnectors directory names must be distinct within each package" -}}
+{{- end -}}
+{{- $_ := set $directories (lower $directory) true -}}
+{{- end -}}
+{{- end -}}
+{{- $document -}}
+{{- end -}}
 {{- define "umbod.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}

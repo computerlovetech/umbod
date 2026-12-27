@@ -1,239 +1,126 @@
 ---
-description: Write a custom Umbod connector in Python, package it as a plugin image, and install it with Helm.
+description: Author one sandboxed connector and deliver its source through MCP or a wheel.
 ---
 
 # Build a connector
 
-Use a native Python plugin when an integration needs dependencies or system access unavailable to a [portable connector](../use/connectors.md#add-an-api). Package the plugin in a container image and install it on a self-hosted Umbod instance.
+Use the same SDK source for both delivery routes. An administrator can submit a shared draft through MCP. An operator can select directories from an unpacked wheel. Neither route imports connector code into Umbod. Both run the verified active revision in Monty.
 
-For a sandboxed connector submitted through administrator MCP instead of an installed plugin, see [HTTP in portable connectors](portable-connector-http.md).
+## Create a project
 
-Already have a plugin image? Skip to [Install the image](#5-install-the-image).
-
-!!! warning "Plugins are trusted code"
-    A plugin runs inside Umbod with full access to its files, network, and secrets. It is not sandboxed. Install only images you have reviewed.
-
-## Before you start
-
-- Python 3.14, [`uv`](https://docs.astral.sh/uv/), and Docker
-- A container registry your cluster can pull from
-- A [running Umbod](../self-host/install.md) on release `{{ release.imageTag }}`
-
-Set these once. Every command below uses them:
-
-```bash
-export UMBOD_RELEASE={{ release.imageTag }}
-export PLUGIN_IMAGE=registry.example.com/your-org/my-umbod-connector:0.1.0
-```
-
-Use the same release for the builder image, the Umbod images, and the chart. Image release `{{ release.imageTag }}` matches SDK `{{ release.sdkVersion }}` on PyPI.
-
-## 1. Create the project
+Use Python 3.14, [uv](https://docs.astral.sh/uv/) and the SDK CLI installed independently of your project. The separate `umbod` CLI provides the host validator.
 
 ```bash
 uv tool install --python 3.14 --prerelease allow umbod-sdk
-uv init --lib --build-backend hatch --python 3.14 my-umbod-connector
-cd my-umbod-connector
 ```
 
-Replace the contents of `pyproject.toml`:
+Start in a directory with a Hatchling `pyproject.toml`:
 
 ```toml
 [project]
-name = "my-umbod-connector"
+name = "my-connectors"
 version = "0.1.0"
-requires-python = ">=3.14"
-dependencies = [
-  "umbod-sdk>={{ release.sdkVersion }}",
-]
-
-[tool.uv.sources]
-umbod-sdk = { path = "/opt/umbod-connector-sdk" }
+dependencies = ["umbod-sdk>={{ release.sdkVersion }}"]
 
 [build-system]
-requires = ["hatchling>=1.27.0,<2"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/my_umbod_connector"]
 ```
 
-The SDK path exists inside the builder image, which is where the build runs. If you have an older connector that depends on `umbod`, change the dependency and source key to `umbod-sdk`, then regenerate the lock and rebuild the image. Keep the `umbod_sdk` Python imports and `umbod.connectors` entry-point group.
+Declare exactly one unconditional version-constrained SDK requirement, compatible with the intended runtime. No extras, markers, direct URLs, dynamic dependencies, entry points or build hooks. Keep test tools separate. The sandbox does not install third-party libraries.
 
-## 2. Generate the connector
+## Scaffold and check
 
 ```bash
-umbod-sdk connectors init --name my-connector --module my_umbod_connector.hello_world --apply
+umbod-sdk connectors init --name my-connector --directory my_connector
+umbod-sdk connectors init --name my-connector --directory my_connector --apply
+umbod-sdk connectors check
 ```
 
-Without `--apply`, the command only previews. It creates `src/my_umbod_connector/hello_world.py` and adds the entry point to `pyproject.toml`:
+The first command only previews. Review the source, descriptor and project changes before applying. Use `--project PATH` to select another project. If the destination conflicts or a write fails, inspect the files and preview again before proceeding.
 
-```python
-from typing import Annotated
+Edit `src/my_connector/connector.py`. Keep one module-level `connector`, one offline check and at least one tool, prompt or resource. Use the [SDK reference](https://github.com/computerlovetech/umbod/blob/main/packages/umbod-sdk/src/umbod_sdk/skills/draft-agent-connector/references/sdk-connector.md) for typed input inference, explicit nested schemas, handler defaults and result validation. For network access, declare [HTTP targets](sdk-connector-http.md), not credentials. Working with an agent? Run `umbod-sdk skills install draft-agent-connector --harness agents`.
 
-from pydantic import ConfigDict, Field
-from umbod_sdk.connectors.plugin_api import ConfigurationCheckResult, Connector
-from umbod_sdk.connectors.proxies import Model
+Repeat initialization with a distinct ID and directory for each additional connector. Add helpers, assets and an optional `icon.svg` to the corresponding file list in the project-root `umbod-sources.json`. Hatchling wheel packages must explicitly include each `src/<directory>`. Other inert `src` packages may remain in the project; they do not declare connectors or provide sandbox imports. Wheel `extra-metadata` maps `umbod-sources.json` to itself.
 
+Run `umbod-sdk connectors check` again after edits. It checks project structure, declared files and wheel inclusion settings against the installed SDK, not a built artifact. Use `--sdk-version VERSION` for an explicit offline version or `--target {{ release.imageTag }}` to check the published core and builder SDK labels. Missing or conflicting labels cannot confirm compatibility. No image layers are downloaded.
 
-class HelloWorldConfiguration(Model):
-    model_config = ConfigDict(extra="forbid")
+## Validate SDK sources offline
 
+Run the host validator in the intended environment, from a separate working tree. Use absolute POSIX paths outside Python import paths, without symlinked components. Select **one** input per invocation:
 
-connector = Connector(
-    id="my-connector",
-    name="My Connector",
-    description="Greets people with a hello world message.",
-    capability_description="Say hello to a person.",
-    configuration=HelloWorldConfiguration,
-)
+- `umbod connectors validate-sources --project PATH` reads the project and its declared directories under `src/`.
+- `umbod connectors validate-sources --dist-info PATH` reads one unpacked distribution. Point it at the actual `.dist-info` directory, not the wheel, source directory or image.
 
+Only offline Monty loads connector source. Validation does not execute build hooks, call handlers, test credentials, publish or activate anything. Check every directory’s digest, SDK version, validation profile, manifest version and diagnostics. A failed or inconclusive check blocks delivery.
 
-@connector.configuration_check
-def check_configuration(configuration: HelloWorldConfiguration) -> ConfigurationCheckResult:
-    return ConfigurationCheckResult.valid()
+- In `.dist-info`, provide valid `METADATA` matching the distribution name and version, plus `extra_metadata/umbod-sources.json` (64 KiB each). The JSON object has exactly two fields: integer `version` set to 1 and `connectors`, an array of 1–16 objects. Each has only `directory` and `files`. Use unique directories and connector IDs.
+- Each `directory` names a sibling of `.dist-info`, matching `[A-Za-z][A-Za-z0-9_]{0,63}`. The `files` array lists `connector.py` exactly once and up to 15 extras. Include the descriptor and every listed file in `RECORD` (1 MiB maximum) using distribution-relative paths. Use recorded sizes and SHA-256 digests, regular files and no symlinks, hardlinks or traversal. Umbod does not collect files recursively.
+- The optional `icon.svg` counts as an extra. Use a static SVG with namespace, positive-size `viewBox`, simple geometry and literal colors, at most 16 KiB, 128 elements and depth eight. No scripts, links, styles, external references or alternate filenames. An icon-only edit requires revision review.
+- Keep all declarations in the nonblank entry. Import helpers by their bare module names, without shadowing Python, SDK or sandbox names. Except for `icon.svg`, extras must match `[A-Za-z][A-Za-z0-9_]*\.(py|txt|json)`, at most 64 characters. Avoid case-insensitive duplicates and device names. Read text assets under read-only `/bundle/`; JSON is not parsed automatically. Each connector has a 64 KiB total UTF-8 content limit, with no NULs.
 
+The digest covers exact entry text and all extra names and contents, including line endings, independent of file order or package metadata. For a single file it remains the SHA-256 of the UTF-8 entry.
 
-@connector.tool(description="Greet a person by name.")
-def say_hello(
-    name: Annotated[str, Field(description="Name of the person to greet.")],
-    configuration: HelloWorldConfiguration,
-) -> str:
-    return f"Hello, {name}!"
+For managed v2 or v3, submit a shared draft through [administrator MCP](../reference/built-in-tools.md#sdk-connector-authoring) or [deliver selected directories as read-only data](../self-host/operate.md#deliver-installed-sdk-connectors). Validation alone never switches the active revision. After a switch, configuration change or binding replacement, request fresh Ask approval, even for tools without targets. Review all capabilities together: an invalid declaration blocks the entire revision. If prompts or resources need HTTPS, the operator must [approve reads](../self-host/operate.md#approve-sdk-reads) for the new bundle digest.
 
+### Build a wheel
 
-plugin = connector
-```
-
-Umbod passes in `configuration`. The agent supplies only `name`. For a connector that calls an API, put credentials in the configuration model as `SecretStr`.
-
-The connector ID (`my-connector`) must be the same in the code, the entry point, and the Helm values in step 5.
-
-**Check:**
+Build only your own reviewed project, independently of Umbod. Verify the archive contains only safe, unique relative paths and regular files before extracting it into a fresh directory outside Python import paths. Do not install the package or resolve connector dependencies:
 
 ```bash
-umbod-sdk connectors check --target "$UMBOD_RELEASE"
+artifacts=$(mktemp -d)
+uv build --wheel --out-dir "$artifacts"
+python -m zipfile -e "$artifacts"/*.whl "$artifacts/data"
+(cd "$artifacts" && umbod connectors validate-sources --dist-info "$artifacts"/data/*.dist-info)
 ```
 
-This confirms the entry point and that your `umbod-sdk` dependency matches the release.
+Run the host command from outside the unpacked tree. Check that the actual wheel's `Requires-Dist` meets the same SDK policy. Compare the project, wheel and any MCP draft directory by directory. For MCP, supply the entry as `source` and the complete extras as `files`, **not** the packaging descriptor. The same bytes must produce the same digest, profile and manifest.
 
-Working with a coding agent? `umbod-sdk skills install draft-agent-connector --harness agents` adds connector-writing guidance to your project. Use `--harness claude` or `--harness codex` for those agents.
+### Package an update
 
-## 3. Build the image
+Keep the canonical distribution name, exact source directory and declared connector ID stable. The first two identify the installed connector across versions and path changes; changing the declared ID blocks switching. Use a new key for a new identity. Other keys and shared drafts never inherit settings or grants, even for identical source.
 
-Create the lock file inside the builder image:
+The first successful delivery pins an unpublished revision. A different bundle, even a helper or asset change, becomes a candidate; metadata alone does not. Both delivery routes run verified stored revisions in Monty, never live files. Missing or corrupt stored bytes block use of that revision without falling back to disk. Follow [revision review](sdk-connector-http.md#update-a-published-connector) to switch, including for rollbacks.
 
-```bash
-docker run --rm \
-  --user "$(id -u):$(id -g)" \
-  --env HOME=/tmp \
-  --volume "$PWD:/workspace" \
-  "ghcr.io/computerlovetech/umbod-connector-builder:$UMBOD_RELEASE" \
-  uv lock
-```
+## Deliver in a core image
 
-Create `Dockerfile`:
+Use a trusted Dockerfile in the fresh artifact directory. Copy only the verified distribution tree, including `.dist-info` and its sibling source directories. Never execute a supplied Dockerfile or package entry point, add files to `PYTHONPATH`, or replace the SDK in the core image.
 
 ```dockerfile
-ARG UMBOD_RELEASE={{ release.imageTag }}
-FROM ghcr.io/computerlovetech/umbod-connector-builder:${UMBOD_RELEASE} AS builder
-
-WORKDIR /workspace
-
-COPY pyproject.toml uv.lock ./
-RUN uv export \
-      --frozen \
-      --no-dev \
-      --no-emit-project \
-      --no-emit-package umbod-sdk \
-      --output-file /tmp/runtime-requirements.txt \
-    && uv pip install \
-      --target /plugin-bundle \
-      --requirements /tmp/runtime-requirements.txt
-
-COPY . .
-RUN uv build --wheel --out-dir /tmp/plugin-wheel \
-    && uv pip install \
-      --target /plugin-bundle \
-      --no-deps \
-      /tmp/plugin-wheel/*.whl \
-    && test ! -e /plugin-bundle/umbod_sdk
-
-FROM alpine:3.23
-
-COPY --from=builder /plugin-bundle /plugin-bundle
-
-ENTRYPOINT ["sh", "-c", "cp -R /plugin-bundle/. /plugins/"]
+FROM scratch AS data
+COPY data/ /distribution/
+FROM ghcr.io/computerlovetech/umbod:{{ release.imageTag }}
+COPY --from=data /distribution/ /opt/umbod-connectors/my-connectors/
 ```
 
-The image holds your code and its dependencies, but not the SDK. Umbod supplies the SDK at runtime.
-
-Build and push:
+Build and validate the actual image with its own SDK before pushing it. Use a new immutable tag for each build. Check the metadata directory name against the unpacked wheel.
 
 ```bash
-docker build --build-arg UMBOD_RELEASE="$UMBOD_RELEASE" --tag "$PLUGIN_IMAGE" .
-docker push "$PLUGIN_IMAGE"
+export CORE_IMAGE=registry.example.com/your-org/umbod:{{ release.imageTag }}-my-connectors-1
+docker build --tag "$CORE_IMAGE" "$artifacts"
+docker run --rm "$CORE_IMAGE" umbod connectors validate-sources \
+  --dist-info /opt/umbod-connectors/my-connectors/my_connectors-0.1.0.dist-info
+docker push "$CORE_IMAGE"
 ```
 
-Use a fixed tag for every build. Tags such as `latest` are not supported.
-
-## 4. Validate the image
-
-```bash
-mkdir -p .umbod-plugin-bundle
-
-docker run --rm \
-  --volume "$PWD/.umbod-plugin-bundle:/plugins" \
-  "$PLUGIN_IMAGE"
-
-docker run --rm \
-  --volume "$PWD/.umbod-plugin-bundle:/plugins:ro" \
-  "ghcr.io/computerlovetech/umbod:$UMBOD_RELEASE" \
-  umbod connectors validate --plugin-path /plugins
-```
-
-**Check:** the second command exits with status `0`. It loads the connector the way Umbod will. It does not test credentials or call external services.
-
-## 5. Install the image
-
-Add to your values file:
+For Helm, merge these settings into your release values and [install or upgrade](../self-host/install.md#4-install). Choose a [generation](../self-host/operate.md#deliver-installed-sdk-connectors) higher than any previous selection, including when rolling back.
 
 ```yaml
-plugins:
+core:
   image:
-    repository: registry.example.com/your-org/my-umbod-connector
-    tag: 0.1.0
-  availableConnectorIds:
-    - my-connector
+    repository: registry.example.com/your-org/umbod
+    tag: "{{ release.imageTag }}-my-connectors-1"
+installedConnectors:
+  generation: 1
+  packages:
+    - name: my-connectors
+      dist_info: /opt/umbod-connectors/my-connectors/my_connectors-0.1.0.dist-info
+      directories: [my_connector]
 ```
 
-Then run the `helm upgrade --install` command from [Install](../self-host/install.md#4-install) again.
+## Verify access
 
-Only connectors listed in `availableConnectorIds` can be used. Umbod takes one plugin image, so put all your connectors in it.
-
-**Check:** `helm -n umbod test umbod --logs --timeout 2m` passes.
-
-## 6. Publish the connector
-
-1. In **Administration → Connectors**, choose **Add connector**, then **Native connector**, and select your connector.
-2. Fill in its settings and publish it.
-3. Activate the tools you want to offer.
-4. In **Administration → Access → Permissions**, grant a group the connector and its tools.
-
-**Check:** an agent signed in as a member of that group lists `say_hello`.
-
-## If the Pod does not start
-
-Umbod starts only after the plugin image has loaded and passed validation:
-
-```bash
-kubectl -n umbod logs -l app.kubernetes.io/component=core -c connector-plugins
-kubectl -n umbod logs -l app.kubernetes.io/component=core -c validate-connector-plugins
-```
-
-| Log shows | Fix |
-| --- | --- |
-| Image cannot be pulled | Check the tag, the registry address, and the cluster's image-pull secret |
-| SDK version mismatch | Build with the builder image of the same release as Umbod |
-| Unknown connector ID | Every ID in `availableConnectorIds` must exist in the image |
-| Duplicate connector ID | Two connectors in the image use the same ID |
+1. Check both API and MCP startup diagnostics. In **Administration → Connectors**, locate the installed distribution and directory. Use its managed UUID for REST, not the distribution name, directory, source ID or digest.
+2. Review the active source, settings and destinations. [Configure the connector](../use/connectors.md#add-an-api), entering credentials only in the authenticated GUI. Publishing, activating capabilities and granting access are separate actions.
+3. Assign each intended capability to a registered group using its exact kind and key. For Admin MCP, use the `sdk:<uuid>` returned by `list_connectors`. A connector-wide grant cannot authorize a managed capability.
+4. Sign in as a member of that group and verify discovery and invocation. Check that a user without the grant cannot discover or call the capability.

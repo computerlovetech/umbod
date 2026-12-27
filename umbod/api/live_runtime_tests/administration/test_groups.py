@@ -4,6 +4,7 @@ import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
 from live_runtime_tests.support.deletion import delete_group, delete_namespace, prepare_group_deletion, workspace_client
+from live_runtime_tests.support.echo import installed_echo
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_signed_identity
@@ -75,7 +76,9 @@ def test_shared_group_registration_and_independent_connector_usage(
         connectors = targets.json()["connectors"]
         assert connectors
         assert all(isinstance(connector["icon_url"], str) for connector in connectors)
-        connector = next(item for item in connectors if not item["direct_only"])
+        echo = installed_echo(client)
+        connector = next(item for item in connectors if item["connector_id"] == echo.permission_id)
+        assert connector["direct_only"] is False
         connector_id = connector["connector_id"]
         revision = connector["exposure"]["revision"]
         registered = client.post(groups_path, json={"group_id": group_id})
@@ -85,7 +88,7 @@ def test_shared_group_registration_and_independent_connector_usage(
             assert catalogue.status_code == 200, catalogue.text
             assert registered_group(group_id) in catalogue.json()["groups"]
             patch_connector_grants(client, group_id, {
-                "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
+                "capabilities": [echo.grant("enabled")],
                 "exposures": [{"connector_id": connector_id, "expected_revision": revision, "mode": "deferred"}],
             })
             updated = client.get(target_path).raise_for_status().json()["connectors"]
@@ -103,8 +106,33 @@ def test_shared_group_registration_and_independent_connector_usage(
             latest = next(item["exposure"] for item in current if item["connector_id"] == connector_id)
             patch_connector_grants(client, group_id, {
                 "exposures": [{"connector_id": connector_id, "expected_revision": latest["revision"], "mode": "inherit"}],
-                "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
+                "capabilities": [echo.grant("disabled")],
             })
+            delete_group(client, group_id)
+
+
+def test_replaced_group_rejects_stale_echo_assignments(runtime_endpoints: RuntimeEndpoints) -> None:
+    group_id = "replaced-echo-" + uuid4().hex
+    groups = "/api/admin/groups"
+    grants = "/api/admin/permissions/group-grants"
+    query = {"group_id": group_id}
+    with workspace_client(runtime_endpoints) as client:
+        echo = installed_echo(client)
+        client.post(groups, json=query).raise_for_status()
+        try:
+            stale = client.get(grants, params=query).raise_for_status().headers["Group-Instance"]
+        finally:
+            delete_group(client, group_id)
+        client.post(groups, json=query).raise_for_status()
+        try:
+            current = client.get(grants, params=query).raise_for_status()
+            assert current.headers["Group-Instance"] != stale
+            response = client.patch(grants, params=query, headers={"Group-Instance": stale}, json={
+                "operation": "patch_connectors", "capabilities": [echo.grant("enabled")],
+            })
+            assert response.status_code == 409 and response.json()["detail"]["code"] == "group_instance_changed"
+            assert client.get(grants, params=query).raise_for_status().json()["grants"] == []
+        finally:
             delete_group(client, group_id)
 
 

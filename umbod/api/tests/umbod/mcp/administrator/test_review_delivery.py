@@ -18,7 +18,7 @@ from umbod.config import AppConfig
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.system_settings import create_system_settings_service_with_defaults
-from umbod.core.system_settings.models import UpdatePortableConnectorSettings
+from umbod.core.system_settings.models import UpdateSdkConnectorSettings
 from umbod.hosting import review_host
 from umbod.review_descriptors import ACTION_REVIEW, DELETION, PERSONAL_OAUTH, ReviewDescriptor
 from umbod.mcp.administrator import setup_app
@@ -202,15 +202,15 @@ async def test_dedicated_workers_can_resume_the_same_sealed_deletion_challenge(
         assert replay.structured_content == accepted.structured_content
 
 
-@pytest.mark.parametrize(("mode", "portable"), [("legacy", False), ("2026-07-28", False), ("legacy", True)])
-async def test_verified_downstream_host_can_review_deletion_independently_of_portable_access(
-    settings: AppConfig, proxy: GoogleProvider, telemetry: McpTelemetryDependencies, mode: str, portable: bool,
+@pytest.mark.parametrize(("mode", "sdk"), [("legacy", False), ("2026-07-28", False), ("legacy", True)])
+async def test_verified_downstream_host_can_review_deletion_independently_of_sdk_access(
+    settings: AppConfig, proxy: GoogleProvider, telemetry: McpTelemetryDependencies, mode: str, sdk: bool,
 ) -> None:
     async def provision(database: Database) -> None:
         await register_downstream(database)
-        if portable:
+        if sdk:
             service = create_system_settings_service_with_defaults(database, defaults=ConfiguredSystemSettingsDefaults(settings))
-            await service.set_portable_connectors_enabled("administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=True))
+            await service.set_sdk_connectors_enabled("administrator", UpdateSdkConnectorSettings(sdk_connectors_enabled=True))
 
     async with (
         application(settings, telemetry, provision=provision) as app,
@@ -220,9 +220,9 @@ async def test_verified_downstream_host_can_review_deletion_independently_of_por
     ):
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert tools["admin_apply"].meta["ui"]["resourceUri"] == setup_app.SETUP_APP_URI
-        assert ("connector_setup_action" in tools) == portable
+        assert ("connector_setup_action" in tools) == sdk
         operations = {branch["properties"]["operation"]["const"] for branch in request_branches(tools["admin_apply"].input_schema)}
-        assert ("apply_portable_revision" in operations) == portable
+        assert ("apply_sdk_revision" in operations) == sdk
         resources = {str(resource.uri): resource for resource in await client.list_resources()}
         assert resources[setup_app.SETUP_APP_URI].title == "Administrator review"
         resource, = await client.read_resource(setup_app.SETUP_APP_URI)
@@ -294,7 +294,7 @@ def _personal_request(key: str) -> dict[str, object]:
     }}}
 
 
-async def test_personal_app_review_is_bound_to_downstream_client_without_portable_access(
+async def test_personal_app_review_is_bound_to_downstream_client_without_sdk_access(
     settings: AppConfig, proxy: GoogleProvider, telemetry: McpTelemetryDependencies, install_browser: Callable[[ReviewDescriptor], None],
 ) -> None:
     _enable_personal_review(settings)

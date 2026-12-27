@@ -1,6 +1,7 @@
 from typing import Literal, Protocol
 
 from umbod.core.groups import GroupInstance
+from umbod.core.persistence import DatabaseSession
 from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
     ConnectorCapabilityRef,
@@ -48,6 +49,10 @@ class GroupPermissionReader(GroupPermissionLookup, Protocol):
 
 
 class GroupPermissionStore(GroupPermissionReader, GrantTargetReader, Protocol):
+    async def write_existing_group_in_session(
+        self, session: DatabaseSession, group: GroupInstance, patch: ConnectorPermissionPatch, targets: GrantTargetSnapshot,
+    ) -> ConnectorPermissionPatchWriteResult: ...
+
     async def write_validated_group_permissions(
         self, request: UpdateGroupPermissionsRequest, targets: GrantTargetSnapshot,
     ) -> bool: ...

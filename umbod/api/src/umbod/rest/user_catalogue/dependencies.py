@@ -19,29 +19,23 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
 from umbod.core.connectors.downstream_mcp.user_catalogue import (
     PersonalCatalogueSource, PersonalNamespace, SharedDownstreamCatalogue, SharedDownstreamReadiness,
 )
-from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog, NativeCapabilityReadiness
-from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
-from umbod.core.connectors.portable.managed.exposure import supports_portable_tools
-from umbod.core.connectors.portable.managed.factory import create_target_readiness
-from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
-from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
-from umbod.core.configuration import ConnectorCurrentConfigurationStore
-from umbod.core.identity.portable import portable_permission_id
-from umbod.core.permissions.composition import direct_only_connectors
+from umbod.core.connectors.sdk.managed.exposure import supports_sdk_capabilities
+from umbod.core.connectors.sdk.managed.factory import create_target_readiness
+from umbod.core.connectors.sdk.managed.runtime_projection import DatabaseSdkProjection
+from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
+from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.permissions.runtime import ConnectorGrants
 from umbod.core.persistence import ReadPlan, TransactionMode
 from umbod.core.tool_exposure import ProviderExposure, deployment_policy, gateway_enabled
 from umbod.core.system_settings.provider_exposure import read_provider_exposure
 from umbod.core.user_catalogue import CatalogueSource, UserCatalogueReader, UserCatalogueService
 from umbod.core.user_catalogue.in_memory import InMemoryCatalogueSource
-from umbod.core.user_catalogue.portable import PortableCatalogueSource
+from umbod.core.user_catalogue.sdk import SdkCatalogueSource
 from umbod.core.user_catalogue.read_state import CatalogueReadState, plan_catalogue_state
-from umbod.core.user_catalogue.readiness import RequestConnectorReadiness
 from umbod.core.user_catalogue.shared import IndexedCapabilityPermissions, SharedCatalogueSource
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import OAuthPolicy
 from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store, get_inventory_definitions
-from umbod.rest.connectors.portable.dependencies import get_portable_http_authentication
-from umbod.rest.connectors.native.dependencies import get_connector_current_configuration_store, get_connector_registry
+from umbod.rest.connectors.sdk.dependencies import get_sdk_http_authentication
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
@@ -50,12 +44,12 @@ from .ports import PersonalCatalogueStoreSupplier
 from .projection import CapabilityNameKey, CollisionSafeSource, duplicate_names, gateway_tools_unavailable, unavailable_provider_tools
 
 
-def get_portable_projection(
+def get_sdk_projection(
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> DatabasePortableToolProjection:
+) -> DatabaseSdkProjection:
     database = factories.persistence_runtime.database
-    targets = create_target_readiness(database, get_portable_http_authentication(database, factories))
-    return DatabasePortableToolProjection(database, targets)
+    targets = create_target_readiness(database, get_sdk_http_authentication(database, factories))
+    return DatabaseSdkProjection(database, targets)
 
 
 def get_personal_catalogue_store_supplier(
@@ -104,9 +98,7 @@ async def get_user_catalogue(
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
     captured: Annotated[CatalogueCaller, Depends(get_catalogue_caller)],
     supplier: Annotated[PersonalCatalogueStoreSupplier, Depends(get_personal_catalogue_store_supplier)],
-    registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
-    portable: Annotated[DatabasePortableToolProjection, Depends(get_portable_projection)],
-    configurations: Annotated[ConnectorCurrentConfigurationStore, Depends(get_connector_current_configuration_store)],
+    sdk: Annotated[DatabaseSdkProjection, Depends(get_sdk_projection)],
     descriptions: Annotated[ConnectorCapabilityDescriptionOverrideStore, Depends(get_connector_capability_description_override_store)],
 ) -> UserCatalogueReader:
     settings = factories.settings
@@ -115,12 +107,7 @@ async def get_user_catalogue(
     definitions = InMemoryConnectorDefinitionReader(definition_list)
     credentials = factories.downstream_mcp_credential_store.create()
     catalogs = factories.downstream_mcp_catalog_store.create()
-    native = NativeCapabilityCatalog.from_registry(registry)
-    native_capabilities = await native.list_capabilities()
-    connector_ids = tuple(dict.fromkeys((
-        *(capability.identity.connector_id for capability in native_capabilities),
-        *(definition.connector_id for definition in definition_list.definitions),
-    )))
+    connector_ids = tuple(definition.connector_id for definition in definition_list.definitions)
     plan = ReadPlan()
     state_reads = plan_catalogue_state(plan, connector_ids, groups.group_ids)
     async with factories.persistence_runtime.database.session(mode=TransactionMode.READ_WRITE) as session:
@@ -132,34 +119,22 @@ async def get_user_catalogue(
     downstream_records = await downstream.list_records()
     shared = SharedDownstreamCatalogue(downstream_records)
     shared_readiness = SharedDownstreamReadiness(shared, credentials)
-    schemas = {
-        definition.metadata.id: definition.configuration_schema
-        for definition in registry.list_connector_definitions(ConnectorDefinitionFilter(availability="available"))
-    }
-    sources: list[CatalogueSource] = []
-    for kind, catalog, readiness in (
-        ("native", native, RequestConnectorReadiness(NativeCapabilityReadiness(schemas, configurations))),
-        ("downstream_mcp", shared, shared_readiness),
-    ):
-        availability = CapabilityAvailability(
-            ConnectorStoreCapabilityPublication(kind, publishing),
-            ConnectorStoreCapabilityActivation(kind, state.activations), readiness, policy,
-        )
-        sources.append(SharedCatalogueSource(catalog, availability, descriptions))
+    availability = CapabilityAvailability(
+        ConnectorStoreCapabilityPublication("downstream_mcp", publishing),
+        ConnectorStoreCapabilityActivation("downstream_mcp", state.activations), shared_readiness, policy,
+    )
+    sources: list[CatalogueSource] = [SharedCatalogueSource(shared, availability, descriptions)]
     names: dict[CapabilityNameKey, str] = {}
     default_mode = settings.mcp.tool_exposure_default_mode
     inherited = ProviderExposure(mode=default_mode)
     overrides = await read_provider_exposure(factories.persistence_runtime.database)
-    direct_only = {f"connector:{key}" for key in direct_only_connectors(registry)}
+    descriptors = await sdk.read_capabilities() if supports_sdk_capabilities(settings.mcp.auth_mode) else ()
+    direct_only = {f"connector:{sdk_permission_id(entry.connector_id)}" for entry in descriptors if entry.direct_only}
     policies = {
         key: deployment_policy(overrides.get(key, inherited), default_mode, direct_only=key in direct_only)
         for key in overrides.keys() | direct_only
     }
     gateway = inherited.searchable or gateway_enabled(policies)
-    for binding in native_capabilities:
-        identity = binding.identity
-        if identity.capability_kind == "tool" and (gateway or await publishing.is_published(identity.connector_id)):
-            names[("native", identity.connector_id, "tool", identity.capability_key)] = native.resolve_binding(identity).public_tool_name
     for record in downstream_records:
         identity = record.capability.identity
         if uses_personal_oauth(record.definition) or not await publishing.is_published(identity.connector_id):
@@ -173,12 +148,14 @@ async def get_user_catalogue(
             if identity.capability_kind == "prompt" else identity.capability_key
         )
         names[("downstream_mcp", identity.connector_id, identity.capability_kind, identity.capability_key)] = name
-    descriptors = await portable.read_tools() if supports_portable_tools(settings.mcp.auth_mode) else ()
-    sources.append(PortableCatalogueSource(descriptors, policy.grants))
+    sources.append(SdkCatalogueSource(descriptors, policy.grants))
     for entry in descriptors:
-        operation = entry.tool.operation_name
-        names[("portable", portable_permission_id(entry.connector_id), "tool", operation)] = portable_public_tool_name(
-            entry.connector_id, operation,
+        if entry.capability.kind not in ("tool", "prompt"):
+            continue
+        operation = entry.capability.key
+        identity = ("sdk", sdk_permission_id(entry.connector_id), entry.capability.kind, operation)
+        names[identity] = sdk_public_tool_name(
+            entry.connector_id, entry.declared_connector_id, operation,
         )
     if settings.personal_connections.enabled and isinstance(resolution := captured.personal_identity, ResolvedPersonalIdentity):
         personal_source, personal_names = await _project_personal_catalogue(

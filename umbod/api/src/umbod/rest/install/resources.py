@@ -29,6 +29,6 @@ class BundledPackageResourceReader:
 
         return PackageResources(
             run_diagnostics_skill=read_resource("RUN_DIAGNOSTICS_SKILL.md"),
-            create_portable_connector_skill=read_resource("CREATE_PORTABLE_CONNECTOR_SKILL.md"),
+            create_sdk_connector_skill=read_resource("CREATE_SDK_CONNECTOR_SKILL.md"),
             license_text=read_resource("LICENSE"),
         )

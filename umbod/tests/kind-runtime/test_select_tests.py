@@ -23,7 +23,7 @@ def select(*args: str, cwd: Path = API) -> subprocess.CompletedProcess[str]:
     ("arguments", "expected"),
     [
         (
-            ["--test", "connectors/portable/test_tools.py"],
+            ["--test", "connectors/sdk/test_tools.py"],
             ["signed_identity", "deferred", "codemode"],
         ),
         (["--feature", "authentication/"], ["development", "unmapped_identity", "signed_identity"]),
@@ -33,6 +33,9 @@ def select(*args: str, cwd: Path = API) -> subprocess.CompletedProcess[str]:
         ),
         (["--feature", "personal", "--stage", "signed_identity"], ["signed_identity"]),
         (["--stage", "deferred"], ["deferred"]),
+        (["--test", "connectors/sdk/test_installed.py"], ["installed"]),
+        (["--test", "connectors/sdk/test_mixed.py"], ["installed"]),
+        (["--feature", "connectors/sdk"], ["unmapped_identity", "signed_identity", "deferred", "codemode", "installed"]),
     ],
 )
 def test_stdout_contains_only_unique_matching_stages_in_runner_order(

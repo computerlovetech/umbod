@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 
 from umbod.config import AppConfig
 from umbod.core.system_settings import InvalidSettingsOperation, SettingsNamespace
-from umbod.rest.connectors.portable.request_body import decode_json_object
+from umbod.rest.connectors.sdk.request_body import decode_json_object
 from umbod.rest.instance_configuration.dependencies import get_app_config
 
 from .dependencies import SystemSettingsAccess, require_settings_administrator
@@ -47,7 +47,7 @@ def _available(namespace: SettingsNamespace, config: AppConfig) -> bool:
 def _resolve_namespace(
     namespace: Annotated[str, Path(description=(
         "Registered namespace: filesystem, filesystem-mcp (durable storage only), "
-        "or portable-connectors."
+        "or sdk-connectors."
     ))],
     config: SettingsConfig,
 ) -> SettingsNamespace:

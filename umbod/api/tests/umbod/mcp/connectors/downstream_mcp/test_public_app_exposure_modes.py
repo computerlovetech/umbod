@@ -7,8 +7,6 @@ from umbod.logging import create_application_failure_signal
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.factories import create_connector_publishing_store
-from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
-from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.activation import CapabilityRef, create_capability_activation_store
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
 from tests.persistence_runtime import prepared_inmemory_runtime
@@ -17,8 +15,6 @@ from datetime import UTC, datetime
 from typing import Any
 import pytest
 from umbod.config import ConnectorStoreConfig
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
-from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.activation import ActivationStatus
 from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredToolWithOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, PromptArgument, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential, ToolCatalogFound
@@ -26,11 +22,11 @@ from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from fastmcp import Client, FastMCP
 
-from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from tests.umbod.infrastructure.mcp.client.client_fakes import wrap_proxy_client
 from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.tools import ToolResult
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
-from umbod.mcp.public_app import build_mcp_with_adapters
+from umbod.mcp.public_app import GroupPermissionRuntime, build_mcp_with_adapters
 CONNECTOR_ID = '09ee32b6-a502-4493-977f-baaec560596f'
 OPERATION_NAME = 'list_vikunja_tasks'
 PROXY_TOOL_NAME = f'Vikunja_{OPERATION_NAME}'
@@ -83,9 +79,8 @@ async def _build_public_mcp(exposure_mode: str, input_schema: dict[str, Any] | N
     default_mode = "code_mode" if exposure_mode == "codemode" else exposure_mode
     recorder = DownstreamInvocationRecorder()
     settings = MCPAppSettings(mcp=MCPSettings(auth_mode="none", tool_exposure_default_mode=default_mode, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
-    connector_runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-    return (await build_mcp_with_adapters(settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers), recorder)
+    return (await build_mcp_with_adapters(settings, configured_mcp_transport_authentication(settings), persistence_runtime, GroupPermissionRuntime.UNCONFIGURED, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers), recorder)
 
 @pytest.mark.asyncio
 async def test_public_apps_observe_existing_collisions_at_startup_with_independent_fingerprints() -> None:
@@ -112,16 +107,10 @@ async def test_public_apps_observe_existing_collisions_at_startup_with_independe
             signal = create_application_failure_signal()
             signal.connect("capture", captures.send)
             telemetry = replace(create_configured_mcp_telemetry(settings), application_failures=signal)
-            connector_runtime = ConnectorRuntime(
-                connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
-                connector_publishing_store=await create_connector_publishing_store(persistence.database),
-                connector_tool_mappings=[],
-            )
             recorder = DownstreamInvocationRecorder()
             ciphers = ConnectorCiphers.from_settings(settings.connector_security)
             await build_mcp_with_adapters(
-                settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None),
-                persistence,
+                settings, configured_mcp_transport_authentication(settings), persistence, GroupPermissionRuntime.UNCONFIGURED,
                 telemetry=telemetry, downstream_client_factory=recorder,
                 ciphers=ciphers,
             )
@@ -163,7 +152,7 @@ async def test_direct_exposes_and_invokes_persisted_downstream_proxy_directly() 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('exposure_mode', ['direct', 'deferred', 'codemode'])
-async def test_all_exposure_modes_expose_native_capabilities_without_leaking_discovery_tools(exposure_mode: str) -> None:
+async def test_all_exposure_modes_expose_downstream_capabilities_without_leaking_discovery_tools(exposure_mode: str) -> None:
     (mcp, _) = await _build_public_mcp(exposure_mode)
     async with Client(mcp) as client:
         tool_names = [tool.name for tool in await client.list_tools()]

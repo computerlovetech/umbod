@@ -19,8 +19,8 @@ rules:
       include:
         - '**/api/src/umbod/mcp/administrator/**/*.py'
         - '**/api/src/umbod/mcp/connector_setup*.py'
-        - '**/api/src/umbod/mcp/portable_draft*.py'
-        - '**/api/src/umbod/mcp/portable_setup*.py'
+        - '**/api/src/umbod/mcp/sdk_draft*.py'
+        - '**/api/src/umbod/mcp/sdk_setup*.py'
     pattern-either:
       - patterns:
           - pattern-either:
@@ -69,7 +69,7 @@ rules:
               - pattern: $REGISTER(...)
               - metavariable-regex:
                   metavariable: $REGISTER
-                  regex: '^(?:[\w.]+\.)?register_(?:connector_setup|portable_drafts|\w*_?tools?)$'
+                  regex: '^(?:[\w.]+\.)?register_(?:connector_setup|sdk_drafts|\w*_?tools?)$'
 
   - id: python.admin-mcp.single-composition-root
     languages: [python]
@@ -82,7 +82,7 @@ rules:
         - '**/api/src/umbod/mcp/administrator/composition.py'
     pattern-either:
       - pattern: umbod.mcp.connector_setup.register_connector_setup(...)
-      - pattern: umbod.mcp.portable_drafts.register_portable_drafts(...)
+      - pattern: umbod.mcp.sdk_drafts.register_sdk_drafts(...)
       - pattern: umbod.mcp.administrator.operation_registration.register_administrator_operation_tools(...)
 
   - id: python.metrics.infrastructure-only-prometheus
@@ -114,12 +114,12 @@ rules:
       include:
         - '**/api/src/umbod/core/**/*.py'
       exclude:
-        - '**/api/src/umbod/infrastructure/mcp_client/shared_connection.py'
+        - '**/api/src/umbod/infrastructure/mcp/client/shared_connection.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/oauth.py'
-        - '**/api/src/umbod/infrastructure/mcp_client/shared_probe.py'
+        - '**/api/src/umbod/infrastructure/mcp/client/shared_probe.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/http.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/operation.py'
-        - '**/api/src/umbod/infrastructure/mcp_client/personal_transport.py'
+        - '**/api/src/umbod/infrastructure/mcp/client/personal_transport.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/wire_parsing.py'
     pattern-either:
       - patterns:
@@ -452,13 +452,6 @@ rules:
         - '**/conftest.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/oauth_storage.py'
         - '**/api/src/umbod/rest/connectors/downstream_mcp/oauth.py'
-        - '**/api/src/umbod/core/connectors/native/models.py'
-        - '**/api/src/umbod/rest/connectors/native/schemas.py'
-        - '**/api/src/umbod/rest/connectors/schemas.py'
-        - '**/api/src/umbod/mcp/connectors/native/prompts/registration.py'
-        - '**/api/src/umbod/mcp/connectors/native/resources/registration.py'
-        - '**/api/src/umbod/mcp/connectors/native/tools/registration.py'
-        - '**/api/src/umbod/mcp/connectors/native/runtime_state.py'
         - '**/api/src/umbod/rest/mcp_permissions/schemas.py'
         - '**/api/src/umbod/rest/system/schemas.py'
         - '**/api/src/umbod/rest/users/responses.py'
@@ -495,42 +488,9 @@ rules:
   - id: python.pydantic.none-type-field.legacy-boundaries
     metadata:
       boundary_model_exceptions:
-        - model: umbod.core.connectors.native.models.ConnectorExtension
-          fields: [package]
-          reason: Built-in registrations may have no installable package name.
-        - model: umbod.core.connectors.native.models.ConnectorMetadata
-          fields: [icon_data_url]
-          reason: Connector registrations need not provide an icon; absent icons are omitted from output.
-        - model: umbod.core.connectors.native.models.ConnectorConfigurationCheckResult
-          fields: [message]
-          reason: The existing connector check contract permits no diagnostic message.
-        - model: umbod.rest.connectors.native.schemas.ConnectorListItemResponse
-          fields: [icon_data_url]
-          reason: The response omits the icon when the connector provides none.
-        - model: umbod.rest.connectors.native.schemas.ConnectorConfigurationPageResponse
-          fields: [configuration]
-          reason: Null represents a connector with no saved configuration.
-        - model: umbod.rest.connectors.schemas.ToolActivationBatchRequestItem
-          fields: [activation_status, invocation_mode, expected_policy_revision]
-          reason: Partial updates accept omitted policy changes or revision checks.
-        - model: umbod.mcp.connectors.native.prompts.registration.ConnectorPromptRegistrationOptions
-          fields: [connector_registrations]
-          reason: Deployments without connector registrations skip prompt registration.
-        - model: umbod.mcp.connectors.native.resources.registration.ConnectorResourceRegistrationOptions
-          fields: [connector_registrations]
-          reason: Deployments without connector registrations skip resource registration.
-        - model: umbod.mcp.connectors.native.tools.registration.ConnectorToolRegistrationOptions
-          fields: [connector_registrations, error_formatter]
-          reason: Tool registration permits no connector registrations or no configured error formatter.
-        - model: umbod.mcp.connectors.native.runtime_state.ConnectorRuntimeState
-          fields: [display_name, configuration]
-          reason: Runtime snapshots permit unavailable connector metadata and configuration.
         - model: umbod.rest.mcp_permissions.schemas.PermissionChangeResponse
           fields: [group_id, message]
           reason: The existing response permits an absent group identifier or diagnostic message.
-        - model: umbod.rest.system.schemas.ConnectorRuntimeStateResponse
-          fields: [display_name, configuration]
-          reason: The runtime response preserves missing metadata and configuration.
         - model: umbod.rest.system.schemas.EventListQuery
           fields: [event_type]
           reason: Omitting event types requests events without a type filter.
@@ -546,13 +506,6 @@ rules:
       None-able fields in one Pydantic model usually indicate the model has too many responsibilities.
     paths:
       include:
-        - '**/api/src/umbod/core/connectors/native/models.py'
-        - '**/api/src/umbod/rest/connectors/native/schemas.py'
-        - '**/api/src/umbod/rest/connectors/schemas.py'
-        - '**/api/src/umbod/mcp/connectors/native/prompts/registration.py'
-        - '**/api/src/umbod/mcp/connectors/native/resources/registration.py'
-        - '**/api/src/umbod/mcp/connectors/native/tools/registration.py'
-        - '**/api/src/umbod/mcp/connectors/native/runtime_state.py'
         - '**/api/src/umbod/rest/mcp_permissions/schemas.py'
         - '**/api/src/umbod/rest/system/schemas.py'
         - '**/api/src/umbod/rest/users/responses.py'
@@ -562,18 +515,7 @@ rules:
           metavariable: $CLASS
           comparison: >-
             not (
-              (str($CLASS) == "ConnectorExtension" and str($FIELD) == "package") or
-              (str($CLASS) == "ConnectorMetadata" and str($FIELD) == "icon_data_url") or
-              (str($CLASS) == "ConnectorConfigurationCheckResult" and str($FIELD) == "message") or
-              (str($CLASS) == "ConnectorListItemResponse" and str($FIELD) == "icon_data_url") or
-              (str($CLASS) == "ConnectorConfigurationPageResponse" and str($FIELD) == "configuration") or
-              (str($CLASS) == "ToolActivationBatchRequestItem" and str($FIELD) in ["activation_status", "invocation_mode", "expected_policy_revision"]) or
-              (str($CLASS) == "ConnectorPromptRegistrationOptions" and str($FIELD) == "connector_registrations") or
-              (str($CLASS) == "ConnectorResourceRegistrationOptions" and str($FIELD) == "connector_registrations") or
-              (str($CLASS) == "ConnectorToolRegistrationOptions" and str($FIELD) in ["connector_registrations", "error_formatter"]) or
-              (str($CLASS) == "ConnectorRuntimeState" and str($FIELD) in ["display_name", "configuration"]) or
               (str($CLASS) == "PermissionChangeResponse" and str($FIELD) in ["group_id", "message"]) or
-              (str($CLASS) == "ConnectorRuntimeStateResponse" and str($FIELD) in ["display_name", "configuration"]) or
               (str($CLASS) == "EventListQuery" and str($FIELD) == "event_type") or
               (str($CLASS) == "CurrentUserResponse" and str($FIELD) in ["email", "picture"])
             )
@@ -683,11 +625,11 @@ rules:
           reason: Python context managers receive three None values on normal exit and must forward exceptions and suppression unchanged.
       compatibility_boundary_exceptions:
         - function: umbod.hosting.applications.create_rest_app
-          reason: Public hosting hooks preserve plugin discovery, configured verification, and absent host OAuth override semantics.
+          reason: Public hosting hooks allow configured verification and an absent host OAuth override.
         - function: umbod.hosting.applications.create_mcp_app
           reason: Public hosting hooks use None to retain configured authentication, permission projection, and telemetry sink.
         - function: umbod.mcp.public_app.build_mcp
-          reason: Legacy composition entrypoint normalizes absent authentication into an explicit unauthenticated transport before internal construction.
+          reason: Public MCP composition accepts explicit absence of authentication and group permission state.
       framework_contract_exceptions:
         - contract: httpcore.AsyncNetworkBackend
           methods: [connect_tcp, connect_unix_socket]
@@ -869,7 +811,7 @@ rules:
                       metavariable: $FUNCTION
                       regex: '^(?!(read|write|start_tls)$).*'
       - pattern-not-inside: |
-          def create_rest_app(settings: AppConfig, *, connector_registrations: Optional[Sequence[ConnectorRegistration]], admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], **user_authentication: object):
+          def create_rest_app(settings: AppConfig, *, admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], **user_authentication: object):
             ...
       - pattern-not-inside: |
           def create_mcp_app(settings: AppConfig, *, auth_provider: Optional[MCPAuthProvider], group_permission_runtime_state: Optional[InMemoryGroupConnectorToolPermissions], invocation_log_sink: Optional[McpToolInvocationLogSink]):
@@ -956,5 +898,5 @@ rules:
                       metavariable: $FUNCTION
                       regex: '^(?!(read|write|start_tls)$).*'
       - pattern-not-inside: |
-          def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument):
+          def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, persistence_runtime: PersistenceRuntime, group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None):
             ...

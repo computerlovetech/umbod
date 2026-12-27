@@ -19,7 +19,6 @@ DATA_DIR: Final[str] = ".data"
 CONNECTOR_STORE_SQLITE_PATH: Final[str] = ".data/umbod.sqlite3"
 TELEMETRY_ANALYTICS_SQLITE_PATH: Final[str] = ".data/analytics.sqlite3"
 TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS: Final[int] = 30
-LOCAL_CONNECTOR_CONFIGURATION_SECRET: Final[str] = "umbod-local-connector-configuration-secret"
 LOCAL_DOWNSTREAM_MCP_CREDENTIAL_SECRET: Final[str] = "umbod-local-downstream-mcp-secret"
 OAUTH_STORAGE_DIRECTORY: Final[str] = ".data/fastmcp-oauth"
 

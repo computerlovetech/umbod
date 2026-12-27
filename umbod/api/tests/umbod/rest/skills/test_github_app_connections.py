@@ -140,10 +140,7 @@ def github(monkeypatch: pytest.MonkeyPatch) -> GitHubInstallation:
 
 
 @pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def settings(tmp_path: Path) -> AppConfig:
     return AppConfig(
         admin_authentication={"mode": "simulation", "simulated_admin": True},
         connector_store={"type": "inmemory"},
@@ -156,7 +153,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
 
 @pytest.fixture
 def client(settings: AppConfig) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         yield client
 
 

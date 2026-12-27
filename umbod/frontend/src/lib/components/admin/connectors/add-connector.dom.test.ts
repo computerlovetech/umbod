@@ -1,8 +1,8 @@
 import { goto, replaceState } from '$app/navigation';
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, expect, test, vi } from 'vitest';
-import { submittedConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
-import { portableRow } from '#lib/admin/unified-connectors.js';
+import { pendingInstallation, submittedConnector } from '#lib/admin/sdk-connectors/fixtures.test-support.js';
+import { sdkRow } from '#lib/admin/unified-connectors.js';
 import AddConnector from './AddConnector.svelte';
 import { AddConnectorState } from './add-connector-state.svelte.js';
 
@@ -47,12 +47,12 @@ function pickerDialog(): HTMLDialogElement | null {
 
 async function startHandoff(): Promise<AddConnectorState> {
   const state = new AddConnectorState();
-  state.registerSetup({ kind: 'mcp', nativeAvailable: () => true, nativeUnavailable: () => false, disabled: () => false, create: vi.fn() });
+  registerSdkWorkspace(state, unconfigured.id, vi.fn());
   component = mount(AddConnector, { target: document.body, props: { state } });
   await tick();
   button('Add connector').click();
   await tick();
-  button('Native connector').click();
+  button('MCP server').click();
   await tick();
   expect(goto).not.toHaveBeenCalled();
   return state;
@@ -61,6 +61,7 @@ async function startHandoff(): Promise<AddConnectorState> {
 test('keeps the same open picker while loading and hands off when the destination registers', async (): Promise<void> => {
   const load = Promise.withResolvers<void>();
   const cleanup = Promise.withResolvers<void>();
+  navigation.url = new URL('https://umbod.test/admin/sdk-connectors?connector=calendar&capability=resources&filter=recent&review_id=pin#details');
   vi.mocked(goto).mockReturnValue(load.promise);
   vi.mocked(replaceState).mockReturnValueOnce(cleanup.promise);
   const state = await startHandoff();
@@ -77,8 +78,9 @@ test('keeps the same open picker while loading and hands off when the destinatio
   expect(goto).toHaveBeenCalledTimes(1);
 
   const create = vi.fn<(trigger: HTMLButtonElement) => void>(() => { expect(pickerDialog()).toBe(picker); });
-  navigation.state = { openConnectorSetup: 'native' };
-  state.registerSetup({ kind: 'native', nativeAvailable: () => true, nativeUnavailable: () => false, disabled: () => false, create });
+  expect(goto).toHaveBeenCalledWith('/admin/downstream-mcp-connectors?capability=resources&filter=recent#details', { state: { pendingMcpSetup: {} }, reset: false });
+  navigation.state = { pendingMcpSetup: {} };
+  state.registerSetup({ kind: 'mcp', disabled: () => false, create });
   await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector')));
   expect(pickerDialog()).toBeNull();
   cleanup.reject(new Error('History update failed'));
@@ -92,10 +94,10 @@ test('keeps the same open picker while loading and hands off when the destinatio
 
 test('consumes an MCP review ID once without adding proposal data to the URL', async (): Promise<void> => {
   const mcpSetupId = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
-  navigation.state = { openConnectorSetup: 'mcp', mcpSetupId };
+  navigation.state = { pendingMcpSetup: { setupId: mcpSetupId } };
   const state = new AddConnectorState();
   const create = vi.fn();
-  state.registerSetup({ kind: 'mcp', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create });
+  state.registerSetup({ kind: 'mcp', disabled: () => false, create });
   component = mount(AddConnector, { target: document.body, props: { state } });
 
   await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector'), mcpSetupId));
@@ -103,16 +105,16 @@ test('consumes an MCP review ID once without adding proposal data to the URL', a
   expect(navigation.state).toEqual({});
 });
 
-test('clears only the native setup marker when resuming the setup modal', async (): Promise<void> => {
-  navigation.url = new URL('https://umbod.test/admin/connectors?setup=native&connector=calendar&capability=prompts#details');
-  navigation.state = { openConnectorSetup: 'native' };
+test('preserves the selected connector, capability and fragment when resuming the setup modal', async (): Promise<void> => {
+  navigation.url = new URL('https://umbod.test/admin/downstream-mcp-connectors?connector=calendar&capability=prompts#details');
+  navigation.state = { pendingMcpSetup: {} };
   const state = new AddConnectorState();
   const create = vi.fn<(trigger: HTMLButtonElement) => void>();
-  state.registerSetup({ kind: 'native', nativeAvailable: () => true, nativeUnavailable: () => false, disabled: () => false, create });
+  state.registerSetup({ kind: 'mcp', disabled: () => false, create });
   component = mount(AddConnector, { target: document.body, props: { state } });
 
   await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector')));
-  expect(replaceState).toHaveBeenCalledExactlyOnceWith('/admin/connectors?connector=calendar&capability=prompts#details', {});
+  expect(replaceState).toHaveBeenCalledExactlyOnceWith('/admin/downstream-mcp-connectors?connector=calendar&capability=prompts#details', {});
   expect(goto).not.toHaveBeenCalled();
 });
 
@@ -132,14 +134,14 @@ test('keeps the selected type and re-enables Next when navigation fails', async 
   expect(document.activeElement).toBe(next);
 
   expect(pickerDialog()).toBe(picker);
-  expect(button('Native connector').getAttribute('aria-pressed')).toBe('true');
+  expect(button('MCP server').getAttribute('aria-pressed')).toBe('true');
   expect(button('Close').disabled).toBe(false);
   expect(toastError).toHaveBeenCalledTimes(1);
 });
 
 test('keeps the picker usable when clearing an unsuccessful handoff fails', async (): Promise<void> => {
   vi.mocked(goto).mockImplementation((): Promise<void> => {
-    navigation.state = { openConnectorSetup: 'native' };
+    navigation.state = { pendingMcpSetup: {} };
     return Promise.resolve();
   });
   vi.mocked(replaceState).mockRejectedValueOnce(new Error('History update failed'));
@@ -151,55 +153,55 @@ test('keeps the picker usable when clearing an unsuccessful handoff fails', asyn
   expect(button('Next').hasAttribute('aria-disabled')).toBe(false);
 });
 
-function registerPortableWorkspace(state: AddConnectorState, connectorId: string, configureSelected: () => boolean): void {
-  state.registerSetup({ kind: 'portable', selectedConnectorId: connectorId, configureSelected, nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false });
+function registerSdkWorkspace(state: AddConnectorState, connectorId: string, configureSelected: () => boolean): void {
+  state.registerSetup({ kind: 'sdk', selectedConnectorId: connectorId, items: () => [unconfigured], configureSelected, disabled: () => false });
 }
 
-async function choosePortable(rows: readonly ReturnType<typeof portableRow>[], state: AddConnectorState): Promise<void> {
+async function chooseSdk(rows: readonly ReturnType<typeof sdkRow>[], state: AddConnectorState): Promise<void> {
   component = mount(AddConnector, { target: document.body, props: { state, unifiedRows: rows } });
   await tick();
   button('Add connector').click();
   await tick();
-  const portable = button('Portable connector');
-  expect(portable.textContent).toContain('Configure a portable connector that’s already been submitted.');
-  expect(portable.disabled).toBe(false);
-  portable.click();
+  const sdk = button('SDK connector');
+  expect(sdk.textContent).toContain('Configure a connector installed on this server or submitted via MCP.');
+  expect(sdk.disabled).toBe(false);
+  sdk.click();
   await tick();
   button('Next').click();
   await tick();
   expect(goto).not.toHaveBeenCalled();
-  expect(pickerDialog()?.textContent).toContain('Choose a submitted portable connector');
+  expect(pickerDialog()?.textContent).toContain('Choose an SDK connector');
 }
 
-const unconfigured = portableRow({ ...submittedConnector, configured: false });
-const configured = portableRow({ ...submittedConnector, connector_id: 'configured-portable', name: 'Already configured', configured: true });
+const unconfigured = sdkRow({ ...submittedConnector, configured: false });
+const configured = sdkRow({ ...submittedConnector, connector_id: 'configured-sdk', name: 'Already configured', configured: true });
 
-function submittedButton(): HTMLButtonElement {
-  const submission = pickerDialog()?.querySelector<HTMLButtonElement>('[aria-label="Submitted portable connectors"] button');
-  if (!submission) throw new Error('Missing submitted connector');
-  expect(submission.textContent).toContain(unconfigured.name);
-  return submission;
+function sdkButton(): HTMLButtonElement {
+  const option = pickerDialog()?.querySelector<HTMLButtonElement>('[aria-label="SDK connectors"] button');
+  if (!option) throw new Error('Missing SDK connector');
+  expect(option.textContent).toContain(unconfigured.name);
+  return option;
 }
 
 function downstreamSetup(): AddConnectorState {
   const state = new AddConnectorState();
-  state.registerSetup({ kind: 'mcp', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create: vi.fn() });
+  state.registerSetup({ kind: 'mcp', disabled: () => false, create: vi.fn() });
   return state;
 }
 
-test('requests configuration from the matching Portable workspace after navigation', async (): Promise<void> => {
+test('requests configuration from the matching SDK workspace after navigation', async (): Promise<void> => {
   const state = downstreamSetup();
   navigation.url.searchParams.set('capability', 'tools');
-  await choosePortable([unconfigured], state);
-  const submission = submittedButton();
+  await chooseSdk([unconfigured], state);
+  const option = sdkButton();
   const navigationComplete = Promise.withResolvers<void>();
   vi.mocked(goto).mockReturnValue(navigationComplete.promise);
-  submission.click();
+  option.click();
   await tick();
-  expect(goto).toHaveBeenCalledExactlyOnceWith(`/admin/portable-connectors?connector=${unconfigured.id}&capability=tools`, { reset: false });
-  expect(submission.disabled).toBe(true);
+  expect(goto).toHaveBeenCalledExactlyOnceWith(`/admin/sdk-connectors?connector=${unconfigured.id}&capability=tools`, { reset: false });
+  expect(option.disabled).toBe(true);
   const configureSelected = vi.fn((): boolean => true);
-  registerPortableWorkspace(state, unconfigured.id, configureSelected);
+  registerSdkWorkspace(state, unconfigured.id, configureSelected);
   expect(configureSelected).not.toHaveBeenCalled();
   navigationComplete.resolve();
   await vi.waitFor(() => expect(pickerDialog()).toBeNull());
@@ -209,9 +211,9 @@ test('requests configuration from the matching Portable workspace after navigati
 test('opens configuration for the already selected connector without navigating', async (): Promise<void> => {
   const state = new AddConnectorState();
   const configureSelected = vi.fn((): boolean => true);
-  registerPortableWorkspace(state, unconfigured.id, configureSelected);
-  await choosePortable([unconfigured], state);
-  submittedButton().click();
+  registerSdkWorkspace(state, unconfigured.id, configureSelected);
+  await chooseSdk([unconfigured], state);
+  sdkButton().click();
   await tick();
 
   expect(configureSelected).toHaveBeenCalledOnce();
@@ -223,35 +225,92 @@ test('keeps the picker open when navigation does not select the requested connec
   const state = downstreamSetup();
   const configureSelected = vi.fn((): boolean => true);
   vi.mocked(goto).mockImplementation(async (): Promise<void> => {
-    registerPortableWorkspace(state, 'other', configureSelected);
+    registerSdkWorkspace(state, 'other', configureSelected);
   });
-  await choosePortable([unconfigured], state);
-  submittedButton().click();
+  await chooseSdk([unconfigured], state);
+  sdkButton().click();
 
   await vi.waitFor(() => expect(toastError).toHaveBeenCalledOnce());
   expect(configureSelected).not.toHaveBeenCalled();
   expect(pickerDialog()).not.toBeNull();
-  expect(submittedButton().disabled).toBe(false);
+  expect(sdkButton().disabled).toBe(false);
 });
 
-test('lists unconfigured portable connectors but hides configured ones', async (): Promise<void> => {
-  await choosePortable([configured, unconfigured], downstreamSetup());
-  expect(submittedButton().textContent).toContain(unconfigured.name);
+test('distinguishes installed and submitted connectors with the same name and opens the installed one by ID', async (): Promise<void> => {
+  const installed = { ...unconfigured, id: '90b8b07e-b1c2-48ea-938e-974a45e9032d', installation: pendingInstallation };
+  await chooseSdk([unconfigured, installed], downstreamSetup());
+  const options = pickerDialog()?.querySelectorAll<HTMLButtonElement>('[aria-label="SDK connectors"] button');
+  if (!options || options.length !== 2) throw new Error('Expected both SDK connectors');
+  const [submittedButton, installedButton] = options;
+  expect(submittedButton.textContent).toContain(`${unconfigured.name} · ${unconfigured.id.slice(-8)}`);
+  expect(submittedButton.textContent).toContain('Submitted via MCP');
+  expect(installedButton.textContent).toContain(`${installed.name} · ${installed.id.slice(-8)}`);
+  expect(installedButton.textContent).toContain('Installed · example-tools / Greeter · Generation 12 · Update pending');
+  expect(installedButton.textContent).not.toContain('Submitted via MCP');
+  installedButton.click();
+  await tick();
+  expect(goto).toHaveBeenCalledExactlyOnceWith(`/admin/sdk-connectors?connector=${installed.id}`, { reset: false });
+});
+
+test('distinguishes ineligible connectors from configured ones', async (): Promise<void> => {
+  await chooseSdk([configured, { ...unconfigured, availableActions: [] }], downstreamSetup());
+  expect(pickerDialog()?.querySelector('[role="status"].description')?.textContent).toContain('No SDK connectors are eligible for setup.');
+  expect(pickerDialog()?.querySelector('[aria-label="SDK connectors"]')).toBeNull();
+});
+
+test('omits unavailable setup actions and uses the approved MCP image', async (): Promise<void> => {
+  const iconDataUrl = 'data:image/svg+xml;base64,PHN2Zy8+';
+  await chooseSdk([
+    { ...unconfigured, name: 'Blocked', id: 'blocked', availableActions: [] },
+    { ...unconfigured, iconDataUrl }
+  ], downstreamSetup());
+  expect(pickerDialog()?.textContent).not.toContain('Blocked');
+  expect(sdkButton().textContent).toContain('Submitted via MCP');
+  expect(sdkButton().querySelector('img')?.getAttribute('src')).toBe(iconDataUrl);
+});
+
+test('lists unconfigured SDK connectors but hides configured ones', async (): Promise<void> => {
+  await chooseSdk([configured, unconfigured], downstreamSetup());
+  expect(sdkButton().textContent).toContain(unconfigured.name);
   expect(pickerDialog()?.textContent).not.toContain(configured.name);
 });
 
-test('explains why the list is empty when every submission is configured', async (): Promise<void> => {
-  await choosePortable([configured], downstreamSetup());
-  expect(pickerDialog()?.textContent).toContain('All submitted portable connectors are already configured.');
-  expect(pickerDialog()?.querySelector('[aria-label="Submitted portable connectors"]')).toBeNull();
+test('explains why the list is empty when every connector is configured', async (): Promise<void> => {
+  await chooseSdk([configured], downstreamSetup());
+  expect(pickerDialog()?.textContent).toContain('All SDK connectors are already configured.');
+  expect(pickerDialog()?.querySelector('[aria-label="SDK connectors"]')).toBeNull();
 });
 
-test('offers no create action when no portable connectors have been submitted', async (): Promise<void> => {
-  await choosePortable([], downstreamSetup());
-  expect(pickerDialog()?.textContent).toContain('No portable connectors have been submitted yet.');
+test('distinguishes an unavailable SDK inventory from an empty list and keeps MCP setup usable', async (): Promise<void> => {
+  const state = new AddConnectorState();
+  const create = vi.fn<(trigger: HTMLButtonElement) => void>();
+  state.registerSetup({ kind: 'mcp', disabled: (): boolean => false, create });
+  component = mount(AddConnector, { target: document.body, props: { state, unifiedRows: [], unavailableKinds: ['sdk'] } });
+  await tick();
+  button('Add connector').click();
+  await tick();
+  button('SDK connector').click();
+  await tick();
+  button('Next').click();
+  await tick();
+  expect(pickerDialog()?.textContent).toContain('Could not load SDK connectors.');
+  button('Back').click();
+  await tick();
+  button('MCP server').click();
+  await tick();
+  button('Next').click();
+  await tick();
+  expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector'));
+  expect(pickerDialog()).toBeNull();
+  expect(goto).not.toHaveBeenCalled();
+});
+
+test('offers no create action when SDK inventory is empty', async (): Promise<void> => {
+  await chooseSdk([], downstreamSetup());
+  expect(pickerDialog()?.textContent).toContain('No SDK connectors are installed or have been submitted via MCP.');
   expect(pickerDialog()?.querySelectorAll('button')).toHaveLength(2);
   button('Back').click();
   await tick();
-  expect(button('Portable connector').getAttribute('aria-pressed')).toBe('true');
+  expect(button('SDK connector').getAttribute('aria-pressed')).toBe('true');
   expect(goto).not.toHaveBeenCalled();
 });

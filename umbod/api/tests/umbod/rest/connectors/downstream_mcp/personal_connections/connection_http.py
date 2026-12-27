@@ -2,7 +2,6 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -79,12 +78,7 @@ def create_connector(client: TestClient, headers: dict[str, str], slug: str) -> 
 
 
 @contextmanager
-def _unseeded_personal_api(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[PersonalApi]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def _unseeded_personal_api() -> Iterator[PersonalApi]:
     settings = AppConfig(
         connector_store={"type": "inmemory"},
         rest={"metrics_enabled": False},
@@ -101,7 +95,7 @@ def _unseeded_personal_api(
             "identity_namespace": "test:personal-api",
         },
     )
-    app = create_app(settings, [], user_verifier=UserVerifier())
+    app = create_app(settings, user_verifier=UserVerifier())
     admin_app = next(
         route.app for route in app.routes if getattr(route, "path", "") == "/api/admin"
     )
@@ -123,18 +117,14 @@ def _unseeded_personal_api(
 
 
 @pytest.fixture
-def unseeded_personal_api(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[PersonalApi]:
-    with _unseeded_personal_api(tmp_path, monkeypatch) as api:
+def unseeded_personal_api() -> Iterator[PersonalApi]:
+    with _unseeded_personal_api() as api:
         yield api
 
 
 @pytest.fixture
-def personal_api(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[PersonalApi]:
-    with _unseeded_personal_api(tmp_path, monkeypatch) as api:
+def personal_api() -> Iterator[PersonalApi]:
+    with _unseeded_personal_api() as api:
         client, headers = api.client, api.admin_headers
         connector_id = create_connector(client, headers, "personal")
         client.post(

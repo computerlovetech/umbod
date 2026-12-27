@@ -7,7 +7,6 @@ if TYPE_CHECKING:
     from umbod.hosting.contracts import (
         AccessToken,
         AppConfig,
-        ConnectorRegistration,
         InMemoryGroupConnectorToolPermissions,
         JwtClaims,
         JwtVerificationError,
@@ -22,7 +21,6 @@ if TYPE_CHECKING:
 __all__ = [
     "AccessToken",
     "AppConfig",
-    "ConnectorRegistration",
     "InMemoryGroupConnectorToolPermissions",
     "JwtClaims",
     "JwtVerificationError",
@@ -40,7 +38,6 @@ __all__ = [
 _EXPORTS: dict[str, str] = {
     "AccessToken": ".contracts",
     "AppConfig": ".contracts",
-    "ConnectorRegistration": ".contracts",
     "InMemoryGroupConnectorToolPermissions": ".contracts",
     "JwtClaims": ".contracts",
     "JwtVerificationError": ".contracts",

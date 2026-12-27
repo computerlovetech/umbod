@@ -8,7 +8,6 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import asdict, dataclass, replace
-from pathlib import Path
 from typing import Any, Literal
 
 import httpx2
@@ -32,7 +31,6 @@ from tests.support.admin_applications import admin_application
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 
 from umbod.config import AppConfig, McpConfig
-from tests.mcp_fixtures import empty_connector_plugins
 from umbod.mcp import public_app
 from umbod.mcp.logging import McpAuditRecorder
 from umbod.mcp.telemetry import McpTelemetryDependencies
@@ -274,11 +272,9 @@ class ConnectorIsolationArrangement:
 
 class AdminConnectorConfigurationJourneyFactory:
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: AsyncExitStack,
+        self, stack: AsyncExitStack,
         seed_routes: FastApiTestApplicationFactory,
     ) -> None:
-        self._tmp_path = tmp_path
-        self._monkeypatch = monkeypatch
         self._stack = stack
         self._seed_routes = seed_routes
 
@@ -288,11 +284,6 @@ class AdminConnectorConfigurationJourneyFactory:
         include_memberships: bool,
         mcp_administrator_enabled: bool,
     ) -> tuple[AppConfig, str]:
-        tmp_path = self._tmp_path
-        monkeypatch = self._monkeypatch
-        availability_path = tmp_path / f"availability-{principal.email}.json"
-        availability_path.write_text('{"connectors": []}', encoding="utf-8")
-        monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
         token = token_for(principal, include_memberships)
         app_settings = settings(
             token, mcp_administrator_enabled,
@@ -303,7 +294,6 @@ class AdminConnectorConfigurationJourneyFactory:
     async def prepare_config(
         self, app_settings: AppConfig, *telemetry_bundles: McpTelemetryDependencies,
     ) -> PublicAppConfig:
-        self._monkeypatch.setattr(public_app, "load_connector_plugins", empty_connector_plugins)
         config = await public_app.load_configured_public_app_config(app_settings)
         self._stack.push_async_callback(config.persistence_runtime.shutdown)
         application_runtime = AppPersistenceRuntime(
@@ -326,7 +316,7 @@ class AdminConnectorConfigurationJourneyFactory:
         @asynccontextmanager
         async def seed_runtime(settings: APISettings) -> AsyncIterator[dict[str, object]]:
             await runtime.readiness.ensure_ready()
-            factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+            factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
             yield {DEPENDENCY_FACTORIES_STATE_KEY: factories}
 
         admin = self._seed_routes.create()
@@ -445,10 +435,10 @@ def seed_routes() -> FastApiTestApplicationFactory:
 
 @pytest_asyncio.fixture
 async def create_journey(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed_routes: FastApiTestApplicationFactory,
+    seed_routes: FastApiTestApplicationFactory,
 ) -> AsyncIterator[AdminConnectorConfigurationJourneyFactory]:
     async with AsyncExitStack() as stack:
-        yield AdminConnectorConfigurationJourneyFactory(tmp_path, monkeypatch, stack, seed_routes)
+        yield AdminConnectorConfigurationJourneyFactory(stack, seed_routes)
 
 
 @pytest.mark.asyncio
@@ -1162,7 +1152,7 @@ async def test_builtin_administration_success_metadata_preserves_declared_schema
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", [READ_TOOL, UPSERT_TOOL])
 @pytest.mark.parametrize("connector_id,connector_kind,field", [
-    ("", "native", "connector_id"),
+    ("", "downstream_mcp", "connector_id"),
     ("SECRET_ID", "SECRET_KIND", "connector_kind"),
 ])
 async def test_builtin_administration_invalid_arguments_have_safe_field_diagnostics(

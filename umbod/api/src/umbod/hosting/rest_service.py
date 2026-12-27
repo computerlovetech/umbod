@@ -12,4 +12,4 @@ def create_app() -> FastAPI:
         settings.runtime.app_name, settings.runtime.log_level,
         adapters=configure_http_log_adapters(settings.runtime.log_level),
     )
-    return create_rest_app(settings, connector_registrations=None, admin_verifier=None, oauth_service=None)
+    return create_rest_app(settings, admin_verifier=None, oauth_service=None)

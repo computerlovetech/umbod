@@ -95,7 +95,7 @@ Administrators can discover available namespaces with `GET /api/admin/system-set
 | --- | --- | --- | --- |
 | `filesystem` | `require_mcp_file_deletion_approval` | `set`, `reset` | Deployment policy, otherwise `true` |
 | `filesystem-mcp` | `enabled` | `set` | `true`; requires shared persistent storage |
-| `portable-connectors` | `enabled` | `set` | `true` in packaged local mode, otherwise `false` |
+| `sdk-connectors` | `enabled` | `set` | `true` in packaged local mode, otherwise `false` |
 
 Send `PATCH` to the namespace URL with the revision you edited as `expected_revision` and a nonempty `operations` array. Each operation names a distinct `key`. For `operation: set`, include a boolean `value`. For `operation: reset`, omit `value` to remove the override and inherit the deployment or built-in default. Setting a value equal to the default still creates an `admin_override`.
 
@@ -129,7 +129,7 @@ For metadata alone, use `PATCH /api/admin/connectors/mcp/{connector_id}`. For co
 }
 ```
 
-Omit `metadata` for a connection-only change. Otherwise supply a nonempty subset of `display_name`, `capability_description`, `tool_name_prefix` and `public_path`. Do not send `expected_revision` for shared downstream saves. The metadata section is not accepted on native or portable saves or on diagnostics.
+Omit `metadata` for a connection-only change. Otherwise supply a nonempty subset of `display_name`, `capability_description`, `tool_name_prefix` and `public_path`. Do not send `expected_revision` for shared downstream saves. The metadata section is not accepted on SDK configuration reviews or on diagnostics.
 
 Umbod checks the connection and discovers capabilities before saving both sections together. A rejection leaves the previous connector intact. The response describes the saved configuration; reload the connector to read its metadata. A downstream HTTP 503 produces HTTP 422 with `detail.code: unreachable` and `detail.retryable: true`. Retry later. If the save outcome is unknown, reload before submitting again.
 
@@ -177,27 +177,46 @@ Except for preview, successful requests normally return `connector`, `policy`, `
 
 If a save returns `refresh_required` with `connector_id` and `saved_revision`, it **committed**. Read the overview using that ID; do not repeat the write. On HTTP 409 or an uncertain result, reload and review the current state before retrying or publishing.
 
-## Portable connector configuration
+## SDK connector inventory
 
-Use `GET /api/admin/connectors/portable/{connector_id}/configuration` to read the settings form and declared targets together. The `http_authentication` section includes the active revision, destination metadata and saved binding versions. Credentials are write-only.
+Read `GET /api/admin/connectors/inventory` or `GET /api/admin/connectors/inventory/sdk/{connector_id}` with the raw UUID for detail. `unconfigured` means no settings saved yet. `draft` means settings were saved, even an empty object, before first publication. `published` and `unpublished` reflect publication history, not readiness. Check `ready` separately and use `available_actions` for current eligibility (`configure`, `publish`, `unpublish`). `configured` records a saved configuration, not successful connectivity. Only operator deliveries include `installation`. Render the optional `icon_data_url` as an image, not inline SVG. Use initials when absent. Only verified active bytes are eligible, never candidate files.
 
-Build the changes from this form. Use `revision` as `expected_revision` and `http_authentication.active_revision_id` as `expected_active_revision_id`. Include the full `configuration` only when replacing settings. Include `http_targets` with just the changed targets, or an empty object for settings alone. For each saved binding being replaced or removed, include its version in `expected_http_versions`. Omitted targets are unchanged. Omitted settings are retained; an explicit empty `configuration` replaces settings and must pass validation.
+## SDK connector configuration
 
-Umbod checks submitted settings offline against the active revision before saving settings and target changes together. A failed check leaves the previous configuration intact. Correct rejected settings or retry later if the runtime is unavailable. A target-only edit leaves the settings generation unchanged. Neither operation tests remote credentials.
+Use `GET /api/admin/connectors/sdk/{connector_id}/configuration` to read `published`, settings and declared targets together. The `http_authentication` section includes the active revision, destination metadata and saved binding versions. Credentials are write-only. Every managed workspace save requires a review, even for settings alone. There is no configuration PUT for managed connectors.
 
-For edits without removals, send one `PUT` to the same URL. A null target rejects the entire PUT with HTTP 422 `invalid_portable_request`. A successful PUT returns the updated form and target metadata. A stale precondition rejects the whole save with HTTP 409. Reload before retrying a conflict or an unconfirmed save. For an optional diagnostic that neither saves nor replaces the check on submission, use `POST /api/admin/connectors/portable/{connector_id}/configuration/validations`. This checks the proposed settings against one active revision and settings generation. If either changes during the check, reload after HTTP 409 `configuration_changed` and check again.
+Build `changes` from this snapshot:
 
-**Workspace removal.** If any `http_targets` value is null, use one review for the whole save. Only the initiating signed-in human administrator can access it. Use same-origin JSON requests with `X-Umbod-Web-Request: 1` and no query parameters.
+- Copy the opaque `revision` to `expected_revision` and the UUID `http_authentication.active_revision_id` to `expected_active_revision_id`. They are not interchangeable.
+- Omit `configuration` to retain settings. If present, supply the full replacement, including `{}` for an empty schema. Preserve declared JSON scalar types, bounds, choices and the distinction between an omitted optional field and an allowed empty string. Do not stringify numbers or booleans.
+- Include `http_targets` with only the edited targets, or `{}` for settings alone. Include `expected_http_versions` for exactly the saved bindings you replace or remove, never for a new binding. A request without settings or target edits is invalid.
+- Use `null` to remove a binding permanently. On a published connector, submit removals alone: omit `configuration` even if unchanged and do not add or replace targets. Where permitted, `authentication_type: none` saves a destination without authentication; it does not remove a binding.
 
-1. Send `POST /api/admin/action-reviews/portable-bindings` with `operation: save_portable_bindings`, the raw managed UUID as `connector_id` and the complete `changes` above. Preparation does not save or run the settings check.
-2. Check the pending target’s connector, active revision, `removed` and `updated` IDs and `settings` (`unchanged` or `replace`) against the final edits. The review does not return the submitted values. Within five minutes, send `POST /api/admin/action-reviews/{interaction_id}/portable-bindings` with either `decision: cancel` alone or, after explicit confirmation, `decision: approve` and the identical `connector_id` and `changes`. Editing even one credential requires a fresh review.
-3. Only `completed` with the matching target in the receipt and `saved: true` confirms the whole save. Reload the configuration and readiness. For an uncertain response, use only `GET /api/admin/action-reviews/{interaction_id}/portable-bindings`. Do not resubmit or use the generic decision route.
+For an optional offline settings check, use `POST /api/admin/connectors/sdk/{connector_id}/configuration/validations`. This neither saves nor replaces the check on approval. Reload after HTTP 409 `configuration_changed`.
 
-A changed binding at preparation or a mismatched submission returns HTTP 409 (`portable_binding_changed` or `portable_review_mismatch`). An unavailable review returns 404. HTTP 503 `action_review_write_unconfirmed` requires inspection by ID, not another save.
+For an explicit live test, check `connection_test` in the configuration response. An authenticated administrator can send `POST /api/admin/connectors/sdk/{connector_id}/connection-test` with only `expected_revision` copied from `revision`, even before publication. This targets the saved binding, never unsaved edits. The result is `status: success` or `status: failed`, not a response body from the target. Failure need not mean a request was sent. Refresh stale configuration before deciding whether to test again. No test changes readiness or saves settings.
 
-**Single removal from Admin MCP.** An authenticated administrator can inspect a handed-off `delete_portable_target_binding` review with `GET /api/admin/action-reviews/{interaction_id}` and open its `/review` page. Check the connector, HTTP target, active revision and binding version. Send only `decision: approve` or `decision: cancel` to its `/decision` endpoint via same-origin POST with `X-Umbod-Web-Request: 1`. A completed receipt contains the exact `connector`, `target` and `deleted: true`. There is no workspace preparation route for this single-target MCP operation.
+**Workspace save.** Only the initiating human administrator can access the review. Use same-origin JSON requests with `X-Umbod-Web-Request: 1` and no query parameters.
 
-After browser approval, `POST /api/admin/connectors/portable/setup/{setup_id}/publish` checks the saved setup receipt against the connector and active revision. Saving configuration alone does not publish the connector.
+1. Send `POST /api/admin/action-reviews/sdk-bindings` with `operation: save_sdk_bindings`, the raw managed UUID as `connector_id` and the complete `changes` above. Preparation does not save or run the settings check.
+2. Check the pending target’s connector, active revision, `removed` and `updated` IDs and `settings` (`unchanged` or `replace`) against the final edits. The review does not return the submitted values. Within five minutes, send `POST /api/admin/action-reviews/{interaction_id}/sdk-bindings` with either `decision: cancel` alone or, after explicit confirmation, `decision: approve` and the identical `connector_id` and `changes`. Editing even one credential requires a fresh review.
+3. Only `completed` with the matching target in the receipt and `saved: true` confirms the whole save. Reload the configuration and readiness. For an uncertain response, use only `GET /api/admin/action-reviews/{interaction_id}/sdk-bindings`. Do not resubmit or use the generic decision route.
+
+A reviewed public-settings change can retain an untouched binding only while the reviewed version, target and approved scope still match. Changes to authentication require explicit human confirmation in the GUI, even without secrets. On a published connector, even a credential-only update checks the complete settings offline and requires every target to be locally ready. The previous configuration serves until the entire change commits. An identical settings save that changes nothing preserves the generation; a credential rotation changes it. Before publication you can save settings and targets incrementally. Neither flow tests remote credentials.
+
+Removal interrupts discovery and invocation without changing publication or revoking credentials upstream. A published connector reports `missing_http_authentication` until you restore all missing bindings and correct any other blockers in one reviewed save. Do not republish.
+
+A changed binding at preparation or a mismatched submission returns HTTP 409 (`sdk_binding_changed` or `sdk_review_mismatch`). After a conflict or stale review, reload the snapshot and prepare a new review. Invalid changes return HTTP 422. An unavailable review returns 404. HTTP 503 `action_review_write_unconfirmed` requires inspection by ID, not another save.
+
+**Single removal from Admin MCP.** An authenticated administrator can inspect a handed-off `delete_sdk_target_binding` review with `GET /api/admin/action-reviews/{interaction_id}` and open its `/review` page. Check the connector, HTTP target, active revision and binding version. Send only `decision: approve` or `decision: cancel` to its `/decision` endpoint via same-origin POST with `X-Umbod-Web-Request: 1`. A completed receipt contains the exact `connector`, `target` and `deleted: true`. There is no workspace preparation route for this single-target MCP operation.
+
+SDK browser setup reports `published` on both `waiting_for_user` and `ready`. For first publication after browser approval, `POST /api/admin/connectors/sdk/setup/{setup_id}/publish` checks the saved setup receipt against the connector and active revision. Saving configuration alone does not publish the connector.
+
+## SDK capability activation
+
+Use `GET /api/admin/connectors/sdk/{connector_id}/capabilities` with the raw managed UUID for installed and MCP-authored connectors. The default projection includes tools, prompts, resources (including templates) and description. For a partial projection repeat `include` for the required sections.
+
+Use `PATCH` on the same endpoint with `set_capability_activation` operations. Match the exact `capability_kind` and `capability_key`: a declared name for tools and prompts, the original URI for fixed resources or the original template for resource templates. Do not send public aliases or substituted URIs. Invocation policy applies only to tools. Publication, activation and individual group grants are independent. Exact grants may be staged against current inventory before activation, readiness or publication, never against a pending addition. The combined capability and grant command is [Admin MCP only](built-in-tools.md#desired_stateoperations).
 
 ## Connector tool exposure
 
@@ -205,9 +224,9 @@ Use the existing administrator capability endpoint with `include=exposure`:
 
 `GET /api/admin/connectors/{connector_kind}/{connector_id}/capabilities?include=exposure`
 
-The kind is `native`, `downstream_mcp` or `portable`. The connector ID selects one configured instance. `policy.mode` reports the deployment default, and `policy.groups` maps registered group IDs to overrides for that instance. Each mode must be `direct`, `deferred` or `code_mode`. There is no per-tool mode field.
+The kind is `downstream_mcp` or `sdk`. The connector ID selects one configured instance. `policy.mode` reports the effective default, and `policy.groups` maps registered group IDs to overrides for that instance. Each mode must be `direct`, `deferred` or `code_mode`. There is no per-tool mode field.
 
-Read `exposure.revision` before updating. An unconfigured connector starts at revision 0 with the deployment mode (normally Direct) and no group overrides.
+Read `exposure.revision` before updating. An unconfigured connector starts at revision 0 with the effective default (normally Direct) and no group overrides.
 
 Send `PATCH` to the same URL. This example keeps a Direct deployment default and selects Code Mode for one group. Replace `accounting` with a registered group ID.
 
@@ -226,7 +245,7 @@ Send `PATCH` to the same URL. This example keeps a Direct deployment default and
 }
 ```
 
-The operation replaces the group overrides. Send the inspected `policy.mode` unchanged; a different default is rejected. To reset the overrides, send an empty `groups` object with the current revision. An unchanged policy keeps its revision. On HTTP 409, review `detail.current` before retrying. Native connectors with file-upload tools require Direct mode for the default and every group.
+The operation replaces the group overrides. Send the inspected `policy.mode` unchanged; a different default is rejected. To reset the overrides, send an empty `groups` object with the current revision. An unchanged policy keeps its revision. On HTTP 409, review `detail.current` before retrying. SDK connectors with file-upload tools require Direct mode for the default and every group. Even an inactive SDK upload sets `direct_only` for the whole connector. Inherited exposure resolves to Direct; incompatible explicit overrides are rejected even without grant changes.
 
 Changes apply to running workers without a restart and never grant permissions. See [discovery and execution](built-in-tools.md#connector-discovery-and-execution) for how overlapping grants combine.
 

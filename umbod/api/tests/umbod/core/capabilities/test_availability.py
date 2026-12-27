@@ -54,7 +54,7 @@ class StubPermissionPolicy(CapabilityPermissionPolicy):
 
 def _identity() -> CapabilityIdentity:
     return CapabilityIdentity(
-        connector_kind="native",
+        connector_kind="sdk",
         connector_id="weather",
         capability_kind="tool",
             capability_key="forecast",

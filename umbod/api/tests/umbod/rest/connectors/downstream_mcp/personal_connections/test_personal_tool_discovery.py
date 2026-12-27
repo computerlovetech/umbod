@@ -5,7 +5,6 @@ from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support impor
 import json
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,10 +33,7 @@ class DiscoveryApi(PersonalApi):
 
 
 @pytest.fixture
-def discovery_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DiscoveryApi]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def discovery_api() -> Iterator[DiscoveryApi]:
     settings = AppConfig(
         connector_store={"type": "inmemory"},
         connector_security={"configuration_secret": "test-runtime-root-secret"},
@@ -46,7 +42,7 @@ def discovery_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[D
         mcp={"permission_group_claim": "groups"},
         personal_connections={"enabled": True, "oauth_enabled": False, "identity_namespace": "test:personal-api"},
     )
-    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
     app = create_personal_oauth_app(factories, UserVerifier())
     personal_app = next(route.app for route in app.routes if getattr(route, "path", "") == "/api/me")
     admin_headers = {"X-Access": json.dumps({"signature": "trusted", "claims": {"sub": "admin", "groups": ["admins"]}})}

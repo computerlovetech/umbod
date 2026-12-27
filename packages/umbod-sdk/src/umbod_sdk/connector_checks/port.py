@@ -1,11 +1,8 @@
+from pathlib import Path
 from typing import Protocol
 
-from umbod_sdk.connector_checks.models import MetadataContent, MetadataRequest
+from umbod_sdk.connector_checks.models import ProjectContents
 
 
-class MetadataReadError(Exception):
-    pass
-
-
-class MetadataReader(Protocol):
-    def read(self, request: MetadataRequest) -> MetadataContent: ...
+class ProjectReader(Protocol):
+    def read(self, project: Path) -> ProjectContents: ...

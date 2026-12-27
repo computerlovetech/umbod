@@ -10,7 +10,7 @@ type Catalogs = {
   invocationPolicies: InvocationPolicyTool[];
 };
 
-export async function loadCatalogs(api: ConnectorCapabilities, kind: 'native' | 'downstream_mcp', id: string): Promise<Catalogs> {
+export async function loadCatalogs(api: ConnectorCapabilities, kind: 'downstream_mcp', id: string): Promise<Catalogs> {
   const { tools, discovered_at, prompts, resources } = await api.get(kind, id, connectorCapabilities);
   return {
     catalog: { tools, discovered_at },

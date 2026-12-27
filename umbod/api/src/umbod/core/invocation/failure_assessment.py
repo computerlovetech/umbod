@@ -88,8 +88,7 @@ def assess_returned_invocation_failure(
         return _rejected_assessment(diagnostic_rejection, diagnostic)
     if isinstance(evidence, NoInvocationFailureEvidence):
         origin = {
-            "native": InvocationFailureOrigin.CONNECTOR,
-            "portable": InvocationFailureOrigin.CONNECTOR,
+            "sdk": InvocationFailureOrigin.CONNECTOR,
             "downstream_mcp": InvocationFailureOrigin.MCP,
         }.get(connector_kind, InvocationFailureOrigin.INTERNAL)
         evidence = InvocationReturnedFailure(origin)

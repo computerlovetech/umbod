@@ -27,7 +27,7 @@ These steps work for both the packaged Local mode app and configured deployments
 
 | Term | Meaning |
 | --- | --- |
-| Connector | A source of tools: a [portable connector](extend/portable-connector-http.md), an MCP server, or a [custom plugin](extend/build-a-connector.md). |
+| Connector | A source of tools, prompts or resources: an [SDK connector](extend/build-a-connector.md) delivered by package or MCP, or a downstream MCP server. |
 | Group | An Umbod group used to assign permissions. [Provider claim values must be mapped to Umbod groups](self-host/operate.md#map-provider-values-to-umbod-groups). |
 | Administrator | A member of the configured administrator group. Sees **Administration** in the workspace. |
 | Namespace | A file workspace: personal (**My files**) or shared with groups. |

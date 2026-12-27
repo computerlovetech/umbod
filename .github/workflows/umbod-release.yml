@@ -339,6 +339,19 @@ jobs:
             package_args=(--build-arg "UMBOD_PACKAGE_VERSION=${SDK_VERSION}")
           fi
           docker build --file "${{ matrix.file }}" --build-arg "UMBOD_RELEASE=${IMAGE_VERSION}" --build-arg "UMBOD_REVISION=${RELEASE_SHA}" "${package_args[@]}" --tag umbod-sdk-release-check .
+          docker run --rm -i --entrypoint python umbod-sdk-release-check - <<'PY'
+          import os
+          import sys
+          from importlib.metadata import distributions
+          from pathlib import Path
+          for directory in ("/opt/umbod-connectors", "/opt/umbod-connector-sdk/tests", "/opt/umbod-connector-sdk/smoke_tests", "/workspace/umbod/tests", "/workspace/umbod/api/live_runtime_tests"):
+              assert not Path(directory).exists(), directory
+          assert "UMBOD_INSTALLED_CONNECTORS" not in os.environ
+          assert not any(path.startswith("/opt/umbod-connectors/") for path in sys.path)
+          for package in distributions():
+              assert not package.read_text("extra_metadata/umbod-sources.json")
+              assert package.name != "kind-echo"
+          PY
           actual="$(docker run --rm --entrypoint python umbod-sdk-release-check -c 'from importlib.metadata import version; print(version("umbod-sdk"))')"
           [[ "${actual}" == "${SDK_VERSION}" ]] || { echo "Image SDK version ${actual} differs from ${SDK_VERSION}" >&2; exit 1; }
           if [[ "${{ matrix.name }}" == core ]]; then
@@ -420,6 +433,7 @@ jobs:
           PY
           "${RUNNER_TEMP}/umbod/scripts/validate.sh"
           helm package "${RUNNER_TEMP}/umbod" --destination "${RUNNER_TEMP}"
+          python3 "${RUNNER_TEMP}/umbod/scripts/validate-connectors.py" "${RUNNER_TEMP}/umbod-${VERSION}.tgz"
       - name: Publish and verify chart
         shell: bash
         env:

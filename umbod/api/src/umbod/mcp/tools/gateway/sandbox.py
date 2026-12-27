@@ -1,7 +1,5 @@
 import ast
 import asyncio
-import re
-from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import Context, copy_context
 from typing import TYPE_CHECKING, Any, Literal
@@ -16,8 +14,8 @@ from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
 )
 from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
-from umbod.mcp.connectors.portable.code_names import PORTABLE_CODE_FUNCTION_PREFIX
-from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolFailureResult, ConnectorToolRecoveryResult
+from umbod.core.connectors.sdk.managed.tool_names import SDK_CODE_FUNCTION_PREFIX
+from umbod.mcp.connectors.recovery import ConnectorToolRecoveryResult
 
 
 if TYPE_CHECKING:
@@ -86,9 +84,8 @@ class _AwaitConnectorCalls(ast.NodeTransformer):
         return updated
 
 
-_PORTABLE_ARGUMENTS_ADAPTER = TypeAdapter(dict[str, JsonValue])
+_SDK_ARGUMENTS_ADAPTER = TypeAdapter(dict[str, JsonValue])
 _CONNECTOR_EXECUTION_FAILED = "connector_execution_failed"
-_RESERVED_FUNCTION_NAMES = frozenset(("print", "_codemode_print", "_codemode_print_empty"))
 NestedToolInvoker = Callable[[str, dict[str, Any]], Awaitable[Any]]
 
 
@@ -107,8 +104,11 @@ class FastMcpMontyCodeModeAdapter:
         candidates = await registry.gateway_candidates(authorization_scope, route="execute_code")
         nested_calls: list[NestedConnectorCall] = []
         printed_lines: list[str] = []
+        pending_calls = 0
 
         async def invoke(tool_name: str, arguments: dict[str, Any]) -> Any:
+            nonlocal pending_calls
+            pending_calls += 1
             try:
                 result = await registry.execute_gateway_tool(tool_name, arguments, authorization_scope, route="execute_code")
                 call = _connector_call_outcome(tool_name, result)
@@ -116,6 +116,7 @@ class FastMcpMontyCodeModeAdapter:
                 call = FailedNestedConnectorCall(
                     tool_name=tool_name, arguments={}, error=_CONNECTOR_EXECUTION_FAILED
                 )
+            pending_calls -= 1
             nested_calls.append(call)
             if isinstance(call, FailedNestedConnectorCall):
                 raise RuntimeError(_CONNECTOR_EXECUTION_FAILED) from None
@@ -146,7 +147,12 @@ class FastMcpMontyCodeModeAdapter:
             if _is_timeout_error(error):
                 return TimedOutCodeExecution(
                     printed_output=printed_output,
-                    error="Code execution timed out.",
+                    error=(
+                        "Code execution timed out. A connector operation may have completed. "
+                        "Operation state: unknown. Retry advice: inspect_before_retry. "
+                        "Do not retry automatically; inspect the operation state before retrying."
+                        if pending_calls else "Code execution timed out."
+                    ),
                     nested_calls=nested_calls,
                 )
             return FailedCodeExecution(
@@ -166,34 +172,26 @@ class FastMcpMontyCodeModeAdapter:
         invoke: NestedToolInvoker,
         request_context: Context,
     ) -> dict[str, Callable[..., Awaitable[Any]]]:
-        names = [candidate.code_function_name or self._code_function_name(candidate.tool_name) for candidate in candidates]
-        claims = Counter(names)
         bindings: dict[str, Callable[..., Awaitable[Any]]] = {}
-        for name, candidate in zip(names, candidates, strict=True):
-            if name in _RESERVED_FUNCTION_NAMES or claims[name] != 1:
-                continue
-            if candidate.code_function_name:
-                bindings[name] = self._bound_portable_invoker(invoke, candidate.tool_name, request_context)
-            elif not name.startswith(PORTABLE_CODE_FUNCTION_PREFIX):
+        for candidate in candidates:
+            name = candidate.code_function_name or candidate.tool_name
+            if name.startswith(SDK_CODE_FUNCTION_PREFIX):
+                bindings[name] = self._bound_sdk_invoker(invoke, candidate.tool_name, request_context)
+            else:
                 bindings[name] = self._bound_invoker(invoke, candidate.tool_name)
         return bindings
 
     @staticmethod
-    def _bound_portable_invoker(
+    def _bound_sdk_invoker(
         invoke: NestedToolInvoker, tool_name: str, request_context: Context,
     ) -> Callable[..., Awaitable[Any]]:
-        async def call(*, arguments: dict[str, JsonValue]) -> Any:
+        async def call(**arguments: JsonValue) -> Any:
             async def dispatch() -> Any:
-                return await invoke(tool_name, _PORTABLE_ARGUMENTS_ADAPTER.validate_python(arguments))
+                return await invoke(tool_name, _SDK_ARGUMENTS_ADAPTER.validate_python(arguments))
 
             return await asyncio.create_task(dispatch(), context=request_context.copy())
 
         return call
-
-    @staticmethod
-    def _code_function_name(tool_name: str) -> str:
-        function_name = re.sub(r"\W", "_", tool_name)
-        return function_name if not function_name[0].isdigit() else f"_{function_name}"
 
     @staticmethod
     def _bound_invoker(invoke: NestedToolInvoker, tool_name: str) -> Callable[..., Awaitable[Any]]:
@@ -212,7 +210,7 @@ def _connector_call_outcome(tool_name: str, result: ToolResult) -> NestedConnect
             arguments={},
             error=result.recovery_guidance or _CONNECTOR_EXECUTION_FAILED,
         )
-    if isinstance(result, ConnectorToolFailureResult) or result.is_error:
+    if result.is_error:
         return FailedNestedConnectorCall(
             tool_name=tool_name, arguments={}, error=_CONNECTOR_EXECUTION_FAILED
         )

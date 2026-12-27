@@ -2,7 +2,6 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from time import time
 
 import jwt
@@ -29,12 +28,7 @@ class AuthenticatedApi:
 @pytest.fixture
 def api(
     signing_key: rsa.RSAPrivateKey,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[AuthenticatedApi]:
-    deployment = tmp_path / "connectors.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     key = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
     key["kid"] = "personal-access-token-boundary-key"
     verifier = ProductionJwksJwtVerifier(ISSUER + "jwks", ISSUER, "api")
@@ -69,7 +63,6 @@ def api(
     with TestClient(
         create_app(
             settings=settings,
-            connector_registrations=(),
             admin_verifier=verifier,
             user_verifier=verifier,
         )

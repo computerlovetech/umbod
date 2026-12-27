@@ -34,6 +34,13 @@ from datetime import UTC, datetime
 from pydantic import TypeAdapter
 
 from umbod.core.configuration.persistence import TextCipher
+from umbod.core.capabilities.descriptions.stores.schema import (
+    CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID,
+    CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
+)
+from umbod.core.invocation.policy_store import connector_policy_revisions
+from umbod.core.permissions.stores.connector_grants import connector_grant_groups
+from umbod.core.system_settings.store import read_settings_in_session
 from umbod.core.publishing.stores.schema import (
     PUBLICATION_STATE_CONNECTOR_ID,
     PUBLICATION_STATE_TABLE,
@@ -51,6 +58,7 @@ from umbod.core.activation.stores.schema import (
 )
 from umbod.core.connectors.downstream_mcp.errors import (
     DiscoveryDefinitionMissingError,
+    DownstreamConnectorConflictError,
     DownstreamConnectorNotFoundError,
     DownstreamConnectorUnavailableError,
     DownstreamPublicPathConflictError,
@@ -223,11 +231,51 @@ async def _unpublish(
     )
 
 
+async def _has_orphan_configuration(session: DatabaseSession, connector_id: str) -> bool:
+    for table, field in (
+        (CAPABILITY_DESCRIPTION_OVERRIDE_TABLE, CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID),
+        (PERSONAL_CONNECTION_TABLE, PERSONAL_CONNECTION_CONNECTOR_ID),
+        (PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID),
+        (PERSONAL_OAUTH_CONFIGURATION_TABLE, PERSONAL_OAUTH_CONFIGURATION_CONNECTOR_ID),
+    ):
+        if await session.find_one(table, Query(Equals(field, connector_id), AllFields(), Unordered(), limit=1)) is not None:
+            return True
+    activation = await session.find_one(
+        CAPABILITY_ACTIVATION_STATE_TABLE,
+        Query(AllOf((
+            Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND, "downstream_mcp"),
+            Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, connector_id),
+        )), AllFields(), Unordered(), limit=1),
+    )
+    return activation is not None or bool(await connector_policy_revisions(session, "downstream_mcp", connector_id))
+
+
+async def _require_identity_ownership(session: DatabaseSession, command: AggregateReplacement) -> None:
+    connector_id = command.definition.connector_id
+    current = await session.find_one(
+        CONNECTOR_DEFINITION_TABLE,
+        Query(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, connector_id), AllFields(), Unordered()),
+    )
+    if isinstance(command, ReplaceDownstreamConnectorAggregate):
+        if current is None:
+            raise DownstreamConnectorNotFoundError(connector_id)
+        return
+    if current is not None or await _publication(session, connector_id) is not None:
+        raise DownstreamConnectorConflictError(connector_id)
+    if f"connector:{connector_id}" in (await read_settings_in_session(session)).provider_exposure:
+        raise DownstreamConnectorConflictError(connector_id)
+    if await _has_orphan_configuration(session, connector_id):
+        raise DownstreamConnectorConflictError(connector_id)
+    if await connector_grant_groups(session, connector_id, capabilities="all"):
+        raise DownstreamConnectorConflictError(connector_id)
+
+
 async def _replace_definition(
     session: DatabaseSession,
     command: AggregateReplacement,
     fault: DownstreamConnectorMutationFault,
 ) -> None:
+    await _require_identity_ownership(session, command)
     definition = command.definition
     owner = await session.find_one(
         CONNECTOR_DEFINITION_TABLE,
@@ -370,55 +418,22 @@ async def _replace(
         await _replace_health(session, command, context.fault)
     await _replace_activation(session, command, context.fault)
     if isinstance(command, ReplaceDownstreamConnectorAggregate):
-        await _validate_published_namespace(session, command.native_identities)
+        await _validate_published_namespace(session, frozenset())
     if not isinstance(command.publication, PreservePublication):
         await _replace_publication(session, command, context.fault, context.clock)
 
 
-async def _published_identities(
-    session: DatabaseSession,
-    definition: ConnectorDefinition,
-    native_identities: tuple[PublicToolIdentity, ...],
-    include_candidate: bool,
-) -> list[PublicToolIdentity]:
-    identities = list(native_identities)
-    definitions = await session.find_many(
-        CONNECTOR_DEFINITION_TABLE,
-        Query(filter=NoFilter(), projection=AllFields(), ordering=Unordered()),
-    )
-    for record in definitions:
-        publication = await _publication(session, record.connector_id)
-        candidate = record.connector_id == definition.connector_id
-        if not (include_candidate and candidate) and (publication is None or not publication.published):
-            continue
-        catalog = await find_catalog_record(session, TOOL_CATALOG_TABLE, record.connector_id)
-        if catalog is None:
-            continue
-        current = CONNECTOR_DEFINITION_ADAPTER.validate_python(record.document)
-        snapshot = ToolCatalogSnapshot.model_validate(catalog.snapshot)
-        prefix = definition.tool_name_prefix if candidate else current.tool_name_prefix
-        identities.extend(
-            PublicToolIdentity(
-                connector_id=tool.identity.connector_id,
-                tool_name_prefix=prefix,
-                operation_name=tool.identity.downstream_name,
-            )
-            for tool in snapshot.tools
-        )
-    return identities
-
-
 async def _validate_published_namespace(
-    session: DatabaseSession, native_identities: tuple[PublicToolIdentity, ...]
+    session: DatabaseSession, candidates: frozenset[str]
 ) -> None:
-    identities = list(native_identities)
+    identities: list[PublicToolIdentity] = []
     definitions = await session.find_many(
         CONNECTOR_DEFINITION_TABLE,
         Query(filter=NoFilter(), projection=AllFields(), ordering=Unordered()),
     )
     for record in definitions:
         publication = await _publication(session, record.connector_id)
-        if publication is None or not publication.published:
+        if record.connector_id not in candidates and (publication is None or not publication.published):
             continue
         catalog = await find_catalog_record(session, TOOL_CATALOG_TABLE, record.connector_id)
         if catalog is None:
@@ -459,9 +474,7 @@ async def _publication_revision(
         if catalog is None:
             raise DownstreamConnectorUnavailableError(command.connector_id)
         command.require_capabilities(ToolCatalogSnapshot.model_validate(catalog.snapshot))
-    PublicToolNameValidator().validate_unique(tuple(await _published_identities(
-        session, definition, command.native_identities, True
-    )))
+    await _validate_published_namespace(session, frozenset({command.connector_id}))
     return 1 if current is None else current.revision + 1
 
 
@@ -504,7 +517,6 @@ async def _update_metadata(
     definition = command.apply(CONNECTOR_DEFINITION_ADAPTER.validate_python(row.document))
     replacement = ReplaceDownstreamConnectorAggregate(
         expected_generation=await discovery_generation(session, command.connector_id),
-        native_identities=command.native_identities,
         definition=definition,
         credential=KeepCredential(),
         catalog=KeepCatalog(),
@@ -522,8 +534,15 @@ async def delete_downstream_in_session(
     fault: DownstreamConnectorMutationFault,
 ) -> None:
     await delete_connector_invocation_policies(session, "downstream_mcp", command.connector_id)
+    fault("activation")
+    await session.delete(
+        CAPABILITY_ACTIVATION_STATE_TABLE,
+        DeleteQuery(AllOf((
+            Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND, "downstream_mcp"),
+            Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, command.connector_id),
+        ))),
+    )
     for phase, table, field in (
-        ("activation", CAPABILITY_ACTIVATION_STATE_TABLE, CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID),
         ("personal_tool_policy", PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID),
         ("personal_tool_catalogue", PERSONAL_TOOL_CATALOGUE_TABLE, PERSONAL_TOOL_CATALOGUE_CONNECTOR_ID),
         ("personal_tool_observations", PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID),
@@ -683,7 +702,7 @@ class DownstreamConnectorUnitOfWorkService:
                     TOOL_CATALOG_TABLE,
                     ReplaceToolCatalog(snapshot=command.catalog),
                 )
-            await _validate_published_namespace(session, command.native_identities)
+            await _validate_published_namespace(session, frozenset())
             await _write_health(session, command.health, self._context.fault)
             if command.preserve_activation:
                 await command.require_retained_activation(SessionActivationReader(session, CAPABILITY_ACTIVATION_STATE_TABLE))

@@ -1,11 +1,14 @@
+from base64 import b64encode
 from collections import Counter
+
+import pytest
 from datetime import UTC, datetime
 
 from tests.umbod.rest.mcp_permissions.assignable_support import (
     AdminPermissionHttp,
     read_assignable_targets,
 )
-from tests.support.portable_inventory import http_inventory
+from tests.support.sdk_inventory import http_inventory, tool_capabilities
 from umbod.core.activation import ActivationStatus, CapabilityActivationState, CapabilityRef
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.capabilities import CapabilityKind
@@ -24,13 +27,15 @@ from umbod.core.connectors.downstream_mcp.stores import (
     ReplaceToolCatalog,
     SaveConnectorDefinition,
 )
-from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
-from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
-from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, SHARED_DRAFT_TABLE
-from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
-from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, PortableConnectorSubmission
-from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, MANAGED_TOOL_CATALOG_TABLE
-from umbod.core.identity.portable import portable_permission_id
+from umbod.core.connectors.sdk.managed.capabilities import ManagedCapabilities
+from umbod.core.connectors.sdk.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, SdkConnectorDrafts
+from umbod.core.connectors.sdk.drafts.schema import DRAFT_TABLE, REVISION_TABLE, SHARED_DRAFT_TABLE
+from umbod.core.connectors.sdk.installed.schema import INSTALLATIONS
+from umbod.core.connectors.sdk.managed import DatabaseManagedConnectorStore
+from umbod.core.connectors.sdk.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, SdkConnectorSubmission
+from umbod.core.connectors.sdk.managed.schema import MANAGED_ACTIVE_REVISION_TABLE, MANAGED_CONNECTOR_TABLE, MANAGED_INVENTORY_TABLE
+from umbod.core.connectors.sdk.source import make_source
+from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
@@ -228,44 +233,50 @@ def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
     assert counts.sessions == 5
 
 
-def test_portable_tools_are_assignable_without_reading_publication_or_activation(
-    admin_permission_http: AdminPermissionHttp,
+@pytest.mark.parametrize("icon", ["", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0L1 1"/></svg>'])
+def test_sdk_tools_are_assignable_without_reading_publication_or_activation(
+    admin_permission_http: AdminPermissionHttp, icon: str,
 ) -> None:
     client, _, factories, counts = admin_permission_http
     database = factories.persistence_runtime.database
     store = DatabaseManagedConnectorStore(database)
     author = DraftAuthor("https://issuer.example", "submitter")
-    drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
-    revision = client.portal.call(drafts.create, AdministratorDraftAuthor(author), "greeting")
-    receipt = client.portal.call(store.submit, PortableConnectorSubmission(
+    drafts = SdkConnectorDrafts(DatabaseDraftStore(database))
+    source = make_source("greeting", {"icon.svg": icon} if icon else {})
+    revision = client.portal.call(drafts.create, AdministratorDraftAuthor(author), source)
+    receipt = client.portal.call(store.submit, SdkConnectorSubmission(
         revision,
         "validation-profile",
         InactiveConnectorSnapshot(
             declared_connector_id="greeting", display_name="Greeting", description="Returns a greeting.",
             capability_description="Greet the caller",
             configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
-            tools=tuple(
-                PortableToolDescription(operation_name=key, description=key, input_schema={})
-                for key in ("hallo_world", "hello_world")
+            capabilities=ManagedCapabilities(
+                tools=tuple(tool_capabilities(key, key, {}).tools[0] for key in ("hallo_world", "hello_world")),
+                prompts=(), resources=(), connection_test="", connection_test_target="",
             ),
             targets=http_inventory(),
         ),
         submitted_by=author,
     ))
     assert isinstance(receipt, ManagedConnectorReceipt)
-    permission_id = portable_permission_id(receipt.connector_id)
+    permission_id = sdk_permission_id(receipt.connector_id)
 
     targets = read_assignable_targets(client, counts)
 
     assert targets.model_dump() == {
-        "connectors": [{"connector_id": permission_id, "display_name": "Greeting", "icon_url": ""}],
+        "connectors": [{
+            "connector_id": permission_id, "display_name": "Greeting",
+            "icon_url": "data:image/svg+xml;base64," + b64encode(icon.encode()).decode() if icon else "",
+        }],
         "capabilities": [
-            {"connector_id": permission_id, "capability_kind": "tool", "capability_key": key, "display_name": key}
-            for key in ("hallo_world", "hello_world")
+            {"connector_id": permission_id, "capability_kind": "tool", "capability_key": key, "display_name": label}
+            for key, label in (("hallo_world", "Hallo world"), ("hello_world", "Hello world"))
         ],
     }
     assert counts.reads == Counter({
         CONNECTOR_DEFINITION_TABLE.name: 1,
-        MANAGED_CONNECTOR_TABLE.name: 1, MANAGED_TOOL_CATALOG_TABLE.name: 1,
-        DRAFT_TABLE.name: 1, SHARED_DRAFT_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1, MANAGED_INVENTORY_TABLE.name: 1,
+        DRAFT_TABLE.name: 1, SHARED_DRAFT_TABLE.name: 1, INSTALLATIONS.name: 1,
+        MANAGED_ACTIVE_REVISION_TABLE.name: 1, REVISION_TABLE.name: 1,
     })

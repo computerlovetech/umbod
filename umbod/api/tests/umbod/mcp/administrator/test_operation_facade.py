@@ -31,7 +31,7 @@ def _services() -> AdministratorServices:
     return AdministratorServices(
         discovery=AsyncMock(), inspection=AsyncMock(), changes=AsyncMock(), groups=AsyncMock(),
         provider_group_mappings=AsyncMock(),
-        membership_claim="admin_membership", portable=AsyncMock(), personal=AsyncMock(),
+        membership_claim="admin_membership", sdk=AsyncMock(), personal=AsyncMock(),
         internal=AsyncMock(), setup=AsyncMock(), bindings=AsyncMock(), deletion=AsyncMock(),
         downstream=AsyncMock(), publication=AsyncMock(), grants=AsyncMock(), skill_sources=AsyncMock(), list_github_app_connections=AsyncMock(),
     )
@@ -69,8 +69,8 @@ async def test_facade_schema_and_result_round_trip(
             "read_connector_configuration",
             "check_connector_connectivity",
             "read_connector_authentication_status",
-            "read_portable_revision_status",
-            "inspect_portable_revision",
+            "read_sdk_revision_status",
+            "inspect_sdk_revision",
             "read_group_permissions",
             "read_group_grants",
             "read_provider_group_mappings",
@@ -134,7 +134,7 @@ async def test_publication_readback_failure_leaves_operation_state_unknown(
     facade = AdministratorOperationFacade(replace(_services(), publication=publication))
     request = TypeAdapter(ApplyOperation).validate_python({
         "operation": "set_connector_publication",
-        "connector": {"connector_kind": "native", "connector_id": "operations"},
+        "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"},
         "publication_state": "unpublished",
     })
     with operation_progress_context() as progress, pytest.raises(RuntimeError, match="readback unavailable"):
@@ -271,7 +271,7 @@ async def test_connector_rejection_references_nested_input(
     service.read_connector_configuration.return_value = rejection
     service.update_connector_configuration.return_value = rejection
     facade = AdministratorOperationFacade(replace(_services(), inspection=service, changes=service))
-    connector = {"connector_kind": "native", "connector_id": "missing"}
+    connector = {"connector_kind": "downstream_mcp", "connector_id": "missing"}
 
     with operation_progress_context() as progress:
         if is_write:

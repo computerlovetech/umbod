@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -8,7 +8,6 @@ from fastmcp.apps import UI_EXTENSION_ID, UI_MIME_TYPE
 from fastmcp.server.dependencies import get_context
 from fastmcp.utilities.authorization import AuthContext
 
-from umbod.mcp.portable_drafts import PortableDraftAccess
 from umbod.review_descriptors import SUPPORTED_REVIEWS, ReviewDescriptor
 from umbod.standalone_assets import standalone_asset
 
@@ -45,7 +44,7 @@ def setup_app_available() -> bool:
 
 
 def register_setup_app(
-    server: FastMCP, access: PortableDraftAccess, delivery: "ReviewDelivery", administrator_authorized: Callable[[], bool],
+    server: FastMCP, authorize_setup: Callable[[AuthContext], Awaitable[bool]], delivery: "ReviewDelivery", administrator_authorized: Callable[[], bool],
 ) -> Callable[[], bool]:
     def trusted_host() -> bool:
         return administrator_authorized() and delivery.trusted_app_host(get_context())
@@ -54,12 +53,12 @@ def register_setup_app(
         return trusted_host() and review_app_available(*SUPPORTED_REVIEWS)
 
     async def authorized(context: AuthContext) -> bool:
-        return setup_app_available() and (review_access() or await access.authorize_resource(context))
+        return setup_app_available() and (review_access() or await authorize_setup(context))
 
     @server.resource(
         SETUP_APP_URI, name="connector_setup_app", title="Administrator review",
         description=(
-            "Review portable settings, personal OAuth, provider group mapping resets or deletion of portable HTTP "
+            "Review SDK settings, personal OAuth, provider group mapping resets or deletion of SDK HTTP "
             "bindings, skill sources, shared namespaces, groups or connectors before explicitly approving a change."
         ),
         mime_type=UI_MIME_TYPE, auth=authorized,

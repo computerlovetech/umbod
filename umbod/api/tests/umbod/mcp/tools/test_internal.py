@@ -9,15 +9,13 @@ from fastmcp.tools import InputRequiredToolResult, ToolResult
 from mcp.types import InputRequiredResult
 
 from tests.support.signals import InMemorySignalFailureHandler
-from umbod.core.connectors.native.runtime.tools import ConcreteConnectorToolMapping
 from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposure
-from umbod_sdk.connectors.plugin_api import UploadedFile
 from umbod.mcp.connector_scope import reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolInvocationCompleted
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.exposure import DirectToolExposure, ProviderRouting
 from umbod.mcp.tools.gateway.composition import install_tool_exposure
-from umbod.mcp.public_tools import diagnostics_provider, filesystem_provider, install_public_tool_exposure
+from umbod.mcp.public_tools import diagnostics_provider, filesystem_provider
 from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
 
 
@@ -33,25 +31,22 @@ def publisher(completions: list[McpToolInvocationCompleted]) -> McpInvocationPub
     return McpInvocationPublisher(signals)
 
 
-def test_uploaded_file_connector_stays_direct_when_dynamic_connectors_inherit_mode(
+def test_managed_uploads_stay_direct_across_exposure_updates_until_withdrawn(
     publisher: McpInvocationPublisher,
 ) -> None:
-    def upload(file: UploadedFile) -> str:
-        return file.filename
-
-    mapping = ConcreteConnectorToolMapping(
-        connector_id="files", operation_name="upload", description="Upload", operation=upload, parameters={},
-    )
-    runtime = install_public_tool_exposure(FastMCP(), publisher, {}, (mapping,), 5, connector_mode="deferred")
-    assert runtime.routing.resolve("files", "upload").mode == "direct"
+    runtime = install_tool_exposure(FastMCP(), publisher, {}, timeout_seconds=5, connector_mode="deferred")
+    runtime.routing.replace_managed_direct(frozenset({"sdk:files"}))
+    assert runtime.routing.resolve("sdk:files", "upload").mode == "direct"
     assert runtime.routing.resolve("new-downstream", "read").mode == "deferred"
     runtime.replace_exposure({
-        "connector:files": ProviderExposure(mode="deferred", groups={"members": Exposure(mode="code_mode")}),
+        "connector:sdk:files": ProviderExposure(mode="deferred", groups={"members": Exposure(mode="code_mode")}),
     })
-    assert not runtime.routing.searchable("connector:files")
-    assert runtime.routing.resolve("files", "other").mode == "direct"
-    assert runtime.routing.resolve("portable:new", "read").mode == "deferred"
+    assert not runtime.routing.searchable("connector:sdk:files")
+    assert runtime.routing.resolve("sdk:files", "other").mode == "direct"
+    assert runtime.routing.resolve("sdk:new", "read").mode == "deferred"
     assert runtime.routing.gateways == {"search_tools", "execute_tool"}
+    runtime.routing.replace_managed_direct(frozenset())
+    assert runtime.routing.searchable("connector:sdk:files")
 
 
 async def _browse(path: str) -> ToolResult:
@@ -72,7 +67,7 @@ async def test_gateway_routes_and_refreshes_without_connector_registration(publi
     server.add_provider(filesystem)
     runtime = install_tool_exposure(
         server, publisher, {"internal:filesystem": ProviderExposure(mode="deferred")},
-        direct_only=frozenset(), tool_identities={}, timeout_seconds=5, connector_mode="direct",
+        timeout_seconds=5, connector_mode="direct",
     )
     runtime.add_gateway_provider(filesystem_provider(server, filesystem, runtime.routing.searchable))
 
@@ -102,8 +97,8 @@ async def test_independent_providers_only_claim_and_execute_their_own_tools(publ
         _browse, name="diagnose", description="Inspect behaviour", auth=_allowed,
     )
     diagnostics_policy = {"internal:agent-behaviour": ProviderExposure(mode="code_mode")}
-    runtime = install_public_tool_exposure(
-        server, publisher, {**diagnostics_policy, "internal:filesystem": ProviderExposure(mode="deferred")}, (), 5, connector_mode="direct",
+    runtime = install_tool_exposure(
+        server, publisher, {**diagnostics_policy, "internal:filesystem": ProviderExposure(mode="deferred")}, timeout_seconds=5, connector_mode="direct",
     )
     filesystem = filesystem_provider(server, server.local_provider, runtime.routing.searchable)
     diagnostics = diagnostics_provider(server, runtime.routing.searchable)
@@ -136,8 +131,8 @@ async def test_direct_visibility_follows_registration_not_tool_name(publisher: M
         _browse, name="renamed_browse", description="Browse", auth=_allowed,
     )
     registrar.register(_browse, name="filesystem_browse", description="Infrastructure", auth=_allowed)
-    routing = ProviderRouting(server, {"internal:filesystem": ProviderExposure(mode="deferred")}, connector_mode="direct", direct_only=frozenset())
-    server.add_transform(DirectToolExposure(routing, {}))
+    routing = ProviderRouting(server, {"internal:filesystem": ProviderExposure(mode="deferred")}, connector_mode="direct")
+    server.add_transform(DirectToolExposure(routing))
     assert [tool.name for tool in await server.list_tools()] == ["filesystem_browse"]
 
 
@@ -210,8 +205,8 @@ async def test_gateway_skips_only_direct_routing_not_server_visibility(publisher
         _browse, name="filesystem_browse", description="Browse", auth=_allowed,
     )
     server.add_provider(filesystem)
-    routing = ProviderRouting(server, {"internal:filesystem": ProviderExposure(mode="deferred")}, connector_mode="direct", direct_only=frozenset())
-    server.add_transform(DirectToolExposure(routing, {}))
+    routing = ProviderRouting(server, {"internal:filesystem": ProviderExposure(mode="deferred")}, connector_mode="direct")
+    server.add_transform(DirectToolExposure(routing))
     provider = filesystem_provider(server, filesystem, lambda key: key in {"internal:filesystem"})
     assert not await server.list_tools()
     assert await provider.owns_tool("filesystem_browse")

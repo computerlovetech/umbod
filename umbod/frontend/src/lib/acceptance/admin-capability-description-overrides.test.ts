@@ -4,11 +4,8 @@ import { readFileSync } from 'node:fs';
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 describe('shared capability description override UI', () => {
-  test.each([
-    ['native catalog', '../components/admin/connectors/ConnectorList.svelte'],
-    ['downstream workspace', '../components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte'],
-  ])('uses a separate capability description menu action and modal in %s', (_label, path) => {
-    const text = source(path);
+  test('uses a separate capability description menu action and modal in the downstream workspace', (): void => {
+    const text = source('../components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte');
     expect(text).toContain('Edit capability description');
     expect(text).toContain('CapabilityDescriptionOverrideModal');
     expect(text).not.toContain('<CapabilityDescriptionOverrideForm');

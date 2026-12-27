@@ -3,7 +3,6 @@ import { agentDiagnosticsHref, matchedPathname, skillSourcesHref, systemSettings
 
 type AdminShellPresentation = {
   activeItem: 'connectors' | 'skillSources' | 'access' | 'agentDiagnostics' | 'systemSettings';
-  contentWidth: 'default' | 'wide';
   navigationScope?: string;
   contentScrollScope: string;
 };
@@ -11,19 +10,16 @@ type AdminShellPresentation = {
 export function adminShellPresentation(urlPathname: string): AdminShellPresentation {
   const pathname = matchedPathname(urlPathname);
   if (pathname === accessPaths.groups || pathname.startsWith(`${accessPaths.groups}/`)) {
-    return { activeItem: 'access', contentWidth: 'wide', navigationScope: accessPaths.groups, contentScrollScope: 'access' };
+    return { activeItem: 'access', navigationScope: accessPaths.groups, contentScrollScope: 'access' };
   }
   if (pathname === agentDiagnosticsHref) {
-    return { activeItem: 'agentDiagnostics', contentWidth: 'wide', contentScrollScope: 'agent-diagnostics' };
+    return { activeItem: 'agentDiagnostics', contentScrollScope: 'agent-diagnostics' };
   }
   if (pathname === skillSourcesHref) {
-    return { activeItem: 'skillSources', contentWidth: 'wide', contentScrollScope: 'skill-sources' };
+    return { activeItem: 'skillSources', contentScrollScope: 'skill-sources' };
   }
   if (pathname === systemSettingsHref) {
-    return { activeItem: 'systemSettings', contentWidth: 'wide', contentScrollScope: 'system-settings' };
+    return { activeItem: 'systemSettings', contentScrollScope: 'system-settings' };
   }
-  const standaloneConnectorPage = /^\/admin\/connectors\/[^/]+\/configuration$/.test(pathname);
-  return standaloneConnectorPage
-    ? { activeItem: 'connectors', contentWidth: 'default', contentScrollScope: 'standalone-connector' }
-    : { activeItem: 'connectors', contentWidth: 'wide', contentScrollScope: 'connector-inventory' };
+  return { activeItem: 'connectors', contentScrollScope: 'connector-inventory' };
 }

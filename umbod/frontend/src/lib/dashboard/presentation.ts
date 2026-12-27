@@ -1,8 +1,7 @@
 import type { CatalogueConnector } from './domain/schemas';
 
 export const connectorKindLabels: Record<CatalogueConnector['kind'], string> = {
-  native: 'Native',
-  portable: 'Portable',
+  sdk: 'SDK',
   downstream_mcp: 'MCP server'
 };
 

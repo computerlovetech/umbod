@@ -4,11 +4,6 @@ from umbod.mcp.tools.errors import BuiltinToolRejected
 
 
 _REJECTION_DETAILS: dict[str, ToolErrorDetails] = {
-    "portable_tool_not_found": ToolErrorDetails(
-        code="portable_tool_not_found",
-        message="Inspect the connector and use its exact tool capability keys.",
-        issues=(),
-    ),
     "connector_not_found": ToolErrorDetails(
         code="connector_not_found",
         message="The connector was not found.",
@@ -53,6 +48,11 @@ _REJECTION_DETAILS: dict[str, ToolErrorDetails] = {
     "deployment_default_required": ToolErrorDetails(
         code="deployment_default_required",
         message="Keep the deployment mode from read_connector_configuration and change only group overrides.",
+        issues=(),
+    ),
+    "group_instance_changed": ToolErrorDetails(
+        code="group_instance_changed",
+        message="The group registration changed. Read group grants again and use the current instance_id.",
         issues=(),
     ),
     "unknown_group": ToolErrorDetails(

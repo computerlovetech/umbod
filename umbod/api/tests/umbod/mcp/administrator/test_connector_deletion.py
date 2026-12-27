@@ -15,7 +15,6 @@ from umbod.core.connectors.downstream_mcp.stores import (
 )
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.hosting.servers.administrator import build_administrator_mcp
-from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from .test_group_operations import CREATE, GROUP_ID, provision_operations_tools
@@ -80,8 +79,7 @@ async def test_legacy_backchannel_never_offers_a_browser_after_dispatch(
         return {"value": "not a boolean" if decision == "invalid" else True}
 
     try:
-        runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
-        server = await build_administrator_mcp(settings, runtime, persistence, telemetry=telemetry)
+        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry)
         await register_downstream(persistence.database)
         token = await server.auth.verify_token(settings.mcp.test_bearer_token)
         with auth_context_var.set(AuthenticatedUser(token)):
@@ -274,21 +272,21 @@ async def test_deletion_rejects_unauthorized_or_forged_requests_without_promptin
     ):
         binding = {
             "operation": "update_connector_configuration",
-            "connector": {"connector_kind": "portable", "connector_id": f"portable:{uuid4()}"},
-            "delete_portable_target_binding": {
+            "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{uuid4()}"},
+            "delete_sdk_target_binding": {
                 "expected_active_revision_id": str(uuid4()), "expected_binding_version": str(uuid4()),
                 "target": {"kind": "http", "target_id": "api"},
             },
         }
         requests = [
             {**binding, "approved": True},
-            {**binding, "delete_portable_target_binding": {
-                **binding["delete_portable_target_binding"], "target": {"kind": "http", "target_id": "api", "bearer_token": "invalid"},
+            {**binding, "delete_sdk_target_binding": {
+                **binding["delete_sdk_target_binding"], "target": {"kind": "http", "target_id": "api", "bearer_token": "invalid"},
             }},
             {**binding, "desired_state": {}},
             {**binding, "proposal": {}},
             {**DELETE, "approved": True},
-            {**DELETE, "connector": {**DOWNSTREAM, "connector_kind": "native"}},
+            {**DELETE, "connector": {**DOWNSTREAM, "connector_kind": "sdk"}},
             {**DELETE, "connector": {**DOWNSTREAM, "endpoint_url": "https://invalid.example"}},
         ] if administrator else [
             DELETE, binding,

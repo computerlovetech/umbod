@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -80,7 +79,7 @@ def _configure(client: TestClient) -> str:
 
 
 def _app(settings: AppConfig, reader: RecordedSkillReader) -> FastAPI:
-    app = create_app(settings, [])
+    app = create_app(settings)
     admin = next(
         route.app
         for route in app.routes
@@ -100,10 +99,7 @@ def _app(settings: AppConfig, reader: RecordedSkillReader) -> FastAPI:
 
 
 @pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},

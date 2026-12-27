@@ -7,7 +7,7 @@
   },
   {
     "name": "admin-mcp-provider-selection",
-    "path": "api/src/umbod/mcp/portable_drafts.py",
+    "path": "api/src/umbod/mcp/sdk_drafts.py",
     "source": "from fastmcp.server.auth.providers.google import GoogleProvider\nallowed = isinstance(server.auth, GoogleProvider)\n",
     "expected": {"python.admin-mcp.host-independent-imports": {"1": 1}, "python.admin-mcp.no-deployment-selection": {"2": 1}}
   },
@@ -25,14 +25,14 @@
   },
   {
     "name": "admin-mcp-browser-handoff",
-    "path": "api/src/umbod/rest/connectors/portable/setup_dependencies.py",
+    "path": "api/src/umbod/rest/connectors/sdk/setup_dependencies.py",
     "source": "allowed = config.mcp.packaged_local_mode and local_development_identity_enabled(config)\n",
     "expected": {}
   },
   {
     "name": "admin-mcp-partial-registration-after-early-return",
     "path": "api/src/umbod/mcp/administrator/composition.py",
-    "source": "def compose(server: Server) -> None:\n    register_administrator_operation_tools(server)\n    if server.auth is None:\n        return None\n    register_portable_drafts(server)\n",
+    "source": "def compose(server: Server) -> None:\n    register_administrator_operation_tools(server)\n    if server.auth is None:\n        return None\n    register_sdk_drafts(server)\n",
     "expected": {"python.admin-mcp.unconditional-registration": {"5": 1}}
   },
   {
@@ -224,7 +224,7 @@
   },
   {
     "name": "existing-native-fastmcp-adapter",
-    "path": "api/src/umbod/infrastructure/mcp_client/shared_connection.py",
+    "path": "api/src/umbod/infrastructure/mcp/client/shared_connection.py",
     "source": "import httpx2\n",
     "expected": {}
   },
@@ -394,14 +394,14 @@
   },
   {
     "name": "pydantic-model-proxy-existing-nullable-contract",
-    "path": "api/src/umbod/core/connectors/native/models.py",
-    "source": "from umbod.proxies import Model\n\nclass ConnectorExtension(Model):\n    package: str | None = None\n    channel: str | None = None\n\nclass PackageMetadata(Model):\n    package: str | None = None\n",
+    "path": "api/src/umbod/rest/system/schemas.py",
+    "source": "from umbod.proxies import Model\n\nclass EventListQuery(Model):\n    event_type: list[str] | None = None\n    channel: str | None = None\n\nclass OtherQuery(Model):\n    event_type: list[str] | None = None\n",
     "expected": {"python.pydantic.none-type-field.legacy-boundaries": {"5": 1, "8": 1}}
   },
   {
     "name": "pydantic-model-proxy-legacy-contract-is-path-scoped",
-    "path": "api/src/umbod/core/connectors/another/models.py",
-    "source": "from umbod.proxies import Model\n\nclass ConnectorExtension(Model):\n    package: str | None = None\n",
+    "path": "api/src/umbod/rest/connectors/schemas.py",
+    "source": "from umbod.proxies import Model\n\nclass EventListQuery(Model):\n    event_type: list[str] | None = None\n",
     "expected": {"python.pydantic.none-type-field": {"4": 1}}
   },
   {
@@ -481,26 +481,32 @@
     }
   },
   {
-    "name": "hosting-legacy-signatures",
+    "name": "hosting-production-signatures",
     "path": "api/src/umbod/hosting/applications.py",
-    "source": "from typing import Optional, Sequence\nfrom fastapi import FastAPI\nfrom starlette.applications import Starlette\nfrom fastmcp import FastMCP\nfrom umbod.hosting.contracts import AppConfig, ConnectorRegistration, InMemoryGroupConnectorToolPermissions, JwtVerifier, MCPAuthProvider, McpToolInvocationLogSink, OAuthService\nfrom umbod.core.connectors.native.runtime import ConnectorRuntime\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.settings import MCPAppSettings\nfrom umbod.mcp.public_app import RuntimeStateArgument\n\ndef create_rest_app(settings: AppConfig, *, connector_registrations: Optional[Sequence[ConnectorRegistration]], admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], **user_authentication: object) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_app(settings: AppConfig, *, auth_provider: Optional[MCPAuthProvider], group_permission_runtime_state: Optional[InMemoryGroupConnectorToolPermissions], invocation_log_sink: Optional[McpToolInvocationLogSink]) -> Starlette:\n    raise NotImplementedError\n\ndef create_rest_application(settings: AppConfig, value: str | None) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_application(settings: AppConfig, value: str | None) -> Starlette:\n    raise NotImplementedError",
+    "source": "from typing import Optional\nfrom fastapi import FastAPI\nfrom starlette.applications import Starlette\nfrom umbod.hosting.contracts import AppConfig, InMemoryGroupConnectorToolPermissions, JwtVerifier, MCPAuthProvider, McpToolInvocationLogSink, OAuthService\n\ndef create_rest_app(settings: AppConfig, *, admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], **user_authentication: object) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_app(settings: AppConfig, *, auth_provider: Optional[MCPAuthProvider], group_permission_runtime_state: Optional[InMemoryGroupConnectorToolPermissions], invocation_log_sink: Optional[McpToolInvocationLogSink]) -> Starlette:\n    raise NotImplementedError\n\ndef create_rest_application(settings: AppConfig, value: str | None) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_application(settings: AppConfig, value: str | None) -> Starlette:\n    raise NotImplementedError",
     "expected": {
       "python.function-argument-none-type.hosting-boundary": {
-        "17": 1,
-        "20": 1
+        "12": 1,
+        "15": 1
       }
     }
   },
   {
     "name": "hosting-new-optional-parameters",
     "path": "api/src/umbod/hosting/applications.py",
-    "source": "from typing import Optional, Sequence\nfrom fastapi import FastAPI\nfrom starlette.applications import Starlette\nfrom fastmcp import FastMCP\nfrom umbod.hosting.contracts import AppConfig, ConnectorRegistration, InMemoryGroupConnectorToolPermissions, JwtVerifier, MCPAuthProvider, McpToolInvocationLogSink, OAuthService\nfrom umbod.core.connectors.native.runtime import ConnectorRuntime\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.settings import MCPAppSettings\nfrom umbod.mcp.public_app import RuntimeStateArgument\n\ndef create_rest_app(settings: AppConfig, *, connector_registrations: Optional[Sequence[ConnectorRegistration]], admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], new_option: str | None, **user_authentication: object) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_app(settings: AppConfig, *, auth_provider: Optional[MCPAuthProvider], group_permission_runtime_state: Optional[InMemoryGroupConnectorToolPermissions], invocation_log_sink: Optional[McpToolInvocationLogSink], new_option: str | None) -> Starlette:\n    raise NotImplementedError",
+    "source": "from typing import Optional\nfrom fastapi import FastAPI\nfrom starlette.applications import Starlette\nfrom umbod.hosting.contracts import AppConfig, InMemoryGroupConnectorToolPermissions, JwtVerifier, MCPAuthProvider, McpToolInvocationLogSink, OAuthService\n\ndef create_rest_app(settings: AppConfig, *, admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], new_option: str | None, **user_authentication: object) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_app(settings: AppConfig, *, auth_provider: Optional[MCPAuthProvider], group_permission_runtime_state: Optional[InMemoryGroupConnectorToolPermissions], invocation_log_sink: Optional[McpToolInvocationLogSink], new_option: str | None) -> Starlette:\n    raise NotImplementedError",
     "expected": {
       "python.function-argument-none-type.hosting-boundary": {
-        "11": 4,
-        "14": 4
+        "6": 3,
+        "9": 4
       }
     }
+  },
+  {
+    "name": "hosting-retired-registration-argument",
+    "path": "api/src/umbod/hosting/applications.py",
+    "source": "def create_rest_app(settings: AppConfig, *, connector_registrations: Optional[Sequence[ConnectorRegistration]], admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], **user_authentication: object) -> FastAPI:\n    raise NotImplementedError",
+    "expected": {"python.function-argument-none-type.hosting-boundary": {"1": 3}}
   },
   {
     "name": "hosting-different-signatures",
@@ -514,11 +520,11 @@
     }
   },
   {
-    "name": "legacy-build-mcp-production-imports",
-    "source": "from fastmcp import FastMCP\nfrom umbod.core.connectors.native.runtime import ConnectorRuntime\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.auth.factory import MCPAuthProvider\nfrom umbod.mcp.settings import MCPAppSettings\nfrom umbod.mcp.public_app import RuntimeStateArgument\n\nasync def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument) -> FastMCP:\n    raise NotImplementedError\n\nasync def build_mcp_new(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument) -> FastMCP:\n    raise NotImplementedError\n",
+    "name": "build-mcp-production-imports",
+    "source": "from fastmcp import FastMCP\nfrom umbod.core.permissions import InMemoryGroupConnectorToolPermissions\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.auth.factory import MCPAuthProvider\nfrom umbod.mcp.settings import MCPAppSettings\n\nasync def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, persistence_runtime: PersistenceRuntime, group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None) -> FastMCP:\n    raise NotImplementedError\n\nasync def build_mcp_new(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, persistence_runtime: PersistenceRuntime, group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None) -> FastMCP:\n    raise NotImplementedError\n",
     "expected": {
       "python.function-argument-none-type.mcp-boundary": {
-        "11": 1
+        "10": 2
       }
     },
     "path": "api/src/umbod/mcp/public_app.py"
@@ -619,12 +625,18 @@
   {
     "name": "mcp-new-optional-parameters",
     "path": "api/src/umbod/mcp/public_app.py",
-    "source": "from typing import Optional, Sequence\nfrom fastapi import FastAPI\nfrom starlette.applications import Starlette\nfrom fastmcp import FastMCP\nfrom umbod.hosting.contracts import AppConfig, ConnectorRegistration, InMemoryGroupConnectorToolPermissions, JwtVerifier, MCPAuthProvider, McpToolInvocationLogSink, OAuthService\nfrom umbod.core.connectors.native.runtime import ConnectorRuntime\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.settings import MCPAppSettings\nfrom umbod.mcp.public_app import RuntimeStateArgument\n\nasync def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument, new_option: str | None) -> FastMCP:\n    raise NotImplementedError\n",
+    "source": "from fastmcp import FastMCP\nfrom umbod.core.permissions import InMemoryGroupConnectorToolPermissions\nfrom umbod.mcp.auth.factory import MCPAuthProvider\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.settings import MCPAppSettings\n\nasync def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, persistence_runtime: PersistenceRuntime, group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None, new_option: str | None) -> FastMCP:\n    raise NotImplementedError\n",
     "expected": {
       "python.function-argument-none-type.mcp-boundary": {
-        "11": 2
+        "7": 3
       }
     }
+  },
+  {
+    "name": "mcp-retired-runtime-arguments",
+    "path": "api/src/umbod/mcp/public_app.py",
+    "source": "async def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument) -> FastMCP:\n    raise NotImplementedError\n",
+    "expected": {"python.function-argument-none-type.mcp-boundary": {"1": 1}}
   },
   {
     "name": "mcp-different-signatures",
@@ -638,25 +650,25 @@
   },
   {
     "name": "hosting-duplicate-names-outside-boundaries",
-    "source": "from typing import Optional, Sequence\nfrom fastapi import FastAPI\nfrom starlette.applications import Starlette\nfrom fastmcp import FastMCP\nfrom umbod.hosting.contracts import AppConfig, ConnectorRegistration, InMemoryGroupConnectorToolPermissions, JwtVerifier, MCPAuthProvider, McpToolInvocationLogSink, OAuthService\nfrom umbod.core.connectors.native.runtime import ConnectorRuntime\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.settings import MCPAppSettings\nfrom umbod.mcp.public_app import RuntimeStateArgument\n\ndef create_rest_app(settings: AppConfig, *, connector_registrations: Optional[Sequence[ConnectorRegistration]], admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], **user_authentication: object) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_app(settings: AppConfig, *, auth_provider: Optional[MCPAuthProvider], group_permission_runtime_state: Optional[InMemoryGroupConnectorToolPermissions], invocation_log_sink: Optional[McpToolInvocationLogSink]) -> Starlette:\n    raise NotImplementedError\n\nasync def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument) -> FastMCP:\n    raise NotImplementedError\n\ndef create_rest_application(settings: AppConfig, value: str | None) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_application(settings: AppConfig, value: str | None) -> Starlette:\n    raise NotImplementedError\n\nasync def build_mcp_application(settings: MCPAppSettings, value: str | None) -> FastMCP:\n    raise NotImplementedError\n",
+    "source": "from typing import Optional\nfrom fastapi import FastAPI\nfrom starlette.applications import Starlette\nfrom fastmcp import FastMCP\nfrom umbod.hosting.contracts import AppConfig, InMemoryGroupConnectorToolPermissions, JwtVerifier, MCPAuthProvider, McpToolInvocationLogSink, OAuthService\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.settings import MCPAppSettings\n\ndef create_rest_app(settings: AppConfig, *, admin_verifier: Optional[JwtVerifier], oauth_service: Optional[OAuthService], **user_authentication: object) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_app(settings: AppConfig, *, auth_provider: Optional[MCPAuthProvider], group_permission_runtime_state: Optional[InMemoryGroupConnectorToolPermissions], invocation_log_sink: Optional[McpToolInvocationLogSink]) -> Starlette:\n    raise NotImplementedError\n\nasync def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, persistence_runtime: PersistenceRuntime, group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None) -> FastMCP:\n    raise NotImplementedError\n\ndef create_rest_application(settings: AppConfig, value: str | None) -> FastAPI:\n    raise NotImplementedError\n\nasync def create_mcp_application(settings: AppConfig, value: str | None) -> Starlette:\n    raise NotImplementedError\n\nasync def build_mcp_application(settings: MCPAppSettings, value: str | None) -> FastMCP:\n    raise NotImplementedError\n",
     "expected": {
       "python.function-argument-none-type": {
-        "11": 3,
-        "14": 3,
-        "17": 1,
-        "20": 1,
-        "23": 1,
-        "26": 1
+        "9": 2,
+        "12": 3,
+        "15": 2,
+        "18": 1,
+        "21": 1,
+        "24": 1
       }
     }
   },
   {
     "name": "mcp-duplicate-name-outside-boundary",
-    "source": "from fastmcp import FastMCP\nfrom umbod.core.connectors.native.runtime import ConnectorRuntime\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.auth.factory import MCPAuthProvider\nfrom umbod.mcp.settings import MCPAppSettings\nfrom umbod.mcp.public_app import RuntimeStateArgument\n\nasync def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument) -> FastMCP:\n    raise NotImplementedError\n\nasync def build_mcp_new(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument) -> FastMCP:\n    raise NotImplementedError\n",
+    "source": "from fastmcp import FastMCP\nfrom umbod.core.permissions import InMemoryGroupConnectorToolPermissions\nfrom umbod.core.persistence import PersistenceRuntime\nfrom umbod.mcp.auth.factory import MCPAuthProvider\nfrom umbod.mcp.settings import MCPAppSettings\n\nasync def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, persistence_runtime: PersistenceRuntime, group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None) -> FastMCP:\n    raise NotImplementedError\n\nasync def build_mcp_new(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, persistence_runtime: PersistenceRuntime, group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None) -> FastMCP:\n    raise NotImplementedError\n",
     "expected": {
       "python.function-argument-none-type": {
-        "8": 1,
-        "11": 1
+        "7": 2,
+        "10": 2
       }
     }
   }

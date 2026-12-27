@@ -1,4 +1,3 @@
-from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.infrastructure.persistence.inmemory.database import InMemoryDatabase
@@ -78,17 +77,22 @@ async def test_sqlite_runtime_reports_inaccessible_database_as_startup_failure(t
 
 
 @pytest.mark.asyncio
-async def test_sqlite_runtime_readiness_owns_configuration_and_permissions(sqlite_runtime: PersistenceRuntime) -> None:
-    from umbod.core.configuration import EncryptedConnectorConfiguration
+async def test_sqlite_runtime_readiness_owns_credentials_and_permissions(sqlite_runtime: PersistenceRuntime) -> None:
+    from pydantic import SecretStr
     from tests.support.connector_permissions import permission_grants
+    from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
+    from umbod.core.connectors.downstream_mcp.models import StaticBearerCredentialState
+    from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, SaveCredential
+
     runtime = sqlite_runtime
     await runtime.readiness.ensure_ready()
-    configuration_store = await create_encrypted_connector_configuration_store(runtime.database)
+    stores = await create_downstream_mcp_stores_for_test("credential-key", runtime.database)
     permission_store = await create_group_permission_store(runtime.database)
-    await configuration_store.save_encrypted_configuration(EncryptedConnectorConfiguration(connector_id='slack', ciphertext='encrypted'))
-    await permission_store.update_group_permissions(permission_grants('engineering', ('slack',), ()))
-    assert await configuration_store.get_encrypted_configuration('slack') is not None
-    assert (await permission_store.list_group_permissions('engineering')).connector_ids == ('slack',)
+    credential = StaticBearerCredentialState(connector_id="shared", bearer_token=SecretStr("private"))
+    await stores.credentials.save(SaveCredential(credential=credential))
+    await permission_store.update_group_permissions(permission_grants("engineering", ("shared",), ()))
+    assert await stores.credentials.get(ConnectorIdQuery(connector_id="shared")) == CredentialFound(credential=credential)
+    assert (await permission_store.list_group_permissions("engineering")).connector_ids == ("shared",)
     summaries = await permission_store.list_group_identifiers()
     assert any((summary.group_id == 'engineering' for summary in summaries))
 

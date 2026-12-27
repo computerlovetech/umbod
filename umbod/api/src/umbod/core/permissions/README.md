@@ -7,10 +7,10 @@ description: Group permission contracts, assignable target policies and persiste
 # Files
 
 - [__init__.py](./__init__.py) — Public permission exports.
-- [composition.py](./composition.py) — Native, downstream and portable permission catalogs and direct-only connector restrictions shared by REST and MCP.
+- [composition.py](./composition.py) — Downstream and SDK permission catalogs and direct-only connector restrictions shared by REST and MCP.
 - [catalog.py](./catalog.py) — Assignable target composition.
-- [portable.py](./portable.py) — Staging grants for pinned portable tools independently of their availability.
-- [domain.py](./domain.py) — Permission targets, grants and change requests.
+- [sdk.py](./sdk.py) — Individual managed capability grants without connector-wide access, independent of activation.
+- [domain.py](./domain.py) — Permission targets, grants and identification of disallowed managed connector-wide additions.
 - [grants.py](./grants.py) — Typed identities for connector-wide access and individual capability use.
 - [factories.py](./factories.py) — Persistent permission store and group-instance reader and patcher composition.
 - [management.py](./management.py) — Catalog eligibility, legacy registration and exact group-instance patching.

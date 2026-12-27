@@ -6,7 +6,7 @@ import anyio
 import httpcore2
 import pytest
 
-from tests.umbod.infrastructure.mcp_client.personal_runtime.conftest import ScriptedNetwork, ScriptedResolver, ScriptedStream, make_transport
+from tests.umbod.infrastructure.mcp.client.personal_runtime.conftest import ScriptedNetwork, ScriptedResolver, ScriptedStream, make_transport
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case, renewal_for
@@ -83,7 +83,7 @@ def _patch_transport_failures(
     if scenario in {"inventory_snapshot", "inventory_cleanup_timeout"}:
         def fail_inventory_mapping(tool: types.Tool) -> DiscoveredTool:
             raise RuntimeError(SENSITIVE)
-        monkeypatch.setattr("umbod.infrastructure.mcp_client.personal_transport.map_sdk_tool", fail_inventory_mapping)
+        monkeypatch.setattr("umbod.infrastructure.mcp.client.personal_transport.map_sdk_tool", fail_inventory_mapping)
     if scenario in {"inventory_cleanup_timeout", "cleanup_timeout"}:
         original_close = PersonalHttpTransport.aclose
         async def stall_cleanup(bridge: PersonalHttpTransport) -> None:

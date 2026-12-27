@@ -76,13 +76,37 @@ def install_provider(directory: Path, image: str, administrator_url: str) -> lis
     return [{"ip": address, "hostnames": hostnames} for address, hostnames in hostnames_by_address.items()]
 
 
+def add_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
+    if {container["name"] for container in pod["containers"]} != {"api", "mcp"}:
+        raise RuntimeError("Expected the two chart workers")
+    for container in pod["containers"]:
+        settings = {entry["name"]: entry for entry in container["env"]}
+        if (
+            settings["UMBOD_PROFILE"]["value"] != "production"
+            or settings["UMBOD_AUTH"]["value"] != "auth0"
+            or settings["SSL_CERT_FILE"]["value"] != "/personal-ca/ca.crt"
+            or settings["UMBOD_OIDC_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"]["name"] != "personal-runtime-identity"
+        ):
+            raise RuntimeError("Signed worker configuration lost during upgrade")
+    extend_workers(pod, primary)
+    verify_storage(pod, primary)
+    patch = [
+        {"op": "add", "path": "/spec/template/spec/containers/-", "value": container}
+        for container in pod["containers"][2:]
+    ]
+    kubectl("patch", "deployment/umbod-core", "--type=json", "-p", json.dumps(patch))
+    kubectl("rollout", "status", "deployment/umbod-core", "--timeout=3m")
+
+
 def main() -> None:
-    directory = Path(sys.argv[1])
     deployment_name = os.environ.get("UMBOD_TEST_CORE_DEPLOYMENT", "umbod-core")
     deployment = json.loads(kubectl("get", "deployment", deployment_name, "-o", "json"))
     pod = deployment["spec"]["template"]["spec"]
     primary = next(container for container in pod["containers"] if container["name"] == "mcp")
-    pod["hostAliases"] = install_provider(directory, primary["image"], os.environ["UMBOD_TEST_ADMIN_MCP_URL"])
+    if sys.argv[1] == "--add-signed-workers":
+        add_signed_workers(pod, primary)
+        return
+    pod["hostAliases"] = install_provider(Path(sys.argv[1]), primary["image"], os.environ["UMBOD_TEST_ADMIN_MCP_URL"])
     pod["volumes"].append({"name": "personal-ca", "configMap": {"name": "personal-runtime", "items": [{"key": "ca.crt", "path": "ca.crt"}]}})
     for container in pod["containers"]:
         container["volumeMounts"].append({"name": "personal-ca", "mountPath": "/personal-ca", "readOnly": True})
@@ -96,11 +120,11 @@ def main() -> None:
     kubectl("rollout", "status", "deployment/" + deployment_name, "--timeout=3m")
 
 
-def configure_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
+def extend_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
     secondary = copy.deepcopy(primary)
     secondary["name"] = "mcp-b"
     secondary["env"] = [entry for entry in secondary["env"] if entry["name"] not in ("UMBOD_MCP_TEST_BEARER_TOKEN", "UMBOD_MCP_PORT", "UMBOD_MCP_METRICS_PORT", "UMBOD_MCP_ADMINISTRATOR_PORT", "UMBOD_MCP_ADMINISTRATOR_BASE_URL", "PORT")]
-    secondary["env"].extend([{"name": "UMBOD_MCP_PORT", "value": "8013"}, {"name": "UMBOD_MCP_METRICS_PORT", "value": "8014"}, {"name": "UMBOD_MCP_TEST_BEARER_TOKEN", "valueFrom": {"secretKeyRef": {"name": "umbod-ci", "key": "UMBOD_MCP_TEST_BEARER_TOKEN_B"}}}])
+    secondary["env"].extend([{"name": "UMBOD_MCP_PORT", "value": "8013"}, {"name": "UMBOD_MCP_METRICS_PORT", "value": "8014"}])
     secondary["env"].extend([
         {"name": "UMBOD_MCP_ADMINISTRATOR_PORT", "value": "8018"},
         {"name": "UMBOD_MCP_ADMINISTRATOR_BASE_URL", "value": "http://127.0.0.1:8018"},
@@ -117,11 +141,19 @@ def configure_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> No
     for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
         secondary_api[probe]["httpGet"]["port"] = "http-api-b"
     pod["containers"].append(secondary_api)
+
+
+def configure_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
+    extend_workers(pod, primary)
     for container in pod["containers"]:
         identity_environment = {"UMBOD_PROFILE": "production", "UMBOD_AUTH": "auth0", "UMBOD_OIDC_DOMAIN": "identity.personal-runtime.kind.invalid", "UMBOD_OIDC_CLIENT_ID": "kind-client", "UMBOD_OIDC_AUDIENCE": "kind-client", "UMBOD_OIDC_ISSUER_URL": "https://identity.personal-runtime.kind.invalid/", "UMBOD_ADMIN_MEMBERSHIP_CLAIM": "groups", "UMBOD_MCP_PERMISSION_CLAIM": "groups", "SSL_CERT_FILE": "/personal-ca/ca.crt", "UMBOD_PUBLIC_API_ORIGIN": "https://umbod-runtime.kind.invalid"}
         container["env"] = [entry for entry in container["env"] if entry["name"] not in (*identity_environment, "UMBOD_OTLP_ALLOW_UNAUTHENTICATED", "UMBOD_OIDC_CLIENT_SECRET", "UMBOD_MCP_TEST_BEARER_TOKEN")]
         container["env"].extend({"name": name, "value": value} for name, value in identity_environment.items())
         container["env"].append({"name": "UMBOD_OIDC_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "personal-runtime-identity", "key": "client-secret"}}})
+    verify_storage(pod, primary)
+
+
+def verify_storage(pod: dict[str, Any], primary: dict[str, Any]) -> None:
     if os.environ.get("UMBOD_TEST_CONTENT_BACKEND") == "s3":
         shared_names = {
             "UMBOD_FILESYSTEM_CONTENT_BACKEND", "UMBOD_FILESYSTEM_S3_BUCKET",

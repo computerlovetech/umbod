@@ -10,7 +10,6 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.application_failures import CapturingApplicationFailures
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config import InMemoryConnectorStoreConfig
 from umbod.core.connectors.downstream_mcp.discovery_evidence import (
@@ -31,7 +30,6 @@ from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorDefinition,
     SaveCredential,
 )
-from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.persistence import PersistenceRuntime
 from umbod.logging import OpenTelemetryJsonFormatter, create_application_failure_signal
@@ -139,10 +137,6 @@ async def test_public_mcp_emits_one_safe_diagnostic_per_scheduled_failed_discove
         connector_store=InMemoryConnectorStoreConfig(),
         connector_security={"configuration_secret": "test-credential-key"}, _env_file=None,
     )
-    runtime = ConnectorRuntime(
-        connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
-        connector_publishing_store=stores.publishing, connector_tool_mappings=[],
-    )
     signal = create_application_failure_signal()
     signal.connect("broken-observer", _failing_receiver)
     captures = CapturingApplicationFailures()
@@ -151,8 +145,7 @@ async def test_public_mcp_emits_one_safe_diagnostic_per_scheduled_failed_discove
     monkeypatch.setattr(public_app, "create_downstream_mcp_discovery", Mock(return_value=FailedDiscovery(evidence, reason)))
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
     mcp = await public_app.build_mcp_with_adapters(
-        settings, configured_mcp_transport_authentication(settings), runtime, (None, None),
-        persistence,
+        settings, configured_mcp_transport_authentication(settings), persistence, public_app.GroupPermissionRuntime.UNCONFIGURED,
         telemetry=telemetry, downstream_client_factory=Mock(),
         ciphers=ciphers,
     )

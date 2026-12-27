@@ -131,7 +131,7 @@ async def _enable_owner(database: Database, query: PersonalRuntimeAuthorizationQ
     await stores.publishing.publish_connector(definition.connector_id)
     await stores.personal_tool_policies.replace(ReplacePersonalToolPolicy(
         connector_id=definition.connector_id, expected_revision="unconfigured",
-        tools=(approved_tool("read"),), native_identities=(),
+        tools=(approved_tool("read"),),
     ))
     await stores.activations.set_status(CapabilityRef("downstream_mcp", definition.connector_id, "tool", "read"), ActivationStatus.ENABLED)
     permissions = await create_group_permission_store(database)

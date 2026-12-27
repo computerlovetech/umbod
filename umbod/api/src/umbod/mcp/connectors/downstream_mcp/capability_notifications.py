@@ -6,8 +6,8 @@ from typing import Protocol, TypeVar
 ChangeResult = TypeVar("ChangeResult")
 
 
-class NativeCapabilityProjection(Protocol):
-    async def native_capability_projection(
+class DownstreamCapabilityProjection(Protocol):
+    async def downstream_capability_projection(
         self,
     ) -> tuple[tuple[object, ...], tuple[object, ...]]: ...
 
@@ -20,10 +20,10 @@ class CapabilityListChangeNotifier(Protocol):
     def notify_resource_list_changed(self) -> bool: ...
 
 
-class NativeCapabilityChangeMonitor:
+class DownstreamCapabilityChangeMonitor:
     def __init__(
         self,
-        projection: NativeCapabilityProjection,
+        projection: DownstreamCapabilityProjection,
         notifier: CapabilityListChangeNotifier,
     ) -> None:
         self._projection = projection
@@ -33,23 +33,23 @@ class NativeCapabilityChangeMonitor:
 
     async def initialize(self) -> None:
         async with self._lock:
-            self._baseline = await self._projection.native_capability_projection()
+            self._baseline = await self._projection.downstream_capability_projection()
 
     async def apply_and_notify(
         self,
         change: Callable[[], Awaitable[ChangeResult]],
     ) -> ChangeResult:
         async with self._lock:
-            previous = await self._projection.native_capability_projection()
+            previous = await self._projection.downstream_capability_projection()
             result = await change()
-            current = await self._projection.native_capability_projection()
+            current = await self._projection.downstream_capability_projection()
             self._baseline = current
             self._notify_changes(previous, current)
             return result
 
     async def reconcile(self) -> None:
         async with self._lock:
-            current = await self._projection.native_capability_projection()
+            current = await self._projection.downstream_capability_projection()
             previous = self._baseline
             self._baseline = current
             self._notify_changes(previous, current)

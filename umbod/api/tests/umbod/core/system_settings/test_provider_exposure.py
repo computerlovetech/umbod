@@ -102,9 +102,9 @@ async def test_exposure_and_independent_overrides_remain_sparse_across_updates(d
     namespace = SettingsNamespace.FILESYSTEM
     key = "require_mcp_file_deletion_approval"
     initial = await service.get_namespace(actor, namespace)
-    portable = await service.get_namespace(actor, SettingsNamespace.PORTABLE_CONNECTORS)
+    sdk = await service.get_namespace(actor, SettingsNamespace.SDK_CONNECTORS)
     await service.patch_namespace(
-        actor, portable.namespace, portable.revision, (SetSetting(key="enabled", value=False),)
+        actor, sdk.namespace, sdk.revision, (SetSetting(key="enabled", value=False),)
     )
     state = ExposureState(revision=3, policy=ProviderExposure(mode="deferred"))
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
@@ -118,7 +118,7 @@ async def test_exposure_and_independent_overrides_remain_sparse_across_updates(d
     assert restored == initial
 
     assert await read_raw_settings(database) == [{
-        "portable_connectors_enabled": False,
+        "sdk_connectors_enabled": False,
         "provider_exposure": {_KEY: {"revision": 3, "policy": {"groups": {}}}},
     }]
 

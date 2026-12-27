@@ -7,7 +7,7 @@ _PROVIDERS = {
     "filesystem": "Filesystem",
     "agent-behaviour": "Agent diagnostics",
     "administrator": "Administration",
-    "portable-authoring": "Portable connector authoring",
+    "sdk-authoring": "SDK connector authoring",
 }
 _DIRECT = {"mode": "direct", "groups": {}}
 
@@ -104,7 +104,7 @@ def test_unknown_internal_providers_are_rejected(client: TestClient, admin_heade
 def test_invalid_exposure_leaves_revision_unchanged(
     client: TestClient, admin_headers: dict[str, str], policy: dict[str, object],
 ) -> None:
-    url = f"{_PATH}/portable-authoring/exposure"
+    url = f"{_PATH}/sdk-authoring/exposure"
     body = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}
     assert client.patch(url, headers=admin_headers, json=body).status_code == 422
     assert client.get(url, headers=admin_headers).json() == {"exposure": {"revision": 0, "policy": _DIRECT}}

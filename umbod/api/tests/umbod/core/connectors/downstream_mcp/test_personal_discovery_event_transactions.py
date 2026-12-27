@@ -46,7 +46,7 @@ async def mutation(case: RuntimeCase, operation: str) -> Mutation:
     if operation == "delete_connection":
         return lambda: stores.personal_connections.delete_connector("personal")
     if operation == "delete_policy":
-        await stores.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool("private-tool"),), native_identities=()))
+        await stores.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool("private-tool"),)))
         return lambda: stores.personal_tool_policies.delete_connector("personal")
     if operation == "delete_configuration":
         return lambda: stores.personal_oauth_configurations.delete_connector("personal")

@@ -5,28 +5,28 @@ from pydantic import ConfigDict, Field, model_validator
 
 from umbod.core.administrator.connectors.deletion import DeletionRejected
 from umbod.core.administrator.action_reviews import Review
-from umbod.core.identity.portable import managed_id_from_permission_id
+from umbod.core.identity.sdk import managed_id_from_permission_id
 from umbod.review_descriptors import DELETION
 from umbod.rest.action_reviews import (
     STORAGE_ERRORS, Actor, Reviews, read_review_body, review_request_schema, review_router,
 )
 from umbod.rest.proxies import Model
 
-from .portable.setup_errors import setup_not_found, setup_unavailable
+from .sdk.setup_errors import setup_not_found, setup_unavailable
 from .review_shell import require_workspace_origin
 
 
 class PrepareReview(Model):
     model_config = ConfigDict(extra="forbid", strict=True)
-    connector_kind: Literal["downstream_mcp", "portable"]
+    connector_kind: Literal["downstream_mcp", "sdk"]
     connector_id: str = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_identity(self) -> Self:
-        if self.connector_kind == "portable":
+        if self.connector_kind == "sdk":
             managed_id_from_permission_id(self.connector_id)
         elif (
-            self.connector_id.lower().startswith("portable:")
+            self.connector_id.lower().startswith("sdk:")
             or self.connector_id != self.connector_id.strip()
             or not self.connector_id.isprintable()
         ):

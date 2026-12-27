@@ -9,6 +9,8 @@ import pytest_asyncio
 from pydantic import BaseModel
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.sdk_configuration import save_settings
+from tests.support.sdk_inventory import http_inventory, tool_capabilities
 from tests.umbod.rest.user_catalogue.query_budget_support import (
     CountingDatabase,
     CountingReadSession,
@@ -20,10 +22,6 @@ from umbod.core.activation.stores.schema import (
     CapabilityActivationStateRecord,
 )
 from umbod.core.admin_overview.models import Available, ConnectorCounts, ToolCounts
-from umbod.core.configuration.persistence.stores.schema import (
-    CONNECTOR_CONFIGURATION_TABLE,
-    ConnectorConfigurationRecord,
-)
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredToolWithoutOutputSchema,
     ToolCatalogSnapshot,
@@ -37,22 +35,22 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
     ConnectorHealthRecord,
     ToolCatalogRecord,
 )
-from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
+from umbod.core.connectors.sdk.draft_validation.models import ValidatedPromptSnapshot
+from umbod.core.connectors.sdk.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, SdkConnectorDrafts
+from umbod.core.connectors.sdk.managed import DatabaseManagedConnectorStore
+from umbod.core.connectors.sdk.managed.capabilities import ManagedCapabilities
+from umbod.core.connectors.sdk.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, SdkConnectorSubmission
 from umbod.core.groups.stores.schema import GROUP_TABLE, PermissionGroupRecord
+from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.persistence import Database, DatabaseSession, InsertCommand, Query, ReadSession, Table, TransactionMode
 from umbod.core.persistence.query import AllOf, AnyOf, Equals, Fields, OneOf
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE, PublicationStateRecord
-from umbod.proxies import Model
 from umbod.rest.admin_overview.reader import DatabaseOverviewReader
 
 pytestmark = pytest.mark.asyncio
 RowT = TypeVar("RowT", bound=BaseModel)
 KeyT = TypeVar("KeyT", bound=BaseModel)
 ResultT = TypeVar("ResultT", bound=BaseModel)
-
-
-class EmptyConfiguration(Model):
-    pass
 
 
 class OverviewQueryCounts(QueryCounts):
@@ -75,7 +73,8 @@ class OverviewCountingReadSession(CountingReadSession):
         self, table: Table[RowT, KeyT], query: Query[RowT, ResultT],
     ) -> Sequence[ResultT]:
         projections = {
-            "connector_configurations": {"connector_id"},
+            "sdk_managed_connectors": {"connector_id", "draft_id", "status", "display_name", "description"},
+            "sdk_managed_configurations": {"connector_id"},
             "downstream_mcp_connector_definitions": {"connector_id", "document"},
             "mcp_permission_groups": {"group_id"},
             "capability_activation_states": {"connector_kind", "connector_id", "capability_key"},
@@ -83,6 +82,8 @@ class OverviewCountingReadSession(CountingReadSession):
         allowed = set(projections) | {
             "downstream_mcp_tool_catalogs", "downstream_mcp_connector_health",
             "connector_publication_states", "capability_activation_states",
+            "sdk_connector_drafts", "sdk_connector_shared_drafts", "sdk_installed_connectors",
+            "sdk_managed_tool_catalogs",
         }
         assert table.name in allowed, table.name
         if table.name in projections:
@@ -143,32 +144,13 @@ class OverviewCountingDatabase(CountingDatabase):
 
 
 @pytest_asyncio.fixture
-async def database() -> AsyncIterator[tuple[Database, OverviewQueryCounts]]:
+async def database() -> AsyncIterator[tuple[OverviewCountingDatabase, OverviewQueryCounts]]:
     runtime = await prepared_inmemory_runtime()
     counts = OverviewQueryCounts()
     try:
         yield OverviewCountingDatabase(runtime.database, counts), counts
     finally:
         await runtime.shutdown()
-
-
-def registry(connector_ids: tuple[str, ...], tool_count: int) -> ConnectorRegistry:
-    return InMemoryConnectorRegistry(
-        [
-            {
-                "id": connector_id, "display_name": connector_id, "description": connector_id,
-                "capability_description": "Connector capabilities",
-                "extension": {"source": "built-in"},
-                "configuration_schema": EmptyConfiguration,
-                "tool_descriptions": [
-                    {"operation_name": f"tool_{index}", "description": "Tool"}
-                    for index in range(tool_count)
-                ],
-            }
-            for connector_id in connector_ids + ("unavailable",)
-        ],
-        connector_ids,
-    )
 
 
 async def insert(
@@ -207,13 +189,11 @@ async def seed_shared(
 
 
 async def seed_inventory(database: Database, tool_count: int) -> None:
+    managed_id = await _submit_managed(database, tool_count, True)
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
-        await insert(session, CONNECTOR_CONFIGURATION_TABLE, ConnectorConfigurationRecord(
-            connector_id="native", ciphertext="not decryptable", updated_at="now",
-        ))
         await seed_shared(session, "shared", tool_count, "shared")
         await seed_shared(session, "personal", tool_count, "personal")
-        for connector_id, connector_kind in (("native", "native"), ("shared", "downstream_mcp")):
+        for connector_id, connector_kind in ((managed_id, "sdk"), ("shared", "downstream_mcp")):
             await insert(session, PUBLICATION_STATE_TABLE, PublicationStateRecord(
                 connector_id=connector_id, published=True, previously_published=True,
                 revision=1, updated_at="now",
@@ -225,9 +205,9 @@ async def seed_inventory(database: Database, tool_count: int) -> None:
                     status="enabled", updated_at="now",
                 ))
         for connector_kind, capability_kind, key in (
-            ("native", "tool", "stale"),
-            ("native", "prompt", "tool_0"),
-            ("native", "tool", "tool_0"),
+            ("sdk", "tool", "stale"),
+            ("sdk", "prompt", "tool_0"),
+            ("sdk", "tool", "tool_0"),
         ):
             await insert(session, CAPABILITY_ACTIVATION_STATE_TABLE, CapabilityActivationStateRecord(
                 connector_kind=connector_kind, connector_id="shared", capability_kind=capability_kind,
@@ -241,13 +221,13 @@ async def seed_inventory(database: Database, tool_count: int) -> None:
 
 @pytest.mark.parametrize("tool_count", [1, 40, 100])
 async def test_fixed_connector_inventory_has_constant_reads_and_one_session(
-    database: tuple[Database, QueryCounts], tool_count: int,
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts], tool_count: int,
 ) -> None:
     db, counts = database
-    await seed_inventory(db, tool_count)
+    await seed_inventory(db.database, tool_count)
     counts.reset()
 
-    snapshot = await DatabaseOverviewReader(db, registry(("native",), tool_count)).read()
+    snapshot = await DatabaseOverviewReader(db).read()
 
     assert [family.kind for family in snapshot.breakdown] == ["catalog", "mcp"]
     for family in snapshot.breakdown:
@@ -258,17 +238,71 @@ async def test_fixed_connector_inventory_has_constant_reads_and_one_session(
     assert snapshot.breakdown[1].connectors.value.unhealthy == 1
     assert snapshot.permission_groups == Available(status="available", value=2)
     assert counts.sessions == 1
-    assert len(counts.reads) == 7
+    assert counts.reads["sdk_managed_connectors"] == 1
+    assert len(counts.reads) == 12
     assert all(count == 1 for count in counts.reads.values())
     assert not counts.writes
     assert counts.schema_calls == 0
 
 
-async def test_empty_inventory_and_unconfigured_deployment_available_native(
-    database: tuple[Database, QueryCounts],
+async def _submit_managed(database: Database, tool_count: int, configured: bool) -> str:
+    author = DraftAuthor("issuer", "owner")
+    draft = await SdkConnectorDrafts(DatabaseDraftStore(database)).create(AdministratorDraftAuthor(author), "source")
+    schema = {"type": "object", "additionalProperties": False}
+    capabilities = ManagedCapabilities(
+        tools=tuple(tool_capabilities(f"tool_{index}", "Read", schema).tools[0] for index in range(tool_count)),
+        prompts=(ValidatedPromptSnapshot(name="tool_0", handler_id="prompt:tool_0", description="Prompt", input_schema=schema),),
+        resources=(), connection_test="", connection_test_target="",
+    )
+    receipt = await DatabaseManagedConnectorStore(database).submit(SdkConnectorSubmission(
+        draft, "profile", InactiveConnectorSnapshot(
+            "example", "Example", "Description", '{"additionalProperties":false,"properties":{},"type":"object"}',
+            capabilities, "Read", http_inventory(),
+        ), author,
+    ))
+    assert isinstance(receipt, ManagedConnectorReceipt)
+    if configured:
+        await save_settings(database, receipt.connector_id, {})
+    return sdk_permission_id(receipt.connector_id)
+
+
+@pytest.mark.parametrize("tool_count", [1, 40])
+async def test_catalog_counts_selected_tools_and_empty_saved_settings_in_one_session(
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts], tool_count: int,
 ) -> None:
     db, counts = database
-    snapshot = await DatabaseOverviewReader(db, registry(("native",), 2)).read()
+    tools = await _submit_managed(db.database, tool_count, True)
+    prompts = await _submit_managed(db.database, 0, True)
+    await _submit_managed(db.database, 1, False)
+    async with db.database.session(mode=TransactionMode.READ_WRITE) as session:
+        await insert(session, PUBLICATION_STATE_TABLE, PublicationStateRecord(
+            connector_id=prompts, published=True, previously_published=True, revision=1, updated_at="now",
+        ))
+        for connector_id, kind, key in (
+            (tools, "tool", "tool_0"), (tools, "prompt", "tool_0"), (tools, "tool", "stale"),
+            (prompts, "tool", "tool_0"), (prompts, "prompt", "tool_0"),
+        ):
+            await insert(session, CAPABILITY_ACTIVATION_STATE_TABLE, CapabilityActivationStateRecord(
+                connector_kind="sdk", connector_id=connector_id, capability_kind=kind,
+                capability_key=key, status="enabled", updated_at="now",
+            ))
+    snapshot = await DatabaseOverviewReader(db).read()
+    assert snapshot.breakdown[0].connectors == Available(status="available", value=ConnectorCounts(
+        configured=2, published=1, unconfigured=1, draft=1, unpublished=0, unhealthy=0,
+    ))
+    assert snapshot.breakdown[0].tools == Available(status="available", value=ToolCounts(known=tool_count + 1, enabled=1))
+    assert counts.sessions == 1
+    assert len(counts.reads) == 10
+    assert all(count == 1 for count in counts.reads.values())
+    assert not counts.writes
+
+
+async def test_unconfigured_managed_connector_and_empty_downstream_inventory(
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts],
+) -> None:
+    db, counts = database
+    await _submit_managed(db.database, 2, False)
+    snapshot = await DatabaseOverviewReader(db).read()
     assert snapshot.breakdown[0].connectors == Available(status="available", value=ConnectorCounts(
         configured=0, published=0, unconfigured=1, draft=0, unpublished=0, unhealthy=0,
     ))
@@ -279,7 +313,7 @@ async def test_empty_inventory_and_unconfigured_deployment_available_native(
 
 
 async def test_unknown_health_and_missing_catalog_do_not_invent_unhealthy_or_tools(
-    database: tuple[Database, QueryCounts],
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts],
 ) -> None:
     db, _ = database
     async with db.session(mode=TransactionMode.READ_WRITE) as session:
@@ -293,7 +327,7 @@ async def test_unknown_health_and_missing_catalog_do_not_invent_unhealthy_or_too
         await insert(session, CONNECTOR_HEALTH_TABLE, ConnectorHealthRecord(
             connector_id="shared", document={"status": "unknown"},
         ))
-    snapshot = await DatabaseOverviewReader(db, registry((), 0)).read()
+    snapshot = await DatabaseOverviewReader(db).read()
     assert snapshot.breakdown[1].connectors == Available(status="available", value=ConnectorCounts(
         configured=1, published=0, unconfigured=0, draft=0, unpublished=1, unhealthy=0,
     ))
@@ -310,20 +344,17 @@ async def test_unknown_health_and_missing_catalog_do_not_invent_unhealthy_or_too
     ],
 )
 async def test_publication_precedence_counts_published_and_previously_published_as_configured(
-    database: tuple[Database, QueryCounts],
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts],
     published: bool, previous: bool, has_configuration: bool, expected_status: str,
 ) -> None:
     db, _ = database
+    managed_id = await _submit_managed(db.database, 0, has_configuration)
     async with db.session(mode=TransactionMode.READ_WRITE) as session:
         await insert(session, PUBLICATION_STATE_TABLE, PublicationStateRecord(
-            connector_id="native", published=published, previously_published=previous,
+            connector_id=managed_id, published=published, previously_published=previous,
             revision=1, updated_at="now",
         ))
-        if has_configuration:
-            await insert(session, CONNECTOR_CONFIGURATION_TABLE, ConnectorConfigurationRecord(
-                connector_id="native", ciphertext="invalid ciphertext", updated_at="now",
-            ))
-    snapshot = await DatabaseOverviewReader(db, registry(("native",), 0)).read()
+    snapshot = await DatabaseOverviewReader(db).read()
     family = snapshot.breakdown[0]
     assert isinstance(family.connectors, Available)
     actual = family.connectors.value
@@ -333,39 +364,41 @@ async def test_publication_precedence_counts_published_and_previously_published_
 
 
 async def test_configuration_and_state_reads_are_bounded_by_connector_batches(
-    database: tuple[Database, QueryCounts],
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts],
 ) -> None:
     db, counts = database
-    identifiers = tuple(f"connector-{index}" for index in range(201))
+    for _ in range(201):
+        await _submit_managed(db.database, 0, False)
     counts.reset()
 
-    snapshot = await DatabaseOverviewReader(db, registry(identifiers, 0)).read()
+    snapshot = await DatabaseOverviewReader(db).read()
 
     assert snapshot.breakdown[0].connectors.value.unconfigured == 201
-    assert counts.reads["connector_configurations"] == 2
+    assert counts.reads["sdk_managed_configurations"] == 2
     assert counts.reads["connector_publication_states"] == 2
     assert counts.reads["capability_activation_states"] == 2
     assert counts.sessions == 1
 
 
 async def test_activation_requires_exact_current_tool_and_connector_kind(
-    database: tuple[Database, OverviewQueryCounts],
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts],
 ) -> None:
     db, counts = database
+    managed_id = await _submit_managed(db.database, 3, False)
     async with db.session(mode=TransactionMode.READ_WRITE) as session:
         for connector_kind, capability_kind, key, status in (
-            ("native", "tool", "tool_0", "enabled"),
-            ("native", "tool", "tool_1", "disabled"),
-            ("native", "tool", "stale", "enabled"),
-            ("native", "prompt", "tool_1", "enabled"),
-            ("native", "resource", "tool_1", "enabled"),
+            ("sdk", "tool", "tool_0", "enabled"),
+            ("sdk", "tool", "tool_1", "disabled"),
+            ("sdk", "tool", "stale", "enabled"),
+            ("sdk", "prompt", "tool_1", "enabled"),
+            ("sdk", "resource", "tool_1", "enabled"),
             ("downstream_mcp", "tool", "tool_1", "enabled"),
         ):
             await insert(session, CAPABILITY_ACTIVATION_STATE_TABLE, CapabilityActivationStateRecord(
-                connector_kind=connector_kind, connector_id="native", capability_kind=capability_kind,
+                connector_kind=connector_kind, connector_id=managed_id, capability_kind=capability_kind,
                 capability_key=key, status=status, updated_at="now",
             ))
-    snapshot = await DatabaseOverviewReader(db, registry(("native",), 3)).read()
+    snapshot = await DatabaseOverviewReader(db).read()
     assert snapshot.breakdown[0].tools == Available(status="available", value=ToolCounts(known=3, enabled=1))
     activation_reads = [
         (predicate, rows) for table, predicate, rows in counts.observations
@@ -373,15 +406,15 @@ async def test_activation_requires_exact_current_tool_and_connector_kind(
     ]
     assert len(activation_reads) == 1
     predicate, rows = activation_reads[0]
-    assert activation_query_scopes(predicate) == {"native": ("native",)}
-    assert {row.model_dump_json() for row in rows} == {
-        '{"connector_kind":"native","connector_id":"native","capability_key":"tool_0"}',
-        '{"connector_kind":"native","connector_id":"native","capability_key":"stale"}',
-    }
+    assert activation_query_scopes(predicate) == {"sdk": (managed_id,)}
+    assert sorted((row.model_dump() for row in rows), key=lambda row: row["capability_key"]) == [
+        {"connector_kind": "sdk", "connector_id": managed_id, "capability_key": key}
+        for key in ("stale", "tool_0")
+    ]
 
 
 async def test_shared_catalog_and_health_reads_batch_only_shared_definitions(
-    database: tuple[Database, OverviewQueryCounts],
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts],
 ) -> None:
     db, counts = database
     shared_ids = {f"shared-{index:03d}" for index in range(201)}
@@ -393,7 +426,7 @@ async def test_shared_catalog_and_health_reads_batch_only_shared_definitions(
             await seed_shared(session, connector_id, 1, "personal")
     counts.reset()
 
-    snapshot = await DatabaseOverviewReader(db, registry((), 0)).read()
+    snapshot = await DatabaseOverviewReader(db).read()
 
     assert snapshot.breakdown[1].connectors.value.configured == 201
     assert snapshot.breakdown[1].connectors.value.unhealthy == 201
@@ -417,15 +450,15 @@ async def test_shared_catalog_and_health_reads_batch_only_shared_definitions(
 
 
 async def test_dependent_plan_failure_propagates_without_partial_summary(
-    database: tuple[Database, OverviewQueryCounts],
+    database: tuple[OverviewCountingDatabase, OverviewQueryCounts],
 ) -> None:
     db, counts = database
-    await seed_inventory(db, 1)
+    await seed_inventory(db.database, 1)
     counts.reset()
     counts.fail_table = "capability_activation_states"
 
     with pytest.raises(RuntimeError, match="Dependent overview read failed"):
-        await DatabaseOverviewReader(db, registry(("native",), 1)).read()
+        await DatabaseOverviewReader(db).read()
 
     completed = {table for table, _, _ in counts.observations}
     assert {

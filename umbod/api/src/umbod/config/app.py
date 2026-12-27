@@ -1,7 +1,9 @@
+import os
 from typing import Annotated, Self, Union
 
 from pydantic import ConfigDict, Field, ModelWrapValidatorHandler, field_validator, model_validator
 
+from umbod.config.connector_reads import ConnectorReadOperations
 from umbod.config.base import ConfigModel, validate_without_error_inputs
 from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.cleanup.config import CleanupConfig
@@ -46,6 +48,10 @@ class FeatureTogglesConfig(ConfigModel):
 class AppConfig(ConfigModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
+    connector_read_operations: ConnectorReadOperations = Field(default_factory=frozenset, exclude=True, repr=False)
+    installed_connectors: str | None = Field(
+        default_factory=lambda: os.environ.get("UMBOD_INSTALLED_CONNECTORS"), exclude=True, repr=False,
+    )
     runtime: RuntimeConfig = Field(default_factory=RuntimeConfig)
     endpoints: EndpointsConfig = Field(default_factory=EndpointsConfig)
     rest: RestConfig = Field(default_factory=RestConfig)

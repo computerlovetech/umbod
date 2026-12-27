@@ -16,17 +16,17 @@ afterEach(async (): Promise<void> => {
 
 test('keeps the same icon mounted when a connector becomes a peer or its link changes', async (): Promise<void> => {
   const mcp: UnifiedConnectorRow = { kind: 'mcp', id: 'mcp-id', name: 'Svelte', status: 'Published', iconDataUrl: '/svelte.svg' };
-  const portable: UnifiedConnectorRow = { kind: 'portable', id: 'portable-id', name: 'Svelte', description: '', configured: true };
+  const sdk: UnifiedConnectorRow = { kind: 'sdk', id: 'sdk-id', name: 'Svelte', description: '', configured: true, ready: false, status: 'draft', availableActions: ['configure'] };
   const unselectedMcp: UnifiedConnectorRow = { ...mcp, id: 'other-mcp-id', name: 'Other MCP' };
-  const inventory = [mcp, portable, unselectedMcp];
+  const inventory = [mcp, sdk, unselectedMcp];
   const inventoryByPage = new SvelteMap([['current', inventory]]);
   const currentInventory = (): readonly UnifiedConnectorRow[] => inventoryByPage.get('current') ?? inventory;
   const sidebar = new ConnectorWorkspaceSidebarState();
   const url = new SvelteURL('https://umbod.test/admin/downstream-mcp-connectors');
   const onselectMcp = vi.fn<(id: string) => void>();
-  const onselectPortable = vi.fn<(id: string) => void>();
+  const onselectSdk = vi.fn<(id: string) => void>();
   const mcpActions = createRawSnippet<[string]>((id) => ({ render: (): string => `<button>Actions for ${id()}</button>` }));
-  const portableActions = createRawSnippet<[string]>(() => ({ render: (): string => '<button>Portable actions</button>' }));
+  const sdkActions = createRawSnippet<[string]>(() => ({ render: (): string => '<button>SDK actions</button>' }));
   const unregisterMcp = sidebar.register(inventory, { kind: 'mcp', items: [mcp, unselectedMcp], selectedId: mcp.id, detailLabel: 'MCP detail', onselect: onselectMcp, actions: mcpActions });
   const target = document.createElement('div');
   document.body.append(target);
@@ -46,7 +46,7 @@ test('keeps the same icon mounted when a connector becomes a peer or its link ch
   expect(list?.querySelector('button[aria-pressed="true"]')?.textContent).toContain(mcp.name);
   expect(list?.textContent).toContain('Actions for mcp-id');
   expect(list?.textContent).not.toContain('Actions for other-mcp-id');
-  expect(list?.textContent).not.toContain('Portable actions');
+  expect(list?.textContent).not.toContain('SDK actions');
 
   const nextInventory = inventory.map((row) => ({ ...row }));
   inventoryByPage.set('current', nextInventory);
@@ -54,7 +54,7 @@ test('keeps the same icon mounted when a connector becomes a peer or its link ch
   expect(list?.textContent).not.toContain('Actions for mcp-id');
   expect(iconRow?.querySelector('img')).toBe(image);
 
-  sidebar.register(nextInventory, { kind: 'portable', items: [portable], selectedId: portable.id, detailLabel: 'Portable detail', onselect: onselectPortable, actions: portableActions });
+  sidebar.register(nextInventory, { kind: 'sdk', items: [sdk], selectedId: sdk.id, detailLabel: 'SDK detail', onselect: onselectSdk, actions: sdkActions });
   unregisterMcp();
   await tick();
 
@@ -62,11 +62,11 @@ test('keeps the same icon mounted when a connector becomes a peer or its link ch
   expect(list?.children[1]).toBe(iconRow);
   expect(iconRow?.querySelector('img')).toBe(image);
   expect(list?.textContent).not.toContain('Actions for mcp-id');
-  expect(list?.textContent).toContain('Portable actions');
+  expect(list?.textContent).toContain('SDK actions');
   const selected = list?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
-  expect(selected?.textContent).toContain(portable.name);
+  expect(selected?.textContent).toContain(sdk.name);
   selected?.click();
-  expect(onselectPortable).toHaveBeenCalledWith(portable.id);
+  expect(onselectSdk).toHaveBeenCalledWith(sdk.id);
   expect(onselectMcp).not.toHaveBeenCalled();
 
   url.searchParams.set('capability', 'prompts');

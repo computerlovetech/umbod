@@ -6,7 +6,14 @@ from psycopg import sql
 from tests.umbod.infrastructure.persistence.postgresql.support import (
     PostgreSQLNamespace,
 )
+from tests.umbod.infrastructure.persistence.historical_connectors import (
+    HISTORICAL_ROWS, REOPEN_ROWS, assert_reopened_state,
+)
 from tests.umbod.infrastructure.persistence.review_upgrade import V6_REVIEWS, assert_reviews_preserved
+from umbod.infrastructure.persistence.migrations import apply_migrations
+from umbod.infrastructure.persistence.migrations.sdk_connectors import SDK_TABLES
+from umbod.infrastructure.persistence.postgresql.migrations import PostgreSQLMigrationHistory
+from umbod.infrastructure.persistence.postgresql.sdk_connectors import primary_key_name
 from umbod.core.persistence.query import NonReusingIntegerKeyCodec
 from umbod.infrastructure.persistence.postgresql import open_postgresql_database
 from umbod.infrastructure.persistence.postgresql.baseline import NON_REUSING_KEYS
@@ -22,7 +29,9 @@ from umbod.infrastructure.persistence.postgresql.schema_preparation import (
     V5_DATA_MIGRATIONS,
     V5_PERSONAL_TOOL_CATALOGUE,
     V6_CONNECTOR_DELETION_REVIEWS,
+    V8_INSTALLED_CONNECTORS,
     migrate_postgresql_schema,
+    postgresql_migrations,
 )
 from umbod.infrastructure.persistence.schema_preparation import (
     APPLICATION_PERSISTENCE_TABLES,
@@ -31,6 +40,11 @@ from umbod.infrastructure.persistence.schema_preparation import (
 
 def test_migrations_match_application_table_ddl() -> None:
     compiler = PostgreSQLCompiler("snapshot")
+
+    def current(name: str, definition: sql.SQL) -> str:
+        table = SDK_TABLES.get(name, name)
+        return create_table("snapshot", table, definition).as_string().replace(primary_key_name(name), primary_key_name(table))
+
     reviews = (
         create_table("snapshot", *V6_CONNECTOR_DELETION_REVIEWS).as_string()
         .replace("connector_deletion_reviews", "administrator_action_reviews")
@@ -39,8 +53,15 @@ def test_migrations_match_application_table_ddl() -> None:
     )
     definitions = (*TABLE_DEFINITIONS, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS)
     assert (
-        *(create_table("snapshot", name, definition).as_string() for name, definition in definitions),
+        *(
+            current(name, definition).replace(
+                'CONSTRAINT "__umbod_pk_5bbc0d1c8c02ce217e196b8bdd712034"',
+                '"grant_id" TEXT COLLATE pg_catalog."C" NOT NULL, CONSTRAINT "__umbod_pk_5bbc0d1c8c02ce217e196b8bdd712034"',
+            )
+            for name, definition in definitions if name not in HISTORICAL_ROWS
+        ),
         reviews,
+        *(current(name, definition) for name, definition in V8_INSTALLED_CONNECTORS),
     ) == tuple(
         compiler.create_table(table).statement.as_string()
         for table in APPLICATION_PERSISTENCE_TABLES
@@ -89,23 +110,43 @@ async def test_migration_commits_once_without_compiling_live_tables(
 
 
 @pytest.mark.asyncio
+async def test_reopening_preserves_retired_and_unrelated_records(namespace: PostgreSQLNamespace) -> None:
+    async with namespace.open_database() as database:
+        await migrate_postgresql_schema(database, namespace.schema)
+    for name, row in REOPEN_ROWS.items():
+        await namespace.control.execute(
+            sql.SQL("INSERT INTO {} VALUES ({})").format(
+                sql.Identifier(namespace.schema, name),
+                sql.SQL(", ").join(sql.Placeholder() for _ in row),
+            ),
+            row,
+        )
+
+    async with namespace.open_database() as reopened:
+        assert await migrate_postgresql_schema(reopened, namespace.schema) == ()
+        await assert_reopened_state(reopened)
+    for name, row in REOPEN_ROWS.items():
+        result = await namespace.control.execute(
+            sql.SQL("SELECT * FROM {}").format(sql.Identifier(namespace.schema, name))
+        )
+        assert await result.fetchall() == [row]
+
+
+@pytest.mark.asyncio
 async def test_v6_upgrade_preserves_connector_reviews(namespace: PostgreSQLNamespace) -> None:
     async with open_postgresql_database(namespace.dsn, schema=namespace.schema) as database:
-        await migrate_postgresql_schema(database, namespace.schema)
+        async with database.schema_connection() as connection:
+            await apply_migrations(
+                PostgreSQLMigrationHistory(connection, namespace.schema), postgresql_migrations(connection, namespace.schema)[:6],
+            )
         schema = sql.Identifier(namespace.schema)
         async with namespace.control.transaction():
             await namespace.control.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
-            await namespace.control.execute("DELETE FROM __umbod_migrations WHERE version = 7")
-            await namespace.control.execute("DROP TABLE administrator_action_reviews")
-            await namespace.control.execute(create_table(namespace.schema, *V6_CONNECTOR_DELETION_REVIEWS))
-            await namespace.control.execute(
-                "CREATE INDEX __umbod_deletion_reviews_connector ON connector_deletion_reviews(connector_id)"
-            )
             await namespace.control.execute(V6_REVIEWS)
             before = await namespace.control.execute("SELECT * FROM connector_deletion_reviews ORDER BY interaction_id")
             original = await before.fetchall()
 
-        assert await migrate_postgresql_schema(database, namespace.schema) == (POSTGRESQL_REVISIONS[6],)
+        assert await migrate_postgresql_schema(database, namespace.schema) == POSTGRESQL_REVISIONS[6:]
         after = await namespace.control.execute(
             sql.SQL(
                 "SELECT interaction_id, payload, expires_at, target_key FROM {}.administrator_action_reviews ORDER BY interaction_id"

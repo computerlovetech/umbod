@@ -39,7 +39,6 @@ from umbod.core.connectors.downstream_mcp.setup import (
 from umbod.core.connectors.downstream_mcp.setup.authentication import StaticAuthentication
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
 from tests.umbod.core.connectors.downstream_mcp.test_phase_two_handlers import (
-    PublicToolIdentitySourceFake,
     create_configured,
     standard_service,
 )
@@ -54,7 +53,6 @@ def updater(work: DownstreamConnectorUnitOfWork, probe: AsyncMock) -> Downstream
         DownstreamConnectorPreparation(probe),
         service.queries,
         PublicToolNameValidator(),
-        PublicToolIdentitySourceFake(()),
     )
 
 

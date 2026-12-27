@@ -1,14 +1,17 @@
-from collections.abc import Callable, Mapping
-from typing import Any, Protocol
+from collections.abc import Mapping
+from typing import Any, Literal, NotRequired, TypedDict
 
-from umbod_sdk.connectors.api.definition import ConnectorDefinition
-
-ConnectorRegistration = Mapping[str, object]
-ConnectorToolResult = Any
-ConnectorToolOperation = Callable[..., ConnectorToolResult]
+from pydantic import ConfigDict, with_config
 
 
-class ConnectorPlugin(Protocol):
-    def definition(self) -> ConnectorDefinition: ...
+@with_config(ConfigDict(extra="forbid", strict=True))
+class SdkHttpTarget(TypedDict):
+    description: str
+    authentication: NotRequired[Literal["none", "bearer", "oauth2"]]
+    scopes: NotRequired[list[str]]
 
-    def registration(self) -> ConnectorRegistration: ...
+
+class ConnectorOptions(TypedDict, total=False):
+    http_targets: Mapping[str, str | SdkHttpTarget]
+    http_operations: dict[str, dict[str, Any]]
+    connection_test: str

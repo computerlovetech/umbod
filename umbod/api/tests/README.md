@@ -7,7 +7,7 @@ description: Backend behavior, adapter and architecture tests with shared runtim
 # Files
 
 - [__init__.py](./__init__.py)
-- [conftest.py](./conftest.py) — Opt-in plugin discovery and noninitializing worker-isolated database paths.
+- [conftest.py](./conftest.py) — Noninitializing worker-isolated database paths.
 - [Physical persistence fixtures](./umbod/infrastructure/persistence/conftest.py) — Explicit database preparation and cleanup scoped to infrastructure tests.
 - [mcp_fixtures.py](./mcp_fixtures.py) — MCP application fixtures.
 - [mcp_telemetry_fixtures.py](./mcp_telemetry_fixtures.py) — Typed recording telemetry and listener test adapters.
@@ -16,7 +16,7 @@ description: Backend behavior, adapter and architecture tests with shared runtim
 - [cli](./umbod/cli/) — CLI behavior tests aligned with the source CLI package.
 - [config](./umbod/config/) — Runtime configuration tests.
 - [core](./umbod/core/) — Core behavior and contract tests aligned with source modules.
-- [Core connectors](./umbod/core/connectors/) — Native, downstream MCP and portable connector domain tests.
+- [Core connectors](./umbod/core/connectors/) — Downstream MCP and SDK connector domain tests.
 - [deployment](./deployment/) — Deployment contracts.
 - [hosting](./umbod/hosting/) — Service composition and lifecycle checks.
 - [infrastructure](./umbod/infrastructure/) — Infrastructure checks.

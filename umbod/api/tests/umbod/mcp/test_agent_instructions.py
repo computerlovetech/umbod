@@ -3,10 +3,6 @@ from fastmcp import Client
 
 from tests.mcp_fixtures import build_test_mcp
 from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
-from umbod.core.connectors.native.runtime import ConnectorRuntime
-from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
-from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.tool_exposure import ExposureMode
 from umbod.mcp.agent_instructions import AGENT_INSTRUCTIONS, AGENT_INSTRUCTIONS_URI
@@ -23,14 +19,7 @@ async def test_setup_resource_available_without_connectors_or_permissions(
             mcp=MCPSettings(downstream_discovery_enabled=False, tool_exposure_default_mode=mode),
             _env_file=None,
         ),
-        connector_runtime=ConnectorRuntime(
-            connector_registrations=[],
-            connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
-            connector_publishing_store=ConnectorPublishingStoreService(
-                create_inmemory_runtime().database, PUBLICATION_STATE_TABLE
-            ),
-            connector_tool_mappings=[],
-        ),
+        persistence=create_inmemory_runtime(),
         group_permission_runtime_state=InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",)),
     )
     async with Client(mcp) as client:

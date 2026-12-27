@@ -8,7 +8,7 @@
 
 Shared MCP tool discovery reads an application-scoped, in-memory runtime catalog maintained by startup loading and event-driven reconciliation. Persistent stores remain the durable source of truth; the runtime catalog is a derived read model, not a second source of configuration.
 
-This contract applies consistently to native, OpenAPI, and shared downstream MCP tools. Direct and connector-scoped discovery, deferred search, codemode discovery, name ownership and collision checks consume the same logical catalog. Connector-specific adapters may differ, but connector kind and exposure mode must not select a separate database-backed discovery pipeline.
+At the time of this decision, the contract covered tools from the former in-process plugins, OpenAPI and shared downstream MCP servers. Direct and connector-scoped discovery, deferred search, codemode discovery, name ownership and collision checks consume the same logical catalog. Connector-specific adapters may differ, but connector kind and exposure mode must not select a separate database-backed discovery pipeline.
 
 Personal connector inventories are an explicit exception to the fully in-memory discovery contract. Owner-specific tool descriptors and connection availability may be read from persistence through a bounded, coherent, read-only snapshot per discovery operation. Personal discovery must not reserve the database writer slot or reload the owner's complete inventory for each returned tool. Shared connector metadata, namespace reservations and group-grant projections remain event-synchronized in memory; the exception must not introduce persistent shared-catalog discovery.
 
@@ -20,7 +20,7 @@ The [supporting detail](supporting/tool-runtime.md) preserves the accepted const
 
 ## Context and rationale
 
-Before this migration, Umbod registered native tools in an application-scoped runtime and reconciled changes through messaging, while shared downstream MCP discovery reloaded persisted definitions and catalogs and reconstructed capabilities during requests. Namespace reservation also loaded downstream definitions while listing otherwise registered tools. Tool discovery therefore had different lifetime and I/O behavior depending on connector kind.
+Before this migration, Umbod registered tools from the former in-process plugins in an application-scoped runtime and reconciled changes through messaging, while shared downstream MCP discovery reloaded persisted definitions and catalogs and reconstructed capabilities during requests. Namespace reservation also loaded downstream definitions while listing otherwise registered tools. Tool discovery therefore had different lifetime and I/O behavior depending on connector kind.
 
 A regression through the public MCP client demonstrated that a single shared connector with 40 tools caused 122 full-definition reads in one tools/list request. Catalog readiness also reconstructed a connector's capabilities for each tool. Request-local deduplication reduces this amplification but does not establish the intended runtime architecture.
 
@@ -34,7 +34,7 @@ The original alternatives evaluation was not recorded. The personal-inventory am
 
 ## Consequences
 
-Shared discovery cost depends on runtime filtering and result size rather than database round trips or downstream availability. Shared connector kinds follow one lifetime and synchronization contract, and namespace protection no longer introduces catalog queries into native tool listing.
+Shared discovery cost depends on runtime filtering and result size rather than database round trips or downstream availability. Shared connector kinds follow one lifetime and synchronization contract, and namespace protection no longer introduced catalog queries when listing tools from the former in-process plugins.
 
 Personal discovery may depend on persistence availability and bounded read latency, but does not require all private inventories to reside in memory. It must preserve coherent owner-specific reads without writer reservations or per-tool inventory reconstruction. This exception does not justify the existing read/write transaction ambiguity or claim that current personal discovery already meets these constraints.
 

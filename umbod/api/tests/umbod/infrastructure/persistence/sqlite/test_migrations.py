@@ -18,6 +18,7 @@ from umbod.infrastructure.persistence.sqlite.factories import (
 )
 from umbod.infrastructure.persistence.sqlite.migrations import SQLiteMigrationHistory
 from umbod.infrastructure.persistence.sqlite.schema_preparation import (
+    SQLITE_REVISIONS,
     SQLiteCurrentSchemaPreparation,
 )
 
@@ -26,13 +27,14 @@ from umbod.infrastructure.persistence.sqlite.schema_preparation import (
 async def test_future_history_blocks_startup_without_schema_changes(
     tmp_path: Path,
 ) -> None:
+    future_version = SQLITE_REVISIONS[-1].version + 1
     path = tmp_path / "future.sqlite"
     database = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
     preparation = SQLiteCurrentSchemaPreparation(database)
     await preparation.execute()
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
-            "INSERT INTO __umbod_migrations (version, name) VALUES (8, 'future')"
+            "INSERT INTO __umbod_migrations (version, name) VALUES (?, 'future')", (future_version,)
         )
         connection.execute("DROP TABLE messaging_checkpoints")
 
@@ -42,7 +44,7 @@ async def test_future_history_blocks_startup_without_schema_changes(
     with closing(sqlite3.connect(path)) as connection:
         assert connection.execute(
             "SELECT version FROM __umbod_migrations ORDER BY version"
-        ).fetchall() == [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,)]
+        ).fetchall() == [(revision.version,) for revision in SQLITE_REVISIONS] + [(future_version,)]
         assert not connection.execute(
             "PRAGMA table_info(messaging_checkpoints)"
         ).fetchall()

@@ -1,5 +1,5 @@
 import re
-from typing import Annotated, Protocol
+from typing import Annotated
 
 from pydantic import ConfigDict, StringConstraints, TypeAdapter
 
@@ -18,10 +18,6 @@ class PublicToolIdentity(Model):
     connector_id: str
     tool_name_prefix: str
     operation_name: str
-
-
-class PublicToolIdentitySource(Protocol):
-    async def identities(self) -> tuple[PublicToolIdentity, ...]: ...
 
 
 class PublicToolNameConflictError(ValueError):

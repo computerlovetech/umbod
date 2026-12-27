@@ -4,6 +4,8 @@ from typing import Literal
 from psycopg import AsyncConnection, sql
 from psycopg.rows import DictRow
 
+from umbod.infrastructure.persistence.migrations.sdk_connectors import SDK_TABLES
+from umbod.infrastructure.persistence.postgresql.sdk_connectors import SDK_DESCRIPTION_KIND
 from umbod.infrastructure.persistence.postgresql.baseline_ddl import (
     TABLE_DEFINITIONS,
     create_table,
@@ -226,6 +228,8 @@ async def ensure_baseline(
 ) -> None:
     await _ensure_key_history(connection, schema, create=create)
     for name, definition in TABLE_DEFINITIONS:
+        if not create:
+            name = SDK_TABLES.get(name, name)
         if await table_exists(connection, sql.Identifier(schema, name)):
             continue
         if not create:
@@ -238,4 +242,6 @@ async def ensure_baseline(
     for index in _INDEXES:
         await ensure_index(connection, schema, index, method="btree", create=create)
     for check in _CHECKS:
+        if not create and check.name == "__umbod_description_kind":
+            check = _Check(check.name, check.table, SDK_DESCRIPTION_KIND)
         await _ensure_check(connection, schema, check, create=create)

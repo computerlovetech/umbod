@@ -84,7 +84,7 @@
       "count": 1
     }
   },
-  "src/lib/admin/portable-connectors/http-route.test.ts": {
+  "src/lib/admin/sdk-connectors/http-route.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 5
     }
@@ -357,22 +357,17 @@
       "count": 3
     }
   },
-  "src/lib/components/admin/portable-connectors/PortableConnectorWorkspace.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/portable-connectors/portable-connector-workspace-state.svelte.ts": {
+  "src/lib/components/admin/sdk-connectors/sdk-connector-workspace-state.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 1
     }
   },
-  "src/lib/components/admin/portable-connectors/portable-connector-workspace.dom.test.ts": {
+  "src/lib/components/admin/sdk-connectors/sdk-connector-workspace.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 89
+      "count": 85
     }
   },
-  "src/lib/components/admin/portable-connectors/portable-revision-state.test.ts": {
+  "src/lib/components/admin/sdk-connectors/sdk-revision-state.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 3
     },
@@ -380,12 +375,12 @@
       "count": 4
     }
   },
-  "src/lib/components/admin/portable-connectors/portable-runtime-state.svelte.ts": {
+  "src/lib/components/admin/sdk-connectors/sdk-runtime-state.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 1
     }
   },
-  "src/lib/components/admin/portable-connectors/portable-tool-settings-draft.svelte.ts": {
+  "src/lib/components/admin/sdk-connectors/sdk-tool-settings-draft.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 5
     }
@@ -800,7 +795,7 @@
       "count": 1
     }
   },
-  "src/routes/admin/(connector-workspace)/portable-connectors/+page.svelte": {
+  "src/routes/admin/(connector-workspace)/sdk-connectors/+page.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 2
     }

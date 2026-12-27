@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -13,7 +13,7 @@ from umbod.mcp.tools.exposure import ProviderRouting
 from .authorization import ConnectorToolAuthorizationScope
 from .ports import GatewayProvider, PersonalToolNamespace, ScopedGatewayProvider
 from .sandbox import FastMcpMontyCodeModeAdapter
-from .search import ConnectorToolSearch, ConnectorToolSearchCandidate
+from .search import ConnectorToolSearch, ConnectorToolSearchCandidate, eligible_code_names
 
 
 def ensure_unique_candidates(candidates: Sequence[ConnectorToolSearchCandidate]) -> None:
@@ -52,6 +52,20 @@ class MountedProvider:
         return None
 
 
+type NamespaceOwner = GatewayProvider | None
+
+
+@dataclass(frozen=True, slots=True)
+class _ReservedNamespace:
+    matches: Callable[[str], bool]
+    owner: NamespaceOwner
+
+    def allows(self, source: ScopedGatewayProvider, name: str) -> bool:
+        if not self.matches(name):
+            return True
+        return isinstance(source, MountedProvider) and source.provider is self.owner
+
+
 class ToolExposureRuntime:
     def __init__(
         self, routing: ProviderRouting,
@@ -61,6 +75,13 @@ class ToolExposureRuntime:
         self.code_mode_adapter = code_mode_adapter
         self.routing = routing
         self._providers: list[ScopedGatewayProvider] = []
+        self._namespaces: list[_ReservedNamespace] = []
+
+    def reserve_namespace(self, matches: Callable[[str], bool], owner: NamespaceOwner) -> None:
+        self._namespaces.append(_ReservedNamespace(matches, owner))
+
+    def _allows_name(self, source: ScopedGatewayProvider, name: str) -> bool:
+        return all(namespace.allows(source, name) for namespace in self._namespaces)
 
     def replace_exposure(self, policies: ProviderExposureMap) -> None:
         self.routing.replace(policies)
@@ -71,7 +92,7 @@ class ToolExposureRuntime:
     def add_scoped_provider(self, provider: ScopedGatewayProvider) -> None:
         self._providers.append(provider)
 
-    async def _validate_configured_name_claims(self) -> None:
+    async def _configured_names(self) -> set[str]:
         names: set[str] = set()
         namespaces: list[PersonalToolNamespace] = []
         for source in self._providers:
@@ -81,6 +102,8 @@ class ToolExposureRuntime:
                     if await provider.is_personal_tool_name(name):
                         raise ToolError("Tool is not available")
             for name in await source.configured_tool_name_claims():
+                if not self._allows_name(source, name):
+                    continue
                 if name in names:
                     raise ToolError("Tool is not available")
                 for previous in namespaces:
@@ -89,6 +112,7 @@ class ToolExposureRuntime:
                 names.add(name)
             if isinstance(provider, PersonalToolNamespace):
                 namespaces.append(provider)
+        return names
 
     async def execute_tool(
         self,
@@ -102,41 +126,62 @@ class ToolExposureRuntime:
         self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope,
         *, route: Literal["execute_tool", "execute_code"],
     ) -> ToolResult:
-        candidates = await self.gateway_candidates(authorization_scope, route=route)
-        if not any(candidate.tool_name == tool_name for candidate in candidates):
+        routes = await self._routes(authorization_scope, route)
+        if tool_name not in routes:
             raise ToolError("Unknown tool or tool not available")
-        for provider in self._providers:
-            result = await provider.execute_tool(tool_name, arguments, authorization_scope)
-            if result is not None:
-                return result
-        raise ToolError(f"Unknown tool: '{tool_name}'")
+        provider, _ = routes[tool_name]
+        result = await provider.execute_tool(tool_name, arguments, authorization_scope)
+        if result is None:
+            raise ToolError("Unknown tool or tool not available")
+        return result
+
+    async def _candidates(
+        self, authorization_scope: ConnectorToolAuthorizationScope,
+    ) -> list[tuple[ScopedGatewayProvider, ConnectorToolSearchCandidate]]:
+        candidates = [
+            (provider, candidate)
+            for provider in self._providers
+            for candidate in await provider.eligible_search_candidates(authorization_scope)
+            if self._allows_name(provider, candidate.tool_name)
+        ]
+        ensure_unique_candidates([candidate for _, candidate in candidates])
+        return candidates
 
     async def eligible_search_candidates(
         self, authorization_scope: ConnectorToolAuthorizationScope,
     ) -> list[ConnectorToolSearchCandidate]:
-        await self._validate_configured_name_claims()
-        candidates: list[ConnectorToolSearchCandidate] = []
-        for provider in self._providers:
-            candidates.extend(await provider.eligible_search_candidates(authorization_scope))
-        ensure_unique_candidates(candidates)
-        return candidates
+        await self._configured_names()
+        return [candidate for _, candidate in await self._candidates(authorization_scope)]
 
     async def gateway_candidates(
         self, authorization_scope: ConnectorToolAuthorizationScope, *,
         route: Literal["search", "execute_tool", "execute_code"],
     ) -> list[ConnectorToolSearchCandidate]:
-        candidates = await self.eligible_search_candidates(authorization_scope)
-        available: list[ConnectorToolSearchCandidate] = []
+        routes = await self._routes(authorization_scope, route)
+        return [candidate for _, candidate in routes.values()]
+
+    async def _routes(
+        self, authorization_scope: ConnectorToolAuthorizationScope, route: Literal["search", "execute_tool", "execute_code"],
+    ) -> dict[str, tuple[ScopedGatewayProvider, ConnectorToolSearchCandidate]]:
+        configured = await self._configured_names()
+        candidates = await self._candidates(authorization_scope)
+        aliases = eligible_code_names([candidate for _, candidate in candidates], configured)
+        available: dict[str, tuple[ScopedGatewayProvider, ConnectorToolSearchCandidate]] = {}
         scope = current_request_connector_scope()
-        for candidate in candidates:
+        for provider, candidate in candidates:
             if scope and candidate.connector_id != scope:
                 continue
             policy = self.routing.resolve(candidate.connector_id, candidate.operation_name)
             executors = policy.executors
             if not executors or (route != "search" and route not in executors):
                 continue
-            available.append(candidate.model_copy(update={
+            alias = ""
+            if policy.mode == "code_mode":
+                if candidate.tool_name not in aliases:
+                    continue
+                alias = aliases[candidate.tool_name]
+            available[candidate.tool_name] = provider, candidate.model_copy(update={
                 "executors": executors,
-                "code_function_name": candidate.code_function_name if policy.mode == "code_mode" else "",
-            }))
+                "code_function_name": alias if alias != candidate.tool_name else "",
+            })
         return available

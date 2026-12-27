@@ -6,7 +6,7 @@ description: Smoke checks against a built and installed SDK wheel rather than th
 
 # Files
 
-- [installed_wheel.py](./installed_wheel.py) — Installed distribution and generated connector checks.
+- [installed_wheel.py](./installed_wheel.py) — Runs the installed SDK CLI and verifies declared metadata and exact source bytes in a built multi-connector wheel.
 
 # Related guidance
 

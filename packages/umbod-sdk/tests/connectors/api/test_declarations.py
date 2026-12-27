@@ -6,11 +6,6 @@ from pathlib import Path
 import pytest
 
 from umbod_sdk.connectors import ConfigurationCheckResult, Connector
-from umbod_sdk.connectors.proxies import Model
-
-
-class ConnectorConfiguration(Model):
-    pass
 
 
 @pytest.fixture
@@ -20,11 +15,11 @@ def connector() -> Connector:
         name="Declarations",
         description="Declaration validation.",
         capability_description="Read declared records.",
-        configuration=ConnectorConfiguration,
+        configuration={"type": "object", "properties": {}, "additionalProperties": False},
     )
 
     @connector.configuration_check
-    def check_configuration(configuration: ConnectorConfiguration) -> ConfigurationCheckResult:
+    def check_configuration(configuration: dict[str, str]) -> ConfigurationCheckResult:
         return ConfigurationCheckResult.valid()
 
     return connector
@@ -43,92 +38,94 @@ def read_record() -> str:
     ],
     ids=["explicit", "default", "explicit-default-collision"],
 )
-def test_registration_rejects_duplicate_tool_operation_names(
+def test_declaration_rejects_duplicate_tool_operation_names(
     connector: Connector,
     first_options: dict[str, str],
     second_options: dict[str, str],
     operation_name: str,
 ) -> None:
     connector.tool(description="Read a record.", **first_options)(read_record)
-    connector.tool(description="Read another record.", **second_options)(read_record)
-
     with pytest.raises(ValueError, match="duplicate tool operation name") as error:
-        connector.registration()
+        connector.tool(description="Read another record.", **second_options)(read_record)
 
     assert connector.id in str(error.value)
     assert operation_name in str(error.value)
 
 
-def test_registration_preserves_distinct_tool_operation_names(connector: Connector) -> None:
+def test_later_declarations_preserve_inferred_optional_fields_and_order(connector: Connector) -> None:
     connector.tool(description="Read a record.")(read_record)
-    connector.tool(name="read_other", description="Read another record.")(read_record)
+    original = connector.manifest()["tools"]
+    assert len(original) == 1
 
-    registration = connector.registration()
+    @connector.tool(name="find", description="Find a record.", parameters={"key": "Record key."}, output_schema={})
+    def find_record(configuration: dict[str, str], key: str | None = None) -> str:
+        return key or "latest"
 
-    assert [tool["operation_name"] for tool in registration["tool_descriptions"]] == [
-        "read_record",
-        "read_other",
-    ]
-
-
-@pytest.mark.parametrize("option", ["output_schema", "descripton"])
-def test_prompt_rejects_unknown_options(connector: Connector, option: str) -> None:
-    with pytest.raises(TypeError, match=rf"prompt\(\).*unexpected keyword argument '{option}'"):
-        connector.prompt(description="Read a prompt.", **{option: {}})
-
-
-@pytest.mark.parametrize("option", ["output_schema", "descripton"])
-def test_resource_rejects_unknown_options(connector: Connector, option: str) -> None:
-    with pytest.raises(TypeError, match=rf"resource\(\).*unexpected keyword argument '{option}'"):
-        connector.resource("records://{record_id}", description="Read a resource.", **{option: {}})
+    first, second = connector.manifest()["tools"]
+    assert first == original[0]
+    assert [first["operation_name"], second["operation_name"]] == ["read_record", "find"]
+    assert "output_schema" not in first
+    assert second["output_schema"] == {}
+    schema = second["input_schema"]
+    assert schema["required"] == []
+    assert schema["properties"] == {
+        "key": {"type": ["string", "null"], "description": "Record key.", "default": None}
+    }
 
 
-def test_prompt_accepts_supported_options(connector: Connector) -> None:
-    @connector.prompt(
-        name="record_prompt",
-        description="Prepare a record prompt.",
-        parameters={"record_id": "Record identifier."},
-    )
-    def prepare_prompt(record_id: str) -> str:
+def test_manifest_requires_at_least_one_capability(connector: Connector) -> None:
+    with pytest.raises(ValueError, match="at least one tool, prompt or resource"):
+        connector.manifest()
+
+
+@pytest.mark.parametrize(
+    "option,value,message",
+    [
+        ("descripton", "Read a value.", "unexpected keyword argument 'descripton'"),
+        ("input_schema", [], "input_schema must be a JSON Schema object"),
+        ("output_schema", False, "output_schema must be a JSON Schema object"),
+    ],
+)
+def test_tool_rejects_invalid_options_before_decoration(
+    connector: Connector, option: str, value: object, message: str
+) -> None:
+    with pytest.raises(TypeError, match=message):
+        connector.tool(description="Read a value.", **{option: value})
+
+
+@pytest.mark.parametrize("kind", ["prompt", "resource"])
+@pytest.mark.parametrize("option", ["output_schema", "upload", "descripton"])
+def test_explicit_decorators_reject_unknown_options(connector: Connector, kind: str, option: str) -> None:
+    args = ("records://{record_id}",) if kind == "resource" else ()
+    with pytest.raises(TypeError, match=rf"{kind}\(\).*unexpected keyword argument '{option}'"):
+        getattr(connector, kind)(*args, description="Read a record.", **{option: {}})
+
+
+@pytest.mark.parametrize("kind", ["prompt", "resource"])
+def test_single_capability_exports_its_full_contract(connector: Connector, kind: str) -> None:
+    schema = {
+        "type": "object",
+        "properties": {"record_id": {"type": "string", "description": "Record identifier."}},
+        "required": ["record_id"],
+        "additionalProperties": False,
+    }
+    options = {"name": "read", "description": "Read a record.", "input_schema": schema}
+    if kind == "resource":
+        options["uri_template"] = "records://items/{record_id}"
+
+    @getattr(connector, kind)(**options)
+    def read(record_id: str) -> str:
         return record_id
 
-    registration = connector.registration()
-
-    assert len(registration["prompt_descriptions"]) == 1
-    prompt = registration["prompt_descriptions"][0]
-    assert prompt["name"] == "record_prompt"
-    assert prompt["description"] == "Prepare a record prompt."
-    assert [
-        (parameter.name, parameter.description, parameter.required)
-        for parameter in prompt["parameters"]
-    ] == [("record_id", "Record identifier.", True)]
-
-
-def test_resource_accepts_supported_options(connector: Connector) -> None:
-    @connector.resource(
-        "records://{record_id}",
-        name="record_resource",
-        description="Read a record resource.",
-        parameters={"record_id": "Record identifier."},
-    )
-    def read_resource(record_id: str) -> str:
-        return record_id
-
-    registration = connector.registration()
-
-    assert registration["resource_descriptions"] == [
-        {
-            "uri_template": "records://{record_id}",
-            "name": "record_resource",
-            "description": "Read a record resource.",
-            "parameters": {"record_id": "Record identifier."},
-        }
-    ]
+    manifest = connector.manifest()
+    assert manifest["tools"] == []
+    assert manifest["resources" if kind == "prompt" else "prompts"] == []
+    assert manifest[kind + "s"] == [{**options, "handler_id": kind + ":read"}]
 
 
 @pytest.mark.parametrize(
     "document",
-    ["README.md", "src/umbod_sdk/skills/draft-agent-connector/references/trusted-plugin.md"],
+    ["README.md", "src/umbod_sdk/skills/draft-agent-connector/references/packaged-source.md"],
 )
 def test_documented_connector_constructors_supply_required_arguments(document: str) -> None:
     package_root = Path(__file__).resolve().parents[3]

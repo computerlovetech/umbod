@@ -35,11 +35,11 @@ class ApplicationFailureKind(Enum):
     MCP_FILESYSTEM_STREAM_CLOSE = (
         "MCP filesystem stream cleanup failed", "mcp_filesystem", "close_read_stream", "stream_close_failed",
     )
-    PORTABLE_DRAFT_SETTINGS = (
-        "Portable connector draft settings unavailable", "portable_connector", "read_draft_settings", "settings_unavailable",
+    SDK_DRAFT_SETTINGS = (
+        "SDK connector draft settings unavailable", "sdk_connector", "read_draft_settings", "settings_unavailable",
     )
-    PORTABLE_DRAFT_VALIDATION_STARTUP = (
-        "Portable connector draft validation could not initialize", "portable_connector",
+    SDK_DRAFT_VALIDATION_STARTUP = (
+        "SDK connector draft validation could not initialize", "sdk_connector",
         "initialize_draft_validation", "startup_failed",
     )
     FAVICON_DISCOVERY_STRATEGY = (

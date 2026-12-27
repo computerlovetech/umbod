@@ -38,7 +38,7 @@ def namespace_http(namespace_settings: AppConfig) -> Iterator[FilesystemHttp]:
         "oidc": namespace_settings.oidc.model_copy(update={"issuer_url": LOCAL_DEVELOPMENT_ISSUER}),
         "mcp": namespace_settings.mcp.model_copy(update={"auth_mode": "oidc", "permission_group_claim": "filesystem_groups"}),
     })
-    with filesystem_client(create_app(settings, [], user_verifier=LocalIssuerVerifier(), admin_verifier=LocalIssuerVerifier())) as http:
+    with filesystem_client(create_app(settings, user_verifier=LocalIssuerVerifier(), admin_verifier=LocalIssuerVerifier())) as http:
         yield http
 
 

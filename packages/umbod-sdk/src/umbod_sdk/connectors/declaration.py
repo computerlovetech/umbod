@@ -1,9 +1,22 @@
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Final
 
-from umbod_sdk.connectors._portable_check_result import ConfigurationCheckResult as ConfigurationCheckResult
-from umbod_sdk.connectors._portable_tool_result import ToolFailure as ToolFailure
+import umbod_sdk.connectors._projection as _projection
+from umbod_sdk.connectors._check_result import ConfigurationCheckResult as ConfigurationCheckResult
+from umbod_sdk.connectors._tool_result import ToolFailure as ToolFailure
+
+
+UploadedFile = _projection.UploadedFile
+
+
+_METADATA_FIELDS = ("id", "name", "description", "capability_description", "configuration")
+
+
+class _Capability:
+    def __init__(self, options: dict[str, Any], function: Callable[..., Any]) -> None:
+        self.options = options
+        self.function = function
 
 
 class Connector:
@@ -14,87 +27,186 @@ class Connector:
         name: str,
         description: str,
         capability_description: str,
-        configuration: object,
-        **options: object,
+        configuration: dict[str, Any],
+        **options: _projection.Unpack[_projection.ConnectorOptions],
     ) -> None:
-        self._explicit_configuration = isinstance(configuration, dict)
-        self._target_options = target_authoring().collect(options, self._explicit_configuration)
-        self._set_declaration_metadata({
-            "id": id,
-            "name": name,
-            "description": description,
-            "capability_description": capability_description,
-            "configuration": configuration,
-        })
-        self._tool_manifests: dict[str, dict[str, object]] = {}
-        self._handlers: dict[str, Callable[..., object]] = {}
+        if not isinstance(configuration, dict):
+            raise ValueError("SDK connectors require an explicit JSON Schema configuration")
+        self.id: Final[str] = id
+        self.name: Final[str] = name
+        self.description: Final[str] = description
+        self.capability_description: Final[str] = capability_description
+        self.configuration: Final[dict[str, Any]] = configuration
+        self._connection_options: dict[str, str] = {}
+        targets: dict[str, Any] = dict(options)
+        if "connection_test" in targets:
+            operation = targets.pop("connection_test")
+            if not isinstance(operation, str) or not operation.strip():
+                raise ValueError("connection_test requires an operation name")
+            self._connection_options["connection_test"] = operation
+        self._target_options = target_authoring().collect(targets)
+        self._check: Callable[..., Any] | None = None
+        self._tools: list[_Capability] = []
+        self._prompts: list[_Capability] = []
+        self._resources: list[_Capability] = []
 
-    def _set_declaration_metadata(self, metadata: dict[str, Any]) -> None:
-        self.id: str = metadata["id"]
-        self.name: str = metadata["name"]
-        self.description: str = metadata["description"]
-        self.capability_description: str = metadata["capability_description"]
-        self.configuration: object = metadata["configuration"]
+    def __setattr__(self, name: str, value: object) -> None:
+        if name in _METADATA_FIELDS and name in vars(self):
+            raise AttributeError(f"Connector metadata '{name}' is read-only")
+        object.__setattr__(self, name, value)
 
-    def _uses_explicit_configuration(self) -> bool:
-        return self._explicit_configuration
+    def __delattr__(self, name: str) -> None:
+        if name in _METADATA_FIELDS:
+            raise AttributeError(f"Connector metadata '{name}' is read-only")
+        object.__delattr__(self, name)
 
     def configuration_check(self, function: Callable[..., Any]) -> Callable[..., Any]:
-        self._register_configuration_check(function)
+        self._check = function
         return function
 
-    def _register_configuration_check(self, function: Callable[..., Any]) -> None:
-        self._handlers["configuration_check"] = function
+    def tool(self, *, description: str, **options: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        if not description:
+            raise ValueError("tool requires a description")
+        allowed = {"name", "parameters", "input_schema", "output_schema", "upload"}
+        _validate_options("tool", options, allowed)
+        for schema_key in ("input_schema", "output_schema"):
+            if schema_key in options and not isinstance(options[schema_key], dict):
+                raise TypeError(f"tool {schema_key} must be a JSON Schema object")
 
-    def tool(self, *, description: str, **options: object) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-        return tool_decorator(self._register_tool, description=description, options=options)
+        def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
+            resolved = _projection.tool_options(function, options)
+            if "name" in resolved and any(tool.options.get("name") == resolved["name"] for tool in self._tools):
+                raise ValueError(f"connector '{self.id}' has duplicate tool operation name: {resolved['name']}")
+            self._tools.append(_Capability({**resolved, "description": description}, function))
+            return function
 
-    def _register_tool(
-        self, description: str, options: dict[str, object], function: Callable[..., object]
-    ) -> None:
-        operation_name = options.get("name")
-        if not isinstance(operation_name, str) or not operation_name.strip():
-            raise ValueError("portable tools require an explicit name")
-        if operation_name in self._tool_manifests:
-            raise ValueError(f"connector '{self.id}' has duplicate tool operation name: {operation_name}")
-        if "input_schema" not in options:
-            raise ValueError(f"portable tool '{operation_name}' requires input_schema")
-        if "parameters" in options:
-            raise ValueError(f"portable tool '{operation_name}' declares parameter metadata in input_schema")
-        handler_id = f"tool:{operation_name}"
-        tool = {
-            "operation_name": operation_name,
-            "description": description,
-            "handler_id": handler_id,
-            "input_schema": options["input_schema"],
-        }
-        if "output_schema" in options:
-            tool["output_schema"] = options["output_schema"]
-        self._tool_manifests[operation_name] = tool
-        self._handlers[handler_id] = function
+        return decorate
+
+    def prompt(self, **options: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        return _explicit_decorator("prompt", self._prompts, options)
+
+    def resource(self, uri_template: str, **options: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        return _explicit_decorator("resource", self._resources, {**options, "uri_template": uri_template})
 
     def manifest(self) -> dict[str, Any]:
-        if not self._uses_explicit_configuration():
-            raise ValueError("manifest() requires an explicit JSON Schema configuration")
-        if "configuration_check" not in self._handlers:
+        if self._check is None:
             raise ValueError("connector requires a configuration check")
-        if not self._tool_manifests:
-            raise ValueError("portable connector requires at least one tool")
+        if not (self._tools or self._prompts or self._resources):
+            raise ValueError("SDK connector requires at least one tool, prompt or resource")
+        extended = self._prompts or self._resources or self._connection_options or any(
+            "upload" in tool.options for tool in self._tools
+        )
         manifest: dict[str, Any] = {
-            "manifest_version": 2,
-            **target_authoring().collect(self._target_options, True),
+            "manifest_version": 3 if extended else 2,
+            **target_authoring().collect(self._target_options),
             "connector_id": self.id,
             "display_name": self.name,
             "description": self.description,
             "capability_description": self.capability_description.strip(),
             "configuration_schema": self.configuration,
             "configuration_check_handler_id": "configuration_check",
-            "tools": list(self._tool_manifests.values()),
+            "tools": [_tool_manifest(tool.options) for tool in self._tools],
         }
-        return manifest
+        if extended:
+            manifest["prompts"] = _records("prompt", self._prompts)
+            manifest["resources"] = _records("resource", self._resources)
+            manifest.update(self._connection_options)
+        return _projection.export_manifest(self, manifest)
 
-    def _handler(self, handler_id: str) -> Callable[..., object]:
-        return self._handlers[handler_id]
+    def _handler(self, handler_id: str) -> Callable[..., Any]:
+        if handler_id == "configuration_check" and self._check is not None:
+            return self._check
+        for kind, capabilities in (("tool", self._tools), ("prompt", self._prompts), ("resource", self._resources)):
+            for capability in capabilities:
+                if handler_id == kind + ":" + capability.options["name"]:
+                    return capability.function
+        raise KeyError(handler_id)
+
+
+def _snapshot(connector: Connector, tools: list[dict[str, Any]]) -> Connector:
+    if type(connector) is not Connector:
+        raise TypeError("Expected an SDK Connector")
+    if type(connector._connection_options) is not dict or type(connector._target_options) is not dict:
+        raise TypeError("Invalid connector options")
+    _validate_options("connection", connector._connection_options, {"connection_test"})
+    _validate_options("target", connector._target_options, set(target_authoring().fields))
+    snapshot = Connector(
+        id=connector.id,
+        name=connector.name,
+        description=connector.description,
+        capability_description=connector.capability_description,
+        configuration=connector.configuration,
+        **{**connector._target_options, **connector._connection_options},
+    )
+    snapshot._check = connector._check
+    if len(tools) != len(connector._tools):
+        raise ValueError("Invalid tool count")
+    for capabilities, register in (
+        (connector._tools, snapshot.tool),
+        (connector._prompts, snapshot.prompt),
+        (connector._resources, snapshot.resource),
+    ):
+        if type(capabilities) is not list:
+            raise TypeError("Expected SDK capability list")
+        for capability in capabilities:
+            if type(capability) is not _Capability or type(capability.options) is not dict:
+                raise TypeError("Expected an SDK capability")
+            options = tools[len(snapshot._tools)] if capabilities is connector._tools else capability.options
+            register(**options)(capability.function)
+    return snapshot
+
+
+def _explicit_decorator(
+    kind: str, capabilities: list[_Capability], options: dict[str, Any]
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    allowed = {"name", "description", "input_schema"}
+    if kind == "resource":
+        allowed.add("uri_template")
+    _validate_options(kind, options, allowed)
+    for field in ("name", "description"):
+        if not isinstance(options.get(field), str) or not options[field].strip():
+            raise ValueError(f"SDK {kind} requires a nonblank {field}")
+    if not isinstance(options.get("input_schema"), dict):
+        raise ValueError(f"SDK {kind} requires input_schema")
+
+    def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
+        name = options["name"]
+        if any(capability.options["name"] == name for capability in capabilities):
+            raise ValueError(f"duplicate {kind} name: {name}")
+        capabilities.append(_Capability(options, function))
+        return function
+
+    return decorate
+
+
+def _records(kind: str, capabilities: list[_Capability]) -> list[dict[str, Any]]:
+    return [
+        {**capability.options, "handler_id": kind + ":" + capability.options["name"]}
+        for capability in capabilities
+    ]
+
+
+def _tool_manifest(options: dict[str, Any]) -> dict[str, Any]:
+    tool = {
+        "operation_name": options["name"],
+        "description": options["description"],
+        "handler_id": "tool:" + options["name"],
+    }
+    if "upload" in options:
+        tool["input_schema"] = {"type": "object", "properties": {}, "additionalProperties": False}
+        tool["upload"] = options["upload"]
+    else:
+        tool["input_schema"] = options["input_schema"]
+    if "output_schema" in options:
+        tool["output_schema"] = options["output_schema"]
+    return tool
+
+
+def _validate_options(kind: str, options: dict[str, Any], allowed: set[str]) -> None:
+    unknown = set(options) - allowed
+    if unknown:
+        option = sorted(unknown)[0]
+        raise TypeError(f"{kind}() got an unexpected keyword argument '{option}'")
 
 
 def normalize_oauth_scopes(value: object) -> list[str]:
@@ -167,16 +279,11 @@ class _TargetAuthoring:
         self.normalize = normalize
         self.operations = operations
 
-    def collect(self, options: dict[str, object], explicit: bool) -> dict[str, object]:
+    def collect(self, options: dict[str, object]) -> dict[str, object]:
         fields: dict[str, object] = {}
         if self.required or self.targets_field in options:
-            targets = self.normalize(options.get(self.targets_field, {}))
-            if targets and not explicit:
-                raise ValueError(f"{self.targets_field} require a portable connector with an explicit configuration schema")
-            fields[self.targets_field] = targets
+            fields[self.targets_field] = self.normalize(options.get(self.targets_field, {}))
         if self.operations_field in options:
-            if not explicit:
-                raise ValueError(f"{self.operations_field} require a portable connector with an explicit configuration schema")
             fields[self.operations_field] = self.operations(options[self.operations_field])
         return fields
 
@@ -195,12 +302,11 @@ class _AuthoringRegistry:
         self.entries = entries
         self.fields = target_fields(tuple((item.kind, item.targets_field, item.operations_field) for item in entries))
 
-    def collect(self, options: dict[str, object], explicit: bool) -> dict[str, object]:
-        if set(options) - set(self.fields):
-            raise TypeError("portable connectors do not support icon or extension options")
+    def collect(self, options: dict[str, object]) -> dict[str, object]:
+        _validate_options("Connector.__init__", options, set(self.fields))
         fields: dict[str, object] = {}
         for item in self.entries:
-            fields.update(item.collect(options, explicit))
+            fields.update(item.collect(options))
         return fields
 
 
@@ -210,26 +316,3 @@ def http_authoring() -> _TargetAuthoring:
 
 def target_authoring() -> _AuthoringRegistry:
     return _AuthoringRegistry(http_authoring())
-
-
-def tool_decorator(
-    register: Callable[[str, dict[str, object], Callable[..., Any]], None],
-    *,
-    description: str,
-    options: dict[str, object],
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    if not description:
-        raise ValueError("tool requires a description")
-    unknown_options = set(options) - {"name", "parameters", "input_schema", "output_schema"}
-    if unknown_options:
-        option = sorted(unknown_options)[0]
-        raise TypeError(f"tool() got an unexpected keyword argument '{option}'")
-    for schema_key in ("input_schema", "output_schema"):
-        if schema_key in options and not isinstance(options[schema_key], dict):
-            raise TypeError(f"tool {schema_key} must be a JSON Schema object")
-
-    def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
-        register(description, options, function)
-        return function
-
-    return decorate

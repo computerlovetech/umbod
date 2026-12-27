@@ -30,7 +30,7 @@ function setup(beforeActivate?: (fixture: ReturnType<typeof createWorkspace>) =>
     id: 'reports', displayName: 'Reports', description: '', iconUrl: 'data:image/png;base64,AAAA', exposure: { revision: 3, policy: { mode: 'direct', groups: {} } },
     capabilities: [{ kind: 'tool', key: 'read', label: 'Read', description: '' }]
   }, {
-    id: 'upload', displayName: 'Uploads', description: '', directOnly: true, exposure: { revision: 1, policy: { mode: 'direct', groups: {} } },
+    id: 'sdk:ffde2caa-90a0-4b14-a533-71eff5238487', displayName: 'Uploads', description: '', directOnly: true, exposure: { revision: 1, policy: { mode: 'deferred', groups: {} } },
     capabilities: [{ kind: 'tool', key: 'upload', label: 'Upload', description: '' }]
   }]);
   beforeActivate?.(fixture);
@@ -100,6 +100,7 @@ test('restricts provider choices and upload modes and discards edits when switch
   expect(document.querySelector('[role="option"][id$="-direct"]')).toBeNull();
   element('[role="option"][id$="-code_mode"]').click();
   await open('Uploads');
+  expect(element('[role="option"][id$="-inherit"]').textContent).toContain('Direct');
   expect(document.querySelectorAll('[role="option"]')).toHaveLength(2);
   expect(document.querySelector('[role="option"][id$="-deferred"]')).toBeNull();
   state.requestSelection('b');

@@ -1,4 +1,3 @@
-from pathlib import Path
 from time import time
 
 import jwt
@@ -219,17 +218,12 @@ def test_invalid_profile_falls_back_without_losing_discovery(
     )
 
 
-def test_local_simulation_is_accepted_but_not_persisted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def test_local_simulation_is_accepted_but_not_persisted() -> None:
     config = APISettings(
         admin_authentication={"mode": "simulation", "simulated_admin": True},
         rest={"metrics_enabled": False},
     )
-    with TestClient(create_app(config, [])) as transport:
+    with TestClient(create_app(config)) as transport:
         assert transport.post("/api/me/identity-observations").status_code == 204
         assert (
             transport.get("/api/admin/identity-directory/users").json()["users"] == []

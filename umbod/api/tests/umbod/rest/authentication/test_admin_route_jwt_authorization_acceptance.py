@@ -1,25 +1,23 @@
 import json
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal, Protocol
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.support.connector_plugins import SlackConnectorPlugin
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
 
 @dataclass(frozen=True)
-class AdminConnectorConfigurationRequest:
+class AdminConnectorInventoryRequest:
     token: str | None = None
     header_name: str | None = None
 
 
 class AdminApiBoundary(Protocol):
-    def get_admin_connector_configuration(
-        self, request: AdminConnectorConfigurationRequest | None = None
+    def get_admin_connector_inventory(
+        self, request: AdminConnectorInventoryRequest | None = None
     ) -> int: ...
 
     def get_system_health(self) -> int: ...
@@ -40,13 +38,13 @@ class FastApiAdminApiBoundary:
         self.client = client
         self.configured_header_name = configured_header_name
 
-    def get_admin_connector_configuration(
-        self, request: AdminConnectorConfigurationRequest | None = None
+    def get_admin_connector_inventory(
+        self, request: AdminConnectorInventoryRequest | None = None
     ) -> int:
         headers = {}
         if request is not None and request.token is not None:
             headers[request.header_name or self.configured_header_name] = request.token
-        response = self.client.get("/api/admin/connectors/native/slack/configuration", headers=headers)
+        response = self.client.get("/api/admin/connectors/inventory", headers=headers)
         return response.status_code
 
     def get_system_health(self) -> int:
@@ -71,7 +69,7 @@ class SemanticJwtTokenFactory:
 
 
 ApiFixtureName = Literal["full_auth_api", "roles_auth_api", "simulation_api"]
-RouteName = Literal["admin_connector_configuration", "system_health"]
+RouteName = Literal["admin_connector_inventory", "system_health"]
 TokenKind = Literal[
     "admin_group",
     "admin_role",
@@ -109,29 +107,29 @@ class AdminRouteAuthorizationAcceptance:
     def _get_status_code(self, scenario: AdminRouteScenario) -> int:
         if scenario.route_name == "system_health":
             return self.api.get_system_health()
-        return self.api.get_admin_connector_configuration(
+        return self.api.get_admin_connector_inventory(
             self._create_admin_request(scenario.token_kind)
         )
 
     def _create_admin_request(
         self, token_kind: TokenKind | None
-    ) -> AdminConnectorConfigurationRequest | None:
+    ) -> AdminConnectorInventoryRequest | None:
         if token_kind is None:
             return None
         if token_kind == "admin_group":
-            return AdminConnectorConfigurationRequest(
+            return AdminConnectorInventoryRequest(
                 self.tokens.valid_token_with_claim("groups", ["umbod-admins"])
             )
         if token_kind == "admin_role":
-            return AdminConnectorConfigurationRequest(
+            return AdminConnectorInventoryRequest(
                 self.tokens.valid_token_with_claim("roles", ["admin"])
             )
         if token_kind == "authorization_header_admin_group":
-            return AdminConnectorConfigurationRequest(
+            return AdminConnectorInventoryRequest(
                 self.tokens.valid_token_with_claim("groups", ["umbod-admins"]),
                 "Authorization",
             )
-        return AdminConnectorConfigurationRequest(self._create_token(token_kind))
+        return AdminConnectorInventoryRequest(self._create_token(token_kind))
 
     def _create_token(self, token_kind: TokenKind) -> str:
         token_by_kind = {
@@ -155,10 +153,8 @@ def tokens() -> JwtTokenFactory:
 
 
 @pytest.fixture
-def full_auth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiBoundary:
+def full_auth_api() -> AdminApiBoundary:
     return _create_boundary(
-        tmp_path,
-        monkeypatch,
         APISettings(
             admin_authentication={
                 "mode": "jwt",
@@ -172,10 +168,8 @@ def full_auth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiBo
 
 
 @pytest.fixture
-def roles_auth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiBoundary:
+def roles_auth_api() -> AdminApiBoundary:
     return _create_boundary(
-        tmp_path,
-        monkeypatch,
         APISettings(
             admin_authentication={
                 "mode": "jwt",
@@ -189,10 +183,8 @@ def roles_auth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiB
 
 
 @pytest.fixture
-def simulation_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiBoundary:
+def simulation_api() -> AdminApiBoundary:
     return _create_boundary(
-        tmp_path,
-        monkeypatch,
         APISettings(admin_authentication={"mode": "simulation", "simulated_admin": True}),
     )
 
@@ -202,24 +194,24 @@ def simulation_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiB
     [
         pytest.param(
             AdminRouteScenario(
-                "full_auth_api", "admin_connector_configuration", 200, token_kind="admin_group"
+                "full_auth_api", "admin_connector_inventory", 200, token_kind="admin_group"
             ),
             id="admin_group_member_accesses_admin_route_in_full_authentication_mode",
         ),
         pytest.param(
             AdminRouteScenario(
-                "roles_auth_api", "admin_connector_configuration", 200, token_kind="admin_role"
+                "roles_auth_api", "admin_connector_inventory", 200, token_kind="admin_role"
             ),
             id="admin_role_member_accesses_admin_route_using_configured_roles_claim",
         ),
         pytest.param(
-            AdminRouteScenario("simulation_api", "admin_connector_configuration", 200),
+            AdminRouteScenario("simulation_api", "admin_connector_inventory", 200),
             id="developer_accesses_admin_route_in_simulation_mode",
         ),
         pytest.param(
             AdminRouteScenario(
                 "full_auth_api",
-                "admin_connector_configuration",
+                "admin_connector_inventory",
                 200,
                 token_kind="authorization_header_admin_group",
             ),
@@ -230,25 +222,25 @@ def simulation_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiB
             id="system_route_remains_unauthenticated",
         ),
         pytest.param(
-            AdminRouteScenario("full_auth_api", "admin_connector_configuration", 401),
+            AdminRouteScenario("full_auth_api", "admin_connector_inventory", 401),
             id="missing_jwt_on_admin_route_is_unauthorized",
         ),
         pytest.param(
             AdminRouteScenario(
-                "full_auth_api", "admin_connector_configuration", 401, token_kind="invalid"
+                "full_auth_api", "admin_connector_inventory", 401, token_kind="invalid"
             ),
             id="invalid_jwt_on_admin_route_is_unauthorized",
         ),
         pytest.param(
             AdminRouteScenario(
-                "full_auth_api", "admin_connector_configuration", 401, token_kind="untrusted"
+                "full_auth_api", "admin_connector_inventory", 401, token_kind="untrusted"
             ),
             id="jwt_signed_by_untrusted_key_is_unauthorized",
         ),
         pytest.param(
             AdminRouteScenario(
                 "full_auth_api",
-                "admin_connector_configuration",
+                "admin_connector_inventory",
                 403,
                 token_kind="without_groups_claim",
             ),
@@ -256,19 +248,19 @@ def simulation_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiB
         ),
         pytest.param(
             AdminRouteScenario(
-                "full_auth_api", "admin_connector_configuration", 403, token_kind="user_group"
+                "full_auth_api", "admin_connector_inventory", 403, token_kind="user_group"
             ),
             id="authenticated_user_without_required_group_is_forbidden",
         ),
         pytest.param(
             AdminRouteScenario(
-                "full_auth_api", "admin_connector_configuration", 403, token_kind="readonly_group"
+                "full_auth_api", "admin_connector_inventory", 403, token_kind="readonly_group"
             ),
             id="configured_required_membership_value_grants_access_only_on_exact_membership",
         ),
         pytest.param(
             AdminRouteScenario(
-                "roles_auth_api", "admin_connector_configuration", 403, token_kind="groups_admin"
+                "roles_auth_api", "admin_connector_inventory", 403, token_kind="groups_admin"
             ),
             id="membership_claim_value_is_read_from_the_configured_field",
         ),
@@ -283,12 +275,7 @@ def test_admin_route_authorization_acceptance(
     AdminRouteAuthorizationAcceptance(api, tokens).assert_scenario(scenario)
 
 
-def _create_boundary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: APISettings
-) -> AdminApiBoundary:
-    availability_path = tmp_path / "connector-availability.json"
-    availability_path.write_text(json.dumps({"connectors": [{"id": "slack"}]}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
+def _create_boundary(settings: APISettings) -> AdminApiBoundary:
     return FastApiAdminApiBoundary(
-        TestClient(create_app(settings=settings, connector_registrations=[SlackConnectorPlugin.registration()])), "X-Forwarded-Access-Token"
+        TestClient(create_app(settings=settings)), "X-Forwarded-Access-Token"
     )

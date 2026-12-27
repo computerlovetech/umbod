@@ -1,6 +1,5 @@
 from umbod.core.capabilities.tools.names import (
     PublicToolIdentity,
-    PublicToolIdentitySource,
     PublicToolNameConflictError,
     PublicToolNameValidator,
     ToolNamePrefix,
@@ -8,21 +7,11 @@ from umbod.core.capabilities.tools.names import (
     normalize_tool_name_prefix,
     validate_unique_public_tool_names,
 )
-from umbod.core.capabilities.tools.output_schema import (
-    AbsentConnectorToolOutputSchema,
-    ConnectorToolOutputSchema,
-    PresentConnectorToolOutputSchema,
-)
-from umbod.core.capabilities.tools.refs import ConnectorToolRef, ConnectorToolStatus
+from umbod.core.capabilities.tools.refs import ConnectorToolRef
 
 __all__ = [
-    "AbsentConnectorToolOutputSchema",
-    "ConnectorToolOutputSchema",
     "ConnectorToolRef",
-    "ConnectorToolStatus",
-    "PresentConnectorToolOutputSchema",
     "PublicToolIdentity",
-    "PublicToolIdentitySource",
     "PublicToolNameConflictError",
     "PublicToolNameValidator",
     "ToolNamePrefix",

@@ -55,7 +55,7 @@ async def start_configured(case: AttemptCase, method: str) -> tuple[str, str]:
         connector_id="personal", expected_revision="legacy", settings=PersonalOAuthSettings(requested_scopes=("read",), client=configured_client),
     ))
     await install_setup_validation(case.bundle, "personal")
-    await case.bundle.unit_of_work.publish(PublishDownstreamConnectorAggregate(connector_id="personal", native_identities=(), personal_oauth_redirect_uri=SETUP_CALLBACK))
+    await case.bundle.unit_of_work.publish(PublishDownstreamConnectorAggregate(connector_id="personal", personal_oauth_redirect_uri=SETUP_CALLBACK))
     inventory = AsyncMock(spec=PersonalConnectorInventory)
     inventory.get.return_value = PersonalConnectorSelection(connector_id="personal", display_name="Personal", capability_description="Personal access", enabled=True, has_authorization=False)
     transport = InMemoryOAuthHttpTransport([

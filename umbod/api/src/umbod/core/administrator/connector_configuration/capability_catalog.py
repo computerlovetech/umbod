@@ -10,7 +10,7 @@ from umbod.core.activation.domain import ActivationStatus
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.activation.stores.service import SessionActivationReader
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
-from umbod.core.capabilities.domain import JsonObject, PresentCapabilityOutputSchema
+from umbod.core.capabilities.domain import JsonObject
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt,
@@ -23,22 +23,16 @@ from umbod.core.connectors.downstream_mcp.stores.ports import (
     ToolCatalogFound,
     ToolCatalogStore,
 )
-from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
-from umbod.core.connectors.native.registry import (
-    ConnectorDefinitionFilter,
-    ConnectorRegistry,
+from umbod.core.connectors.sdk.draft_validation.models import DeclaredOutputSchema, ValidatedPromptSnapshot
+from umbod.core.connectors.sdk.managed.administration import (
+    SdkRuntimeUnavailable,
 )
-from umbod.core.connectors.native.registry.domain import (
-    ConnectorPromptCatalogDescription,
+from umbod.core.connectors.sdk.managed.catalog import SdkConnectorCatalog
+from umbod.core.connectors.sdk.managed.catalog_models import (
+    ManagedInventoryAvailable,
 )
-from umbod.core.connectors.portable.managed.administration import (
-    PortableRuntimeUnavailable,
-)
-from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
-from umbod.core.connectors.portable.managed.catalog_models import (
-    ManagedToolInventoryAvailable,
-)
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
+from umbod.core.connectors.sdk.managed.ports import ManagedConnectorNotFound
+from umbod.core.connectors.sdk.managed.tool_names import sdk_tool_label
 from umbod.core.invocation.policy import (
     ConnectorKind,
     InvocationPolicyMode,
@@ -51,8 +45,6 @@ from umbod.core.invocation.tools.configuration_read import (
 )
 from umbod.core.persistence import ReadSession
 from umbod.proxies import Model
-
-from ..connectors.native_inventory import NativeConnectorNotFound
 
 type ProjectedOutputSchema = JsonObject | None
 type ProjectedDiscoveryTime = datetime | None
@@ -78,10 +70,13 @@ class CatalogPromptArgument(Model):
     required: bool
 
 
-class CatalogPrompt(Model):
+class _Prompt(Model):
     name: str
     description: str
     arguments: tuple[CatalogPromptArgument, ...]
+
+
+class CatalogPrompt(_Prompt):
     activation_status: ActivationStatus
 
 
@@ -103,7 +98,7 @@ class CapabilityDeclarations:
     tools_status: Literal["available", "unavailable"] = "unavailable"
     discovered_at: datetime | Literal["not_discovered"] = "not_discovered"
     base_description: str = ""
-    prompts: Sequence[ConnectorPromptCatalogDescription | DiscoveredPrompt] = ()
+    prompts: Sequence[_Prompt | DiscoveredPrompt] = ()
     resources: tuple[_Resource, ...] = ()
 
     @property
@@ -115,13 +110,39 @@ class CapabilityDeclarations:
         )
 
 
-def set_portable_tools(declarations: CapabilityDeclarations, inventory: ManagedToolInventoryAvailable) -> None:
+def _sdk_prompt(prompt: ValidatedPromptSnapshot) -> _Prompt:
+    properties = prompt.input_schema.get("properties", {})
+    required = prompt.input_schema.get("required", [])
+    if not isinstance(properties, dict) or not isinstance(required, list) or not all(
+        isinstance(schema, dict) for schema in properties.values()
+    ):
+        raise SdkRuntimeUnavailable()
+    return _Prompt(
+        name=prompt.name, description=prompt.description,
+        arguments=tuple(
+            CatalogPromptArgument(
+                name=name, description=str(schema.get("description", "")), required=name in required,
+            )
+            for name, schema in properties.items()
+        ),
+    )
+
+
+def set_sdk_capabilities(declarations: CapabilityDeclarations, inventory: ManagedInventoryAvailable) -> None:
+    capabilities = inventory.capabilities
+    declarations.requires_direct_tools = capabilities.direct_only
+    declarations.prompts = tuple(_sdk_prompt(prompt) for prompt in capabilities.prompts)
+    declarations.resources = tuple(
+        _Resource(kind=item.kind, name=item.name, description=item.description, uri=item.key)
+        for item in capabilities.entries if item.kind in ("resource", "resource_template")
+    )
     declarations.tools = tuple(
         _Tool(
-            name=item.operation_name, title=item.operation_name, description=item.description,
-            input_schema=item.input_schema, output_schema=None,
+            name=item.operation_name, title=sdk_tool_label(item.operation_name), description=item.description,
+            input_schema=item.input_schema,
+            output_schema=item.output_schema.json_schema if isinstance(item.output_schema, DeclaredOutputSchema) else None,
         )
-        for item in inventory.tools
+        for item in capabilities.tools
     )
     declarations.tools_status = "available"
 
@@ -136,10 +157,9 @@ class CapabilityProjection(Model):
 
 @dataclass(frozen=True)
 class CapabilityCatalog:
-    native: Callable[[], ConnectorRegistry]
     downstream: Callable[[], Awaitable[tuple[ConnectorDefinitionReader, ToolCatalogStore]]]
-    portable: PortableConnectorCatalog
-    portable_description: Callable[[UUID], Awaitable[str]]
+    sdk: SdkConnectorCatalog
+    sdk_description: Callable[[UUID], Awaitable[str]]
     activations: ConnectorActivationReader
     policies: ToolPolicyReader
 
@@ -153,12 +173,12 @@ class CapabilityCatalog:
         self, kind: ConnectorKind, connector_id: str, include: frozenset[str],
     ) -> CapabilityDeclarations:
         declarations = CapabilityDeclarations()
-        if kind == "native":
-            await self._native(connector_id, include, declarations)
-        elif kind == "downstream_mcp":
+        if kind == "downstream_mcp":
             await self._downstream(connector_id, include, declarations)
+        elif kind == "sdk":
+            await self._sdk(connector_id, include, declarations)
         else:
-            await self._portable(connector_id, include, declarations)
+            raise ValueError("Unsupported connector kind")
         return declarations
 
     async def project(
@@ -174,43 +194,6 @@ class CapabilityCatalog:
         if "resources" in include:
             projection.resources = await self._resources(key.kind, key.connector_id, declarations.resources)
         return projection
-
-    async def _native(
-        self, connector_id: str, include: frozenset[str], projection: CapabilityDeclarations,
-    ) -> None:
-        definition = self.native().get_connector_definition(
-            connector_id, ConnectorDefinitionFilter(
-                availability="registered" if include == {"description"} else "available"
-            )
-        )
-        if definition is None:
-            raise NativeConnectorNotFound(connector_id)
-        projection.requires_direct_tools = definition.requires_direct_tools
-        if "description" in include:
-            projection.base_description = definition.metadata.capability_description
-        if "tools" in include:
-            catalog = NativeCapabilityCatalog.from_definition(definition)
-            tools = tuple(
-                _Tool(
-                    name=item.identity.capability_key,
-                    title=item.title,
-                    description=item.description,
-                    input_schema=item.input_schema,
-                    output_schema=item.output_schema.schema_
-                    if isinstance(item.output_schema, PresentCapabilityOutputSchema) else None,
-                )
-                for item in await catalog.list_capabilities()
-                if item.identity.capability_kind == "tool"
-            )
-            projection.tools = tools
-            projection.tools_status = "available"
-        if "prompts" in include:
-            projection.prompts = definition.prompt_descriptions
-        if "resources" in include:
-            resources = tuple(
-                _Resource.model_validate(item, from_attributes=True) for item in definition.resource_descriptions
-            )
-            projection.resources = resources
 
     async def _downstream(
         self, connector_id: str, include: frozenset[str], projection: CapabilityDeclarations,
@@ -254,7 +237,7 @@ class CapabilityCatalog:
             )
             projection.resources = resources
 
-    async def _portable(
+    async def _sdk(
         self, connector_id: str, include: frozenset[str], projection: CapabilityDeclarations,
     ) -> None:
         try:
@@ -262,15 +245,13 @@ class CapabilityCatalog:
         except ValueError:
             raise ManagedConnectorNotFound() from None
         if "description" in include:
-            projection.base_description = await self.portable_description(managed_id)
-        elif "tools" not in include:
-            await self.portable.require_connector(managed_id)
-        if "tools" not in include:
+            projection.base_description = await self.sdk_description(managed_id)
+        if include == {"description"}:
             return
-        inventory = await self.portable.read_tool_inventory(managed_id)
-        if not isinstance(inventory, ManagedToolInventoryAvailable):
+        inventory = await self.sdk.read_inventory(managed_id)
+        if not isinstance(inventory, ManagedInventoryAvailable):
             return
-        set_portable_tools(projection, inventory)
+        set_sdk_capabilities(projection, inventory)
 
     async def _tools(
         self, kind: ConnectorKind, connector_id: str, tools: tuple[_Tool, ...],
@@ -280,8 +261,8 @@ class CapabilityCatalog:
                 kind, connector_id, (tool.name for tool in tools), self.activations, self.policies,
             )
         except Exception:
-            if kind == "portable":
-                raise PortableRuntimeUnavailable() from None
+            if kind == "sdk":
+                raise SdkRuntimeUnavailable() from None
             raise
         return tuple(
             CatalogTool(
@@ -295,7 +276,7 @@ class CapabilityCatalog:
 
     async def _prompts(
         self, kind: ConnectorKind, connector_id: str,
-        prompts: Sequence[ConnectorPromptCatalogDescription | DiscoveredPrompt],
+        prompts: Sequence[_Prompt | DiscoveredPrompt],
     ) -> tuple[CatalogPrompt, ...]:
         if not prompts:
             return ()

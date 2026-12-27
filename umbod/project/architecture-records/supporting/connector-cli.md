@@ -2,6 +2,8 @@
 
 Preserved from [ADR-003: Umbod-Specific Connector Development CLI](../ADR-003-umbod-specific-connector-cli.md). These details remain part of the accepted record; relocation does not change their authority or claim that implementation or verification is complete.
 
+Entry points, loading Python code, plugin images and shared dependencies below describe the former in-process plugin workflow only. For the current SDK source model, see [Build a connector](../../../docs/extend/build-a-connector.md).
+
 ## Responsibility Boundaries
 
 | Tool | Responsibility |
@@ -33,7 +35,7 @@ SDK compatibility must be assessed against the SDK supplied by the target runtim
 
 If required compatibility information is unavailable, report that the check could not establish compatibility rather than treating matching version strings as proof.
 
-### Connector loading validation
+### Connector loading validation (historical plugin workflow)
 
 Validate connector discovery and the public plugin contract in the environment where the validation command runs. Reuse the existing validation behavior where appropriate instead of introducing competing validation rules.
 
@@ -49,9 +51,9 @@ Do not add connector build, lock, publish, or deploy commands merely to wrap uv,
 
 ## Delivery and Runtime Constraints
 
-Connector distributions and their third-party dependencies continue to be packaged in plugin images. The plugin bundle excludes the SDK, which Umbod core supplies at runtime.
+The former in-process plugin workflow packaged connector distributions and their third-party dependencies in plugin images. The plugin bundle excluded the SDK, which Umbod core supplied at runtime.
 
-This decision does not introduce per-connector dependency isolation. In-process connectors continue to share the core Python environment and must coexist with its dependencies and those of other connectors. Native dependencies must match the target runtime platform.
+This decision does not introduce per-connector dependency isolation. The former in-process plugins shared the core Python environment and had to coexist with its dependencies and those of other connectors. Native dependencies had to match the target runtime platform.
 
 Registry credentials, image publication, cluster access, and rollout remain responsibilities of the existing delivery tools and operational workflow.
 
@@ -63,4 +65,4 @@ Registry credentials, image publication, cluster access, and rollout remain resp
 - Compatibility checks distinguish SDK, image, and chart versions.
 - Validation identifies its execution environment and does not imply unperformed target-runtime or live-service verification.
 - Documentation uses the standard tools directly for dependency management, image builds, publication, and deployment.
-- Existing image delivery remains supported without requiring an upload service.
+- The original plugin image delivery workflow required no upload service.

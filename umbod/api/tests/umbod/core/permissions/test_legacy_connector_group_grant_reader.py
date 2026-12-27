@@ -1,3 +1,4 @@
+from uuid import uuid4
 from collections.abc import AsyncIterator
 
 import pytest
@@ -48,7 +49,7 @@ async def legacy_permissions() -> AsyncIterator[tuple[Database, GroupInstance, G
                 await session.insert(
                     CAPABILITY_PERMISSION_TABLE,
                     InsertCommand(row=GroupCapabilityPermissionRecord(
-                        group_id=group.group_id,
+                        grant_id=uuid4().hex, group_id=group.group_id,
                         connector_id="workspace",
                         capability_kind=kind,
                         capability_key=key,

@@ -4,6 +4,7 @@ from pydantic import Field, FiniteFloat, ModelWrapValidatorHandler, field_valida
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from umbod.config import defaults
+from umbod.config.connector_reads import ConnectorReadOperations
 from umbod.config.base import validate_without_error_inputs
 from umbod.core.tool_exposure import ExposureMode
 from umbod.core.usage.config import PersonalUsageConfig
@@ -138,6 +139,8 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
             raise ValueError("S3 settings require the S3 content backend")
         return self
 
+    connector_read_operations: ConnectorReadOperations = Field(default_factory=frozenset, exclude=True, repr=False)
+    installed_connectors: str | None = Field(default=None, exclude=True, repr=False)
     data_dir: str = defaults.DATA_DIR
     connector_store: Literal["sqlite", "postgresql"] = Field(
         default="sqlite",

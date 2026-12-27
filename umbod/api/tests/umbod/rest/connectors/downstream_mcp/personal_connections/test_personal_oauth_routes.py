@@ -5,7 +5,6 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from pathlib import Path
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -96,10 +95,7 @@ class OAuthApi:
         })
 
 
-def _oauth_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def _oauth_settings() -> AppConfig:
     return AppConfig(
         connector_store={"type": "inmemory"},
         connector_security={"configuration_secret": "test-personal-oauth-encryption-key"},
@@ -117,7 +113,7 @@ def _oauth_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfi
 @contextmanager
 def _unseeded_oauth_api(settings: AppConfig) -> Iterator[OAuthApi]:
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = create_personal_oauth_app(factories, UserVerifier())
     provider = FakeOAuthProvider()
     for route in app.routes:
@@ -132,14 +128,14 @@ def _unseeded_oauth_api(settings: AppConfig) -> Iterator[OAuthApi]:
 
 
 @pytest.fixture
-def unseeded_oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuthApi]:
-    with _unseeded_oauth_api(_oauth_settings(tmp_path, monkeypatch)) as api:
+def unseeded_oauth_api() -> Iterator[OAuthApi]:
+    with _unseeded_oauth_api(_oauth_settings()) as api:
         yield api
 
 
 @pytest.fixture
-def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuthApi]:
-    with _unseeded_oauth_api(_oauth_settings(tmp_path, monkeypatch)) as api:
+def oauth_api() -> Iterator[OAuthApi]:
+    with _unseeded_oauth_api(_oauth_settings()) as api:
         client, headers = api.client, api.admin_headers
         connector_id = create_connector(client, headers, "oauth-personal")
         client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish", headers=headers).raise_for_status()
@@ -196,8 +192,8 @@ def test_start_requires_authentication_and_cookie_csrf(unseeded_oauth_api: OAuth
     assert not unseeded_oauth_api.provider.preparations
 
 
-def test_oauth_policy_disabled_hides_routes_and_callback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    app = create_app(_oauth_settings(tmp_path, monkeypatch), [], user_verifier=UserVerifier())
+def test_oauth_policy_disabled_hides_routes_and_callback() -> None:
+    app = create_app(_oauth_settings(), user_verifier=UserVerifier())
     with TestClient(app) as client:
         url = f"/api/me/connectors/mcp/{uuid4()}/oauth/attempts"
         assert client.post(url, headers={"X-Access": "alice"}, json={}).status_code == 404
@@ -400,7 +396,7 @@ def test_callback_after_new_application_uses_stored_context(oauth_api: OAuthApi)
         database=oauth_api.runtime.database, readiness=oauth_api.runtime.readiness,
     )
     replacement_factories = ConnectorApiDependencyFactories.from_settings(
-        oauth_api.settings, replacement_runtime, [],
+        oauth_api.settings, replacement_runtime,
     )
     replacement_app = create_personal_oauth_app(replacement_factories, UserVerifier())
 

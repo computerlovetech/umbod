@@ -13,7 +13,6 @@ from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for
 from tests.support.personal_oauth_setup import SETUP_CALLBACK, install_setup_validation
 from umbod.core.administrator import AdministratorAccess, AdministratorAccessDenied
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.capabilities.tools.names import PublicToolIdentitySource
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle
 from umbod.core.connectors.downstream_mcp.endpoint_access import (
     AnonymousAccessRejected, AnonymousInitializationSucceeded, AnonymousMcpInitialization,
@@ -79,8 +78,6 @@ async def harness() -> Harness:
     initialization = AsyncMock(spec=AnonymousMcpInitialization)
     metadata = AsyncMock(spec=PersonalOAuthMetadataProvider)
     discovery = AsyncMock(spec=DownstreamDiscovery)
-    identities = AsyncMock(spec=PublicToolIdentitySource)
-    identities.identities.return_value = ()
 
     @asynccontextmanager
     async def open_check() -> AsyncIterator[McpEndpointAccessCheck]:
@@ -88,7 +85,7 @@ async def harness() -> Harness:
 
     operations = DownstreamOperations(
         AdministratorAccess("administrator"), queries, stores.personal_oauth_setup, SETUP_CALLBACK,
-        open_check, DownstreamConnectorCatalogLifecycle(discovery, stores.unit_of_work, queries, identities),
+        open_check, DownstreamConnectorCatalogLifecycle(discovery, stores.unit_of_work, queries),
     )
     return Harness(operations, stores, initialization, metadata, discovery)
 

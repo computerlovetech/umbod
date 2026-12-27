@@ -6,8 +6,8 @@ description: Shared administrator tool composition, authorization and operation 
 
 # Files
 
-- [revisions.py](./revisions.py) — Author checks, safe revision comparisons, direct application and browser links pinned to the reviewed state.
-- [composition.py](./composition.py) — Administrator tools, shared interaction service, request-scoped public MCP registry access and portable authoring.
+- [revisions.py](./revisions.py) — Origin-specific revision access, installed delivery status, safe comparisons, direct application and pinned review links.
+- [composition.py](./composition.py) — Administrator tools, shared interaction service, request-scoped public MCP registry access and SDK authoring.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.
 - [principal.py](./principal.py) — Authenticated administrator principal capture.
@@ -19,8 +19,8 @@ description: Shared administrator tool composition, authorization and operation 
 - [human_interaction.py](./human_interaction.py) — Shared deletion delivery, caller identity checks and native continuation recovery.
 - [deletion_targets.py](./deletion_targets.py) — Mapping reset and deletion requests, preparation, native bindings and prompts.
 - [downstream.py](./downstream.py) — Anonymous endpoint checks, local authentication status and guarded shared capability discovery.
-- [publication.py](./publication.py) — Publication readiness and native and downstream publication through the shared publishers.
-- [portable.py](./portable.py) — Combines portable readiness and publication with shared capability inspection and atomic tool, connector description and exposure changes.
+- [publication.py](./publication.py) — Downstream publication readiness, state changes and safe conflict responses.
+- [sdk.py](./sdk.py) — Combines SDK readiness and publication with shared capability inspection and atomic capability, exposure and group changes.
 - [Operations](./operations/README.md) — Register typed handlers by domain, with agent guidance, interaction requirements and recovery instructions.
 - [skill_sources.py](./skill_sources.py) — Verified source inventory, shared setup authorization, publication inspection and pending preview preparation.
 - [registry.py](./registry.py) — Derives request and result schemas, dispatch and direct-only visibility from explicit operation registrations.
@@ -32,10 +32,10 @@ description: Shared administrator tool composition, authorization and operation 
 - [operation_inputs.py](./operation_inputs.py) — Shared request base, skill source, personal tool and internal exposure inputs.
 - [envelopes.py](./envelopes.py) — Shared result envelopes for administrator operations and connector setup.
 - [operation_results.py](./operation_results.py) — Connector configuration and publication state shared by inspection and write results.
-- [gateway.py](./gateway.py) — Independent administrator and portable authoring providers with caller-specific setup schemas and private invocation handling.
-- [setup_app.py](./setup_app.py) — Client negotiation and access to the shared App for Portable setup, personal OAuth creation and policy replacement, and deletion.
+- [gateway.py](./gateway.py) — Independent administrator and SDK authoring providers with caller-specific setup schemas and private invocation handling.
+- [setup_app.py](./setup_app.py) — Client negotiation and access to the shared App for SDK setup, personal OAuth creation and policy replacement, and deletion.
 - [review_delivery.py](./review_delivery.py) — Descriptor-bound App and browser eligibility and same-channel delivery for new and recovered reviews.
-- [setup_actions.py](./setup_actions.py) — App-only portable settings review, approval and publication of the approved revision.
+- [setup_actions.py](./setup_actions.py) — App-only SDK settings review and approval, with separate first publication of the approved revision.
 - [setup_tools.py](./setup_tools.py) — Merges creation, status and browser-reviewed configuration proposals into access-specific administrator schemas.
 - [operation_registration.py](./operation_registration.py) — Observed registration, authorization and agent-visible operation guidance.
 

@@ -1,25 +1,19 @@
 from datetime import UTC, datetime
-from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 from fastmcp import Client
-from pydantic import SecretStr
 
-from tests.support.connector_plugins import TestConnectorAdminConfiguration as NativeConfiguration, TestConnectorPlugin
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
 from tests.support.personal_oauth_setup import install_setup_validation
-from umbod.config import AppConfig
-from umbod.config.connector_encryption import ConnectorCiphers
-from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService
-from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt, NoAuthConnectorDefinition, OAuthConnectorDefinition, ToolCatalogSnapshot,
 )
 from umbod.core.connectors.downstream_mcp.stores import (
     CONNECTOR_DEFINITION_TABLE,
     TOOL_CATALOG_TABLE,
+    DownstreamMcpStores,
     ConnectorDefinitionStoreService,
     ReplaceToolCatalog,
     SaveConnectorDefinition,
@@ -37,7 +31,6 @@ from tests.umbod.mcp.administrator.application_support import (
 from tests.umbod.mcp.administrator.review_support import DOWNSTREAM
 
 
-NATIVE = {"connector_kind": "native", "connector_id": "test"}
 OPERATION = "set_connector_publication"
 
 
@@ -50,17 +43,6 @@ async def inspect(client: Client[Any], connector: dict[str, str]) -> dict[str, A
         "operation": "read_connector_configuration", "connector": connector,
     }})
     return result.structured_content["result"]["result"]
-
-
-async def configure_native(settings: AppConfig, database: Database, *, key: str = "test-key") -> None:
-    service = ConnectorConfigurationService(
-        registry=ConnectorConfigurationRegistry(schemas={"test": NativeConfiguration}),
-        store=await create_encrypted_connector_configuration_store(database),
-        cipher=ConnectorCiphers.from_settings(settings.connector_security).configuration,
-    )
-    await service.save_current_configuration("test", NativeConfiguration(
-        instance_name="private-instance", api_key=SecretStr(key), default_response="private-response",
-    ))
 
 
 async def register_downstream(database: Database) -> None:
@@ -82,14 +64,13 @@ async def configure_downstream(database: Database) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("connector", [NATIVE, DOWNSTREAM])
 async def test_publication_without_elicitation_changes_only_publication(
-    telemetry: McpTelemetryDependencies, connector: dict[str, str],
+    telemetry: McpTelemetryDependencies,
 ) -> None:
     settings = application_settings()
-    provision = partial(configure_native, settings) if connector == NATIVE else configure_downstream
+    connector = DOWNSTREAM
     async with (
-        application(settings, telemetry, provision=provision, registrations=[TestConnectorPlugin.registration()]) as app,
+        application(settings, telemetry, provision=configure_downstream) as app,
         Client(transport(app, settings.mcp.test_bearer_token)) as client,
     ):
         before = await inspect(client, connector)
@@ -106,63 +87,68 @@ async def test_publication_without_elicitation_changes_only_publication(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("connector, diagnostic", [
-    (NATIVE, "not_configured"), (NATIVE, "invalid_configuration"), (DOWNSTREAM, "discovery_required"),
-])
 async def test_inspection_reports_safe_publication_blockers(
-    telemetry: McpTelemetryDependencies, connector: dict[str, str], diagnostic: str,
+    telemetry: McpTelemetryDependencies,
 ) -> None:
     settings = application_settings()
-    provision = register_downstream
-    if diagnostic == "invalid_configuration":
-        provision = partial(configure_native, settings, key="invalid-secret")
+    connector = DOWNSTREAM
     accept = AsyncMock(return_value={"value": True})
     async with (
-        application(settings, telemetry, provision=provision, registrations=[TestConnectorPlugin.registration()]) as app,
+        application(settings, telemetry, provision=register_downstream) as app,
         Client(transport(app, settings.mcp.test_bearer_token), elicitation_handler=accept) as client,
     ):
         before = await inspect(client, connector)
-        assert before["can_publish"] is False and before["diagnostic"] == diagnostic
+        assert before["can_publish"] is False and before["diagnostic"] == "discovery_required"
         assert before["publication_state"] == "unpublished"
         result = await client.call_tool("admin_apply", publication(connector, "published"), raise_on_error=False)
         assert result.is_error
         assert result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "connector_publication_blocked"
         accept.assert_not_awaited()
-        for secret in ("invalid-secret", "test-key", "private-instance", "private.example.test"):
-            assert secret not in repr((before, result))
+        assert "private.example.test" not in repr((before, result))
         assert await inspect(client, connector) == before
 
 
+async def register_personal(database: Database) -> DownstreamMcpStores:
+    stores = await create_downstream_mcp_stores_for_test("test-administrator-configuration-secret", database)
+    await stores.definitions.save(SaveConnectorDefinition(definition=OAuthConnectorDefinition(
+        connector_id="personal", display_name="Personal", endpoint_url="https://personal.test/mcp",
+        authorization_mode="personal",
+    )))
+    return stores
+
+
 @pytest.mark.asyncio
-async def test_changed_configuration_blocks_publication_but_not_withdrawal(
+async def test_changed_oauth_validation_blocks_publication_but_not_withdrawal(
     telemetry: McpTelemetryDependencies,
 ) -> None:
     settings = application_settings()
-    database: Database
+    connector = {"connector_kind": "downstream_mcp", "connector_id": "personal"}
+    callback = settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback"
+    stores: DownstreamMcpStores
 
-    async def provision(db: Database) -> None:
-        nonlocal database
-        database = db
-        await configure_native(settings, db)
+    async def provision(database: Database) -> None:
+        nonlocal stores
+        stores = await register_personal(database)
+        await install_setup_validation(stores, "personal", callback)
 
     async with (
-        application(settings, telemetry, provision=provision, registrations=[TestConnectorPlugin.registration()]) as app,
+        application(settings, telemetry, provision=provision) as app,
         Client(transport(app, settings.mcp.test_bearer_token)) as client,
     ):
-        publish = publication(NATIVE, "published")
-        assert (await inspect(client, NATIVE))["can_publish"]
-        await configure_native(settings, database, key="revoked")
+        publish = publication(connector, "published")
+        assert (await inspect(client, connector))["can_publish"]
+        await install_setup_validation(stores, "personal", "https://other.example/callback")
         failed = await client.call_tool("admin_apply", publish, raise_on_error=False)
         assert failed.is_error
         assert failed.meta["computerlove.tech/umbod"]["guidance"]["recovery"]["retry"] == "inspect_before_retry"
-        assert (await inspect(client, NATIVE))["publication_state"] == "unpublished"
-        await configure_native(settings, database)
+        assert (await inspect(client, connector))["publication_state"] == "unpublished"
+        await install_setup_validation(stores, "personal", callback)
         await client.call_tool("admin_apply", publish)
-        await configure_native(settings, database, key="revoked")
-        before = await inspect(client, NATIVE)
+        await install_setup_validation(stores, "personal", "https://other.example/callback")
+        before = await inspect(client, connector)
         assert before["publication_state"] == "published" and not before["can_publish"]
-        await client.call_tool("admin_apply", publication(NATIVE, "unpublished"))
-        assert await inspect(client, NATIVE) == {**before, "publication_state": "unpublished"}
+        await client.call_tool("admin_apply", publication(connector, "unpublished"))
+        assert await inspect(client, connector) == {**before, "publication_state": "unpublished"}
 
 
 @pytest.mark.asyncio
@@ -174,11 +160,7 @@ async def test_personal_publication_depends_on_oauth_validation_not_shared_disco
     connector = {"connector_kind": "downstream_mcp", "connector_id": "personal"}
 
     async def provision(database: Database) -> None:
-        stores = await create_downstream_mcp_stores_for_test("test-administrator-configuration-secret", database)
-        await stores.definitions.save(SaveConnectorDefinition(definition=OAuthConnectorDefinition(
-            connector_id="personal", display_name="Personal", endpoint_url="https://personal.test/mcp",
-            authorization_mode="personal",
-        )))
+        stores = await register_personal(database)
         if validated:
             callback = settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback"
             await install_setup_validation(stores, "personal", callback)
@@ -203,7 +185,7 @@ async def test_wrong_kind_or_unauthorized_caller_cannot_inspect_or_publish(
     telemetry: McpTelemetryDependencies, administrator: bool,
 ) -> None:
     settings = application_settings(administrator=administrator)
-    connector = {**DOWNSTREAM, "connector_kind": "native"} if administrator else DOWNSTREAM
+    connector = {**DOWNSTREAM, "connector_kind": "sdk"} if administrator else DOWNSTREAM
     accept = AsyncMock(return_value={"value": True})
     async with (
         application(settings, telemetry, provision=configure_downstream) as app,

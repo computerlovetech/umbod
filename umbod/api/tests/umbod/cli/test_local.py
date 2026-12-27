@@ -31,8 +31,9 @@ def test_local_serve_uses_options_from_main_cli(
 
     def record_start(
         data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
-        *, log_level: str,
+        *, log_level: str, installed_connectors: list[Path],
     ) -> None:
+        assert installed_connectors == []
         invocations.append((data_dir, ui_port, mcp_port, access_log_enabled, binding, log_level))
 
     monkeypatch.setattr(local, "run_local_server", record_start)
@@ -45,6 +46,15 @@ def test_local_serve_uses_options_from_main_cli(
     assert invocations == [
         (tmp_path, LocalPort(18000, False), LocalPort(18011, False), enabled, LocalBinding.LOOPBACK, log_level),
     ]
+
+
+def test_local_serve_rejects_multiple_selection_documents() -> None:
+    result = CliRunner().invoke(app, [
+        "local", "serve", "--installed-connectors", "first.json", "--installed-connectors", "second.json",
+    ])
+
+    assert result.exit_code == 2
+    assert "only once" in Text.from_ansi(result.stderr).plain
 
 
 def test_local_serve_rejects_an_unknown_log_level() -> None:
@@ -62,8 +72,9 @@ def test_container_serve_requires_stable_ports(monkeypatch: MonkeyPatch) -> None
 
     def record_start(
         data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
-        *, log_level: str,
+        *, log_level: str, installed_connectors: list[Path],
     ) -> None:
+        assert installed_connectors == []
         invocations.append((ui_port, mcp_port, binding))
 
     monkeypatch.setattr(local, "run_local_server", record_start)
@@ -77,8 +88,9 @@ def test_container_serve_requires_stable_ports(monkeypatch: MonkeyPatch) -> None
 def test_local_serve_reports_missing_frontend_assets(monkeypatch: MonkeyPatch) -> None:
     def fail_start(
         data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
-        *, log_level: str,
+        *, log_level: str, installed_connectors: list[Path],
     ) -> None:
+        assert installed_connectors == []
         raise ValueError("Umbod frontend build is missing")
 
     monkeypatch.setattr(local, "run_local_server", fail_start)

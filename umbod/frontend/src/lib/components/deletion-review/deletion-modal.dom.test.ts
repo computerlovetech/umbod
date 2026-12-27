@@ -98,7 +98,7 @@ it('only closes cancellation on an authoritative response', async () => {
 
 it.each([
   { connector_kind: 'downstream_mcp', connector_id: 'other' },
-  { connector_kind: 'portable', connector_id: 'calendar' }
+  { connector_kind: 'sdk', connector_id: 'calendar' }
 ])('does not trust a valid receipt for a different connector %j', async (connector) => {
   const { decide } = stubDeletionReview('downstream_mcp', 'calendar');
   decide.mockResolvedValueOnce(Response.json({

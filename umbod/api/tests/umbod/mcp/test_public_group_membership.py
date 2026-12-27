@@ -37,7 +37,6 @@ from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGro
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCaller
-from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from tests.support.connector_permissions import permission_grants
@@ -102,23 +101,20 @@ async def build_test_server(
     permissions: InMemoryGroupConnectorToolPermissions,
 ) -> FastMCP:
     provider = MCPAuthProviderFactory().create(settings)
-    connectors = ConnectorRuntime(
-        connector_registrations=[], connector_configuration_store=None,
-        connector_publishing_store=None, connector_tool_mappings=[],
-    )
-    return await build_mcp(settings, provider, connectors, persistence, None, permissions)
+    return await build_mcp(settings, provider, persistence, permissions)
 
 
 @pytest.mark.asyncio
-async def test_native_authority_rechecks_oidc_mapping_for_the_same_token(
+async def test_persisted_authority_rechecks_oidc_mapping_for_the_same_token(
     persistence: PersistenceRuntime, entra_settings: AppConfig,
 ) -> None:
     await create_group_management(persistence.database).register_group(RegisterGroup(group_id="internal"))
     mapping = create_provider_group_mappings_service(persistence.database)
     saved = await set_mappings(mapping, (_GROUP_RULE,))
-    ref = ConnectorCapabilityRef("connector", "tool", "read")
+    await _publish_shared_connector(entra_settings, persistence)
+    ref = ConnectorCapabilityRef("weather", "tool", "forecast")
     store = await create_group_permission_store(persistence.database)
-    await store.update_group_permissions(permission_grants("internal", ("connector",), (ref,)))
+    await store.update_group_permissions(permission_grants("internal", ("weather",), (ref,)))
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
     server = await build_test_server(entra_settings, persistence, permissions)
     authority = PersistedCapabilityAuthority(
@@ -130,10 +126,10 @@ async def test_native_authority_rechecks_oidc_mapping_for_the_same_token(
         claims={"iss": _ISSUER, "sub": "member", _PERMISSION_CLAIM: ["external"]},
     )
     async with persistence.database.read_session() as session:
-        assert await authority.allows(session, token, ref, allow_connector_grant=False)
+        assert await authority.allows(session, token, ref)
     await reset_mappings(persistence.database, saved)
     async with persistence.database.read_session() as session:
-        assert not await authority.allows(session, token, ref, allow_connector_grant=False)
+        assert not await authority.allows(session, token, ref)
 
 
 def _wire_token_transport(app: ASGIApp, path: str, bearer: str) -> StreamableHttpTransport:

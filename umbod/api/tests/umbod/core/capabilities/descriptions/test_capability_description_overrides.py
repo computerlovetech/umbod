@@ -29,8 +29,8 @@ async def database() -> AsyncIterator[Database]:
 def store(database: Database) -> ConnectorCapabilityDescriptionOverrideStore:
     return ConnectorCapabilityDescriptionOverrideStoreService(database, CAPABILITY_DESCRIPTION_OVERRIDE_TABLE)
 
-def _key(kind: str='native') -> ConnectorCapabilityDescriptionKey:
-    return ConnectorCapabilityDescriptionKey(kind=kind, connector_id='weather')
+def _key() -> ConnectorCapabilityDescriptionKey:
+    return ConnectorCapabilityDescriptionKey(kind='downstream_mcp', connector_id='weather')
 
 def _connector_key(kind: str, connector_id: str) -> ConnectorCapabilityDescriptionKey:
     return ConnectorCapabilityDescriptionKey(kind=kind, connector_id=connector_id)
@@ -60,9 +60,11 @@ async def test_stale_set_and_clear_are_rejected(store: ConnectorCapabilityDescri
 
 @pytest.mark.asyncio
 async def test_connector_kind_mismatch_is_rejected(store: ConnectorCapabilityDescriptionOverrideStore) -> None:
-    await store.set(SetCapabilityDescriptionOverride(key=_key(), description='first', expected_revision=0))
+    identity = 'sdk:fc69d14b-efc8-4239-8aa1-634785fb7880'
+    key = _connector_key('downstream_mcp', identity)
+    await store.set(SetCapabilityDescriptionOverride(key=key, description='first', expected_revision=0))
     with pytest.raises(ConnectorKindMismatchError):
-        await store.get(_key('downstream_mcp'))
+        await store.get(_connector_key('sdk', identity))
 
 @pytest.mark.asyncio
 async def test_batch_lookup_preserves_missing_and_persisted_states(store: ConnectorCapabilityDescriptionOverrideStore) -> None:

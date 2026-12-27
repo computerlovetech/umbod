@@ -2,7 +2,7 @@ from typing import Literal
 
 from umbod.core.connectors.configuration_submission import submit_configuration
 from umbod.core.publishing import ConnectorPublishingStore
-from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
+from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameValidator
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamCredentialMissingError
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
@@ -54,7 +54,6 @@ class DownstreamConnectorUpdater:
         preparation: DownstreamConnectorPreparation,
         queries: DownstreamConnectorQueries,
         tool_name_validator: PublicToolNameValidator,
-        identity_source: PublicToolIdentitySource,
     ) -> None:
         self._credentials = credentials
         self._publishing = publishing
@@ -62,7 +61,6 @@ class DownstreamConnectorUpdater:
         self._preparation = preparation
         self._queries = queries
         self._tool_name_validator = tool_name_validator
-        self._identity_source = identity_source
 
     async def configure(
         self, connector_id: str, endpoint_url: str, *,
@@ -122,7 +120,6 @@ class DownstreamConnectorUpdater:
                 setup_id=setup_id,
                 review_version=review_version,
                 expected_generation=generation,
-                native_identities=await self._identity_source.identities(),
                 definition=definition,
                 credential=KeepCredential(),
                 catalog=KeepCatalog(),
@@ -194,14 +191,13 @@ class DownstreamConnectorUpdater:
             UpdateDownstreamConnectorMetadata(
                 connector_id=connector_id,
                 changes=changes,
-                native_identities=await self._identity_source.identities(),
             )
         )
 
     async def _published_identities_with_candidate(
         self, candidate: ConnectorDefinition
     ) -> tuple[PublicToolIdentity, ...]:
-        identities = list(await self._identity_source.identities())
+        identities: list[PublicToolIdentity] = []
         for published in (await self._queries.list()).definitions:
             if not await self._publishing.is_published(published.connector_id):
                 continue
@@ -242,7 +238,6 @@ class DownstreamConnectorUpdater:
             setup_id=setup_id,
             review_version=review_version,
             expected_generation=generation,
-            native_identities=await self._identity_source.identities(),
             definition=prepared.definition,
             credential=ReplaceCredential(credential=prepared.credential),
             catalog=catalog_mutation,

@@ -4,7 +4,7 @@ from pydantic import TypeAdapter, ValidationError
 from umbod.core.tool_exposure import Exposure, ExposureMode, InternalProvider, ProviderDefinition, ProviderExposure, ProviderKey
 
 
-@pytest.mark.parametrize("name", ["unknown", "*", "internal:administrator", "portable_authoring"])
+@pytest.mark.parametrize("name", ["unknown", "*", "internal:administrator", "sdk_authoring"])
 def test_unknown_providers_cannot_receive_policies(name: str) -> None:
     with pytest.raises(ValidationError):
         TypeAdapter(InternalProvider).validate_python(name)
@@ -12,7 +12,7 @@ def test_unknown_providers_cannot_receive_policies(name: str) -> None:
         TypeAdapter(ProviderKey).validate_python(f"internal:{name}")
 
 
-@pytest.mark.parametrize("name", ["filesystem", "agent-behaviour", "administrator", "portable-authoring"])
+@pytest.mark.parametrize("name", ["filesystem", "agent-behaviour", "administrator", "sdk-authoring"])
 def test_configurable_providers_keep_their_original_keys(name: str) -> None:
     assert TypeAdapter(InternalProvider).validate_python(name) == name
     key = f"internal:{name}"

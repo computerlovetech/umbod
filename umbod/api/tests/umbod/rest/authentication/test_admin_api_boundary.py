@@ -1,7 +1,6 @@
 import json
 from collections.abc import Iterator
 from contextlib import closing
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,10 +10,7 @@ from umbod.rest.settings import APISettings
 
 
 @pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    availability = tmp_path / "availability.json"
-    availability.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability))
+def client() -> Iterator[TestClient]:
     settings = APISettings(
         rest={"metrics_enabled": False},
         admin_authentication={
@@ -25,7 +21,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         endpoints={"site_base_url": "https://site.example.com"},
         cors={"origins": ["https://spa.example.com", "*"]},
     )
-    with TestClient(create_app(settings, [])) as transport:
+    with TestClient(create_app(settings)) as transport:
         yield transport
 
 

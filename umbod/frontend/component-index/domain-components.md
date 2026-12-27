@@ -10,8 +10,8 @@ description: Dashboard charts, agent reports, file previews, and feature composi
 
 ## Administrator deletion reviews
 
-- [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Review deletion of connectors, groups, shared namespaces, skill sources or portable HTTP bindings, or reset provider group mappings.
-- [BindingConsequences](../src/lib/components/deletion-review/BindingConsequences.svelte) — Removal effects shared by the single-binding review and the portable configuration wizard.
+- [DeletionReview](../src/lib/components/deletion-review/DeletionReview.svelte) — Review deletion of connectors, groups, shared namespaces, skill sources or SDK HTTP bindings, or reset provider group mappings.
+- [BindingConsequences](../src/lib/components/deletion-review/BindingConsequences.svelte) — Removal effects shared by the single-binding review and the SDK configuration wizard.
 - [DeletionModal](../src/lib/components/deletion-review/DeletionModal.svelte) — Workspace dialog for connector, group, namespace or skill source deletion and provider mapping reset. Callers own selection and refresh.
 
 ## Dashboard visualizations

@@ -7,7 +7,7 @@ from .models import (
     NamespaceSnapshot,
     SystemSettings,
     UpdateMcpFilesystemSettings,
-    UpdatePortableConnectorSettings,
+    UpdateSdkConnectorSettings,
     UpdateSystemSettings,
 )
 from .registry import NamespacePatch
@@ -29,7 +29,7 @@ class SystemSettingsWriter(Protocol):
     async def patch(self, patch: NamespacePatch) -> NamespaceSnapshot: ...
 
     async def update(
-        self, command: UpdateSystemSettings | UpdatePortableConnectorSettings | UpdateMcpFilesystemSettings
+        self, command: UpdateSystemSettings | UpdateSdkConnectorSettings | UpdateMcpFilesystemSettings
     ) -> SystemSettings: ...
 
     async def reset_mcp_file_deletion_approval(self) -> None: ...

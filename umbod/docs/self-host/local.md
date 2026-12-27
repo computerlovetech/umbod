@@ -19,11 +19,13 @@ Open the workspace URL printed at startup. The **Local mode** workspace is for o
 
 Umbod tries port `8000` for the workspace and API and `8011` for MCP. If either default is already in use, Umbod picks a free port for that listener and prints the actual URLs once both are ready. Use `--ui-port` or `--mcp-port` to require a specific port; Umbod reports an error if that port is unavailable.
 
+To deliver [installed connectors](operate.md#deliver-installed-sdk-connectors), pass `--installed-connectors PATH` once to `umbod local serve`. The UTF-8 JSON file selects validated unpacked distributions on this computer, outside Python import paths. Local mode does not load selection from the environment. Omitting the option leaves prior delivery state alone. Keep the existing data directory and root secret when upgrading.
+
 Local mode shows warnings and errors by default. Use `--log-level info` for routine logs or `--log-level error` for errors only. The startup screen and ready URLs stay visible at every level.
 
 To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the MCP endpoint printed at startup and authorize the connection when your client asks. Use `--mcp-port` if your client needs the same URL on every restart. You do not need an Umbod account. The same endpoint serves regular and administrator tools.
 
-On a fresh `umbod local serve` instance, filesystem access over MCP, portable connector authoring, and agent diagnostic reporting are on by default. You can turn each off in **Administration → System settings**. Turning off authoring does not unpublish connectors, and diagnostic reporting does not enable telemetry.
+On a fresh `umbod local serve` instance, filesystem access over MCP, SDK connector authoring, and agent diagnostic reporting are on by default. You can turn each off in **Administration → System settings**. Turning off authoring does not unpublish connectors, and diagnostic reporting does not enable telemetry.
 
 ### Finish a downstream MCP setup
 
@@ -31,13 +33,15 @@ Ask your agent to find a public MCP server by name, or give it the public HTTPS 
 
 The link expires after 15 minutes. You can cancel before registration. Once registered, reopening the link takes you to the saved connector. Your agent can confirm registration and whether the connector is shared or personal. Registration does not sign in individual users, publish the connector or grant tool access. Follow the [connector setup steps](../use/connectors.md) in Administration.
 
-### Finish a portable connector setup
+### Finish an SDK connector setup
 
-For an unpublished portable connector, your agent can give you a **Finish connector setup** link to review settings, one or more HTTP targets, or both. Open it in the local workspace. Review the suggested settings, such as a workspace ID or region, and complete any missing required fields. Approved changes update saved values; omitted settings keep their current values.
+For a new or published managed SDK connector, your agent can give you a **Finish connector setup** link to review settings, one or more HTTP targets, or both. Open it in the local workspace. Review the suggested settings, such as a workspace ID or region, and complete any missing required fields. Approved changes update saved values; omitted settings keep their current values.
 
-Check each HTTPS destination before entering credentials. Depending on the target, choose no authentication, a Bearer token, OAuth 2.0 client credentials or named header tokens. Enter [credentials](operate.md#portable-connector-http-credentials) only in Umbod, never in chat or connector source. If you explicitly requested a replacement, enter all required credentials again.
+Check each HTTPS destination before entering credentials. Depending on the target, choose no authentication, a Bearer token, OAuth 2.0 client credentials or named header tokens. Enter [credentials](operate.md#sdk-connector-http-credentials) only in Umbod, never in chat or connector source. If you explicitly requested a replacement, enter all required credentials again.
 
-Choose **Save connection** or, for settings alone, **Save settings**. Umbod checks submitted settings offline and saves the reviewed changes together. If the check fails, correct the settings or retry later in the same review before it expires. Saving does not test the service, publish the connector, or grant access to its tools. Once all targets and settings are configured, you can choose **Publish**. To change or remove credentials after publication, use **Administration → Connectors → Configuration**.
+Choose **Save connection** or, for settings alone, **Save settings**. Umbod saves the reviewed changes together. If the offline check fails, correct the settings or retry later in the same current review before it expires. Saving does not test the service or grant tool access.
+
+Before first publication you can save in stages, then choose **Publish** once setup is complete. For a published connector, even a credential rotation requires valid settings and every target to be configured. The previous configuration stays in use until approval succeeds. No publication step is needed. To [remove a binding](../use/connectors.md#remove-a-saved-http-destination), review removal separately.
 
 The link expires after 15 minutes. Closing it leaves the request pending; **Cancel setup** prevents later approval. If another edit changes the target, review the current configuration before requesting another link. Local mode trusts processes on your computer, so use it only on a trusted workstation.
 

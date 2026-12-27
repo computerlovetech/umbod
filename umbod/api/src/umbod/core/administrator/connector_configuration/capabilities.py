@@ -17,17 +17,16 @@ from umbod.core.capabilities.descriptions.overrides import (
 from umbod.core.capabilities.descriptions.stores.service import (
     ConnectorCapabilityDescriptionOverrideStoreService,
 )
-from umbod.core.connectors.portable.managed.administration import (
-    ManagedPortableAdministration,
-    PortableRuntimeUnavailable,
-    PortableToolsNotFound,
+from umbod.core.connectors.sdk.managed.administration import (
+    ManagedCapabilityChange,
+    ManagedSdkAdministration,
+    SdkRuntimeUnavailable,
+    SdkCapabilitiesNotFound,
 )
-from umbod.core.connectors.portable.managed.catalog_models import (
-    ManagedToolInventoryAvailable,
-)
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
-from umbod.core.identity.portable import portable_permission_id
-from umbod.core.persistence import DatabaseSession
+from umbod.core.connectors.sdk.managed.catalog_models import ManagedInventoryAvailable
+from umbod.core.connectors.sdk.managed.ports import ManagedConnectorNotFound
+from umbod.core.identity.sdk import sdk_permission_id
+from umbod.core.persistence import DatabaseSession, ReadSession
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.system_settings.ports import ExposureReader
 from umbod.core.tool_exposure import ExposureState
@@ -37,7 +36,7 @@ from .capability_catalog import (
     CapabilityCatalog,
     CapabilityDeclarations,
     CapabilityProjection,
-    set_portable_tools,
+    set_sdk_capabilities,
 )
 from .capability_mutation import (
     CapabilityMutation,
@@ -65,13 +64,13 @@ class CapabilitySelection:
 
     @property
     def key(self) -> ConnectorCapabilityDescriptionKey:
-        identifier = portable_permission_id(UUID(self.connector_id)) if self.kind == "portable" else self.connector_id
+        identifier = sdk_permission_id(UUID(self.connector_id)) if self.kind == "sdk" else self.connector_id
         return ConnectorCapabilityDescriptionKey(kind=self.kind, connector_id=identifier)
 
 
-class PortableConfigurationSelection(CapabilitySelection):
+class SdkConfigurationSelection(CapabilitySelection):
     def __init__(self, identifier: UUID) -> None:
-        super().__init__("portable", str(identifier), frozenset({"tools", "exposure"}))
+        super().__init__("sdk", str(identifier), frozenset({"tools", "prompts", "resources", "exposure"}))
 
 
 class Description(Model):
@@ -89,7 +88,8 @@ class Capabilities(CapabilityProjection):
     exposure: ExposureState | None = None
 
 
-class PortableConfigurationCapabilities(Capabilities):
+class SdkConfigurationCapabilities(Capabilities):
+    direct_only: bool
     override: CapabilityDescriptionState
 
 
@@ -99,7 +99,7 @@ class CapabilityManagement:
     descriptions: ConnectorCapabilityDescriptionOverrideStoreService
     mutation: CapabilityMutation
     publishing: ConnectorPublishingStore
-    portable: Callable[[], Awaitable[ManagedPortableAdministration]]
+    sdk: Callable[[], Awaitable[ManagedSdkAdministration]]
     exposure: ExposureReader
 
     async def read(self, selection: CapabilitySelection) -> Capabilities:
@@ -114,17 +114,18 @@ class CapabilityManagement:
     ) -> Capabilities:
         projection = await catalog.project(selection.key, selection.include, declarations)
         fields = projection.model_dump(exclude_unset=True)
-        if isinstance(selection, PortableConfigurationSelection):
+        if isinstance(selection, SdkConfigurationSelection):
             state = await read_override(selection.key)
-            result = PortableConfigurationCapabilities(
+            result = SdkConfigurationCapabilities(
                 connector_kind=selection.kind, connector_id=selection.connector_id,
-                override=state.model_dump(exclude={"key"}), **fields,
+                override=state.model_dump(exclude={"key"}), direct_only=declarations.requires_direct_tools, **fields,
             )
         else:
             result = Capabilities(connector_kind=selection.kind, connector_id=selection.connector_id, **fields)
         if "exposure" in selection.include:
             exposure = await read_exposure(exposure_key(selection.key))
-            result.exposure = ExposureState.model_validate(exposure.model_dump())
+            effective = exposure.for_deployment(exposure.policy.mode, direct_only=declarations.requires_direct_tools)
+            result.exposure = ExposureState.model_validate(effective.model_dump())
         if "description" in selection.include:
             state = await read_override(selection.key)
             result.description = Description(
@@ -141,8 +142,6 @@ class CapabilityManagement:
             op for op in patch.operations if isinstance(op, (SetCapabilityActivation, SetCapabilityInvocationPolicy))
         )
         targets = {(op.capability_kind, op.capability_key) for op in changes}
-        if selection.kind == "portable" and any(kind != "tool" for kind, _ in targets):
-            return _reject("unsupported_capability", "Portable connectors support tools only")
         sections = {"tool": "tools", "prompt": "prompts", "resource": "resources", "resource_template": "resources"}
         required = {sections[kind] for kind, _ in targets}
         exposures = tuple(op for op in patch.operations if isinstance(op, SetToolExposure))
@@ -151,14 +150,16 @@ class CapabilityManagement:
         if len(changes) + len(exposures) != len(patch.operations):
             required.add("description")
         include = selection.include | required
-        if selection.kind == "portable" and changes:
-            inventory = await self._validate_portable(UUID(selection.connector_id), changes)
-            if isinstance(inventory, PortableToolsNotFound):
-                return _reject("portable_tool_not_found", "Portable tool not found")
+        reviewed: ManagedCapabilityChange | Literal["not_required"] = "not_required"
+        if selection.kind == "sdk" and (changes or exposures):
+            candidate = await self.validate_sdk(UUID(selection.connector_id), changes)
+            if isinstance(candidate, SdkCapabilitiesNotFound):
+                return _reject("capability_not_found", "Connector capability not found")
+            reviewed = candidate
             declarations = CapabilityDeclarations()
             if "description" in include:
                 declarations = await self.catalog.declarations(selection.kind, selection.connector_id, frozenset({"description"}))
-            set_portable_tools(declarations, inventory)
+            set_sdk_capabilities(declarations, reviewed.inventory)
         else:
             declarations = await self.catalog.declarations(selection.kind, selection.connector_id, include)
             if targets - declarations.identities:
@@ -169,22 +170,29 @@ class CapabilityManagement:
         publish = await self._publish_tool_events(selection, changes)
 
         async def result(session: DatabaseSession) -> Capabilities:
-            async def override(key: ConnectorCapabilityDescriptionKey) -> CapabilityDescriptionOverrideState:
-                return await self.descriptions.get_in_session(session, key)
-
-            async def exposure(key: str) -> ExposureState:
-                return await self.mutation.read_exposure(session, key)
-
-            return await self._result(selection, declarations, self.catalog.in_session(session), override, exposure)
+            return await self.result_in_session(session, selection, declarations)
 
         try:
-            return await self.mutation.apply_and_read(selection.key, patch.operations, result, publish_tool_events=publish)
+            return await self.mutation.apply_and_read(
+                selection.key, patch.operations, result, reviewed, publish_tool_events=publish,
+            )
         except (ManagedConnectorNotFound, ConnectorKindMismatchError, CapabilityDescriptionTargetNotFoundError):
             raise
         except Exception:
-            if selection.kind == "portable":
-                raise PortableRuntimeUnavailable() from None
+            if selection.kind == "sdk":
+                raise SdkRuntimeUnavailable() from None
             raise
+
+    async def result_in_session(
+        self, session: ReadSession, selection: CapabilitySelection, declarations: CapabilityDeclarations,
+    ) -> Capabilities:
+        async def override(key: ConnectorCapabilityDescriptionKey) -> CapabilityDescriptionOverrideState:
+            return await self.descriptions.get_in_session(session, key)
+
+        async def exposure(key: str) -> ExposureState:
+            return await self.mutation.read_exposure(session, key)
+
+        return await self._result(selection, declarations, self.catalog.in_session(session), override, exposure)
 
     async def _publish_tool_events(
         self, selection: CapabilitySelection, changes: tuple[SetCapabilityActivation | SetCapabilityInvocationPolicy, ...],
@@ -195,13 +203,18 @@ class CapabilityManagement:
             return True
         return await self.publishing.is_published(selection.connector_id)
 
-    async def _validate_portable(
+    async def validate_sdk(
         self, connector_id: UUID, changes: tuple[SetCapabilityActivation | SetCapabilityInvocationPolicy, ...],
-    ) -> ManagedToolInventoryAvailable | PortableToolsNotFound:
-        administration = await self.portable()
-        return await administration.validate_tool_configuration_changes(
-            connector_id, frozenset(op.capability_key for op in changes),
-            enables_tools=any(isinstance(op, SetCapabilityActivation) and op.activation_status == "enabled" for op in changes),
+    ) -> ManagedCapabilityChange | SdkCapabilitiesNotFound:
+        if not changes:
+            inventory = await self.catalog.sdk.read_inventory(connector_id)
+            if not isinstance(inventory, ManagedInventoryAvailable):
+                return SdkCapabilitiesNotFound()
+            return ManagedCapabilityChange(inventory, "inventory_only")
+        administration = await self.sdk()
+        return await administration.validate_capability_changes(
+            connector_id, frozenset((op.capability_kind, op.capability_key) for op in changes),
+            enables_capabilities=any(isinstance(op, SetCapabilityActivation) and op.activation_status == "enabled" for op in changes),
             changes_policy=any(isinstance(op, SetCapabilityInvocationPolicy) for op in changes),
         )
 

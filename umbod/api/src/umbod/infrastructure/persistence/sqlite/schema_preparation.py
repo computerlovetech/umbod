@@ -25,6 +25,7 @@ from umbod.infrastructure.persistence.sqlite.legacy_schema import (
     upgrade_legacy_schema,
 )
 from umbod.infrastructure.persistence.sqlite.migrations import SQLiteMigrationHistory
+from umbod.infrastructure.persistence.sqlite.sdk_connectors import migrate_sdk_connectors
 
 
 _SCHEMA_PREPARATION_LOCK = asyncio.Lock()
@@ -36,6 +37,9 @@ SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=5, name="sqlite_personal_tool_catalogue"),
     Revision(version=6, name="sqlite_connector_deletion_reviews"),
     Revision(version=7, name="sqlite_administrator_action_reviews"),
+    Revision(version=8, name="sqlite_installed_connectors"),
+    Revision(version=9, name="sqlite_capability_grant_ids"),
+    Revision(version=10, name="sqlite_sdk_connectors"),
 )
 
 
@@ -97,6 +101,27 @@ _REVIEW_TARGET = BaselineIndex(
 )
 
 
+V8_INSTALLED_CONNECTORS = (
+    'CREATE TABLE IF NOT EXISTS "portable_installed_fence" ('
+    '"singleton" TEXT NOT NULL, "generation" INTEGER NOT NULL, "selection_sha256" TEXT NOT NULL, '
+    '"snapshot_sha256" TEXT NOT NULL, PRIMARY KEY ("singleton"))',
+    'CREATE TABLE IF NOT EXISTS "portable_installed_connectors" ('
+    '"name" TEXT NOT NULL, "directory" TEXT NOT NULL, "draft_id" TEXT NOT NULL, "connector_id" TEXT NOT NULL, '
+    '"generation" INTEGER NOT NULL, "selected" INTEGER NOT NULL, "status" TEXT NOT NULL, '
+    '"candidate_id" TEXT NOT NULL, "candidate_sha256" TEXT NOT NULL, PRIMARY KEY ("name", "directory"))',
+)
+
+
+async def _add_grant_ids(connection: Connection) -> None:
+    await connection.execute("ALTER TABLE mcp_group_capability_permissions ADD COLUMN grant_id TEXT NOT NULL DEFAULT ''")
+    await connection.execute("UPDATE mcp_group_capability_permissions SET grant_id = lower(hex(randomblob(16)))")
+
+
+async def _create_installed_connectors(connection: Connection) -> None:
+    for statement in V8_INSTALLED_CONNECTORS:
+        await connection.execute(statement)
+
+
 async def _migrate_action_reviews(connection: Connection) -> None:
     await connection.execute("ALTER TABLE connector_deletion_reviews RENAME TO administrator_action_reviews")
     await connection.execute("ALTER TABLE administrator_action_reviews RENAME COLUMN connector_id TO target_key")
@@ -130,6 +155,26 @@ async def _establish_baseline(connection: Connection) -> None:
         await connection.execute(index.statement)
 
 
+def sqlite_migrations(connection: Connection) -> tuple[Migration, ...]:
+    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk = SQLITE_REVISIONS
+    return (
+        Migration(baseline, lambda: _establish_baseline(connection)),
+        Migration(
+            filesystem_lookup, lambda: _index_filesystem_nodes(connection)
+        ),
+        Migration(
+            subscriptions, lambda: _create_subscription_grants(connection)
+        ),
+        Migration(setups, lambda: _create_skill_source_setups(connection)),
+        Migration(catalogue, lambda: _create_personal_tool_catalogue(connection)),
+        Migration(reviews, lambda: _create_connector_deletion_reviews(connection)),
+        Migration(actions, lambda: _migrate_action_reviews(connection)),
+        Migration(installed, lambda: _create_installed_connectors(connection)),
+        Migration(grant_ids, lambda: _add_grant_ids(connection)),
+        Migration(sdk, lambda: migrate_sdk_connectors(connection)),
+    )
+
+
 class SQLiteCurrentSchemaPreparation:
     def __init__(self, database: SQLiteDatabase) -> None:
         self._database = database
@@ -146,23 +191,7 @@ class SQLiteCurrentSchemaPreparation:
 
     async def _migrate_locked(self) -> tuple[Revision, ...]:
         async with self._database.schema_connection() as connection:
-            baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions = SQLITE_REVISIONS
-            applied = await apply_migrations(
-                SQLiteMigrationHistory(connection),
-                (
-                    Migration(baseline, lambda: _establish_baseline(connection)),
-                    Migration(
-                        filesystem_lookup, lambda: _index_filesystem_nodes(connection)
-                    ),
-                    Migration(
-                        subscriptions, lambda: _create_subscription_grants(connection)
-                    ),
-                    Migration(setups, lambda: _create_skill_source_setups(connection)),
-                    Migration(catalogue, lambda: _create_personal_tool_catalogue(connection)),
-                    Migration(reviews, lambda: _create_connector_deletion_reviews(connection)),
-                    Migration(actions, lambda: _migrate_action_reviews(connection)),
-                ),
-            )
+            applied = await apply_migrations(SQLiteMigrationHistory(connection), sqlite_migrations(connection))
             await validate_current_schema(
                 connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY, _REVIEW_TARGET)
             )

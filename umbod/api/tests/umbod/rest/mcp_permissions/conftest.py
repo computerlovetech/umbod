@@ -1,5 +1,4 @@
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from starlette.routing import Mount
@@ -16,11 +15,7 @@ from umbod.rest.main import create_app
 
 @pytest.fixture
 def admin_permission_http(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[AdminPermissionHttp]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -29,7 +24,7 @@ def admin_permission_http(
         },
         personal_connections={"enabled": False},
     )
-    root = create_app(settings, [])
+    root = create_app(settings)
     app = next(
         route.app for route in root.routes
         if isinstance(route, Mount) and route.path == "/api/admin"
@@ -38,7 +33,7 @@ def admin_permission_http(
         runtime = client.portal.call(prepared_inmemory_runtime)
         counts = QueryCounts()
         wrapped_runtime = CountingRuntime(runtime, counts)
-        factories = ConnectorApiDependencyFactories.from_settings(settings, wrapped_runtime, [])
+        factories = ConnectorApiDependencyFactories.from_settings(settings, wrapped_runtime)
 
         def permission_factories() -> ConnectorApiDependencyFactories:
             return factories

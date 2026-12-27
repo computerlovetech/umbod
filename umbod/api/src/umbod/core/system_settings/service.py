@@ -10,7 +10,7 @@ from .models import (
     SettingsSource,
     SystemSettings,
     UpdateMcpFilesystemSettings,
-    UpdatePortableConnectorSettings,
+    UpdateSdkConnectorSettings,
     UpdateSystemSettings,
 )
 from .ports import SettingsNotConfigured, SystemSettingsReader, SystemSettingsWriter
@@ -131,23 +131,23 @@ class SystemSettingsService:
         await self._writer.reset_mcp_file_deletion_approval()
         return fallback
 
-    async def read_portable_connectors_enabled(self) -> bool:
+    async def read_sdk_connectors_enabled(self) -> bool:
         overrides = await self._overrides.read()
-        if overrides is not SettingsNotConfigured.UNSET and "portable_connectors_enabled" in overrides.model_fields_set:
-            return overrides.portable_connectors_enabled
+        if overrides is not SettingsNotConfigured.UNSET and "sdk_connectors_enabled" in overrides.model_fields_set:
+            return overrides.sdk_connectors_enabled
         defaults = await self._defaults.read()
-        return defaults is not SettingsNotConfigured.UNSET and defaults.portable_connectors_enabled
+        return defaults is not SettingsNotConfigured.UNSET and defaults.sdk_connectors_enabled
 
-    async def get_portable_connectors_enabled(self, actor_role: str) -> bool:
+    async def get_sdk_connectors_enabled(self, actor_role: str) -> bool:
         require_administrator(actor_role)
-        return await self.read_portable_connectors_enabled()
+        return await self.read_sdk_connectors_enabled()
 
-    async def set_portable_connectors_enabled(
-        self, actor_role: str, command: UpdatePortableConnectorSettings
+    async def set_sdk_connectors_enabled(
+        self, actor_role: str, command: UpdateSdkConnectorSettings
     ) -> bool:
         require_administrator(actor_role)
         updated = await self._writer.update(command)
-        return updated.portable_connectors_enabled
+        return updated.sdk_connectors_enabled
 
     async def read_mcp_filesystem_enabled(self) -> bool:
         overrides = await self._overrides.read()

@@ -24,9 +24,6 @@ from tests.mcp_fixtures import create_test_mcp_http_app
 _TEST_OAUTH_STORAGE_ENCRYPTION_KEY = "uVIB4LyODL50BmxXDtJUL-QI1Mdue8HUZbk92i0X8Qc="
 
 
-pytestmark = pytest.mark.usefixtures("mcp_connector_deployment")
-
-
 @pytest.mark.parametrize(
     ("provider", "token", "user_email"),
     [

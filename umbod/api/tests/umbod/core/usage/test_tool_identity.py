@@ -5,7 +5,7 @@ import pytest
 from umbod.core.usage.models import BuiltinUsageToolTarget, ConnectorUsageToolTarget, UsageTool, usage_tool_id
 
 
-def connector(identifier: str, kind: str = 'native', capability: str = 'read') -> ConnectorUsageToolTarget:
+def connector(identifier: str, kind: str = 'sdk', capability: str = 'read') -> ConnectorUsageToolTarget:
     return ConnectorUsageToolTarget(kind='connector', connector_kind=kind, connector_id=identifier, capability_key=capability)
 
 

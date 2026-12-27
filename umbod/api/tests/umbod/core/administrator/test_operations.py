@@ -117,7 +117,7 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
     )
 
     inspection = AdministratorInspection(access, backend, backend)
-    connector = ConnectorReference(connector_kind="native", connector_id="connector")
+    connector = ConnectorReference(connector_kind="downstream_mcp", connector_id="connector")
     operations = (
         discovery.list_connectors(denied),
         discovery.list_groups(denied),

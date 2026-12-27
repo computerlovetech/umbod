@@ -32,7 +32,7 @@ export class ConnectorInventoryRoute implements ConnectorInventory {
     const schema: z.ZodType<InventoryDetail<ConnectorKind>> = detailSchemas[kind];
     return this.transport.request({
       method: 'GET', path: `${path}/${kind}/${encodeURIComponent(id)}`, signal,
-      outputSchema: schema.refine((item) => ('id' in item ? item.id : item.connector_id) === id)
+      outputSchema: schema.refine((item) => item.connector_id === id)
     });
   }
 }

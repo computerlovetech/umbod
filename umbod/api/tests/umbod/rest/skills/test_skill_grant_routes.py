@@ -1,7 +1,6 @@
 import json
 import re
 from collections.abc import Iterator
-from pathlib import Path
 from time import time
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -40,17 +39,14 @@ _GROUP_ID = " Team/Operations +% "
 
 
 def test_simulated_admin_can_read_but_cannot_write_skill_grants(
-    runtime: PersistenceRuntime, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    runtime: PersistenceRuntime
 ) -> None:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
         runtime={"profile": "local", "auth": "dev"},
         rest={"metrics_enabled": False},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
     )
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = create_app_with_dependency_factories(factories)
     group = {"group_id": _GROUP_ID}
     with TestClient(app) as client:
@@ -96,12 +92,7 @@ def runtime() -> PersistenceRuntime:
 def client(
     runtime: PersistenceRuntime,
     signing_key: rsa.RSAPrivateKey,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
         runtime={"profile": "production", "auth": "auth0"},
         rest={"metrics_enabled": False},
@@ -121,7 +112,7 @@ def client(
     cache = verifier.jwks_client.jwk_set_cache
     assert cache is not None
     cache.put({"keys": [public_key]})
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, ())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = create_app_with_dependency_factories(factories, admin_verifier=verifier)
     with TestClient(app) as transport:
         yield transport

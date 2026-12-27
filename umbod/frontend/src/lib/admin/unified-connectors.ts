@@ -2,25 +2,23 @@ import { resolve } from '$app/paths';
 import type { Path, ResolvedPathname } from '$app/types';
 import { matchedPathname } from '#lib/workspace/navigation.js';
 import { connectorCapabilities } from './connector-capabilities.js';
-import { mapConnectorApiItem, type ConnectorListItem } from './connectors.js';
 import type { DownstreamMcpConnectorSummary } from './downstream-mcp-connectors.js';
 import type { ConnectorInventory, Inventory } from './connector-inventory.js';
 import { isOperationalError, SchemaValidationError } from './infrastructure/transport.js';
-import type { PortableConnectorSummary } from './portable-connectors/domain/schemas.js';
+import type { SdkConnectorSummary } from './sdk-connectors/domain/schemas.js';
 
-export type ExistingSetupKind = 'native' | 'mcp';
-export type UnifiedConnectorKind = ExistingSetupKind | 'portable';
+export type UnifiedConnectorKind = 'mcp' | 'sdk';
 
 export const connectorWorkspaceRoutes = {
-  native: 'admin/connectors',
   mcp: 'admin/downstream-mcp-connectors',
-  portable: 'admin/portable-connectors'
+  sdk: 'admin/sdk-connectors'
 } as const satisfies Readonly<Record<UnifiedConnectorKind, Path>>;
 
-type ConnectorWorkspacePath = (typeof connectorWorkspaceRoutes)[UnifiedConnectorKind];
+type ConnectorWorkspacePath = 'admin/connectors' | (typeof connectorWorkspaceRoutes)[UnifiedConnectorKind];
 
 export function connectorWorkspacePath(url: Pick<URL, 'pathname'>): ConnectorWorkspacePath | undefined {
   const pathname = matchedPathname(url.pathname);
+  if (pathname === '/admin/connectors') return 'admin/connectors';
   return Object.values(connectorWorkspaceRoutes).find((path) => `/${path}` === pathname);
 }
 
@@ -30,12 +28,14 @@ export function resolveConnectorWorkspaceLocation(path: ConnectorWorkspacePath, 
   return resolve(hash ? `${path}#${hash.slice(1)}` : path);
 }
 
-export function connectorSetupHref(kind: ExistingSetupKind, capability: string | null): ResolvedPathname {
-  const query = new URLSearchParams();
-  if (kind === 'native') query.set('setup', 'native');
-  if (capability) query.set('capability', capability);
-  const path = connectorWorkspaceRoutes[kind];
-  return resolve(query.size ? `${path}?${query}` : path);
+export function mcpSetupHref(workspace?: Pick<URL, 'href'>): ResolvedPathname {
+  const path = connectorWorkspaceRoutes.mcp;
+  if (!workspace) return resolve(path);
+  const destination = new URL(workspace.href);
+  for (const key of ['connector', 'expected_active_revision_id', 'candidate_revision_id', 'review_id']) {
+    destination.searchParams.delete(key);
+  }
+  return resolveConnectorWorkspaceLocation(path, destination);
 }
 
 export function connectorWorkspaceHref(row: Pick<UnifiedConnectorRow, 'kind' | 'id'>, requestedCapability: string | null): ResolvedPathname {
@@ -47,28 +47,39 @@ export function connectorWorkspaceHref(row: Pick<UnifiedConnectorRow, 'kind' | '
 
 type ConnectorRowIdentity = { id: string; name: string; iconDataUrl?: string };
 
-export type PortableConnectorRow = Readonly<ConnectorRowIdentity & {
-  kind: 'portable';
+export type SdkConnectorRow = Readonly<ConnectorRowIdentity & {
+  kind: 'sdk';
   description: string;
   configured: boolean;
+  ready: boolean;
+  status: SdkConnectorSummary['status'];
+  availableActions: SdkConnectorSummary['available_actions'];
+  installation?: SdkConnectorSummary['installation'];
 }>;
 
-export type UnifiedConnectorRow = Readonly<ConnectorRowIdentity & { kind: ExistingSetupKind; status: string }> | PortableConnectorRow;
+export type UnifiedConnectorRow = Readonly<ConnectorRowIdentity & { kind: 'mcp'; status: string }> | SdkConnectorRow;
 
-export function portableDuplicateReference(row: PortableConnectorRow, inventory: readonly UnifiedConnectorRow[]): string | undefined {
-  return inventory.some((other) => other.kind === 'portable' && other.id !== row.id && other.name === row.name)
+export function sdkDuplicateReference(row: SdkConnectorRow, inventory: readonly UnifiedConnectorRow[]): string | undefined {
+  return inventory.some((other) => other.kind === 'sdk' && other.id !== row.id && other.name === row.name)
     ? row.id.slice(-8)
     : undefined;
 }
 
-export function portableConfigurationStatus(configured: boolean): string {
+export function sdkOrigin(installation: SdkConnectorRow['installation']): string {
+  if (!installation) return 'Submitted via MCP';
+  const { distribution, directory, delivery_generation, delivery_status } = installation;
+  const generation = Number.isSafeInteger(delivery_generation) ? ` · Generation ${delivery_generation}` : '';
+  const status = { current: 'Current', pending: 'Update pending', failed: 'Delivery failed' };
+  return `Installed · ${distribution} / ${directory}${generation} · ${status[delivery_status]}`;
+}
+
+export function sdkConfigurationStatus(configured: boolean): string {
   return configured ? 'Configured' : 'Not configured';
 }
 
 export type UnifiedConnectorInventory = {
   unifiedRows: readonly UnifiedConnectorRow[];
   unavailableKinds: readonly UnifiedConnectorKind[];
-  nativeAvailable: boolean;
 };
 
 type InventoryApi = { inventory: Pick<ConnectorInventory, 'list'> };
@@ -79,7 +90,7 @@ async function readInventory(api: InventoryApi): Promise<Inventory> {
   } catch (error) {
     if (!isOperationalError(error) && !(error instanceof SyntaxError) && !(error instanceof SchemaValidationError && error.direction === 'inbound')) throw error;
     const unavailable = { status: 'unavailable' } as const;
-    return { native: unavailable, downstream_mcp: unavailable, portable: unavailable };
+    return { downstream_mcp: unavailable, sdk: unavailable };
   }
 }
 
@@ -88,41 +99,35 @@ function compareConnectorNames(left: { name: string }, right: { name: string }):
 }
 
 export async function loadUnifiedConnectorInventory(api: InventoryApi): Promise<{
-  native: { status: 'available' | 'unavailable'; connectors: ConnectorListItem[] };
   mcp: { connectors: DownstreamMcpConnectorSummary[] };
   inventory: UnifiedConnectorInventory;
 }> {
-  const { native, downstream_mcp: mcp, portable } = await readInventory(api);
+  const { downstream_mcp: mcp, sdk } = await readInventory(api);
   const unavailableKinds: UnifiedConnectorKind[] = [];
-  if (native.status === 'unavailable') unavailableKinds.push('native');
   if (mcp.status === 'unavailable') unavailableKinds.push('mcp');
-  if (portable.status === 'unavailable') unavailableKinds.push('portable');
-  const nativeConnectors = native.status === 'available' ? native.connectors.map(mapConnectorApiItem) : [];
+  if (sdk.status === 'unavailable') unavailableKinds.push('sdk');
   const mcpConnectors = mcp.status === 'available' ? mcp.connectors : [];
   const unifiedRows = [
-    ...nativeConnectors.filter((connector) => connector.isConfigured).map(nativeRow),
     ...mcpConnectors.map(mcpRow),
-    ...(portable.status === 'available' ? portable.connectors.map(portableRow) : [])
+    ...(sdk.status === 'available' ? sdk.connectors.map(sdkRow) : [])
   ].sort(compareConnectorNames);
   return {
-    native: { status: native.status, connectors: nativeConnectors },
     mcp: { connectors: mcpConnectors },
-    inventory: { unifiedRows, unavailableKinds, nativeAvailable: nativeConnectors.some((connector) => !connector.isConfigured) }
+    inventory: { unifiedRows, unavailableKinds }
   };
 }
 
-export function portableRow({ connector_id, name, description, configured }: PortableConnectorSummary): PortableConnectorRow {
-  return { kind: 'portable', id: connector_id, name, description, configured };
+export function sdkRow(summary: SdkConnectorSummary): SdkConnectorRow {
+  const { connector_id, name, description, configured, ready, installation, status, available_actions, icon_data_url } = summary;
+  return {
+    kind: 'sdk', id: connector_id, name, description, configured, ready, installation,
+    status, availableActions: available_actions, iconDataUrl: icon_data_url
+  };
 }
 
-export function isPortableRow(row: UnifiedConnectorRow): row is PortableConnectorRow {
-  return row.kind === 'portable';
+export function isSdkRow(row: UnifiedConnectorRow): row is SdkConnectorRow {
+  return row.kind === 'sdk';
 }
-
-export function nativeRow({ id, name, publicationStatus, iconDataUrl }: ConnectorListItem): UnifiedConnectorRow {
-  return { kind: 'native', id, name, status: publicationStatus, iconDataUrl };
-}
-
 
 export function mcpRow(connector: DownstreamMcpConnectorSummary): UnifiedConnectorRow {
   return {

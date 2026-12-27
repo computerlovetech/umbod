@@ -18,28 +18,25 @@ from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
-from umbod.mcp.connectors.native.tools.infrastructure.client_notifications import ToolListChangedClientNotifier
+from umbod.mcp.connectors.client_notifications import ToolListChangedClientNotifier
 from umbod.mcp.connectors.downstream_mcp.discovery_scheduling import PeriodicDiscoveryRunner
 from umbod.mcp.messaging import McpMessagingAdapterFactory
-from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 
 
 def _runtime_context() -> SimpleNamespace:
     return SimpleNamespace(
         api_base_url=None,
-        source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(),
         settings=SimpleNamespace(endpoints=SimpleNamespace(mcp_base_url='http://test'), mcp=SimpleNamespace(messaging_transport='sql', metrics_port=0, metrics_enabled=False)),
         persistence_runtime=SimpleNamespace(database=create_inmemory_runtime().database, readiness=SimpleNamespace(ensure_ready=AsyncMock()), shutdown=AsyncMock()),
         http_app=StarletteWithLifespan(),
         telemetry=create_configured_mcp_telemetry(MCPAppSettings()),
-        connector_runtime=SimpleNamespace(connector_tool_mappings=()),
         group_permission_runtime_state=None,
         mcp=SimpleNamespace(
             usage_runtime=Mock(spec=McpUsageRuntime),
             downstream_mcp_discovery_runtime=Mock(),
-            downstream_mcp_discovery_coordinator=SimpleNamespace(reconcile_native_capabilities=AsyncMock(), initialize_native_capabilities=AsyncMock(), stop=Mock()),
+            downstream_mcp_discovery_coordinator=SimpleNamespace(reconcile_downstream_capabilities=AsyncMock(), initialize_downstream_capabilities=AsyncMock(), stop=Mock()),
             capability_list_change_notifier=MagicMock(spec=ToolListChangedClientNotifier),
-            connector_tool_registry=SimpleNamespace(reconcile_all=AsyncMock(), replace_exposure=Mock()),
+            managed_sdk_provider=SimpleNamespace(reconcile=AsyncMock()),
         ),
     )
 
@@ -88,7 +85,7 @@ async def test_failed_projection_bootstrap_never_enters_ready_lifespan_and_respe
     assert request.json() == {"detail": "Runtime synchronization unavailable"}
     reader.list_after.assert_awaited_once()
     assert asyncio.all_tasks() == initial_tasks
-    context.mcp.downstream_mcp_discovery_coordinator.initialize_native_capabilities.assert_not_awaited()
+    context.mcp.downstream_mcp_discovery_coordinator.initialize_downstream_capabilities.assert_not_awaited()
     assert context.persistence_runtime.shutdown.await_count == int(owns_persistence)
 
 
@@ -193,7 +190,7 @@ async def test_projection_startup_deadline_preserves_timeout_without_failure_sig
     assert not context.mcp.runtime_projection_health.ready
     assert not context.mcp.runtime_projection_health.failed
     assert context.mcp.runtime_projection_health.last_applied_sequence == 0
-    context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities.assert_not_awaited()
+    context.mcp.downstream_mcp_discovery_coordinator.reconcile_downstream_capabilities.assert_not_awaited()
     checkpoint_store.save_last_processed_sequence.assert_not_awaited()
 
 
@@ -392,5 +389,5 @@ async def test_lifespan_cancels_its_projection_consumer_and_respects_persistence
         assert context.mcp.runtime_projection_health.ready
         context.persistence_runtime.shutdown.assert_not_awaited()
     assert cancelled.is_set()
-    context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities.assert_awaited_once()
+    context.mcp.downstream_mcp_discovery_coordinator.reconcile_downstream_capabilities.assert_awaited_once()
     assert context.persistence_runtime.shutdown.await_count == int(owns_persistence)

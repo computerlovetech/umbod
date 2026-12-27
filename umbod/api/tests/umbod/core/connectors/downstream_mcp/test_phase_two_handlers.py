@@ -11,12 +11,9 @@ from datetime import UTC, datetime
 from typing import Any
 from tests.support.downstream_mcp_aggregates import command as aggregate_command, database_harness, delete_aggregate
 import pytest
-from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError, PublicToolNameValidator
-from umbod.core.activation import (
-    ActivationStatus,
-    CapabilityActivationState,
-    CapabilityRef,
-)
+from umbod.core.capabilities.tools.names import PublicToolNameConflictError, PublicToolNameValidator
+from umbod.core.activation import CAPABILITY_ACTIVATION_STATE_TABLE
+from umbod.core.activation.stores.service import CapabilityActivationStoreService
 from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, StaticBearerCreateConnectorDefinition, NoAuthCredentialState, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorUnavailableError
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorCreator, DownstreamConnectorDeleter, DownstreamConnectorPreparation, DownstreamConnectorQueries, DownstreamConnectorUpdater
@@ -30,14 +27,6 @@ from umbod.core.permissions.domain import (
 )
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import TransactionMode
-
-class PublicToolIdentitySourceFake:
-
-    def __init__(self, identities: tuple[PublicToolIdentity, ...]) -> None:
-        self._identities = identities
-
-    async def identities(self) -> tuple[PublicToolIdentity, ...]:
-        return self._identities
 
 class SuccessfulDownstreamMcpProbe:
 
@@ -58,38 +47,6 @@ class UnusedDiscovery:
 
     async def discover(self, command: Any) -> Any:
         raise AssertionError('discovery was not expected')
-
-class ActivationFake:
-
-    def __init__(self) -> None:
-        self.statuses: dict[CapabilityRef, ActivationStatus] = {}
-
-    async def get_status(self, ref: CapabilityRef) -> ActivationStatus:
-        return self.statuses.get(ref, ActivationStatus.DISABLED)
-
-    async def set_status(self, ref: CapabilityRef, status: ActivationStatus) -> None:
-        self.statuses[ref] = status
-
-    async def set_statuses(self, states: tuple[CapabilityActivationState, ...]) -> None:
-        for state in states:
-            self.statuses[state.ref] = state.activation_status
-
-    async def reconcile(
-        self,
-        connector_kind: str,
-        connector_id: str,
-        capability_kind: str,
-        current_keys: tuple[str, ...],
-    ) -> None:
-        allowed = set(current_keys)
-        self.statuses = {
-            ref: status
-            for (ref, status) in self.statuses.items()
-            if ref.connector_kind != connector_kind
-            or ref.connector_id != connector_id
-            or ref.capability_kind != capability_kind
-            or ref.capability_key in allowed
-        }
 
 class EventStreamFake:
 
@@ -124,14 +81,13 @@ class FailOnceProxy:
 
 class DownstreamConnectorFixture:
 
-    def __init__(self, definitions: Any, credentials: Any, catalogs: Any, health: Any, discovery: Any, activation_store: Any, publishing: Any, activation: Any, ids: Any, identities: Any, probe: Any, unit_of_work: Any, native_identities: tuple[Any, ...]=()) -> None:
+    def __init__(self, definitions: Any, credentials: Any, catalogs: Any, health: Any, discovery: Any, activation_store: Any, publishing: Any, activation: Any, ids: Any, identities: Any, probe: Any, unit_of_work: Any) -> None:
         self.queries = DownstreamConnectorQueries(definitions, credentials, catalogs, health, publishing)
         preparation = DownstreamConnectorPreparation(probe)
         self.creator = DownstreamConnectorCreator(definitions, ids, identities, preparation, unit_of_work)
         validator = PublicToolNameValidator()
-        identity_source = PublicToolIdentitySourceFake(native_identities)
-        self.updater = DownstreamConnectorUpdater(credentials, publishing, unit_of_work, preparation, self.queries, validator, identity_source)
-        self.publisher = DownstreamConnectorPublisher(publishing, self.queries, unit_of_work, identity_source, "")
+        self.updater = DownstreamConnectorUpdater(credentials, publishing, unit_of_work, preparation, self.queries, validator)
+        self.publisher = DownstreamConnectorPublisher(publishing, self.queries, unit_of_work, "")
 
     async def create(self, request: Any) -> Any:
         return await self.creator.create(request)
@@ -155,7 +111,7 @@ class DownstreamConnectorFixture:
 def definition(endpoint: str) -> StaticBearerConnectorDefinition:
     return StaticBearerConnectorDefinition(connector_id='alpha', display_name='Alpha', capability_description='Manage downstream tools', endpoint_url=endpoint)
 
-def service(definitions: Any, credentials: Any, catalogs: Any, health: Any, native_identities: tuple[Any, ...]=()) -> tuple[DownstreamConnectorFixture, Any, Any, Any, Any, ConnectorPublishingStoreService, EventStreamFake]:
+def service(definitions: Any, credentials: Any, catalogs: Any, health: Any) -> tuple[DownstreamConnectorFixture, Any, Any, Any, Any, ConnectorPublishingStoreService, EventStreamFake]:
     from umbod.core.connectors.downstream_mcp.stores.personal.oauth.configurations import EncryptedPersonalOAuthConfigurationStore
 
     from umbod.core.connectors.downstream_mcp.management import utc_clock
@@ -167,8 +123,8 @@ def service(definitions: Any, credentials: Any, catalogs: Any, health: Any, nati
     configurations = EncryptedPersonalOAuthConfigurationStore(create_inmemory_runtime().database, AuthenticatedTextCipher('phase-two-secret'))
     publishing = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
     events = EventStreamFake()
-    activation = ActivationFake()
-    return (DownstreamConnectorFixture(definitions, credentials, catalogs, health, UnusedDiscovery(), activation, publishing, activation, FixedIdGenerator(), AvailableIdentities(), SuccessfulDownstreamMcpProbe(), InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activation, publishing, lambda phase: None, configurations, events, setup), native_identities), definitions, credentials, catalogs, health, publishing, events)
+    activation = CapabilityActivationStoreService(personal_database, CAPABILITY_ACTIVATION_STATE_TABLE)
+    return (DownstreamConnectorFixture(definitions, credentials, catalogs, health, UnusedDiscovery(), activation, publishing, activation, FixedIdGenerator(), AvailableIdentities(), SuccessfulDownstreamMcpProbe(), InMemoryDownstreamConnectorUnitOfWork(definitions, credentials, catalogs, health, activation, publishing, lambda phase: None, configurations, events, setup)), definitions, credentials, catalogs, health, publishing, events)
 
 def standard_service() -> tuple[DownstreamConnectorFixture, Any, Any, Any, Any, ConnectorPublishingStoreService, EventStreamFake]:
     return service(ConnectorDefinitionStoreService(create_inmemory_runtime().database, CONNECTOR_DEFINITION_TABLE), EncryptedCredentialStoreService(create_inmemory_runtime().database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('phase-two-secret')), ToolCatalogStoreService(create_inmemory_runtime().database, TOOL_CATALOG_TABLE), ConnectorHealthStoreService(create_inmemory_runtime().database, CONNECTOR_HEALTH_TABLE))
@@ -191,8 +147,12 @@ async def test_publish_accepts_each_nonempty_catalog_kind(capability_kind: str) 
     assert await publishing.is_published('alpha') is True
 
 @pytest.mark.asyncio
-async def test_publish_rejects_collision_with_native_connector_tool() -> None:
-    (connector_service, _, _, catalogs, _, publishing, _) = service(ConnectorDefinitionStoreService(create_inmemory_runtime().database, CONNECTOR_DEFINITION_TABLE), EncryptedCredentialStoreService(create_inmemory_runtime().database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('phase-two-secret')), ToolCatalogStoreService(create_inmemory_runtime().database, TOOL_CATALOG_TABLE), ConnectorHealthStoreService(create_inmemory_runtime().database, CONNECTOR_HEALTH_TABLE), (PublicToolIdentity(connector_id='native', tool_name_prefix='Alpha', operation_name='search'),))
+async def test_publish_rejects_collision_with_published_downstream_tool() -> None:
+    (connector_service, definitions, _, catalogs, _, publishing, _) = standard_service()
+    other = StaticBearerConnectorDefinition(connector_id='other', display_name='Other', tool_name_prefix='Alpha', endpoint_url='https://other.test/mcp')
+    await definitions.save(SaveConnectorDefinition(definition=other))
+    await catalogs.replace(ReplaceToolCatalog(snapshot=tool_snapshot('other', 'search')))
+    await publishing.publish_connector('other')
     await create_configured(connector_service)
     await catalogs.replace(ReplaceToolCatalog(snapshot=tool_snapshot('alpha', 'search')))
     with pytest.raises(PublicToolNameConflictError):

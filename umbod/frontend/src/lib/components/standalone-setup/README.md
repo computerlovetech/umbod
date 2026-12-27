@@ -12,11 +12,11 @@ description: Standalone App and browser entry points for connector setup, person
 - [Browser entry](../../../standalone/browser/main.ts) — Mounts a top-level personal OAuth or deletion review after validating the browser route.
 - [Browser routes](../../../standalone/browser/route.ts) — Checks review paths and identifiers and rejects query strings and fragments.
 - [Personal OAuth review](../personal-oauth-review/README.md) — Administrator decisions and read-only recovery for personal connector creation and policy replacement.
-- [Deletion review](../deletion-review/README.md) — Authenticated decisions on group, shared namespace, skill source, connector and portable HTTP binding deletion or provider group mapping reset.
+- [Deletion review](../deletion-review/README.md) — Authenticated decisions on group, shared namespace, skill source, connector and SDK HTTP binding deletion or provider group mapping reset.
 - [Decision markers](./decision-markers.ts) — Web Locks and short-lived browser records guard uncertain decisions across tabs and remounts.
 - [Document](../../../standalone/index.html) — Standalone build entry without workspace navigation or authentication.
 - [Surface](../../../standalone/surface.css) — Compact light and dark host styling.
-- [Setup host](./setup-host.ts) — Isolates portable actions from link-only native and shared MCP handoffs.
+- [Setup host](./setup-host.ts) — Isolates SDK actions from link-only shared MCP handoffs.
 - [Setup session](./setup-session.svelte.ts) — Editable review, secure handoff, save confirmation and publication decisions.
 - [Setup app](./SetupApp.svelte) — Review and publication controls without credential inputs.
 - [Host tests](../../../standalone/host-view.dom.test.ts) — Handoff validation, origin checks, session replacement and uncertain decisions.

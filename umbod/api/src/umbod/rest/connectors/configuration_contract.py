@@ -1,16 +1,13 @@
-from typing import Annotated, Literal, NotRequired, TypedDict, get_args, get_origin
+from typing import Annotated, Literal, NotRequired, TypedDict, get_args
 
-from fastapi import HTTPException
-from pydantic import ConfigDict, Field, FiniteFloat, PydanticInvalidForJsonSchema, SecretStr, TypeAdapter, ValidationError, with_config
+from pydantic import ConfigDict, Field, FiniteFloat, TypeAdapter, with_config
 
-from umbod.core.administrator.connectors.native_configuration import NativeConfiguration
 from umbod.core.capabilities.descriptions import ConnectorKind
-from umbod.core.configuration.admin import AbsentConfiguration, NativeSnapshot
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition, StaticBearerConnectorDefinition, StaticTokenHeaderType,
 )
-from umbod.core.connectors.portable.managed.administration import PortableRuntimeDiagnostic
-from umbod.core.connectors.portable.managed.catalog_models import (
+from umbod.core.connectors.sdk.managed.administration import SdkRuntimeDiagnostic
+from umbod.core.connectors.sdk.managed.catalog_models import (
     ConfigurationFieldRejectionCode, ManagedConnectorConfiguration, SavedConfiguration,
 )
 from umbod.proxies import Model
@@ -21,36 +18,30 @@ from .downstream_mcp.schemas import ConnectorMetadataPatchRequest
 
 class InvalidConfiguration(Model):
     code: Literal[
-        "invalid_configuration_request", "configuration_invalid", "fresh_credentials_required", "unknown_field", "configuration_too_large",
+        "invalid_configuration_request", "configuration_invalid", "unknown_field", "configuration_too_large",
     ]
 
 
-class PortableFieldError(Model):
+class SdkFieldError(Model):
     code: ConfigurationFieldRejectionCode
     field: str
 
 
-class NativeFieldError(Model):
-    loc: list[str | int]
-    msg: str
-    type: str
-
-
 class ConfigurationValidationResponse(Model):
-    detail: InvalidConfiguration | PortableFieldError | list[NativeFieldError] | DownstreamMcpErrorDetail
+    detail: InvalidConfiguration | SdkFieldError | DownstreamMcpErrorDetail
 
 
 class ConfigurationStateConflict(Model):
-    code: Literal["configuration_changed", "unsupported_configuration_schema", "unsupported_configuration_value"]
+    code: Literal["configuration_changed"]
 
 
-class PortableCheckConflict(Model):
-    code: Literal["portable_runtime_not_eligible"]
-    reason: PortableRuntimeDiagnostic
+class SdkCheckConflict(Model):
+    code: Literal["sdk_runtime_not_eligible"]
+    reason: SdkRuntimeDiagnostic
 
 
 class ConfigurationConflictResponse(Model):
-    detail: ConfigurationStateConflict | PortableCheckConflict | DownstreamMcpErrorDetail
+    detail: ConfigurationStateConflict | SdkCheckConflict | DownstreamMcpErrorDetail
 
 
 Scalar = str | int | FiniteFloat | bool
@@ -59,16 +50,10 @@ Scalar = str | int | FiniteFloat | bool
 class ConfigurationInput(Model):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
-    configuration: dict[str, Scalar] = Field(
-        repr=False, description=(
-            "Submit public fields (strings except native numeric and boolean fields) and any new writeOnly strings. Omit configured secrets to retain them. "
-            "Blank, null and masked secrets are invalid. Only switching shared MCP to auth_mode none clears a token. "
-            "Portable settings replace the public object; dropping saved optional fields requires expected_revision."
-        ),
-    )
+    configuration: dict[str, Scalar] = Field(repr=False, description="Public settings of the declared scalar types.")
     expected_revision: str = Field(
         default_factory=str, pattern="^[0-9a-f]{64}$",
-        description="Optional native or portable configuration precondition. Omit for downstream MCP.",
+        description="Configuration precondition. Required when validating removal of saved optional SDK settings.",
     )
 
 
@@ -87,10 +72,7 @@ def save_input_schema() -> dict[str, object]:
     downstream["properties"]["metadata"] = {
         **metadata, "minProperties": 1, "allOf": [{"additionalProperties": {"type": "string"}}],
     }
-    return {"anyOf": [
-        {**ConfigurationInput.model_json_schema(), "description": "Native connector settings."},
-        {**downstream, "description": "Downstream MCP settings and optional metadata, saved atomically."},
-    ]}
+    return {**downstream, "description": "Downstream MCP settings and optional metadata, saved atomically."}
 
 
 class Resource(Model):
@@ -141,81 +123,25 @@ class ConfigurationResponse(Model):
     revision: str = Field(default_factory=str, exclude_if=lambda value: not value, pattern="^[0-9a-f]{64}$")
 
 
-_PROPERTY = TypeAdapter(ConfigurationProperty)
-_NATIVE_TYPES = {str: "string", SecretStr: "string", int: "integer", float: "number", bool: "boolean"}
-
-
-def native_schema(schema: type[Model]) -> ConfigurationSchema:
-    try:
-        document = schema.model_json_schema()
-    except PydanticInvalidForJsonSchema:
-        raise HTTPException(409, detail={"code": "unsupported_configuration_schema"}) from None
-    properties: dict[str, ConfigurationProperty] = {}
-    for name, info in schema.model_fields.items():
-        field = document["properties"].get(name, {})
-        secret = info.annotation is SecretStr
-        if (
-            info.validation_alias or info.serialization_alias or info.exclude
-            or (get_origin(info.annotation) is not Literal and (
-                info.annotation not in _NATIVE_TYPES or field.get("type") != _NATIVE_TYPES[info.annotation]
-            ))
-            or field.get("writeOnly", False) != secret
-            or field.get("format") not in (None, "password" if secret else "uri")
-        ):
-            raise HTTPException(409, detail={"code": "unsupported_configuration_schema"})
-        prop = {**field, "title": field.get("title", name), "writeOnly": secret}
-        if "const" in prop:
-            prop["enum"] = [prop.pop("const")]
-        if secret:
-            prop.pop("format", None)
-            prop.pop("default", None)
-            if "enum" in prop:
-                raise HTTPException(409, detail={"code": "unsupported_configuration_schema"})
-            prop["minLength"] = max(1, prop.get("minLength", 0))
-        try:
-            properties[name] = _PROPERTY.validate_python(prop)
-        except ValidationError:
-            raise HTTPException(409, detail={"code": "unsupported_configuration_schema"}) from None
-    return ConfigurationSchema(properties=properties, required=document.get("required", []))
-
-
-def native_response(
-    target: NativeConfiguration, schema: ConfigurationSchema, snapshot: NativeSnapshot,
-) -> ConfigurationResponse:
-    metadata = target.definition.metadata
-    current = snapshot.configuration
-    values: dict[str, Scalar] = {}
-    secrets: list[str] = []
-    if current is not AbsentConfiguration.NOT_SAVED:
-        for name, field in schema.properties.items():
-            value = getattr(current, name)
-            if field["writeOnly"]:
-                if isinstance(value, SecretStr) and value.get_secret_value():
-                    secrets.append(name)
-            elif type(value) in (str, bool, int, float):
-                values[name] = value
-            else:
-                raise HTTPException(409, detail={"code": "unsupported_configuration_value"})
-    return ConfigurationResponse(
-        resource=Resource(kind="native", id=metadata.id), display_name=metadata.display_name,
-        description=metadata.description, configured=current is not AbsentConfiguration.NOT_SAVED, schema=schema,
-        values=values, configured_secrets=secrets, available_actions=["validate", "save"], revision=snapshot.revision,
-    )
-
-
-def portable_response(managed: ManagedConnectorConfiguration) -> ConfigurationResponse:
+def sdk_response(managed: ManagedConnectorConfiguration) -> ConfigurationResponse:
     connector = managed.connector
     saved = managed.configuration
     properties: dict[str, ConfigurationProperty] = {}
     for field in managed.fields:
-        properties[field.name] = ConfigurationProperty(
-            type="string", title=field.label, writeOnly=False, minLength=field.min_length, maxLength=field.max_length,
-            description="Single-line text without CR or LF.",
-        )
+        definition = ConfigurationProperty(type=field.type, title=field.label, writeOnly=False)
+        if field.min_length is not None and field.max_length is not None:
+            definition["minLength"] = field.min_length
+            definition["maxLength"] = field.max_length
+            definition["description"] = "Single-line text without CR or LF."
+        if field.minimum is not None:
+            definition["minimum"] = field.minimum
+        if field.maximum is not None:
+            definition["maximum"] = field.maximum
         if field.choices:
-            properties[field.name]["enum"] = list(field.choices)
+            definition["enum"] = list(field.choices)
+        properties[field.name] = definition
     return ConfigurationResponse(
-        resource=Resource(kind="portable", id=str(connector.connector_id)), display_name=connector.name,
+        resource=Resource(kind="sdk", id=str(connector.connector_id)), display_name=connector.name,
         description=connector.description, configured=connector.configured,
         schema=ConfigurationSchema(properties=properties, required=[f.name for f in managed.fields if f.required]),
         values=saved.values if isinstance(saved, SavedConfiguration) else {}, configured_secrets=[],

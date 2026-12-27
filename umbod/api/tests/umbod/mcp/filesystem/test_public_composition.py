@@ -49,7 +49,7 @@ async def test_public_delete_uses_effective_instance_approval_policy(
     caller = caller_snapshot("alice", filesystem_managed_issuer(settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED)
     monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
     monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=Exposure.ENABLED))
-    server = await build_test_mcp(settings, connector_registrations=[])
+    server = await build_test_mcp(settings)
     database = server.persistence_runtime.database
     namespace = create_namespace_driver(database=database)
     try:
@@ -97,7 +97,7 @@ async def test_public_composition_sanitizes_unexpected_filesystem_failures(
     method: str, arguments: dict[str, Any],
 ) -> None:
     failure = RuntimeError("SECRET backend /private/path")
-    server = await build_test_mcp(connector_registrations=[])
+    server = await build_test_mcp()
     monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=Exposure.ENABLED))
     if stage == "capture":
         monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(side_effect=failure))
@@ -126,7 +126,7 @@ async def test_public_composition_sanitizes_unexpected_filesystem_failures(
 async def test_public_resource_composition_sanitizes_every_read_stage(
     monkeypatch: pytest.MonkeyPatch, stage: str,
 ) -> None:
-    server = await build_test_mcp(connector_registrations=[])
+    server = await build_test_mcp()
     monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=Exposure.ENABLED))
     failure = RuntimeError("SECRET backend /private/path")
     if stage == "capture":

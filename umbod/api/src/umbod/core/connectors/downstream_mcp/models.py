@@ -29,7 +29,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     legacy_personal_oauth_settings,
 )
 from umbod.core.connectors.downstream_mcp.setup_identity import ReviewedRegistration
-from umbod.core.identity.portable import NonPortableConnectorId
+from umbod.core.identity.sdk import NonSdkConnectorId
 
 
 NonEmptyString = Annotated[str, Field(min_length=1)]
@@ -137,7 +137,7 @@ class DomainModel(Model):
 
 
 class ConnectorDefinitionModel(DomainModel):
-    connector_id: Annotated[NonPortableConnectorId, Field(min_length=1)]
+    connector_id: Annotated[NonSdkConnectorId, Field(min_length=1)]
     display_name: NonEmptyString
     tool_name_prefix: ToolNamePrefix
     capability_description: CapabilityDescription

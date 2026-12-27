@@ -4,34 +4,29 @@ from itertools import batched
 
 import pytest
 
-from umbod.config.defaults import (
-    LOCAL_CONNECTOR_CONFIGURATION_SECRET,
-    LOCAL_DOWNSTREAM_MCP_CREDENTIAL_SECRET,
-)
+from umbod.config.defaults import LOCAL_DOWNSTREAM_MCP_CREDENTIAL_SECRET
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.config import ConnectorSecurityConfig
 from umbod.config.connector_encryption import ConnectorCiphers
 
 
 @pytest.mark.parametrize(
-    "configured, configuration_key, downstream_key, bearer_available, oauth_available",
+    "configured, downstream_key, bearer_available, oauth_available",
     [
-        (" secret ", " secret ", " secret ", True, True),
-        ("", LOCAL_CONNECTOR_CONFIGURATION_SECRET, LOCAL_DOWNSTREAM_MCP_CREDENTIAL_SECRET, False, True),
-        (" \t", " \t", " \t", False, False),
+        (" secret ", " secret ", True, True),
+        ("", LOCAL_DOWNSTREAM_MCP_CREDENTIAL_SECRET, False, True),
+        (" \t", " \t", False, False),
     ],
 )
 def test_connector_ciphers_remain_compatible_with_legacy_keys(
     configured: str,
-    configuration_key: str,
     downstream_key: str,
     bearer_available: bool,
     oauth_available: bool,
 ) -> None:
     ciphers = ConnectorCiphers.from_settings(ConnectorSecurityConfig(configuration_secret=configured))
     for legacy_key, selected in (
-        (configuration_key, ciphers.configuration),
-        (configured, ciphers.portable_http),
+        (configured, ciphers.sdk_http),
         (downstream_key, ciphers.downstream_mcp),
     ):
         legacy = AuthenticatedTextCipher(legacy_key)
@@ -43,7 +38,7 @@ def test_connector_ciphers_remain_compatible_with_legacy_keys(
 
 def test_configured_connector_cipher_is_shared_across_families() -> None:
     ciphers = ConnectorCiphers.from_settings(ConnectorSecurityConfig(configuration_secret="secret"))
-    assert ciphers.configuration is ciphers.portable_http is ciphers.downstream_mcp
+    assert ciphers.sdk_http is ciphers.downstream_mcp
 
 
 def _read_legacy_v1(ciphertext: str, secret: str) -> str:

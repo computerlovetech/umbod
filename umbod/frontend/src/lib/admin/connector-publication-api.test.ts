@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { AdminApi } from './infrastructure/admin-api';
 import type { TransportRequest } from './infrastructure/transport';
 
-test.each(['native', 'downstream_mcp', 'portable'] as const)('posts bodyless %s publication commands with the raw identifier encoded once', async (kind): Promise<void> => {
+test.each(['downstream_mcp', 'sdk'] as const)('posts bodyless %s publication commands with the raw identifier encoded once', async (kind): Promise<void> => {
   const calls: TransportRequest<unknown>[] = [];
   const { publication } = new AdminApi({
     request<T>(request: TransportRequest<T>): Promise<T> {
@@ -27,6 +27,6 @@ test.each(['native', 'downstream_mcp', 'portable'] as const)('posts bodyless %s 
 
 test.each(['', '.', '..', ' a '])('rejects invalid publication identifier %j before transport', async (id): Promise<void> => {
   const request = vi.fn();
-  await expect(new AdminApi({ request }).publication.change('native', id, 'publish')).rejects.toMatchObject({ direction: 'outbound' });
+  await expect(new AdminApi({ request }).publication.change('downstream_mcp', id, 'publish')).rejects.toMatchObject({ direction: 'outbound' });
   expect(request).not.toHaveBeenCalled();
 });

@@ -5,7 +5,7 @@ import pytest
 from fastmcp import FastMCP
 from fastmcp.server.auth import AccessToken
 
-from umbod.core.identity.portable import portable_permission_id
+from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.tools import exposure_groups
 
@@ -34,16 +34,16 @@ def test_connector_attributes_only_exact_tool_grants_among_caller_groups(server:
     assert exposure_groups.granting_groups(server, "connector:mail", "read") == frozenset({"readers"})
 
 
-def test_portable_attributes_explicit_connector_or_exact_tool_grants(server: FastMCP) -> None:
+def test_sdk_attributes_only_exact_tool_grants(server: FastMCP) -> None:
     permissions = server.group_connector_tool_permissions
     raw_id = uuid4()
-    key = portable_permission_id(raw_id)
+    key = sdk_permission_id(raw_id)
     permissions.grant_connector("owners", key)
     permissions.grant_tool("readers", key, "read")
     permissions.grant_tool("writers", key, "write")
     permissions.grant_tool("viewers", str(raw_id), "read")
 
-    assert exposure_groups.granting_groups(server, f"portable:{raw_id}", "read") == frozenset({"owners", "readers"})
+    assert exposure_groups.granting_groups(server, f"sdk:{raw_id}", "read") == frozenset({"readers"})
 
 
 @pytest.mark.parametrize("key", ["internal:filesystem", "internal:agent-behaviour"])
@@ -51,7 +51,7 @@ def test_internal_tools_use_membership_without_connector_grants(server: FastMCP,
     assert exposure_groups.granting_groups(server, key, "read") == frozenset({"readers", "owners", "writers", "viewers"})
 
 
-@pytest.mark.parametrize("key", ["internal:unknown", "unknown:mail", "portable:mail", "connector:"])
+@pytest.mark.parametrize("key", ["internal:unknown", "unknown:mail", "sdk:mail", "connector:"])
 def test_invalid_provider_has_no_granting_groups(server: FastMCP, key: str) -> None:
     server.group_connector_tool_permissions.grant_tool("readers", "mail", "read")
     assert exposure_groups.granting_groups(server, key, "read") == frozenset()

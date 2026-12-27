@@ -4,7 +4,6 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, Field, model_validator
 
 from umbod.core.capabilities.domain import CapabilityIdentity
-from umbod.core.capabilities.tools.names import PublicToolIdentity
 
 from ...models import ConnectorDefinition, ConnectorDefinitionModel, DiscoveredTool, DomainModel, ValidatedJsonObject
 from ..connections import CanonicalPrincipal, PersonalConnectionKey
@@ -55,7 +54,6 @@ class ReplacePersonalToolPolicy(DomainModel):
     connector_id: str = Field(min_length=1)
     expected_revision: str = Field(min_length=1)
     tools: tuple[DiscoveredTool, ...]
-    native_identities: tuple[PublicToolIdentity, ...]
 
     @model_validator(mode="after")
     def validate_tools(self) -> "ReplacePersonalToolPolicy":

@@ -1,6 +1,5 @@
 import json
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Protocol
 
 import pytest
@@ -63,20 +62,17 @@ def tokens() -> JwtTokenFactory:
 
 
 def create_current_user_api(
-    settings: APISettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    settings: APISettings,
     *, user_verifier: JwtVerifier | None = None,
 ) -> CurrentUserApiBoundary:
-    availability_path = tmp_path / "connector-availability.json"
-    availability_path.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
     return FastApiCurrentUserApiBoundary(
-        TestClient(create_app(settings=settings, connector_registrations=[], user_verifier=user_verifier)),
+        TestClient(create_app(settings=settings, user_verifier=user_verifier)),
         "X-Forwarded-Access-Token",
     )
 
 
 @pytest.fixture
-def current_user_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CurrentUserApiBoundary:
+def current_user_api() -> CurrentUserApiBoundary:
     settings = APISettings(
         admin_authentication={
             "mode": "jwt",
@@ -86,13 +82,10 @@ def current_user_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Current
             "required_membership": "umbod-admins",
         }
     )
-    return create_current_user_api(settings, tmp_path, monkeypatch)
+    return create_current_user_api(settings)
 
 
-def test_simulation_mode_returns_simulated_user_without_forwarded_token(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_simulation_mode_returns_simulated_user_without_forwarded_token() -> None:
     current_user_api = create_current_user_api(
         APISettings(
             admin_authentication={
@@ -102,8 +95,6 @@ def test_simulation_mode_returns_simulated_user_without_forwarded_token(
                 "simulated_user_name": "Simulated User",
             }
         ),
-        tmp_path,
-        monkeypatch,
     )
 
     response = current_user_api.get_current_user()
@@ -146,17 +137,11 @@ def test_authenticated_caller_retrieves_own_user_details(
 
 
 def test_authenticated_caller_can_use_authorization_bearer_header(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     tokens: JwtTokenFactory,
 ) -> None:
-    availability_path = tmp_path / "connector-availability.json"
-    availability_path.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
     current_user_api = FastApiCurrentUserApiBoundary(
         TestClient(
             create_app(
-                connector_registrations=[],
                 settings=APISettings(
                     admin_authentication={
                         "mode": "jwt",
@@ -343,15 +328,11 @@ def test_profile_identity_key_distinguishes_equal_subjects_from_different_issuer
 
 @pytest.mark.parametrize("authenticated", [True, False])
 def test_disabled_admin_authentication_keeps_profile_authenticated(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     tokens: JwtTokenFactory,
     authenticated: bool,
 ) -> None:
     api = create_current_user_api(
         APISettings(admin_authentication={"mode": "disabled"}),
-        tmp_path,
-        monkeypatch,
         user_verifier=SemanticJwtVerifier(),
     )
     request = CurrentUserRequest(tokens.trusted_token({

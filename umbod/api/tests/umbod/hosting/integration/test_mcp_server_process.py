@@ -56,8 +56,6 @@ def test_mcp_command_defaults_to_separate_listeners_with_metrics_and_clean_shutd
 ) -> None:
     public_port, admin_port, metrics_port, rest_port, rest_metrics_port = _listener_ports()
     origins = (f"http://127.0.0.1:{public_port}", f"http://127.0.0.1:{admin_port}")
-    declaration = tmp_path / "connectors.json"
-    declaration.write_text('{"connectors": []}')
     marker = tmp_path / "reload_trigger.py"
     marker.write_text("revision = 1\n")
     pids = tmp_path / "listener-pids.txt"
@@ -88,7 +86,6 @@ def test_mcp_command_defaults_to_separate_listeners_with_metrics_and_clean_shutd
         "UMBOD_MCP_ADMINISTRATOR_PORT": str(admin_port),
         "UMBOD_MCP_ADMINISTRATOR_BASE_URL": origins[1],
         "UMBOD_TELEMETRY_ANALYTICS_ENABLED": "false",
-        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH": str(declaration),
         "UMBOD_DATA_DIR": str(tmp_path / "data"),
         "LISTENER_TEST_PID_PATH": str(pids),
         "PYTHONPATH": str(tmp_path) + os.pathsep + os.environ.get("PYTHONPATH", ""),

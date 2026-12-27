@@ -1,0 +1,14 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kind-greeter"
+version = "1.0"
+dependencies = ["umbod-sdk>=0.1.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/greeter", "src/mixed", "src/other"]
+
+[tool.hatch.build.targets.wheel.extra-metadata]
+"umbod-sources.json" = "umbod-sources.json"

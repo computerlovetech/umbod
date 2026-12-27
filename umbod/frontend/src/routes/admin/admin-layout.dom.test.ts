@@ -52,31 +52,30 @@ function sidebar(): HTMLElement | null {
 }
 
 const destinations = [
-  ['/admin/connectors', 'Connectors', true],
-  ['/admin/downstream-mcp-connectors', 'Connectors', true],
-  ['/admin/portable-connectors', 'Connectors', true],
-  ['/admin/connectors/example/configuration', 'Connectors', false],
-  ['/admin/access/permissions/filesystem', 'Access', true],
-  ['/admin/skill-sources', 'Skill Sources', true],
-  ['/admin/agent-diagnostics', 'Agent diagnostics', true],
-  ['/admin/system-settings', 'System settings', true],
-  ['/admin/%73ystem-settings', 'System settings', true]
+  ['/admin/connectors', 'Connectors'],
+  ['/admin/downstream-mcp-connectors', 'Connectors'],
+  ['/admin/sdk-connectors', 'Connectors'],
+  ['/admin/access/permissions/filesystem', 'Access'],
+  ['/admin/skill-sources', 'Skill Sources'],
+  ['/admin/agent-diagnostics', 'Agent diagnostics'],
+  ['/admin/system-settings', 'System settings'],
+  ['/admin/%73ystem-settings', 'System settings']
 ] as const;
 
-test('section changes keep the same sidebar and account controls while updating the active destination and width', async (): Promise<void> => {
+test('section changes keep the same sidebar and account controls while updating the active destination in the wide layout', async (): Promise<void> => {
   await mountLayout();
   const originalSidebar = sidebar();
   const account = originalSidebar?.querySelector('button[aria-haspopup="menu"]');
   expect(originalSidebar).not.toBeNull();
   expect(account).not.toBeNull();
 
-  for (const [pathname, label, wide] of destinations) {
+  for (const [pathname, label] of destinations) {
     route.url.pathname = pathname;
     await tick();
     expect(sidebar()).toBe(originalSidebar);
     expect(sidebar()?.querySelector('button[aria-haspopup="menu"]')).toBe(account);
     expect([...document.querySelectorAll('nav[aria-label="Administration navigation"] a[aria-current="page"]')].map((link) => link.textContent?.trim())).toEqual([label]);
-    expect(document.querySelector('.content-width')?.classList.contains('wide')).toBe(wide);
+    expect(document.querySelector('.content-width')?.classList.contains('wide')).toBe(true);
   }
 });
 

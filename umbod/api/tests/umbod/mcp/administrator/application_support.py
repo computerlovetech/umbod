@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -23,7 +23,6 @@ from umbod.mcp.logging.invocation.formatting import (
     StructuredMcpToolInvocationLogFormatter,
 )
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
-from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 
@@ -90,7 +89,6 @@ async def application(
     *,
     provision: Callable[[Database], Awaitable[None]] | None = None,
     provision_before_readiness: Callable[[Database], Awaitable[None]] | None = None,
-    registrations: Sequence[Mapping[str, object]] = (),
     shared_persistence: PersistenceRuntime | None = None,
 ) -> AsyncIterator[Starlette]:
     persistence = (
@@ -101,16 +99,11 @@ async def application(
     try:
         if provision_before_readiness is not None:
             await provision_before_readiness(persistence.database)
-        runtime = await resolve_connector_runtime(
-            settings,
-            ConnectorRuntimeOptions(connector_registrations=list(registrations)),
-            persistence,
-        )
         if provision is not None:
             await persistence.readiness.ensure_ready()
             await provision(persistence.database)
         app = await build_administrator_app(
-            settings, runtime, persistence, telemetry=telemetry, api_base_url=""
+            settings, persistence, telemetry=telemetry, api_base_url=""
         )
         async with app.router.lifespan_context(app):
             yield app

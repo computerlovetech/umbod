@@ -66,7 +66,7 @@ This local setup uses development authentication. For a shared cluster, follow t
 
 ## Give your agents something to work with
 
-1. **Add a connector.** Use a portable connector for an internal API, or register an existing MCP server.
+1. **Add a connector.** Use an SDK connector for an internal API, or register an existing MCP server.
 2. **Publish its tools.** Configure the connector and choose the tools to make available.
 3. **Grant access.** Set group permissions, then connect a compatible MCP client.
 
@@ -78,7 +78,7 @@ Need a custom integration? **[Build a connector →](https://umbod.ai/docs/exten
 | --- | --- |
 | [Try it locally](https://umbod.ai/docs/self-host/local/) | Run the packaged app in Local mode or try Umbod on a local Kubernetes cluster. |
 | [Install for a team](https://umbod.ai/docs/self-host/install/) | Set up sign-in, HTTPS, and storage on a shared cluster. |
-| [Codex CLI plugin](umbod/docs/use/connect-agents.md) | Install Umbod's MCP connection and the `run-diagnostics` and `create-portable-connector` skills through a local marketplace. |
+| [Codex CLI plugin](umbod/docs/use/connect-agents.md) | Install Umbod's MCP connection and the `run-diagnostics` and `create-sdk-connector` skills through a local marketplace. |
 | [Files](https://umbod.ai/docs/use/files/) | Upload, share, and access files through the workspace or MCP. |
 | [Architecture](https://umbod.ai/docs/self-host/operate/) | Understand the services, data flow, and storage. |
 | [Configuration](https://umbod.ai/docs/self-host/install/) | Configure authentication, public origins, and persistence. |
@@ -98,7 +98,7 @@ Try it with an integration your team actually needs. [Report an issue](https://g
 | --- | :---: | :---: | --- |
 | Connector administration | ✅ Complete | 🟡 Evolving | Configure, publish, and unpublish registered connectors from the admin UI. |
 | Dynamic MCP tool publication | ✅ Complete | 🟡 Evolving | Reconcile connector tools into the running MCP server without restarting it. |
-| Portable connectors | ✅ Complete | 🟡 Evolving | Author sandboxed tools with the SDK and configure approved HTTPS targets. |
+| SDK connectors | ✅ Complete | 🟡 Evolving | Author sandboxed tools with the SDK and configure approved HTTPS targets. |
 | Downstream MCP connectors | ✅ Complete | 🟡 Evolving | Register downstream MCP servers and expose their tools through Umbod. |
 | Group permissions | ✅ Complete | 🟡 Evolving | Manage group-level access to MCP tools from the admin UI. |
 | Authentication and deployment profiles | ✅ Complete | 🟡 Evolving | Support local development authentication and production OIDC-based deployments. |

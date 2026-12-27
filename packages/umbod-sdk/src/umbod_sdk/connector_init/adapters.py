@@ -2,120 +2,84 @@ import os
 import stat
 from contextlib import ExitStack
 from pathlib import Path
+from uuid import uuid4
 
-from umbod_sdk.connector_init.models import InitRequest, ProjectSnapshot
+from umbod_sdk.connector_checks.models import ProjectContents
+from umbod_sdk.connector_checks.readers import directory, exists, project_root, read_file, read_project
+from umbod_sdk.connector_init.models import InitPlan, InitRequest, ProjectSnapshot
 from umbod_sdk.connector_init.port import InitError
+from umbod_sdk.connector_sources.descriptor import DESCRIPTOR, METADATA_LIMIT, validate_directory
 
 
-class InMemoryProjectFiles:
-    def __init__(self, metadata: bytes, package: str, project_directory: str = ".") -> None:
-        self.metadata = metadata
-        self.package = package
-        self.project_directory = project_directory
-        self.modules: dict[str, bytes] = {}
-        self.package_directories: set[str] = set()
+def _identity(fd: int) -> tuple[int, int]:
+    info = os.fstat(fd)
+    return info.st_dev, info.st_ino
 
-    def inspect(self, request: InitRequest) -> ProjectSnapshot:
-        if request.project_directory != self.project_directory or request.module.split(".")[0] != self.package:
-            raise InitError("Project or src package does not exist")
-        if request.module in self.modules or request.module in self.package_directories:
-            raise InitError("Connector module or package already exists")
-        return ProjectSnapshot(metadata=self.metadata)
 
-    def create_module(self, request: InitRequest, source: bytes) -> None:
-        self.inspect(request)
-        self.modules[request.module] = source
+def _inspect(root: int, name: str, stack: ExitStack) -> ProjectSnapshot:
+    validate_directory(name)
+    identities = [_identity(root)]
+    if exists(root, "src"):
+        src = directory(root, "src", stack)
+        identities.append(_identity(src))
+        if exists(src, name):
+            target = directory(src, name, stack)
+            identities.append(_identity(target))
+            with os.scandir(target) as entries:
+                if any(entries):
+                    raise InitError(f"src/{name} already contains files")
+    if exists(root, DESCRIPTOR):
+        contents = read_project(root)
+    else:
+        contents = ProjectContents(read_file(root, "pyproject.toml", METADATA_LIMIT), b"", ())
+    return ProjectSnapshot(contents, tuple(identities))
 
-    def append_metadata(self, request: InitRequest, expected: bytes, addition: bytes) -> None:
-        if self.metadata != expected:
-            raise InitError("pyproject.toml changed since preview")
-        self.metadata += addition
+
+def _create(parent: int, name: str, data: bytes, mode: int) -> None:
+    fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, mode, dir_fd=parent)
+    with os.fdopen(fd, "wb", buffering=0) as stream:
+        if stream.write(data) != len(data):
+            raise InitError(f"Incomplete write to {name}")
+
+
+def _replace(root: int, name: str, expected: bytes, data: bytes) -> None:
+    if data == expected:
+        return
+    info = os.stat(name, dir_fd=root, follow_symlinks=False)
+    temporary = f".{name}.{uuid4().hex}"
+    _create(root, temporary, data, stat.S_IMODE(info.st_mode) & 0o777)
+    if read_file(root, temporary, METADATA_LIMIT) != data or read_file(root, name, METADATA_LIMIT) != expected:
+        raise InitError(f"{name} changed during update")
+    os.replace(temporary, name, src_dir_fd=root, dst_dir_fd=root)
+
+
+def _prepare(parent: int, name: str, stack: ExitStack) -> int:
+    if not exists(parent, name):
+        os.mkdir(name, dir_fd=parent)
+    return directory(parent, name, stack)
 
 
 class FilesystemProjectFiles:
-    def _directory(self, path: Path, stack: ExitStack) -> int:
-        descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        stack.callback(os.close, descriptor)
-        for component in path.parts[1:]:
-            descriptor = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
-            stack.callback(os.close, descriptor)
-        return descriptor
-
-    def _directories(self, request: InitRequest, stack: ExitStack) -> tuple[int, int]:
-        root = Path(os.path.abspath(request.project_directory))
-        project = self._directory(root, stack)
-        package = request.module.split(".")[0]
-        src = os.open("src", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=project)
-        stack.callback(os.close, src)
-        package_dir = os.open(package, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=src)
-        stack.callback(os.close, package_dir)
-        return project, package_dir
-
-    def _regular_file(self, name: str, directory: int, flags: int, stack: ExitStack) -> int:
-        descriptor = os.open(name, flags | os.O_NOFOLLOW, dir_fd=directory)
-        stack.callback(os.close, descriptor)
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise InitError(f"{name} must be a regular file")
-        return descriptor
-
-    def _check_target(self, request: InitRequest, package_dir: int) -> str:
-        module = request.module.split(".")[1]
-        for name in (f"{module}.py", module):
-            try:
-                target = os.stat(name, dir_fd=package_dir, follow_symlinks=False)
-            except FileNotFoundError:
-                continue
-            if stat.S_ISLNK(target.st_mode):
-                raise InitError("Connector target is symlinked")
-            raise InitError("Connector module or package already exists")
-        return f"{module}.py"
-
     def inspect(self, request: InitRequest) -> ProjectSnapshot:
-        try:
-            with ExitStack() as stack:
-                project, package_dir = self._directories(request, stack)
-                metadata = self._regular_file("pyproject.toml", project, os.O_RDONLY, stack)
-                self._regular_file("__init__.py", package_dir, os.O_RDONLY, stack)
-                self._check_target(request, package_dir)
-                with os.fdopen(os.dup(metadata), "rb") as input_file:
-                    return ProjectSnapshot(metadata=input_file.read())
-        except OSError as error:
-            raise InitError(f"Cannot inspect project paths (symlinked paths are not supported): {error}") from error
+        with ExitStack() as stack:
+            root = project_root(Path(request.project_directory), stack)
+            return _inspect(root, request.directory, stack)
 
-    def create_module(self, request: InitRequest, source: bytes) -> None:
-        module = request.module.split(".")[1] + ".py"
-        try:
-            with ExitStack() as stack:
-                project, package_dir = self._directories(request, stack)
-                self._regular_file("pyproject.toml", project, os.O_RDONLY, stack)
-                self._regular_file("__init__.py", package_dir, os.O_RDONLY, stack)
-                self._check_target(request, package_dir)
-                descriptor = os.open(module, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=package_dir)
-                stack.callback(os.close, descriptor)
-                with os.fdopen(os.dup(descriptor), "wb") as output:
-                    output.write(source)
-        except OSError as error:
-            raise InitError(f"Cannot create module {module}: {error}; inspect project for a partial module") from error
-
-    def _append(self, descriptor: int, addition: bytes) -> None:
-        written = os.write(descriptor, addition)
-        if written != len(addition):
-            raise InitError("Incomplete metadata append")
-
-    def append_metadata(self, request: InitRequest, expected: bytes, addition: bytes) -> None:
-        try:
-            with ExitStack() as stack:
-                project, package_dir = self._directories(request, stack)
-                self._regular_file("__init__.py", package_dir, os.O_RDONLY, stack)
-                self._regular_file(request.module.split(".")[1] + ".py", package_dir, os.O_RDONLY, stack)
-                descriptor = self._regular_file("pyproject.toml", project, os.O_RDWR | os.O_APPEND, stack)
-                with os.fdopen(os.dup(descriptor), "rb") as input_file:
-                    if input_file.read() != expected:
-                        raise InitError("pyproject.toml changed since preview")
-                self._append(descriptor, addition)
-                os.lseek(descriptor, 0, os.SEEK_SET)
-                with os.fdopen(os.dup(descriptor), "rb") as input_file:
-                    if input_file.read() != expected + addition:
-                        raise InitError("pyproject.toml changed during append; inspect partial state")
-        except OSError as error:
-            raise InitError(f"Cannot append pyproject.toml: {error}; inspect partial state") from error
+    def commit(self, plan: InitPlan) -> None:
+        request = plan.request
+        with ExitStack() as stack:
+            root = project_root(Path(request.project_directory), stack)
+            if _inspect(root, request.directory, stack) != plan.original:
+                raise InitError("Project changed since preview")
+            src = _prepare(root, "src", stack)
+            target = _prepare(src, request.directory, stack)
+            _create(target, "connector.py", plan.source.encode(), 0o666)
+            original = plan.original.contents
+            if original.descriptor:
+                _replace(root, DESCRIPTOR, original.descriptor, plan.descriptor)
+            else:
+                _create(root, DESCRIPTOR, plan.descriptor, 0o666)
+            _replace(root, "pyproject.toml", original.metadata, plan.metadata)
+            actual = read_project(root)
+            if actual.metadata != plan.metadata or actual.descriptor != plan.descriptor or actual.sources[-1].files != {"connector.py": plan.source}:
+                raise InitError("Project changed during initialization")

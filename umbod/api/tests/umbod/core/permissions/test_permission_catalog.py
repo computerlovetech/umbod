@@ -64,9 +64,6 @@ def _catalog(*tools: NormalizedCapability) -> AssignablePermissionCatalog:
         UnrestrictedCapabilityPublication(),
         UnrestrictedCapabilityActivation(),
         UnrestrictedCapabilityReadiness(),
-        validate_connector_availability=False,
-        validate_tool_availability=False,
-        include_connector_without_tools=False,
     )
 
 

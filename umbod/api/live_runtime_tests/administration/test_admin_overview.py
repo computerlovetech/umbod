@@ -10,7 +10,7 @@ pytestmark = pytest.mark.live_development
 
 
 @pytest.mark.parametrize("kind,connector_kind", [
-    ("catalog", "native"),
+    ("catalog", "sdk"),
     ("mcp", "downstream_mcp"),
 ])
 def test_running_overview_matches_inventory_and_activation_counts(
@@ -26,7 +26,10 @@ def test_running_overview_matches_inventory_and_activation_counts(
         connectors = inventory.json()["items"][0]["connectors"]
         if kind == "mcp":
             connectors = [entry for entry in connectors if entry["authorization_mode"] == "shared"]
-        statuses = [entry["publication_status"] for entry in connectors]
+            statuses = [entry["publication_status"] for entry in connectors]
+        else:
+            assert connectors
+            statuses = [entry["status"] for entry in connectors]
         expected = ConnectorCounts(
             configured=len(connectors) if kind == "mcp" else len(connectors) - statuses.count("unconfigured"),
             published=statuses.count("published"),

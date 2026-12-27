@@ -8,13 +8,13 @@ from umbod_sdk.connectors.api.targets import TargetKindId, TargetRef
 from umbod.core.administrator.connectors.deletion import DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.action_reviews import Attempt
 from umbod.core.administrator.action_reviews.models import PreparedAction
-from umbod.core.administrator.models import AdministratorModel, PortableReference
-from umbod.core.connectors.portable.managed.binding_deletion import BindingFailure, PreparedBindingDeletion
-from umbod.core.connectors.portable.managed.binding_management import BindingSelection
-from umbod.core.connectors.portable.managed.http_inventory import HTTP_INVENTORY
+from umbod.core.administrator.models import AdministratorModel, SdkReference
+from umbod.core.connectors.sdk.managed.binding_deletion import BindingFailure, PreparedBindingDeletion
+from umbod.core.connectors.sdk.managed.binding_management import BindingSelection
+from umbod.core.connectors.sdk.managed.http_inventory import HTTP_INVENTORY
 from umbod.core.filesystem.namespaces import NamespaceDeletionRejection, PreparedNamespaceDeletion
 from umbod.core.groups import GroupDeletionRejection, GroupInstance, GroupRevision, PreparedGroupDeletion
-from umbod.core.identity.portable import managed_id_from_permission_id, portable_permission_id
+from umbod.core.identity.sdk import managed_id_from_permission_id, sdk_permission_id
 from umbod.core.skills.deletion import SourceDeletionFailure, SourceDeletionTarget
 from umbod.core.system_settings.provider_group_mappings import (
     EffectiveProviderGroupMappings, PreparedMappingReset, ProviderGroupMappingsRevisionConflict, ResetProviderGroupMappings,
@@ -27,14 +27,14 @@ from .operation_inputs import OperationInput, VersionedSource
 from .services import DeletionServices
 
 
-DeletableConnector = Annotated[DownstreamReference | PortableReference, Field(discriminator="connector_kind")]
+DeletableConnector = Annotated[DownstreamReference | SdkReference, Field(discriminator="connector_kind")]
 
 
 class DeleteConnector(OperationInput):
     operation: Literal["delete_connector"] = Field(
-        description="Permanently delete a downstream MCP or managed portable connector after explicit human confirmation."
+        description="Permanently delete a downstream MCP or managed SDK connector after explicit human confirmation."
     )
-    connector: DeletableConnector = Field(description="Exact downstream_mcp or portable reference from list_connectors.")
+    connector: DeletableConnector = Field(description="Exact downstream_mcp or sdk reference from list_connectors.")
     descriptor: ClassVar[ReviewDescriptor] = DELETION
     confirmation: ClassVar[ConfirmationOperation] = ConfirmationOperation(
         tool_name="admin_apply", purpose="admin_delete_connector:v1",
@@ -136,18 +136,18 @@ class BindingRemoval(AdministratorModel):
 
 class DeleteBinding(OperationInput):
     operation: Literal["update_connector_configuration"]
-    connector: PortableReference = Field(description="Exact portable reference from read_connector_configuration.")
-    delete_portable_target_binding: BindingRemoval
+    connector: SdkReference = Field(description="Exact SDK connector reference from read_connector_configuration.")
+    delete_sdk_target_binding: BindingRemoval
     descriptor: ClassVar[ReviewDescriptor] = ACTION_REVIEW
     confirmation: ClassVar[ConfirmationOperation] = ConfirmationOperation(
-        tool_name="admin_apply", purpose="admin_delete_portable_target_binding:v1",
-        request_key="admin_delete_portable_target_binding_approval", nonce_prefix="admin-delete-portable-target-binding",
+        tool_name="admin_apply", purpose="admin_delete_sdk_target_binding:v1",
+        request_key="admin_delete_sdk_target_binding_approval", nonce_prefix="admin-delete-sdk-target-binding",
     )
-    error_prefix: ClassVar[str] = "portable_binding_deletion"
+    error_prefix: ClassVar[str] = "sdk_binding_deletion"
     inventory: ClassVar[str] = "read_connector_configuration"
 
     async def prepare(self, services: DeletionServices) -> PreparedBindingDeletion | BindingFailure:
-        removal = self.delete_portable_target_binding
+        removal = self.delete_sdk_target_binding
         return await services.reviews.prepare_binding(BindingSelection(
             managed_id_from_permission_id(self.connector.connector_id), removal.expected_active_revision_id,
             TargetRef(removal.target.kind, removal.target.target_id), removal.expected_binding_version,
@@ -208,8 +208,8 @@ def binding(
     if isinstance(target, PreparedBindingDeletion):
         return DeleteBinding(
             operation="update_connector_configuration",
-            connector=PortableReference(connector_kind="portable", connector_id=portable_permission_id(target.connector_id)),
-            delete_portable_target_binding=BindingRemoval(
+            connector=SdkReference(connector_kind="sdk", connector_id=sdk_permission_id(target.connector_id)),
+            delete_sdk_target_binding=BindingRemoval(
                 target=TargetIdentity(kind=HTTP_INVENTORY.kind, target_id=target.target_id),
                 expected_active_revision_id=target.active_revision_id, expected_binding_version=target.version,
             ),
@@ -240,7 +240,7 @@ def prompt(attempt: Attempt) -> str:
     elif isinstance(target, PreparedBindingDeletion):
         question = (
             f"Permanently remove the saved binding for target {json.dumps(target.target_id)} of kind \"http\" "
-            f"from connector {portable_permission_id(target.connector_id)} (revision {target.active_revision_id}, binding {target.version})?"
+            f"from connector {sdk_permission_id(target.connector_id)} (revision {target.active_revision_id}, binding {target.version})?"
         )
     elif isinstance(target, SourceDeletionTarget):
         question = (

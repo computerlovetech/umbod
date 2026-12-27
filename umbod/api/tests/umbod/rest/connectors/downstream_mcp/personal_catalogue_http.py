@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from contextlib import nullcontext
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -32,11 +31,8 @@ class ForbiddenProbe:
 
 
 def create_catalogue_settings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+    enabled: bool
 ) -> APISettings:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     return APISettings(
         runtime={"profile": "local", "auth": "dev"},
         rest={"metrics_enabled": False},
@@ -51,12 +47,12 @@ def create_catalogue_settings(
 
 @pytest.fixture
 def client(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+    request: pytest.FixtureRequest
 ) -> TestClient:
     settings = create_catalogue_settings(
-        tmp_path, monkeypatch, getattr(request, "param", True)
+        getattr(request, "param", True)
     )
-    app = create_app(settings=settings, connector_registrations=[])
+    app = create_app(settings=settings)
     forbid_probe(
         cast(
             FastAPI,
@@ -69,10 +65,8 @@ def client(
 @pytest.fixture
 def validation_client(
     downstream_routes: FastApiTestApplicationFactory,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
-    catalogue_settings = create_catalogue_settings(tmp_path, monkeypatch, True)
+    catalogue_settings = create_catalogue_settings(True)
     admin = downstream_routes.create()
     forbid_probe(admin)
     with TestClient(admin_application(admin, catalogue_settings)) as transport:

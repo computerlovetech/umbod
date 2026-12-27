@@ -30,8 +30,8 @@ from umbod.core.connectors.downstream_mcp.setup.authentication import (
 )
 from umbod.core.connectors.setup import SetupFailure
 from umbod.proxies import Model
-from umbod.rest.connectors.portable.request_body import json_object
-from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
+from umbod.rest.connectors.sdk.request_body import json_object
+from umbod.rest.connectors.sdk.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
 
 from .dependencies import Factories, get_downstream_connector_queries, get_downstream_connector_updater, get_personal_oauth_configuration_store
 from .personal_oauth_setup import Administration, SaveResult

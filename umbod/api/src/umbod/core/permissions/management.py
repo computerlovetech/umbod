@@ -4,7 +4,7 @@ from pydantic import TypeAdapter
 
 from umbod.core.tool_exposure import ProviderKey
 
-from umbod.core.connectors.portable.managed.ports import (
+from umbod.core.connectors.sdk.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConnectorNotFound,
 )
@@ -15,6 +15,7 @@ from umbod.core.permissions.domain import (
     ConnectorPermissionPatchResult,
     PermissionChangeResult,
     UpdateGroupPermissionsRequest,
+    contains_managed_connector_grant,
 )
 from umbod.core.permissions.ports import (
     ConnectorCapabilityPermissionCatalog,
@@ -68,6 +69,7 @@ class GroupPermissionManagementService:
 
 
 _UNKNOWN_TARGET_MESSAGES = {
+    ConnectorPermissionPatchFailure.UNSUPPORTED_RESOURCE_KIND: "Grant individual capabilities on managed connectors",
     ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND: "Unknown connector",
     ConnectorPermissionPatchFailure.CONNECTOR_CAPABILITY_NOT_FOUND: "Unknown connector capability",
 }
@@ -77,9 +79,12 @@ async def _validate_patch(
     catalog: ConnectorCapabilityPermissionCatalog, patch: ConnectorPermissionPatch
 ) -> Literal[
     "eligible",
+    ConnectorPermissionPatchFailure.UNSUPPORTED_RESOURCE_KIND,
     ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND,
     ConnectorPermissionPatchFailure.CONNECTOR_CAPABILITY_NOT_FOUND,
 ]:
+    if contains_managed_connector_grant(patch.connectors):
+        return ConnectorPermissionPatchFailure.UNSUPPORTED_RESOURCE_KIND
     for connector in patch.connectors:
         if connector.permission_status == "enabled" and not await catalog.has_connector(
             connector.connector_id
@@ -102,9 +107,7 @@ class ExistingGroupPermissionPatchService:
         store: ExistingGroupPermissionPatchStore,
         catalog: ConnectorCapabilityPermissionCatalog,
         notifier: PermissionChangeNotifier,
-        direct_only: frozenset[str],
     ) -> None:
-        self._direct_only = direct_only
         self._store = store
         self._catalog = catalog
         self._notifier = notifier
@@ -123,8 +126,6 @@ class ExistingGroupPermissionPatchService:
                 return ConnectorPermissionPatchFailure.INVALID_PROVIDER_KEY
             if not await self._catalog.has_connector(update.connector_id):
                 return ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
-            if update.connector_id in self._direct_only and update.mode not in ("inherit", "direct"):
-                return ConnectorPermissionPatchFailure.DIRECT_TOOLS_REQUIRED
         return "eligible"
 
     async def patch_existing_group(

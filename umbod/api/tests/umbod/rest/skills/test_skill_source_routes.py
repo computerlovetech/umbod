@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Annotated, Any, Literal
 from unittest.mock import create_autospec
 from uuid import UUID, uuid4
@@ -48,10 +47,7 @@ VALIDATE = f"{SOURCES}/validate"
 
 
 @pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -88,7 +84,7 @@ def checker() -> InMemoryAccessChecker:
 
 @pytest.fixture
 def client(settings: AppConfig, checker: InMemoryAccessChecker) -> Iterator[TestClient]:
-    with _checked_client(create_app(settings, []), checker) as mounted:
+    with _checked_client(create_app(settings), checker) as mounted:
         yield mounted
 
 
@@ -141,7 +137,7 @@ def test_verified_admin_can_review_another_admins_proposal_and_save_final_config
     settings: AppConfig, checker: InMemoryAccessChecker,
 ) -> None:
     runtime = create_inmemory_runtime()
-    root = create_app_with_dependency_factories(ConnectorApiDependencyFactories.from_settings(settings, runtime, ()))
+    root = create_app_with_dependency_factories(ConnectorApiDependencyFactories.from_settings(settings, runtime))
     admin = _admin_app(root)
     issuer = "https://issuer.example"
 
@@ -605,7 +601,7 @@ def test_source_management_requires_an_administrator(
     denied_settings = settings.model_copy(
         update={"admin_authentication": authentication}
     )
-    with TestClient(create_app(denied_settings, [])) as client:
+    with TestClient(create_app(denied_settings)) as client:
         assert client.get(TYPES).status_code == status
         assert client.get(SOURCES).status_code == status
         assert client.get(SOURCES, params={"page_size": "bad"}).status_code == status

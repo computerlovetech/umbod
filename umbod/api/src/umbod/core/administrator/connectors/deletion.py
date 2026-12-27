@@ -19,14 +19,16 @@ from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitio
 from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_TABLE
 from umbod.core.connectors.downstream_mcp.stores.discovery_generation import discovery_generation
 from umbod.core.connectors.downstream_mcp.stores.personal.deletion import personal_deletion_revision
-from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorDeletionResult
-from umbod.core.connectors.portable.managed.pinned_source import find_managed_connector
-from umbod.core.connectors.portable.managed.readiness_store import configuration_generation
-from umbod.core.connectors.portable.managed.schema import (
+from umbod.core.connectors.sdk.installed.models import InstalledOriginUnavailable, McpOrigin
+from umbod.core.connectors.sdk.installed.queries import connector_origin
+from umbod.core.connectors.sdk.managed.deletion_store import DatabaseManagedConnectorDeletion
+from umbod.core.connectors.sdk.managed.ports import ManagedConnectorDeletionResult
+from umbod.core.connectors.sdk.managed.pinned_source import find_managed_connector
+from umbod.core.connectors.sdk.managed.readiness_store import configuration_generation
+from umbod.core.connectors.sdk.managed.schema import (
     ACTIVE_REVISION_CONNECTOR_ID, GENERATION_CONNECTOR, HTTP_BINDING_GENERATIONS, MANAGED_ACTIVE_REVISION_TABLE, ManagedConnectorRow,
 )
-from umbod.core.identity.portable import managed_id_from_permission_id
+from umbod.core.identity.sdk import managed_id_from_permission_id
 from umbod.core.invocation.policy_store import connector_policy_revisions
 from umbod.core.permissions.stores.connector_grants import connector_grant_groups
 from umbod.core.persistence import AllFields, AllOf, Database, DatabaseSession, Equals, Query, TransactionMode, Unordered
@@ -35,7 +37,7 @@ from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, 
 from ..models import AdministratorModel
 
 
-type DeletableKind = Literal["downstream_mcp", "portable"]
+type DeletableKind = Literal["downstream_mcp", "sdk"]
 
 
 class DeletionRejected(StrEnum):
@@ -60,7 +62,13 @@ class _Identity:
     version: str
 
 
-async def _portable(session: DatabaseSession, managed_id: UUID) -> _Identity | DeletionRejected:
+async def _sdk(session: DatabaseSession, managed_id: UUID) -> _Identity | DeletionRejected:
+    try:
+        origin = await connector_origin(session, managed_id)
+    except InstalledOriginUnavailable:
+        return DeletionRejected.MISSING
+    if origin is not McpOrigin.MCP:
+        return DeletionRejected.MISSING
     managed = await find_managed_connector(session, managed_id)
     if not isinstance(managed, ManagedConnectorRow):
         return DeletionRejected.MISSING
@@ -93,8 +101,8 @@ async def _downstream(session: DatabaseSession, connector_id: str) -> _Identity 
 async def _prepare(
     session: DatabaseSession, kind: DeletableKind, connector_id: str,
 ) -> PreparedConnectorDeletion | DeletionRejected:
-    if kind == "portable":
-        identity = await _portable(session, managed_id_from_permission_id(connector_id))
+    if kind == "sdk":
+        identity = await _sdk(session, managed_id_from_permission_id(connector_id))
     else:
         identity = await _downstream(session, connector_id)
     if isinstance(identity, DeletionRejected):
@@ -146,7 +154,7 @@ class ConnectorDeletion:
             return current
         if current != target:
             return DeletionRejected.CHANGED
-        if target.connector_kind == "portable":
+        if target.connector_kind == "sdk":
             result = await DatabaseManagedConnectorDeletion.delete_in_session(
                 session, managed_id_from_permission_id(target.connector_id),
             )

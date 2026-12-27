@@ -1,0 +1,36 @@
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
+
+
+connector = Connector(
+    id="test",
+    name="Kind Runtime Test Connector",
+    description="A disposable connector for running-service tests.",
+    capability_description="Echo messages in a disposable Kind cluster.",
+    configuration={
+        "type": "object",
+        "properties": {"instance_name": {"type": "string", "minLength": 1}},
+        "required": ["instance_name"],
+        "additionalProperties": False,
+    },
+)
+
+
+@connector.configuration_check
+def check_configuration(*, configuration: dict[str, str]) -> ConfigurationCheckResult:
+    if configuration["instance_name"].strip():
+        return ConfigurationCheckResult.valid()
+    return ConfigurationCheckResult.invalid(field_messages={"instance_name": "Enter an instance name."})
+
+
+@connector.tool(
+    description="Echo a message in the disposable Kind runtime test.",
+    parameters={"message": "Message to echo."},
+    output_schema={
+        "type": "object",
+        "properties": {"instance_name": {"type": "string"}, "message": {"type": "string"}},
+        "required": ["instance_name", "message"],
+        "additionalProperties": False,
+    },
+)
+def echo(*, message: str, configuration: dict[str, str]) -> dict[str, str]:
+    return {"instance_name": configuration["instance_name"], "message": message}

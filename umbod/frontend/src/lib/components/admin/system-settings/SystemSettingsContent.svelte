@@ -11,13 +11,13 @@
   import ProviderGroupMappingsEditor from './ProviderGroupMappingsEditor.svelte';
   import SystemSettingsWorkspace from './SystemSettingsWorkspace.svelte';
   import { FilesystemSettingsState } from './filesystem-settings-state.svelte';
-  import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
+  import { SdkConnectorSettingsState } from './sdk-connector-settings-state.svelte';
   import { ProviderGroupMappingsState } from './provider-group-mappings-state.svelte';
 
-  let { query, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups, groupDirectory, diagnosticsConfiguration }: {
+  let { query, filesystemSettings, sdkConnectorSettings, providerGroupMappings, groups, groupDirectory, diagnosticsConfiguration }: {
     query: Pick<URLSearchParams, 'get'>;
     filesystemSettings: FilesystemSettingsAdministration;
-    portableConnectorSettings: BooleanSettingAdministration;
+    sdkConnectorSettings: BooleanSettingAdministration;
     providerGroupMappings: ProviderGroupMappingsAdministration;
     groups: Pick<GroupCatalogue, 'list'>;
     groupDirectory: IdentityGroupDirectory;
@@ -25,12 +25,12 @@
   } = $props();
 
   const filesystem = new FilesystemSettingsState(untrack(() => filesystemSettings));
-  const portableConnectors = new PortableConnectorSettingsState(untrack(() => portableConnectorSettings));
+  const sdkConnectors = new SdkConnectorSettingsState(untrack(() => sdkConnectorSettings));
   const mappings = untrack(() => new ProviderGroupMappingsState(providerGroupMappings, groups));
   const configuration = new ConfigurationState(untrack(() => diagnosticsConfiguration));
   const section = $derived.by(() => {
     const requested = query.get('section');
-    return requested === 'agent-diagnostics' || requested === 'provider-group-mappings' || requested === 'portable-connectors'
+    return requested === 'agent-diagnostics' || requested === 'provider-group-mappings' || requested === 'sdk-connectors'
       ? requested
       : 'filesystem';
   });
@@ -47,7 +47,7 @@
       untrack(mappings.start);
       return mappings.dispose;
     }
-    if (section === 'portable-connectors') untrack(() => { void portableConnectors.load(); });
+    if (section === 'sdk-connectors') untrack(() => { void sdkConnectors.load(); });
   });
 
   beforeNavigate(({ from, to, type, willUnload, shallow, cancel }): void => {
@@ -57,8 +57,8 @@
       return;
     }
     if (!willUnload && from?.route.id && from.route.id === to?.route.id) return;
-    if (!configuration.dirty && !portableConnectors.dirty && !filesystem.dirty) return;
-    const message = portableConnectors.dirty || filesystem.dirty
+    if (!configuration.dirty && !sdkConnectors.dirty && !filesystem.dirty) return;
+    const message = sdkConnectors.dirty || filesystem.dirty
       ? 'Leave System settings and lose your unsaved changes?'
       : 'Leave System settings and lose your unsaved reporting changes?';
     if (type === 'leave' || !window.confirm(message)) cancel();
@@ -68,13 +68,13 @@
     void filesystem.load();
     return (): void => {
       filesystem.dispose();
-      portableConnectors.dispose();
+      sdkConnectors.dispose();
       configuration.dispose();
     };
   });
 </script>
 
-<SystemSettingsWorkspace state={filesystem} {portableConnectors} {section} diagnosticsAllowed={configuration.allowed}>
+<SystemSettingsWorkspace state={filesystem} {sdkConnectors} {section} diagnosticsAllowed={configuration.allowed}>
   {#snippet providerMappings(header)}
     <ProviderGroupMappingsEditor state={mappings} {groupDirectory} {header} />
   {/snippet}

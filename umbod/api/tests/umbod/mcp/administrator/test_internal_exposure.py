@@ -12,7 +12,6 @@ from umbod.hosting.servers.administrator import build_administrator_app
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from fastmcp import Client
 
-from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from tests.umbod.mcp.administrator.application_support import (
@@ -24,7 +23,7 @@ from tests.umbod.mcp.administrator.application_support import (
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", ["filesystem", "agent-behaviour", "portable-authoring"])
+@pytest.mark.parametrize("provider", ["filesystem", "agent-behaviour", "sdk-authoring"])
 async def test_admin_can_change_only_builtin_exposure(
     telemetry: McpTelemetryDependencies, provider: str,
 ) -> None:
@@ -57,7 +56,7 @@ async def test_admin_can_change_only_builtin_exposure(
 
 
 @pytest.mark.asyncio
-async def test_dedicated_admin_uses_caller_groups_without_native_connector_permissions(
+async def test_dedicated_admin_uses_caller_groups_without_connector_permissions(
     telemetry: McpTelemetryDependencies,
 ) -> None:
     settings = application_settings()
@@ -90,8 +89,7 @@ async def test_dedicated_admin_reloads_its_own_policy_and_notifies_connected_cli
             "internal:filesystem": ProviderExposure(groups={"administrators": Exposure(mode="code_mode")}),
             "connector:unrelated": ProviderExposure(groups={"administrators": Exposure(mode="deferred")}),
         })
-        runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
-        app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry, api_base_url="")
+        app = await build_administrator_app(settings, persistence, telemetry=telemetry, api_base_url="")
         async with (
             streaming_transport(app, settings.mcp.test_bearer_token) as http,
             Client(http) as client,

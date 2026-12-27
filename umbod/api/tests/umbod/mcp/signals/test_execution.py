@@ -35,7 +35,7 @@ from umbod.core.invocation.tools.execution import (
 )
 from tests.support.signals import InMemorySignalFailureHandler
 from umbod.mcp.signals import McpInvocationPublisher, McpInvocationPublishing, McpSignals, McpToolInvocationCompleted, McpToolInvocationFailed
-from umbod.mcp.connectors.native.approval import ModernConnectorApprovalRequired
+from umbod.mcp.connectors.approval import ModernConnectorApprovalRequired
 from umbod.mcp.signals import McpInvocationContext, reset_mcp_invocation_context, set_mcp_invocation_context
 from umbod.mcp.signals.diagnostics import invocation_failure
 from umbod.mcp.signals import McpInvocationActor, McpInvocationCorrelation, McpToolIdentity, McpToolInvocationFailureCategory, McpToolInvocationSucceeded
@@ -437,7 +437,7 @@ async def test_backend_diagnostic_maps_returned_failure_to_connector_error(execu
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("connector_kind", ["native", "downstream_mcp"])
+@pytest.mark.parametrize("connector_kind", ["sdk", "downstream_mcp"])
 async def test_returned_failure_preserves_recorded_origin(
     execution_request: ToolExecutionRequest, connector_kind: str,
 ) -> None:

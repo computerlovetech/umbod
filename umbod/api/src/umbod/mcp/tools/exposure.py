@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from re import fullmatch
 from typing import Protocol, TypedDict, Unpack, runtime_checkable
 
 from fastmcp import FastMCP
@@ -6,6 +7,7 @@ from fastmcp.server.transforms import GetToolNext, Transform
 from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
+from umbod.core.identity.sdk import SDK_PERMISSION_ID_PATTERN
 from umbod.core.tool_exposure import (
     BuiltinProvider, Exposure, ExposureMode, ProviderExposure, ProviderExposureMap, deployment_policy, exposure_options,
 )
@@ -33,23 +35,26 @@ def hosted_exposure(
 class ProviderRouting:
     def __init__(
         self, server: FastMCP, policies: ProviderExposureMap, *,
-        connector_mode: ExposureMode, direct_only: frozenset[str],
+        connector_mode: ExposureMode,
     ) -> None:
         self._connector_default = ProviderExposure(mode=connector_mode)
-        self._direct_only = {
-            key: deployment_policy(self._connector_default, connector_mode, direct_only=True) for key in direct_only
-        }
+        self._managed_direct: frozenset[str] = frozenset()
         self._internal_default = ProviderExposure()
         self._server = server
         self._visibility_required: frozenset[str] = frozenset()
         self.replace(policies)
 
+    def replace_managed_direct(self, connector_ids: frozenset[str]) -> None:
+        self._managed_direct = frozenset(f"connector:{identifier}" for identifier in connector_ids)
+        self.replace(self._configured)
+
     def require_visible_candidates(self, keys: frozenset[str]) -> None:
         self._visibility_required |= keys
-        self.replace(self._policies)
+        self.replace(self._configured)
 
     def replace(self, policies: ProviderExposureMap) -> None:
-        policies = policies | self._direct_only
+        self._configured = policies
+        policies = policies | dict.fromkeys(self._managed_direct, ProviderExposure(mode="direct"))
         fallback = self._connector_default.executors
         executors = frozenset(name for option in exposure_options(policies) for name in option.executors).union(fallback)
         self._policies = policies
@@ -88,22 +93,19 @@ class ProviderRouting:
         policy = self._policy(key)
         if not policy.groups:
             return policy
-        grant_key = connector_id if connector_id.startswith("portable:") else key
+        grant_key = connector_id if fullmatch(SDK_PERMISSION_ID_PATTERN, connector_id) else key
         return policy.effective(granting_groups(self._server, grant_key, operation))
 
 
 class DirectToolExposure(Transform):
-    def __init__(self, routing: ProviderRouting, native: dict[str, tuple[str, str]]) -> None:
+    def __init__(self, routing: ProviderRouting) -> None:
         self._routing = routing
-        self._native = native
 
     def _visible(self, tool: Tool) -> bool:
         from umbod.mcp.tools.registration import ObservedFunctionTool
 
         if isinstance(tool, ProviderTool):
             identity = tool.exposure_identity
-        elif tool.name in self._native:
-            identity = self._native[tool.name]
         elif isinstance(tool, ObservedFunctionTool) and isinstance(tool.owner, BuiltinProvider):
             identity = tool.owner.value.key, tool.name
         else:

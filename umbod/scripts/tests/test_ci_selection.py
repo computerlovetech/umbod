@@ -81,11 +81,11 @@ def selected_components(filters: dict[str, list[str]], path: str) -> set[str]:
         ("umbod/scripts/tests/test_plugin_installers_windows.py", {"scripts", "installers", "semgrep"}),
         ("umbod/scripts/tests/test_release_versions.py", {"scripts", "website", "semgrep"}),
         ("umbod/scripts/repository_check.py", {"scripts", "semgrep"}),
-        ("umbod/tests/kind-runtime/fixtures/connector.py", {"scripts", "semgrep"}),
-        ("umbod/api/live_runtime_tests/conftest.py", {"backend", "lint", "scripts", "semgrep"}),
-        ("umbod/tests/kind-runtime/select_tests.py", {"scripts", "semgrep"}),
-        ("umbod/tests/kind-runtime/run.sh", {"scripts", "semgrep"}),
-        ("umbod/tests/kind-runtime/test_run.py", {"scripts", "semgrep"}),
+        ("umbod/tests/kind-runtime/fixtures/connector.py", {"scripts", "kind", "semgrep"}),
+        ("umbod/api/live_runtime_tests/conftest.py", {"backend", "lint", "scripts", "kind", "semgrep"}),
+        ("umbod/tests/kind-runtime/select_tests.py", {"scripts", "kind", "semgrep"}),
+        ("umbod/tests/kind-runtime/run.sh", {"scripts", "kind", "semgrep"}),
+        ("umbod/tests/kind-runtime/test_run.py", {"scripts", "kind", "semgrep"}),
         ("skills/development/write-module-readme/scripts/check_module_readmes.py", {"scripts", "semgrep"}),
         ("connectors/slack_channel/connector.py", {"semgrep"}),
         ("umbod/deploy/helm/umbod/values.yaml", {"helm", "kind", "website", "semgrep"}),
@@ -299,6 +299,15 @@ def test_publication_keeps_all_three_images_for_the_same_commit(workflow: dict[s
     promotion = workflow["jobs"]["promote-nightly-images"]
     assert promotion["needs"] == "publish-main-images"
     assert "needs.publish-main-images.result == 'success'" in promotion["if"]
+
+
+def test_chart_ci_checks_packaged_selection_and_runs_both_deployments(workflow: dict[str, Any]) -> None:
+    jobs = workflow["jobs"]
+    chart = "\n".join(step.get("run", "") for step in jobs["helm"]["steps"])
+    assert chart.index("helm package") < chart.index("validate-connectors.py chart-package/umbod-*.tgz")
+    commands = [step.get("run") for step in jobs["helm-kind-install"]["steps"]]
+    assert "bash deploy/helm/umbod/scripts/kind-install-test.sh" in commands
+    assert "bash tests/kind-runtime/run.sh" in commands
 
 
 def test_sdk_tests_use_python_with_prebuilt_dependencies(workflow: dict[str, Any]) -> None:

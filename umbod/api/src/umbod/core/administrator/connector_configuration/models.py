@@ -1,7 +1,9 @@
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, model_validator
 
+from umbod.core.groups.models import GroupInstanceId
+from umbod.core.identity.sdk import NonSdkConnectorId
 from umbod.core.capabilities.descriptions import CapabilityDescription
 from umbod.core.tool_exposure import ExposureState, ProviderExposure
 from umbod.proxies import Model
@@ -16,8 +18,8 @@ class AdministratorPrincipal(_StrictModel):
 
 
 class ConnectorReference(_StrictModel):
-    connector_kind: Literal["native", "downstream_mcp"]
-    connector_id: str = Field(min_length=1)
+    connector_kind: Literal["downstream_mcp"]
+    connector_id: NonSdkConnectorId = Field(min_length=1)
 
 
 class InvocationPolicyState(_StrictModel):
@@ -53,6 +55,12 @@ class CapabilityPermissionState(_StrictModel):
     capability_kind: Literal["tool", "prompt", "resource", "resource_template"]
     capability_key: str
     status: Literal["enabled", "disabled"]
+
+
+class ManagedGroupPermissions(_StrictModel):
+    group_id: str = Field(pattern=r"\S", description="Exact registered group ID without trimming.")
+    instance_id: GroupInstanceId = Field(description="Current registration identity from read_group_grants.")
+    capabilities: tuple[CapabilityPermissionState, ...]
 
 
 class GroupPermissionState(_StrictModel):
@@ -138,6 +146,46 @@ def has_duplicate_targets(operations: tuple[PatchOperation, ...]) -> bool:
 
 class CapabilityPatch(_StrictModel):
     operations: tuple[PatchOperation, ...] = Field(min_length=1)
+
+
+class ManagedCapabilityPermission(CapabilityPermissionDesiredState):
+    capability_key: str = Field(min_length=1, pattern=r"^[^*]+$", description="Exact active capability key, never a wildcard.")
+
+
+class UpdateManagedGroupPermissions(_StrictModel):
+    operation: Literal["update_group_permissions"]
+    group_id: str = Field(pattern=r"\S", description="Exact registered group ID without trimming.")
+    instance_id: GroupInstanceId = Field(description="Current registration identity from read_group_grants.")
+    capabilities: tuple[ManagedCapabilityPermission, ...] = Field(min_length=1, json_schema_extra={"uniqueItems": True})
+
+    @model_validator(mode="after")
+    def unique_capabilities(self) -> "UpdateManagedGroupPermissions":
+        if len({(op.capability_kind, op.capability_key) for op in self.capabilities}) != len(self.capabilities):
+            raise ValueError("Do not repeat a capability within a group")
+        return self
+
+
+ManagedOperation = Annotated[PatchOperation | UpdateManagedGroupPermissions, Field(discriminator="operation")]
+
+
+class ManagedDesiredState(_StrictModel):
+    operations: tuple[ManagedOperation, ...] = Field(
+        default=(), description="Partial SDK changes. Empty operations read configuration without changes.",
+    )
+
+    @property
+    def controls(self) -> tuple[PatchOperation, ...]:
+        return tuple(op for op in self.operations if not isinstance(op, UpdateManagedGroupPermissions))
+
+    @property
+    def groups(self) -> tuple[UpdateManagedGroupPermissions, ...]:
+        return tuple(op for op in self.operations if isinstance(op, UpdateManagedGroupPermissions))
+
+    @model_validator(mode="after")
+    def unique_targets(self) -> "ManagedDesiredState":
+        if has_duplicate_targets(self.controls) or len({op.group_id for op in self.groups}) != len(self.groups):
+            raise ValueError("Do not repeat an SDK configuration target")
+        return self
 
 
 ConnectorConfigurationOperation = Annotated[

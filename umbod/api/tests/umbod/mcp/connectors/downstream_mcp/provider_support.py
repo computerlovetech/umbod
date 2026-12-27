@@ -10,7 +10,7 @@ from mcp.types import Icon, TextContent, ToolAnnotations
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support import InMemoryMcpMetricsRecorder
 from tests.support.application_failures import CapturingApplicationFailures
-from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from tests.umbod.infrastructure.mcp.client.client_fakes import wrap_proxy_client
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import (
     CapturedCapabilityPermissions,
     personal_discovery_with_policy,

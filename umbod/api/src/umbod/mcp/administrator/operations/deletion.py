@@ -10,7 +10,7 @@ from umbod.core.administrator.action_reviews import (
 )
 from umbod.core.administrator.action_reviews.models import GroupReceipt
 from umbod.core.administrator.models import AdministratorModel
-from umbod.core.connectors.portable.managed.binding_deletion import BindingFailure
+from umbod.core.connectors.sdk.managed.binding_deletion import BindingFailure
 from umbod.core.filesystem.namespaces import NamespaceDeletionCode, NamespaceDeletionRejection
 from umbod.core.groups import GroupDeletionRejection
 from umbod.core.responses import RetryAdvice, ToolNotice
@@ -34,7 +34,7 @@ from umbod.proxies import Model
 
 
 _REJECTIONS = {
-    BindingFailure.MISSING: "Portable connector not found. Use an exact reference from list_connectors.",
+    BindingFailure.MISSING: "SDK connector not found. Use an exact reference from list_connectors.",
     BindingFailure.CHANGED: "Binding missing or changed. Inspect read_connector_configuration and request fresh approval.",
     DeletionRejected.MISSING: "Connector not found. Use an exact connector reference from list_connectors.",
     DeletionRejected.HAS_GRANTS: "Remove outstanding group grants explicitly before requesting connector deletion.",
@@ -139,7 +139,7 @@ async def _delete[Receipt: Model](
         ) from None
     except REVIEW_FAILURES:
         code = {
-            DeleteBinding: "portable_bindings_unavailable",
+            DeleteBinding: "sdk_bindings_unavailable",
             DeleteSource: "skill_source_deletion_unavailable",
         }.get(type(request), f"{request.error_prefix}_unconfirmed")
         raise operation_rejected(code, _recovery(request.inventory), RetryAdvice.INSPECT_BEFORE_RETRY) from None
@@ -168,7 +168,7 @@ def _review_result[Receipt: Model](
     interaction: DeletionInteraction, result: ActionReview, receipt: type[Receipt],
 ) -> Receipt | BrowserReview | EmbeddedReview:
     request = interaction.request
-    expected_operation = "delete_portable_target_binding" if isinstance(request, DeleteBinding) else request.operation
+    expected_operation = "delete_sdk_target_binding" if isinstance(request, DeleteBinding) else request.operation
     if isinstance(request, ResetMappings):
         expected_operation = "reset_provider_group_mappings"
     if result.operation != expected_operation:
@@ -223,7 +223,7 @@ async def delete_binding(
 
 
 DELETE_BINDING = change(
-    delete_binding, "Use connector and delete_portable_target_binding to permanently remove one saved HTTP binding, not its declaration. "
+    delete_binding, "Use connector and delete_sdk_target_binding to permanently remove one saved HTTP binding, not its declaration. "
     "Copy the exact connector, target, revision and version from read_connector_configuration. " + _CONFIRMATION_GUIDANCE,
     interaction=Interaction.CONFIRM, recovery=_recovery(DeleteBinding.inventory),
 )
@@ -256,7 +256,7 @@ async def delete_skill_source(
 OPERATIONS = (
     change(delete_skill_source, "Use the saved ID and current configuration version. Removes all snapshots and skill grants. "
            + _CONFIRMATION_GUIDANCE, interaction=Interaction.CONFIRM, recovery=_recovery(DeleteSource.inventory)),
-    change(delete_connector, "Use an exact downstream_mcp or portable reference from list_connectors. Remove grants separately. "
+    change(delete_connector, "Use an exact downstream_mcp or sdk reference from list_connectors. Remove grants separately. "
            "Deletion removes saved configuration and credentials, including all users’ connections for personal connectors. "
            + _CONFIRMATION_GUIDANCE, interaction=Interaction.CONFIRM, recovery=_recovery(DeleteConnector.inventory)),
     change(delete_group, "Use the exact ID and current revision from list_groups. Removes the unused, unmapped Umbod group "

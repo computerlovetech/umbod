@@ -18,7 +18,6 @@ from umbod.core.administrator.grants.group_grants import ResourceAdministratorGr
 from umbod.core.callers import AuthenticationProvenance, CallerContext
 from umbod.core.groups.models import GroupInstance
 from umbod.core.permissions import NoopPermissionChangeNotifier
-from umbod.core.permissions.composition import direct_only_connectors
 from umbod.core.permissions.domain import (
     ConnectorPermissionPatch,
     ConnectorPermissionPatchFailure,
@@ -43,18 +42,13 @@ from umbod.rest.connectors.dependencies import (
     get_capability_activation_store,
     get_connector_publishing_store,
 )
-from umbod.rest.connectors.native.dependencies import (
-    get_connector_current_configuration_store,
-    get_connector_registry,
-)
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.instance_configuration.dependencies import get_app_config
 
 from .dependencies import (
     get_connector_permission_catalog,
-    get_native_permission_catalog,
-    get_portable_permission_targets,
+    get_sdk_permission_targets,
 )
 from umbod.core.administrator.grants.patches import (
     CapabilityGrantPatch,
@@ -81,14 +75,8 @@ class _ConnectorPatchAdapter(ExistingGroupPermissionPatcher):
         try:
             publishing = await get_connector_publishing_store(factories)
             activation = await get_capability_activation_store(factories)
-            configuration = await get_connector_current_configuration_store(factories)
-            registry = get_connector_registry(factories)
-            native = get_native_permission_catalog(
-                registry, configuration, publishing, activation
-            )
             catalogue = await get_connector_permission_catalog(
-                native,
-                get_portable_permission_targets(factories),
+                get_sdk_permission_targets(factories),
                 publishing,
                 activation,
                 factories,
@@ -105,7 +93,6 @@ class _ConnectorPatchAdapter(ExistingGroupPermissionPatcher):
             factories.persistence_runtime.database,
             catalogue,
             NoopPermissionChangeNotifier(),
-            direct_only_connectors(registry),
         )
         return await patcher.patch_existing_group(group, patch)
 

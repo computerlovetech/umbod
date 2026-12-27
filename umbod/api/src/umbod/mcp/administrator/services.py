@@ -7,8 +7,8 @@ from umbod.core.administrator.connectors.deletion import ConnectorDeletion
 from umbod.core.administrator.action_reviews import ActionReviews
 from umbod.core.administrator.human_interaction import HumanInteractionService
 
-from umbod.core.connectors.portable.managed.binding_management import BindingManagement
-from umbod.core.connectors.portable.managed.http_binding_management import HttpBindingMetadata as BindingMetadata
+from umbod.core.connectors.sdk.managed.binding_management import BindingManagement
+from umbod.core.connectors.sdk.managed.http_binding_management import HttpBindingMetadata as BindingMetadata
 
 from umbod.core.skills.github_app_connections import GitHubAppConnection, GitHubAppConnectionFailure
 from umbod.mcp.connector_setup import ConnectorSetup
@@ -19,7 +19,7 @@ from .grants import AdministratorGrantOperations
 from .group_operations import AdministratorGroupOperations
 from .internal_exposure import InternalExposureOperations
 from .personal_tools import PersonalToolOperations
-from .portable import PortableOperations
+from .sdk import SdkOperations
 from .provider_group_mappings import AdministratorProviderGroupMappings
 from .publication import PublicationOperations
 from .review_delivery import ReviewDelivery
@@ -45,7 +45,7 @@ class AdministratorServices:
     changes: AdministratorChanges
     groups: AdministratorGroupOperations
     membership_claim: str
-    portable: PortableOperations
+    sdk: SdkOperations
     personal: PersonalToolOperations
     internal: InternalExposureOperations
     publication: PublicationOperations

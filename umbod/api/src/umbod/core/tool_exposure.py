@@ -39,7 +39,7 @@ class BuiltinProvider(Enum):
     FILESYSTEM = ProviderDefinition("filesystem", "Filesystem", _MODE_PRECEDENCE, True)
     AGENT_BEHAVIOUR = ProviderDefinition("agent-behaviour", "Agent diagnostics", _MODE_PRECEDENCE, True)
     ADMINISTRATOR = ProviderDefinition("administrator", "Administration", _MODE_PRECEDENCE, True)
-    PORTABLE_AUTHORING = ProviderDefinition("portable-authoring", "Portable connector authoring", _MODE_PRECEDENCE, True)
+    SDK_AUTHORING = ProviderDefinition("sdk-authoring", "SDK connector authoring", _MODE_PRECEDENCE, True)
 
 
 CONFIGURABLE_INTERNAL_PROVIDERS = MappingProxyType({

@@ -1,3 +1,4 @@
+from uuid import uuid4
 import asyncio
 import json
 from datetime import timedelta
@@ -453,7 +454,7 @@ async def test_capability_grant_does_not_substitute_for_connector_grant(
                     capability_key="read",
                 ),
                 row=GroupCapabilityPermissionRecord(
-                    group_id="team",
+                    grant_id=uuid4().hex, group_id="team",
                     connector_id="personal",
                     capability_kind="tool",
                     capability_key="read",

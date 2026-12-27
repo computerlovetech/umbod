@@ -2,11 +2,11 @@
   import PublicationStep from '#lib/components/domains/connectors/setup/PublicationStep.svelte';
   import SetupFrame from './SetupFrame.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
-  import PortableSetupProposal from '#lib/components/domains/connectors/portable/PortableSetupProposal.svelte';
-  import PortableConfigurationFields from '#lib/components/domains/connectors/portable/PortableConfigurationFields.svelte';
-  import type { PortableSetupState } from './portable-setup-state.svelte.js';
+  import SdkSetupProposal from '#lib/components/domains/connectors/sdk/SdkSetupProposal.svelte';
+  import SdkConfigurationFields from '#lib/components/domains/connectors/sdk/SdkConfigurationFields.svelte';
+  import type { SdkSetupState } from './sdk-setup-state.svelte.js';
 
-  let { state }: { state: PortableSetupState } = $props();
+  let { state }: { state: SdkSetupState } = $props();
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -20,13 +20,14 @@
       revisionId={state.publication.revisionId} status={state.publication.status}
       onPublish={state.publish} onFinish={state.finish} />
   {:else if state.proposal}
-    <PortableSetupProposal proposal={state.proposal} />
+    <SdkSetupProposal proposal={state.proposal} />
+    {#if state.published}<p>This connector will stay published.</p>{/if}
     <form method="post" autocomplete="off" novalidate onsubmit={submit}>
       {#each state.targets as target (target.kind)}
         <target.View draft={target.draft} />
       {/each}
       {#if state.fields.length}
-        <PortableConfigurationFields {state} disabled={false} />
+        <SdkConfigurationFields {state} disabled={false} />
       {/if}
       {#if state.notice}<p role="alert">{state.notice}</p>{/if}
       <div class="actions">

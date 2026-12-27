@@ -52,7 +52,7 @@ export class GroupExposureState {
     return [{
       icon: { kind: 'connector', url: target.iconUrl },
       id: target.id, name: target.displayName, directOnly: target.directOnly,
-      defaultMode: target.exposure.policy.mode, mode: this.connectors.exposureMode(target),
+      defaultMode: target.directOnly ? 'direct' : target.exposure.policy.mode, mode: this.connectors.exposureMode(target),
       change: (choice: Choice): void => this.connectors.setExposure(target.id, choice)
     }];
   }));

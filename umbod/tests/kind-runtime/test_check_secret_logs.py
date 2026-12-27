@@ -1,3 +1,4 @@
+from base64 import b64encode
 from urllib.parse import quote
 
 import pytest
@@ -21,6 +22,14 @@ def test_signed_s3_credentials_are_detected_and_redacted(marker: str, encoding: 
     assert redacted == "safe before\n[REDACTED S3 SIGNED REQUEST]\nsafe after\n"
     assert secret not in redacted
     check_secret_logs(redacted)
+
+
+def test_upload_content_is_rejected_and_redacted_raw_or_encoded() -> None:
+    document = "%PDF-kind-secret-upload-12345678"
+    for payload in (document, b64encode(document.encode()).decode()):
+        with pytest.raises(SystemExit, match="Sensitive credentials"):
+            check_secret_logs(payload)
+        assert payload not in redacted_diagnostics(payload)
 
 
 def test_dynamic_registration_secrets_are_detected_and_fully_redacted() -> None:

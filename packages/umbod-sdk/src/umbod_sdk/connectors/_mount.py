@@ -1,6 +1,7 @@
-PORTABLE_SDK_MOUNT_FILES = {
+SDK_MOUNT_FILES = {
     "__init__.py": "declaration.py",
+    "_projection.py": "_sandbox_projection.py",
     "http.py": "http.py",
-    "_portable_check_result.py": "_portable_check_result.py",
-    "_portable_tool_result.py": "_portable_tool_result.py",
+    "_check_result.py": "_check_result.py",
+    "_tool_result.py": "_tool_result.py",
 }

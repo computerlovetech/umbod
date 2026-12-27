@@ -1,7 +1,6 @@
 import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, closing
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -49,15 +48,6 @@ def _headers(group: str) -> dict[str, str]:
 _ADMIN = _headers("umbod-admins")
 
 
-@pytest.fixture(autouse=True)
-def runtime_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    availability = tmp_path / "availability.json"
-    availability.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv(
-        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability)
-    )
-
-
 def _settings(auth_mode: str = "jwt") -> APISettings:
     settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False
@@ -67,7 +57,7 @@ def _settings(auth_mode: str = "jwt") -> APISettings:
 
 
 def _client(auth_mode: str = "jwt") -> TestClient:
-    return TestClient(create_app(_settings(auth_mode), []))
+    return TestClient(create_app(_settings(auth_mode)))
 
 
 @pytest.fixture
@@ -90,7 +80,7 @@ def workspace_settings() -> APISettings:
 
 @pytest.fixture
 def workspace(workspace_settings: APISettings) -> Iterator[TestClient]:
-    with TestClient(create_app(workspace_settings, [])) as transport:
+    with TestClient(create_app(workspace_settings)) as transport:
         yield transport
 
 
@@ -327,7 +317,7 @@ def test_group_deletion_fails_closed_when_transaction_is_unavailable(
     monkeypatch: pytest.MonkeyPatch, workspace_settings: APISettings,
 ) -> None:
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(workspace_settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(workspace_settings, runtime)
     open_session = runtime.database.session
 
     def fail_serialized_write(*, mode: TransactionMode) -> AbstractAsyncContextManager[DatabaseSession]:
@@ -398,7 +388,7 @@ def test_database_read_failure_does_not_return_built_in_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime)
 
     def fail_read() -> AbstractAsyncContextManager[ReadSession]:
         raise PersistenceBusyError("Private storage information")
@@ -417,7 +407,7 @@ def test_write_failure_before_commit_preserves_saved_override(
     monkeypatch: pytest.MonkeyPatch, workspace_settings: APISettings, reset: bool,
 ) -> None:
     runtime = create_inmemory_runtime()
-    factories = ConnectorApiDependencyFactories.from_settings(workspace_settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(workspace_settings, runtime)
     open_session = runtime.database.session
 
     @asynccontextmanager
@@ -504,7 +494,7 @@ def test_request_time_readiness_failure_is_sanitized() -> None:
     runtime = AppPersistenceRuntime(
         create_inmemory_runtime().database, UnavailableReadiness()
     )
-    factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime)
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
         response = client.patch(_PATH, json=_EMPTY, headers=_ADMIN)
 

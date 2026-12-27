@@ -30,7 +30,12 @@ from umbod.core.capabilities.descriptions.overrides import (
 from umbod.core.connectors.downstream_mcp.stores.ports import CONNECTOR_DEFINITION_ADAPTER
 from umbod.core.connectors.downstream_mcp.stores.queries import query_all
 from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE
-from umbod.core.connectors.portable.managed.pinned_source import (
+from umbod.core.connectors.sdk.managed.administration import ManagedCapabilityChange
+from umbod.core.connectors.sdk.managed.catalog_models import ManagedInventoryAvailable
+from umbod.core.connectors.sdk.managed.configuration_evidence import read_configuration_evidence
+from umbod.core.connectors.sdk.managed.evidence import read_inventory
+from umbod.core.identity.sdk import managed_id_from_permission_id
+from umbod.core.connectors.sdk.managed.pinned_source import (
     require_managed_permission_target,
 )
 from umbod.core.invocation import (
@@ -41,7 +46,7 @@ from umbod.core.invocation import (
 )
 from umbod.core.invocation.events import connector_invocation_policy_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import Database, DatabaseSession, Equals, TransactionMode
+from umbod.core.persistence import Database, DatabaseSession, Equals, ReadSession, TransactionMode
 from umbod.core.system_settings.provider_exposure import (
     ExposureRejection, prepare_exposure, read_exposure_state, save_exposure_state,
 )
@@ -69,7 +74,7 @@ def validate_direct_tools(
 
 async def _prepare_exposure(
     session: DatabaseSession, key: ConnectorCapabilityDescriptionKey, operations: tuple[SetToolExposure, ...],
-    defaults: ExposureDefaults,
+    defaults: ExposureDefaults, direct_only: bool,
 ) -> ExposureState | ConfigurationRejected | None:
     if not operations:
         return None
@@ -87,10 +92,24 @@ async def _prepare_exposure(
             code="invalid_provider_key", message="Connector ID cannot identify a tool provider",
         ))
     desired = operations[0]
-    result = await prepare_exposure(session, provider, desired.expected_revision, desired.policy, defaults.for_key(provider))
+    mode = "direct" if direct_only else defaults.for_key(provider)
+    result = await prepare_exposure(session, provider, desired.expected_revision, desired.policy, mode)
     if isinstance(result, ExposureRejection):
         return ConfigurationRejected(error=ConfigurationError(code=result.code, message=result.message))
     return result
+
+
+async def _current_sdk_change(
+    session: DatabaseSession, key: ConnectorCapabilityDescriptionKey, change: ManagedCapabilityChange,
+) -> bool:
+    connector_id = managed_id_from_permission_id(key.connector_id)
+    current = await read_inventory(session, str(connector_id))
+    if not isinstance(current, ManagedInventoryAvailable) or not current.capabilities.matches(change.inventory.capabilities):
+        return False
+    if change.expected == "inventory_only":
+        return True
+    evidence = await read_configuration_evidence(session, connector_id)
+    return evidence.current.revision == change.expected.revision
 
 
 class DescriptionSessionMutation(Protocol):
@@ -119,7 +138,7 @@ class CapabilityMutation:
         self._descriptions = descriptions
         self._defaults = defaults
 
-    async def read_exposure(self, session: DatabaseSession, key: str) -> ExposureState:
+    async def read_exposure(self, session: ReadSession, key: str) -> ExposureState:
         return await read_exposure_state(session, key, self._defaults.for_key(key))
 
     @staticmethod
@@ -136,11 +155,14 @@ class CapabilityMutation:
 
     async def apply_and_read[T](
         self, key: ConnectorCapabilityDescriptionKey, operations: tuple[PatchOperation, ...],
-        read: Callable[[DatabaseSession], Awaitable[T]], *, publish_tool_events: bool,
+        read: Callable[[DatabaseSession], Awaitable[T]], reviewed: ManagedCapabilityChange | Literal["not_required"],
+        *, publish_tool_events: bool,
     ) -> T | MutationFailure:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                failure = await self.apply_in_session(session, key, operations, publish_tool_events=publish_tool_events)
+                failure = await self.apply_in_session(
+                    session, key, operations, reviewed, publish_tool_events=publish_tool_events,
+                )
                 if failure is not None:
                     return failure
                 return await read(session)
@@ -155,15 +177,27 @@ class CapabilityMutation:
 
     async def apply_in_session(
         self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
-        operations: tuple[PatchOperation, ...], *, publish_tool_events: bool,
+        operations: tuple[PatchOperation, ...], reviewed: ManagedCapabilityChange | Literal["not_required"],
+        *, publish_tool_events: bool,
     ) -> MutationFailure | None:
         if has_duplicate_targets(operations):
             return ConfigurationRejected(error=ConfigurationError(
                 code="duplicate_target", message="Desired state contains duplicate configuration targets",
             ))
-        exposure = await _prepare_exposure(
-            session, key, tuple(op for op in operations if isinstance(op, SetToolExposure)), self._defaults,
-        )
+        exposures = tuple(op for op in operations if isinstance(op, SetToolExposure))
+        direct_only = False
+        if key.kind == "sdk" and (isinstance(reviewed, ManagedCapabilityChange) or any(
+            isinstance(op, (SetCapabilityActivation, SetCapabilityInvocationPolicy, SetToolExposure)) for op in operations
+        )):
+            if not isinstance(reviewed, ManagedCapabilityChange) or not await _current_sdk_change(session, key, reviewed):
+                return ConfigurationRejected(error=ConfigurationError(
+                    code="capability_not_found", message="Managed connector inventory changed",
+                ))
+            direct_only = reviewed.inventory.capabilities.direct_only
+            invalid = validate_direct_tools(direct_only, exposures)
+            if invalid is not None:
+                return invalid
+        exposure = await _prepare_exposure(session, key, exposures, self._defaults, direct_only)
         if isinstance(exposure, ConfigurationRejected):
             return exposure
         changes = tuple(op for op in operations if not isinstance(op, SetToolExposure))
@@ -176,7 +210,7 @@ class CapabilityMutation:
         self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
         operations: tuple[CapabilityOperation, ...], *, publish_tool_events: bool,
     ) -> MutationFailure | None:
-        if key.kind == "portable":
+        if key.kind == "sdk":
             await require_managed_permission_target(session, key.connector_id)
         if key.kind == "downstream_mcp" and any(
             isinstance(op, SetCapabilityActivation) and op.capability_kind == "tool" for op in operations

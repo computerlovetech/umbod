@@ -5,7 +5,7 @@ import ErrorPage from './+error.svelte';
 import { resolveWorkspaceSession } from '#lib/workspace/session-presentation.js';
 import { workspaceSessionKey } from '#lib/workspace/workspace-session-context.js';
 import { logoutNavigation } from '#lib/admin/infrastructure/logout.js';
-import { revisionDependencies, revisionPair, submittedConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
+import { revisionDependencies, revisionPair, submittedConnector } from '#lib/admin/sdk-connectors/fixtures.test-support.js';
 import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
 
 const state = vi.hoisted(() => ({ page: { status: 401, error: { message: 'private diagnostics and token' } } }));
@@ -46,8 +46,8 @@ describe('root error page', () => {
     expect(body).not.toMatch(/Sign in|Log out/);
   });
 
-  test('returns to the exact portable revision review after sign-in', (): void => {
-    const pathname = '/admin/portable-connectors';
+  test('returns to the exact SDK revision review after sign-in', (): void => {
+    const pathname = '/admin/sdk-connectors';
     const search = '?' + new URLSearchParams({
       connector: submittedConnector.connector_id, ...revisionPair, review_id: revisionDependencies.review_id
     }).toString();
@@ -59,9 +59,9 @@ describe('root error page', () => {
 
   test('navigates only when the explicit sign-in action is invoked', () => {
     const assign = vi.fn();
-    vi.stubGlobal('window', { location: { pathname: '/admin/connectors', search: '?connector=billing', hash: '#tools', assign } });
+    vi.stubGlobal('window', { location: { pathname: '/admin/downstream-mcp-connectors', search: '?connector=billing', hash: '#tools', assign } });
     expect(assign).not.toHaveBeenCalled();
     navigateToSignIn();
-    expect(assign).toHaveBeenCalledExactlyOnceWith('/oauth2/sign_in?rd=%2Fadmin%2Fconnectors%3Fconnector%3Dbilling%23tools');
+    expect(assign).toHaveBeenCalledExactlyOnceWith('/oauth2/sign_in?rd=%2Fadmin%2Fdownstream-mcp-connectors%3Fconnector%3Dbilling%23tools');
   });
 });

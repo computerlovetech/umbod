@@ -114,7 +114,7 @@ class DownstreamCapabilityIndex:
     def resource_templates(self) -> tuple[IndexedDownstreamResourceTemplate, ...]:
         return tuple((entry for entry in self._templates if len(self._resource_owners[entry.capability.uri_template]) == 1))
 
-    def native_projection(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
+    def downstream_projection(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
         prompts = tuple(sorted(((entry.public_name, entry.capability.model_dump(mode='json')) for entry in self.prompts), key=repr))
         projected_resources = [('resource', entry.capability.model_dump(mode='json')) for entry in self.resources]
         projected_templates = [('template', entry.capability.model_dump(mode='json')) for entry in self.resource_templates]

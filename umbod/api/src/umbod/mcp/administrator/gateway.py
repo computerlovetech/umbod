@@ -23,7 +23,7 @@ from .operations import APPLY
 from .setup_tools import ConnectorAuthoringVisibility, gateway_parameters
 
 
-ADMINISTRATOR_PROVIDERS = (BuiltinProvider.ADMINISTRATOR, BuiltinProvider.PORTABLE_AUTHORING)
+ADMINISTRATOR_PROVIDERS = (BuiltinProvider.ADMINISTRATOR, BuiltinProvider.SDK_AUTHORING)
 _ADMINISTRATOR_KEYS = frozenset(provider.value.key for provider in ADMINISTRATOR_PROVIDERS)
 
 
@@ -42,7 +42,7 @@ def _gateway_candidate(candidate: ConnectorToolSearchCandidate) -> ConnectorTool
     return candidate.model_copy(update={
         "description": description,
         "input_schema": gateway_parameters(
-            author="prepare_connector_setup" in operations, portable="apply_portable_revision" in operations,
+            author="prepare_connector_setup" in operations, sdk="apply_sdk_revision" in operations,
         ),
     })
 
@@ -57,7 +57,7 @@ class AdministratorGatewayProvider(InternalToolProvider):
             if APPLY.resolve(request) in APPLY.direct_only:
                 raise ToolError("Operation requires a direct administrator call")
         context = current_mcp_invocation_context()
-        private = self._owner is BuiltinProvider.PORTABLE_AUTHORING or private_configuration_call(tool_name, dict(arguments))
+        private = self._owner is BuiltinProvider.SDK_AUTHORING or private_configuration_call(tool_name, dict(arguments))
         if context is None or not private:
             return await super().execute_tool(tool_name, arguments)
         token = set_mcp_invocation_context(replace(context, actor=McpInvocationActor()))

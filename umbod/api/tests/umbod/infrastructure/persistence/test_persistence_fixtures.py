@@ -12,7 +12,6 @@ from umbod.core.persistence import AllFields, InsertCommand, NoFilter, Query, Tr
 
 
 def test_unrequested_application_fixtures_are_not_set_up(request: pytest.FixtureRequest) -> None:
-    assert "installed_test_connector_plugins" not in request.fixturenames
     assert "isolated_connector_store_database" not in request.fixturenames
     assert "isolated_connector_store_directory" not in request.fixturenames
 

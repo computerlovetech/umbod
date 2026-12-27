@@ -11,7 +11,7 @@ release_name="umbod"
 cluster_created=false
 core_repository=ghcr.io/computerlovetech/umbod
 frontend_repository=ghcr.io/computerlovetech/umbod-frontend
-connector_repository=umbod-kind-test-connector
+fixture_repository=umbod-kind-core
 image_tag=ci
 image_mode=source
 readiness_profile=""
@@ -24,12 +24,12 @@ temporary_images=()
 
 usage() {
     printf '%s\n' \
-        "Usage: $0 [--fast-readiness | --standard-readiness] [--prebuilt-images CORE_ID FRONTEND_ID CONNECTOR_ID]" \
+        "Usage: $0 [--fast-readiness | --standard-readiness] [--prebuilt-images CORE_A_ID FRONTEND_ID CORE_B_ID]" \
         '       [--feature DIRECTORY | --test FILE[::NODE]] [--stage STAGE]' \
         'Paths are relative to umbod/api/live_runtime_tests. Targeted runs do not replace full verification.' \
-        'Stages: development, unmapped_identity, signed_identity, deferred, codemode.' \
+        'Stages: development, unmapped_identity, signed_identity, deferred, codemode, installed.' \
         'Kind uses fast readiness by default. Use --standard-readiness for chart defaults.' \
-        "By default, builds ${core_repository}:ci, ${frontend_repository}:ci and ${connector_repository}:ci." \
+        "By default, derives ${fixture_repository}:ci-a and :ci-b from ${core_repository}:ci and builds ${frontend_repository}:ci." \
         'To reuse tagged local builds, pass their full sha256 image IDs (shown by docker image ls --no-trunc).'
 }
 
@@ -362,15 +362,31 @@ if [[ "${UMBOD_TEST_CONTENT_BACKEND}" == "s3" ]]; then
     tag_runtime_image "${s3_fixture_image}" "${UMBOD_TEST_S3_IMAGE}"
 fi
 
-images=("${core_repository}:${image_tag}" "${frontend_repository}:${image_tag}" "${connector_repository}:${image_tag}")
+images=("${fixture_repository}:${image_tag}-a" "${frontend_repository}:${image_tag}" "${fixture_repository}:${image_tag}-b")
 if [[ "${image_mode}" == source ]]; then
-    prepare_image build --tag "${images[0]}" --file "${app_directory}/api/Dockerfile" "${repository_directory}"
+    base_image="${core_repository}:${image_tag}"
+    prepare_image build --tag "${base_image}" --file "${app_directory}/api/Dockerfile" "${repository_directory}"
     prepare_image build --tag "${images[1]}" "${app_directory}/frontend"
-    prepare_image build --tag "${images[2]}" "${script_directory}/connector"
+    (cd "${app_directory}/api" && uv run --locked python "${script_directory}/setup_installed_runtime.py" "${host_temporary_directory}/packages")
+    for version in A B; do
+        if [[ "${version}" == A ]]; then image_index=0; else image_index=2; fi
+        prepare_image build --tag "${images[image_index]}" --file "${script_directory}/Dockerfile" \
+            --build-arg "CORE_IMAGE=${base_image}" "${host_temporary_directory}/packages/${version}"
+    done
 else
     for image_index in "${!images[@]}"; do
         tag_runtime_image "${prebuilt_image_ids[image_index]}" "${images[image_index]}"
     done
+fi
+validate_fixture() {
+    local package="$1" image="$2"
+    prepare_image run --rm --network none --entrypoint umbod "${image}" connectors validate-sources \
+        --dist-info "/opt/umbod-connectors/${package}/${package//-/_}-1.0.dist-info"
+}
+validate_fixture kind-echo "${images[0]}"
+if includes_stage installed; then
+    validate_fixture kind-greeter "${images[0]}"
+    validate_fixture kind-greeter "${images[2]}"
 fi
 if [[ "${UMBOD_TEST_CONTENT_BACKEND}" == "s3" ]]; then
     images+=("${UMBOD_TEST_S3_IMAGE}")
@@ -391,12 +407,15 @@ helm_values=(--values "${chart_directory}/ci/kind-values.yaml" --values "${scrip
 if [[ "${readiness_profile}" == fast ]]; then
     helm_values+=(--set 'readinessProbe.initialDelaySeconds=0,readinessProbe.periodSeconds=2')
 fi
-helm --kube-context "${kube_context}" install "${release_name}" "${chart_directory}" \
-    "${helm_values[@]}" \
-    --set-string "core.image.tag=${image_tag},frontend.image.tag=${image_tag},plugins.image.tag=${image_tag}" \
-    --set "config.filesystem.previewMaxBytes=${UMBOD_TEST_FILESYSTEM_PREVIEW_MAX_BYTES}" \
-    --set-string "core.mcp.administrator.baseUrl=${UMBOD_TEST_ADMIN_MCP_URL%/mcp}" \
+helm_values+=(
+    --set-string "core.image.repository=${fixture_repository},frontend.image.tag=${image_tag}"
+    --set "config.filesystem.previewMaxBytes=${UMBOD_TEST_FILESYSTEM_PREVIEW_MAX_BYTES}"
+    --set-string "core.mcp.administrator.baseUrl=${UMBOD_TEST_ADMIN_MCP_URL%/mcp}"
     --wait --timeout 5m
+)
+helm --kube-context "${kube_context}" install "${release_name}" "${chart_directory}" \
+    "${helm_values[@]}" --set-string "core.image.tag=${image_tag}-a" \
+    --set-string core.api.env.UMBOD_OTLP_ALLOW_UNAUTHENTICATED=true
 if [[ ${#selection[@]} -eq 0 ]]; then
     start_phase helm_test
     helm --kube-context "${kube_context}" test "${release_name}" --logs --timeout 2m
@@ -449,16 +468,19 @@ UMBOD_TEST_PUBLIC_SITE_ORIGIN="$(kubectl --context "${kube_context}" get deploym
     -o 'jsonpath={.spec.template.spec.containers[?(@.name=="api")].env[?(@.name=="UMBOD_PUBLIC_SITE_ORIGIN")].value}')"
 [[ -n "${UMBOD_TEST_PUBLIC_SITE_ORIGIN}" ]]
 export UMBOD_TEST_PUBLIC_SITE_ORIGIN
+start_signed_forwards() {
+    start_shared_forwards
+    start_forward mcp-b deployment/umbod-core "${UMBOD_TEST_MCP_B_PORT:-28013}:8013" "${UMBOD_TEST_MCP_B_URL%/mcp}/system/health"
+    start_forward api-b deployment/umbod-core "${UMBOD_TEST_API_B_PORT:-28015}:8015" "${UMBOD_TEST_API_B_BASE_URL}/system/health"
+    start_forward personal deployment/personal-runtime "${UMBOD_TEST_PERSONAL_PORT:-28443}:8443" "${UMBOD_TEST_PERSONAL_URL}/health"
+    wait_for_forwards
+}
 start_phase signed_identity_health
-start_shared_forwards
-start_forward mcp-b deployment/umbod-core "${UMBOD_TEST_MCP_B_PORT:-28013}:8013" "${UMBOD_TEST_MCP_B_URL%/mcp}/system/health"
-start_forward api-b deployment/umbod-core "${UMBOD_TEST_API_B_PORT:-28015}:8015" "${UMBOD_TEST_API_B_BASE_URL}/system/health"
-start_forward personal deployment/personal-runtime "${UMBOD_TEST_PERSONAL_PORT:-28443}:8443" "${UMBOD_TEST_PERSONAL_URL}/health"
-wait_for_forwards
+start_signed_forwards
 if includes_stage unmapped_identity; then
     start_phase pytest_unmapped_identity
     run_pytest unmapped_identity
-    if ! includes_stage signed_identity && ! includes_stage deferred && ! includes_stage codemode; then exit 0; fi
+    if ! includes_stage signed_identity && ! includes_stage deferred && ! includes_stage codemode && ! includes_stage installed; then exit 0; fi
 fi
 bootstrap_signed_identity() {
     (cd "${app_directory}/api" && uv run --locked python -c '
@@ -475,8 +497,10 @@ if sys.argv[1] == "all":
 bootstrap["seed_signed_group_mappings"](os.environ["UMBOD_TEST_API_BASE_URL"])
 ' "$1")
 }
-start_phase signed_identity_bootstrap
-bootstrap_signed_identity all
+if includes_stage signed_identity || includes_stage deferred || includes_stage codemode; then
+    start_phase signed_identity_bootstrap
+    bootstrap_signed_identity all
+fi
 if includes_stage signed_identity; then
     start_phase pytest_signed_identity
     run_pytest signed_identity
@@ -492,7 +516,7 @@ if includes_stage signed_identity; then
     start_phase signed_identity_checks
     check_core_logs
 fi
-if ! includes_stage deferred && ! includes_stage codemode; then exit 0; fi
+if ! includes_stage deferred && ! includes_stage codemode && ! includes_stage installed; then exit 0; fi
 
 core_container_ids() {
     kubectl --context "${kube_context}" get pods \
@@ -514,3 +538,39 @@ for exposure in deferred codemode; do
     fi
     check_core_logs
 done
+
+upgrade_installed() {
+    local generation="$1" version=b
+    local kube=(kubectl --context "${kube_context}")
+    local options=(--values "${script_directory}/installed-values.yaml" --set "installedConnectors.generation=${generation}")
+    if [[ "${generation}" == 1 ]]; then version=a; fi
+    if [[ "${generation}" == 3 ]]; then options+=(--set-json 'installedConnectors.packages=[]'); fi
+    "${kube[@]}" scale deployment/umbod-core --replicas=0
+    "${kube[@]}" wait --for=delete pod --timeout=2m \
+        -l "app.kubernetes.io/instance=${release_name},app.kubernetes.io/component=core"
+    "${kube[@]}" patch deployment/umbod-core --type=strategic \
+        -p '{"spec":{"template":{"spec":{"containers":[{"name":"api-b","$patch":"delete"},{"name":"mcp-b","$patch":"delete"}]}}}}'
+    helm --kube-context "${kube_context}" upgrade "${release_name}" "${chart_directory}" \
+        "${helm_values[@]}" "${options[@]}" --set-string "core.image.tag=${image_tag}-${version}"
+    (cd "${app_directory}/api" && uv run --locked python "${script_directory}/setup_personal_runtime.py" --add-signed-workers)
+    local directory
+    for directory in greeter mixed; do
+        "${kube[@]}" exec -i deployment/umbod-core --container api -- python - "${directory}" \
+            < "${script_directory}/read_installed_bundle.py" > "${host_temporary_directory}/${directory}-bundle.json"
+    done
+}
+
+if includes_stage installed; then
+    export UMBOD_TEST_INSTALLED_RECEIPT="${host_temporary_directory}/installed-receipt.json"
+    for generation in 1 2 3; do
+        start_phase "installed_${generation}_rollout"
+        stop_forwards
+        export UMBOD_TEST_INSTALLED_GENERATION="${generation}"
+        upgrade_installed "${generation}"
+        start_signed_forwards
+        if [[ "${generation}" == 1 ]]; then bootstrap_signed_identity mappings; fi
+        start_phase "installed_${generation}_pytest"
+        run_pytest installed
+        check_core_logs
+    done
+fi

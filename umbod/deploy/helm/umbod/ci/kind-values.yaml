@@ -10,6 +10,4 @@ core:
 frontend:
   image:
     tag: ci
-plugins:
-  availableConnectorIds: []
 existingSecret: umbod-ci

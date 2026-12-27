@@ -1,60 +1,60 @@
 ---
 name: draft-agent-connector
 description: >
-  Author and test Umbod connectors. Use when drafting or editing a portable single-file connector or a trusted Pydantic plugin.
+  Author and test Umbod connectors. Use when drafting SDK source, extending a connector, checking an MCP revision or preparing a Hatchling distribution.
 ---
 
-# Draft Agent Connector
+# Draft an Umbod connector
 
 ## Outcome
 
-A connector in the requested format, with passing offline tests.
+One sandboxed source bundle covers the requested capabilities and passes the relevant offline checks.
 
 ## Inputs
 
-- Required: Connector format and the tools or behavior the user wants.
-- Optional: Existing source, upstream API contract, and redacted response fixtures.
-- Default: Preserve the format of an existing connector when the user is not asking to migrate it.
+- Required: Business actions and intended read or write effects.
+- Optional: Existing source, delivery route, upstream contract and redacted fixtures.
+- Default: Preserve the delivery route and work offline.
 
 ## Rules
 
-- R1: Confirm the format before opening a reference; do not ask again if the request already answers it.
-- R2: Never ask for secrets or run tests against a live API.
-- R3: Stop at authoring and offline verification; do not change packaging, deployment, or runtime wiring.
+- R1: Use the same SDK declarations for packages and MCP drafts. Never import untrusted source on the host.
+- R2: Leave credentials and authentication confirmation to the administrator GUI. Never probe a live API.
+- R3: Stop at authoring and offline verification. Do not deploy, grant access or publish.
 
 ## Workflow
 
-1. Identify the format from the request and source. If unclear, ask whether the connector is a portable file or a trusted plugin. For portable connectors, clarify whether it reads, writes or works offline before choosing references.
-2. Open the relevant references below. For portable HTTP, start with the connector and HTTP references.
-3. Confirm the wanted tools and upstream contracts before implementing the requested behavior.
-4. Run the connector's offline tests using pytest and report what passed.
+1. Confirm required capabilities and any upstream contract. Inspect the complete source including extras.
+2. Read the connector reference and any relevant HTTP or packaging guidance. Keep declarations in connector.py.
+3. Implement the requested behavior and cover success, rejected inputs and uncertain writes with offline fixtures.
+4. Run pytest on trusted fixtures. Check packaged projects with `umbod-sdk connectors check`; validate the exact bundle with host `validate-sources` or MCP revision validation.
 
 ## Decisions
 
 | Condition | Action |
 |---|---|
-| The user is unsure about the format | Explain that portable is a sandboxed single file with explicit schemas and optional declared HTTPS operations against an administrator-bound origin; draft validation and configuration checks stay offline. Ask which they need. |
-| A portable connector does not call an API | Start with the portable connector reference; skip HTTP. |
-| A test fails | Fix the connector or its offline fixture, then rerun the tests. |
-| An upstream contract cannot be confirmed | Report the missing information; do not invent endpoints or fields. |
+| Action or API contract unclear | Ask for the missing behavior or documentation instead of inventing fields. |
+| No destination specified | Prepare source only, without choosing an installation or creating a shared draft. |
+| Validation fails | Correct the source or declaration, then check the complete replacement. |
+| Verification remains blocked | Stop and report the failed step and unverified behavior. |
 
 ## Output
 
 Return:
-- Connector and test file paths.
-- Offline verification results.
-- Unresolved contract gaps or runtime limitations.
+- Source and test paths or exact draft and revision IDs.
+- Checks, environment and verified digest when available.
+- Remaining limitations and review steps.
 
 ## Completion criteria
 
-- The connector matches the selected format and requested tools; its check returns an SDK configuration result.
-- Its offline tests pass without credentials or network access, or the blocker is reported.
+- The full bundle exposes the requested capabilities without embedded secrets.
+- Verification distinguishes structural checks, sandbox validation and actual handler tests.
 
 ## References
 
-- Read `references/portable-connector.md` when authoring a single-file connector with explicit JSON schemas.
-- Read `references/portable-http.md` when a portable connector declares HTTP targets or uses the SDK's HTTP test boundary.
-- Read `references/portable-errors.md` when handling tool failures and recovery.
-- Read `references/portable-testing.md` when testing offline or checking sandbox parity.
-- Read `references/portable-examples.md` when adapting an offline or HTTP example.
-- Read `references/trusted-plugin.md` when authoring or editing an installed Pydantic plugin.
+- Read `references/sdk-connector.md` when defining schemas, handler binding and settings.
+- Read `references/sdk-http.md` when declaring approved HTTP operations.
+- Read `references/sdk-errors.md` when handling failures and recovery.
+- Read `references/sdk-testing.md` when testing offline and checking sandbox parity.
+- Read `references/sdk-examples.md` when adapting offline or HTTP connectors.
+- Read `references/packaged-source.md` when packaging reviewed source as inert wheel data.

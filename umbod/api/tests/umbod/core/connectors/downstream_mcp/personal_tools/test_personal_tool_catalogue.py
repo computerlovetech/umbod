@@ -36,7 +36,7 @@ REVIEW = PersonalToolReview(connector_id="personal", namespace="trusted")
 
 def _activate(review: PersonalToolReview, revision: str, tool: DiscoveredTool) -> ActivatePersonalTools:
     return ActivatePersonalTools(
-        **review.model_dump(), expected_revision=revision, native_identities=(),
+        **review.model_dump(), expected_revision=revision,
         operations=(PersonalToolActivation(
             capability_key=tool.identity.downstream_name, fingerprint=contract_fingerprint(tool),
             activation_status=ActivationStatus.ENABLED,

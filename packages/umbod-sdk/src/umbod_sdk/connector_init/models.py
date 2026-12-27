@@ -1,26 +1,30 @@
-from pydantic import BaseModel, ConfigDict
+from dataclasses import dataclass
+from pathlib import Path
+
+from umbod_sdk.connector_checks.models import ProjectContents
 
 
-class InitRequest(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+@dataclass(frozen=True, slots=True)
+class InitRequest:
     project_directory: str
     name: str
-    module: str
+    directory: str
 
 
-class ProjectSnapshot(BaseModel):
-    model_config = ConfigDict(frozen=True)
+@dataclass(frozen=True, slots=True)
+class ProjectSnapshot:
+    contents: ProjectContents
+    identities: tuple[tuple[int, int], ...]
 
-    metadata: bytes
 
-
-class InitPlan(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+@dataclass(frozen=True, slots=True)
+class InitPlan:
     request: InitRequest
-    original_metadata: bytes
-    metadata_addition: bytes
+    original: ProjectSnapshot
+    metadata: bytes
+    descriptor: bytes
     source: str
-    module_path: str
-    metadata_path: str
+
+    @property
+    def source_path(self) -> Path:
+        return Path(self.request.project_directory) / "src" / self.request.directory / "connector.py"

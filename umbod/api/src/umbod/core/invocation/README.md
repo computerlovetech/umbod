@@ -15,4 +15,4 @@ description: Transport-neutral invocation policy, failure assessment, evidence, 
 - [policy.py](./policy.py) — Connector invocation admission and approval policy.
 - [policy_store.py](./policy_store.py) — Invocation policy persistence and queries.
 - [tools](./tools/) — Tool execution pipelines and configuration reads.
-- [Tool settings reads](./tools/configuration_read.py) — Joins selected tools to activation and invocation policy in bulk for REST, MCP and portable runtime inspection.
+- [Tool settings reads](./tools/configuration_read.py) — Joins selected tools to activation and invocation policy in bulk for REST, MCP and SDK runtime inspection.

@@ -62,8 +62,22 @@ class AgentGuidanceExtensions(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class ConnectorOperationMetadata(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: Literal[1]
+    connector_id: str
+    operation_name: str
+
+
 class ClientMetadataExtensions(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class ConnectorMetadataExtensions(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid", serialize_by_alias=True)
+
+    connector: ConnectorOperationMetadata = Field(alias="computerlove.tech/umbod/connector")
 
 
 class ToolSuccessRecovery(Model):
@@ -129,7 +143,7 @@ class _CommonMetadata(Model):
     request_id: str
     server_version: str
     server_revision: str
-    extensions: ClientMetadataExtensions
+    extensions: ClientMetadataExtensions | ConnectorMetadataExtensions
 
 
 class ToolSuccessMetadata(_CommonMetadata):

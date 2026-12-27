@@ -9,7 +9,7 @@ from umbod.core.groups.models import GroupInstanceId
 from umbod.core.system_settings.provider_exposure import ExposureRejection, InternalExposureSettings
 from umbod.core.tool_exposure import CONFIGURABLE_INTERNAL_PROVIDERS, ExposureMode, ExposureState, InternalProvider
 from umbod.proxies import Model
-from umbod.rest.connectors.portable.request_body import decode_json_object
+from umbod.rest.connectors.sdk.request_body import decode_json_object
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.instance_configuration.dependencies import get_app_config

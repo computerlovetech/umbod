@@ -1,29 +1,9 @@
 import base64
 import hashlib
 import hmac
-import json
 import secrets
 
-from pydantic import SecretStr
-from umbod.proxies import Model
-
-from umbod.core.configuration.exceptions import (
-    ConnectorConfigurationDecryptionError,
-)
-
-
-def _configuration_plain_json(configuration: Model) -> str:
-    return json.dumps(_plain_secret_values(configuration.model_dump(mode="python")))
-
-
-def _plain_secret_values(value: object) -> object:
-    if isinstance(value, SecretStr):
-        return value.get_secret_value()
-    if isinstance(value, dict):
-        return {key: _plain_secret_values(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_plain_secret_values(item) for item in value]
-    return value
+from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 
 
 def _encrypt(plaintext: str, secret: str) -> str:

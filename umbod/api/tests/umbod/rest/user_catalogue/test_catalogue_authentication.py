@@ -1,4 +1,3 @@
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,12 +11,8 @@ from umbod.rest.main import create_app
     ("local", "oidc", "development", 401),
 ])
 def test_tokenless_catalogue_simulation_is_limited_to_local_development(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     profile: str, auth: str, environment: str, expected: int,
 ) -> None:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     settings = AppConfig(
         runtime={"profile": profile, "auth": auth},
         rest={"metrics_enabled": False},
@@ -25,7 +20,7 @@ def test_tokenless_catalogue_simulation_is_limited_to_local_development(
         admin_authentication={"mode": "simulation", "environment": environment},
         personal_connections={"enabled": False},
     )
-    with TestClient(create_app(settings, [])) as client:
+    with TestClient(create_app(settings)) as client:
         response = client.get("/api/me/connectors")
         assert response.status_code == expected
         assert response.headers["cache-control"] == "no-store"

@@ -17,7 +17,7 @@ from umbod.core.capabilities import (
 def _capability(operation_name: str = "forecast") -> NormalizedCapability:
     return NormalizedCapability(
         identity=CapabilityIdentity(
-            connector_kind="native",
+            connector_kind="sdk",
             connector_id="weather",
             capability_kind="tool",
             capability_key=operation_name,

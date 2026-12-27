@@ -3,7 +3,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from time import time
 
 import jwt
@@ -62,10 +61,7 @@ class ActivityApi:
 
 
 @pytest.fixture
-def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
@@ -120,7 +116,7 @@ def _mounted_activity_api(
 ) -> Iterator[ActivityApi]:
     verifier = _verifier(signing_key)
     root = create_app_with_shared_persistence(
-        persistence, analytics, create_rest_metrics_recorder(), settings, (),
+        persistence, analytics, create_rest_metrics_recorder(), settings,
         admin_verifier=verifier, user_verifier=verifier,
     )
     personal = next(route.app for route in root.routes if isinstance(route, Mount) and route.path == "/api/me")

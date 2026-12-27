@@ -11,9 +11,9 @@ from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import Connecto
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage_adapters import PersistedConnectorOAuthStorage
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.downstream_mcp_aggregates import AggregateHarness, command as aggregate_command, database_harness
+from tests.support.downstream_mcp_aggregates import AggregateHarness, command as aggregate_command, database_harness, published_prefix_command
 from umbod.core.activation import ActivationStatus, CapabilityRef
-from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError
+from umbod.core.capabilities.tools.names import PublicToolNameConflictError
 from umbod.core.connectors.downstream_mcp.catalog.lifecycle import DownstreamConnectorCatalogLifecycle
 from umbod.core.connectors.downstream_mcp.errors import ObsoleteDownstreamCatalogError, PersonalDiscoveryUnavailableError
 from umbod.core.connectors.downstream_mcp.management.queries import DownstreamConnectorQueries
@@ -50,14 +50,10 @@ class Discovery:
     def __init__(self, result: DiscoveryResult) -> None:
         self.result = result
         self.calls: list[DiscoverDownstreamTools] = []
-        self.native: tuple[PublicToolIdentity, ...] = ()
 
     async def discover(self, command: DiscoverDownstreamTools) -> DiscoveryResult:
         self.calls.append(command)
         return self.result
-
-    async def identities(self) -> tuple[PublicToolIdentity, ...]:
-        return self.native
 
 
 def _success(*names: str) -> DiscoverySucceeded:
@@ -83,7 +79,7 @@ def _lifecycle(harness: AggregateHarness, discovery: Discovery) -> DownstreamCon
     queries = DownstreamConnectorQueries(
         harness.definitions, harness.credentials, harness.catalogs, harness.health, harness.publishing,
     )
-    return DownstreamConnectorCatalogLifecycle(discovery, harness.unit_of_work, queries, discovery)
+    return DownstreamConnectorCatalogLifecycle(discovery, harness.unit_of_work, queries)
 
 
 @pytest.mark.parametrize("competing_sign_in", ["none", "replace", "restore"])
@@ -228,9 +224,8 @@ async def test_published_name_collision_rejects_candidate_without_event(harness:
     await harness.unit_of_work.create(command)
     await harness.publishing.publish_connector("alpha")
     discovery = Discovery(_success("search"))
-    discovery.native = (PublicToolIdentity(
-        connector_id="other", tool_name_prefix=command.definition.tool_name_prefix, operation_name="search",
-    ),)
+    await harness.unit_of_work.create(published_prefix_command("other", command.definition.tool_name_prefix))
+    await harness.publishing.publish_connector("other")
     events = await harness.events.list_after(0, 100)
     with pytest.raises(PublicToolNameConflictError):
         await _lifecycle(harness, discovery).refresh_preserving_activation("alpha")

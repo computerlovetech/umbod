@@ -1,7 +1,9 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
 
+from umbod.core.identity.sdk import managed_id_from_permission_id
 from umbod.core.tool_exposure import Exposure, ExposureMode, ProviderExposure
 from umbod.proxies import Model
 from umbod.core.capabilities.domain import CapabilityKind, ReadOnlyHint
@@ -41,6 +43,11 @@ class ConnectorToolRef:
 class AssignableConnectorPermissionTarget:
     connector_id: str
     display_name: str
+
+
+@dataclass(frozen=True)
+class DirectOnlyConnectorTarget(AssignableConnectorPermissionTarget):
+    pass
 
 
 @dataclass(frozen=True)
@@ -92,6 +99,21 @@ class ConnectorPermissionUpdate:
     permission_status: PermissionStatus
 
 
+def supports_connector_grant(connector_id: str) -> bool:
+    try:
+        managed_id_from_permission_id(connector_id)
+    except ValueError:
+        return True
+    return False
+
+
+def contains_managed_connector_grant(updates: Iterable[ConnectorPermissionUpdate]) -> bool:
+    return any(
+        item.permission_status == "enabled" and not supports_connector_grant(item.connector_id)
+        for item in updates
+    )
+
+
 @dataclass(frozen=True)
 class CapabilityPermissionUpdate:
     capability: ConnectorCapabilityRef
@@ -128,9 +150,11 @@ class ConnectorPermissionPatch:
 class GrantTargetSnapshot:
     connector_ids: frozenset[str]
     downstream_revisions: dict[str, int]
+    managed_revisions: dict[str, str]
 
 
 class ConnectorPermissionPatchFailure(StrEnum):
+    UNSUPPORTED_RESOURCE_KIND = "unsupported_resource_kind"
     INVALID_PROVIDER_KEY = "invalid_provider_key"
     DIRECT_TOOLS_REQUIRED = "direct_tools_required"
     EXPOSURE_REVISION_CONFLICT = "tool_exposure_revision_conflict"

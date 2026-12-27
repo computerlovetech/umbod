@@ -148,11 +148,8 @@ async def test_import_ignores_unverifiable_observations(tmp_path: Path, invalidi
 
 @pytest.mark.asyncio
 async def test_startup_imports_expired_observations_before_narrower_rediscovery(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     path = tmp_path / "legacy.sqlite"
     secret = "catalogue-test-secret"
     cipher = AuthenticatedTextCipher(secret)
@@ -164,7 +161,7 @@ async def test_startup_imports_expired_observations_before_narrower_rediscovery(
         personal_connections={"enabled": True, "identity_namespace": "test:trusted"},
     )
     runtime = create_sqlite_runtime(path)
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = create_app_with_dependency_factories(factories)
     catalogue = Query(NoFilter(), AllFields(), Unordered())
     async with app.router.lifespan_context(app):

@@ -2,10 +2,9 @@ import json
 
 import pytest
 from fastmcp import Client
-from fastmcp.exceptions import ToolError
 
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject
-from umbod.mcp.agent_behaviour.reservations import ensure_connector_tool_name_available
+from umbod.mcp.agent_behaviour.reservations import connector_tool_name_available
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
 
 from .conftest import DiagnosticMcp
@@ -65,7 +64,7 @@ async def test_ineligible_discovery_and_direct_access_fail_closed(diagnostic_mcp
     ("connector", "get_setup_status"), ("external", "connector_get_setup_status"),
     ("report", "diagnostic"), ("external", "report_diagnostic"),
     ("filesystem", "browse"), ("external", "filesystem_browse"),
+    ("external", "sdk.mail.read.0123456789abcdef"), ("external", "sdk-upload." + "a" * 64),
 ])
 def test_connector_name_collision_is_reserved_in_flat_and_scoped_forms(prefix: str, operation: str) -> None:
-    with pytest.raises(ToolError, match="public_tool_name_conflict"):
-        ensure_connector_tool_name_available(prefix, operation, additional_reserved_names=frozenset())
+    assert not connector_tool_name_available(prefix, operation, additional_reserved_names=frozenset())

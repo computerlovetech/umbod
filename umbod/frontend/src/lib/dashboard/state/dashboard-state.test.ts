@@ -45,13 +45,19 @@ describe('dashboard controller contract', () => {
     expect(state.selectedConnector).toEqual(sharedConnector);
   });
 
-  test('portable selection survives a catalogue refresh with its permission identity', async (): Promise<void> => {
-    const portable = { ...sharedConnector, kind: 'portable' as const, connector_id: 'portable:4937f0f3-b5a3-4ee0-a02f-4efb01ceeec3' };
-    const { state } = setup({ ...catalogue, connectors: [sharedConnector, portable] });
-    await state.initialize(`portable:${portable.connector_id}`);
-    expect(state.selectedConnector).toEqual(portable);
+  test('tool-less SDK selection survives a catalogue refresh with its permission identity', async (): Promise<void> => {
+    const sdk = {
+      ...sharedConnector, kind: 'sdk' as const, connector_id: 'sdk:4937f0f3-b5a3-4ee0-a02f-4efb01ceeec3',
+      capabilities: [
+        { kind: 'prompt' as const, key: 'summary', name: 'Summary', description: 'Summarize' },
+        { kind: 'resource_template' as const, key: 'docs://index/{page}', name: 'Page', description: 'Read page' }
+      ]
+    };
+    const { state } = setup({ ...catalogue, connectors: [sharedConnector, sdk] });
+    await state.initialize(`sdk:${sdk.connector_id}`);
+    expect(state.selectedConnector).toEqual(sdk);
     await state.loadCatalogue();
-    expect(state.selectedConnector).toEqual(portable);
+    expect(state.selectedConnector).toEqual(sdk);
   });
 
   test('an unavailable recovery target is not selected when later granted', async (): Promise<void> => {
@@ -77,13 +83,13 @@ describe('dashboard controller contract', () => {
   });
 
   test('connector kinds distinguish colliding IDs without changing catalogue order', async (): Promise<void> => {
-    const native = { ...sharedConnector, kind: 'native' as const };
-    const { state } = setup({ ...catalogue, connectors: [sharedConnector, native] });
+    const sdk = { ...sharedConnector, kind: 'sdk' as const };
+    const { state } = setup({ ...catalogue, connectors: [sharedConnector, sdk] });
     await state.loadCatalogue();
-    state.selectConnector('native:shared');
-    expect(state.selectedId).toBe('native:shared');
-    expect(state.selectedConnector).toEqual(native);
-    expect(state.connectors).toEqual([sharedConnector, native]);
+    state.selectConnector('sdk:shared');
+    expect(state.selectedId).toBe('sdk:shared');
+    expect(state.selectedConnector).toEqual(sdk);
+    expect(state.connectors).toEqual([sharedConnector, sdk]);
     state.selectConnector('downstream_mcp:shared');
     expect(state.selectedConnector).toEqual(sharedConnector);
   });

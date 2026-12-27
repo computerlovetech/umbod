@@ -1,9 +1,7 @@
 from collections.abc import Sequence
 from contextlib import nullcontext
-from pathlib import Path
 from typing import Any, cast
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -29,13 +27,6 @@ from umbod.rest.connectors.downstream_mcp.dependencies import (
 )
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
-
-
-@pytest.fixture(autouse=True)
-def connector_availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    path = tmp_path / "connector-availability.json"
-    path.write_text('{"connectors": []}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(path))
 
 
 def scripted_probe(
@@ -72,7 +63,7 @@ def downstream_client(
         admin_authentication={"mode": "simulation", "simulated_admin": admin},
         rest={"metrics_enabled": False},
     )
-    app = create_app(settings=settings, connector_registrations=[])
+    app = create_app(settings=settings)
     install_probe(
         app, scripted_probe(validation_results, canonical_endpoint_url, capabilities)
     )

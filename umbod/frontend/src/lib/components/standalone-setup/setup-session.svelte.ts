@@ -1,5 +1,5 @@
-import { hasSetupTargets } from '#lib/admin/portable-connectors/domain/portable-setup.js';
-import { ConfigurationDraft, type RuntimeField } from '#lib/components/domains/connectors/portable/configuration-draft.js';
+import { hasSetupTargets } from '#lib/admin/sdk-connectors/domain/sdk-setup.js';
+import { ConfigurationDraft, type RuntimeField } from '#lib/components/domains/connectors/sdk/configuration-draft.js';
 import type { Action, Pin, Proposal, Request, Response, SetupHost } from './setup-host.js';
 
 type Publication = 'ready' | 'publishing' | 'published' | 'rejected' | 'unknown';
@@ -41,7 +41,7 @@ export class SetupSession {
   };
 
   check = async (): Promise<void> => {
-    if (!this.request.portable) {
+    if (!this.request.sdk) {
       this.#phase = 'handoff';
       return;
     }
@@ -52,7 +52,7 @@ export class SetupSession {
       this.accept(result);
       return;
     }
-    if (this.#proposal && !this.matches(result)) {
+    if (this.#proposal && (!this.matches(result) || this.#proposal.published !== result.published)) {
       this.#phase = 'closed';
       return;
     }
@@ -94,7 +94,8 @@ export class SetupSession {
   private accept(result: Response | undefined): void {
     if (result?.status === 'ready') {
       if (!this.#proposal) this.#phase = 'finished';
-      else this.#phase = this.matches(result) ? 'publication' : 'closed';
+      else if (!this.matches(result)) this.#phase = 'closed';
+      else this.#phase = result.published || this.#proposal.published ? 'finished' : 'publication';
     } else {
       this.#phase = result?.status === 'needs_attention' ? 'closed' : 'unconfirmed';
     }

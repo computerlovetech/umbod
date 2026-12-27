@@ -11,10 +11,10 @@ from umbod.core.capabilities.descriptions.stores.schema import (
     CapabilityDescriptionOverrideRecord,
 )
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
-from umbod.core.configuration.persistence.stores.schema import (
-    CONNECTOR_CONFIGURATION_TABLE,
-    ConnectorConfigurationKey,
-    ConnectorConfigurationRecord,
+from umbod.core.connectors.downstream_mcp.stores.schema import (
+    CONNECTOR_CREDENTIAL_TABLE,
+    ConnectorCredentialKey,
+    ConnectorCredentialRecord,
 )
 from umbod.core.invocation.policy_store import (
     CONNECTOR_INVOCATION_POLICY_TABLE,
@@ -41,12 +41,12 @@ from umbod.core.persistence import (
 
 
 Records = tuple[
-    ConnectorConfigurationRecord,
+    ConnectorCredentialRecord,
     ConnectorInvocationPolicyRow,
     CapabilityDescriptionOverrideRecord,
 ]
 StoredRecords = tuple[
-    set[ConnectorConfigurationRecord],
+    set[ConnectorCredentialRecord],
     set[ConnectorInvocationPolicyRow],
     set[CapabilityDescriptionOverrideRecord],
 ]
@@ -57,17 +57,16 @@ UPDATED_JSON = r'{"secret":"updated-canary-95b7","label":"雪 ☃","escaped":"\\
 
 def _initial_records(connector_id: str) -> Records:
     return (
-        ConnectorConfigurationRecord(
+        ConnectorCredentialRecord(
             connector_id=connector_id,
-            ciphertext=AuthenticatedTextCipher(SECRET).encrypt(INITIAL_JSON),
-            updated_at="2026-01-02T03:04:05.123456+00:00",
+            document=AuthenticatedTextCipher(SECRET).encrypt(INITIAL_JSON),
         ),
         ConnectorInvocationPolicyRow(
-            connector_kind="native", connector_id=connector_id,
+            connector_kind="downstream_mcp", connector_id=connector_id,
             operation_name="shared-operation", mode="ask", revision=1,
         ),
         CapabilityDescriptionOverrideRecord(
-            connector_id=connector_id, connector_kind="native", state="overridden",
+            connector_id=connector_id, connector_kind="downstream_mcp", state="overridden",
             description='Initial 雪\n"quoted" \\path', revision=1,
         ),
     )
@@ -76,7 +75,7 @@ def _initial_records(connector_id: str) -> Records:
 async def _insert_records(session: DatabaseSession, records: Records) -> tuple[bool, bool, bool]:
     configuration, policy, description = records
     return (
-        await session.insert(CONNECTOR_CONFIGURATION_TABLE, InsertCommand(row=configuration)),
+        await session.insert(CONNECTOR_CREDENTIAL_TABLE, InsertCommand(row=configuration)),
         await session.insert(CONNECTOR_INVOCATION_POLICY_TABLE, InsertCommand(row=policy)),
         await session.insert(CAPABILITY_DESCRIPTION_OVERRIDE_TABLE, InsertCommand(row=description)),
     )
@@ -85,9 +84,9 @@ async def _insert_records(session: DatabaseSession, records: Records) -> tuple[b
 async def _upsert_records(session: DatabaseSession, records: Records) -> None:
     configuration, policy, description = records
     await session.upsert(
-        CONNECTOR_CONFIGURATION_TABLE,
+        CONNECTOR_CREDENTIAL_TABLE,
         UpsertCommand(
-            key=ConnectorConfigurationKey(connector_id=configuration.connector_id),
+            key=ConnectorCredentialKey(connector_id=configuration.connector_id),
             row=configuration,
         ),
     )
@@ -113,7 +112,7 @@ async def _upsert_records(session: DatabaseSession, records: Records) -> None:
 async def _read_records(database: Database) -> StoredRecords:
     async with database.read_session() as session:
         configurations = await session.find_many(
-            CONNECTOR_CONFIGURATION_TABLE, Query(NoFilter(), AllFields(), Unordered()),
+            CONNECTOR_CREDENTIAL_TABLE, Query(NoFilter(), AllFields(), Unordered()),
         )
         policies = await session.find_many(
             CONNECTOR_INVOCATION_POLICY_TABLE, Query(NoFilter(), AllFields(), Unordered()),
@@ -137,8 +136,7 @@ async def test_sqlite_configuration_record_updates_survive_runtime_recreation(
     neighbor = _initial_records("neighbor")
     updated = (
         initial[0].model_copy(update={
-            "ciphertext": AuthenticatedTextCipher(SECRET).encrypt(UPDATED_JSON),
-            "updated_at": "2026-02-03T04:05:06.654321+00:00",
+            "document": AuthenticatedTextCipher(SECRET).encrypt(UPDATED_JSON),
         }),
         initial[1].model_copy(update={"mode": "direct", "revision": 2}),
         initial[2].model_copy(update={"state": state, "description": description, "revision": 2}),
@@ -165,13 +163,13 @@ async def test_sqlite_configuration_record_updates_survive_runtime_recreation(
     )
     restored_configurations = {row.connector_id: row for row in restored[0]}
     cipher = AuthenticatedTextCipher(SECRET)
-    assert cipher.decrypt(restored_configurations["target"].ciphertext) == UPDATED_JSON
-    assert cipher.decrypt(restored_configurations["neighbor"].ciphertext) == INITIAL_JSON
+    assert cipher.decrypt(restored_configurations["target"].document) == UPDATED_JSON
+    assert cipher.decrypt(restored_configurations["neighbor"].document) == INITIAL_JSON
 
     with closing(sqlite3.connect(path)) as connection, connection:
         raw_configurations = connection.execute(
-            "SELECT connector_id, ciphertext, typeof(ciphertext), updated_at "
-            "FROM connector_configurations ORDER BY connector_id"
+            "SELECT connector_id, document, typeof(document) "
+            "FROM downstream_mcp_connector_credentials ORDER BY connector_id"
         ).fetchall()
         raw_policies = connection.execute(
             "SELECT connector_id, connector_kind, operation_name, mode, revision, typeof(revision) "
@@ -183,7 +181,7 @@ async def test_sqlite_configuration_record_updates_survive_runtime_recreation(
             "ORDER BY connector_id"
         ).fetchall()
     assert raw_configurations == [
-        (row.connector_id, row.ciphertext, "text", row.updated_at)
+        (row.connector_id, row.document, "text")
         for row in (neighbor[0], updated[0])
     ]
     assert raw_policies == [
@@ -191,8 +189,8 @@ async def test_sqlite_configuration_record_updates_survive_runtime_recreation(
         for row in (neighbor[1], updated[1])
     ]
     assert raw_descriptions == [
-        (neighbor[2].connector_id, "native", "overridden", neighbor[2].description, "text", 1, "integer"),
-        ("target", "native", state, description if state == "overridden" else None,
+        (neighbor[2].connector_id, "downstream_mcp", "overridden", neighbor[2].description, "text", 1, "integer"),
+        ("target", "downstream_mcp", state, description if state == "overridden" else None,
          "text" if state == "overridden" else "null", 2, "integer"),
     ]
     database_bytes = path.read_bytes()
@@ -209,8 +207,7 @@ async def test_sqlite_late_event_insert_failure_rolls_back_configuration_records
     initial = _initial_records("target")
     updated = (
         initial[0].model_copy(update={
-            "ciphertext": AuthenticatedTextCipher(SECRET).encrypt(UPDATED_JSON),
-            "updated_at": "2026-02-03T04:05:06.654321+00:00",
+            "document": AuthenticatedTextCipher(SECRET).encrypt(UPDATED_JSON),
         }),
         initial[1].model_copy(update={"mode": "direct", "revision": 2}),
         initial[2].model_copy(update={"description": "Updated 雪", "revision": 2}),

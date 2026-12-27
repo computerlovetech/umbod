@@ -1,3 +1,7 @@
+{{- $selection := "" }}
+{{- if hasKey .Values "installedConnectors" }}
+{{- $selection = include "umbod.installedConnectors" . | replace "$" "$$" }}
+{{- end }}
 {{- $replicas := toJson .Values.core.replicaCount }}
 {{- if not (regexMatch "^[1-9][0-9]*$" $replicas) }}
 {{- fail "core.replicaCount must be a positive integer" }}
@@ -54,7 +58,6 @@ spec:
       annotations:
         umbod.io/file-content: {{ include "umbod.contentIdentity" . | quote }}
         umbod.io/application-database: {{ include "umbod.databaseIdentity" . | quote }}
-        checksum/connector-availability: {{ include (print $.Template.BasePath "/connector-availability-configmap.yaml") . | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -76,34 +79,6 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       initContainers:
-      {{- if .Values.plugins.image.repository }}
-        - name: connector-plugins
-          image: "{{ .Values.plugins.image.repository }}:{{ .Values.plugins.image.tag }}"
-          imagePullPolicy: {{ .Values.plugins.image.pullPolicy }}
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          resources:
-            {{- toYaml .Values.plugins.resources | nindent 12 }}
-          volumeMounts:
-            - name: connector-plugins
-              mountPath: /plugins
-        - name: validate-connector-plugins
-          image: "{{ .Values.core.image.repository }}:{{ .Values.core.image.tag }}"
-          imagePullPolicy: {{ .Values.core.image.pullPolicy }}
-          command: ["umbod", "connectors", "validate", "--plugin-path", "/plugins"]
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          resources:
-            {{- toYaml .Values.plugins.resources | nindent 12 }}
-          volumeMounts:
-            - name: connector-plugins
-              mountPath: /plugins
-              readOnly: true
-      {{- end }}
         {{- include "umbod.databaseMigration" . | nindent 8 }}
       containers:
         {{- range $name := list "api" "mcp" }}
@@ -134,9 +109,9 @@ spec:
               protocol: TCP
             {{- end }}
           env:
-            {{- if $.Values.plugins.image.repository }}
-            - name: PYTHONPATH
-              value: /plugins
+            {{- if $selection }}
+            - name: UMBOD_INSTALLED_CONNECTORS
+              value: {{ $selection | quote }}
             {{- end }}
             - name: UMBOD_PROFILE
               value: {{ $.Values.config.profile | quote }}
@@ -202,8 +177,6 @@ spec:
               value: {{ $.Values.config.authentication.oidc.issuerUrl | quote }}
             - name: UMBOD_OIDC_REQUIRED_SCOPES
               value: {{ $.Values.config.authentication.oidc.requiredScopes | quote }}
-            - name: UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH
-              value: {{ $.Values.plugins.deploymentConfigurationPath | quote }}
             {{- if eq $name "api" }}
             - name: UMBOD_OTLP_ENABLED
               value: {{ $.Values.telemetry.enabled | quote }}
@@ -239,6 +212,9 @@ spec:
             {{- end }}
             {{- range $key, $value := $container.env }}
             {{- $setting := upper $key }}
+            {{- if has $setting (list "UMBOD_INSTALLED_CONNECTORS" "PYTHONPATH" "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH") }}
+            {{- fail (printf "Connector delivery cannot be overridden through core.%s.env.%s" $name $key) }}
+            {{- end }}
             {{- if eq $setting "FASTMCP_STATELESS_HTTP" }}
             {{- fail (printf "core.replicaCount controls MCP session handling; remove core.%s.env.%s" $name $key) }}
             {{- end }}
@@ -290,15 +266,6 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /app/data
-            - name: connector-availability
-              mountPath: {{ $.Values.plugins.deploymentConfigurationPath | quote }}
-              subPath: connector-deployment-availability.json
-              readOnly: true
-            {{- if $.Values.plugins.image.repository }}
-            - name: connector-plugins
-              mountPath: /plugins
-              readOnly: true
-            {{- end }}
         {{- end }}
       volumes:
         - name: data
@@ -308,13 +275,6 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
-        - name: connector-availability
-          configMap:
-            name: {{ include "umbod.fullname" . }}-connector-availability
-        {{- if .Values.plugins.image.repository }}
-        - name: connector-plugins
-          emptyDir: {}
-        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

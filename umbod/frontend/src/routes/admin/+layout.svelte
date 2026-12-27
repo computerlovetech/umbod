@@ -8,6 +8,6 @@
   const presentation = $derived(adminShellPresentation(page.url.pathname));
 </script>
 
-<AdminShell {...presentation} accountIdentity={data.accountIdentity} pathname={page.url.pathname}>
+<AdminShell {...presentation} contentWidth="wide" accountIdentity={data.accountIdentity} pathname={page.url.pathname}>
   {@render children()}
 </AdminShell>

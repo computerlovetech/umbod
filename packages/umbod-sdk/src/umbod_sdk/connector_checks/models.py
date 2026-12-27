@@ -1,19 +1,16 @@
-from pydantic import BaseModel, ConfigDict
+from dataclasses import dataclass
+
+from umbod_sdk.connector_sources.descriptor import SourceDeclaration
 
 
-class MetadataRequest(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    project_directory: str
-
-
-class MetadataContent(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    text: str
+@dataclass(frozen=True, slots=True)
+class ProjectSource:
+    declaration: SourceDeclaration
+    files: dict[str, str]
 
 
-class CheckResult(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    entry_names: tuple[str, ...]
+@dataclass(frozen=True, slots=True)
+class ProjectContents:
+    metadata: bytes
+    descriptor: bytes
+    sources: tuple[ProjectSource, ...]

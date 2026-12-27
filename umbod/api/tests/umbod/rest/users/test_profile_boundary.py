@@ -2,7 +2,6 @@ import json
 import urllib.request
 from collections.abc import Iterator
 from io import BytesIO
-from pathlib import Path
 from time import time
 
 import jwt
@@ -20,13 +19,8 @@ KEY_ID = "profile-boundary-signing-key"
 
 @pytest.fixture
 def client(
-    signing_key: rsa.RSAPrivateKey, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    signing_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
-    availability = tmp_path / "availability.json"
-    availability.write_text(json.dumps({"connectors": []}), encoding="utf-8")
-    monkeypatch.setenv(
-        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability)
-    )
     key = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(signing_key.public_key()))
     key["kid"] = KEY_ID
     jwks = json.dumps({"keys": [key]}).encode("utf-8")
@@ -58,7 +52,7 @@ def client(
             "picture_claim": "avatar",
         },
     )
-    with TestClient(create_app(config, [])) as transport:
+    with TestClient(create_app(config)) as transport:
         yield transport
 
 

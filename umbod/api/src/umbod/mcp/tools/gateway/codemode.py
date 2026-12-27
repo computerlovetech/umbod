@@ -7,7 +7,7 @@ from fastmcp.tools import ToolResult
 from pydantic import Field
 
 from umbod.mcp.authorization import agent_platform_tool_auth
-from umbod.mcp.connectors.native.approval import codemode_invocation_scope
+from umbod.mcp.connectors.approval import codemode_invocation_scope
 from umbod.mcp.tools.gateway.sandbox import (
     FastMcpMontyCodeModeAdapter,
 )
@@ -34,8 +34,9 @@ CODEMODE_EXECUTE_DESCRIPTION = (
     "Execute sandboxed Python using accessible connector tools. "
     "Before writing code, use search_tools to "
     "discover required tool names and schemas unless they were already returned in this conversation. Use "
-    "code_function_name as the Python function when present and pass the tool input as a dictionary "
-    "using the arguments keyword. Otherwise, use the returned tool_name as the function. Always "
+    "code_function_name as the Python function when present, otherwise use tool_name. Pass inputs as "
+    "keyword arguments, use **mapping for keys that are not Python identifiers or are reserved words, "
+    "and call with no arguments for empty inputs. Always "
     "follow each input_schema. Search again when a required "
     "capability or argument is unclear."
 )

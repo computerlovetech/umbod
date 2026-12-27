@@ -1,16 +1,12 @@
 import { createContext } from 'svelte';
 
-import { isPortableRow, type ExistingSetupKind, type PortableConnectorRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
-
-export type ConnectorSetupKind = UnifiedConnectorKind;
+import { isSdkRow, type SdkConnectorRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
 
 type ConnectorSetupEntry = {
-  nativeAvailable: () => boolean;
-  nativeUnavailable: () => boolean;
   disabled: () => boolean;
 } & (
-  | { kind: ExistingSetupKind; create: (trigger: HTMLButtonElement, setupId?: string) => void }
-  | { kind: 'portable'; selectedConnectorId: string | undefined; configureSelected: () => boolean }
+  | { kind: 'mcp'; create: (trigger: HTMLButtonElement, setupId?: string) => void }
+  | { kind: 'sdk'; selectedConnectorId: string | undefined; items: () => readonly SdkConnectorRow[]; configureSelected: () => boolean }
 );
 
 export const [getAddConnector, provideAddConnector] = createContext<AddConnectorState>();
@@ -19,20 +15,20 @@ export class AddConnectorState {
   #entry = $state.raw<ConnectorSetupEntry>();
   #open = $state(false);
   #handingOff = $state(false);
-  #kind = $state<ConnectorSetupKind>();
-  #choosingPortable = $state(false);
+  #kind = $state<UnifiedConnectorKind>();
+  #choosingSdk = $state(false);
   #trigger: HTMLButtonElement | undefined;
 
   get open(): boolean { return this.#open; }
   get handingOff(): boolean { return this.#handingOff; }
-  get kind(): ConnectorSetupKind | undefined { return this.#kind; }
+  get kind(): UnifiedConnectorKind | undefined { return this.#kind; }
   get trigger(): HTMLButtonElement | undefined { return this.#trigger; }
-  get choosingPortable(): boolean { return this.#choosingPortable; }
+  get choosingSdk(): boolean { return this.#choosingSdk; }
 
   get entry(): ConnectorSetupEntry | undefined { return this.#entry; }
 
-  availablePortableRows(inventory: readonly UnifiedConnectorRow[]): readonly PortableConnectorRow[] {
-    return inventory.filter(isPortableRow).filter((row) => !row.configured);
+  sdkRows(inventory: readonly UnifiedConnectorRow[]): readonly SdkConnectorRow[] {
+    return this.#entry?.kind === 'sdk' ? this.#entry.items() : inventory.filter(isSdkRow);
   }
 
   registerSetup = (entry: ConnectorSetupEntry): (() => void) => {
@@ -47,26 +43,26 @@ export class AddConnectorState {
 
   show = (): void => {
     this.#kind = undefined;
-    this.#choosingPortable = false;
+    this.#choosingSdk = false;
     this.#open = true;
   };
 
-  select = (kind: ConnectorSetupKind): void => {
+  select = (kind: UnifiedConnectorKind): void => {
     this.#kind = kind;
   };
 
-  reopen = (kind: ConnectorSetupKind): void => {
+  reopen = (kind: UnifiedConnectorKind): void => {
     this.select(kind);
-    this.#choosingPortable = false;
+    this.#choosingSdk = false;
     this.#open = true;
   };
 
-  choosePortable = (): void => {
-    this.#choosingPortable = true;
+  chooseSdk = (): void => {
+    this.#choosingSdk = true;
   };
 
   backToType = (): void => {
-    this.#choosingPortable = false;
+    this.#choosingSdk = false;
   };
 
   beginHandoff(): void {

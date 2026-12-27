@@ -16,8 +16,8 @@ const outcomes = {
 
 export const rejections = {
   provider_group_mappings_revision_conflict: 'Provider group mappings changed.',
-  portable_connector_not_found: 'This portable connector no longer exists.',
-  portable_binding_changed: 'The active revision or HTTP binding changed.',
+  sdk_connector_not_found: 'This SDK connector no longer exists.',
+  sdk_binding_changed: 'The active revision or HTTP binding changed.',
   skill_source_not_found: 'This skill source no longer exists.',
   skill_source_changed: 'The skill source, preview, publication or grants changed.',
   skill_source_deletion_unavailable: 'Skill source deletion is unavailable right now.',
@@ -61,7 +61,7 @@ const outcomesByOperation = {
     indeterminate: 'Reset could not be verified. Inspect the mappings before making another request.'
   },
   delete_connector: outcomes,
-  delete_portable_target_binding: {
+  delete_sdk_target_binding: {
     ...outcomes,
     completed: 'HTTP binding permanently deleted.',
     stale: 'The HTTP binding changed. Inspect the connector and start a new request.'

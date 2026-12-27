@@ -224,16 +224,16 @@ describe('downstream MCP connector administration', () => {
     try {
       browser.document.body.innerHTML = render(DownstreamMcpWorkspace, { props: {
         connectors: [], state, unavailableKinds: ['mcp'], unifiedRows: [
-          { kind: 'portable', id: 'shared', name: 'Zeta', description: 'Records', configured: true },
-          { kind: 'native', id: 'shared', name: 'Alpha', status: 'Published' }
+          { kind: 'sdk', id: 'shared', name: 'Zeta', description: 'Records', configured: true, ready: false, status: 'draft', availableActions: ['configure'] },
+          { kind: 'sdk', id: 'second', name: 'Alpha', description: 'Calendar', configured: true, ready: true, status: 'published', availableActions: ['configure'] }
         ]
       } }).body;
       const sidebar = browser.document.querySelector('ul[aria-label="Connectors"]');
       expect(sidebar?.querySelectorAll('a')).toHaveLength(2);
       const links = Array.from(sidebar?.querySelectorAll('a') ?? []);
       expect(links.map((link) => link.getAttribute('href'))).toEqual([
-        '/admin/connectors?connector=shared&capability=tools',
-        '/admin/portable-connectors?connector=shared&capability=tools'
+        '/admin/sdk-connectors?connector=second&capability=tools',
+        '/admin/sdk-connectors?connector=shared&capability=tools'
       ]);
       expect(browser.document.body.textContent).toContain('Could not load connectors: MCP.');
       expect(browser.document.querySelector('[aria-label="Selected MCP connector detail"]')?.textContent?.trim()).toBe('');

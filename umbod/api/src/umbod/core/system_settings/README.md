@@ -14,5 +14,5 @@ description: Instance-wide settings management, provider group mappings, and eff
 - [provider_exposure.py](./provider_exposure.py) — Projects the deployment mode onto revisioned group overrides and publishes changes to running workers.
 - [registry.py](./registry.py) — Registered key bindings, supported actions, namespace revisions, and conditional sparse edits.
 - [schema.py](./schema.py) — Backend-neutral singleton schema and settings codec.
-- [service.py](./service.py) — Administrator management and precedence for portable authoring, filesystem access, and deletion approval.
+- [service.py](./service.py) — Administrator management and precedence for SDK authoring, filesystem access, and deletion approval.
 - [store.py](./store.py) — Singleton reads and serialized compare-and-apply transactions.

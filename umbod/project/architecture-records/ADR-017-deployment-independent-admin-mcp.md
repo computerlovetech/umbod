@@ -22,7 +22,7 @@ Follow [ADR-021](ADR-021-human-interaction-priority-in-admin-mcp.md) when choosi
 
 ## Context and rationale
 
-The original [composition](../../api/src/umbod/mcp/administrator/composition.py) registered connector setup only for packaged Local with a particular OAuth provider and selected a different portable submission response. A single registration path lets each tool be defined once without requiring every host to opt in separately.
+The original [composition](../../api/src/umbod/mcp/administrator/composition.py) registered connector setup only for packaged Local with a particular OAuth provider and selected a different SDK submission response. A single registration path lets each tool be defined once without requiring every host to opt in separately.
 
 ## Alternatives considered
 

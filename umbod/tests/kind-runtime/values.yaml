@@ -1,7 +1,6 @@
 core:
   api:
     env:
-      UMBOD_OTLP_ALLOW_UNAUTHENTICATED: "true"
       UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED: "true"
       UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS: "true"
       UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE: "test:kind-personal-catalogue"
@@ -26,10 +25,9 @@ config:
   authorization:
     adminMembershipClaim: groups
     mcpPermissionClaim: groups
-plugins:
-  availableConnectorIds:
-    - test
-  image:
-    repository: umbod-kind-test-connector
-    tag: ci
-    pullPolicy: Never
+installedConnectors:
+  generation: 1
+  packages:
+    - name: kind-echo
+      dist_info: /opt/umbod-connectors/kind-echo/kind_echo-1.0.dist-info
+      directories: [echo]

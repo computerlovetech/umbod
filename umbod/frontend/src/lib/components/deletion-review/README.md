@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Administrator deletion review
-description: Administrator confirmation for resource deletion, portable HTTP binding removal and provider group mapping reset.
+description: Administrator confirmation for resource deletion, SDK HTTP binding removal and provider group mapping reset.
 ---
 
 # Files
