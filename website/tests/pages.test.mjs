@@ -100,7 +100,7 @@ test('production build preserves routes, metadata, shared navigation and release
       assert.match(html, /kind create cluster/);
       for (const [, fragment] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes(`id="${fragment}"`), `missing anchor ${fragment}`);
     }
-    assert.match(pages[0], /Shared capabilities<br><span>for the agents you already use\.<\/span>/);
+    assert.match(pages[0], /Set up your<br><span>MCP servers once\.<\/span>/);
     for (const html of pages) {
       assert.match(html, /href="\/docs\/self-host\/install\/"/);
       assert.match(html, /href="\/docs\/use\/connectors\/"/);
@@ -160,7 +160,7 @@ async function verifyCloudflareRoutes(site) {
     const missing = await fetch(base + '/not-a-real-page');
     assert.equal(missing.status, 404, 'unknown routes must not silently serve the home page');
     const home = await fetch(base + '/');
-    assert.match(await home.text(), /Shared capabilities/);
+    assert.match(await home.text(), /MCP servers once\./);
   } finally {
     const exited = new Promise(resolve => worker.once('exit', resolve));
     if (worker.exitCode === null) { worker.kill('SIGTERM'); await exited; }
