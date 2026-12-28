@@ -6,7 +6,6 @@ from fastmcp.server.extensions import MethodBinding
 from fastmcp.utilities.pagination import CursorState
 from fastmcp_events import EventsExtension, ListEventsResult, WebhookDelivery
 from fastmcp_events.models import ListEventsParams, SubscribeEventsParams, UnsubscribeEventsParams
-from key_value.aio.protocols import AsyncKeyValue
 from mcp.server.context import ServerRequestContext
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS, RequestParams
@@ -55,10 +54,10 @@ def _parameters(binding: MethodBinding, context: EventContext) -> PydanticModel:
 
 class PublicEvents(EventsExtension):
     def __init__(
-        self, store: AsyncKeyValue, snapshots: McpCallerSnapshotMiddleware,
+        self, delivery: WebhookDelivery, snapshots: McpCallerSnapshotMiddleware,
         filesystem: FilesystemEvents, routed: RoutedEvents,
     ) -> None:
-        super().__init__(push=False, webhooks=WebhookDelivery(store=store))
+        super().__init__(push=False, webhooks=delivery)
         self._identity = SubscriberIdentity(snapshots)
         self._filesystem = filesystem
         self._routed = routed

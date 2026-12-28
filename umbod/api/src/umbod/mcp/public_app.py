@@ -32,13 +32,15 @@ from umbod.infrastructure import (
     open_sdk_tool_runtime,
 )
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from umbod.installed_startup import start_installed_connectors
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from key_value.aio.protocols import AsyncKeyValue
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.http_metadata import HttpMetadataStarlette
 from fastmcp import FastMCP
+from fastmcp_events import WebhookDelivery
 from fastmcp.server.auth import AuthContext
 from fastmcp.server.middleware import AuthMiddleware, Middleware
 from mcp.server.request_state import RequestStateSecurity
@@ -146,16 +148,23 @@ class GroupPermissionRuntime(Enum):
     UNCONFIGURED = "unconfigured"
 
 
+async def configured_mcp_connector_adapters(
+    settings: MCPAppSettings, persistence_runtime: PersistenceRuntime,
+) -> tuple[ConnectorCiphers, DownstreamClientFactory]:
+    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+    downstream_client_factory = await create_configured_downstream_client_factory(
+        settings, persistence_runtime.database, ciphers=ciphers,
+    )
+    return ciphers, downstream_client_factory
+
+
 async def build_mcp(
     settings: MCPAppSettings,
     auth_provider: MCPAuthProvider | None,
     persistence_runtime: PersistenceRuntime,
     group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None,
 ) -> FastMCP:
-    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-    downstream_client_factory = await create_configured_downstream_client_factory(
-        settings, persistence_runtime.database, ciphers=ciphers,
-    )
+    ciphers, downstream_client_factory = await configured_mcp_connector_adapters(settings, persistence_runtime)
     authentication = UnauthenticatedMcpTransport() if auth_provider is None else AuthenticatedMcpTransport(auth_provider)
     return await build_mcp_with_adapters(
         settings, authentication, persistence_runtime,
@@ -175,6 +184,29 @@ async def build_mcp_with_adapters(
     downstream_client_factory: DownstreamClientFactory,
     ciphers: ConnectorCiphers,
 ) -> FastMCP:
+    mcp, _ = await build_mcp_with_events(
+        settings, authentication, persistence_runtime, group_permission_runtime_state,
+        telemetry=telemetry, downstream_client_factory=downstream_client_factory,
+        ciphers=ciphers, delivery_factory=_webhook_delivery,
+    )
+    return mcp
+
+
+def _webhook_delivery(store: AsyncKeyValue) -> WebhookDelivery:
+    return WebhookDelivery(store=store)
+
+
+async def build_mcp_with_events(
+    settings: MCPAppSettings,
+    authentication: McpTransportAuthentication,
+    persistence_runtime: PersistenceRuntime,
+    group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | GroupPermissionRuntime,
+    *,
+    telemetry: McpTelemetryDependencies,
+    downstream_client_factory: DownstreamClientFactory,
+    ciphers: ConnectorCiphers,
+    delivery_factory: Callable[[AsyncKeyValue], WebhookDelivery],
+) -> tuple[FastMCP, PublicEvents]:
     auth_provider = fastmcp_authentication_provider(authentication)
     if not isinstance(group_permission_runtime_state, (InMemoryGroupConnectorToolPermissions, GroupPermissionRuntime)):
         raise TypeError("Expected group permissions or GroupPermissionRuntime.UNCONFIGURED")
@@ -252,8 +284,9 @@ async def build_mcp_with_adapters(
     )
     filesystem_app.mount(mcp)
     event_service = EventService(persistence_runtime.database, approval_state_key)
+    store = create_encrypted_webhook_store(persistence_runtime, encryption_key=approval_state_key)
     events = PublicEvents(
-        create_encrypted_webhook_store(persistence_runtime, encryption_key=approval_state_key), caller_snapshots,
+        delivery_factory(store), caller_snapshots,
         FilesystemEvents(filesystem_app.visibility, JournalReader(event_service, filesystem_app.event_provider)),
         RoutedEvents(caller_snapshots, JournalReader(event_service, RoutedEventProvider(approval_state_key))),
     )
@@ -315,7 +348,7 @@ async def build_mcp_with_adapters(
     exposure.reserve_namespace(managed_tool_name, sdk_provider)
     register_agent_instructions(mcp)
     mcp.middleware.insert(0, caller_snapshots)
-    return mcp
+    return mcp, events
 
 
 def _unrestricted_shared_capability(_context: AuthContext) -> bool:

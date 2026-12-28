@@ -1,15 +1,21 @@
 import asyncio
-from collections.abc import Mapping
+import ssl
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from ipaddress import IPv4Address
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import httpx2
-import pytest
-from fastmcp_events import webhook_delivery
-from fastmcp_events.registration import EventRegistration
-from fastmcp_events.webhook_delivery import WebhookDelivery
-from fastmcp_events.webhooks import SUBSCRIPTION_ID_HEADER, new_webhook_secret, verify_webhook
+import pytest_asyncio
+from aiohttp import web
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastmcp_events.webhooks import (
+    SUBSCRIPTION_ID_HEADER, WebhookVerificationError, new_webhook_secret, verify_webhook,
+)
 
 from umbod.core.messaging import (
     ChannelFeed, DatabaseRoutedEventStream, EventUser, PrivateInbox, PublishRoutedEvent, RoutedEvent, UserEventOrigin,
@@ -27,42 +33,35 @@ class Delivery:
 
 
 class Receiver:
-    def __init__(self, patch: pytest.MonkeyPatch) -> None:
+    def __init__(self, ssl_context: ssl.SSLContext) -> None:
         self.secret = new_webhook_secret()
-        self.url = "https://1.1.1.1/events"
+        self.ssl_context = ssl_context
+        self.url: str
         self.posts: list[Delivery] = []
+        self.attempts: list[str] = []
+        self.tls_started = asyncio.Event()
         self.status = 200
-        self.now = datetime.now(UTC)
-        self._completed: asyncio.Queue[WebhookDelivery] = asyncio.Queue()
-        deliver = WebhookDelivery.deliver
+        self._arrival = asyncio.Event()
 
-        async def record_pass(sender: WebhookDelivery, registrations: Mapping[str, EventRegistration]) -> None:
-            sender.interval = 3600
-            await deliver(sender, registrations)
-            self._completed.put_nowait(sender)
+    async def wait_for_posts(self, count: int) -> None:
+        async with asyncio.timeout(10):
+            while len(self.posts) < count:
+                self._arrival.clear()
+                await self._arrival.wait()
 
-        async def receive(transport: httpx2.AsyncHTTPTransport, request: httpx2.Request) -> httpx2.Response:
-            body = verify_webhook(self.secret, request.headers, await request.aread())
-            self.posts.append(Delivery(request.headers[SUBSCRIPTION_ID_HEADER], request.headers["webhook-id"], body))
-            if self.status == 302:
-                return httpx2.Response(302, headers={"Location": "https://127.0.0.1/redirect"})
-            return httpx2.Response(self.status, json={"challenge": body.get("challenge")} if self.status == 200 else {})
-
-        patch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", receive)
-        patch.setattr(WebhookDelivery, "deliver", record_pass)
-        patch.setattr(webhook_delivery, "_now", self._time)
-
-    def _time(self) -> datetime:
-        return self.now
-
-    async def started(self) -> WebhookDelivery:
-        self._sender = await asyncio.wait_for(self._completed.get(), timeout=10)
-        return self._sender
-
-    async def send(self) -> None:
-        self.now += timedelta(minutes=3)
-        self._sender.wake()
-        await self.started()
+    async def receive(self, incoming: web.Request) -> web.Response:
+        self.attempts.append(incoming.path)
+        if incoming.path != "/events" or incoming.method != "POST":
+            return web.Response(status=404)
+        try:
+            body = verify_webhook(self.secret, incoming.headers, await incoming.read())
+        except WebhookVerificationError:
+            return web.Response(status=401)
+        self.posts.append(Delivery(incoming.headers[SUBSCRIPTION_ID_HEADER], incoming.headers["webhook-id"], body))
+        self._arrival.set()
+        if self.status == 302:
+            return web.Response(status=302, headers={"Location": "/redirect"})
+        return web.json_response({"challenge": body.get("challenge")} if self.status == 200 else {}, status=self.status)
 
     async def subscribe(
         self, client: httpx2.AsyncClient, name: str = INBOX, *, bearer: str = "member", **params: object,
@@ -84,9 +83,54 @@ _MEMBER = PrivateInbox(user=EventUser(issuer=ISSUER, subject="member"))
 OTHER = PrivateInbox(user=EventUser(issuer=ISSUER, subject="outsider"))
 
 
-@pytest.fixture
-def receiver(monkeypatch: pytest.MonkeyPatch) -> Receiver:
-    return Receiver(monkeypatch)
+_LOOPBACK = IPv4Address("127.0.0.1")
+
+
+def _tls_contexts() -> tuple[ssl.SSLContext, ssl.SSLContext]:
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, str(_LOOPBACK))])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(_LOOPBACK)]), critical=False)
+        .sign(key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.PEM)
+    )
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    with NamedTemporaryFile() as chain:
+        chain.write(certificate)
+        chain.write(key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+        ))
+        chain.flush()
+        server.load_cert_chain(chain.name)
+    return server, ssl.create_default_context(cadata=certificate.decode("ascii"))
+
+
+@pytest_asyncio.fixture
+async def receiver() -> AsyncIterator[Receiver]:
+    server, client = _tls_contexts()
+    endpoint = Receiver(client)
+    def record_client_hello(socket: ssl.SSLSocket, name: str | None, context: ssl.SSLContext) -> None:
+        endpoint.tls_started.set()
+
+    server.sni_callback = record_client_hello
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", endpoint.receive)
+    runner = web.AppRunner(app, shutdown_timeout=2, auto_decompress=False)
+    try:
+        await runner.setup()
+        await web.TCPSite(runner, str(_LOOPBACK), 0, ssl_context=server).start()
+        endpoint.url = f"https://{_LOOPBACK}:{runner.addresses[0][1]}/events"
+        yield endpoint
+    finally:
+        await runner.cleanup()
 
 
 async def publish(

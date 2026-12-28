@@ -2,15 +2,19 @@ from functools import partial
 
 import pytest
 
-from tests.umbod.mcp.test_public_group_membership import entra_settings as entra_settings, persistence as persistence
+from tests.umbod.mcp.test_public_group_membership import persistence as persistence
 from umbod.config import AppConfig
 from umbod.core.persistence import PersistenceRuntime
 
-from .wire import Replica, create_replica
+from .webhook_receiver import Receiver, receiver as receiver
+from .wire import Replica, WebhookReplica, create_replica, create_webhook_replica, event_settings as event_settings
 
 
 @pytest.fixture
-def replica(
-    entra_settings: AppConfig, persistence: PersistenceRuntime, monkeypatch: pytest.MonkeyPatch,
-) -> Replica:
-    return partial(create_replica, entra_settings, persistence, monkeypatch)
+def replica(event_settings: AppConfig, persistence: PersistenceRuntime) -> Replica:
+    return partial(create_replica, event_settings, persistence)
+
+
+@pytest.fixture
+def manual_replica(event_settings: AppConfig, persistence: PersistenceRuntime, receiver: Receiver) -> WebhookReplica:
+    return partial(create_webhook_replica, event_settings, persistence, receiver.ssl_context)
