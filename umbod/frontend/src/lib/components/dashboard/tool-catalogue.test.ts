@@ -18,37 +18,18 @@ const tool: CatalogueCapability = {
   output_schema: { status: 'present', schema: { type: 'object', properties: { meetings: { type: 'array', items: { type: 'object' } } } } }
 };
 
-describe('read-only user tool cards', () => {
-  test('composes the shared card with user parameter and output schema disclosures but no administrator controls', (): void => {
+describe('user actions', () => {
+  test('keeps technical details collapsed and permission controls absent', (): void => {
     const body = render(CatalogueCapabilities, { props: { capabilities: [tool] } }).body;
-    for (const value of ['tool-card', 'Search meetings', 'search_meetings', '2 parameters', '1 required', 'Attendee email', 'Email address to match', 'Full input schema', 'Output schema', 'meetings']) {
-      expect(body).toContain(value);
-    }
-    expect(body).not.toMatch(/role="switch"|role="checkbox"|type="checkbox"/);
-    expect(body).not.toContain('Invocation');
-    expect(body).not.toContain('Save tools');
-    expect(body).toContain('Full input schema (read-only)');
-    expect(body).toContain('readonly');
-    expect(body).toContain('aria-label="Toggle parameter schema details"');
+    expect(body).toContain('Find meetings by attendee.');
+    expect(body).toContain('Technical details');
+    expect(body).toContain('aria-expanded="false"');
+    expect(body).not.toMatch(/search_meetings|attendee_email|schema|parameters|checkbox|switch|Invocation|Not declared/);
   });
 
-  test('shows output absence rather than inventing a schema', (): void => {
-    const body = render(CatalogueCapabilities, { props: { capabilities: [{ ...tool, output_schema: { status: 'absent' } }] } }).body;
-    expect(body).toContain('Not declared');
-  });
-
-  test('keeps the complete execution envelope available alongside its parameter summary', (): void => {
-    const schema = {
-      type: 'object',
-      properties: {
-        connector_id: { type: 'string', const: 'crm' },
-        operation_id: { type: 'string', const: 'search' },
-        query: { type: 'object', properties: { query: { type: 'string' } } }
-      },
-      required: ['connector_id', 'operation_id']
-    };
-    const body = render(CatalogueCapabilities, { props: { capabilities: [{ ...tool, input_schema: schema }] } }).body;
-    for (const value of ['Full input schema', 'connector_id', 'operation_id', 'crm', 'const']) expect(body).toContain(value);
+  test('formats the name when a description is missing', (): void => {
+    const body = render(CatalogueCapabilities, { props: { capabilities: [{ ...tool, description: '', name: 'search_meetings' }] } }).body;
+    expect(body).toContain('Search meetings');
   });
 });
 

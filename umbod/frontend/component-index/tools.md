@@ -15,8 +15,8 @@ description: Choose a complete tool listing before composing individual cards, s
 
 # Read-only workspace listings
 
-- [CatalogueCapabilities](../src/lib/components/dashboard/CatalogueCapabilities.svelte) — Dashboard composition for the user's visible capabilities. Keep access decisions and inventory loading outside shared presenters.
-- [CatalogueToolCard](../src/lib/components/dashboard/CatalogueToolCard.svelte) — Read-only dashboard card with execution schemas and no administration controls.
+- [CatalogueCapabilities](../src/lib/components/dashboard/CatalogueCapabilities.svelte) — Read-only action descriptions in the connector permissions tab.
+- [CatalogueToolCard](../src/lib/components/dashboard/CatalogueToolCard.svelte) — Read-only tool schemas under Technical details.
 
 # Neutral tool presentation
 

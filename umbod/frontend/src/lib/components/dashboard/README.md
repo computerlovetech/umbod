@@ -8,10 +8,10 @@ description: "Activity dashboard and user connector workspace outside administra
 
 - [Design preview](./design-preview/README.md) — Sample-data composition of the shared dashboard layouts and charts at /dashboard/preview.
 
-- [CatalogueCapabilities.svelte](./CatalogueCapabilities.svelte) — Read-only capability browsing.
-- [CatalogueToolCard.svelte](./CatalogueToolCard.svelte) — Dashboard-owned tool card composition.
-- [ConnectorDetail.svelte](./ConnectorDetail.svelte) — User connector detail presentation.
-- [ConnectorWorkspace.svelte](./ConnectorWorkspace.svelte) — Combined connector list and selection.
+- [CatalogueCapabilities.svelte](./CatalogueCapabilities.svelte) — Action descriptions with optional technical details.
+- [CatalogueToolCard.svelte](./CatalogueToolCard.svelte) — Read-only tool input and output schemas.
+- [ConnectorWorkspace.svelte](./ConnectorWorkspace.svelte) — Searchable connector list, overview, personal access and read-only permissions.
+- [connector-view.svelte.ts](./connector-view.svelte.ts) — Local filters, tab selection and focus on return.
 - [Dashboard.svelte](./Dashboard.svelte) — Activity with verified account and role scoping.
 - [DashboardFrame](./DashboardFrame.svelte) — Compact heading and section navigation with optional page actions.
 - [ConnectorsPage.svelte](./ConnectorsPage.svelte) — Connector catalogue and personal authorization with authorized connector-query recovery selection and frame-scoped identity.

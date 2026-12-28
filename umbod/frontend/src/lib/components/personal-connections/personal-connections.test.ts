@@ -56,7 +56,7 @@ describe('personal connections presentation', () => {
     expect(body).toContain('Complete sign-in in the window or tab that opened');
     expect(body).toContain('It will close automatically');
     expect(body).not.toContain('Check sign-in status');
-    expect(body).toContain('Waiting for sign-in');
+    expect(body).not.toContain('Waiting for sign-in');
     expect(body).not.toContain('Continue sign-in');
     expect(body).not.toContain('could not be opened automatically');
     expect(body).not.toContain('Open sign-in page again');

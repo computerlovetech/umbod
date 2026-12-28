@@ -13,7 +13,6 @@ import { authorizationHealth, selection } from '#lib/personal-connections/test-f
 import type { PersonalConnectionsApi } from '#lib/personal-connections/api.js';
 import { InMemoryPersonalConnectionsApi } from '#lib/personal-connections/infrastructure/in-memory-api.js';
 import CatalogueCapabilities from './CatalogueCapabilities.svelte';
-import ConnectorDetail from './ConnectorDetail.svelte';
 import ConnectorWorkspace from './ConnectorWorkspace.svelte';
 import ConnectorsPage from './ConnectorsPage.svelte';
 
@@ -80,60 +79,32 @@ describe('connector catalogue presentation', () => {
     expect(personalList).not.toHaveBeenCalled();
   });
 
-  test.each([
-    { ...sharedConnector, kind: 'sdk' as const, label: 'SDK' },
-    { ...sharedConnector, label: 'MCP server' },
-    { ...personalConnector, label: 'MCP server' }
-  ])('connector detail preserves $kind terminology without administrative controls', ({ label, ...connector }): void => {
-    const body = render(ConnectorDetail, { props: { connector } }).body;
-    expect(body).toContain(connector.display_name);
-    expect(body).toContain(label);
-    expect(body).toContain('aria-hidden="true"');
-    expect(body).toContain(connector.capability_description);
-    expect(body).toMatch(new RegExp(`Authorization[\\s\\S]*?${connector.ownership === 'personal' ? 'Personal' : 'Shared'}`));
-    expect(body).toContain(`${connector.capabilities.length} available`);
-    expect(body).toContain('Organisation-managed');
-    expect(body).toContain('Your organisation controls connector settings and available capabilities.');
-    expect(body).not.toContain('Admin-managed');
-    expect(body).not.toContain('User-managed');
-    if (connector.ownership === 'personal') {
-      expect(body).toContain('You authorize access using your own account.');
-    } else {
-      expect(body).not.toContain('You authorize access using your own account.');
-    }
-    expect(body).not.toContain('Personal access');
-    expect(body).not.toMatch(/Publish|Unpublish|Published|Unpublished/);
-    expect(body).not.toContain('Configure');
-    expect(body).not.toContain('Edit connector');
-    expect(body).not.toContain('Delete connector');
-    expect(body).not.toContain('href="/admin');
-    if (connector.kind !== 'downstream_mcp') expect(body).not.toContain('MCP server');
-  });
-
-  test('detail does not offer management navigation', (): void => {
-    const body = render(ConnectorDetail, { props: { connector: sharedConnector } }).body;
-    expect(body).not.toContain('Manage in Connectors');
-    expect(body).not.toContain('href="/admin');
-    expect(body).not.toMatch(/Publish|Unpublish|Published|Unpublished/);
-    expect(body).not.toContain('Edit connector');
-  });
-
-  test('workspace lists shared and personal connectors together with only the selected detail', async (): Promise<void> => {
+  test('lists all apps and opens details only in the selected app overview', async (): Promise<void> => {
     const state = await loadedController();
     const body = render(ConnectorWorkspace, { props: { state } }).body;
-    expect(body).toContain(sharedConnector.display_name);
-    expect(body).toContain(personalConnector.display_name);
-    expect(body).toContain(sharedConnector.capability_description);
-    expect(body).not.toContain(personalConnector.capability_description);
-    expect(body).not.toContain('aria-label="Personal access"');
-    expect(body).not.toContain('href="/admin');
-    expect(body).not.toContain('Shared connectors');
-    expect(body).not.toContain('Personal connectors');
-    expect(body).toContain('Personal authorization');
-    expect(body).toContain('Shared authorization');
-    expect(body.match(/Organisation-managed/g)).toHaveLength(3);
-    expect(body).not.toContain('Admin-managed');
-    expect(body).not.toContain('User-managed');
+    for (const connector of catalogue.connectors) {
+      expect(body).toContain(connector.display_name);
+      expect(body).not.toContain(connector.capability_description);
+    }
+    expect(body).not.toMatch(/MCP server|Organisation-managed|Shared authorization|Personal authorization|Read calendar events/);
+    state.selectConnector('downstream_mcp:shared');
+    const expanded = render(ConnectorWorkspace, { props: { state } }).body;
+    expect(expanded).toContain('Overview');
+    expect(expanded).toContain('Permissions');
+    expect(expanded).toContain('Read calendar events');
+    expect(expanded).not.toContain('aria-label="Personal access"');
+  });
+
+  test('disambiguates identical connector names in the list and detail', async (): Promise<void> => {
+    const state = new DashboardState(new InMemoryDashboardApi({
+      ...catalogue, connectors: [sharedConnector, { ...sharedConnector, kind: 'sdk' }]
+    }), new InMemoryPersonalConnectionsApi([]));
+    await state.loadCatalogue();
+    const list = render(ConnectorWorkspace, { props: { state } }).body;
+    expect(list).toContain('Shared calendar · MCP');
+    expect(list).toContain('Shared calendar · SDK');
+    state.selectConnector('sdk:shared');
+    expect(render(ConnectorWorkspace, { props: { state } }).body).toContain('Shared calendar · SDK');
   });
 
   test('selected personal connector embeds its existing personal access controls', async (): Promise<void> => {
@@ -142,7 +113,7 @@ describe('connector catalogue presentation', () => {
     await state.personalCard('calendar')!.start();
     const body = render(ConnectorWorkspace, { props: { state } }).body;
     expect(body).toContain(personalConnector.capability_description);
-    expect(body).not.toContain(sharedConnector.capability_description);
+    expect(body).not.toContain('Read calendar events');
     expect(body).toContain('aria-label="Personal access"');
     expect(body).toContain('Continue sign-in');
     expect(body).toContain('Personal access actions for Calendar');
@@ -160,7 +131,7 @@ describe('connector catalogue presentation', () => {
     expect(body).not.toContain('Delete connector');
   });
 
-  test('capability tabs count resource templates with resources and initially show only tool descriptions', (): void => {
+  test('shows descriptions for all capability kinds without tabs', (): void => {
     const capabilities: CatalogueCapability[] = [
       { kind: 'tool', key: 'events', name: 'Events', description: 'Read calendar events', input_schema: {}, output_schema: { status: 'absent' } },
       { kind: 'prompt', key: 'agenda', name: 'Agenda', description: 'Prepare an agenda' },
@@ -168,12 +139,7 @@ describe('connector catalogue presentation', () => {
       { kind: 'resource_template', key: 'event', name: 'Event', description: 'Event template description' }
     ];
     const body = render(CatalogueCapabilities, { props: { capabilities } }).body;
-    expect(body).toMatch(/<button[^>]*>[\s\S]*?Tools[\s\S]*?1[\s\S]*?<\/button>/);
-    expect(body).toMatch(/<button[^>]*>[\s\S]*?Prompts[\s\S]*?1[\s\S]*?<\/button>/);
-    expect(body).toMatch(/<button[^>]*>[\s\S]*?Resources[\s\S]*?2[\s\S]*?<\/button>/);
-    expect(body).toContain('Read calendar events');
-    expect(body).not.toContain('Prepare an agenda');
-    expect(body).not.toContain('Calendar resource description');
-    expect(body).not.toContain('Event template description');
+    for (const capability of capabilities) expect(body).toContain(capability.description);
+    expect(body).not.toContain('role="tab"');
   });
 });

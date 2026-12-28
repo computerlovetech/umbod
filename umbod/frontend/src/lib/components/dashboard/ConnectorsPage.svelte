@@ -81,7 +81,7 @@
           <Button variant="secondary" onclick={state.loadPersonal}>Retry personal access</Button>
         </div>
       {/if}
-      <ConnectorWorkspace {state} />
+      {#key state.identityKey}<ConnectorWorkspace {state} />{/key}
     {/if}
   </section>
 </PageContainer>

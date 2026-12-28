@@ -8,6 +8,7 @@ import { InMemoryDashboardApi } from '#lib/dashboard/infrastructure/in-memory-ap
 import { catalogue, personalConnector, sharedConnector } from '#lib/dashboard/test-fixtures.js';
 import { deferred } from '#lib/dashboard/usage-fixtures.test-support.js';
 import { InMemoryPersonalConnectionsApi } from '#lib/personal-connections/infrastructure/in-memory-api.js';
+import { authorizationHealth, selection } from '#lib/personal-connections/test-fixtures.js';
 import { DashboardIdentityProps } from './identity-props.test-support.svelte';
 import ConnectorsPage from './ConnectorsPage.svelte';
 
@@ -38,6 +39,32 @@ const catalogueB = {
   connectors: [{ ...catalogueA.connectors[0], display_name: 'Account B connector' }]
 };
 
+test('personal filter and menu preserve the disconnect confirmation on navigation', async (): Promise<void> => {
+  const personal = new InMemoryPersonalConnectionsApi([selection], { calendar: authorizationHealth });
+  component = mountWorkspace(ConnectorsPage, { target: document.body, props: {
+    createApi: () => new InMemoryDashboardApi(catalogue),
+    createPersonalApi: () => personal,
+    createWorkspaceApi: () => ({ profile: { get: () => Promise.resolve(profile('A')) } })
+  } }, '/connectors');
+  const trigger = 'button[aria-label="Personal access actions for Calendar"]';
+  await afterPendingUpdates(() => expect(document.querySelector(trigger)).not.toBeNull());
+  document.querySelector<HTMLInputElement>('input[value="personal"]')!.click();
+  await tick();
+  expect(document.body.textContent).not.toContain(sharedConnector.display_name);
+  document.querySelector<HTMLButtonElement>(trigger)!.click();
+  await tick();
+  const disconnect = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+    .find((button) => button.textContent?.trim() === 'Disconnect');
+  expect(disconnect).toBeDefined();
+  disconnect!.click();
+  await tick();
+  expect(document.querySelector('#connector-name')?.textContent).toContain(personalConnector.display_name);
+  expect(document.querySelector('[aria-label="Confirm disconnect"]')).not.toBeNull();
+  document.querySelector<HTMLButtonElement>('#connector-tab-Permissions')!.click();
+  await tick();
+  expect(document.querySelector('[role="tabpanel"]')?.textContent).toContain('Your authorization is saved');
+});
+
 describe('Connectors identity source epochs', () => {
   test.each(['pending', 'loaded'] as const)('encoded recovery selection survives initial %s identity validation without starting OAuth', async (initialPhase): Promise<void> => {
     window.history.replaceState(null, '', '/connectors?connector=downstream_mcp%3Acalendar');
@@ -61,16 +88,39 @@ describe('Connectors identity source epochs', () => {
     await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(2));
     initialCatalogue.resolve(catalogue);
     await afterPendingUpdates(() => expect(document.body.textContent).toContain(personalConnector.capability_description));
-    expect(document.body.textContent).not.toContain(sharedConnector.capability_description);
+    expect(document.querySelector('#connector-name')?.textContent).toContain(personalConnector.display_name);
+    const click = async (label: string): Promise<void> => {
+      const button = Array.from(document.querySelectorAll('button')).find((item) => item.textContent?.includes(label));
+      expect(button).toBeDefined();
+      button!.click();
+      await tick();
+    };
+    await click('Your connectors');
     expect(start).not.toHaveBeenCalled();
-    const sharedButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.includes(sharedConnector.display_name));
-    expect(sharedButton).toBeDefined();
-    sharedButton!.click();
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+    search.value = 'shared';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
-    expect(document.body.textContent).toContain(sharedConnector.capability_description);
+    expect(document.body.textContent).not.toContain(personalConnector.display_name);
+    await click(sharedConnector.display_name);
+    expect(document.querySelector('#connector-name')?.textContent).toContain(sharedConnector.display_name);
+    const overview = document.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!;
+    overview.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await tick();
+    const permissions = document.querySelector('[role="tab"][aria-selected="true"]');
+    expect(permissions?.textContent).toBe('Permissions');
+    expect(document.activeElement).toBe(permissions);
+    expect(document.body.textContent).not.toContain('Full input schema');
+    await click('Technical details');
+    expect(document.querySelector('textarea[readonly][aria-label="Full input schema (read-only)"]')).not.toBeNull();
+    await click('Technical details');
     window.dispatchEvent(new Event('focus'));
     await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(3));
-    expect(document.body.textContent).toContain(sharedConnector.capability_description);
+    expect(document.querySelector('[role="tabpanel"]')?.textContent).toContain('Read calendar events');
+    await click('Your connectors');
+    expect(document.activeElement?.textContent).toContain(sharedConnector.display_name);
+    expect(document.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('shared');
+    expect(document.body.textContent).not.toContain('Read calendar events');
   });
 
   test.each([

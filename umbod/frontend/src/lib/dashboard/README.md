@@ -11,8 +11,8 @@ description: "Shared chart projections and connector catalogue contracts and sta
 - [api.ts](./api.ts) — Connector catalogue port.
 - [domain/](./domain/) — Catalogue validation; tool schema changes require coordinated backend/frontend deployment.
 - [infrastructure/](./infrastructure/) — Workspace connector catalogue adapters for GET `/me/connectors` and in-memory tests.
-- [presentation.ts](./presentation.ts) — MCP server and SDK labels and kind-qualified sidebar identities.
-- [state/](./state/) — Connector selection, identity fencing and capability search.
+- [presentation.ts](./presentation.ts) — Kind-qualified connector identities for connector views and recovery links.
+- [state/](./state/) — Connector selection, identity fencing and personal access.
 - [MCP usage schema](../usage/usage-schemas.ts) — Scoped usage totals and daily counts for exact windows spanning up to 91 UTC dates.
 - [Activity](./activity/README.md) — Personal and administrator reads, state and account lifecycle.
 - [test-fixtures.ts](./test-fixtures.ts) — Catalogue test fixtures.

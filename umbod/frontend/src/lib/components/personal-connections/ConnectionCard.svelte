@@ -19,17 +19,15 @@
 </script>
 
 <svelte:element this={embedded ? 'section' : 'article'} class={embedded ? 'personal-access' : 'card'} aria-label={embedded ? 'Personal access' : state.selection.display_name} aria-busy={state.busy || state.checking}>
-  <header>
-    {#if embedded}
-      <h4 id={headingId} tabindex="-1">Personal access</h4>
-    {:else}
+  {#if !embedded}
+    <header>
       <h2 id={headingId} tabindex="-1">{state.selection.display_name}</h2>
-    {/if}
-    <div class="header-status" aria-live="polite"><ConnectionStatusBadge status={view.status} /></div>
-    {#if !embedded}<ConnectionActions {state} />{/if}
-  </header>
-  {#if !embedded}<p class="connector-description">{state.selection.capability_description}</p>{/if}
-  <p class="status-description">{view.status.description}</p>
+      <div class="header-status" aria-live="polite"><ConnectionStatusBadge status={view.status} /></div>
+      <ConnectionActions {state} />
+    </header>
+    <p class="connector-description">{state.selection.capability_description}</p>
+  {/if}
+  <p class="status-description" id={embedded ? headingId : undefined} tabindex="-1" aria-live="polite">{view.status.description}</p>
   <div class="connection-details">
     <Disclosure --disclosure-trigger-width="fit-content" --disclosure-trigger-hover-color="var(--admin-accent)">
       {#snippet label()}<span class="connection-details-label">Connection details</span>{/snippet}
@@ -68,10 +66,8 @@
 <style>
   .card { background: var(--admin-panel); border: 1px solid var(--admin-border); border-radius: var(--admin-radius); padding: clamp(1rem, 3vw, 1.5rem); min-width: 0; overflow-wrap: anywhere; }
   .personal-access { min-width: 0; overflow-wrap: anywhere; }
-  header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.65rem; padding-top: 1rem; }
-  .card header { padding-top: 0; }
-  h2, h4 { color: var(--admin-ink); font-size: 0.9rem; margin: 0; }
-  h2 { font-size: 1.1rem; }
+  header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.65rem; }
+  h2 { color: var(--admin-ink); font-size: 1.1rem; margin: 0; }
   .header-status { margin-left: auto; }
   p { line-height: 1.6; }
   .status-description, .connector-description { color: var(--admin-muted); font-size: 0.85rem; margin: 0.75rem 0 0; }
