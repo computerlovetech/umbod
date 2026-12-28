@@ -1,5 +1,6 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 from umbod.core.signals import SignalPublisher
 from umbod.http_metadata import HttpMetadataMiddleware
@@ -8,10 +9,10 @@ from umbod.mcp.logging.disconnect import BodyDisconnect, ObserveBodyDisconnect
 from fastmcp import FastMCP
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from fastmcp.server.http import StarletteWithLifespan, StreamableHTTPASGIApp
-from mcp.server.context import ServerRequestContext
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.streamable_http_manager import RequestBodyLimitMiddleware, StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
-from mcp.shared.inbound import MCP_NAME_HEADER, decode_header_value
+from mcp.shared.inbound import MCP_NAME_HEADER
 from mcp_types import HEADER_MISMATCH
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -21,19 +22,21 @@ MAX_MCP_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 
 
 def validate_event_headers(context: ServerRequestContext[object, Request]) -> None:
-    if context.request is None:
-        return
-    header = context.request.headers.get(MCP_NAME_HEADER)
-    if context.method == "events/list":
-        if header is not None:
-            raise MCPError(code=HEADER_MISMATCH, message="Unexpected Mcp-Name header")
-        return
-    name = (context.params or {}).get("name")
-    if header is None or decode_header_value(header) != name:
-        raise MCPError(code=HEADER_MISMATCH, message="Mcp-Name does not match the event name")
+    if context.method == "events/list" and context.request is not None and MCP_NAME_HEADER in context.request.headers:
+        raise MCPError(code=HEADER_MISMATCH, message="Unexpected Mcp-Name header")
 
 
-def configure_request_body_limit(app: Starlette, path: str, max_request_body_bytes: int) -> None:
+async def _preserve_http_trace(ctx: ServerRequestContext[object, Request], call_next: CallNext) -> HandlerResult:
+    params = ctx.params
+    if ctx.request is not None and params:
+        meta = params.get("_meta")
+        if isinstance(meta, Mapping) and ("traceparent" in meta or "tracestate" in meta):
+            filtered = {key: value for key, value in meta.items() if key not in {"traceparent", "tracestate"}}
+            ctx = replace(ctx, params={**params, "_meta": filtered})
+    return await call_next(ctx)
+
+
+def configure_request_body_limit(app: Starlette, path: str, max_request_body_bytes: int) -> StreamableHTTPSessionManager:
     endpoints = [route.endpoint for route in app.routes if isinstance(route, Route) and route.path == path]
     if len(endpoints) != 1:
         raise RuntimeError("Unsupported MCP HTTP route composition")
@@ -50,6 +53,7 @@ def configure_request_body_limit(app: Starlette, path: str, max_request_body_byt
         raise RuntimeError("Unsupported MCP HTTP request body limiter")
     limiter.max_body_size = max_request_body_bytes
     manager.max_request_body_size = max_request_body_bytes
+    return manager
 
 
 def create_observed_mcp_http_app(
@@ -73,7 +77,9 @@ def create_mcp_http_app(
     @asynccontextmanager
     async def lifespan(application: Starlette) -> AsyncIterator[None]:
         async with original_lifespan(application):
-            configure_request_body_limit(app, path, max_request_body_bytes)
+            manager = configure_request_body_limit(app, path, max_request_body_bytes)
+            if _preserve_http_trace not in manager.app.middleware:
+                manager.app.middleware.insert(0, _preserve_http_trace)
             yield
 
     app.router.lifespan_context = lifespan

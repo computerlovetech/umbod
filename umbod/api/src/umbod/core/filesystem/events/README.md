@@ -1,11 +1,12 @@
 ---
 type: Software Module
 title: "Filesystem event replay"
-description: "Authorized polling of file changes and direct directory membership with client-held cursors."
+description: "Authorized replay of file changes and direct directory membership."
 ---
 
 # Files
 
+- [declarations.py](./declarations.py) — Define watched-node criteria, public file and directory payloads, and stable file resource URIs.
 - [models.py](./models.py) — Journal occurrences and the four supported filesystem change kinds.
 - [service.py](./service.py) — Filesystem requests and the provider that checks current node access, child visibility and namespace access for removals.
 - [cursor.py](./cursor.py) — Preserve the original caller, node and change-kind binding for filesystem cursors.

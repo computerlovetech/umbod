@@ -40,6 +40,7 @@ SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=8, name="sqlite_installed_connectors"),
     Revision(version=9, name="sqlite_capability_grant_ids"),
     Revision(version=10, name="sqlite_sdk_connectors"),
+    Revision(version=11, name="sqlite_messaging_webhooks"),
 )
 
 
@@ -112,6 +113,23 @@ V8_INSTALLED_CONNECTORS = (
 )
 
 
+_WEBHOOK_EXPIRY = BaselineIndex(
+    "messaging_webhooks_expiry_idx", "messaging_webhooks", ("expires_us",), False
+)
+
+
+V11_WEBHOOKS = (
+    'CREATE TABLE IF NOT EXISTS "messaging_webhooks" ('
+    '"address" TEXT NOT NULL, "expires_us" INTEGER NOT NULL, '
+    '"ciphertext" TEXT NOT NULL, PRIMARY KEY ("address"))'
+)
+
+
+async def _create_webhooks(connection: Connection) -> None:
+    await connection.execute(V11_WEBHOOKS)
+    await connection.execute(_WEBHOOK_EXPIRY.statement)
+
+
 async def _add_grant_ids(connection: Connection) -> None:
     await connection.execute("ALTER TABLE mcp_group_capability_permissions ADD COLUMN grant_id TEXT NOT NULL DEFAULT ''")
     await connection.execute("UPDATE mcp_group_capability_permissions SET grant_id = lower(hex(randomblob(16)))")
@@ -156,7 +174,7 @@ async def _establish_baseline(connection: Connection) -> None:
 
 
 def sqlite_migrations(connection: Connection) -> tuple[Migration, ...]:
-    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk = SQLITE_REVISIONS
+    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks = SQLITE_REVISIONS
     return (
         Migration(baseline, lambda: _establish_baseline(connection)),
         Migration(
@@ -172,6 +190,7 @@ def sqlite_migrations(connection: Connection) -> tuple[Migration, ...]:
         Migration(installed, lambda: _create_installed_connectors(connection)),
         Migration(grant_ids, lambda: _add_grant_ids(connection)),
         Migration(sdk, lambda: migrate_sdk_connectors(connection)),
+        Migration(webhooks, lambda: _create_webhooks(connection)),
     )
 
 
@@ -193,7 +212,7 @@ class SQLiteCurrentSchemaPreparation:
         async with self._database.schema_connection() as connection:
             applied = await apply_migrations(SQLiteMigrationHistory(connection), sqlite_migrations(connection))
             await validate_current_schema(
-                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY, _REVIEW_TARGET)
+                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY, _REVIEW_TARGET, _WEBHOOK_EXPIRY)
             )
             await backfill_group_instance_reservations(connection)
         return applied

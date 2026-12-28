@@ -119,7 +119,7 @@ async def test_upgrade_preserves_pins_encrypted_binding_and_grant_ownership(upgr
     await upgrade.insert("connector_configurations", "native-example", "opaque", _TIMESTAMP)
     await upgrade.insert("capability_activation_states", "native", "native-example", "tool", "portable", "enabled", _TIMESTAMP)
 
-    assert [step.version for step in await upgrade.apply()] == list(range(version + 1, 11))
+    assert [step.version for step in await upgrade.apply()] == list(range(version + 1, 12))
     assert await upgrade.apply() == ()
     assert await upgrade.query("SELECT * FROM sdk_connector_revisions") == [(_DRAFT, _REVISION, _SOURCE, _DIGEST)]
     assert await upgrade.query("SELECT * FROM sdk_managed_active_revisions") == [(_CONNECTOR, _REVISION, _DIGEST, "profile")]

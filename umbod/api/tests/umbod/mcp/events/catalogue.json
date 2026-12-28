@@ -1,0 +1,254 @@
+{
+  "filesystem.file.content_changed": {
+    "description": "The watched file’s content was replaced.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "type": "object"
+    },
+    "payloadSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "revision",
+        "uri"
+      ],
+      "type": "object"
+    }
+  },
+  "filesystem.file.metadata_changed": {
+    "description": "The watched file’s metadata, name or parent changed.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "type": "object"
+    },
+    "payloadSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "revision",
+        "uri"
+      ],
+      "type": "object"
+    }
+  },
+  "filesystem.directory.child_created": {
+    "description": "A file or directory was added directly to the watched directory.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "type": "object"
+    },
+    "payloadSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "child_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "child_id"
+      ],
+      "type": "object"
+    }
+  },
+  "filesystem.directory.child_removed": {
+    "description": "A file or directory was removed directly from the watched directory.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id"
+      ],
+      "type": "object"
+    },
+    "payloadSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "child_id": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "child_id"
+      ],
+      "type": "object"
+    }
+  },
+  "messaging.inbox.message_received": {
+    "description": "A message was delivered to your private inbox.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "payloadSchema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": false,
+      "properties": {
+        "event_type": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "payload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "event_type",
+        "payload"
+      ],
+      "type": "object"
+    }
+  },
+  "messaging.channel.message_received": {
+    "description": "A message was delivered to the specified channel.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel_id"
+      ],
+      "type": "object"
+    },
+    "payloadSchema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": false,
+      "properties": {
+        "event_type": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "payload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "event_type",
+        "payload"
+      ],
+      "type": "object"
+    }
+  },
+  "messaging.feed.event_published": {
+    "description": "An event was published to the specified user’s shared feed.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "publisher_id": {
+          "maxLength": 200,
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "publisher_id"
+      ],
+      "type": "object"
+    },
+    "payloadSchema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": false,
+      "properties": {
+        "event_type": {
+          "pattern": "\\S",
+          "type": "string"
+        },
+        "payload": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "event_type",
+        "payload"
+      ],
+      "type": "object"
+    }
+  }
+}

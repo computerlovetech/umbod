@@ -63,12 +63,13 @@ class FilesystemToolVisibility:
         return Exposure.ENABLED if await self.eligible_caller() is not None else Exposure.DISABLED
 
     async def eligible_caller(self) -> CallerSnapshot | None:
-        if current_request_connector_scope():
-            return None
         try:
-            if not await self._settings.read_mcp_filesystem_enabled():
-                return None
+            return await self.event_caller()
         except SettingsStorageUnavailable:
+            return None
+
+    async def event_caller(self) -> CallerSnapshot | None:
+        if current_request_connector_scope() or not await self._settings.read_mcp_filesystem_enabled():
             return None
         caller = self._callers.capture()
         identity = await self._resolver.resolve(caller)

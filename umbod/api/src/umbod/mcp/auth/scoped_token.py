@@ -14,13 +14,12 @@ class GroupScopedAccessToken(AccessToken):
     group_scope: McpGroupScope = Field(exclude=True, repr=False, frozen=True)
 
 
+def mcp_group_scope(token: AccessToken) -> McpGroupScope:
+    return token.group_scope if isinstance(token, GroupScopedAccessToken) else ALL_MCP_GROUPS
+
+
 def resolve_mcp_groups(
     resolver: GroupMembershipResolver,
     token: AccessToken,
 ) -> GroupMembership:
-    scope = (
-        token.group_scope
-        if isinstance(token, GroupScopedAccessToken)
-        else ALL_MCP_GROUPS
-    )
-    return restrict_group_membership(resolver.resolve_verified(token.claims), scope)
+    return restrict_group_membership(resolver.resolve_verified(token.claims), mcp_group_scope(token))

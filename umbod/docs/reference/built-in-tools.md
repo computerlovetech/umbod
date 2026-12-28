@@ -59,9 +59,32 @@ Read bytes with `resources/read` at `umbod://filesystem/files/{node_id}`, not a 
 
 ## MCP Events
 
-On the ordinary MCP endpoint (protocol `2026-07-28` or later), check `server/discover` for `io.modelcontextprotocol/events`, then call `events/list` for schemas. These are protocol methods, not tools. Umbod supports polling only. Discovery lists event types, not targets or permissions. Connector-scoped requests and agent credentials cannot use Events.
+On the public MCP endpoint (protocol `2026-07-28` or later), check `server/discover` for `io.modelcontextprotocol/events`. These experimental FastMCP 4.2.11 methods are not tools. Connector-scoped requests, agent credentials, raw test bearer tokens and legacy sessions cannot use Events.
 
-Call `events/poll` with one `name`, an `arguments` object and a matching `Mcp-Name` HTTP header. Omit `cursor` or send `null` to start now with an empty page. Save the returned cursor for the same caller, event and arguments. Deduplicate retries by `eventId`. Poll immediately while `hasMore` is true; otherwise wait `nextPollMs`. `maxEvents` defaults to 50 (cap 100). `maxAgeMs` limits replay; refresh your view if `truncated` signals a possible gap. The journal currently grows without automatic pruning.
+Call `events/list` without `Mcp-Name`. Descriptors are sorted by name; pass any `nextCursor` back as `cursor` to continue listing. Use each descriptor’s `inputSchema`, `payloadSchema` and `delivery` rather than relying on list positions. Discovery shows eligible event types, not accessible targets. Umbod supports `poll` and `webhook`, not `events/stream`.
+
+### Polling
+
+Call `events/poll` with one `name`, an `arguments` object and a matching `Mcp-Name` HTTP header. Omit `cursor` or send `null` to start now with an empty page. Save the returned cursor for the same caller, event and arguments. Deduplicate retries by `eventId`. Poll immediately while `hasMore` is true; otherwise wait `nextPollMs` (5,000 ms). `maxEvents` defaults to 50 (cap 100). `maxAgeMs` limits replay; refresh your view if `truncated` signals a possible gap. The journal currently grows without automatic pruning.
+
+### Webhook delivery
+
+Use `events/subscribe` to receive changes without keeping an MCP connection open. Send the same `name`, `arguments` and matching `Mcp-Name` as for polling. Set `delivery.mode` to `webhook`, `delivery.url` to a public HTTPS endpoint and `delivery.secret` to a shared signing secret (`whsec_` followed by standard base64 of 24–64 random bytes). Provision the secret at the receiver first. Private and loopback addresses are blocked and redirects are not followed.
+
+1. Verify every POST, including verification requests, using Standard Webhooks. Check `webhook-id`, `webhook-timestamp` and `webhook-signature` against the **raw request body** and secret before parsing. Reject stale timestamps and invalid signatures.
+2. For a signed `type: verification` request, return a 2xx JSON object echoing the `challenge` field unchanged. FastMCP can reuse verification for the same principal and URL. A failed challenge does not activate a new subscription.
+3. For an occurrence, process `name`, `eventId`, `timestamp` and `data` as for polling. Acknowledge with 2xx after durable acceptance. Deduplicate by `webhook-id` across retries and replicas, or by `eventId` when combining polling and callbacks. Several deliveries can share a `cursor`; it is not a message ID.
+4. On `type: gap` or a subscription result with `truncated: true`, refresh the underlying view. A `type: terminated` notification reports a terminal error; resolve the cause before subscribing again.
+
+Omit `cursor` on first subscription to start at the current journal head. Supply a saved polling cursor to replay earlier changes, optionally bounded by `maxAgeMs`. Keep the returned `id`, `cursor` and `refreshBefore`. The optional `ttlMs` requests a lease of one minute to one hour (default one hour). Renew before `refreshBefore` by repeating `events/subscribe` with fresh credentials for the same client, issuer and subject, event name, arguments and URL. Renewal resumes saved progress; inspect `deliveryStatus` for failures. To cancel, call `events/unsubscribe` with the same identity, name, arguments and header, and only `url` in `delivery`.
+
+**A lease does not extend credentials.** Renew before token expiry as well. After known expiry, event delivery requires a fresh authenticated subscription. Each read, including a retry, applies current Umbod rules within the subscriber’s selected groups. Changes at an external identity provider may not be visible until credentials refresh. Revocation takes effect at the next read and cannot recall an in-flight POST.
+
+### Delivery limits and storage
+
+FastMCP allows 100 subscriptions per client and approximately 30 verification attempts per host per minute. Each POST has a five-second timeout. Retryable failures back off for up to ten minutes per event; HTTP 410 and 413 are not retried. Delivery can skip a failed event or repeat an accepted one. Use polling from a saved cursor to reconcile failures. Replica coordination is best effort, not exactly once.
+
+Subscriptions and progress are encrypted in Umbod’s [application database](../self-host/operate.md#application-database-migrations). Use PostgreSQL for multiple replicas and share the database, schema and `UMBOD_ROOT_SECRET`. SQLite requires a persistent local file; separate files do not coordinate senders. In-memory test runtimes lose subscriptions and progress on restart. Protect database access, backups and keys as credentials: subscription records include callback URLs, signing secrets and subscriber claims, not bearer tokens.
 
 ### Messaging events
 
@@ -71,16 +94,16 @@ Messaging requires a verified upstream user and works independently of the files
 - `messaging.channel.message_received` takes only `channel_id`. One of your current groups must have a subscription to that exact channel.
 - `messaging.feed.event_published` takes only `publisher_id`, the publisher’s observed user ID under your issuer, not a login subject. You or one of your current groups must have a subscription to that publisher’s shared feed.
 
-Every poll rechecks access. A saved cursor cannot restore revoked access. If the only subscription is revoked and later granted again, replay excludes deliveries before the new grant. Events does not provide publishing, target lookup or grant management.
+Polling and webhook delivery both recheck access. A saved cursor cannot restore revoked access. If the only subscription is revoked and later granted again, replay excludes deliveries before the new grant. Events does not provide publishing, target lookup or grant management.
 
 ### Filesystem events
 
-When the filesystem is enabled, pass only the watched `node_id` UUID in `arguments`. Packaged local simulation supports filesystem events only.
+When the filesystem is enabled, pass only the watched `node_id` UUID in `arguments`. Packaged local OAuth supports filesystem polling, not messaging.
 
 - `filesystem.file.content_changed` reports content replacements. `filesystem.file.metadata_changed` reports metadata edits, renames and moves. Both return `node_id`, `revision` and the file resource `uri`, not file contents.
 - `filesystem.directory.child_created` and `filesystem.directory.child_removed` report direct additions and removals, including moves between directories. Both return `node_id` and `child_id`. Watches are not recursive.
 
-Each poll requires current discover and read access to the watched node. Additions require a still-readable direct child. Removals require namespace-wide discover and read access in the child's former namespace, which must still match the directory's namespace. A moved child must also remain readable. A direct folder grant alone therefore does not guarantee removal events.
+Both delivery modes require current discover and read access to the watched node. Additions require a still-readable direct child. Removals require namespace-wide discover and read access in the child's former namespace, which must still match the directory's namespace. A moved child must also remain readable. A direct folder grant alone therefore does not guarantee removal events.
 
 ## Filesystem sharing tools
 

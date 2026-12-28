@@ -72,9 +72,13 @@ class SingleTestUserOAuthProvider(InMemoryOAuthProvider):
             client_registration_options=ClientRegistrationOptions(enabled=True),
         )
         test_user_token = _build_access_token_from_jwt(bearer_token)
+        self._test_bearer_token = bearer_token
         self._test_user_claims = dict(test_user_token.claims or {})
         self._verified_claims = verified_claims
         self.access_tokens[bearer_token] = test_user_token
+
+    def is_test_bearer(self, token: AccessToken) -> bool:
+        return token.token == self._test_bearer_token
 
     async def verify_token(self, token: str) -> AccessToken | None:
         verified = await super().verify_token(token)

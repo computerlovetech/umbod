@@ -30,6 +30,7 @@ from umbod.infrastructure.persistence.postgresql.schema_preparation import (
     V5_PERSONAL_TOOL_CATALOGUE,
     V6_CONNECTOR_DELETION_REVIEWS,
     V8_INSTALLED_CONNECTORS,
+    V11_WEBHOOKS,
     migrate_postgresql_schema,
     postgresql_migrations,
 )
@@ -62,6 +63,7 @@ def test_migrations_match_application_table_ddl() -> None:
         ),
         reviews,
         *(current(name, definition) for name, definition in V8_INSTALLED_CONNECTORS),
+        current(*V11_WEBHOOKS),
     ) == tuple(
         compiler.create_table(table).statement.as_string()
         for table in APPLICATION_PERSISTENCE_TABLES

@@ -1,3 +1,4 @@
+from asyncio import current_task
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
@@ -13,13 +14,16 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 
 from umbod.core.callers import AuthenticationProvenance, CallerSnapshot, GroupMembership, LegacyGroupClaimPolicy
 from umbod.core.callers.groups import resolve_legacy_group_membership
-from umbod.core.callers.membership import GroupMembershipResolver
+from umbod.core.callers.membership import GroupMembershipResolver, MembershipRuleAvailability
 from umbod.core.groups import GroupInstance
 from umbod.core.permissions.domain import GroupPermissionSet
 from umbod.core.permissions.ports import GroupInstancePermissionReader
+from umbod.core.system_settings import SettingsStorageUnavailable
 from umbod.mcp.auth.agent_tokens import PublicAgentMultiAuth, is_agent_access_token, verified_agent_identity
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
-from umbod.mcp.auth.scoped_token import resolve_mcp_groups
+from umbod.mcp.auth.group_scope import AllMcpGroups, McpGroupScope, restrict_group_membership
+from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
+from umbod.mcp.auth.scoped_token import mcp_group_scope, resolve_mcp_groups
 
 
 _EMPTY_AGENT_GRANTS = GroupPermissionSet(group_id="", connector_ids=(), capabilities=())
@@ -68,10 +72,13 @@ class McpCallerSnapshotMiddleware(Middleware):
         self._server = server
         self._source = source
         self._instance_permissions = instance_permissions
+        self._subscriber: ContextVar[_VerifiedMessageCaller] = ContextVar("mcp_event_subscriber")
         self._caller: ContextVar[_VerifiedMessageCaller] = ContextVar("mcp_verified_message_caller")
 
     async def on_message(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
-        if context.type == "request" and context.method in {"events/list", "events/poll"}:
+        if context.type == "request" and context.method in {
+            "events/list", "events/poll", "events/subscribe", "events/unsubscribe",
+        }:
             return await call_next(context)
         access_token = get_access_token()
         if access_token is None or not _is_foreground_operation(self._server):
@@ -93,16 +100,58 @@ class McpCallerSnapshotMiddleware(Middleware):
         async with self._human_scope(wire_message, access_token):
             return await call_next(context)
 
+    def event_authentication(self, token: AccessToken) -> AuthenticationProvenance:
+        provider = self._server.auth
+        if isinstance(provider, SingleTestUserOAuthProvider) and provider.is_test_bearer(token):
+            raise AuthorizationError("MCP request authorization is unavailable")
+        provenance = authentication_provenance_for_token(provider, token)
+        if provenance not in {AuthenticationProvenance.UPSTREAM_VERIFIED, AuthenticationProvenance.LOCAL_TEST}:
+            raise AuthorizationError("MCP request authorization is unavailable")
+        return provenance
+
+    @asynccontextmanager
+    async def subscriber_scope(
+        self, token: AccessToken, provenance: AuthenticationProvenance, scope: McpGroupScope,
+    ) -> AsyncIterator[None]:
+        if fastmcp_request_ctx.get() is not None or token.token or get_access_token() is not token:
+            raise AuthorizationError("MCP subscriber authorization is unavailable")
+        if self.event_authentication(token) is not provenance:
+            raise AuthorizationError("MCP subscriber authorization is unavailable")
+        if provenance is AuthenticationProvenance.LOCAL_TEST:
+            yield
+            return
+        snapshot = await self._event_snapshot(token, provenance, scope)
+        subscriber = _VerifiedMessageCaller(current_task(), token, snapshot, active=True)
+        binding = self._subscriber.set(subscriber)
+        try:
+            yield
+        finally:
+            subscriber.active = False
+            self._subscriber.reset(binding)
+
     @asynccontextmanager
     async def extension_scope(self, message: object) -> AsyncIterator[None]:
         token = get_access_token()
         if token is None or message is None or _wire_message() is not message or not _is_foreground_operation(self._server):
             raise AuthorizationError("MCP request authorization is unavailable")
-        async with self._human_scope(message, token):
-            provenance = authentication_provenance_for_token(self._server.auth, token)
-            if provenance is not AuthenticationProvenance.LOCAL_TEST and not isinstance(self.current(token), CallerSnapshot):
-                raise AuthorizationError("MCP request authorization is unavailable")
+        provenance = self.event_authentication(token)
+        if provenance is AuthenticationProvenance.LOCAL_TEST:
             yield
+            return
+        snapshot = await self._event_snapshot(token, provenance, mcp_group_scope(token))
+        with self._bind(message, token, snapshot):
+            yield
+
+    async def _event_snapshot(
+        self, token: AccessToken, provenance: AuthenticationProvenance, scope: McpGroupScope,
+    ) -> CallerSnapshot:
+        rules = await self._source.capture()
+        if rules.overrides is MembershipRuleAvailability.UNAVAILABLE:
+            raise SettingsStorageUnavailable()
+        groups = restrict_group_membership(rules.resolve_verified(token.claims), scope)
+        if not isinstance(scope, AllMcpGroups) and not groups.group_ids:
+            raise AuthorizationError("MCP subscriber authorization is unavailable")
+        return CallerSnapshot(caller=caller_context_from_access_token(token, provenance), groups=groups)
 
     @asynccontextmanager
     async def _human_scope(self, message: object, token: AccessToken) -> AsyncIterator[None]:
@@ -144,6 +193,16 @@ class McpCallerSnapshotMiddleware(Middleware):
         raise denial from None
 
     def current(self, access_token: AccessToken) -> CallerSnapshot | GroupPermissionSet | None:
+        subscriber = self._subscriber.get(None)
+        if (
+            subscriber is not None
+            and subscriber.active
+            and subscriber.access_token is access_token
+            and subscriber.wire_message is current_task()
+            and fastmcp_request_ctx.get() is None
+            and get_access_token() is access_token
+        ):
+            return subscriber.snapshot
         caller = self._caller.get(None)
         if (
             caller is not None

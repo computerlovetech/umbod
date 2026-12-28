@@ -101,6 +101,8 @@ Complete or cancel pending SDK setup reviews before upgrading. An older review w
 
 Refresh MCP discovery and update clients to use the returned tool names and `sdk:<uuid>` references. Use the [current REST paths](../reference/rest-api.md#sdk-connector-inventory) and reinstall the [agent skills](../use/connect-agents.md) where applicable. Completed review receipts remain readable. Inspect saved state and prepare a fresh review if an earlier approval no longer matches.
 
+**Revision 11 adds MCP webhook storage.** SQLite and PostgreSQL add `messaging_webhooks` and an expiry index. Keep `UMBOD_ROOT_SECRET` stable across restarts and replicas: the server derives the webhook encryption key from the approval state key. A process-generated development key cannot decrypt subscriptions after restart. Expired records are ignored on read and cleaned up in batches on writes. See [webhook delivery](../reference/built-in-tools.md#webhook-delivery) for receiver requirements and recovery.
+
 ### Replacing executable connectors
 
 Before upgrading, inventory the connectors, settings, destinations, group assignments and callers you still need. Back up the database and root secret. Stop old workers and remove the former `plugins` chart values, image loaders, import paths and availability mounts. Do not reuse those values during the Helm upgrade. Keep the existing database and secret. Umbod neither converts nor deletes the historical records; they are not available through the new application.

@@ -25,6 +25,7 @@ from umbod.infrastructure.persistence.sqlite.schema_preparation import (
     V5_PERSONAL_TOOL_CATALOGUE,
     V6_CONNECTOR_DELETION_REVIEWS,
     V8_INSTALLED_CONNECTORS,
+    V11_WEBHOOKS,
     SQLiteCurrentSchemaPreparation,
     sqlite_migrations,
 )
@@ -47,7 +48,7 @@ def test_migrations_match_compiled_application_tables_except_sqlite_specific_def
     reviews = V6_CONNECTOR_DELETION_REVIEWS.replace(
         "connector_deletion_reviews", "administrator_action_reviews"
     ).replace("connector_id", "target_key")
-    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, reviews, *V8_INSTALLED_CONNECTORS}
+    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, reviews, *V8_INSTALLED_CONNECTORS, V11_WEBHOOKS}
     grants = next(statement for statement in statements if '"mcp_group_capability_permissions"' in statement)
     statements.remove(grants)
     statements.add(grants.replace('PRIMARY KEY', '"grant_id" TEXT NOT NULL, PRIMARY KEY'))
@@ -88,6 +89,7 @@ async def test_migrate_commits_all_application_tables_and_indexes_once(tmp_path:
         "explicit_group_grants_resource_idx",
         "skill_source_setups_key_uq",
         "administrator_action_reviews_target_idx",
+        "messaging_webhooks_expiry_idx",
     }
     assert await preparation.migrate() == ()
 

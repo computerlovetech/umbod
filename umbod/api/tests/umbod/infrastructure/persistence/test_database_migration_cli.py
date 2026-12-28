@@ -43,7 +43,8 @@ def test_explicit_application_is_idempotent_and_visible_to_status(
     assert database_path.is_file()
     status = runner.invoke(app, ["migrate", "status", "--check"])
     assert status.exit_code == 0, status.output
-    assert "applied=10 pending=0" in status.output
+    assert "applied=11 pending=0" in status.output
+    assert "applied 11 sqlite_messaging_webhooks" in status.output
     assert "applied 10 sqlite_sdk_connectors" in status.output
     assert "applied 9 sqlite_capability_grant_ids" in status.output
     assert "applied 8 sqlite_installed_connectors" in status.output
@@ -66,7 +67,7 @@ def test_apply_preserves_a_relative_filename_that_looks_like_a_memory_store(
     assert Path("./:memory:").is_file()
     status = runner.invoke(app, ["migrate", "status", "--check"])
     assert status.exit_code == 0, status.output
-    assert "applied=10 pending=0" in status.output
+    assert "applied=11 pending=0" in status.output
 
 
 def test_status_preserves_an_existing_unversioned_database(database_path: Path) -> None:
@@ -76,7 +77,7 @@ def test_status_preserves_an_existing_unversioned_database(database_path: Path) 
     original = database_path.read_bytes()
     result = CliRunner().invoke(app, ["migrate", "status"])
     assert result.exit_code == 0, result.output
-    assert "pending=10" in result.output
+    assert "pending=11" in result.output
     assert database_path.read_bytes() == original
 
 

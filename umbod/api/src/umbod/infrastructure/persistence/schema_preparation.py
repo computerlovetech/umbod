@@ -74,6 +74,7 @@ from umbod.core.persistence import Database, Table
 from umbod.core.messaging import CHECKPOINT_TABLE, EVENT_TABLE
 from umbod.core.messaging.stores.routed_schema import ROUTED_EVENT_TABLES
 from umbod.core.messaging.stores.subscription_grants import SUBSCRIPTION_GRANT_TABLE
+from umbod.infrastructure.key_value.webhook_records import WEBHOOK_TABLE
 
 APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = (
     NODE_TABLE,
@@ -134,6 +135,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     ACTION_REVIEWS,
     FENCE,
     INSTALLATIONS,
+    WEBHOOK_TABLE,
 )
 
 def validate_application_columns(columns: set[tuple[str, str]]) -> None:

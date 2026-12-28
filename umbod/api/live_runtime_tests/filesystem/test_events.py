@@ -80,13 +80,14 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
     listing = _request(first, "events/list")
     assert listing["resultType"] == "complete"
     descriptor = next(event for event in listing["events"] if event["name"] == _CONTENT_CHANGED)
-    assert descriptor["delivery"] == ["poll"]
+    assert descriptor["delivery"] == ["poll", "webhook"]
     arguments = {"node_id": watched_file["id"]}
     validate(arguments, descriptor["inputSchema"])
     subscription = {"name": _CONTENT_CHANGED, "arguments": arguments}
     start = _request(first, "events/poll", **subscription, cursor=None)
     assert start["events"] == []
     assert start["cursor"]
+    assert start["nextPollMs"] == 5000
     assert start["truncated"] is start["hasMore"] is False
 
     updated = tool_payload(await upload_client.call_tool("filesystem_replace_content", {

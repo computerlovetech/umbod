@@ -32,6 +32,7 @@ async def test_sqlite_v1_upgrade_preserves_data_and_history(v1_database: Path) -
         "sqlite_installed_connectors",
         "sqlite_capability_grant_ids",
         "sqlite_sdk_connectors",
+        "sqlite_messaging_webhooks",
     ]
     with closing(sqlite3.connect(v1_database)) as connection:
         with connection:

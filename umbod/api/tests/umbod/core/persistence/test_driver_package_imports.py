@@ -153,6 +153,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'open_anonymous_mcp_initialization',
         'open_official_mcp_registry',
         'create_encrypted_file_key_value',
+        'create_encrypted_webhook_store',
         'create_github_app_private_key_store',
         'open_github_skill_reader',
         'to_extension_skill',

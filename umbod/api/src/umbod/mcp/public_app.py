@@ -28,6 +28,7 @@ from umbod.core.connectors.downstream_mcp.stores.personal.tools.catalogue import
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.infrastructure import (
     ConfiguredPersistenceRuntimeProvider,
+    create_encrypted_webhook_store,
     open_sdk_tool_runtime,
 )
 
@@ -100,9 +101,10 @@ from umbod.mcp.signals import McpInvocationPublisher, SignalToolExecutionPipelin
 from umbod.mcp.connectors.downstream_mcp.inventory import shared_tool_inventory
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
+from umbod.core.messaging.event_reader import JournalReader
 from umbod.core.messaging.event_service import EventService
 from umbod.core.messaging.routed_provider import RoutedEventProvider
-from umbod.mcp.events import EventRegistry, Events, FilesystemEvents, RoutedEvents
+from umbod.mcp.events import FilesystemEvents, PublicEvents, RoutedEvents
 from umbod.mcp.filesystem import (
     RuntimeFilesystemGroupClaimFields,
     StaticFilesystemGroupClaimFields,
@@ -250,11 +252,12 @@ async def build_mcp_with_adapters(
     )
     filesystem_app.mount(mcp)
     event_service = EventService(persistence_runtime.database, approval_state_key)
-    events = EventRegistry(
-        FilesystemEvents(filesystem_app.visibility, event_service, filesystem_app.event_provider),
-        RoutedEvents(caller_snapshots, event_service, RoutedEventProvider(approval_state_key)),
+    events = PublicEvents(
+        create_encrypted_webhook_store(persistence_runtime, encryption_key=approval_state_key), caller_snapshots,
+        FilesystemEvents(filesystem_app.visibility, JournalReader(event_service, filesystem_app.event_provider)),
+        RoutedEvents(caller_snapshots, JournalReader(event_service, RoutedEventProvider(approval_state_key))),
     )
-    mcp.add_extension(Events(caller_snapshots, events))
+    mcp.add_extension(events)
     tools.mount(PublishedSkillCatalogProvider(
         mcp, membership_source, DatabasePublishedSkillReader(persistence_runtime.database),
     ))

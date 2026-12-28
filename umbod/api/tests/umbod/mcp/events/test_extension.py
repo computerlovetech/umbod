@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -6,15 +7,18 @@ from uuid import uuid4
 import httpx2
 import pytest
 from fastmcp.server.auth import AccessToken
+from fastmcp.utilities.json_schema import compress_schema
 from jsonschema import Draft202012Validator, FormatChecker
 
 from tests.support.provider_group_mappings import reset_mappings, set_mappings
 from tests.support.system_settings import save_raw_settings
 from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
 from tests.umbod.mcp.test_public_group_membership import build_test_server
+from umbod.core.filesystem.events.declarations import FILESYSTEM_EVENTS
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.messaging.routed_declarations import ROUTED_EVENTS
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.system_settings import UpdateMcpFilesystemSettings, create_system_settings_service
@@ -56,13 +60,19 @@ async def test_public_discovery_and_static_catalogue_need_no_client_opt_in(repli
         catalogue = rpc_result(await request(client, "events/list", {}))
         assert "nextCursor" not in catalogue
         assert catalogue["resultType"] == "complete"
-        inputs = {**dict.fromkeys(_FILESYSTEM, ["node_id"]), INBOX: [], CHANNEL: ["channel_id"], FEED: ["publisher_id"]}
-        assert [event["name"] for event in catalogue["events"]] == list(inputs)
+        baseline = json.loads(Path(__file__).with_name("catalogue.json").read_text())
+        definitions = {event.name: event for event in (*FILESYSTEM_EVENTS, *ROUTED_EVENTS)}
+        assert [event["name"] for event in catalogue["events"]] == sorted(baseline) == sorted(definitions)
         for event in catalogue["events"]:
-            assert event["delivery"] == ["poll"] and event["description"]
-            expected = inputs[event["name"]]
-            assert event["inputSchema"].get("required", []) == expected
-            assert list(event["inputSchema"]["properties"]) == expected
+            name = event["name"]
+            definition = definitions[name]
+            assert event["delivery"] == ["poll", "webhook"]
+            assert {key: event[key] for key in baseline[name]} == baseline[name]
+            assert event["description"] == definition.description
+            assert event["inputSchema"] == compress_schema(definition.arguments.model_json_schema(), prune_titles=True)
+            assert event["payloadSchema"] == compress_schema(
+                definition.payload.model_json_schema(mode="serialization"), prune_titles=True,
+            )
             Draft202012Validator.check_schema(event["inputSchema"])
             assert event["inputSchema"]["additionalProperties"] is False
             Draft202012Validator.check_schema(event["payloadSchema"])
@@ -91,6 +101,20 @@ async def test_header_mismatches_are_transport_errors(replica: Replica) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["events/subscribe", "events/unsubscribe"])
+async def test_webhook_methods_require_matching_name_header(replica: Replica, method: str) -> None:
+    async with replica() as client:
+        delivery = {"url": "https://receiver.invalid"}
+        if method == "events/subscribe":
+            delivery["secret"] = "secret"
+        params = {"name": INBOX, "arguments": {}, "delivery": delivery}
+        response = await request(client, method, params, **{"mcp-name": "other"})
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == -32020
+        assert "secret" not in response.text
+
+
+@pytest.mark.asyncio
 async def test_invalid_requests_do_not_echo_submitted_data(replica: Replica) -> None:
     async with replica() as client:
         node = str(uuid4())
@@ -106,6 +130,7 @@ async def test_invalid_requests_do_not_echo_submitted_data(replica: Replica) -> 
             "name": "unknown", "arguments": {},
         }, **{"mcp-name": "unknown"})
         assert unknown.json()["error"]["code"] == -32023
+        assert "unknown" not in str(unknown.json()["error"])
         assert (await request(client, "events/stream", {})).json()["error"]["code"] == -32601
 
 
@@ -114,7 +139,7 @@ async def test_legacy_session_neither_advertises_nor_serves_events(replica: Repl
     async with replica() as client:
         capabilities = rpc_result(await initialize_session(client))["capabilities"]
         assert _EXTENSION not in capabilities.get("extensions", {})
-        for method in ("events/list", "events/poll"):
+        for method in ("events/list", "events/poll", "events/subscribe", "events/unsubscribe"):
             response = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 9, "method": method, "params": {}})
             assert '"code":-32601' in response.text.replace(" ", "")
 
@@ -133,7 +158,7 @@ async def test_packaged_local_oauth_can_poll_but_raw_test_bearer_cannot(
         node = home["result"]["node"]["id"]
         assert (await _poll(client, node))["result"]["events"] == []
         listing = rpc_result(await request(client, "events/list", {}))
-        assert tuple(event["name"] for event in listing["events"]) == _FILESYSTEM
+        assert [event["name"] for event in listing["events"]] == sorted(_FILESYSTEM)
         assert (await poll(client, INBOX, {}))["error"]["code"] == -32024
         client.headers["authorization"] = f"Bearer {settings.mcp.test_bearer_token}"
         assert (await request(client, "events/list", {})).json()["error"]["code"] == -32024
@@ -171,6 +196,31 @@ async def test_replacement_exposes_only_file_identity_revision_and_resource_uri(
         assert event["data"] == {
             "node_id": node, "revision": updated["revision"], "uri": f"umbod://filesystem/files/{node}",
         }
+
+
+@pytest.mark.asyncio
+async def test_move_reports_metadata_and_removal_without_disclosing_destination(replica: Replica) -> None:
+    async with replica() as client:
+        home = await _call(client, "filesystem_browse", operation="home")
+        root = home["result"]["node"]["id"]
+        metadata = {"content_type": {}, "attributes": {}}
+        file = await _call(client, "create_filesystem_file", parent_id=root, name="file", metadata=metadata)
+        node = file["id"]
+        folder = await _call(client, "create_filesystem_directory", parent_id=root, name="private", metadata=metadata)
+        changed = "filesystem.file.metadata_changed"
+        removed = "filesystem.directory.child_removed"
+        file_cursor = (await _poll(client, node, name=changed))["result"]["cursor"]
+        root_cursor = (await _poll(client, root, name=removed))["result"]["cursor"]
+        updated = await _call(
+            client, "update_filesystem_node", node_id=node, expected_revision=file["revision"], parent_id=folder["id"],
+        )
+        async with replica() as other:
+            moved, = (await _poll(other, node, name=changed, cursor=file_cursor))["result"]["events"]
+            departed, = (await _poll(other, root, name=removed, cursor=root_cursor))["result"]["events"]
+        assert moved["data"] == {
+            "node_id": node, "revision": updated["revision"], "uri": f"umbod://filesystem/files/{node}",
+        }
+        assert departed["data"] == {"node_id": root, "child_id": node}
 
 
 @pytest.mark.asyncio
@@ -239,7 +289,7 @@ async def test_messaging_does_not_depend_on_filesystem_visibility(
             settings = create_system_settings_service(persistence.database)
             await settings.set_mcp_filesystem_enabled("administrator", UpdateMcpFilesystemSettings(mcp_filesystem_enabled=False))
         catalogue = rpc_result(await request(client, "events/list", {}))
-        assert [event["name"] for event in catalogue["events"]] == [INBOX, CHANNEL, FEED]
+        assert [event["name"] for event in catalogue["events"]] == sorted([INBOX, CHANNEL, FEED])
         assert (await poll(client, INBOX, {}))["result"]["events"] == []
         assert (await _poll(client, str(uuid4())))["error"]["code"] == -32024
 
@@ -260,16 +310,23 @@ async def test_connector_scope_blocks_both_providers(replica: Replica) -> None:
 async def test_messaging_arguments_are_closed_and_never_echoed(replica: Replica) -> None:
     async with replica() as client:
         for name, arguments in (
-            (INBOX, {"subject": "secret"}), (CHANNEL, {}), (CHANNEL, {"channel_id": " "}),
+            (INBOX, {"secret": "secret"}), (CHANNEL, {}), (CHANNEL, {"channel_id": " "}),
             (CHANNEL, {"channel_id": "secret", "groups": []}), (FEED, {"publisher_id": "secret" * 40}),
             (FEED, {"publisher_id": 1}), (FEED, {"issuer": "secret"}), (FEED, {}),
         ):
             error = (await poll(client, name, arguments))["error"]
             assert error["code"] == -32602
             assert "secret" not in str(error)
-        for arguments in ({}, {"arguments": None}, {"arguments": []}):
+        response = await request(client, "events/poll", {"name": INBOX, "arguments": []}, **{"mcp-name": INBOX})
+        assert response.json()["error"]["code"] == -32602
+
+
+@pytest.mark.asyncio
+async def test_native_inbox_poll_accepts_omitted_arguments(replica: Replica) -> None:
+    async with replica() as client:
+        for arguments in ({}, {"arguments": None}):
             response = await request(client, "events/poll", {"name": INBOX, **arguments}, **{"mcp-name": INBOX})
-            assert response.json()["error"]["code"] == -32602
+            assert rpc_result(response)["events"] == []
 
 
 @pytest.mark.asyncio

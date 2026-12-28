@@ -1,20 +1,20 @@
 ---
 type: Software Module
 title: MCP Events
-description: Public Events extension for polling filesystem changes and addressed communications.
+description: FastMCP event readers for polling and signed webhook delivery of filesystem changes and addressed communications.
 ---
 
 # Files
 
-- [__init__.py](./__init__.py) — Public server extension export.
-- [extension.py](./extension.py) — Modern list and poll dispatch, request authorization and protocol errors.
-- [registry.py](./registry.py) — Exact name registration and caller-specific discovery across adapters.
-- [schemas.py](./schemas.py) — Common request validation, descriptors, occurrences and poll results.
-- [filesystem.py](./filesystem.py) — File and directory event contracts, visibility and access denial mapping.
-- [routed.py](./routed.py) — Verified inbox, channel and shared feed subscriptions and payload rendering.
+- [__init__.py](./__init__.py) — Exports the public extension and both provider adapters.
+- [public.py](./public.py) — Guards native FastMCP methods, filters discovery by caller and normalizes subscription arguments.
+- [readers.py](./readers.py) — Derives FastMCP schemas from core declarations, binds authorized readers and translates pages and errors.
+- [subscriber.py](./subscriber.py) — Binds verified scope to the subscriber and validates principal and token expiry for background reads.
+- [filesystem.py](./filesystem.py) — Binds filesystem event declarations to the current caller and filesystem visibility.
+- [routed.py](./routed.py) — Resolves verified callers for inbox, channel and shared feed declarations.
 
 # Related modules
 
-- [Public app](../public_app.py) — Shares one polling service across both providers; each poll opens its own authorized stream.
+- [Public app](../public_app.py) — Injects core journal readers and encrypted webhook storage into the FastMCP extension.
 - [Filesystem events](../../core/filesystem/events/README.md) — Filesystem authorization and change visibility.
 - [Messaging](../../core/messaging/README.md) — Shared replay, cursor binding and routed delivery policy.

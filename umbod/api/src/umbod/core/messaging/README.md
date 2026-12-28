@@ -9,9 +9,11 @@ description: Transactional event streams for runtime synchronization and routed 
 - [Runtime stream](stores/event_stream.py) — Runtime-only event appends and replay, independent of routed delivery.
 - [Runtime checkpoints](stores/checkpoints.py) — Durable consumer positions for runtime reconciliation.
 
-# Event polling
+# Event replay
 
-- [Event service](event_service.py) — Open authorized streams in one read session and page visible rows with age limits and replay boundaries.
+- [Event reader](event_reader.py) — Declare subscription contracts and project authorized journal pages into public occurrences.
+- [Event service](event_service.py) — Page authorized journal rows, enforcing age limits and replay boundaries.
+- [Routed declarations](routed_declarations.py) — Define criteria and public payloads for inbox, channel and feed subscriptions.
 - [Event cursors](event_cursor.py) — Encode and validate opaque positions against provider-specific subscription bindings.
 - [Routed provider](routed_provider.py) — Resolve authorized inbox, channel and publisher subscriptions and deliver events with stable opaque IDs.
 

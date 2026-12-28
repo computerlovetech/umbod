@@ -77,7 +77,11 @@ if TYPE_CHECKING:
     from umbod.infrastructure.sdk_connectors.oauth import oauth_token_provider
     from umbod.infrastructure.sdk_connectors.offline import open_sdk_tool_runtime
 
-    from umbod.infrastructure.key_value import create_inmemory_key_value_driver, create_request_cache
+    from umbod.infrastructure.key_value import (
+        create_encrypted_webhook_store,
+        create_inmemory_key_value_driver,
+        create_request_cache,
+    )
     from umbod.infrastructure.telemetry import (
         create_configured_analytics_runtime,
         create_disabled_analytics_runtime,
@@ -149,6 +153,7 @@ __all__ = [
     "open_anonymous_mcp_initialization",
     "open_official_mcp_registry",
     "create_encrypted_file_key_value",
+    "create_encrypted_webhook_store",
     "create_github_app_private_key_store",
     "open_github_skill_reader",
     "to_extension_skill",
@@ -214,6 +219,7 @@ _EXPORTS: dict[str, str] = {
     "SQLiteConnectorStoreConfig": ".persistence.settings",
     "TelemetryAnalyticsConfig": ".telemetry.sqlite.config",
     "validate_telemetry_analytics_sqlite_path": ".telemetry.sqlite.config",
+    "create_encrypted_webhook_store": ".key_value",
     "create_inmemory_key_value_driver": ".key_value",
     "create_request_cache": ".key_value",
     "create_configured_analytics_runtime": ".telemetry",

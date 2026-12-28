@@ -31,7 +31,9 @@ from umbod.core.messaging import (
     UserEventOrigin,
 )
 from umbod.core.messaging.event_cursor import InvalidCursor
+from umbod.core.messaging.event_reader import EventOccurrence, EventReader, JournalReader
 from umbod.core.messaging.event_service import EventAccessDenied, EventPage, EventService
+from umbod.core.messaging.routed_declarations import ROUTED_EVENTS, ChannelArguments
 from umbod.core.messaging.routed_provider import (
     RoutedDelivery,
     RoutedEventProvider,
@@ -122,6 +124,63 @@ async def _observe(database: Database, user: EventUser, identifier: str) -> None
                 row=UserRecord(key=key, issuer=user.issuer, payload=record),
             ),
         )
+
+
+@pytest.mark.parametrize(
+    ("request_data", "raw", "destination"),
+    [
+        (_INBOX, {}, PrivateInbox(user=_VIEWER)),
+        (_MESSAGES, {"channel_id": _CHANNEL.channel_id}, _CHANNEL),
+        (_FEED, {"publisher_id": "publisher-id"}, SharedUserFeed(publisher=_PUBLISHER)),
+    ],
+)
+async def test_public_reader_replays_only_the_authorized_destination(
+    database: Database, request_data: RoutedSubscription, raw: dict[str, str], destination: EventDestination,
+) -> None:
+    if isinstance(destination, ChannelFeed):
+        group = await register_group_instance(database, "team")
+        await ChannelSubscriptionService(database).grant(destination, group)
+    if isinstance(destination, SharedUserFeed):
+        await _observe(database, _PUBLISHER, "publisher-id")
+        group = await register_group_instance(database, "team")
+        grants = SubscriptionGrantService(database, _VIEWER.issuer)
+        await grants.grant(_snapshot(_PUBLISHER), SubscriptionGrant(feed=destination, recipient=group))
+
+    reader: EventReader[RoutedSubscription, RoutedDelivery] = JournalReader(
+        EventService(database, _KEY), RoutedEventProvider(_KEY)
+    )
+    event = next(event for event in ROUTED_EVENTS if event.name == request_data.kind)
+    arguments = event.arguments.model_validate(raw)
+    start = await reader.read(_MEMBER, event, arguments)
+    assert not start.changes
+    stream = DatabaseRoutedEventStream(database)
+    await stream.publish(_publication(PrivateInbox(user=_PUBLISHER)))
+    publication = _publication(destination)
+    await stream.publish(publication)
+    (delivery,) = (await _poll(database, request_data, start.cursor)).changes
+    page = await reader.read(_MEMBER, event, arguments, cursor=start.cursor)
+    assert page.changes == (
+        EventOccurrence(
+            delivery.event_id,
+            publication.event.occurred_at,
+            event.payload(event_type="message.sent", payload={"body": {"text": "hello"}}),
+        ),
+    )
+    if not isinstance(destination, PrivateInbox):
+        with pytest.raises(EventAccessDenied):
+            await reader.read(_snapshot(_VIEWER), event, arguments, cursor=start.cursor)
+
+
+async def test_inbox_rejects_another_subscriptions_arguments_and_cursor(database: Database) -> None:
+    inbox, channel, _ = ROUTED_EVENTS
+    reader = JournalReader(EventService(database, _KEY), RoutedEventProvider(_KEY))
+    with pytest.raises(ValueError, match="Invalid event arguments"):
+        await reader.read(_MEMBER, inbox, ChannelArguments(channel_id="team"))
+    start = await reader.read(_MEMBER, inbox, inbox.arguments.model_validate({}))
+    group = await register_group_instance(database, "team")
+    await ChannelSubscriptionService(database).grant(_CHANNEL, group)
+    with pytest.raises(InvalidCursor):
+        await reader.read(_MEMBER, channel, ChannelArguments(channel_id=_CHANNEL.channel_id), cursor=start.cursor)
 
 
 async def test_fanout_is_bound_to_the_addressed_identity_and_exact_channel(

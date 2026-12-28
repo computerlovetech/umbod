@@ -14,7 +14,7 @@ description: Async Psycopg adapter and application-scoped PostgreSQL persistence
 - [runtime.py](./runtime.py) — Checks connectivity, prepares the application schema, and closes the application-scoped pool.
 - [factories.py](./factories.py) — Creates async PostgreSQL connection pools with sanitized connection errors.
 - [sdk_connectors.py](./sdk_connectors.py) — Revision 10 SDK table renames, description constraints and transactional data upgrade.
-- [schema_preparation.py](./schema_preparation.py) — Applies and validates schema revisions, including the in-place upgrade from connector deletion reviews to administrator action reviews.
+- [schema_preparation.py](./schema_preparation.py) — Applies and validates revisions including the administrator review upgrade and revision 11 webhook table and expiry index.
 - [database.py](./database.py) — Opens read snapshots and coordinates writes and schema preparation across pools.
 - [session.py](./session.py) — Executes typed reads and mutations with query spans that omit SQL and parameters.
 - [compiler.py](./compiler.py) — Compiles validated query and table descriptors to parameterized PostgreSQL statements.

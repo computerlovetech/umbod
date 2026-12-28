@@ -8,12 +8,10 @@ from umbod.proxies import PydanticModel
 from umbod.hosting.config import validate_site_origin
 from umbod.core.filesystem.access import CallerNodeSummary
 from umbod.core.filesystem.browsing import NodeSummary
+from umbod.core.filesystem.events.declarations import FILE_RESOURCE_TEMPLATE as FILE_RESOURCE_TEMPLATE, file_resource_uri
 from umbod.core.filesystem.models import NodeKind
 
 from .models import FilesystemViewNodeSummary
-
-
-FILE_RESOURCE_TEMPLATE = "umbod://filesystem/files/{node_id}"
 
 
 @dataclass(frozen=True)
@@ -31,10 +29,6 @@ def project_view_node(node: CallerNodeSummary, view_url: Callable[[UUID], str]) 
     return FilesystemViewNodeSummary(
         **node.model_dump(), view_url=view_url(node.id) if node.permissions.can_discover else None,
     )
-
-
-def file_resource_uri(node_id: UUID) -> str:
-    return FILE_RESOURCE_TEMPLATE.format(node_id=node_id)
 
 
 def file_links(nodes: Sequence[NodeSummary], max_read_bytes: int) -> list[ResourceLink]:

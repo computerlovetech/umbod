@@ -1,6 +1,5 @@
-from .extension import Events
 from .filesystem import FilesystemEvents
-from .registry import EventRegistry
+from .public import PublicEvents
 from .routed import RoutedEvents
 
-__all__ = ["EventRegistry", "Events", "FilesystemEvents", "RoutedEvents"]
+__all__ = ["FilesystemEvents", "PublicEvents", "RoutedEvents"]

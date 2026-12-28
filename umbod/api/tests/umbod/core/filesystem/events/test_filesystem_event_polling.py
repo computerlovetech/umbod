@@ -8,12 +8,14 @@ import pytest_asyncio
 from umbod.core.filesystem import AccessGrant, NamespaceDriver, NodeKind, NodeMetadata, Permission, Principal, PrincipalType
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.events.cursor import Subscription
+from umbod.core.filesystem.events.declarations import FILESYSTEM_EVENTS
 from umbod.core.filesystem.events.models import Change, ChangeKind
 from umbod.core.filesystem.events.service import FilesystemEventProvider, FilesystemEventRequest
 from umbod.core.filesystem.models import NodeUpdate
 from umbod.core.filesystem.stores.events import append_change
 from umbod.core.messaging import journal
 from umbod.core.messaging.event_cursor import CursorCodec, InvalidCursor, Position
+from umbod.core.messaging.event_reader import EventOccurrence, EventReader, JournalReader
 from umbod.core.messaging.event_service import EventService
 from umbod.core.persistence import Database, PersistenceRuntime, TransactionMode
 from umbod.infrastructure import create_access_control_driver
@@ -69,6 +71,53 @@ async def _changes(database: Database, file_id: UUID, times: list[datetime]) -> 
         for revision, (event_id, time) in enumerate(zip(ids, times, strict=True), start=2):
             await append_change(session, Change(0, event_id, time, _CONTENT, file_id, revision, None, None))
     return ids
+
+
+@pytest.mark.parametrize("kind", list(ChangeKind))
+async def test_public_reader_projects_only_watched_changes(
+    database: Database, namespace: NamespaceDriver, service: EventService, provider: FilesystemEventProvider,
+    directory: UUID, file_id: UUID, kind: ChangeKind,
+) -> None:
+    reader: EventReader[FilesystemEventRequest, Change] = JournalReader(service, provider)
+    event = next(event for event in FILESYSTEM_EVENTS if event.name == kind)
+    is_file = kind in {_CONTENT, ChangeKind.METADATA_CHANGED}
+    target = file_id if is_file else directory
+    arguments = event.arguments.model_validate({"node_id": str(target).upper()})
+    start = await reader.read(_READER, event, arguments)
+    assert not start.changes and not start.has_more and not start.truncated
+    now = datetime.now(UTC)
+    identifier = uuid4()
+    if is_file:
+        change = Change(0, identifier, now, kind, file_id, 2, None, None)
+        expected = event.payload(node_id=file_id, revision=2, uri=f"umbod://filesystem/files/{file_id}")
+    else:
+        root = (await namespace.get_node(directory)).parent_id
+        change = Change(0, identifier, now, kind, directory, None, file_id, root)
+        expected = event.payload(node_id=directory, child_id=file_id)
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await append_change(session, Change(0, uuid4(), now, _CONTENT, uuid4(), 3, None, None))
+        await append_change(session, change)
+    page = await reader.read(_READER, event, arguments, cursor=start.cursor)
+    assert page.changes == (EventOccurrence(str(identifier), now, expected),)
+    with pytest.raises(PermissionDenied):
+        await reader.read(_OUTSIDER, event, arguments, cursor=start.cursor)
+
+
+async def test_public_reader_preserves_age_and_count_boundaries(
+    database: Database, service: EventService, provider: FilesystemEventProvider, file_id: UUID,
+) -> None:
+    reader = JournalReader(service, provider)
+    event = FILESYSTEM_EVENTS[0]
+    arguments = event.arguments.model_validate({"node_id": file_id})
+    start = await reader.read(_READER, event, arguments)
+    now = datetime.now(UTC)
+    ids = await _changes(database, file_id, [now - timedelta(days=1), now, now])
+    first = await reader.read(_READER, event, arguments, cursor=start.cursor, max_age_ms=60000, max_events=1)
+    assert first.truncated and first.has_more
+    assert [row.event_id for row in first.changes] == [str(ids[1])]
+    last = await reader.read(_READER, event, arguments, cursor=first.cursor)
+    assert not last.truncated and not last.has_more
+    assert [row.event_id for row in last.changes] == [str(ids[2])]
 
 
 async def test_pre_extraction_v1_cursor_preserves_binding_and_position() -> None:

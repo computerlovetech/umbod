@@ -16,10 +16,10 @@ description: Provider composition, explicit transport authentication, caller cap
 - [debug_middleware.py](./debug_middleware.py) — Allowlisted authentication-presence diagnostics.
 - [factory.py](./factory.py) — Configured provider construction.
 - [groups.py](./groups.py) — Capture administrator membership from token claims.
-- [local_test_auth.py](./local_test_auth.py) — Single-test-user OAuth provider.
+- [local_test_auth.py](./local_test_auth.py) — Distinguishes the raw test bearer from credentials issued through local OAuth.
 - [capability_permissions.py](./capability_permissions.py) — Rechecks membership and persisted capability access; SDK connectors require exact individual grants.
-- [membership.py](./membership.py) — Binds verified callers to middleware and extension requests, with separate instance-checked grants for agents.
+- [membership.py](./membership.py) — Binds foreground callers, rebuilds scoped subscriber membership for event reads and checks agent grants separately.
 - [scoped_consent_store.py](./scoped_consent_store.py) — Pending consent records in FastMCP’s encrypted OAuth storage.
 - [scoped_oauth.py](./scoped_oauth.py) — FastMCP adapter for public OIDC callbacks, authorization codes, and refresh.
-- [scoped_token.py](./scoped_token.py) — Carry trusted connection scope from OAuth into MCP permission checks.
+- [scoped_token.py](./scoped_token.py) — Exposes trusted OAuth group selection for permission checks and subscriber scope capture.
 - [transport.py](./transport.py) — Explicit authenticated and unauthenticated transport choices.
