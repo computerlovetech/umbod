@@ -143,6 +143,8 @@ def test_service_returns_none_for_missing_entity() -> None:
 
 Test domain edge cases directly in core. Use HTTP to verify how the API accepts input and presents outcomes, not to repeat every input that produces the same outcome.
 
+**Isolate the rejection.** Start from a valid operation and change only the condition under test. Assert the specific exception or validation error, or the exact HTTP status and public error code when available, not merely a non-success response. If another guard could produce the same error, restore only that condition and show the operation succeeds. For private denials, assert the public error without exposing the hidden reason.
+
 **Examples:**
 
 - List when nothing exists → `[]` and 200.

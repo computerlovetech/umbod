@@ -8,6 +8,7 @@ from pydantic import JsonValue
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate
+from tests.support.explicit_group_grants import register_group_instance
 from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
 from umbod.config import AppConfig
 from umbod.core.persistence import PersistenceRuntime
@@ -80,23 +81,33 @@ def grant_client(
 
 
 @pytest.fixture
-def group_headers(grant_client: TestClient) -> dict[str, str]:
-    assert grant_client.post(_GROUPS, json=_GROUP, headers=_ADMIN).status_code == 204
-    catalogue = grant_client.get(_GRANTS, params=_GROUP, headers=_ADMIN)
-    assert catalogue.status_code == 200
-    assert catalogue.json()["grants"] == []
-    return {**_ADMIN, "Group-Instance": catalogue.headers["Group-Instance"]}
+def group_headers(grant_client: TestClient, grant_runtime: PersistenceRuntime) -> dict[str, str]:
+    assert grant_client.portal is not None
+    group = grant_client.portal.call(register_group_instance, grant_runtime.database, _GROUP["group_id"])
+    return {**_ADMIN, "Group-Instance": group.instance_id}
 
 
 @pytest.fixture
-def provisioned_connector(grant_client: TestClient, grant_runtime: PersistenceRuntime) -> str:
+def other_group_id(grant_client: TestClient, grant_runtime: PersistenceRuntime) -> str:
+    assert grant_client.portal is not None
+    group = grant_client.portal.call(register_group_instance, grant_runtime.database, "other")
+    return group.group_id
+
+
+@pytest.fixture
+def discovered_connector(grant_client: TestClient, grant_runtime: PersistenceRuntime) -> str:
     discover_shared_tools(grant_client, grant_runtime)
+    return "test"
+
+
+@pytest.fixture
+def provisioned_connector(grant_client: TestClient, discovered_connector: str) -> str:
     assert grant_client.post("/api/admin/connectors/downstream_mcp/test/publish", headers=_ADMIN).is_success
     activation = {"operations": [activate("tool", "echo", "enabled")]}
     assert grant_client.patch(
         "/api/admin/connectors/downstream_mcp/test/capabilities?include=tools", headers=_ADMIN, json=activation
     ).is_success
-    return "test"
+    return discovered_connector
 
 
 def _connector_batch(connector_id: str, capability_key: str) -> dict[str, JsonValue]:
@@ -114,18 +125,34 @@ def _connector_batch(connector_id: str, capability_key: str) -> dict[str, JsonVa
     }
 
 
+def test_grant_patch_accepts_group_instance_from_empty_catalogue(
+    grant_client: TestClient, group_headers: dict[str, str], provisioned_connector: str,
+) -> None:
+    catalogue = grant_client.get(_GRANTS, params=_GROUP, headers=_ADMIN)
+    assert catalogue.status_code == 200
+    assert catalogue.json()["grants"] == []
+    instance = catalogue.headers["Group-Instance"]
+    assert instance == group_headers["Group-Instance"]
+
+    response = grant_client.patch(
+        _GRANTS, params=_GROUP, headers={**_ADMIN, "Group-Instance": instance},
+        json=_connector_batch(provisioned_connector, "echo"),
+    )
+    assert response.status_code == 204, response.text
+
+
 @pytest.mark.parametrize("grant_client", ["verified", "local"], indirect=True)
 @pytest.mark.parametrize("mode", ["batch", "single"])
 def test_connector_and_capability_grants_round_trip_through_group_endpoint(
     grant_client: TestClient,
     group_headers: dict[str, str],
-    provisioned_connector: str,
+    discovered_connector: str,
     mode: Literal["batch", "single"],
 ) -> None:
-    connector = {"kind": "connector", "connector_id": provisioned_connector}
+    connector = {"kind": "connector", "connector_id": discovered_connector}
     capability = {
         "kind": "connector_capability",
-        "connector_id": provisioned_connector,
+        "connector_id": discovered_connector,
         "capability_kind": "tool",
         "capability_key": "echo",
     }
@@ -134,7 +161,7 @@ def test_connector_and_capability_grants_round_trip_through_group_endpoint(
         {"resource": capability, "action": "use"},
     ]
     commands = (
-        [_connector_batch(provisioned_connector, "echo")]
+        [_connector_batch(discovered_connector, "echo")]
         if mode == "batch"
         else [{"operation": "grant", **assignment} for assignment in assignments]
     )
@@ -165,11 +192,11 @@ def _exposure_target(client: TestClient) -> dict[str, JsonValue]:
 
 def test_exposure_only_changes_keep_other_groups_and_default_and_inherit_removes_exact_id(
     grant_client: TestClient, group_headers: dict[str, str], provisioned_connector: str,
+    other_group_id: str,
 ) -> None:
     plain, = grant_client.get(_TARGETS, headers=_ADMIN).json()["connectors"]
     assert "direct_only" not in plain and "exposure" not in plain
-    assert grant_client.post(_GROUPS, json={"group_id": "other"}, headers=_ADMIN).is_success
-    policy = {"mode": "code_mode", "groups": {"other": {"mode": "direct"}}}
+    policy = {"mode": "code_mode", "groups": {other_group_id: {"mode": "direct"}}}
     seeded = grant_client.patch(
         f"/api/admin/connectors/downstream_mcp/{provisioned_connector}/capabilities?include=exposure",
         headers=_ADMIN,
@@ -255,13 +282,13 @@ def test_exposure_batch_rejects_invalid_targets_and_revisions(
 def test_connector_batch_rejects_all_changes_if_a_target_is_unknown(
     grant_client: TestClient,
     group_headers: dict[str, str],
-    provisioned_connector: str,
+    discovered_connector: str,
 ) -> None:
     response = grant_client.patch(
         _GRANTS,
         params=_GROUP,
         headers=group_headers,
-        json=_connector_batch(provisioned_connector, "not-a-real-capability"),
+        json=_connector_batch(discovered_connector, "not-a-real-capability"),
     )
 
     assert response.status_code == 404
@@ -274,7 +301,7 @@ def test_connector_batch_rejects_all_changes_if_a_target_is_unknown(
 def test_connector_patch_refuses_the_replaced_group_instance(
     grant_client: TestClient,
     group_headers: dict[str, str],
-    provisioned_connector: str,
+    discovered_connector: str,
 ) -> None:
     GroupDeletionHttp(grant_client, _GROUP["group_id"], _ADMIN).complete()
     assert grant_client.post(_GROUPS, json=_GROUP, headers=_ADMIN).status_code == 204
@@ -283,7 +310,7 @@ def test_connector_patch_refuses_the_replaced_group_instance(
         _GRANTS,
         params=_GROUP,
         headers=group_headers,
-        json=_connector_batch(provisioned_connector, "echo"),
+        json=_connector_batch(discovered_connector, "echo"),
     )
 
     assert response.status_code == 409
@@ -296,14 +323,9 @@ def test_connector_patch_refuses_the_replaced_group_instance(
 def test_group_patch_changes_one_shared_namespace_bundle_without_overwriting_other_groups(
     grant_client: TestClient,
     group_headers: dict[str, str],
+    other_group_id: str,
 ) -> None:
-    other = {"group_id": "other", "access": "read"}
-    assert (
-        grant_client.post(
-            _GROUPS, json={"group_id": "other"}, headers=_ADMIN
-        ).status_code
-        == 204
-    )
+    other = {"group_id": other_group_id, "access": "read"}
     created = grant_client.post(
         _NAMESPACES, headers=_ADMIN, json={"name": "Shared", "groups": [other]}
     )

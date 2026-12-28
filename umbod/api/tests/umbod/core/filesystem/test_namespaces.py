@@ -185,16 +185,19 @@ async def test_management_conflicts_and_management_is_not_content_access(filesys
 
 
 @pytest.mark.asyncio
-async def test_create_returns_unknown_group_without_creating_namespace_or_container(filesystem_runtime: PersistenceRuntime) -> None:
+@pytest.mark.parametrize("groups", [
+    pytest.param([{"group_id": "unknown", "access": "read"}], id="unknown"),
+    pytest.param([{"group_id": "team", "access": "read"}, {"group_id": "missing", "access": "read"}], id="mixed"),
+])
+async def test_create_returns_unknown_group_without_creating_namespace_or_container(
+    filesystem_runtime: PersistenceRuntime, groups: list[dict[str, str]],
+) -> None:
     database = filesystem_runtime.database
-    view = await shared(database)
+    view = await shared(database, name="Existing")
     namespace = create_namespace_driver(database=database)
     anchors = await namespace.list_children(ROOT_ID)
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
-    command = CreateSharedNamespace(name="Unknown group", groups=[
-        NamespaceGroupAccess(group_id="team", access="read"),
-        NamespaceGroupAccess(group_id="missing", access="read"),
-    ])
+    command = CreateSharedNamespace.model_validate({"name": "Shared", "groups": groups})
 
     assert await management.create(command) == UnknownNamespaceGroup()
     assert await management.list() == [view]

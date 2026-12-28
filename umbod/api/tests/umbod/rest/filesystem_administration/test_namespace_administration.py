@@ -1,20 +1,74 @@
 from collections.abc import Iterator
+from typing import get_type_hints
 from uuid import uuid4
 
 import pytest
-from fastapi import Request
 from fastapi.testclient import TestClient
+from pydantic import TypeAdapter, ValidationError
 
-from tests.support.admin_applications import admin_application
-from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.config import AdminAuthConfig, AppConfig
-from umbod.rest.dependencies import get_connector_api_dependency_factories
-from umbod.rest.filesystem.runtime import FilesystemRestRuntime, get_filesystem_runtime
-from umbod.rest.filesystem_administration import router as namespace_router
+from umbod.core.filesystem.namespaces import SaveSharedNamespace, SaveSharedNamespaceDescription
+from umbod.rest.filesystem_administration.routes import save_namespace
 from umbod.rest.main import create_app
 
 
 PATH = "/api/admin/filesystem/namespaces"
+SAVE_COMMAND = TypeAdapter(get_type_hints(save_namespace)["command"])
+SAVE = {"name": "Shared", "groups": [], "expected_revision": 1}
+EDIT = {**SAVE, "description": "Edited", "expected_root_revision": 1}
+CLEAR = {**EDIT, "description": ""}
+MISSING = object()
+
+
+@pytest.mark.parametrize("body,shape", [
+    pytest.param(SAVE, SaveSharedNamespace, id="omit"),
+    pytest.param(EDIT, SaveSharedNamespaceDescription, id="edit"),
+    pytest.param(CLEAR, SaveSharedNamespaceDescription, id="clear"),
+])
+def test_save_selects_command_by_description(body: dict[str, object], shape: type[SaveSharedNamespace]) -> None:
+    command = SAVE_COMMAND.validate_python(body)
+    assert type(command) is shape
+    assert command.model_dump() == body
+
+
+@pytest.mark.parametrize("body,field", [
+    pytest.param(SAVE, "expected_revision", id="omit"),
+    pytest.param(EDIT, "expected_revision", id="edit"),
+    pytest.param(EDIT, "expected_root_revision", id="edit-root"),
+    pytest.param(CLEAR, "expected_root_revision", id="clear-root"),
+])
+@pytest.mark.parametrize("replacement,error_type", [
+    pytest.param(MISSING, "missing", id="missing"),
+    pytest.param(0, "greater_than_equal", id="zero"),
+    pytest.param(-1, "greater_than_equal", id="negative"),
+    pytest.param(True, "int_type", id="boolean"),
+    pytest.param("1", "int_type", id="string"),
+    pytest.param(1.5, "int_type", id="fraction"),
+    pytest.param(None, "int_type", id="null"),
+])
+def test_save_requires_strict_positive_revision(
+    body: dict[str, object], field: str,
+    replacement: object, error_type: str,
+) -> None:
+    invalid = body.copy()
+    if replacement is MISSING:
+        del invalid[field]
+    else:
+        invalid[field] = replacement
+
+    with pytest.raises(ValidationError) as rejected:
+        SAVE_COMMAND.validate_python(invalid)
+    assert (field, error_type) in {(error["loc"][-1], error["type"]) for error in rejected.value.errors()}
+
+
+def test_save_forbids_root_revision_without_description() -> None:
+    with pytest.raises(ValidationError) as rejected:
+        SAVE_COMMAND.validate_python({**SAVE, "expected_root_revision": 1})
+
+    assert {error["loc"][-1]: error["type"] for error in rejected.value.errors()} == {
+        "expected_root_revision": "extra_forbidden",
+        "description": "missing",
+    }
 
 
 @pytest.fixture
@@ -25,24 +79,6 @@ def namespace_settings() -> AppConfig:
 @pytest.fixture
 def namespace_client(namespace_settings: AppConfig) -> Iterator[TestClient]:
     with TestClient(create_app(namespace_settings), raise_server_exceptions=False) as client:
-        yield client
-
-
-@pytest.fixture(scope="module")
-def namespace_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
-    return FastApiTestApplicationFactory(namespace_router, reuse_routes=reuse_admin_routes)
-
-
-@pytest.fixture
-def validation_client(namespace_routes: FastApiTestApplicationFactory, namespace_settings: AppConfig) -> Iterator[TestClient]:
-    def filesystem_runtime(request: Request) -> FilesystemRestRuntime:
-        factories = get_connector_api_dependency_factories(request)
-        return FilesystemRestRuntime(namespace_settings, factories.persistence_runtime)
-
-    admin = namespace_routes.create()
-    admin.dependency_overrides[get_filesystem_runtime] = filesystem_runtime
-    app = admin_application(admin, namespace_settings, mount_path="/api/admin/filesystem")
-    with TestClient(app, raise_server_exceptions=False) as client:
         yield client
 
 
@@ -57,13 +93,16 @@ def test_namespace_management_uses_real_admin_mount_with_optimistic_replacement(
     assert set(view) == {"id", "root_node_id", "name", "revision", "groups", "description", "root_revision"}
     assert view["revision"] == 1
     path = PATH + "/" + view["id"]
-    command = {"expected_revision": 1, "name": "Renamed", "groups": []}
+    command = {"expected_revision": view["revision"], "name": "Renamed", "groups": []}
     saved = client.put(path, json=command)
     assert saved.status_code == 200
     assert saved.json()["revision"] == 2 and saved.json()["groups"] == []
-    assert client.put(path, json=command).status_code == 409
-    assert client.get(PATH).json() == {"namespaces": [saved.json()]}
-    assert client.get(PATH).headers["cache-control"] == "no-store"
+    stale = client.put(path, json={**command, "name": "Stale"})
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "filesystem_policy_stale"
+    listed = client.get(PATH)
+    assert listed.json() == {"namespaces": [saved.json()]}
+    assert listed.headers["cache-control"] == "no-store"
     visible = client.get("/api/me/filesystem/namespaces")
     assert visible.status_code == 200
     assert [entry["kind"] for entry in visible.json()["namespaces"]] == ["personal"]
@@ -90,55 +129,39 @@ def test_namespace_exists_independently_of_groups_and_supports_multiple_group_as
 
 
 @pytest.mark.parametrize("body", [
-    {}, {"name": "Shared"}, {"groups": []}, {"name": " ", "groups": []},
-    {"name": "../unsafe", "groups": []}, {"name": "x" * 256, "groups": []},
-    {"name": "Shared", "groups": [], "issuer": "client"},
-    {"name": "Shared", "groups": [], "owner": "admin"},
-    {"name": "Shared", "groups": [{"group_id": "unknown", "access": "read"}]},
-    {"name": "Shared", "groups": [{"group_id": "unknown", "access": "write"}]},
-    {"name": "Shared", "groups": [{"group_id": "unknown", "access": "read"}, {"group_id": "unknown", "access": "read_write"}]},
+    pytest.param({"name": "Shared", "groups": [], "owner": "untrusted"}, id="untrusted-owner"),
+    pytest.param({"name": "Shared", "groups": [{"group_id": "unknown", "access": "read"}]}, id="unknown-group"),
 ])
-def test_invalid_namespace_commands_are_rejected_without_state_mutation(validation_client: TestClient, body: dict[str, object]) -> None:
-    _assert_invalid_namespace(validation_client, body)
-
-
-def test_mounted_namespace_rejects_untrusted_authority_without_mutation(namespace_client: TestClient) -> None:
-    _assert_invalid_namespace(namespace_client, {"name": "Shared", "groups": [], "owner": "untrusted", "issuer": "client"})
-
-
-def _assert_invalid_namespace(client: TestClient, body: dict[str, object]) -> None:
-    response = client.post(PATH, json=body)
+def test_mounted_namespace_rejects_invalid_create_without_mutation(namespace_client: TestClient, body: dict[str, object]) -> None:
+    response = namespace_client.post(PATH, json=body)
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "filesystem_policy_invalid", "message": "Filesystem policy request failed."}}
     assert response.headers["cache-control"] == "no-store"
-    assert client.get(PATH).json() == {"namespaces": []}
+    assert namespace_client.get(PATH).json() == {"namespaces": []}
 
 
-def test_save_with_unknown_group_preserves_namespace_and_returns_policy_invalid(namespace_client: TestClient) -> None:
+@pytest.mark.parametrize("change", [
+    pytest.param({"groups": [{"group_id": "unregistered", "access": "read"}]}, id="unknown-group"),
+    pytest.param({"expected_root_revision": True}, id="boolean-root-revision"),
+])
+def test_mounted_namespace_rejects_invalid_save_without_mutation(namespace_client: TestClient, change: dict[str, object]) -> None:
     created = namespace_client.post(PATH, json={"name": "Shared", "description": "Original", "groups": []})
     assert created.status_code == 201
     view = created.json()
 
     response = namespace_client.put(f"{PATH}/{view['id']}", json={
         "name": "Changed",
-        "groups": [{"group_id": "unregistered", "access": "read"}],
+        "groups": [],
         "description": "Changed description",
         "expected_revision": view["revision"],
         "expected_root_revision": view["root_revision"],
+        **change,
     })
 
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "filesystem_policy_invalid", "message": "Filesystem policy request failed."}}
     assert response.headers["cache-control"] == "no-store"
     assert namespace_client.get(PATH).json() == {"namespaces": [view]}
-
-
-@pytest.mark.parametrize("revision", [0, -1, True, "1", 1.5, None])
-def test_revision_must_be_required_positive_integer(validation_client: TestClient, revision: object) -> None:
-    view = validation_client.post(PATH, json={"name": "Shared", "groups": []}).json()
-    response = validation_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": revision})
-    assert response.status_code == 422
-    assert validation_client.get(PATH).json() == {"namespaces": [view]}
 
 
 def test_description_create_edit_clear_and_omitted_save(namespace_client: TestClient) -> None:
@@ -162,26 +185,25 @@ def test_description_create_edit_clear_and_omitted_save(namespace_client: TestCl
     assert client.get(PATH).json() == {"namespaces": [cleared.json()]}
 
 
-@pytest.mark.parametrize("extra", [{}, {"expected_root_revision": None}, {"expected_root_revision": 0}, {"expected_root_revision": True}, {"expected_root_revision": "1"}])
-def test_description_save_requires_positive_root_revision(validation_client: TestClient, extra: dict[str, object]) -> None:
-    view = validation_client.post(PATH, json={"name": "Shared", "groups": []}).json()
-    response = validation_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": 1, "description": "", **extra})
-    assert response.status_code == 422
-    assert validation_client.get(PATH).json() == {"namespaces": [view]}
-
-
-def test_root_revision_without_description_is_rejected(validation_client: TestClient) -> None:
-    view = validation_client.post(PATH, json={"name": "Shared", "groups": []}).json()
-    response = validation_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": 1, "expected_root_revision": view["root_revision"]})
-    assert response.status_code == 422
-    assert validation_client.get(PATH).json() == {"namespaces": [view]}
-
-
 def test_stale_description_root_revision_returns_conflict(namespace_client: TestClient) -> None:
-    view = namespace_client.post(PATH, json={"name": "Shared", "groups": []}).json()
-    response = namespace_client.put(PATH + "/" + view["id"], json={"name": "Changed", "groups": [], "expected_revision": 1, "description": "Stale", "expected_root_revision": view["root_revision"] + 1})
+    created = namespace_client.post(PATH, json={"name": "Shared", "groups": []})
+    assert created.status_code == 201
+    original = created.json()
+    path = f"{PATH}/{original['id']}"
+    command = {
+        "name": "Shared", "groups": [], "expected_revision": original["revision"],
+        "description": "Current", "expected_root_revision": original["root_revision"],
+    }
+    saved = namespace_client.put(path, json=command)
+    assert saved.status_code == 200
+    current = saved.json()
+    assert current["root_revision"] > original["root_revision"]
+
+    response = namespace_client.put(path, json={**command, "expected_revision": current["revision"], "description": "Stale"})
+
     assert response.status_code == 409
-    assert namespace_client.get(PATH).json() == {"namespaces": [view]}
+    assert response.json()["detail"]["code"] == "filesystem_policy_stale"
+    assert namespace_client.get(PATH).json() == {"namespaces": [current]}
 
 
 @pytest.mark.parametrize("target_kind", ["unknown", "personal"])

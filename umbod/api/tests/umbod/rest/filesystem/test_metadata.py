@@ -1,43 +1,44 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
-from .http_support import FilesystemHttp, SeededFilesystemHttp
-from .test_content import upload_file
+from umbod.core.filesystem import NodeMetadata, UnspecifiedContentType
+from umbod.core.filesystem.browsing import NodeSummary
+
+from .http_support import (
+    FilesystemHttp, SeededFilesystemHttp, create_named_directory, create_shared_namespace,
+    publish_file, replace_shared_access,
+)
 from .test_http_contract import BASE
 
 
-def create_described_directory(http: SeededFilesystemHttp) -> dict[str, object]:
-    response = http.client.post(f"{BASE}/nodes/{http.home_id}/directories", json={
-        "name": "folder", "metadata": {"content_type": "text/plain", "attributes": {"description": "Initial", "team": "research"}},
-    })
-    assert response.status_code == 201
-    return response.json()
+def create_described_directory(http: SeededFilesystemHttp) -> NodeSummary:
+    metadata = NodeMetadata(content_type="text/plain", attributes={"description": "Initial", "team": "research"})
+    return create_named_directory(http, UUID(http.home_id), "folder", metadata)
 
 
 @pytest.fixture(params=["file", "directory"])
-def described_node(filesystem_http: SeededFilesystemHttp, request: pytest.FixtureRequest) -> dict[str, object]:
+def described_node(filesystem_http: SeededFilesystemHttp, request: pytest.FixtureRequest) -> NodeSummary:
     if request.param == "directory":
         return create_described_directory(filesystem_http)
-    path = f"{BASE}/nodes/{filesystem_http.home_id}/uploads"
-    response = upload_file(filesystem_http.client, path, "file", b"bytes")
-    assert response.status_code == 201
-    return response.json()
+    return filesystem_http.client.portal.call(
+        publish_file, filesystem_http, UUID(filesystem_http.home_id), "file", b"bytes",
+    )
 
 
-def test_description_options_update_clear_and_stale_revision(filesystem_http: FilesystemHttp, described_node: dict[str, object]) -> None:
+def test_description_options_update_clear_and_stale_revision(filesystem_http: FilesystemHttp, described_node: NodeSummary) -> None:
     client = filesystem_http.client
-    path = f"{BASE}/nodes/{described_node['id']}"
+    path = f"{BASE}/nodes/{described_node.id}"
     options = client.options(f"{path}")
     assert options.status_code == 204
     assert {"GET", "OPTIONS", "PATCH"} <= set(options.headers["allow"].split(", "))
     assert options.headers["cache-control"] == "no-store"
-    headers = {"If-Match": f'"{described_node["revision"]}"'}
+    headers = {"If-Match": f'"{described_node.revision}"'}
     updated = client.patch(f"{path}", json={"metadata": {"attributes": {"description": "What is here\nwhen to read"}}}, headers=headers)
     assert updated.status_code == 200
     node = updated.json()
     assert node["metadata"]["attributes"]["description"] == "What is here\nwhen to read"
-    assert node["revision"] == described_node["revision"] + 1
+    assert node["revision"] == described_node.revision + 1
     assert updated.headers["etag"] == f'"{node["revision"]}"'
     assert updated.headers["cache-control"] == "no-store"
     assert client.get(path).json() == node
@@ -53,11 +54,11 @@ def test_generic_metadata_patch_merges_attributes_and_replaces_content_type(
 ) -> None:
     described_node = create_described_directory(filesystem_http)
     client = filesystem_http.client
-    path = f"{BASE}/nodes/{described_node['id']}"
-    attributes = described_node["metadata"]["attributes"]
+    path = f"{BASE}/nodes/{described_node.id}"
+    attributes = described_node.metadata.attributes
     response = client.patch(path, json={"metadata": {
         "attributes": {"tag": ""}, "content_type": content_type,
-    }}, headers={"If-Match": f'"{described_node["revision"]}"'})
+    }}, headers={"If-Match": f'"{described_node.revision}"'})
     assert response.status_code == 200
     updated = response.json()
     assert updated["metadata"] == {"attributes": {**attributes, "tag": ""}, "content_type": content_type}
@@ -81,32 +82,32 @@ def test_description_preconditions(filesystem_http: SeededFilesystemHttp, header
     assert filesystem_http.client.patch(path, json={"metadata": {"attributes": {"description": "x"}}}, headers=headers).status_code == status
 
 
-def test_description_missing_and_unauthorized_match(filesystem_http: FilesystemHttp, described_node: dict[str, object]) -> None:
+def test_description_missing_and_unauthorized_match(filesystem_http: FilesystemHttp, described_node: NodeSummary) -> None:
     client = filesystem_http.client
     for method in ("OPTIONS", "PATCH"):
         responses = [client.request(method, f"{BASE}/nodes/{node_id}", json={"metadata": {"attributes": {"description": "x"}}},
                                     headers={"Authorization": "Bearer bob", "If-Match": '"999"'})
-                     for node_id in (described_node["id"], str(uuid4()))]
+                     for node_id in (described_node.id, str(uuid4()))]
         assert responses[0].status_code == responses[1].status_code == 403
         assert responses[0].json() == responses[1].json()
 
 
 
 def test_combined_rename_move_metadata_and_stale_request(
-    filesystem_http: SeededFilesystemHttp, described_node: dict[str, object],
+    filesystem_http: SeededFilesystemHttp, described_node: NodeSummary,
 ) -> None:
     client = filesystem_http.client
     root = filesystem_http.home_id
-    destination = client.post(f"{BASE}/nodes/{root}/directories", json={
-        "name": "destination", "metadata": {"attributes": {}, "content_type": {}},
-    }).json()
-    path = f"{BASE}/nodes/{described_node['id']}"
-    patch = {"name": "renamed", "parent_id": destination["id"], "metadata": {"attributes": {"tag": "release"}}}
-    headers = {"If-Match": f'"{described_node["revision"]}"'}
+    destination = create_named_directory(
+        filesystem_http, UUID(root), "destination", NodeMetadata(content_type=UnspecifiedContentType(), attributes={}),
+    )
+    path = f"{BASE}/nodes/{described_node.id}"
+    patch = {"name": "renamed", "parent_id": str(destination.id), "metadata": {"attributes": {"tag": "release"}}}
+    headers = {"If-Match": f'"{described_node.revision}"'}
     response = client.patch(path, json=patch, headers=headers)
     assert response.status_code == 200
     updated = response.json()
-    assert (updated["name"], updated["parent_id"], updated["revision"]) == ("renamed", destination["id"], described_node["revision"] + 1)
+    assert (updated["name"], updated["parent_id"], updated["revision"]) == ("renamed", str(destination.id), described_node.revision + 1)
     assert updated["metadata"]["attributes"]["tag"] == "release"
     stale = client.patch(path, json={"name": "stale", "parent_id": root}, headers=headers)
     assert stale.status_code == 412
@@ -130,20 +131,18 @@ def test_root_structural_patch_conflict(
 
 
 def test_patch_shared_node_obeys_current_namespace_policy(filesystem_http: FilesystemHttp) -> None:
-    from .http_support import create_shared_namespace, replace_shared_access
-
     namespace = create_shared_namespace(filesystem_http, "read_write")
     client = filesystem_http.client
-    node = client.post(f"{BASE}/nodes/{namespace.root_node_id}/directories", json={
-        "name": "shared", "metadata": {"content_type": {}, "attributes": {}},
-    }).json()
-    path = f"{BASE}/nodes/{node['id']}"
-    headers = {"Authorization": "Bearer bob", "If-Match": f'"{node["revision"]}"'}
+    node = create_named_directory(
+        filesystem_http, namespace.root_node_id, "shared", NodeMetadata(content_type=UnspecifiedContentType(), attributes={}),
+    )
+    path = f"{BASE}/nodes/{node.id}"
+    headers = {"Authorization": "Bearer bob", "If-Match": f'"{node.revision}"'}
     response = client.patch(path, json={"name": "committed"}, headers=headers)
     assert response.status_code == 200
     assert response.json()["name"] == "committed"
-    assert response.json()["revision"] == node["revision"] + 1
-    assert response.headers["etag"] == f'"{node["revision"] + 1}"'
+    assert response.json()["revision"] == node.revision + 1
+    assert response.headers["etag"] == f'"{node.revision + 1}"'
     replace_shared_access(filesystem_http, namespace, None)
     assert client.get(path, headers=headers).status_code == 403
     assert client.get(path).status_code == 200

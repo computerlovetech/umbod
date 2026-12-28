@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException, Request
+from pydantic import ValidationError
 
 from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
@@ -27,7 +28,7 @@ from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationEr
 from umbod.rest.authentication.verifiers import SimulatedJwtVerifier
 from umbod.rest.filesystem import deps
 from umbod.rest.filesystem.deps import get_filesystem_sharing
-from umbod.rest.filesystem.sharing import required_recipient_type, sharing_scope
+from umbod.rest.filesystem.sharing import ReplaceNodeAccessRequest, required_recipient_type, sharing_scope
 
 from .http_support import FilesystemHttp, SeededFilesystemHttp, alice_caller, caller_node_json, create_directory
 from .test_http_contract import BASE
@@ -139,28 +140,86 @@ def test_sharing_rejects_multiple_if_match_headers(
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("body", [
-    {"groups": []}, {"grants": [], "issuer": "evil"}, {"grants": [], "users": []},
-    {"grants": [{"principal": {"type": "group", "issuer": "issuer", "id": "team"}, "permissions": ["read"]}]},
-    {"grants": [], "recursive": True}, {"grants": [], "expected_revision": "abc"},
-    {"grants": [{"recipient": {"type": "group", "group_id": "team"}, "permissions": ["read"], "issuer": "evil"}]},
-    {"grants": [{"recipient": {"type": "group", "group_id": "team"}, "permissions": ["read"], "recursive": "invalid"}]},
-    {"grants": [{"recipient": {"type": "group", "group_id": "team"}, "permissions": []}]},
-    {"grants": [{"recipient": {"type": "group", "group_id": " "}, "permissions": ["read"]}]},
-    {"grants": [{"recipient": {"type": "group", "group_id": "team"}, "permissions": ["read"]}] * 2},
-    *[{"grants": [{"recipient": {"type": "group", "group_id": "team", field: "evil"}, "permissions": ["read"]}]}
-      for field in ("issuer", "recursive", "label", "user_id")],
-    {"grants": [{"recipient": {"type": "user", "user_id": "observed"}, "permissions": ["read"]}]},
+GROUP_RECIPIENT = {"type": "group", "group_id": "team"}
+GROUP_GRANT = {"recipient": GROUP_RECIPIENT, "permissions": ["read"]}
+
+
+def test_group_replacement_accepts_canonical_grant() -> None:
+    body = ReplaceNodeAccessRequest.model_validate({"grants": [GROUP_GRANT]})
+    policy = ReplaceNodePolicy(recipient_type="group", expected_revision="r", grants=body.grants)
+    assert policy.grants == (ShareNodePolicy(
+        recipient=GroupSharingTarget(type="group", group_id="team"), permissions=frozenset({Permission.READ}),
+    ),)
+
+
+@pytest.mark.parametrize("body,location,error_type", [
+    pytest.param({"groups": []}, ("groups",), "extra_forbidden", id="obsolete-groups"),
+    *[pytest.param({"grants": [], field: value}, (field,), "extra_forbidden", id=field)
+      for field, value in (("issuer", "evil"), ("users", []), ("recursive", True), ("expected_revision", "abc"))],
+    pytest.param(
+        {"grants": [{"principal": {"type": "group", "issuer": "issuer", "id": "team"}, "permissions": ["read"]}]},
+        ("grants", 0, "principal"), "extra_forbidden", id="obsolete-principal",
+    ),
+    *[pytest.param({"grants": [{**GROUP_GRANT, field: value}]}, ("grants", 0, field), error, id=f"grant-{field}")
+      for field, value, error in (("issuer", "evil", "extra_forbidden"), ("recursive", "invalid", "bool_type"),
+                                  ("permissions", [], "too_short"))],
+    pytest.param(
+        {"grants": [{**GROUP_GRANT, "recipient": {**GROUP_RECIPIENT, "group_id": " "}}]},
+        ("grants", 0, "recipient", "group", "group_id"), "value_error", id="blank-group-id",
+    ),
+    *[pytest.param(
+        {"grants": [{**GROUP_GRANT, "recipient": {**GROUP_RECIPIENT, field: "evil"}}]},
+        ("grants", 0, "recipient", "group", field), "extra_forbidden", id=f"recipient-{field}",
+    ) for field in ("issuer", "recursive", "label", "user_id")],
 ])
-def test_canonical_request_rejects_obsolete_or_extra_authority_without_writes(
-    sharing_http: FilesystemHttp, private_node: dict[str, object], body: dict[str, object],
+def test_replace_node_access_rejects_malformed_body(
+    body: dict[str, object], location: tuple[str | int, ...], error_type: str,
 ) -> None:
+    with pytest.raises(ValidationError) as rejected:
+        ReplaceNodeAccessRequest.model_validate(body)
+    assert (location, error_type) in {(error["loc"], error["type"]) for error in rejected.value.errors()}
+
+
+def _rejected_group_replacement(
+    sharing_http: FilesystemHttp, private_node: dict[str, object], body: dict[str, object],
+) -> dict[str, list[dict[str, object]]]:
     path = access_path(private_node)
     before = sharing_http.client.get(path)
+    assert before.status_code == 200
     response = sharing_http.client.put(path, params={"recipient_type": "group"}, json=body, headers={"If-Match": before.headers["etag"]})
     assert response.status_code == 422
     assert response.headers["cache-control"] == "no-store"
-    assert sharing_http.client.get(path).json() == before.json()
+    after = sharing_http.client.get(path)
+    assert after.status_code == 200
+    assert after.headers["etag"] == before.headers["etag"]
+    assert after.json() == before.json()
+    return response.json()
+
+
+def test_group_replacement_rejects_extra_authority_without_writes(
+    sharing_http: FilesystemHttp, private_node: dict[str, object],
+) -> None:
+    body = {"grants": [GROUP_GRANT], "users": []}
+    response = _rejected_group_replacement(sharing_http, private_node, body)
+    error, = response["detail"]
+    assert error["type"] == "extra_forbidden"
+    assert error["loc"] == ["body", "users"]
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param({"grants": [GROUP_GRANT, GROUP_GRANT]}, id="duplicate"),
+    pytest.param(
+        {"grants": [{"recipient": {"type": "user", "user_id": "observed"}, "permissions": ["read"]}]},
+        id="wrong-recipient-type",
+    ),
+])
+def test_invalid_group_replacement_returns_safe_error_without_writes(
+    sharing_http: FilesystemHttp, private_node: dict[str, object], body: dict[str, object],
+) -> None:
+    response = _rejected_group_replacement(sharing_http, private_node, body)
+    assert response == {"detail": [{
+        "loc": ["body", "grants"], "type": "value_error", "msg": "Recipients must be unique and match recipient_type.",
+    }]}
 
 
 @pytest.mark.parametrize("recursive", [True, False])

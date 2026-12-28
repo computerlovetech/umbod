@@ -581,17 +581,37 @@ def test_cookie_csrf_prevents_creating_a_source(client: TestClient) -> None:
     assert client.get(SOURCES).json() == {"items": []}
 
 
-def test_cookie_csrf_prevents_deleting_a_source(client: TestClient) -> None:
+def test_cookie_source_creation_requires_a_trusted_origin(
+    client: TestClient, checker: InMemoryAccessChecker,
+) -> None:
+    command = _github_source()
+    headers = {**WEB, "Cookie": "gateway=yes"}
+
+    denied = client.post(
+        SOURCES, json=command, headers={**headers, "Origin": "https://untrusted.example"},
+    )
+
+    assert denied.status_code == 403
+    assert checker.checked == []
+    assert client.get(SOURCES).json() == {"items": []}
+    assert client.post(SOURCES, json=command, headers=headers).status_code == 201
+
+
+def test_cookie_deletion_review_requires_the_web_request_header(client: TestClient) -> None:
     location = _create(client)
     original = client.get(location).json()
+    command = {**DELETE_SOURCE, "source_id": original["id"]}
+    headers = {"Cookie": "gateway=yes", "Origin": PUBLIC_SITE_ORIGIN}
 
-    response = client.post(
-        REVIEWS, json={**DELETE_SOURCE, "source_id": original["id"]},
-        headers={"Cookie": "gateway=yes", "Origin": PUBLIC_SITE_ORIGIN},
-    )
+    response = client.post(REVIEWS, json=command, headers=headers)
 
     assert response.status_code == 404
     assert response.json() == {"detail": {"code": "not_found"}}
+    assert client.get(location).json() == original
+
+    prepared = client.post(REVIEWS, json=command, headers={**headers, "X-Umbod-Web-Request": "1"})
+    assert prepared.status_code == 200
+    assert prepared.json()["target"]["source_id"] == original["id"]
     assert client.get(location).json() == original
 
 

@@ -25,7 +25,7 @@ Tests prove observable behavior at the smallest suitable boundary with applicabl
 ## Workflow
 
 1. Find existing tests for each changed behavior. Name its owning boundary and the distinct failure each broader test would catch.
-2. Read references/pytest.md for Python, references/vitest.md for TypeScript or JavaScript, and both references/kind-integration.md and references/pytest.md for Kind services.
+2. For rejections, change one condition from a valid baseline. Assert the exact error, not just failure. Restore the condition to prove success when useful.
 3. Prove equivalent direct coverage before removing transport cases. For browser checks, load ../../../skills/other/agent-browser-ui-check/SKILL.md.
 4. Run applicable repository checks; investigate failures and rerun after corrections, reporting any unresolved blocker.
 

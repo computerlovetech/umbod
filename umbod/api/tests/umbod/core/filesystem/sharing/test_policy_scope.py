@@ -164,16 +164,16 @@ async def test_user_resolution_eligibility_changes_whole_policy_revision_but_lab
     assert renamed.grants[0].recipient.label == "Renamed"
 
 
-@pytest.mark.parametrize("recipient_type,grants", [
-    ("user", (team_command(),)),
-    ("group", (user_command("opaque", Permission.READ),)),
-    ("group", (team_command(), team_command())),
-    ("user", (user_command("opaque", Permission.READ), user_command("opaque", Permission.WRITE))),
+@pytest.mark.parametrize("recipient_type,grants,message", [
+    ("user", (team_command(),), "Policy targets must match recipient type"),
+    ("group", (user_command("opaque", Permission.READ),), "Policy targets must match recipient type"),
+    ("group", (team_command(), team_command()), "Policy keys must be unique"),
+    ("user", (user_command("opaque", Permission.READ), user_command("opaque", Permission.WRITE)), "Policy keys must be unique"),
 ])
 def test_replacement_rejects_duplicate_and_mismatched_typed_targets_before_io(
-    recipient_type: str, grants: tuple[ShareNodePolicy, ...],
+    recipient_type: str, grants: tuple[ShareNodePolicy, ...], message: str,
 ) -> None:
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match=message):
         ReplaceNodePolicy(recipient_type=recipient_type, expected_revision="r", grants=grants)
 
 

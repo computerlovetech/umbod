@@ -9,9 +9,12 @@ from httpx2 import ASGITransport, AsyncClient
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate
-from tests.support.connector_grant_http import register_group, request_connector_grant_patch
+from tests.support.explicit_group_grants import register_group_instance
 from tests.support.connector_permissions import connector_permissions_from_assignments
-from tests.umbod.rest.mcp_permissions.assignable_support import SHARED_ICON_URL, discover_shared_tools
+from tests.umbod.rest.mcp_permissions.assignable_support import (
+    DEFAULT_RESPONSE, SHARED_ICON_URL, SHARED_TOOLS, define_shared_connector,
+    discover_shared_tools, replace_shared_catalog,
+)
 from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -26,6 +29,12 @@ class FastApiAdminMcpPermissionApi:
     def __init__(self, client: TestClient, runtime: PersistenceRuntime) -> None:
         self.client = client
         self.runtime = runtime
+        self.group_instances: dict[str, str] = {}
+
+    def register_group(self, group_id: str) -> None:
+        assert self.client.portal is not None
+        group = self.client.portal.call(register_group_instance, self.runtime.database, group_id)
+        self.group_instances[group.group_id] = group.instance_id
 
     def get_group(self, group_id: str) -> dict[str, object]:
         response = self.client.get('/api/admin/permissions/group-grants', params={'group_id': group_id})
@@ -50,7 +59,11 @@ class FastApiAdminMcpPermissionApi:
         return self.update_group(group_id, {'connectors': [], 'capabilities': [{'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': operation_name, 'permission_status': 'disabled'}]})
 
     def update_group(self, group_id: str, payload: dict[str, object]) -> tuple[int, dict[str, object]]:
-        response = request_connector_grant_patch(self.client, group_id, payload)
+        response = self.client.patch(
+            '/api/admin/permissions/group-grants', params={'group_id': group_id},
+            headers={'Group-Instance': self.group_instances[group_id]},
+            json={**payload, 'operation': 'patch_connectors'},
+        )
         return (response.status_code, response.json() if response.content else {})
 
     def list_system_events(self, event_type: str) -> list[dict[str, object]]:
@@ -71,12 +84,12 @@ def unseeded_api() -> Iterator[FastApiAdminMcpPermissionApi]:
 
 @pytest.fixture
 def registered_group_api(unseeded_api: FastApiAdminMcpPermissionApi) -> FastApiAdminMcpPermissionApi:
-    register_group(unseeded_api.client, 'engineering')
+    unseeded_api.register_group('engineering')
     return unseeded_api
 
 @pytest.fixture
 def api(registered_group_api: FastApiAdminMcpPermissionApi) -> FastApiAdminMcpPermissionApi:
-    _provision_assignable_test_connector(registered_group_api)
+    registered_group_api.configure_test_connector()
     return registered_group_api
 
 def test_openapi_exposes_canonical_group_and_permission_operations(unseeded_api: FastApiAdminMcpPermissionApi) -> None:
@@ -189,16 +202,28 @@ def _assert_test_connector_and_echo_tool_are_rejected(api: FastApiAdminMcpPermis
     assert tool_response == {'detail': {'code': 'connector_capability_not_found'}}
 
 def test_diff_update_rejects_undiscovered_tool_then_succeeds_after_discovery(registered_group_api: FastApiAdminMcpPermissionApi) -> None:
-    (disabled_status, disabled_response) = registered_group_api.update_group('engineering', {'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'permission_status': 'enabled'}]})
-    assert disabled_status == 404
-    assert disabled_response == {'detail': {'code': 'connector_not_found'}}
-    assert registered_group_api.get_group('engineering') == {'group_id': 'engineering', 'connector_ids': [], 'capabilities': []}
-    registered_group_api.configure_test_connector()
-    registered_group_api.publish_test_connector()
-    (enable_status, _) = _enable_tools(registered_group_api, 'test', 'echo')
-    (enabled_status, _) = registered_group_api.update_group('engineering', {'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'permission_status': 'enabled'}]})
-    assert enable_status == 200
-    assert enabled_status == 204
+    api = registered_group_api
+    portal = api.client.portal
+    assert portal is not None
+    stores = portal.call(define_shared_connector, api.runtime)
+    portal.call(replace_shared_catalog, stores, (DEFAULT_RESPONSE,))
+    capability = {'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo'}
+    payload: dict[str, object] = {
+        'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}],
+        'capabilities': [{**capability, 'permission_status': 'enabled'}],
+    }
+
+    status, body = api.update_group('engineering', payload)
+    assert status == 404
+    assert body == {'detail': {'code': 'connector_capability_not_found'}}
+    assert api.get_group('engineering') == {'group_id': 'engineering', 'connector_ids': [], 'capabilities': []}
+
+    portal.call(replace_shared_catalog, stores, SHARED_TOOLS)
+    status, _ = api.update_group('engineering', payload)
+    assert status == 204
+    assert api.get_group('engineering') == {
+        'group_id': 'engineering', 'connector_ids': ['test'], 'capabilities': [capability],
+    }
 
 def test_admin_can_list_assignable_permission_targets(unseeded_api: FastApiAdminMcpPermissionApi) -> None:
     initial_response = unseeded_api.client.get('/api/admin/permissions/assignable-targets')
@@ -220,8 +245,8 @@ def test_non_admin_cannot_manage_permissions() -> None:
 def test_permissions_remain_visible_through_recreated_app() -> None:
     runtime = create_inmemory_runtime()
     with _create_api(runtime) as first_api:
-        register_group(first_api.client, 'engineering')
-        _provision_assignable_test_connector(first_api)
+        first_api.register_group('engineering')
+        first_api.configure_test_connector()
         assert first_api.grant_tool('engineering', 'test', 'echo')[0] == 204
         second_runtime = AppPersistenceRuntime(
             database=runtime.database, readiness=runtime.readiness,
@@ -289,12 +314,6 @@ def _create_api(
 ) -> Iterator[FastApiAdminMcpPermissionApi]:
     with TestClient(_permission_app(runtime)) as client:
         yield FastApiAdminMcpPermissionApi(client, runtime)
-
-def _provision_assignable_test_connector(api: FastApiAdminMcpPermissionApi) -> None:
-    api.configure_test_connector()
-    api.publish_test_connector()
-    status, _ = _enable_tools(api, 'test', 'echo', 'get_default_response')
-    assert status == 200
 
 def _enable_tools(api: FastApiAdminMcpPermissionApi, connector_id: str, *operation_names: str) -> tuple[int, dict[str, object]]:
     response = api.client.patch(

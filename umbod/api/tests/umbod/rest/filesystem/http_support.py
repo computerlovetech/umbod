@@ -10,7 +10,7 @@ from starlette.routing import Mount
 
 from tests.support.provider_group_mappings import set_mappings
 from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, GroupMembership
-from umbod.core.filesystem import NodeMetadata, Principal, PrincipalType, UnspecifiedContentType
+from umbod.core.filesystem import ByteStream, NodeMetadata, Principal, PrincipalType, UnspecifiedContentType
 from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
@@ -69,12 +69,37 @@ def alice_caller() -> CallerSnapshot:
     )
 
 
+async def publish_file(http: FilesystemHttp, parent_id: UUID, name: str, payload: bytes) -> NodeSummary:
+    async def stream() -> ByteStream:
+        yield payload
+
+    caller = alice_caller()
+    runtime = http.runtime
+    uploads = deps.get_filesystem_uploads(
+        runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(runtime),
+        runtime.content, deps.get_filesystem_upload_limit(runtime), deps.get_filesystem_upload_clock(),
+    )
+    content_type = "application/octet-stream"
+    metadata = NodeMetadata(content_type=content_type, attributes={})
+    upload = await uploads.begin(caller, parent_id, name, metadata, len(payload))
+    await uploads.put(caller, upload.id, content_type, stream())
+    result = await uploads.complete(caller, upload.id)
+    assert result.created
+    return result.node
+
+
 def create_directory(http: FilesystemHttp, parent_id: UUID) -> NodeSummary:
+    metadata = NodeMetadata(content_type=UnspecifiedContentType(), attributes={"label": "safe"})
+    return create_named_directory(http, parent_id, "child", metadata)
+
+
+def create_named_directory(
+    http: FilesystemHttp, parent_id: UUID, name: str, metadata: NodeMetadata,
+) -> NodeSummary:
     creation = deps.get_filesystem_creation(
         http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(http.runtime),
     )
-    metadata = NodeMetadata(content_type=UnspecifiedContentType(), attributes={"label": "safe"})
-    return http.client.portal.call(creation.create_directory, alice_caller(), parent_id, "child", metadata)
+    return http.client.portal.call(creation.create_directory, alice_caller(), parent_id, name, metadata)
 
 
 def caller_node_json(http: FilesystemHttp, node: NodeSummary) -> dict[str, object]:

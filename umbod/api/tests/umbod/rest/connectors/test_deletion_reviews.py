@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
@@ -20,12 +21,15 @@ from umbod.core.persistence import Database, PersistenceOperationError, Persiste
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.hosting import review_host
 from umbod.rest.action_reviews import get_reviews
+from umbod.rest.connectors.deletion_reviews import PrepareReview
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 
 
 _ORIGIN = "https://workspace.example"
 _TARGET = {"connector_kind": "downstream_mcp", "connector_id": "alpha"}
+_SDK_UUID = "abcdef01-2345-4678-8910-abcdef012345"
+_SDK_ID = "sdk:" + _SDK_UUID
 _WEB = {"Origin": _ORIGIN, "X-Umbod-Web-Request": "1"}
 _APPROVE = {"decision": "approve"}
 _ADMIN = {"Authorization": "Bearer reviewer"}
@@ -301,13 +305,37 @@ def test_workspace_preparation_hides_readiness_failure(
     assert response.headers["referrer-policy"] == "no-referrer"
 
 
+@pytest.mark.parametrize("target", [_TARGET, {"connector_kind": "sdk", "connector_id": _SDK_ID}])
+def test_prepare_review_preserves_canonical_identity(target: dict[str, str]) -> None:
+    assert PrepareReview.model_validate(target).model_dump() == target
+
+
+@pytest.mark.parametrize(("kind", "connector_id", "error_type"), [
+    ("mcp", "alpha", "literal_error"),
+    ("downstream_mcp", "", "string_too_short"),
+    ("downstream_mcp", " alpha", "value_error"),
+    ("downstream_mcp", "a\nb", "value_error"),
+    ("downstream_mcp", _SDK_ID, "value_error"),
+    ("downstream_mcp", "SDK:invalid", "value_error"),
+    ("sdk", _SDK_UUID, "value_error"),
+    ("sdk", "sdk:" + _SDK_UUID.upper(), "value_error"),
+    ("sdk", _SDK_ID.replace("-", ""), "value_error"),
+    ("sdk", "sdk:invalid", "value_error"),
+])
+def test_prepare_review_rejects_noncanonical_identity(kind: str, connector_id: str, error_type: str) -> None:
+    with pytest.raises(ValidationError) as rejected:
+        PrepareReview.model_validate({"connector_kind": kind, "connector_id": connector_id})
+    error, = rejected.value.errors()
+    assert error["type"] == error_type
+
+
 def test_preparation_requires_strict_json_and_canonical_identity(client: TestClient) -> None:
-    identifier = "abcdef01-2345-4678-8910-abcdef012345"
     for content in (
         'not-json', '[]', '{}', '{"connector_id":"alpha"}', '{"connector_kind":"sdk"}',
         '{"connector_kind":"downstream_mcp","connector_id":"alpha","connector_id":"alpha"}',
         '{"connector_kind":"downstream_mcp","connector_id":"alpha","decision":"approve"}',
         '{"connector_kind":"downstream_mcp","connector_id":true}',
+        '{"connector_kind":"downstream_mcp","connector_id":" alpha"}',
         '{"connector_kind":"downstream_mcp","connector_id":"alpha","secret":"private-value"}',
     ):
         response = client.post(_PREFIX, headers={**_WEB, "Content-Type": "application/json"}, content=content)
@@ -315,14 +343,6 @@ def test_preparation_requires_strict_json_and_canonical_identity(client: TestCli
         assert response.json() == {"detail": {"code": "invalid_connector_setup_request"}}
         assert response.headers["cache-control"] == "no-store"
     assert client.post(_PREFIX, headers=_WEB, data=_TARGET).status_code == 422
-    for kind, connector_id in (
-        ("mcp", "alpha"), ("downstream_mcp", ""), ("downstream_mcp", " alpha"), ("downstream_mcp", "a\nb"),
-        ("downstream_mcp", "sdk:" + identifier), ("downstream_mcp", "SDK:invalid"),
-        ("sdk", identifier), ("sdk", "sdk:" + identifier.upper()),
-        ("sdk", "sdk:" + identifier.replace("-", "")), ("sdk", "sdk:invalid"),
-    ):
-        body = {"connector_kind": kind, "connector_id": connector_id}
-        assert client.post(_PREFIX, headers=_WEB, json=body).status_code == 422
 
 
 def test_only_a_strict_json_decision_is_accepted(client: TestClient, pending: tuple[str, AggregateHarness]) -> None:

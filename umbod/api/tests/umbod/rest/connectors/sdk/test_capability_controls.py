@@ -118,14 +118,19 @@ def test_tool_less_publication_and_template_grants_use_original_identity(setting
         assert client.get(f"{admin.connector_url}/runtime", headers=headers).json()["tools"] == []
         url = f"{admin.connector_url}/capabilities"
         template = "docs://library/{book}"
-        grants = {
-            "capabilities": [{
-                "connector_id": sdk_permission_id(connector), "capability_kind": "resource_template",
-                "capability_key": template, "permission_status": "enabled",
-            }],
+        capability = {
+            "connector_id": sdk_permission_id(connector), "capability_kind": "resource_template",
+            "capability_key": template,
         }
+        grant = {**capability, "permission_status": "enabled"}
         register_group(client, "readers", headers=headers)
-        patch_connector_grants(client, "readers", grants, headers=headers)
+        grants_url = "/api/admin/permissions/group-grants?group_id=readers"
+        catalogue = client.get(grants_url, headers=headers).raise_for_status()
+        patch_headers = {**headers, "Group-Instance": catalogue.headers["Group-Instance"]}
+        accepted = client.patch(grants_url, headers=patch_headers, json={
+            "operation": "patch_connectors", "capabilities": [grant],
+        })
+        assert accepted.status_code == 204
         reader = actor_headers("readers")
         assert client.get("/api/me/connectors", headers=reader).json()["connectors"] == []
         result = client.patch(url, headers=headers, json={"operations": [
@@ -136,11 +141,14 @@ def test_tool_less_publication_and_template_grants_use_original_identity(setting
         assert visible["capabilities"] == [{
             "kind": "resource_template", "key": template, "name": "detail", "description": "Book details.",
         }]
+        original = [{"resource": {"kind": "connector_capability", **capability}, "action": "use"}]
         for key in ("detail", "docs://library/book", "docs://library"):
-            refused = request_connector_grant_patch(client, "readers", {
-                "capabilities": [{**grants["capabilities"][0], "capability_key": key}],
-            }, headers=headers)
-            assert refused.status_code != 200
+            refused = client.patch(grants_url, headers=patch_headers, json={
+                "operation": "patch_connectors", "capabilities": [{**grant, "capability_key": key}],
+            })
+            assert refused.status_code == 404
+            assert refused.json() == {"detail": {"code": "connector_capability_not_found"}}
+            assert client.get(grants_url, headers=headers).raise_for_status().json()["grants"] == original
 
 
 def test_same_named_prompt_is_independent_of_tool_activation_and_ask(mixed: SdkAdminTarget) -> None:

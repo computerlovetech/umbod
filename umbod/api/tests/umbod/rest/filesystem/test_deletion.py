@@ -3,36 +3,14 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException, Request
 
-from umbod.core.filesystem import ByteStream, NodeMetadata
-from umbod.core.filesystem.browsing import NodeSummary
 from umbod.infrastructure import create_access_control_driver
 from umbod.rest.authentication.deps import get_caller_context
-from umbod.rest.filesystem import deps
 from umbod.rest.filesystem.deletion import expected_revision
 from umbod.rest.filesystem.deps import get_filesystem_content_driver
 
-from .http_support import FilesystemHttp, SeededFilesystemHttp, alice_caller, caller_node_json, create_directory
+from .http_support import FilesystemHttp, SeededFilesystemHttp, caller_node_json, create_directory, publish_file
 from .test_content import RecordingContentDriver, begin_upload
 from .test_http_contract import BASE
-
-
-async def publish_file(http: FilesystemHttp, parent_id: UUID, name: str, payload: bytes) -> NodeSummary:
-    async def stream() -> ByteStream:
-        yield payload
-
-    caller = alice_caller()
-    runtime = http.runtime
-    uploads = deps.get_filesystem_uploads(
-        runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(runtime),
-        runtime.content, deps.get_filesystem_upload_limit(runtime), deps.get_filesystem_upload_clock(),
-    )
-    content_type = "application/octet-stream"
-    metadata = NodeMetadata(content_type=content_type, attributes={})
-    upload = await uploads.begin(caller, parent_id, name, metadata, len(payload))
-    await uploads.put(caller, upload.id, content_type, stream())
-    result = await uploads.complete(caller, upload.id)
-    assert result.created
-    return result.node
 
 
 @pytest.fixture

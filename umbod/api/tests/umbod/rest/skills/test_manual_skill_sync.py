@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from umbod.config import AdminAuthConfig, AppConfig
+from umbod.config.defaults import PUBLIC_SITE_ORIGIN
 from umbod.core.skills.configuration import GitHubSourceConfig
 from umbod.core.skills.models import Skill, SkillFile
 from umbod.core.skills.ports import SkillSourceAccessChecker, SkillSourceReader
@@ -249,14 +250,28 @@ def test_browser_mutations_require_the_web_request_header(
     client: TestClient, reader: RecordedSkillReader
 ) -> None:
     sync = f"{_configure(client)}/sync"
-    headers = {"Cookie": "gateway=yes"}
+    previews = f"{sync}/previews"
+    cookie = {"Cookie": "gateway=yes"}
+    trusted = {**cookie, "Origin": PUBLIC_SITE_ORIGIN}
+    web = {**trusted, "X-Umbod-Web-Request": "1"}
+    initial = client.get(sync).raise_for_status().json()
 
-    assert (
-        client.post(f"{sync}/previews", json=_VERSION, headers=headers).status_code
-        == 403
-    )
-    assert (
-        client.post(f"{sync}/previews/{uuid4()}/publish", headers=headers).status_code
-        == 403
-    )
+    assert client.post(previews, json=_VERSION, headers=cookie).status_code == 403
+    assert client.post(previews, json=_VERSION, headers=trusted).status_code == 403
     assert not reader.reads
+    assert client.get(sync).json() == initial
+
+    preview = client.post(previews, json=_VERSION, headers=web)
+    assert preview.status_code == 200
+    assert len(reader.reads) == 1
+    publish = f"{previews}/{preview.json()['candidate_id']}/publish"
+
+    assert client.post(publish, headers=cookie).status_code == 403
+    assert client.post(publish, headers=trusted).status_code == 403
+    assert client.get(sync).json() == initial
+
+    publication = client.post(publish, headers=web)
+    assert publication.status_code == 200
+    assert publication.json()["commit_id"] == _COMMIT
+    assert client.get(sync).json()["published"] == publication.json()
+    assert len(reader.reads) == 1
