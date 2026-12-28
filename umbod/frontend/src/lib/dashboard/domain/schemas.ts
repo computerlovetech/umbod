@@ -22,7 +22,7 @@ export const catalogueCapabilitySchema = z.discriminatedUnion('kind', [
   })
 ]);
 
-export const catalogueConnectorSchema = z.object({
+const catalogueConnectorSchema = z.object({
   connector_id: z.string(),
   kind: z.enum(['downstream_mcp', 'sdk']),
   display_name: z.string(),

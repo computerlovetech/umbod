@@ -54,6 +54,11 @@
       "count": 3
     }
   },
+  "src/lib/admin/operations/browser-submit.ts": {
+    "svelte/no-navigation-without-resolve": {
+      "count": 1
+    }
+  },
   "src/lib/admin/operations/operations.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
