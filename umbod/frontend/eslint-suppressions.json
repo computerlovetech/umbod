@@ -54,11 +54,6 @@
       "count": 3
     }
   },
-  "src/lib/admin/operations/browser-submit.ts": {
-    "svelte/no-navigation-without-resolve": {
-      "count": 1
-    }
-  },
   "src/lib/admin/operations/operations.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
@@ -168,19 +163,6 @@
       "count": 2
     }
   },
-  "src/lib/components/admin/connectors/ConnectorList.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/connectors/ConnectorWorkspaceFrame.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 3
@@ -197,11 +179,6 @@
   "src/lib/components/admin/connectors/add-connector.dom.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
-    }
-  },
-  "src/lib/components/admin/connectors/connector-list-state.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 3
     }
   },
   "src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte": {
@@ -418,14 +395,6 @@
   "src/lib/components/admin/tools/invocation-policy-draft-state.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 3
-    }
-  },
-  "src/lib/components/dashboard/ConnectorWorkspace.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 9
     }
   },
   "src/lib/components/dashboard/dashboard-identity.dom.test.ts": {
