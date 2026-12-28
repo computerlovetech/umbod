@@ -57,7 +57,7 @@ export class DashboardState implements DashboardController {
   };
 
   selectConnector = (id: string): void => {
-    if (this.connectors.some((connector) => catalogueConnectorId(connector) === id)) {
+    if (id === '' || this.connectors.some((connector) => catalogueConnectorId(connector) === id)) {
       this.initialSelection = '';
       this.selectedId = id;
     }
@@ -132,8 +132,9 @@ export class DashboardState implements DashboardController {
       this.connectors = result.connectors;
       const desired = this.initialSelection;
       if (this.observedAccount !== '') this.initialSelection = '';
-      if (!this.selectedConnector && result.connectors.some((connector) => catalogueConnectorId(connector) === desired)) this.selectedId = desired;
-      if (!this.selectedConnector) this.selectedId = result.connectors.length ? catalogueConnectorId(result.connectors[0]) : '';
+      if (!this.selectedConnector) {
+        this.selectedId = result.connectors.some((connector) => catalogueConnectorId(connector) === desired) ? desired : '';
+      }
       this.phase = 'ready';
       const personalIds = new Set(result.connectors.filter((entry) => entry.ownership === 'personal').map((entry) => entry.connector_id));
       const retained = this.personalCards.filter((card) => personalIds.has(card.selection.connector_id));

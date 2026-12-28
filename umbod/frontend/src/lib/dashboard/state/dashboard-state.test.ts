@@ -24,10 +24,10 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 }
 
 describe('dashboard controller contract', () => {
-  test.each(['', 'calendar', 'downstream_mcp:missing', 'https://untrusted.test', 'downstream_mcp%3Acalendar'])('initial selection %s falls back to the authorized catalogue default', async (desired): Promise<void> => {
+  test.each(['', 'calendar', 'downstream_mcp:missing', 'https://untrusted.test', 'downstream_mcp%3Acalendar'])('initial selection %s leaves the list collapsed', async (desired): Promise<void> => {
     const { state } = setup();
     await state.initialize(desired);
-    expect(state.selectedConnector).toEqual(sharedConnector);
+    expect(state.selectedConnector).toBeUndefined();
   });
 
   test('initial selection opens an authorized personal connector without starting sign-in and does not override later choices', async (): Promise<void> => {
@@ -42,7 +42,7 @@ describe('dashboard controller contract', () => {
     expect(state.selectedConnector).toEqual(sharedConnector);
     vi.spyOn(api.catalogue, 'list').mockResolvedValue({ ...catalogue, identity_key: 'another-account' });
     await state.loadCatalogue();
-    expect(state.selectedConnector).toEqual(sharedConnector);
+    expect(state.selectedConnector).toBeUndefined();
   });
 
   test('tool-less SDK selection survives a catalogue refresh with its permission identity', async (): Promise<void> => {
@@ -65,21 +65,19 @@ describe('dashboard controller contract', () => {
     await state.initialize('downstream_mcp:calendar');
     vi.spyOn(api.catalogue, 'list').mockResolvedValue(catalogue);
     await state.loadCatalogue();
-    expect(state.selectedConnector).toEqual(sharedConnector);
+    expect(state.selectedConnector).toBeUndefined();
   });
 
-  test('defaults to the first connector and ignores unknown selection IDs', async (): Promise<void> => {
+  test('ignores unknown IDs and preserves a collapsed list on refresh', async (): Promise<void> => {
     const { state } = setup();
-    expect(state.selectedId).toBe('');
-    expect(state.selectedConnector).toBeUndefined();
     await state.loadCatalogue();
-    expect(state.selectedId).toBe('downstream_mcp:shared');
-    expect(state.selectedConnector).toEqual(sharedConnector);
+    expect(state.selectedConnector).toBeUndefined();
+    state.selectConnector('downstream_mcp:shared');
     state.selectConnector('missing');
-    expect(state.selectedId).toBe('downstream_mcp:shared');
     expect(state.selectedConnector).toEqual(sharedConnector);
     state.selectConnector('');
-    expect(state.selectedId).toBe('downstream_mcp:shared');
+    await state.refreshOnFocus();
+    expect(state.selectedConnector).toBeUndefined();
   });
 
   test('connector kinds distinguish colliding IDs without changing catalogue order', async (): Promise<void> => {
@@ -130,14 +128,14 @@ describe('dashboard controller contract', () => {
     expect(state.selectedConnector).toEqual(updated);
   });
 
-  test('removal falls back to the first remaining connector and an empty catalogue clears selection', async (): Promise<void> => {
+  test('removal collapses the list and an empty catalogue clears selection', async (): Promise<void> => {
     const { state, api } = setup();
     await state.loadCatalogue();
     state.selectConnector('downstream_mcp:calendar');
     const list = vi.spyOn(api.catalogue, 'list').mockResolvedValue({ ...catalogue, connectors: [sharedConnector] });
     await state.loadCatalogue();
-    expect(state.selectedId).toBe('downstream_mcp:shared');
-    expect(state.selectedConnector).toEqual(sharedConnector);
+    expect(state.selectedId).toBe('');
+    expect(state.selectedConnector).toBeUndefined();
     list.mockResolvedValue({ ...catalogue, connectors: [] });
     await state.loadCatalogue();
     expect(state.selectedId).toBe('');
@@ -150,8 +148,8 @@ describe('dashboard controller contract', () => {
     state.selectConnector('downstream_mcp:calendar');
     vi.spyOn(api.catalogue, 'list').mockResolvedValue({ ...catalogue, identity_key: 'another-account' });
     await state.loadCatalogue();
-    expect(state.selectedId).toBe('downstream_mcp:shared');
-    expect(state.selectedConnector).toEqual(sharedConnector);
+    expect(state.selectedId).toBe('');
+    expect(state.selectedConnector).toBeUndefined();
   });
 
   test.each(['authenticationLost', 'dispose'] as const)('%s clears a loaded selection', async (operation): Promise<void> => {
