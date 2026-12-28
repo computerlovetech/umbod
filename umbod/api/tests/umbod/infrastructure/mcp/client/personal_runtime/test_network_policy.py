@@ -11,6 +11,7 @@ from umbod.infrastructure.mcp.client.personal_transport import FastMCPPersonalMc
 from umbod.core.connectors.downstream_mcp.personal.connections.models import CanonicalPrincipal
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeLimits, PersonalRuntimeTarget, PersonalRuntimeUnavailable, PersonalToolCall
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_ports import PersonalMcpTransport
+from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.network import McpAddressPolicy
 from umbod.tracing import current_trace, operation_span
 
@@ -42,6 +43,7 @@ async def test_each_owner_gets_fresh_bearer_session_and_dns_pin(target: Personal
     transport = FastMCPPersonalMcpTransport(
         limits, lambda: datetime.now(timezone.utc), resolver, lambda: network, ssl.create_default_context(),
         address_policy=McpAddressPolicy(require_public_ip=require_public_ip),
+        application_failures=CapturingApplicationFailures(),
         client_factory=create_personal_mcp_client, pool_factory=httpcore2.AsyncConnectionPool,
     )
     other = target.model_copy(update={"access_token": SecretStr("bob-secret-token"), "key": target.key.model_copy(update={"principal": CanonicalPrincipal(namespace="test", subject="bob")})})
@@ -78,6 +80,7 @@ async def test_private_mode_rejects_mixed_dns_before_tcp(
     transport = FastMCPPersonalMcpTransport(
         limits, lambda: datetime.now(timezone.utc), ScriptedResolver(("100.84.162.113", blocked_address)),
         lambda: network, ssl.create_default_context(), address_policy=McpAddressPolicy(require_public_ip=False),
+        application_failures=CapturingApplicationFailures(),
         client_factory=create_personal_mcp_client, pool_factory=httpcore2.AsyncConnectionPool,
     )
 
@@ -103,6 +106,7 @@ async def test_injected_verified_context_reaches_tls_unchanged(target: PersonalR
     transport: PersonalMcpTransport = FastMCPPersonalMcpTransport(
         limits, lambda: datetime.now(timezone.utc), ScriptedResolver(), lambda: network, context,
         address_policy=McpAddressPolicy(require_public_ip=True),
+        application_failures=CapturingApplicationFailures(),
         client_factory=create_personal_mcp_client, pool_factory=httpcore2.AsyncConnectionPool,
     )
     await transport.list_tools(target)
@@ -120,5 +124,6 @@ def test_unverified_tls_context_is_rejected(limits: PersonalRuntimeLimits, netwo
         FastMCPPersonalMcpTransport(
             limits, lambda: datetime.now(timezone.utc), ScriptedResolver(), lambda: network, context,
             address_policy=McpAddressPolicy(require_public_ip=True),
+            application_failures=CapturingApplicationFailures(),
             client_factory=create_personal_mcp_client, pool_factory=httpcore2.AsyncConnectionPool,
         )

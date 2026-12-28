@@ -1,5 +1,8 @@
 from hashlib import sha256
 from re import fullmatch
+from typing import Literal
+
+from pydantic import ConfigDict, NonNegativeInt, PositiveInt, validate_call
 
 from umbod.core.invocation.failure_evidence import InvocationFailureOrigin, exception_evidence
 from umbod.core.signals import SignalPublisher
@@ -67,20 +70,53 @@ def capture_application_failure(
         attributes["projection.phase"] = context.phase.value
         attributes["projection.stage"] = context.stage.value
         attributes["projection.last_applied_sequence"] = context.last_applied_sequence
-    correlation = (
+    return ApplicationFailure(kind=event, attributes=tuple(attributes.items()), correlation=_safe_correlation(context))
+
+
+def _safe_correlation(context: FailureContext) -> CorrelatedFailureContext | NoFailureContext:
+    return (
         CorrelatedFailureContext(
             _safe_correlation_id(context.trace_id, 32),
             _safe_correlation_id(context.span_id, 16) if context.span_id is not None else None,
         )
         if isinstance(context, CorrelatedFailureContext) else NoFailureContext()
     )
-    return ApplicationFailure(kind=event, attributes=tuple(attributes.items()), correlation=correlation)
 
 
 def _safe_correlation_id(value: str, length: int) -> str:
     if type(value) is str and fullmatch(f"[0-9a-f]{{{length}}}", value):
         return value
     return "[omitted]"
+
+
+class PersonalTransportCleanupFailure(ApplicationFailure):
+    @validate_call(config=ConfigDict(strict=True))
+    def __init__(
+        self, *,
+        resource: Literal["sdk_client", "http_bridge"],
+        reason: Literal["timeout", "close_error"],
+        elapsed_ms: NonNegativeInt,
+        budget_ms: PositiveInt,
+        correlation: CorrelatedFailureContext | NoFailureContext,
+    ) -> None:
+        kind = ApplicationFailureKind.PERSONAL_TRANSPORT_CLEANUP
+        _, component, operation, category = kind.value
+        super().__init__(
+            kind=kind,
+            attributes=(
+                ("event.name", "application.failure"),
+                ("component", component),
+                ("operation", operation),
+                ("reason", category),
+                ("outcome", "failure"),
+                ("failure.origin", "internal"),
+                ("cleanup.resource", resource),
+                ("cleanup.reason", reason),
+                ("cleanup.elapsed_ms", elapsed_ms),
+                ("cleanup.budget_ms", budget_ms),
+            ),
+            correlation=_safe_correlation(correlation),
+        )
 
 
 class PublishingSignalFailureHandler:

@@ -1,7 +1,7 @@
 import json
 import logging
 from hashlib import sha256
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from pydantic import ValidationError
@@ -12,6 +12,7 @@ from umbod.core.diagnostics import (
     ApplicationFailureKind,
     CorrelatedFailureContext,
     NoFailureContext,
+    PersonalTransportCleanupFailure,
     SignalFailureContext,
     report_application_failure,
 )
@@ -129,6 +130,89 @@ def test_logging_receiver_failure_is_terminal_and_other_receivers_continue(
     assert calls[1]["structured_attributes"]["reason"] == "receiver_failed"
     assert calls[1]["structured_attributes"]["receiver.name"] == "application.failure.logging"
     assert "secret" not in json.dumps(calls)
+
+
+@pytest.mark.parametrize(
+    ("resource", "reason", "elapsed_ms", "severity"),
+    [
+        ("sdk_client", "timeout", 253, "WARNING"),
+        ("http_bridge", "close_error", 3, "ERROR"),
+    ],
+)
+def test_cleanup_failure_survives_observer_failure_as_one_safe_record(
+    caplog: pytest.LogCaptureFixture,
+    resource: Literal["sdk_client", "http_bridge"],
+    reason: Literal["timeout", "close_error"],
+    elapsed_ms: int,
+    severity: str,
+) -> None:
+    signal = create_application_failure_signal()
+    failures = CapturingApplicationFailures()
+
+    def fail(event: ApplicationFailure) -> None:
+        raise RuntimeError("secret-token")
+
+    signal.connect("private-receiver", fail)
+    signal.connect("capture", failures.send)
+    signal.send(PersonalTransportCleanupFailure(
+        resource=resource, reason=reason, elapsed_ms=elapsed_ms, budget_ms=250,
+        correlation=CorrelatedFailureContext("a" * 32, "b" * 16),
+    ))
+
+    event, = failures.events
+    assert event.kind is ApplicationFailureKind.PERSONAL_TRANSPORT_CLEANUP
+    assert event.correlation == CorrelatedFailureContext("a" * 32, "b" * 16)
+    assert dict(event.attributes) == {
+        "event.name": "application.failure",
+        "component": "personal_transport",
+        "operation": "cleanup",
+        "reason": "cleanup_failed",
+        "outcome": "failure",
+        "failure.origin": "internal",
+        "cleanup.resource": resource,
+        "cleanup.reason": reason,
+        "cleanup.elapsed_ms": elapsed_ms,
+        "cleanup.budget_ms": 250,
+    }
+    with pytest.raises(ValidationError, match="frozen"):
+        event.kind = ApplicationFailureKind.AUDIT_SINK
+
+    formatter = OpenTelemetryJsonFormatter("test")
+    cleanup, fallback = [json.loads(formatter.format(record)) for record in caplog.records]
+    assert cleanup["severity_text"] == severity
+    assert cleanup["trace_id"] == "a" * 32
+    assert cleanup["span_id"] == "b" * 16
+    assert cleanup["attributes"] == {"logger.name": "umbod.application.failure", **dict(event.attributes)}
+    assert fallback["attributes"]["reason"] == "receiver_failed"
+    serialized = event.model_dump_json() + json.dumps([cleanup, fallback])
+    assert "secret-token" not in serialized
+    assert "private-receiver" not in serialized
+
+
+@pytest.mark.parametrize("field", ["resource", "reason", "elapsed_ms", "budget_ms", "metadata"])
+def test_cleanup_failure_rejects_unapproved_values(field: str) -> None:
+    inputs: dict[str, Any] = {
+        "resource": "sdk_client",
+        "reason": "timeout",
+        "elapsed_ms": 250,
+        "budget_ms": 250,
+        "correlation": NoFailureContext(),
+    }
+    inputs[field] = "https://private.example/secret-token"
+
+    with pytest.raises(ValidationError):
+        PersonalTransportCleanupFailure(**inputs)
+
+
+def test_cleanup_failure_sanitizes_correlation_before_publication() -> None:
+    event = PersonalTransportCleanupFailure(
+        resource="http_bridge", reason="timeout", elapsed_ms=250, budget_ms=250,
+        correlation=CorrelatedFailureContext("https://private.example", "secret-token"),
+    )
+
+    assert event.correlation == CorrelatedFailureContext("[omitted]", "[omitted]")
+    assert "private" not in event.model_dump_json()
+    assert "secret" not in event.model_dump_json()
 
 
 def test_custom_receiver_failure_does_not_republish_or_block_subscribers(caplog: pytest.LogCaptureFixture) -> None:

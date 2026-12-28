@@ -400,6 +400,8 @@ class ApplicationFailureLoggingReceiver:
 
 def _is_expected_application_failure(event: ApplicationFailure) -> bool:
     match event.kind:
+        case ApplicationFailureKind.PERSONAL_TRANSPORT_CLEANUP:
+            return dict(event.attributes).get("cleanup.reason") == "timeout"
         case ApplicationFailureKind.PERSONAL_OAUTH:
             return dict(event.attributes).get("oauth.reason") != "unexpected_failure"
         case (

@@ -16,6 +16,9 @@ class ApplicationFailureKind(Enum):
     USAGE_WRITE = ('MCP usage batch dropped', 'mcp_usage', 'append', 'retries_exhausted')
     USAGE_SHUTDOWN = ('MCP usage shutdown loss', 'mcp_usage', 'shutdown', 'shutdown_loss')
     USAGE_RETENTION = ('MCP usage retention failed', 'mcp_usage', 'prune', 'prune_failed')
+    PERSONAL_TRANSPORT_CLEANUP = (
+        "Personal MCP transport cleanup failed", "personal_transport", "cleanup", "cleanup_failed",
+    )
     PERSONAL_OAUTH = ("Personal OAuth operation failed", "personal_oauth", "authorize", "oauth_failed")
     PERSONAL_OAUTH_CLEANUP = (
         "Personal OAuth attempt cleanup failed", "personal_oauth", "cleanup", "attempt_cleanup_failed",
@@ -109,6 +112,7 @@ FailureAttribute: TypeAlias = Literal[
     "discovery.downstream.http.status_code", "failure_count",
     "collision.kind", "collision.identifier_hash", "collision.entry_count",
     "usage.failure_category", "usage.batch_size", "usage.attempts", "usage.elapsed_ms", "usage.timeout_ms",
+    "cleanup.resource", "cleanup.reason", "cleanup.elapsed_ms", "cleanup.budget_ms",
     "projection.phase", "projection.stage", "projection.last_applied_sequence",
 ]
 

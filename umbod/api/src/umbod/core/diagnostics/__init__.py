@@ -1,4 +1,5 @@
 from .capture import (
+    PersonalTransportCleanupFailure,
     PublishingSignalFailureHandler,
     capture_application_failure,
     report_application_failure,
@@ -20,6 +21,7 @@ __all__ = [
     "CorrelatedFailureContext",
     "FailureContext",
     "NoFailureContext",
+    "PersonalTransportCleanupFailure",
     "PublishingSignalFailureHandler",
     "RestFailureContext",
     "SignalFailureContext",

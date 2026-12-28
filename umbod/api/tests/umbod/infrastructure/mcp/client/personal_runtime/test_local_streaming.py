@@ -9,6 +9,7 @@ import httpcore2
 import pytest
 from anyio.abc import SocketAttribute, SocketStream
 
+from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.network import McpAddressPolicy
 from umbod.infrastructure.mcp.client.client import create_personal_mcp_client
 from umbod.infrastructure.mcp.client.personal_transport import FastMCPPersonalMcpTransport
@@ -95,6 +96,7 @@ async def test_real_local_tcp_streaming_via_injected_network_only(target: Person
     transport: PersonalMcpTransport = FastMCPPersonalMcpTransport(
         limits, lambda: datetime.now(timezone.utc), ScriptedResolver(), lambda: LocalTestNetwork(port), ssl.create_default_context(),
         address_policy=McpAddressPolicy(require_public_ip=True),
+        application_failures=CapturingApplicationFailures(),
         client_factory=create_personal_mcp_client, pool_factory=httpcore2.AsyncConnectionPool,
     )
     async with listener, anyio.create_task_group() as tasks:

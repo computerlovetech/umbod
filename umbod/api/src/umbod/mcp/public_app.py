@@ -350,7 +350,9 @@ async def _register_downstream_mcp_provider(tools: McpToolRegistry, settings: MC
     personal_discovery = PersonalDiscoveryOperations(discovery_runtime, callers, stores.personal_tool_discovery, mcp.group_connector_tool_permissions if settings.personal_connections.enabled and settings.personal_connections.oauth_enabled else InMemoryGroupConnectorToolPermissions(group_claim_fields=()), utc_clock, permission_policy)
     personal_runtime: PersonalToolRuntime = DisabledPersonalToolRuntime()
     if settings.personal_connections.enabled and settings.personal_connections.oauth_enabled:
-        personal_transport = create_personal_mcp_transport(require_public_ip=settings.mcp.require_public_ip)
+        personal_transport = create_personal_mcp_transport(
+            require_public_ip=settings.mcp.require_public_ip, application_failures=application_failures,
+        )
         permissions = await create_group_permission_store(database)
 
         def open_renewal(caller: PersonalCaller) -> AbstractAsyncContextManager[PersonalRefreshService]:

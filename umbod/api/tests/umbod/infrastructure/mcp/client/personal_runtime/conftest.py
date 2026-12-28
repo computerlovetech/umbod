@@ -7,6 +7,9 @@ import anyio
 import httpcore2
 import pytest
 
+from tests.support.application_failures import CapturingApplicationFailures
+from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.signals import SignalPublisher
 from umbod.core.network import McpAddressPolicy
 from umbod.infrastructure.mcp.client.client import create_personal_mcp_client
 from umbod.infrastructure.mcp.client.personal_transport import FastMCPPersonalMcpTransport, PersonalMcpClientFactory, PersonalPoolFactory
@@ -167,12 +170,14 @@ def _utc_now() -> datetime:
 
 def make_transport(
     limits: PersonalRuntimeLimits, network: ScriptedNetwork, resolver: ScriptedResolver, *,
+    application_failures: SignalPublisher[ApplicationFailure] | None = None,
     clock: Callable[[], datetime] = _utc_now,
     client_factory: PersonalMcpClientFactory = create_personal_mcp_client,
     pool_factory: PersonalPoolFactory = httpcore2.AsyncConnectionPool,
 ) -> PersonalMcpTransport:
     return FastMCPPersonalMcpTransport(
         limits, clock, resolver, lambda: network, ssl.create_default_context(),
+        application_failures=application_failures if application_failures is not None else CapturingApplicationFailures(),
         address_policy=McpAddressPolicy(require_public_ip=True), client_factory=client_factory, pool_factory=pool_factory,
     )
 
