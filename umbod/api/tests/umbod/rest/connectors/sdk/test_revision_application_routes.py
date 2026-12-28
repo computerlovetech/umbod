@@ -8,7 +8,6 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from pydantic import JsonValue
 from starlette.routing import Mount
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
@@ -17,7 +16,7 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.sdk_configuration import save_settings
 from tests.support.sdk_revision_application import SAVED_VALUES, mark_configuration_ready
-from tests.support.sdk_admin_applications import sdk_admin_application, set_sdk_authoring
+from tests.support.sdk_admin_applications import SdkAdminClient, sdk_admin_application
 from tests.support.sdk_revision_application import BASELINE_SOURCE, CANDIDATE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, mixed_revision, prepare_apply_scenario
 from tests.umbod.rest.connectors.sdk.admin_http import actor_headers
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
@@ -47,12 +46,10 @@ from umbod.rest.connectors.sdk import router as sdk_router
 from umbod.rest.connectors.sdk.dependencies import SdkRevisionAuthoring, get_sdk_revision_application
 from umbod.rest.connectors.sdk.diagnostics import get_sdk_application_failures
 from umbod.sdk_runtime import AdminSdkRuntime, BoundedDraftValidator
-from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 from umbod.rest.system_settings.dependencies import AuthorizedSettings
-from umbod.rest.system_settings.routes import router as settings_router
 
 _REVISION_ROUTES = [
     pytest.param("GET", "", id="active-revision"),
@@ -70,7 +67,7 @@ def revision_runtime() -> RevisionTestRuntime:
 @pytest.fixture
 def admin_client(
     monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
-) -> Iterator[tuple[TestClient, ApplySdkRevision]]:
+) -> Iterator[tuple[SdkAdminClient, ApplySdkRevision]]:
     with _revision_client(monkeypatch, revision_runtime, "jwt") as (client, scenario):
         yield client, _seed_revision_scenario(client, scenario)
 
@@ -78,21 +75,21 @@ def admin_client(
 @pytest.fixture
 def local_admin_client(
     monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
-) -> Iterator[tuple[TestClient, ApplySdkRevision]]:
+) -> Iterator[tuple[SdkAdminClient, ApplySdkRevision]]:
     with _revision_client(monkeypatch, revision_runtime, "simulation") as (client, scenario):
         yield client, _seed_revision_scenario(client, scenario)
 
 
 @pytest.fixture(scope="module")
 def revision_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
-    return FastApiTestApplicationFactory(sdk_router, settings_router, reuse_routes=reuse_admin_routes)
+    return FastApiTestApplicationFactory(sdk_router, reuse_routes=reuse_admin_routes)
 
 
 @pytest.fixture
 def validation_admin_client(
     monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
     revision_routes: FastApiTestApplicationFactory,
-) -> Iterator[tuple[TestClient, ApplySdkRevision]]:
+) -> Iterator[tuple[SdkAdminClient, ApplySdkRevision]]:
     with _revision_client(monkeypatch, revision_runtime, "jwt", routes=revision_routes) as (client, _):
         yield client, _unseeded_revision_command()
 
@@ -101,7 +98,7 @@ def validation_admin_client(
 def validation_local_admin_client(
     monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
     revision_routes: FastApiTestApplicationFactory,
-) -> Iterator[tuple[TestClient, ApplySdkRevision]]:
+) -> Iterator[tuple[SdkAdminClient, ApplySdkRevision]]:
     with _revision_client(monkeypatch, revision_runtime, "simulation", routes=revision_routes) as (client, _):
         yield client, _unseeded_revision_command()
 
@@ -109,7 +106,7 @@ def validation_local_admin_client(
 @pytest.fixture
 def unseeded_jwt_revision_client(
     monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
-) -> Iterator[tuple[TestClient, ApplySdkRevision]]:
+) -> Iterator[tuple[SdkAdminClient, ApplySdkRevision]]:
     with _revision_client(monkeypatch, revision_runtime, "jwt") as (client, _):
         yield client, _unseeded_revision_command()
 
@@ -120,7 +117,7 @@ def _unseeded_revision_command() -> ApplySdkRevision:
     )
 
 
-def _seed_revision_scenario(client: TestClient, scenario: RevisionApplyScenario) -> ApplySdkRevision:
+def _seed_revision_scenario(client: SdkAdminClient, scenario: RevisionApplyScenario) -> ApplySdkRevision:
     assert client.portal is not None
     _, _, command = client.portal.call(prepare_apply_scenario, scenario)
     return command
@@ -130,7 +127,7 @@ def _seed_revision_scenario(client: TestClient, scenario: RevisionApplyScenario)
 def _revision_client(
     monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
     mode: Literal["jwt", "simulation"], *, routes: FastApiTestApplicationFactory | None = None,
-) -> Iterator[tuple[TestClient, RevisionApplyScenario]]:
+) -> Iterator[tuple[SdkAdminClient, RevisionApplyScenario]]:
     settings = APISettings(
         rest={"metrics_enabled": False},
         runtime={"profile": "local", "auth": "dev"},
@@ -159,17 +156,17 @@ def _revision_client(
     monkeypatch.setattr(AdminSdkRuntime, "prepare", prepare)
     monkeypatch.setattr(AdminSdkRuntime, "check_configuration", check_configuration)
     if routes is not None:
-        with TestClient(sdk_admin_application(routes.create(), settings)) as client:
-            persistence = client.app_state[DEPENDENCY_FACTORIES_STATE_KEY].persistence_runtime
+        with SdkAdminClient(sdk_admin_application(routes.create(), settings)) as client:
+            persistence = client.factories.persistence_runtime
             yield client, RevisionApplyScenario(persistence.database, runtime)
         return
     persistence = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, persistence)
-    with TestClient(create_app_with_dependency_factories(factories)) as client:
+    with SdkAdminClient(create_app_with_dependency_factories(factories), factories) as client:
         yield client, RevisionApplyScenario(persistence.database, runtime)
 
 
-def _admin_app(client: TestClient) -> FastAPI:
+def _admin_app(client: SdkAdminClient) -> FastAPI:
     return next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/admin")
 
 
@@ -203,7 +200,7 @@ def _body(command: ApplySdkRevision) -> dict[str, str]:
     pytest.param({"iss": "https://example.test", "sub": " "}, id="blank-subject"),
 ])
 def test_revision_routes_reject_admin_without_stable_identity(
-    unseeded_jwt_revision_client: tuple[TestClient, ApplySdkRevision], method: str, suffix: str, claims: dict[str, str],
+    unseeded_jwt_revision_client: tuple[SdkAdminClient, ApplySdkRevision], method: str, suffix: str, claims: dict[str, str],
 ) -> None:
     client, command = unseeded_jwt_revision_client
     token = json.dumps({"signature": "trusted", "claims": {**claims, "groups": ["umbod-admins"]}})
@@ -219,7 +216,7 @@ def test_revision_routes_reject_admin_without_stable_identity(
 
 @pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
 def test_revision_routes_reject_nonadmin_with_stable_identity(
-    unseeded_jwt_revision_client: tuple[TestClient, ApplySdkRevision], method: str, suffix: str,
+    unseeded_jwt_revision_client: tuple[SdkAdminClient, ApplySdkRevision], method: str, suffix: str,
 ) -> None:
     client, command = unseeded_jwt_revision_client
     token = json.dumps({"signature": "trusted", "claims": {
@@ -237,7 +234,7 @@ def test_revision_routes_reject_nonadmin_with_stable_identity(
 
 @pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
 def test_revision_routes_reject_requests_without_authenticated_caller(
-    unseeded_jwt_revision_client: tuple[TestClient, ApplySdkRevision], method: str, suffix: str,
+    unseeded_jwt_revision_client: tuple[SdkAdminClient, ApplySdkRevision], method: str, suffix: str,
 ) -> None:
     client, command = unseeded_jwt_revision_client
 
@@ -252,10 +249,10 @@ def test_revision_routes_reject_requests_without_authenticated_caller(
 
 @pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
 def test_revision_routes_accept_stable_local_admin_from_authentication_middleware(
-    local_admin_client: tuple[TestClient, ApplySdkRevision], method: str, suffix: str,
+    local_admin_client: tuple[SdkAdminClient, ApplySdkRevision], method: str, suffix: str,
 ) -> None:
     client, command = local_admin_client
-    set_sdk_authoring(client, True, {})
+    client.set_sdk_authoring(True)
 
     response = client.request(method, f"{_revision_endpoint(command)}{suffix}", json=_body(command))
 
@@ -266,11 +263,11 @@ def test_revision_routes_accept_stable_local_admin_from_authentication_middlewar
 
 
 def test_same_schema_implementation_switch_invalidates_configuration_revision(
-    local_admin_client: tuple[TestClient, ApplySdkRevision], revision_runtime: RevisionTestRuntime,
+    local_admin_client: tuple[SdkAdminClient, ApplySdkRevision], revision_runtime: RevisionTestRuntime,
 ) -> None:
     client, command = local_admin_client
     revision_runtime.manifests[CANDIDATE_SOURCE] = revision_runtime.manifests[BASELINE_SOURCE]
-    set_sdk_authoring(client, True, {})
+    client.set_sdk_authoring(True)
     url = f"/api/admin/connectors/sdk/{command.connector_id}/configuration"
     before = client.get(url).raise_for_status().json()
     client.post(_endpoint(command), json=_body(command)).raise_for_status()
@@ -295,7 +292,7 @@ def test_same_schema_implementation_switch_invalidates_configuration_revision(
 
 
 def test_active_revision_returns_not_found_for_unknown_connector(
-    admin_client: tuple[TestClient, ApplySdkRevision],
+    admin_client: tuple[SdkAdminClient, ApplySdkRevision],
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
@@ -331,7 +328,7 @@ def test_installed_setup_can_be_published_with_authoring_disabled(
     with _revision_client(monkeypatch, revision_runtime, "simulation") as (client, scenario):
         assert client.portal is not None
         headers = {"Origin": "https://site.example.com", "X-Umbod-Web-Request": "1"}
-        set_sdk_authoring(client, False, headers)
+        client.set_sdk_authoring(False)
         review = client.portal.call(_prepare_installed_setup, scenario)
         proposal = f"/api/admin/connector-proposals/{review.setup_id}"
         approval = {"configuration": SAVED_VALUES, "http_targets": {}}
@@ -353,7 +350,7 @@ def test_cancelled_installed_setup_cannot_be_approved_with_authoring_disabled(
     with _revision_client(monkeypatch, revision_runtime, "simulation") as (client, scenario):
         assert client.portal is not None
         headers = {"Origin": "https://site.example.com", "X-Umbod-Web-Request": "1"}
-        set_sdk_authoring(client, False, headers)
+        client.set_sdk_authoring(False)
         review = client.portal.call(_prepare_installed_setup, scenario)
         proposal = f"/api/admin/connector-proposals/{review.setup_id}"
         assert client.post(f"{proposal}/cancel").status_code == 404
@@ -388,7 +385,7 @@ def test_installed_revision_access_requires_administrator_but_not_authoring(
         identifier = client.portal.call(_install_revisions, scenario)
         _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
         headers = actor_headers("umbod-admins")
-        set_sdk_authoring(client, False, headers)
+        client.set_sdk_authoring(False)
         url = f"/api/admin/connectors/sdk/{identifier}/revision"
         inventory = "/api/admin/connectors/inventory"
         rows = client.get(inventory, params={"kind": "sdk"}, headers=headers).raise_for_status().json()
@@ -413,7 +410,7 @@ def test_installed_revision_access_requires_administrator_but_not_authoring(
         assert current["installation"]["delivery_status"] == "current"
 
 
-def test_apply_requires_authoring_enabled(admin_client: tuple[TestClient, ApplySdkRevision]) -> None:
+def test_apply_requires_authoring_enabled(admin_client: tuple[SdkAdminClient, ApplySdkRevision]) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
 
@@ -429,12 +426,12 @@ def test_apply_requires_authoring_enabled(admin_client: tuple[TestClient, ApplyS
     [],
 ])
 def test_apply_rejects_malformed_body(
-    validation_admin_client: tuple[TestClient, ApplySdkRevision], body: object,
+    validation_admin_client: tuple[SdkAdminClient, ApplySdkRevision], body: object,
 ) -> None:
     client, command = validation_admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = actor_headers("umbod-admins")
-    set_sdk_authoring(client, True, headers)
+    client.set_sdk_authoring(True)
 
     denied = client.post(_endpoint(command), json=body, headers=headers)
 
@@ -448,7 +445,7 @@ def test_apply_rejects_malformed_body(
      {"client_id": "private-client", "client_secret": "private-token"}),
 ])
 def test_inspect_then_apply_configures_new_http_target_without_returning_credentials(
-    local_admin_client: tuple[TestClient, ApplySdkRevision], revision_runtime: RevisionTestRuntime,
+    local_admin_client: tuple[SdkAdminClient, ApplySdkRevision], revision_runtime: RevisionTestRuntime,
     requirement: str, metadata: dict[str, object], credentials: dict[str, str],
 ) -> None:
     client, command = local_admin_client
@@ -458,7 +455,7 @@ def test_inspect_then_apply_configures_new_http_target_without_returning_credent
     revision_runtime.manifests[CANDIDATE_SOURCE] = candidate.model_copy(update={
         "http_targets": {"issues": "Find issues" if requirement == "unspecified" else declaration},
     })
-    set_sdk_authoring(client, True, {})
+    client.set_sdk_authoring(True)
 
     inspection = client.post(f"{_revision_endpoint(command)}/inspect", json=_body(command))
 
@@ -513,11 +510,11 @@ def test_inspect_then_apply_configures_new_http_target_without_returning_credent
     }}}),
 ])
 def test_revision_rejects_invalid_review_fields_without_exposing_credentials(
-    validation_local_admin_client: tuple[TestClient, ApplySdkRevision], operation: str,
+    validation_local_admin_client: tuple[SdkAdminClient, ApplySdkRevision], operation: str,
     fields: dict[str, object], caplog: pytest.LogCaptureFixture,
 ) -> None:
     client, command = validation_local_admin_client
-    set_sdk_authoring(client, True, {})
+    client.set_sdk_authoring(True)
 
     response = client.post(f"{_revision_endpoint(command)}/{operation}", json={**_body(command), **fields})
 
@@ -526,7 +523,7 @@ def test_revision_rejects_invalid_review_fields_without_exposing_credentials(
     assert "private-token" not in caplog.text
 
 
-def test_apply_accepts_all_target_token_slots(local_admin_client: tuple[TestClient, ApplySdkRevision]) -> None:
+def test_apply_accepts_all_target_token_slots(local_admin_client: tuple[SdkAdminClient, ApplySdkRevision]) -> None:
     client, command = local_admin_client
     token = "x" * 4096
     slots = {f"slot_{i}": token for i in range(16)}
@@ -553,11 +550,11 @@ def test_apply_accepts_all_target_token_slots(local_admin_client: tuple[TestClie
         assert {name: value.get_secret_value() for name, value in authentication.header_tokens.items()} == slots
 
 
-def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tuple[TestClient, ApplySdkRevision]) -> None:
+def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tuple[SdkAdminClient, ApplySdkRevision]) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = actor_headers("umbod-admins")
-    set_sdk_authoring(client, True, headers)
+    client.set_sdk_authoring(True)
     missing = client.post(_endpoint(command), json={**_body(command), "candidate_revision_id": str(uuid4())}, headers=headers)
     assert missing.status_code == 404
     assert missing.json() == {"detail": {"code": "sdk_candidate_not_found"}}
@@ -570,11 +567,11 @@ def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tupl
         "previous_active_revision_id": str(command.expected_active_revision_id),
         "active_revision_id": str(command.candidate_revision_id),
     }
-    set_sdk_authoring(client, False, headers)
+    client.set_sdk_authoring(False)
     current = client.get(_revision_endpoint(command), headers=headers)
     assert current.status_code == 200
     assert current.json() == {"active_revision_id": str(command.candidate_revision_id)}
-    set_sdk_authoring(client, True, headers)
+    client.set_sdk_authoring(True)
     retry = client.post(_endpoint(command), json=_body(command), headers=headers)
     assert retry.status_code == 409
     assert retry.json() == {"detail": {"code": "sdk_active_revision_changed"}}
@@ -585,7 +582,7 @@ def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tupl
 
 
 def test_status_uses_metadata_even_when_validator_cannot_open(
-    admin_client: tuple[TestClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch,
+    admin_client: tuple[SdkAdminClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
@@ -606,7 +603,7 @@ def test_status_uses_metadata_even_when_validator_cannot_open(
     assert disabled.status_code == 200
     assert disabled.json() == expected
 
-    set_sdk_authoring(client, True, headers)
+    client.set_sdk_authoring(True)
     enabled = client.get(endpoint, headers=headers)
     assert enabled.status_code == 200
     assert enabled.headers["Cache-Control"] == "no-store"
@@ -620,7 +617,7 @@ def test_status_uses_metadata_even_when_validator_cannot_open(
 
 @pytest.mark.parametrize("action", ["status", "inspect", "apply"])
 def test_revision_operations_do_not_report_storage_failure_as_authoring_disabled(
-    admin_client: tuple[TestClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch, action: str,
+    admin_client: tuple[SdkAdminClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch, action: str,
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
@@ -643,7 +640,7 @@ def test_revision_operations_do_not_report_storage_failure_as_authoring_disabled
 
 @pytest.mark.parametrize("action", ["inspect", "apply"])
 def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
-    admin_client: tuple[TestClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch,
+    admin_client: tuple[SdkAdminClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch,
     action: str,
 ) -> None:
     client, command = admin_client
@@ -652,7 +649,7 @@ def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
     captured: list[ApplicationFailure] = []
     overrides[get_sdk_application_failures]().connect("test.sdk.startup", captured.append)
     headers = actor_headers("umbod-admins")
-    set_sdk_authoring(client, True, headers)
+    client.set_sdk_authoring(True)
     private_detail = "private validator startup diagnostics"
 
     @asynccontextmanager
@@ -683,13 +680,13 @@ def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
 
 @pytest.mark.parametrize("action", ["inspect", "apply"])
 def test_revision_dependency_does_not_translate_unexpected_validator_defect(
-    admin_client: tuple[TestClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch,
+    admin_client: tuple[SdkAdminClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch,
     action: str,
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = actor_headers("umbod-admins")
-    set_sdk_authoring(client, True, headers)
+    client.set_sdk_authoring(True)
     failure = ValueError("unexpected validator construction defect")
 
     async def fail(_runtime: AdminSdkRuntime) -> BoundedDraftValidator:
@@ -757,7 +754,7 @@ async def test_revision_authoring_preserves_settings_readiness_cancellation() ->
 
 
 def test_inspect_returns_upload_probe_and_read_contract_changes(
-    local_admin_client: tuple[TestClient, ApplySdkRevision], revision_runtime: RevisionTestRuntime,
+    local_admin_client: tuple[SdkAdminClient, ApplySdkRevision], revision_runtime: RevisionTestRuntime,
 ) -> None:
     client, command = local_admin_client
     mixed = mixed_revision(revision_runtime.manifests[CANDIDATE_SOURCE])
@@ -768,7 +765,7 @@ def test_inspect_returns_upload_probe_and_read_contract_changes(
         "http_targets": {"service": "Check availability"},
         "http_operations": {"ping": {"target": "service", "method": "GET", "path": ["ping"]}},
     })
-    set_sdk_authoring(client, True, {})
+    client.set_sdk_authoring(True)
 
     response = client.post(f"{_revision_endpoint(command)}/inspect", json=_body(command))
 
@@ -788,13 +785,13 @@ def test_inspect_returns_upload_probe_and_read_contract_changes(
 
 
 def test_inspect_returns_only_reviewed_pair_and_allowlisted_changes(
-    admin_client: tuple[TestClient, ApplySdkRevision],
+    admin_client: tuple[SdkAdminClient, ApplySdkRevision],
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = actor_headers("umbod-admins")
     endpoint = f"{_revision_endpoint(command)}/inspect"
-    set_sdk_authoring(client, True, headers)
+    client.set_sdk_authoring(True)
 
     response = client.post(endpoint, json=_body(command), headers=headers)
 
@@ -829,14 +826,14 @@ def test_inspect_returns_only_reviewed_pair_and_allowlisted_changes(
     ("unavailable", 503, "sdk_revision_apply_unavailable"),
 ])
 def test_inspect_rejection_uses_sanitized_error_envelope(
-    admin_client: tuple[TestClient, ApplySdkRevision], revision_runtime: RevisionTestRuntime,
+    admin_client: tuple[SdkAdminClient, ApplySdkRevision], revision_runtime: RevisionTestRuntime,
     case: str, status: int, code: str,
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = actor_headers("umbod-admins")
     if case != "disabled":
-        set_sdk_authoring(client, True, headers)
+        client.set_sdk_authoring(True)
     body = _body(command)
     match case:
         case "unpublished":
@@ -863,10 +860,10 @@ def test_inspect_rejection_uses_sanitized_error_envelope(
 
 @pytest.mark.parametrize("operation", ["inspect", "apply"])
 def test_revision_rejects_oversized_pair_without_credentials(
-    validation_local_admin_client: tuple[TestClient, ApplySdkRevision], operation: str,
+    validation_local_admin_client: tuple[SdkAdminClient, ApplySdkRevision], operation: str,
 ) -> None:
     client, command = validation_local_admin_client
-    set_sdk_authoring(client, True, {})
+    client.set_sdk_authoring(True)
     content = json.dumps(_body(command)).ljust(1025)
 
     response = client.post(f"{_revision_endpoint(command)}/{operation}", content=content)
@@ -880,12 +877,12 @@ def test_revision_rejects_oversized_pair_without_credentials(
     '{"candidate_revision_id":1,"candidate_revision_id":2}',
 ])
 def test_inspect_rejects_malformed_body(
-    validation_admin_client: tuple[TestClient, ApplySdkRevision], content: str,
+    validation_admin_client: tuple[SdkAdminClient, ApplySdkRevision], content: str,
 ) -> None:
     client, command = validation_admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = actor_headers("umbod-admins")
-    set_sdk_authoring(client, True, headers)
+    client.set_sdk_authoring(True)
 
     response = client.post(f"{_revision_endpoint(command)}/inspect", content=content, headers=headers)
 

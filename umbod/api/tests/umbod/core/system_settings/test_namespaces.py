@@ -106,6 +106,26 @@ async def test_invalid_operation_batch_is_rejected_as_a_unit(
     assert await read_raw_settings(database) == []
 
 
+@pytest.mark.parametrize("operations", [
+    pytest.param((SetSetting(key=_APPROVAL, value=True), ResetSetting(key=_APPROVAL)), id="duplicate-key"),
+    pytest.param((SetSetting(key=_APPROVAL, value=True), SetSetting(key="private-key", value=True)), id="unknown-key"),
+    pytest.param((SetSetting(key="enabled", value=True),), id="other-namespace-key"),
+])
+async def test_invalid_filesystem_operations_preserve_override(
+    database: Database, operations: tuple[SetSetting | ResetSetting, ...],
+) -> None:
+    service = create_system_settings_service(database)
+    initial = await service.get_namespace(_ADMIN, _FILESYSTEM)
+    saved = await service.patch_namespace(
+        _ADMIN, _FILESYSTEM, initial.revision, (SetSetting(key=_APPROVAL, value=False),)
+    )
+
+    with pytest.raises(InvalidSettingsOperation):
+        await service.patch_namespace(_ADMIN, _FILESYSTEM, saved.revision, operations)
+
+    assert await service.get_namespace(_ADMIN, _FILESYSTEM) == saved
+
+
 async def test_commands_require_strict_values_and_nonempty_revision(database: Database) -> None:
     with pytest.raises(ValidationError):
         SetSetting.model_validate({"key": "enabled", "value": 1})

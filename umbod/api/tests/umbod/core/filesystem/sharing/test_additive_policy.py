@@ -1,5 +1,4 @@
 from tests.support.filesystem.sharing_policy import GROUP_SCOPE, group_commands, group_policies
-from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -119,16 +118,19 @@ async def test_protected_recipient_collision_is_not_overwritten(context: Sharing
 
 
 @pytest.mark.asyncio
-async def test_additive_share_preserves_unrelated_protected_policy_owner_and_content(context: SharingContext) -> None:
-    node = await context.namespace.create_node(context.node.id, "file", NodeKind.FILE, metadata())
+@pytest.mark.parametrize("kind", [NodeKind.FILE, NodeKind.DIRECTORY])
+async def test_additive_share_preserves_unrelated_protected_policy_owner_and_content(
+    context: SharingContext, kind: NodeKind,
+) -> None:
+    node = await context.namespace.create_node(context.node.id, "target", kind, metadata())
     await context.policies.set_owner(Ownership(node_id=node.id, owner=alice()))
-    context = replace(context, node=node)
     for identifier in ("recipient", "unrelated"):
         await context.groups.register_group(RegisterGroup(group_id=identifier))
     protected = [
         AccessGrant(node_id=node.id, principal=target, permissions=permissions, recursive=recursive)
         for target, permissions, recursive in (
             (alice(), {Permission.READ}, False),
+            (Principal(type=PrincipalType.USER, issuer="foreign", id="protected"), {Permission.DELETE}, False),
             (SYSTEM_ROOT_OWNER, {Permission.SHARE}, False),
             (Principal(type=PrincipalType.GROUP, issuer="foreign", id="recipient"), {Permission.WRITE}, False),
             (principal("recursive"), {Permission.READ}, True),
@@ -145,10 +147,15 @@ async def test_additive_share_preserves_unrelated_protected_policy_owner_and_con
     before_groups = await context.groups.list_groups()
     ownership = await context.policies.get_owner(node.id)
     await context.service.share(caller(), node.id, command("recipient", Permission.READ))
+    initial = {grant.principal: grant for grant in await context.policies.list_grants(node.id)}
+    assert initial[principal("recipient")].permissions == {Permission.READ}
+    additional = command("recipient", Permission.DISCOVER)
+    await context.service.share(caller(), node.id, additional)
+    await context.service.share(caller(), node.id, additional)
     grants = {grant.principal: grant for grant in await context.policies.list_grants(node.id)}
     assert {grant.principal: grants[grant.principal] for grant in protected} == {grant.principal: grant for grant in protected}
-    assert grants[principal("recipient")].permissions == {Permission.READ}
-    assert not grants[principal("recipient")].recursive
+    assert grants[principal("recipient")].permissions == {Permission.READ, Permission.DISCOVER}
+    assert grants[principal("recipient")].recursive is (kind == NodeKind.DIRECTORY)
     assert await context.groups.list_groups() == before_groups
     assert await context.policies.get_owner(node.id) == ownership
     assert await context.namespace.get_node(node.id) == node

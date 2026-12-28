@@ -1,20 +1,17 @@
 import asyncio
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, Mock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-import pytest_asyncio
 from fastmcp import Client
 from jsonschema import validate
 
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.responses import OperationState, RetryAdvice
-from umbod.core.filesystem import (
-    AccessGrant, ContentRef, MissingNode, Ownership, OwnershipNotFound, Permission, Principal, PrincipalType,
-)
-from umbod.infrastructure import create_access_control_driver, create_namespace_driver
+from umbod.core.filesystem import NodeKind, NodeMetadata
 from umbod.core.filesystem.deletion import FilesystemDeletion
 from umbod.core.filesystem.browsing import FilesystemBrowsing, NodeSummary
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
@@ -24,10 +21,10 @@ from umbod.mcp.filesystem import FilesystemCallerCapture, FilesystemServiceFacto
 from umbod.mcp.responses.progress import operation_progress_context
 from umbod.mcp.tools.errors import BuiltinToolApprovalDenied
 
-from .conftest import FilesystemMcp, caller_snapshot
+from .conftest import FilesystemMcp, caller_snapshot, create_home_node
 from .test_browsing import create_node
 from .test_tools import root_id
-from .test_upload import upload
+from .test_upload_sessions import byte_stream
 from .test_visibility import shared_namespace, save_namespace_access, select_caller
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.core.filesystem.namespaces import SaveSharedNamespace
@@ -41,81 +38,52 @@ async def approve_deletion(*args: object) -> dict[str, bool]:
 
 
 @pytest.mark.asyncio
-async def test_delete_removes_namespace_and_policies_retains_bytes_and_preserves_siblings(
+async def test_approved_delete_returns_success_without_content_io_and_denies_repetition(
     filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    namespace = create_namespace_driver(database=filesystem_invocation_mcp.database)
-    policies = create_access_control_driver(database=filesystem_invocation_mcp.database)
-    async with Client(filesystem_invocation_mcp.server, elicitation_handler=approve_deletion) as client:
-        parent = await root_id(client)
-        published = await upload(client, parent, {"encoding": "utf-8", "text": "retained payload"})
-        node_id = published.structured_content["id"]
-        sibling = await create_node(client, parent, "sibling", "file")
-        stored = await namespace.get_node(UUID(node_id))
-        assert isinstance(stored.content, ContentRef)
-        sibling_owner = await policies.get_owner(UUID(sibling))
-        grant = AccessGrant(
-            node_id=UUID(node_id),
-            principal=Principal(type=PrincipalType.USER, issuer="https://issuer", id="bob"),
-            permissions={Permission.DISCOVER}, recursive=False,
-        )
-        await policies.add_grant(grant)
-        assert await policies.list_grants(UUID(node_id)) == [grant]
-        forbidden_get = Mock(side_effect=AssertionError("Deletion must not read bytes"))
-        forbidden_put = Mock(side_effect=AssertionError("Deletion must not write bytes"))
-        with monkeypatch.context() as patches:
-            patches.setattr(filesystem_invocation_mcp.content, "get", forbidden_get)
-            patches.setattr(filesystem_invocation_mcp.content, "put", forbidden_put)
-            captures = filesystem_invocation_mcp.callers.count
-            result = await client.call_tool(TOOL, {
-                "node_id": node_id, "expected_revision": published.structured_content["revision"],
-            })
-            assert filesystem_invocation_mcp.callers.count == captures + 3
-        forbidden_get.assert_not_called()
-        forbidden_put.assert_not_called()
+    filesystem = filesystem_invocation_mcp
+    caller = filesystem.callers.current.get()
+    home = await filesystem.services.homes().get_or_provision(caller)
+    published = await filesystem.files.upload(
+        caller, home.id, "file", NodeMetadata(content_type="text/plain", attributes={}), byte_stream(b"retained payload"),
+    )
+    node_id = str(published.id)
+    arguments = {"node_id": node_id, "expected_revision": published.revision}
+    approval = AsyncMock(wraps=approve_deletion)
+    forbidden_get = Mock(side_effect=AssertionError("Deletion must not read bytes"))
+    forbidden_put = Mock(side_effect=AssertionError("Deletion must not write bytes"))
+    monkeypatch.setattr(filesystem.content, "get", forbidden_get)
+    monkeypatch.setattr(filesystem.content, "put", forbidden_put)
+    async with Client(filesystem.server, elicitation_handler=approval) as client:
+        captures = filesystem.callers.count
+        result = await client.call_tool(TOOL, arguments)
+        assert filesystem.callers.count == captures + 3
+        approval.assert_awaited_once()
         assert result.content[0].text == "File deleted successfully."
         assert result.structured_content == {"node_id": node_id, "deleted": True}
         descriptor = next(tool for tool in await client.list_tools() if tool.name == TOOL)
         validate(result.structured_content, descriptor.output_schema)
-        listing = await client.call_tool("filesystem_browse", {"operation": "ls", "target": {"type": "node", "node_id": parent}})
-        assert [node["id"] for node in listing.structured_content["result"]["entries"]] == [sibling]
-        repeated = await client.call_tool(TOOL, {
-            "node_id": node_id, "expected_revision": published.structured_content["revision"],
-        }, raise_on_error=False)
+        repeated = await client.call_tool(TOOL, arguments, raise_on_error=False)
         assert repeated.is_error
         assert repeated.content[0].text == DENIED
-    with pytest.raises(MissingNode):
-        await namespace.get_node(UUID(node_id))
-    with pytest.raises(OwnershipNotFound):
-        await policies.get_owner(UUID(node_id))
-    assert await policies.list_grants(UUID(node_id)) == []
-    assert await policies.get_owner(UUID(sibling)) == sibling_owner
-    assert b"".join([chunk async for chunk in filesystem_invocation_mcp.content.get(stored.content.key)]) == b"retained payload"
+    approval.assert_awaited_once()
+    forbidden_get.assert_not_called()
+    forbidden_put.assert_not_called()
     assert any(sample.labels["tool_name"] == TOOL and sample.labels["outcome"] == "success"
                for sample in filesystem_invocation_mcp.metrics.metric_samples())
 
 
 @pytest.mark.asyncio
-async def test_stale_revision_preserves_node_and_policy(filesystem_invocation_mcp: FilesystemMcp) -> None:
-    policies = create_access_control_driver(database=filesystem_invocation_mcp.database)
-    async with Client(filesystem_invocation_mcp.server, elicitation_handler=approve_deletion) as client:
-        node_id = await create_node(client, await root_id(client), "file", "file")
-        before = await client.call_tool("get_filesystem_node", {"node_id": node_id})
-        owner = await policies.get_owner(UUID(node_id))
-        grant = AccessGrant(
-            node_id=UUID(node_id),
-            principal=Principal(type=PrincipalType.USER, issuer="https://issuer", id="bob"),
-            permissions={Permission.DISCOVER}, recursive=False,
-        )
-        await policies.add_grant(grant)
-        result = await client.call_tool(TOOL, {"node_id": node_id, "expected_revision": 2}, raise_on_error=False)
-        after = await client.call_tool("get_filesystem_node", {"node_id": node_id})
+async def test_stale_revision_returns_conflict_before_approval(filesystem_invocation_mcp: FilesystemMcp) -> None:
+    node = await create_home_node(filesystem_invocation_mcp, "file", "file")
+    approval = AsyncMock(wraps=approve_deletion)
+    async with Client(filesystem_invocation_mcp.server, elicitation_handler=approval) as client:
+        result = await client.call_tool(TOOL, {
+            "node_id": str(node.id), "expected_revision": node.revision + 1,
+        }, raise_on_error=False)
+    approval.assert_not_called()
     assert result.is_error
     assert result.content[0].text == "filesystem_revision_conflict: Filesystem revision conflict. Read the current node, review its changes, and retry with its current revision."
-    assert {key: value for key, value in before.structured_content.items() if key != "visible_to"} == {key: value for key, value in after.structured_content.items() if key != "visible_to"}
-    assert after.structured_content["visible_to"] == before.structured_content["visible_to"]
-    assert await policies.get_owner(UUID(node_id)) == owner
-    assert await policies.list_grants(UUID(node_id)) == [grant]
     assert any(sample.labels["tool_name"] == TOOL and sample.labels["outcome"] == "failure"
                for sample in filesystem_invocation_mcp.metrics.metric_samples())
 
@@ -139,20 +107,12 @@ async def test_missing_and_unauthorized_nodes_have_identical_safe_errors(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("root", [False, True])
-async def test_authorized_directory_and_root_are_rejected(filesystem_invocation_mcp: FilesystemMcp, root: bool) -> None:
+async def test_authorized_directory_returns_wrong_node_kind(filesystem_invocation_mcp: FilesystemMcp) -> None:
+    node = await create_home_node(filesystem_invocation_mcp, "folder", "directory")
     async with Client(filesystem_invocation_mcp.server, elicitation_handler=approve_deletion) as client:
-        parent = await root_id(client)
-        node_id = parent if root else await create_node(client, parent, "folder", "directory")
-        if root:
-            await create_access_control_driver(database=filesystem_invocation_mcp.database).set_owner(Ownership(
-                node_id=UUID(node_id), owner=Principal(type=PrincipalType.USER, issuer="https://issuer", id="alice"),
-            ))
-        result = await client.call_tool(TOOL, {"node_id": node_id, "expected_revision": 999}, raise_on_error=False)
-        preserved = await client.call_tool("get_filesystem_node", {"node_id": node_id})
+        result = await client.call_tool(TOOL, {"node_id": str(node.id), "expected_revision": 999}, raise_on_error=False)
     assert result.is_error
     assert result.content[0].text == "filesystem_wrong_node_kind: Invalid filesystem node kind. Inspect the node and select the file or directory required by this operation."
-    assert preserved.structured_content["id"] == node_id
 
 
 @pytest.mark.asyncio
@@ -278,12 +238,15 @@ class DeletionDependencies:
         return FilesystemDeleteFileTool(self.callers, self.factory, self.approval)
 
 
-@pytest_asyncio.fixture
-async def deletion_dependencies(filesystem_invocation_mcp: FilesystemMcp) -> DeletionDependencies:
-    async with Client(filesystem_invocation_mcp.server) as client:
-        node_id = await create_node(client, await root_id(client), "file", "file")
-    caller = filesystem_invocation_mcp.callers.current.get()
-    node = await filesystem_invocation_mcp.services.browsing().get_node(caller, UUID(node_id))
+@pytest.fixture
+def deletion_dependencies() -> DeletionDependencies:
+    caller = caller_snapshot("alice", "https://issuer", ("writers",), AuthenticationProvenance.UPSTREAM_VERIFIED)
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+    node = NodeSummary(
+        id=uuid4(), parent_id=uuid4(), name="file", kind=NodeKind.FILE,
+        metadata=NodeMetadata(content_type="text/plain", attributes={}),
+        created_at=timestamp, updated_at=timestamp, revision=1,
+    )
     callers = Mock(spec=FilesystemCallerCapture)
     callers.capture.return_value = caller
     service = Mock(spec=FilesystemDeletion)

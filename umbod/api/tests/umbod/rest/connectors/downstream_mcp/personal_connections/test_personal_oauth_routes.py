@@ -14,15 +14,15 @@ from fastapi.testclient import TestClient
 from httpx2 import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
 
-from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.config import AppConfig
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.personal_oauth import create_personal_oauth_app
-from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import PersonalOAuthPolicy, get_personal_oauth_policy
-from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized
+from umbod.core.connectors.downstream_mcp.personal.connections.models import (
+    Authorized, CanonicalPrincipal, PersonalConnectionKey, SetPersonalConnectionEnabled,
+)
 from umbod.core.connectors.downstream_mcp.personal.oauth.callback import GenericBinding, IssuerBinding, issuer_callback_uri, issuer_route_key
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import (
     ExchangePersonalOAuth, PersonalOAuthProviderFailure, PersonalOAuthProviderUnsupported,
@@ -35,8 +35,8 @@ from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback im
 from starlette.types import Message, Receive, Scope, Send
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_dependencies import get_personal_oauth_provider
 
-from .connection_http import ForbiddenProbe, UserVerifier, create_connector
-from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
+from .connection_http import ForbiddenProbe, UserVerifier, seed_team_connector
+from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe, get_downstream_stores
 
 
 class FakeOAuthProvider:
@@ -77,7 +77,7 @@ class OAuthApi:
     connector_id: str
     admin_headers: dict[str, str]
     app: FastAPI
-    runtime: PersistenceRuntime
+    factories: ConnectorApiDependencyFactories
 
     @property
     def url(self) -> str:
@@ -124,7 +124,7 @@ def _unseeded_oauth_api(settings: AppConfig) -> Iterator[OAuthApi]:
     admin_app.dependency_overrides[get_downstream_connector_probe] = ForbiddenProbe
     admin_headers = {"X-Access": json.dumps({"signature": "trusted", "claims": {"sub": "admin", "groups": ["admins"]}})}
     with TestClient(app) as client:
-        yield OAuthApi(client, settings, provider, str(uuid4()), admin_headers, app, runtime)
+        yield OAuthApi(client, settings, provider, str(uuid4()), admin_headers, app, factories)
 
 
 @pytest.fixture
@@ -133,17 +133,22 @@ def unseeded_oauth_api() -> Iterator[OAuthApi]:
         yield api
 
 
+async def _seed_oauth_connector(factories: ConnectorApiDependencyFactories) -> str:
+    connector_id = await seed_team_connector(factories, "oauth-personal")
+    stores = await get_downstream_stores(factories)
+    principal = CanonicalPrincipal(
+        namespace=factories.settings.personal_connections.identity_namespace, subject="alice",
+    )
+    await stores.personal_connections.set_enabled(SetPersonalConnectionEnabled(
+        key=PersonalConnectionKey(principal=principal, connector_id=connector_id), enabled=True,
+    ))
+    return connector_id
+
+
 @pytest.fixture
 def oauth_api() -> Iterator[OAuthApi]:
     with _unseeded_oauth_api(_oauth_settings()) as api:
-        client, headers = api.client, api.admin_headers
-        connector_id = create_connector(client, headers, "oauth-personal")
-        client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish", headers=headers).raise_for_status()
-        register_group(client, "team", headers=headers)
-        patch_connector_grants(client, "team", {
-            "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
-        }, headers=headers)
-        client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", headers={"X-Access": "alice"}, json={"enabled": True}).raise_for_status()
+        connector_id = api.client.portal.call(_seed_oauth_connector, api.factories)
         yield replace(api, connector_id=connector_id)
 
 
@@ -392,8 +397,9 @@ def test_disabled_callback_policy_does_not_consume_the_attempt(
 def test_callback_after_new_application_uses_stored_context(oauth_api: OAuthApi) -> None:
     attempt = oauth_api.start()
     replacement_provider = FakeOAuthProvider()
+    runtime = oauth_api.factories.persistence_runtime
     replacement_runtime = AppPersistenceRuntime(
-        database=oauth_api.runtime.database, readiness=oauth_api.runtime.readiness,
+        database=runtime.database, readiness=runtime.readiness,
     )
     replacement_factories = ConnectorApiDependencyFactories.from_settings(
         oauth_api.settings, replacement_runtime,

@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Literal
 from unittest.mock import Mock
 
 import pytest
@@ -40,7 +41,8 @@ from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.filesystem.content import ContentService, FilesystemContent
 from umbod.core.filesystem.ports import ContentDriver, ByteStream
-from umbod.core.filesystem.models import ContentRef, StorageKey
+from umbod.core.filesystem.browsing import NodeSummary
+from umbod.core.filesystem.models import ContentRef, NodeMetadata, StorageKey, UnspecifiedContentType
 from umbod.mcp.filesystem import DatabaseFilesystemServiceFactory, register_filesystem_resources, register_filesystem_tools
 from umbod.mcp.filesystem.argument_errors import FilesystemArgumentErrorsTool
 from umbod.mcp.filesystem.browsing.tool import FilesystemBrowseTool
@@ -109,6 +111,16 @@ class FilesystemState:
 class FilesystemMcp(FilesystemState):
     server: FastMCP
     application_failures: SignalPublisher[ApplicationFailure]
+
+
+async def create_home_node(
+    filesystem: FilesystemState, name: str, kind: Literal["file", "directory"],
+) -> NodeSummary:
+    caller = filesystem.callers.current.get()
+    home = await filesystem.services.homes().get_or_provision(caller)
+    creation = filesystem.services.creation()
+    create = creation.create_file if kind == "file" else creation.create_directory
+    return await create(caller, home.id, name, NodeMetadata(content_type=UnspecifiedContentType(), attributes={}))
 
 
 class InvocationFilesystemToolVisibility(FilesystemToolVisibility):

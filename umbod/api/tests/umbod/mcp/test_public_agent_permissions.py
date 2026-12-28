@@ -22,11 +22,11 @@ from umbod.core.persistence import Database
 from umbod.core.system_settings import UpdateSdkConnectorSettings, create_system_settings_service
 from tests.umbod.mcp.agent_session_support import (
     AGENT_GROUP,
-    AgentSession,
+    AgentApplication,
     AGENT_ADMIN,
     ExposureMode,
     grant_permissions,
-    agent_session,
+    agent_application,
 )
 
 async def _discover(client: Client, mode: ExposureMode) -> set[str]:
@@ -37,8 +37,7 @@ async def _discover(client: Client, mode: ExposureMode) -> set[str]:
     return {match["tool_name"] for match in result.structured_content["matches"]}
 
 
-async def _invoke(session: AgentSession, mode: ExposureMode, operation: str) -> bool:
-    client = session.client
+async def _invoke(client: Client, session: AgentApplication, mode: ExposureMode, operation: str) -> bool:
     name = session.connector.route(operation)
     if mode == "direct":
         result = await client.call_tool(name, {})
@@ -53,37 +52,37 @@ async def _invoke(session: AgentSession, mode: ExposureMode, operation: str) -> 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
 async def test_agent_http_discovers_and_invokes_only_current_exact_managed_grants(tmp_path: Path, mode: ExposureMode) -> None:
-    async with agent_session(tmp_path, mode) as session:
-        assert await _discover(session.client, mode) == {session.connector.route("read")}
-        assert await _invoke(session, mode, "read")
+    async with agent_application(tmp_path, mode) as session, session.mcp_client() as client:
+        assert await _discover(client, mode) == {session.connector.route("read")}
+        assert await _invoke(client, session, mode, "read")
         if mode == "codemode":
-            assert not await _invoke(session, mode, "write")
+            assert not await _invoke(client, session, mode, "write")
         else:
             with pytest.raises(ToolError):
-                await _invoke(session, mode, "write")
+                await _invoke(client, session, mode, "write")
         with pytest.raises(ToolError):
-            await session.client.call_tool("unrelated_extension", {})
+            await client.call_tool("unrelated_extension", {})
         await session.permissions.update_group_permissions(UpdateGroupPermissionsRequest(
             group_id=AGENT_GROUP, connectors=(), capabilities=(CapabilityPermissionUpdate(ConnectorCapabilityRef(session.connector.identity, "tool", "read"), "disabled"),),
         ))
-        assert await _discover(session.client, mode) == set()
+        assert await _discover(client, mode) == set()
         if mode == "codemode":
-            assert not await _invoke(session, mode, "read")
+            assert not await _invoke(client, session, mode, "read")
         else:
             with pytest.raises(ToolError):
-                await _invoke(session, mode, "read")
+                await _invoke(client, session, mode, "read")
         assert session.invocations == ["read"]
 
 
 @pytest.mark.asyncio
 async def test_agent_cannot_run_an_ask_tool_without_human_approval(tmp_path: Path) -> None:
-    async with agent_session(tmp_path, "direct") as session:
+    async with agent_application(tmp_path, "direct") as session, session.mcp_client() as client:
         policy = DatabaseConnectorInvocationPolicyStore(session.database)
         await policy.compare_and_set_batch((ConnectorInvocationPolicyUpdate(
             key=ConnectorInvocationPolicyKey("sdk", session.connector.identity, "read"), mode="ask", expected_revision=0,
         ),))
         with pytest.raises(ToolError):
-            await session.client.call_tool(session.connector.route("read"), {})
+            await client.call_tool(session.connector.route("read"), {})
         assert session.authorization_denials == ["read"]
         assert session.invocations == []
 
@@ -120,50 +119,50 @@ async def test_replaced_group_after_bearer_verification_cannot_authorize_stale_a
         return ReplacingGroupReader()
 
     monkeypatch.setattr("umbod.mcp.public_app.create_group_instance_permission_reader", replace_group_on_permission_read)
-    async with agent_session(tmp_path, "deferred") as session:
+    async with agent_application(tmp_path, "deferred") as session, session.mcp_client() as client:
         if operation == "discovery":
-            assert await session.client.list_tools() == []
+            assert await client.list_tools() == []
         else:
             with pytest.raises(ToolError):
-                await _invoke(session, "deferred", "write")
+                await _invoke(client, session, "deferred", "write")
         assert replaced
         assert session.invocations == []
 
 
 @pytest.mark.asyncio
 async def test_revoked_agent_is_rejected_on_the_next_http_request_with_same_session(tmp_path: Path) -> None:
-    async with agent_session(tmp_path, "direct") as session:
+    async with agent_application(tmp_path, "direct") as session, session.http_client() as http:
         headers = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
         authorized = {"Authorization": f"Bearer {session.token.get_secret_value()}"}
-        initialized = await session.http.post("/mcp", headers={**headers, **authorized}, json={
+        initialized = await http.post("/mcp", headers={**headers, **authorized}, json={
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "agent", "version": "1.0"}},
         })
         assert initialized.status_code == 200
         headers["Mcp-Session-Id"] = initialized.headers["Mcp-Session-Id"]
         authenticated_headers = {**headers, **authorized}
-        notification = await session.http.post("/mcp", headers=authenticated_headers, json={
+        notification = await http.post("/mcp", headers=authenticated_headers, json={
             "jsonrpc": "2.0", "method": "notifications/initialized",
         })
         assert notification.status_code == 202
         payload = {"jsonrpc": "2.0", "method": "tools/list", "id": 2}
-        accepted = await session.http.post("/mcp", headers=authenticated_headers, json=payload)
+        accepted = await http.post("/mcp", headers=authenticated_headers, json=payload)
         assert accepted.status_code == 200 and session.connector.route("read") in accepted.text
         assert await session.credentials.revoke(AGENT_ADMIN, session.agent_id)
         for next_headers in (authenticated_headers, headers):
-            response = await session.http.post("/mcp", headers=next_headers, json=payload)
+            response = await http.post("/mcp", headers=next_headers, json=payload)
             assert response.status_code == 401
 
 
 @pytest.mark.asyncio
 async def test_enabled_sdk_submission_never_accepts_agent_credentials(tmp_path: Path) -> None:
-    async with agent_session(tmp_path, "direct") as session:
+    async with agent_application(tmp_path, "direct") as session, session.mcp_client() as client:
         await create_system_settings_service(session.database).set_sdk_connectors_enabled(
             "administrator", UpdateSdkConnectorSettings(sdk_connectors_enabled=True),
         )
         name = "sdk_connector_submit_revision"
-        assert name not in {tool.name for tool in await session.client.list_tools()}
-        result = await session.client.call_tool(
+        assert name not in {tool.name for tool in await client.list_tools()}
+        result = await client.call_tool(
             name, {"draft_id": str(uuid4()), "revision_id": str(uuid4())}, raise_on_error=False,
         )
         assert result.is_error

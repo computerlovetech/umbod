@@ -29,7 +29,7 @@ from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.connector_scope import reset_request_connector_scope, set_request_connector_scope
 
 from .wire import Replica, CHANNEL, FEED, GROUP, INBOX, ISSUER, http_client, request, poll
-from tests.umbod.mcp.agent_session_support import agent_session
+from tests.umbod.mcp.agent_session_support import agent_application
 
 
 _EXTENSION = "io.modelcontextprotocol/events"
@@ -170,11 +170,11 @@ async def test_packaged_local_oauth_can_poll_but_raw_test_bearer_cannot(
 
 @pytest.mark.asyncio
 async def test_verified_agent_cannot_enter_event_scope(tmp_path: Path) -> None:
-    async with agent_session(tmp_path, "direct") as session:
-        session.http.headers.update({**HEADERS, "authorization": f"Bearer {session.token.get_secret_value()}"})
-        assert (await request(session.http, "events/list", {})).json()["error"]["code"] == -32024
-        assert (await _poll(session.http, str(uuid4())))["error"]["code"] == -32024
-        assert (await poll(session.http, INBOX, {}))["error"]["code"] == -32024
+    async with agent_application(tmp_path, "direct") as session, session.http_client() as http:
+        http.headers.update({**HEADERS, "authorization": f"Bearer {session.token.get_secret_value()}"})
+        assert (await request(http, "events/list", {})).json()["error"]["code"] == -32024
+        assert (await _poll(http, str(uuid4())))["error"]["code"] == -32024
+        assert (await poll(http, INBOX, {}))["error"]["code"] == -32024
 
 
 @pytest.mark.asyncio

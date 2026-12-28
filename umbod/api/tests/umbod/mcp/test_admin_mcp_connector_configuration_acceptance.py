@@ -5,8 +5,8 @@ from umbod.logging import create_application_failure_signal
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import asdict, dataclass, replace
+from contextlib import AsyncExitStack
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -87,6 +87,12 @@ class AdminConnectorConfigurationJourney:
     app: Starlette
     token: str
     connector: ConnectorReference
+    sessions: AsyncExitStack
+    client: Client = field(init=False)
+
+    async def reconnect(self) -> None:
+        await self.sessions.aclose()
+        self.client = await self.sessions.enter_async_context(self.fresh_client())
 
     def transport(self) -> StreamableHttpTransport:
         asgi_transport = httpx2.ASGITransport(app=self.app)
@@ -100,10 +106,8 @@ class AdminConnectorConfigurationJourney:
             httpx_client_factory=create_http_client,
         )
 
-    @asynccontextmanager
-    async def client(self) -> AsyncIterator[Client]:
-        async with Client(self.transport()) as client:
-            yield client
+    def fresh_client(self) -> Client:
+        return Client(self.transport())
 
 
 class AdminConnectorConfigurationDsl:
@@ -116,35 +120,32 @@ class AdminConnectorConfigurationDsl:
         self._connector = connector or journey.connector
 
     async def available_tools(self) -> set[str]:
-        async with self._journey.client() as client:
-            return {tool.name for tool in await client.list_tools()}
+        return {tool.name for tool in await self._journey.client.list_tools()}
 
     async def read(self) -> ToolResult:
-        async with self._journey.client() as client:
-            return await client.call_tool(
-                READ_TOOL,
-                {
-                    "request": {
-                        "operation": READ_OPERATION,
-                        "connector": asdict(self._connector),
-                    },
+        return await self._journey.client.call_tool(
+            READ_TOOL,
+            {
+                "request": {
+                    "operation": READ_OPERATION,
+                    "connector": asdict(self._connector),
                 },
-                raise_on_error=False,
-            )
+            },
+            raise_on_error=False,
+        )
 
     async def upsert_raw(self, desired_state: object) -> ToolResult:
-        async with self._journey.client() as client:
-            return await client.call_tool(
-                UPSERT_TOOL,
-                {
-                    "request": {
-                        "operation": UPDATE_OPERATION,
-                        "connector": asdict(self._connector),
-                        "desired_state": desired_state,
-                    },
+        return await self._journey.client.call_tool(
+            UPSERT_TOOL,
+            {
+                "request": {
+                    "operation": UPDATE_OPERATION,
+                    "connector": asdict(self._connector),
+                    "desired_state": desired_state,
                 },
-                raise_on_error=False,
-            )
+            },
+            raise_on_error=False,
+        )
 
 
 def administrator() -> AdministratorPrincipal:
@@ -372,7 +373,10 @@ class AdminConnectorConfigurationJourneyFactory:
             if ready.done() and not ready.cancelled():
                 ready.exception()
             raise
-        return AdminConnectorConfigurationJourney(app, token, connector)
+        sessions = await self._stack.enter_async_context(AsyncExitStack())
+        journey = AdminConnectorConfigurationJourney(app, token, connector, sessions)
+        await journey.reconnect()
+        return journey
 
 
 async def own_application_lifespan(
@@ -886,9 +890,8 @@ async def test_unknown_activation_targets_are_rejected_before_any_write(
 async def test_combined_desired_state_applies_every_dimension_and_repeated_upsert_is_no_op(
     create_journey: AdminConnectorConfigurationJourneyFactory
 ) -> None:
-    configuration = AdminConnectorConfigurationDsl(
-        await create_journey(administrator())
-    )
+    journey = await create_journey(administrator())
+    configuration = AdminConnectorConfigurationDsl(journey)
     desired_state = {
         "operations": [
             {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {
@@ -915,6 +918,7 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
         ],
     }
     unchanged = await configuration.upsert_raw(repeated_state)
+    await journey.reconnect()
     read_back = await configuration.read()
 
     expected = {
@@ -1005,9 +1009,8 @@ async def test_invalid_exposure_arguments_leave_configuration_unchanged(
 async def test_combined_stale_request_rolls_back_every_configuration_dimension(
     create_journey: AdminConnectorConfigurationJourneyFactory
 ) -> None:
-    configuration = AdminConnectorConfigurationDsl(
-        await create_journey(administrator())
-    )
+    journey = await create_journey(administrator())
+    configuration = AdminConnectorConfigurationDsl(journey)
     before = await configuration.read()
     rejected = await configuration.upsert_raw(
         {
@@ -1024,6 +1027,7 @@ async def test_combined_stale_request_rolls_back_every_configuration_dimension(
             ],
         }
     )
+    await journey.reconnect()
     after = await configuration.read()
 
     assert rejected.is_error is True
@@ -1086,7 +1090,7 @@ async def test_builtin_administration_success_metadata_preserves_declared_schema
     create_journey: AdminConnectorConfigurationJourneyFactory, tool: str,
 ) -> None:
     journey = await create_journey(administrator())
-    async with journey.client() as client:
+    async with journey.fresh_client() as client:
         before = next(item for item in await client.list_tools() if item.name == tool)
         configuration = AdminConnectorConfigurationDsl(journey)
         result = await (configuration.read() if tool == READ_TOOL else configuration.upsert_raw({"operations": []}))

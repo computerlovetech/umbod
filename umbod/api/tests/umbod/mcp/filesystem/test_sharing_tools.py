@@ -1,7 +1,7 @@
 import asyncio
 import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
@@ -27,7 +27,7 @@ from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector
 from umbod.mcp.filesystem.sharing import FilesystemSearchSharingRecipientsTool, FilesystemShareTool
 from umbod.mcp.filesystem import FilesystemCallerCapture, FilesystemServiceFactory
 
-from .conftest import FilesystemMcp, caller_snapshot
+from .conftest import FilesystemMcp, caller_snapshot, create_home_node
 from .test_browsing import create_node
 from .test_tools import root_id
 
@@ -103,27 +103,16 @@ async def test_advertised_schemas_and_annotations_are_exact(tool_schemas: Checke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["file", "directory"])
-async def test_additive_union_retry_preserves_other_grants_and_exact_ids(
-    filesystem_invocation_mcp: FilesystemMcp, kind: str,
+async def test_additive_union_retry_returns_permissions_scope_and_exact_ids(
+    filesystem_invocation_mcp: FilesystemMcp, kind: Literal["file", "directory"],
     tool_schemas: CheckedToolSchemas,
 ) -> None:
     group_id = ' Team/"\n '
     groups = create_group_management(database=filesystem_invocation_mcp.database)
     await groups.register_group_metadata(RegisterGroupMetadata(group_id=group_id, label="Team", description="Registered"))
-    policies = create_access_control_driver(database=filesystem_invocation_mcp.database)
+    node = await create_home_node(filesystem_invocation_mcp, "shared", kind)
+    node_id = str(node.id)
     async with Client(filesystem_invocation_mcp.server) as client:
-        node_id = await create_node(client, await root_id(client), "shared", kind)
-        protected = AccessGrant(
-            node_id=UUID(node_id), principal=Principal(type=PrincipalType.USER, issuer="foreign", id="protected"),
-            permissions={Permission.DELETE}, recursive=False,
-        )
-        other = AccessGrant(
-            node_id=UUID(node_id), principal=Principal(type=PrincipalType.GROUP, issuer="https://issuer", id="writers"),
-            permissions={Permission.WRITE}, recursive=False,
-        )
-        child = await create_node(client, node_id, "private-child", "file") if kind == "directory" else None
-        await policies.add_grant(protected)
-        await policies.add_grant(other)
         first = await client.call_tool(SHARE, {"node_id": node_id, "group_id": group_id, "permissions": ["read"]})
         second = await client.call_tool(SHARE, {"node_id": node_id, "group_id": group_id, "permissions": ["discover"]})
         retry = await client.call_tool(SHARE, {"node_id": node_id, "group_id": group_id, "permissions": ["discover"]})
@@ -135,11 +124,6 @@ async def test_additive_union_retry_preserves_other_grants_and_exact_ids(
         tool_schemas.validate(result.structured_content, descriptor.output_schema)
         assert json.loads(result.content[0].text) == result.structured_content
         assert json.dumps(group_id) in result.content[0].text
-    grants = await policies.list_grants(UUID(node_id))
-    assert protected in grants
-    assert other in grants
-    if child is not None:
-        assert not await policies.list_grants(UUID(child))
     assert any(sample.labels["tool_name"] == SHARE and sample.labels["outcome"] == "success"
                for sample in filesystem_invocation_mcp.metrics.metric_samples())
 

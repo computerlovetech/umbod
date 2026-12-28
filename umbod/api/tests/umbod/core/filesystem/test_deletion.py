@@ -33,6 +33,11 @@ async def test_removal_clears_all_policies_but_retains_bytes_and_releases_name(c
     node = await context.service.upload(caller(), content_context.root_id, "file", metadata(), stream(b"bytes"))
     stored = await context.namespace.get_node(node.id)
     assert isinstance(stored.content, ContentRef)
+    sibling = await context.creation.create_file(caller(), context.root_id, "sibling", metadata())
+    sibling_node = await context.namespace.get_node(sibling.id)
+    sibling_owner = await context.policies.get_owner(sibling.id)
+    sibling_grant = AccessGrant(node_id=sibling.id, principal=bob(), permissions={Permission.READ}, recursive=False)
+    await context.policies.add_grant(sibling_grant)
     await context.policies.add_grant(AccessGrant(node_id=node.id, principal=bob(), permissions=set(Permission), recursive=True))
     await deletion(context).delete_file(caller(), node.id, expected_revision=node.revision)
     with pytest.raises(MissingNode):
@@ -40,7 +45,9 @@ async def test_removal_clears_all_policies_but_retains_bytes_and_releases_name(c
     with pytest.raises(OwnershipNotFound):
         await context.policies.get_owner(node.id)
     assert await context.policies.list_grants(node.id) == []
-    assert await context.namespace.list_children(content_context.root_id) == []
+    assert await context.namespace.list_children(context.root_id) == [sibling_node]
+    assert await context.policies.get_owner(sibling.id) == sibling_owner
+    assert await context.policies.list_grants(sibling.id) == [sibling_grant]
     assert b"".join([chunk async for chunk in context.content.get(stored.content.key)]) == b"bytes"
     recreated = await context.creation.create_file(caller(), content_context.root_id, "file", metadata())
     assert recreated.id != node.id
@@ -109,11 +116,15 @@ async def test_managed_ownerless_node_is_authorized_but_unresolved_identity_deni
 async def test_stale_authorized_revision_preserves_node_and_policies(content_context: ContentContext) -> None:
     context = content_context
     node = await context.creation.create_file(caller(), content_context.root_id, "file", metadata())
+    stored = await context.namespace.get_node(node.id)
     owner = await context.policies.get_owner(node.id)
+    grant = AccessGrant(node_id=node.id, principal=bob(), permissions={Permission.DISCOVER}, recursive=False)
+    await context.policies.add_grant(grant)
     with pytest.raises(RevisionConflict):
         await deletion(context).delete_file(caller(), node.id, expected_revision=node.revision + 1)
-    assert await context.namespace.get_node(node.id)
+    assert await context.namespace.get_node(node.id) == stored
     assert await context.policies.get_owner(node.id) == owner
+    assert await context.policies.list_grants(node.id) == [grant]
 
 
 @pytest.mark.asyncio

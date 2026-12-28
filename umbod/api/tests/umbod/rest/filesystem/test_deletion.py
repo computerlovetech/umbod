@@ -1,23 +1,46 @@
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException, Request
 
+from umbod.core.filesystem import ByteStream, NodeMetadata
+from umbod.core.filesystem.browsing import NodeSummary
 from umbod.infrastructure import create_access_control_driver
 from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.filesystem import deps
+from umbod.rest.filesystem.deletion import expected_revision
 from umbod.rest.filesystem.deps import get_filesystem_content_driver
 
-from .http_support import FilesystemHttp, SeededFilesystemHttp
-from .test_content import RecordingContentDriver, begin_upload, upload_file
-from .test_http_contract import BASE, BODY
+from .http_support import FilesystemHttp, SeededFilesystemHttp, alice_caller, caller_node_json, create_directory
+from .test_content import RecordingContentDriver, begin_upload
+from .test_http_contract import BASE
+
+
+async def publish_file(http: FilesystemHttp, parent_id: UUID, name: str, payload: bytes) -> NodeSummary:
+    async def stream() -> ByteStream:
+        yield payload
+
+    caller = alice_caller()
+    runtime = http.runtime
+    uploads = deps.get_filesystem_uploads(
+        runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(runtime),
+        runtime.content, deps.get_filesystem_upload_limit(runtime), deps.get_filesystem_upload_clock(),
+    )
+    content_type = "application/octet-stream"
+    metadata = NodeMetadata(content_type=content_type, attributes={})
+    upload = await uploads.begin(caller, parent_id, name, metadata, len(payload))
+    await uploads.put(caller, upload.id, content_type, stream())
+    result = await uploads.complete(caller, upload.id)
+    assert result.created
+    return result.node
 
 
 @pytest.fixture
 def published_file(filesystem_http: SeededFilesystemHttp) -> dict[str, object]:
-    client = filesystem_http.client
-    root_id = filesystem_http.home_id
-    response = upload_file(client, f"{BASE}/nodes/{root_id}/uploads", "file.bin", b"payload")
-    assert response.status_code == 201
-    return response.json()
+    node = filesystem_http.client.portal.call(
+        publish_file, filesystem_http, UUID(filesystem_http.home_id), "file.bin", b"payload",
+    )
+    return caller_node_json(filesystem_http, node)
 
 
 def test_file_etag_options_and_permanent_removal_without_content_io(
@@ -58,23 +81,28 @@ def test_file_etag_options_and_permanent_removal_without_content_io(
     '2', '"0"', '"-1"', 'W/"2"', '*', '"2", "3"', '"02"', '"abc"', '',
     pytest.param('"' + '9' * 5000 + '"', id="oversized-revision"),
 ])
-def test_delete_rejects_unsupported_conditional_forms(
-    filesystem_http: FilesystemHttp, published_file: dict[str, object], revision: str,
-) -> None:
-    path = f"{BASE}/nodes/{published_file['id']}"
-    response = filesystem_http.client.delete(path, headers={"If-Match": revision})
-    assert response.status_code == 422
-    assert filesystem_http.client.get(path).json() == published_file
+def test_delete_rejects_unsupported_conditional_forms(revision: str) -> None:
+    request = Request({"type": "http", "headers": [(b"if-match", revision.encode("ascii"))]})
+    with pytest.raises(HTTPException) as error:
+        expected_revision(request)
+    assert error.value.status_code == 422
+    assert error.value.detail[0]["loc"] == ["header", "If-Match"]
 
 
-def test_missing_duplicate_and_stale_preconditions(
+def test_missing_duplicate_malformed_and_stale_preconditions(
     filesystem_http: FilesystemHttp, published_file: dict[str, object],
 ) -> None:
     client = filesystem_http.client
     path = f"{BASE}/nodes/{published_file['id']}"
+    revision = published_file["revision"]
+    assert isinstance(revision, int) and revision > 1
+    etag = f'"{revision}"'
     assert client.delete(path).status_code == 428
-    assert client.delete(path, headers=[("If-Match", '"2"'), ("If-Match", '"2"')]).status_code == 422
-    response = client.delete(path, headers={"If-Match": '"1"'})
+    for headers in ([("If-Match", etag), ("If-Match", etag)], [("If-Match", f"W/{etag}")]):
+        invalid = client.delete(path, headers=headers)
+        assert invalid.status_code == 422
+        assert invalid.json()["detail"][0]["loc"] == ["header", "If-Match"]
+    response = client.delete(path, headers={"If-Match": f'"{revision - 1}"'})
     assert response.status_code == 412
     assert response.json()["detail"]["code"] == "filesystem_revision_conflict"
     assert client.get(path).json() == published_file
@@ -97,23 +125,20 @@ def test_authorization_revoked_after_eligibility_is_checked_again(filesystem_htt
 
     client = filesystem_http.client
     namespace = create_shared_namespace(filesystem_http, "read_write")
-    node = upload_file(client, f"{BASE}/nodes/{namespace.root_node_id}/uploads", "shared", b"bytes").json()
-    path = f"{BASE}/nodes/{node['id']}"
-    headers = {"Authorization": "Bearer bob", "If-Match": f'"{node["revision"]}"'}
+    node = client.portal.call(publish_file, filesystem_http, namespace.root_node_id, "shared", b"bytes")
+    path = f"{BASE}/nodes/{node.id}"
+    headers = {"Authorization": "Bearer bob", "If-Match": f'"{node.revision}"'}
     assert client.options(path, headers=headers).status_code == 204
     replace_shared_access(filesystem_http, namespace, "read")
     assert client.delete(path, headers=headers).status_code == 403
-    assert client.get(path).json()["name"] == node["name"]
+    assert client.get(path).json()["name"] == node.name
 
 
 @pytest.mark.parametrize("root", [False, True])
 def test_authorized_directory_and_root_are_not_deletable(filesystem_http: SeededFilesystemHttp, root: bool) -> None:
     client = filesystem_http.client
-    root_id = filesystem_http.home_id
-    if root:
-        node_id = root_id
-    else:
-        node_id = client.post(f"{BASE}/nodes/{root_id}/directories", json=BODY).json()["id"]
+    root_id = UUID(filesystem_http.home_id)
+    node_id = root_id if root else create_directory(filesystem_http, root_id).id
     path = f"{BASE}/nodes/{node_id}"
     options = client.options(path)
     assert options.status_code == 204

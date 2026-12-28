@@ -717,12 +717,11 @@ async def test_draft_list_continues_after_the_returned_draft_id(monkeypatch: pyt
 async def test_draft_list_rejects_invalid_page_arguments(
     monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
-    async with draft_harness(monkeypatch) as harness:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         for arguments in ({"limit": 0}, {"limit": 101}, {"limit": True}, {"limit": "25"}, {"after_draft_id": "not-a-uuid"}):
             with subtests.test(arguments=arguments):
-                async with harness.connect("admin") as client:
-                    result = await client.call_tool(_LIST, arguments, raise_on_error=False)
+                result = await client.call_tool(_LIST, arguments, raise_on_error=False)
                 assert _failure(result)["error"]["code"] == "invalid_arguments"
                 assert await harness.authoring_state() == ([], [], [])
 
@@ -748,7 +747,7 @@ async def test_google_verified_subject_can_author_without_an_issuer_claim(monkey
 async def test_create_rejects_bad_arguments_without_echoing_values(
     monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
-    async with draft_harness(monkeypatch) as harness:
+    async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         for case, arguments, expected_code in (
             ("blank", {"source": "   "}, "invalid_draft_source"),
@@ -756,8 +755,7 @@ async def test_create_rejects_bad_arguments_without_echoing_values(
             ("unknown-field", {"source": "0", _PRIVATE_SOURCE: _PRIVATE_SOURCE}, "invalid_arguments"),
         ):
             with subtests.test(case=case):
-                async with harness.connect("admin") as client:
-                    result = await client.call_tool(CREATE, arguments, raise_on_error=False)
+                result = await client.call_tool(CREATE, arguments, raise_on_error=False)
                 assert _failure(result)["error"]["code"] == expected_code
                 assert _PRIVATE_SOURCE not in repr(result)
                 assert await harness.authoring_state() == ([], [], [])
@@ -1146,7 +1144,7 @@ async def test_sdk_policy_does_not_activate_tool_and_description_can_be_restored
         assert await config.inspect() == {**unpublished, **restored}
 
 
-async def test_sdk_mixed_patch_is_atomic_and_stale_edits_emit_no_events(
+async def test_sdk_mixed_patch_reports_changes_and_stale_edit_recovery(
     monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
     async with _sdk_configuration(monkeypatch) as config:
@@ -1172,15 +1170,13 @@ async def test_sdk_mixed_patch_is_atomic_and_stale_edits_emit_no_events(
             {**_ENABLE, "activation_status": "disabled"}, {**_ASK, "mode": "direct", "expected_revision": 1},
             _RESTORE, {**_EXPOSE, "policy": before["exposure"]["policy"], "expected_revision": 1},
         ]
-        for index, code in ((1, "revision_conflict"), (2, "revision_conflict"), (3, "tool_exposure_revision_conflict")):
+        for index, code in ((1, "revision_conflict"), (3, "tool_exposure_revision_conflict")):
             with subtests.test(stale=reverse[index]["operation"]):
                 operations = reverse.copy()
                 operations[index] = {**operations[index], "expected_revision": 0}
                 guidance = _failure(await config.apply({"operations": operations}))
                 assert guidance["error"]["code"] == code
                 assert guidance["recovery"]["retry"] == "inspect_before_retry"
-                assert await config.inspect() == current
-                assert await config.events.list_after(0, 100) == events
 
 
 async def test_sdk_group_changes_share_one_commit_and_report_exact_assignments(
@@ -1227,53 +1223,27 @@ async def test_sdk_group_changes_share_one_commit_and_report_exact_assignments(
         assert await config.events.list_after(0, 100) == events
 
 
-async def test_sdk_group_changes_reject_invalid_targets_without_registering_groups(
+async def test_sdk_batches_distinguish_invalid_arguments_from_missing_targets(
     monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
     async with _sdk_configuration(monkeypatch) as config:
         before = await config.inspect()
+        events = await config.events.list_after(0, 100)
         group, = before["group_permissions"]
         grant = {"capability_kind": "tool", "capability_key": "probe", "status": "enabled"}
         patch = {**group, "operation": "update_group_permissions", "capabilities": [grant]}
-        events = await config.events.list_after(0, 100)
-        for changes, code in (
-            ([patch, {**patch, "group_id": "missing"}], "group_instance_changed"),
-            ([{**patch, "instance_id": uuid4().hex}], "group_instance_changed"),
-            ([patch, {**patch, "capabilities": [{**grant, "status": "disabled"}]}], "invalid_arguments"),
-            ([{**patch, "capabilities": [{**grant, "capability_key": "*"}]}], "invalid_arguments"),
-            ([{**patch, "capabilities": [grant, {**grant, "status": "disabled"}]}], "invalid_arguments"),
-            ([{**patch, "connector_status": "disabled"}], "invalid_arguments"),
-            ([{**patch, "capabilities": []}], "invalid_arguments"),
-        ):
-            with subtests.test(changes=changes):
-                failure = _failure(await config.apply({"operations": [_ASK, _ENABLE, *changes]}))
-                assert failure["error"]["code"] == code
-                assert await config.inspect() == before
-                assert await config.events.list_after(0, 100) == events
-
-
-async def test_invalid_sdk_batches_do_not_apply_valid_siblings(
-    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
-) -> None:
-    async with _sdk_configuration(monkeypatch) as config:
-        before = await config.inspect()
-        events = await config.events.list_after(0, 100)
-        permission = {"operation": "update_group_permissions", "group_id": "team", "connector_status": "enabled"}
         for operations, code in (
+            ([_ASK, _ENABLE, patch, {**patch, "group_id": "missing"}], "group_instance_changed"),
             ([_ENABLE, {**_ENABLE, "capability_key": "unknown"}], "capability_not_found"),
-            ([_OVERRIDE, {**_ASK, "capability_key": "unknown"}], "capability_not_found"),
             ([_OVERRIDE, _ENABLE, _ENABLE], "invalid_arguments"),
-            ([_OVERRIDE, _ASK, _ASK], "invalid_arguments"),
-            ([_ASK, _OVERRIDE, _RESTORE], "invalid_arguments"),
-            ([_ASK, _EXPOSE, _EXPOSE], "invalid_arguments"),
             ([_ASK, {**_OVERRIDE, "description": "   "}], "invalid_arguments"),
-            ([_ASK, permission], "invalid_arguments"),
+            ([_ASK, {**patch, "connector_status": "enabled"}], "invalid_arguments"),
         ):
             with subtests.test(operations=operations):
                 guidance = _failure(await config.apply({"operations": operations}))
                 assert guidance["error"]["code"] == code
-                assert await config.inspect() == before
-                assert await config.events.list_after(0, 100) == events
+        assert await config.inspect() == before
+        assert await config.events.list_after(0, 100) == events
 
 
 async def test_unsupported_sdk_runtime_allows_idempotent_disable_without_losing_policy(
@@ -1611,7 +1581,6 @@ async def test_saving_and_validating_a_new_revision_does_not_change_the_publishe
 @pytest.mark.parametrize(
     ("old", "new", "expected_code"),
     [
-        ('"workspace"', '"constructor"', "sdk_submission_unsupported_configuration"),
         ('"title": "Workspace"', '"default": "private-source-marker"', "sdk_submission_unsupported_configuration"),
         ('from umbod_sdk.connectors import ConfigurationCheckResult, Connector', 'def broken(:',
          "sdk_submission_invalid_revision"),

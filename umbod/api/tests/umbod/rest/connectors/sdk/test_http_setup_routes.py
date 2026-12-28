@@ -18,8 +18,7 @@ from starlette.routing import Mount
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.access_logging import MemoryAccessLogSink
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
-from tests.support.sdk_admin_applications import sdk_admin_application, set_sdk_authoring
-from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
+from tests.support.sdk_admin_applications import SdkAdminClient, sdk_admin_application
 from umbod.core.access_logging import AccessLogTransformation
 from umbod.core.access_logging.adapters.asgi import AccessLogMiddleware
 from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
@@ -30,13 +29,11 @@ from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable, M
 from umbod.core.connectors.sdk.managed.http_authentication import BearerSdkHttp, HeaderTokenSdkHttp, OAuth2SdkHttp, SdkHttpAuthentication, UnauthenticatedSdkHttp
 from umbod.core.connectors.sdk.setup import NeedsAttention, Ready, SetupFailure, SetupResult, WaitingForUser, utc_now
 from umbod.core.connectors.sdk.setup.models import HttpTargetReview
-from umbod.core.system_settings import UpdateSdkConnectorSettings, create_system_settings_service_with_defaults
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.sdk.setup_dependencies import get_sdk_setup_service
 from umbod.rest.connectors.sdk.setup_routes import router as setup_router
 from umbod.rest.connectors.proposals import get_proposal_kind, router as proposals_router
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.system_settings.routes import router as settings_router
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 
@@ -141,29 +138,33 @@ def logs() -> MemoryAccessLogSink:
 
 
 @pytest.fixture(params=[True, False], ids=["packaged", "development"])
-def workspace_app(service: SetupService, request: pytest.FixtureRequest) -> FastAPI:
+def workspace_app(
+    service: SetupService, request: pytest.FixtureRequest,
+) -> tuple[FastAPI, ConnectorApiDependencyFactories]:
     settings = _settings(packaged=request.param, administrator=True)
     factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
-    return _application(factories, service, caller=None)
+    return _application(factories, service, caller=None), factories
 
 
 @contextmanager
-def _enabled_client(app: FastAPI | AccessLogMiddleware) -> Iterator[TestClient]:
-    with TestClient(app, base_url=_ORIGIN, follow_redirects=False) as client:
-        set_sdk_authoring(client, True, _HEADERS)
+def _enabled_client(
+    app: FastAPI | AccessLogMiddleware, factories: ConnectorApiDependencyFactories | None = None,
+) -> Iterator[SdkAdminClient]:
+    with SdkAdminClient(app, factories, base_url=_ORIGIN, follow_redirects=False) as client:
+        client.set_sdk_authoring(True)
         yield client
 
 
 @pytest.fixture
-def workspace(workspace_app: FastAPI) -> Iterator[TestClient]:
-    with _enabled_client(workspace_app) as client:
+def workspace(workspace_app: tuple[FastAPI, ConnectorApiDependencyFactories]) -> Iterator[SdkAdminClient]:
+    with _enabled_client(*workspace_app) as client:
         yield client
 
 
 @pytest.fixture(scope="module")
 def setup_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
     return FastApiTestApplicationFactory(
-        proposals_router, setup_router, settings_router, reuse_routes=reuse_admin_routes,
+        proposals_router, setup_router, reuse_routes=reuse_admin_routes,
     )
 
 
@@ -191,19 +192,23 @@ def validation_workspace(validation_app: FastAPI) -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def logged_workspace(workspace_app: FastAPI, logs: MemoryAccessLogSink) -> Iterator[TestClient]:
-    with _logged_client(workspace_app, logs) as client:
+def logged_workspace(
+    workspace_app: tuple[FastAPI, ConnectorApiDependencyFactories], logs: MemoryAccessLogSink,
+) -> Iterator[TestClient]:
+    with _logged_client(logs, *workspace_app) as client:
         yield client
 
 
 @pytest.fixture
 def invalid_body_workspace(validation_app: FastAPI, logs: MemoryAccessLogSink) -> Iterator[TestClient]:
-    with _logged_client(validation_app, logs) as client:
+    with _logged_client(logs, validation_app) as client:
         yield client
 
 
 @contextmanager
-def _logged_client(workspace_app: FastAPI, logs: MemoryAccessLogSink) -> Iterator[TestClient]:
+def _logged_client(
+    logs: MemoryAccessLogSink, workspace_app: FastAPI, factories: ConnectorApiDependencyFactories | None = None,
+) -> Iterator[TestClient]:
     def inaccessible_access_observation() -> None:
         pytest.fail("Access logging failed")
 
@@ -211,7 +216,7 @@ def _logged_client(workspace_app: FastAPI, logs: MemoryAccessLogSink) -> Iterato
         workspace_app, AccessLogTransformation(logs), RegisteredRouteTemplates(workspace_app.routes), monotonic_ns,
         inaccessible_access_observation,
     )
-    with _enabled_client(logged_app) as client:
+    with _enabled_client(logged_app, factories) as client:
         yield client
 
 
@@ -234,12 +239,12 @@ def test_reused_and_fresh_routes_match_for_status_and_private_rejection(packaged
     responses = []
     for reuse in (False, True):
         routes = FastApiTestApplicationFactory(
-            proposals_router, setup_router, settings_router, reuse_routes=reuse,
+            proposals_router, setup_router, reuse_routes=reuse,
         )
         service = SetupService()
         service.result = result
         logs = MemoryAccessLogSink()
-        with _logged_client(_setup_application(routes, service, packaged=packaged), logs) as client:
+        with _logged_client(logs, _setup_application(routes, service, packaged=packaged)) as client:
             _assert_private_rejection(client, service, logs, "/approve", b'{"bearer_token":"unique-token-dont-echo"')
             response = client.get(_PATH)
             assert response.status_code == 200
@@ -256,7 +261,7 @@ def test_shared_routes_isolate_overlapping_clients_after_failure(setup_routes: F
     def abort_other_client(active: TestClient) -> None:
         with _enabled_client(_setup_application(setup_routes, second, packaged=False)) as other:
             assert other.get(_PATH).json()["status"] == "waiting_for_user"
-            set_sdk_authoring(other, False, _HEADERS)
+            other.set_sdk_authoring(False)
             assert other.get(_PATH).status_code == 404
             assert active.get(_PATH).json()["status"] == "needs_attention"
             raise RuntimeError("abort second client")
@@ -654,9 +659,9 @@ def test_setup_post_denies_foreign_missing_origin_or_explicit_credentials(
 
 @pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel"), ("POST", "/publish")])
 def test_setup_rechecks_authoring_switch(
-    workspace: TestClient, service: SetupService, publish_setup: AsyncMock, method: str, suffix: str,
+    workspace: SdkAdminClient, service: SetupService, publish_setup: AsyncMock, method: str, suffix: str,
 ) -> None:
-    set_sdk_authoring(workspace, False, _HEADERS)
+    workspace.set_sdk_authoring(False)
 
     path = _PUBLISH_PATH if suffix == "/publish" else f"{_PATH}{suffix}"
     response = workspace.request(method, path, headers=_HEADERS)
@@ -683,12 +688,7 @@ def test_setup_denies_non_administrator_or_mismatched_simulation_identity(
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = _application(factories, service, caller=caller)
-    with TestClient(app, base_url=_ORIGIN, follow_redirects=False) as client:
-        system = create_system_settings_service_with_defaults(runtime.database, defaults=ConfiguredSystemSettingsDefaults(settings))
-        assert client.portal is not None
-        assert client.portal.call(
-            system.set_sdk_connectors_enabled, "administrator", UpdateSdkConnectorSettings(sdk_connectors_enabled=True),
-        )
+    with _enabled_client(app, factories) as client:
         response = client.get(_PATH)
 
     assert response.status_code == 404

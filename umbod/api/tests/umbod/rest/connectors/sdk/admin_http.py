@@ -7,12 +7,11 @@ from inspect import getsource
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
-from tests.support.sdk_admin_applications import sdk_admin_application
+from tests.support.sdk_admin_applications import SdkAdminClient, sdk_admin_application
 from tests.support.sdk_inventory import tool_capabilities
 from tests.umbod.infrastructure.sdk_connectors.fixtures import configuration_probe
 from umbod.core.connectors.sdk.contracts import SdkHttpTarget
@@ -38,7 +37,6 @@ from umbod.core.connectors.sdk.managed.models import (
     SdkConnectorSubmission,
 )
 from umbod.core.persistence import PersistenceRuntime
-from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
@@ -59,7 +57,7 @@ _CONFIGURATION_CHECK = (
 
 @dataclass(frozen=True)
 class SdkAdminTarget:
-    client: TestClient
+    client: SdkAdminClient
     runtime: PersistenceRuntime
     connector_id: UUID
 
@@ -106,20 +104,17 @@ def settings() -> APISettings:
 def sdk_admin_client(
     settings: APISettings,
     routes: FastApiTestApplicationFactory | None = None,
-) -> Iterator[tuple[TestClient, PersistenceRuntime]]:
+) -> Iterator[tuple[SdkAdminClient, PersistenceRuntime]]:
     if routes is not None:
-        with TestClient(
+        with SdkAdminClient(
             sdk_admin_application(routes.create(), settings), base_url=settings.endpoints.site_base_url,
         ) as client:
-            yield (
-                client,
-                client.app_state[DEPENDENCY_FACTORIES_STATE_KEY].persistence_runtime,
-            )
+            yield client, client.factories.persistence_runtime
         return
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
-    with TestClient(
-        create_app_with_dependency_factories(factories),
+    with SdkAdminClient(
+        create_app_with_dependency_factories(factories), factories,
         base_url=settings.endpoints.site_base_url,
     ) as client:
         yield client, runtime

@@ -14,8 +14,8 @@ from umbod.infrastructure import create_access_control_driver, create_filesystem
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.models import NodeMetadata, UnspecifiedContentType
 from umbod.core.filesystem.transactions import FilesystemSession
-from umbod.core.filesystem.updates import NodeUpdateService
-from .conftest import FilesystemMcp
+from umbod.core.filesystem.updates import NodeChanges, NodeUpdateService
+from .conftest import FilesystemMcp, create_home_node
 from .test_browsing import create_node
 from .test_tools import root_id
 from .test_visibility import listed_tools, shared_namespace, save_namespace_access, select_caller
@@ -67,13 +67,14 @@ async def test_move_completes_without_resource_links_when_mover_loses_inherited_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["file", "directory"])
-async def test_node_update_schema_description_browsing_clearing_and_stale_revision(
-    filesystem_invocation_mcp: FilesystemMcp, kind: str,
+async def test_node_update_schema_description_browsing_and_clearing(
+    filesystem_invocation_mcp: FilesystemMcp, kind: Literal["file", "directory"],
 ) -> None:
     filesystem = filesystem_invocation_mcp
     description = 'What is here\nforged row\r"when to read"'
+    created = await create_home_node(filesystem, "described", kind)
+    node_id = str(created.id)
     async with Client(filesystem.server) as client:
-        node_id = await create_node(client, await root_id(client), "described", kind)
         tools = await client.list_tools()
         assert "update_filesystem_description" not in {tool.name for tool in tools}
         descriptor = next(tool for tool in tools if tool.name == TOOL)
@@ -100,10 +101,8 @@ async def test_node_update_schema_description_browsing_clearing_and_stale_revisi
         assert node["revision"] == 2
         assert node["view_url"] == f"https://admin.example/files?node={node_id}"
         assert any(isinstance(item, ResourceLink) for item in updated.content) == (kind == "file")
-        stale = await client.call_tool(TOOL, {**arguments, "metadata": {"attributes": {"description": "stale"}}}, raise_on_error=False)
-        assert stale.is_error
         for operation in ("ls", "tree"):
-            result = await client.call_tool("filesystem_browse", {"operation": operation, "target": {"type": "node", "node_id": await root_id(client)}})
+            result = await client.call_tool("filesystem_browse", {"operation": operation, "target": {"type": "node", "node_id": str(created.parent_id)}})
             assert "description=" + json.dumps(description) in result.content[0].text
             assert "\nforged row" not in result.content[0].text
         cleared = await client.call_tool(TOOL, {
@@ -112,8 +111,23 @@ async def test_node_update_schema_description_browsing_clearing_and_stale_revisi
         assert cleared.structured_content["metadata"]["attributes"] == {"team": "research"}
         assert cleared.structured_content["revision"] == 3
     assert filesystem.content.put_count == 0
-    stored = await filesystem.services.browsing().get_node(filesystem.callers.capture(), UUID(node_id))
-    assert stored.metadata.attributes == {"team": "research"}
+
+
+@pytest.mark.asyncio
+async def test_stale_node_update_returns_revision_conflict(filesystem_invocation_mcp: FilesystemMcp) -> None:
+    filesystem = filesystem_invocation_mcp
+    node = await create_home_node(filesystem, "file", "file")
+    await filesystem.services.updates().update_node(
+        filesystem.callers.current.get(), node.id, NodeChanges(name="renamed").to_core_patch(), expected_revision=node.revision,
+    )
+    async with Client(filesystem.server) as client:
+        result = await client.call_tool(TOOL, {
+            "node_id": str(node.id), "expected_revision": node.revision,
+            "metadata": {"attributes": {"description": "stale"}},
+        }, raise_on_error=False)
+    assert result.is_error
+    assert result.content[0].text == "filesystem_revision_conflict: Filesystem revision conflict. Read the current node, review its changes, and retry with its current revision."
+    assert filesystem_invocation_mcp.content.put_count == 0
 
 
 @pytest.mark.asyncio
@@ -211,13 +225,12 @@ async def test_node_update_requires_namespace_write_access_even_when_discoverabl
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["file", "directory"])
-async def test_combined_rename_move_metadata_and_stale_request(
-    filesystem_invocation_mcp: FilesystemMcp, kind: str,
+async def test_combined_rename_move_and_metadata_returns_updated_node(
+    filesystem_invocation_mcp: FilesystemMcp, kind: Literal["file", "directory"],
 ) -> None:
+    destination = str((await create_home_node(filesystem_invocation_mcp, "destination", "directory")).id)
+    node_id = str((await create_home_node(filesystem_invocation_mcp, "node", kind)).id)
     async with Client(filesystem_invocation_mcp.server) as client:
-        root = await root_id(client)
-        destination = await create_node(client, root, "destination", "directory")
-        node_id = await create_node(client, root, "node", kind)
         arguments = {
             "node_id": node_id, "expected_revision": 1,
             "name": "renamed", "parent_id": destination,
@@ -228,10 +241,6 @@ async def test_combined_rename_move_metadata_and_stale_request(
         assert (updated["name"], updated["parent_id"], updated["revision"]) == ("renamed", destination, 2)
         assert updated["metadata"]["attributes"] == {"description": "Read first"}
         assert any(isinstance(item, ResourceLink) for item in result.content) == (kind == "file")
-        stale = await client.call_tool(TOOL, {**arguments, "name": "stale"}, raise_on_error=False)
-        assert stale.is_error
-        current = await client.call_tool("get_filesystem_node", {"node_id": node_id})
-        assert current.structured_content == updated
     assert filesystem_invocation_mcp.content.put_count == 0
 
 

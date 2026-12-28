@@ -46,12 +46,11 @@ Group related names with **classes** (`TestDomainsGet`, `TestDomainsPatch`) when
 
 Each test should verify **one behavior** (one logical outcome). Share setup via helpers or fixtures, not by chaining many unrelated asserts in one test.
 
-**Do:** arrange → act → assert on that outcome only.
+**Arrange through the narrowest suitable interface; act through the interface under test.** For HTTP or MCP tests, create unrelated prerequisites through public runtime services or typed fixtures, not setup requests or raw database writes. Match caller, permissions, policy and revision. Keep real requests for authentication, handoffs and intentional round trips.
 
 ```python
-def test_patch_domain_updates_display_name(httpx_api: HttpxAgentBackendApi) -> None:
-    created = _new_domain(httpx_api, "Alpha", "first")
-    r = httpx_api.patch_domain(created["id"], {"display_name": "Beta"})
+def test_patch_domain_updates_display_name(httpx_api: HttpxAgentBackendApi, domain_id: str) -> None:
+    r = httpx_api.patch_domain(domain_id, {"display_name": "Beta"})
     assert r.status_code == 200
     assert r.json()["display_name"] == "Beta"
 ```
@@ -152,10 +151,10 @@ Test domain edge cases directly in core. Use HTTP to verify how the API accepts 
 - Patch with unknown fields or empty object when the API forbids it.
 
 ```python
-def test_patch_instance_empty_payload_returns_400(httpx_api: HttpxAgentBackendApi) -> None:
-    domain_id, type_id = _domain_and_type(httpx_api)
-    inst = httpx_api.create_instance(domain_id, type_id, {"title": "x"}).json()
-    r = httpx_api.patch_instance(domain_id, type_id, inst["id"], {})
+def test_patch_instance_empty_payload_returns_400(
+    httpx_api: HttpxAgentBackendApi, domain_id: str, type_id: str, instance_id: str
+) -> None:
+    r = httpx_api.patch_instance(domain_id, type_id, instance_id, {})
     assert r.status_code == 400
 ```
 
@@ -186,6 +185,14 @@ def test_store_roundtrips_entity(store_factory: Callable[[], EntityStore]) -> No
 ## 9. Keep test responsibilities at the correct boundary
 
 Search for existing coverage before adding a case. Own business rules and their permutations at the smallest boundary that can detect the failure. At HTTP, MCP, or deployed boundaries, assert what that boundary adds: wire parsing, status or error mapping, authentication, wiring, or cross-process behavior. If two tests would catch the same failure for the same reason, keep the more focused one. If related tests each add a guarantee, preserve that guarantee instead of deleting based on similar assertions.
+
+### Validation and transport coverage
+
+Run validation matrices directly against the real parser, request model, decoder or core service that owns the rule. Use otherwise valid inputs and a passing control so a rejection proves the intended rule. Do not copy validation logic into tests.
+
+Keep representative failures over HTTP or MCP for each distinct wire contract, including binding, error mapping, redaction and rejection without side effects. Keep cases that depend on the transport, such as duplicate headers, malformed bytes, MCP argument coercion or approval continuations.
+
+Before removing a transport case or assertion, run the direct tests that prove the same underlying behavior and identify which surviving tests cover its wire guarantees. If either is missing, add coverage first or retain the case and report the gap.
 
 ### When to use FastAPI
 

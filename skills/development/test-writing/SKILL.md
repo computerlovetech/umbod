@@ -18,15 +18,15 @@ Tests prove observable behavior at the smallest suitable boundary with applicabl
 
 ## Rules
 
-- R1: Before writing or changing tests, identify behavior and boundary, then read the matching references; read multiple when applicable.
-- R2: Broader tests must catch a distinct failure. Use FastAPI only when direct core or REST adapter tests cannot prove the HTTP behavior.
-- R3: Follow repository AGENTS.md verification requirements independently; a required suite does not imply every change needs a new integration test.
+- R1: Identify the behavior and boundary; read all applicable references before editing tests.
+- R2: Arrange through the narrowest suitable interface; act through the interface under test. Broader tests must catch a distinct failure. Use FastAPI only for what direct tests cannot prove.
+- R3: Follow AGENTS.md verification rules. Required suites do not mandate new integration tests.
 
 ## Workflow
 
 1. Find existing tests for each changed behavior. Name its owning boundary and the distinct failure each broader test would catch.
 2. Read references/pytest.md for Python, references/vitest.md for TypeScript or JavaScript, and both references/kind-integration.md and references/pytest.md for Kind services.
-3. Apply the relevant practices. For browser checks, load ../../../skills/other/agent-browser-ui-check/SKILL.md.
+3. Prove equivalent direct coverage before removing transport cases. For browser checks, load ../../../skills/other/agent-browser-ui-check/SKILL.md.
 4. Run applicable repository checks; investigate failures and rerun after corrections, reporting any unresolved blocker.
 
 ## Decisions
@@ -34,7 +34,7 @@ Tests prove observable behavior at the smallest suitable boundary with applicabl
 | Condition | Action |
 |---|---|
 | A business rule, state transition, or adapter contract | Focused unit or adapter test; keep the input matrix here. |
-| HTTP or MCP parsing, response shape, or error mapping | Test pure mappings directly; verify wire contracts in process. |
+| HTTP or MCP parsing, response shape, or error mapping | Test validation matrices directly; keep representative wire failures and distinct transport contracts. |
 | Deployed routing, verified identity, or cross-worker state | Kind test; assert what needs running services. |
 | Rendering or interaction; layout or browser behavior | DOM test for rendering and controls; real browser for layout, navigation, or browser-specific behavior. |
 

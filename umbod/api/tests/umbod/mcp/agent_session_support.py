@@ -75,9 +75,8 @@ ExposureMode = Literal["direct", "deferred", "codemode"]
 
 
 @dataclass(frozen=True)
-class AgentSession:
-    client: Client
-    http: httpx2.AsyncClient
+class AgentApplication:
+    app: Starlette
     permissions: GroupPermissionStore
     credentials: AgentCredentialService
     agent_id: str
@@ -86,6 +85,14 @@ class AgentSession:
     authorization_denials: list[str]
     database: Database
     connector: ManagedSource
+
+    def mcp_client(self) -> Client:
+        return Client(transport(self.app, self.token))
+
+    def http_client(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=self.app), base_url="http://localhost"
+        )
 
 
 async def grant_permissions(
@@ -108,7 +115,7 @@ def transport(app: Starlette, token: SecretStr) -> StreamableHttpTransport:
 
 
 @asynccontextmanager
-async def agent_session(path: Path, mode: ExposureMode) -> AsyncIterator[AgentSession]:
+async def agent_application(path: Path, mode: ExposureMode) -> AsyncIterator[AgentApplication]:
     runtime = await prepared_inmemory_runtime()
     try:
         permissions = await create_group_permission_store(runtime.database)
@@ -171,16 +178,9 @@ async def agent_session(path: Path, mode: ExposureMode) -> AsyncIterator[AgentSe
         app = create_mcp_http_app(
             server, path="/mcp", max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES
         )
-        async with (
-            app.router.lifespan_context(app),
-            httpx2.AsyncClient(
-                transport=httpx2.ASGITransport(app=app), base_url="http://localhost"
-            ) as http,
-            Client(transport(app, issued.token)) as client,
-        ):
-            yield AgentSession(
-                client,
-                http,
+        async with app.router.lifespan_context(app):
+            yield AgentApplication(
+                app,
                 permissions,
                 credentials,
                 issued.metadata.agent_id,

@@ -4,6 +4,7 @@ from unittest.mock import create_autospec
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException, Request
 
 from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
@@ -12,7 +13,7 @@ from umbod.core.filesystem.sharing import (
     GroupSharingRecipient, SharingRecipientSearchQuery, SharingRecipientSearchResult,
     FilesystemSharing, InvalidSharingPolicy, SharingPolicyUnavailable,
     NodePolicyView, ReplaceNodePolicy, SharingScope, SharingRecipientType,
-    GroupSharingTarget, SharingGrantSummary,
+    GroupSharingTarget, ShareNodePolicy, SharingGrantSummary, UserSharingTarget,
 )
 from umbod.core.persistence import Database, TransactionMode
 from umbod.core.groups import RegisterGroupMetadata
@@ -26,9 +27,10 @@ from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationEr
 from umbod.rest.authentication.verifiers import SimulatedJwtVerifier
 from umbod.rest.filesystem import deps
 from umbod.rest.filesystem.deps import get_filesystem_sharing
+from umbod.rest.filesystem.sharing import required_recipient_type, sharing_scope
 
-from .http_support import FilesystemHttp, SeededFilesystemHttp
-from .test_http_contract import BASE, BODY
+from .http_support import FilesystemHttp, SeededFilesystemHttp, alice_caller, caller_node_json, create_directory
+from .test_http_contract import BASE
 
 OPAQUE = '"' + "a" * 64 + '"'
 
@@ -41,13 +43,7 @@ def sharing_http(filesystem_http: SeededFilesystemHttp) -> SeededFilesystemHttp:
 
 @pytest.fixture
 def private_node(sharing_http: SeededFilesystemHttp) -> dict[str, object]:
-    return create_private_node(sharing_http, sharing_http.home_id)
-
-
-def create_private_node(sharing_http: FilesystemHttp, home_id: str) -> dict[str, object]:
-    response = sharing_http.client.post(f"{BASE}/nodes/{home_id}/directories", json=BODY)
-    assert response.status_code == 201
-    return response.json()
+    return caller_node_json(sharing_http, create_directory(sharing_http, UUID(sharing_http.home_id)))
 
 
 def access_path(node: dict[str, object]) -> str:
@@ -289,8 +285,11 @@ def test_nonadmin_owner_can_select_registered_groups_without_admin_catalogue_acc
 ) -> None:
     sharing_http = filesystem_full_http
     sharing_http.runtime.settings.admin_authentication.mode = "jwt"
-    home_id = sharing_http.client.get(BASE + "/browse").json()["node"]["id"]
-    private_node = create_private_node(sharing_http, home_id)
+    namespaces = deps.get_filesystem_namespaces(
+        sharing_http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(sharing_http.runtime),
+    )
+    home = sharing_http.client.portal.call(namespaces.list, alice_caller())[0]
+    private_node = caller_node_json(sharing_http, create_directory(sharing_http, home.root_node_id))
 
     def reject_admin_token(self: SimulatedJwtVerifier, token: str) -> JwtClaims:
         raise JwtVerificationError()
@@ -525,19 +524,25 @@ def observed_user(sharing_http: FilesystemHttp) -> str:
 def mixed_policy(
     sharing_http: FilesystemHttp, private_node: dict[str, object], observed_user: str,
 ) -> dict[str, object]:
-    path = access_path(private_node)
-    revision = sharing_http.client.get(path).headers["etag"]
+    runtime = sharing_http.runtime
+    sharing = get_filesystem_sharing(
+        runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(runtime), runtime,
+    )
+    node_id = UUID(str(private_node["id"]))
+    scope = SharingScope(recipient_types=frozenset(("group", "user")))
+    portal = sharing_http.client.portal
+    policy = portal.call(sharing.inspect, alice_caller(), node_id, scope)
     for recipient in (
-        {"type": "group", "group_id": "team"},
-        {"type": "user", "user_id": observed_user},
+        GroupSharingTarget(type="group", group_id="team"),
+        UserSharingTarget(type="user", user_id=observed_user),
     ):
-        response = sharing_http.client.put(
-            path, params={"recipient_type": recipient["type"]},
-            json={"grants": [{"recipient": recipient, "permissions": ["discover", "read"]}]},
-            headers={"If-Match": revision},
+        command = ReplaceNodePolicy(
+            recipient_type=recipient.type, expected_revision=policy.revision,
+            grants=(ShareNodePolicy(
+                recipient=recipient, permissions=frozenset((Permission.DISCOVER, Permission.READ)),
+            ),),
         )
-        assert response.status_code == 200, response.text
-        revision = response.headers["etag"]
+        policy = portal.call(sharing.replace, alice_caller(), node_id, command)
     return private_node
 
 
@@ -621,32 +626,37 @@ def test_user_change_invalidates_group_etag_without_modifying_group_grants(
     ("PUT", "recipient_type=group&recipient_type=group"),
     ("PUT", "recipient_type=%20group%20"),
 ])
+def test_recipient_scope_parser_rejects_invalid_queries(method: str, query: str) -> None:
+    request = Request({"type": "http", "method": method, "query_string": query.encode("ascii")})
+    parse = sharing_scope if method == "GET" else required_recipient_type
+    with pytest.raises(HTTPException) as error:
+        parse(request)
+    assert error.value.status_code == 422
+    assert error.value.detail[0]["loc"] == ["query", "recipient_type"]
+
+
+@pytest.mark.parametrize("method,query", [
+    ("GET", "recipient_type=group&recipient_type=user"),
+    ("PUT", "recipient_type=user&recipient_type=user"),
+    ("PUT", "recipient_type=invalid"),
+    pytest.param("PUT", "", id="missing-put-scope"),
+])
 def test_invalid_recipient_query_is_rejected_without_mutation(
     sharing_http: FilesystemHttp, mixed_policy: dict[str, object], method: str, query: str,
 ) -> None:
     path = access_path(mixed_policy)
     before = sharing_http.client.get(path)
+    assert before.status_code == 200
     response = sharing_http.client.request(
         method, path + "?" + query, json={"grants": []},
         headers={"If-Match": before.headers["etag"]},
     )
     assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", "recipient_type"]
     assert response.headers["cache-control"] == "no-store"
     after = sharing_http.client.get(path)
     assert after.json() == before.json()
     assert after.headers["etag"] == before.headers["etag"]
-
-
-def test_put_requires_explicit_recipient_type_without_mutation(
-    sharing_http: FilesystemHttp, mixed_policy: dict[str, object],
-) -> None:
-    path = access_path(mixed_policy)
-    before = sharing_http.client.get(path)
-    response = sharing_http.client.put(
-        path, json={"grants": []}, headers={"If-Match": before.headers["etag"]},
-    )
-    assert response.status_code == 422
-    assert sharing_http.client.get(path).json() == before.json()
 
 
 @pytest.mark.parametrize("recipient_type", ["group", "user"])

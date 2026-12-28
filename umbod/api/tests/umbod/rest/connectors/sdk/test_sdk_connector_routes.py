@@ -20,7 +20,6 @@ from tests.support.connector_grant_http import patch_connector_grants, register_
 from tests.support.sdk_deletion_grants import seed_existing_sdk_grants
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.messaging import reject_database_event_appends
-from tests.support.sdk_admin_applications import set_sdk_authoring
 from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
 from tests.support.system_settings import save_raw_settings
 from umbod.core.administrator.action_reviews import Reservation, ReviewActor, create_action_reviews
@@ -900,7 +899,7 @@ def test_off_or_unreadable_creation_gate_does_not_prevent_admin_configuration(
     client = workspace_admin.client
     headers = actor_headers("umbod-admins")
     if isinstance(enabled, bool):
-        set_sdk_authoring(client, enabled, headers)
+        client.set_sdk_authoring(enabled)
     else:
         assert client.portal is not None
         client.portal.call(
@@ -1374,7 +1373,7 @@ def test_delete_removes_a_configured_published_connector_without_drafts_or_mcp_a
     assert saved.status_code == 200
     assert saved.json()["description"]["effective_description"] == "Curated probe"
     assert saved.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1)]
-    set_sdk_authoring(client, False, {})
+    client.set_sdk_authoring(False)
     settings.mcp.auth_mode = "none"
 
     assert client.delete(workspace_admin.connector_url).status_code in {404, 405}

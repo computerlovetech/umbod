@@ -8,18 +8,28 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.support.connector_grant_http import patch_connector_grants, register_group
-from tests.support.personal_oauth_setup import enable_api_setup
+from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.personal_oauth_setup import enable_api_setup, install_setup_validation
 from umbod.config import AppConfig
 from umbod.core.connectors.downstream_mcp.connection import (
     DownstreamMcpConnectionConfiguration,
 )
+from umbod.core.connectors.downstream_mcp.models import CreatePersonalOAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.probe import ProbeResult
+from umbod.core.permissions.domain import ConnectorPermissionUpdate, UpdateGroupPermissionsRequest
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
 from umbod.rest.connectors.downstream_mcp.dependencies import (
+    get_connector_identity_catalog,
+    get_downstream_connector_creator,
+    get_downstream_connector_preparation,
     get_downstream_connector_probe,
+    get_downstream_connector_publisher,
+    get_downstream_connector_queries,
+    get_downstream_stores,
 )
-from umbod.rest.main import create_app
+from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback import CALLBACK_PATH
+from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.main import create_app_with_dependency_factories
 
 
 class UserVerifier:
@@ -51,6 +61,7 @@ class PersonalApi:
     admin_headers: dict[str, str]
     connector_id: str
     personal_app: FastAPI
+    factories: ConnectorApiDependencyFactories
 
     def headers(self, subject: str) -> dict[str, str]:
         return {"X-Access": subject}
@@ -77,6 +88,38 @@ def create_connector(client: TestClient, headers: dict[str, str], slug: str) -> 
     return response.json()["connector"]["connector_id"]
 
 
+async def publish_personal_connector(factories: ConnectorApiDependencyFactories, slug: str) -> str:
+    stores = await get_downstream_stores(factories)
+    creator = get_downstream_connector_creator(
+        stores,
+        get_connector_identity_catalog(stores.definitions),
+        get_downstream_connector_preparation(ForbiddenProbe()),
+    )
+    definition, _ = await creator.create_personal_oauth(CreatePersonalOAuthConnectorDefinition(
+        display_name=slug.title(),
+        capability_description="Personal account capabilities",
+        public_path="/mcp/proxies/" + slug,
+        endpoint_url="https://tools.example/mcp",
+    ))
+    redirect_uri = factories.settings.endpoints.api_base_url.rstrip("/") + CALLBACK_PATH
+    await install_setup_validation(stores, definition.connector_id, redirect_uri)
+    queries = get_downstream_connector_queries(stores, stores.publishing)
+    publisher = get_downstream_connector_publisher(factories, stores, stores.publishing, queries)
+    await publisher.publish(definition.connector_id)
+    return definition.connector_id
+
+
+async def seed_team_connector(factories: ConnectorApiDependencyFactories, slug: str) -> str:
+    connector_id = await publish_personal_connector(factories, slug)
+    permissions = await factories.group_permission_store.create()
+    await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
+        group_id="team",
+        connectors=(ConnectorPermissionUpdate(connector_id, "enabled"),),
+        capabilities=(),
+    ))
+    return connector_id
+
+
 @contextmanager
 def _unseeded_personal_api() -> Iterator[PersonalApi]:
     settings = AppConfig(
@@ -95,7 +138,8 @@ def _unseeded_personal_api() -> Iterator[PersonalApi]:
             "identity_namespace": "test:personal-api",
         },
     )
-    app = create_app(settings, user_verifier=UserVerifier())
+    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
+    app = create_app_with_dependency_factories(factories, user_verifier=UserVerifier())
     admin_app = next(
         route.app for route in app.routes if getattr(route, "path", "") == "/api/admin"
     )
@@ -113,7 +157,7 @@ def _unseeded_personal_api() -> Iterator[PersonalApi]:
         )
     }
     with TestClient(app) as client:
-        yield PersonalApi(client, settings, admin_headers, str(uuid4()), personal_app)
+        yield PersonalApi(client, settings, admin_headers, str(uuid4()), personal_app, factories)
 
 
 @pytest.fixture
@@ -125,21 +169,5 @@ def unseeded_personal_api() -> Iterator[PersonalApi]:
 @pytest.fixture
 def personal_api() -> Iterator[PersonalApi]:
     with _unseeded_personal_api() as api:
-        client, headers = api.client, api.admin_headers
-        connector_id = create_connector(client, headers, "personal")
-        client.post(
-            f"/api/admin/connectors/downstream_mcp/{connector_id}/publish",
-            headers=headers,
-        ).raise_for_status()
-        register_group(client, "team", headers=headers)
-        patch_connector_grants(
-            client,
-            "team",
-            {
-                "connectors": [
-                    {"connector_id": connector_id, "permission_status": "enabled"}
-                ],
-            },
-            headers=headers,
-        )
+        connector_id = api.client.portal.call(seed_team_connector, api.factories, "personal")
         yield replace(api, connector_id=connector_id)

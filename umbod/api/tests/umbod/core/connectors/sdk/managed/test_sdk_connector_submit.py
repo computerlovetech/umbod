@@ -459,12 +459,13 @@ def _configuration_schema(name: str, definition: dict[str, object]) -> dict[str,
     ({"configuration_schema_json": '{"type":"array"}'}, UnsupportedManagedConfiguration),
     *[
         pytest.param(_configuration_schema(name, {"type": "string", "title": "Workspace"}), UnsupportedManagedConfiguration, id=name)
-        for name in ("secret_token", "requestSubmit", "checkValidity", "reportValidity")
+        for name in ("secret_token", "constructor", "requestSubmit", "checkValidity", "reportValidity")
     ],
     *[
         pytest.param(_configuration_schema("workspace", definition), UnsupportedManagedConfiguration, id=case)
         for case, definition in (
             ("object-field", {"type": "object"}),
+            ("embedded-default", {"type": "string", "default": "private-source-marker", "minLength": 1}),
             ("excessive-minimum", {"type": "string", "minLength": 10000}),
             ("credential-label", {"type": "string", "title": "Database password"}),
             ("reference", {"type": "string", "$ref": "#"}),

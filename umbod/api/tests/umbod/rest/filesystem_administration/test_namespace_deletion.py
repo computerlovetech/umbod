@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from tests.umbod.rest.connectors.deletion_review_http import REVIEWS as CONNECTOR_REVIEWS
 from tests.umbod.rest.groups.deletion_review_http import REVIEWS
@@ -10,6 +11,7 @@ from umbod.config.defaults import PUBLIC_SITE_ORIGIN
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SharedNamespaceView
 from umbod.infrastructure import create_filesystem_namespace_management
+from umbod.rest.action_reviews import PrepareNamespaceReview
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.main import create_app
 
@@ -126,14 +128,33 @@ def test_delete_checks_eligibility_and_issuer_before_revisions(
         assert client.portal.call(management.list) == [foreign]
 
 
+@pytest.mark.parametrize("field,value,reason", [
+    ("expected_root_revision", None, "missing"),
+    ("expected_revision", None, "missing"),
+    ("namespace_id", "invalid", "uuid_parsing"),
+    ("issuer", "foreign", "extra_forbidden"),
+    ("expected_root_revision", "1", "int_type"),
+    ("expected_revision", True, "int_type"),
+    ("expected_revision", 0, "greater_than"),
+])
+def test_namespace_review_rejects_malformed_fields(field: str, value: object, reason: str) -> None:
+    body: dict[str, object] = {**CURRENT, "namespace_id": str(uuid4())}
+    PrepareNamespaceReview.model_validate(body)
+    if value is None:
+        del body[field]
+    else:
+        body[field] = value
+
+    with pytest.raises(ValidationError) as rejected:
+        PrepareNamespaceReview.model_validate(body)
+
+    issue, = rejected.value.errors()
+    assert issue["loc"] == (field,)
+    assert issue["type"] == reason
+
+
 @pytest.mark.parametrize("body,status,code", [
-    ({"expected_revision": 1}, 422, "invalid_action_review_request"),
-    ({"expected_root_revision": 1}, 422, "invalid_action_review_request"),
-    ({**CURRENT, "namespace_id": "invalid"}, 422, "invalid_action_review_request"),
-    ({**CURRENT, "issuer": "foreign"}, 422, "invalid_action_review_request"),
-    ({**CURRENT, "expected_root_revision": "1"}, 422, "invalid_action_review_request"),
     ({**CURRENT, "expected_revision": True}, 422, "invalid_action_review_request"),
-    ({**CURRENT, "expected_revision": 0}, 422, "invalid_action_review_request"),
     ({**CURRENT, "expected_revision": 2}, 409, "namespace_revision_conflict"),
     ({**CURRENT, "expected_root_revision": 2}, 409, "namespace_root_revision_conflict"),
 ])
@@ -141,12 +162,16 @@ def test_delete_requires_both_current_positive_integer_revisions(
     namespace_http: FilesystemHttp, body: dict[str, object], status: int, code: str,
 ) -> None:
     client = namespace_http.client
-    target = client.post(PATH, json={"name": "Unused", "groups": []}).json()
-    response = client.post(REVIEWS, headers=WEB, json={"operation": "delete_namespace", "namespace_id": target["id"], **body})
+    target = shared_for_user(namespace_http, "Unused")
+    assert (target.revision, target.root_revision) == (1, 1)
+    response = client.post(REVIEWS, headers=WEB, json={**body, "namespace_id": str(target.id)})
     assert response.status_code == status
     assert response.json()["detail"]["code"] == code
     assert response.headers["cache-control"] == "no-store"
-    assert client.get(PATH).json() == {"namespaces": [target]}
+    management = create_filesystem_namespace_management(
+        database=namespace_http.runtime.persistence_runtime.database, issuer=LOCAL_DEVELOPMENT_ISSUER,
+    )
+    assert client.portal.call(management.list) == [target]
 
 
 @pytest.mark.parametrize("visible", [True, False])

@@ -6,7 +6,8 @@ from tests.support.connector_grant_http import patch_connector_grants
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
 from .connection_http import (
     PersonalApi,
-    create_connector,
+    publish_personal_connector,
+    seed_team_connector,
     personal_api as personal_api,
     unseeded_personal_api as unseeded_personal_api,
 )
@@ -117,16 +118,28 @@ def test_cookie_mutations_require_trusted_origin_and_marker(personal_api: Person
 
 
 def test_unpublished_and_ungranted_definitions_are_not_visible(personal_api: PersonalApi) -> None:
-    unpublished = create_connector(personal_api.client, personal_api.admin_headers, "unpublished")
-    ungranted = create_connector(personal_api.client, personal_api.admin_headers, "ungranted")
-    personal_api.client.post(
-        f"/api/admin/connectors/downstream_mcp/{ungranted}/publish", headers=personal_api.admin_headers,
-    ).raise_for_status()
+    call = personal_api.client.portal.call
+    factories = personal_api.factories
+    unpublished = call(seed_team_connector, factories, "unpublished")
+    publishing = call(factories.connector_publishing_store.create)
+    call(publishing.unpublish_connector, unpublished)
+    ungranted = call(publish_personal_connector, factories, "ungranted")
+    permissions = call(factories.group_permission_store.create)
+    grants = call(permissions.list_group_permissions, "team")
+    assert set(grants.connector_ids) == {personal_api.connector_id, unpublished}
+    assert not call(publishing.is_published, unpublished)
+    assert call(publishing.is_published, ungranted)
+
     headers = personal_api.headers("alice")
+    response = personal_api.client.get("/api/me/connectors/mcp", headers=headers)
+    assert response.status_code == 200
+    items = response.json()["connectors"]
+    assert [item["connector_id"] for item in items] == [personal_api.connector_id]
+    eligible = personal_api.client.get(personal_api.url, headers=headers)
+    assert eligible.status_code == 200
+    assert eligible.json() == items[0]
     for connector_id in (unpublished, ungranted):
         assert personal_api.client.get("/api/me/connectors/mcp/" + connector_id, headers=headers).status_code == 404
-    items = personal_api.client.get("/api/me/connectors/mcp", headers=headers).json()["connectors"]
-    assert [item["connector_id"] for item in items] == [personal_api.connector_id]
 
 
 def test_personal_openapi_is_authenticated_and_documents_only_personal_surface(unseeded_personal_api: PersonalApi) -> None:

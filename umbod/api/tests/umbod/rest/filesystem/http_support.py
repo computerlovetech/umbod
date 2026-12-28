@@ -2,14 +2,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.support.provider_group_mappings import set_mappings
-from umbod.core.callers import AuthenticationProvenance, CallerContext
-from umbod.core.filesystem import Principal, PrincipalType
+from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, GroupMembership
+from umbod.core.filesystem import NodeMetadata, Principal, PrincipalType, UnspecifiedContentType
+from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     NamespaceGroupAccess,
@@ -26,7 +28,9 @@ from umbod.core.system_settings.provider_group_mappings import (
 )
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
+from umbod.rest.authentication.caller import caller_context_from_claims
 from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.filesystem import deps
 from umbod.rest.filesystem.runtime import FilesystemRestRuntime, get_filesystem_runtime
 
 
@@ -55,6 +59,30 @@ class FilesystemHttp:
 @dataclass
 class SeededFilesystemHttp(FilesystemHttp):
     home_id: str
+
+
+def alice_caller() -> CallerSnapshot:
+    claims = AcceptedTestVerifier().verify("alice")
+    return CallerSnapshot(
+        caller=caller_context_from_claims(claims, AuthenticationProvenance.UPSTREAM_VERIFIED),
+        groups=GroupMembership(group_ids=("team",)),
+    )
+
+
+def create_directory(http: FilesystemHttp, parent_id: UUID) -> NodeSummary:
+    creation = deps.get_filesystem_creation(
+        http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(http.runtime),
+    )
+    metadata = NodeMetadata(content_type=UnspecifiedContentType(), attributes={"label": "safe"})
+    return http.client.portal.call(creation.create_directory, alice_caller(), parent_id, "child", metadata)
+
+
+def caller_node_json(http: FilesystemHttp, node: NodeSummary) -> dict[str, object]:
+    access = deps.get_filesystem_access(
+        http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(http.runtime),
+    )
+    summary = http.client.portal.call(access.enrich_nodes, alice_caller(), [node])[0]
+    return summary.model_dump(mode="json")
 
 
 def create_shared_namespace(
