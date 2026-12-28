@@ -5,7 +5,18 @@ import pytest
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.personal_runtime_cases import create_runtime_case, install_authorization
 from tests.support.downstream_mcp_aggregates import command, database_harness
-from umbod.core.activation import ActivationStatus, CapabilityRef
+from tests.support.sdk_revision_application import RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
+from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
+from umbod.core.capabilities.descriptions import (
+    ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride, SystemCapabilityDescription,
+)
+from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
+from umbod.core.identity.sdk import sdk_permission_id
+from umbod.core.invocation import (
+    ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate, DatabaseConnectorInvocationPolicyStore,
+    compare_and_set_invocation_policies,
+)
+from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, CredentialMissing
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized
@@ -130,5 +141,38 @@ async def test_grant_validated_before_deletion_cannot_commit_afterward(existing_
             assert outcome.status == "rejected"
         catalog.has_connector.assert_awaited_once_with("alpha")
         assert not (await store.list_group_permissions("team")).connector_ids
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_sdk_deletion_removes_publication_history_activation_policy_and_description() -> None:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        database = runtime.database
+        receipt, _, _ = await prepare_apply_scenario(RevisionApplyScenario(database, RevisionTestRuntime()))
+        permission_id = sdk_permission_id(receipt.connector_id)
+        publication = await create_connector_publishing_store(database)
+        assert await publication.was_previously_published(permission_id)
+        activation = await create_capability_activation_store(database)
+        assert await activation.get_status(CapabilityRef("sdk", permission_id, "tool", "greet")) == ActivationStatus.ENABLED
+        policy = DatabaseConnectorInvocationPolicyStore(database)
+        policy_key = ConnectorInvocationPolicyKey("sdk", permission_id, "greet")
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await compare_and_set_invocation_policies(session, (ConnectorInvocationPolicyUpdate(policy_key, "ask", 0),))
+        assert await policy.get(policy_key) is not None
+        override = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+        key = ConnectorCapabilityDescriptionKey(kind="sdk", connector_id=permission_id)
+        await override.set(SetCapabilityDescriptionOverride(key=key, description="Curated", expected_revision=0))
+        assert (await override.get(key)).revision == 1
+
+        target = await ConnectorDeletion(database).prepare("sdk", permission_id)
+        assert isinstance(target, PreparedConnectorDeletion)
+        assert await _delete(database, target) == target
+
+        assert not await publication.was_previously_published(permission_id)
+        assert await activation.get_connector_statuses("sdk", permission_id, "tool") == {}
+        assert await policy.get(policy_key) is None
+        assert await override.get(key) == SystemCapabilityDescription(key=key, revision=0)
     finally:
         await runtime.shutdown()

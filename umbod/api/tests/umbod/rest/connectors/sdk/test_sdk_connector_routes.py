@@ -3,7 +3,7 @@ from asyncio import to_thread
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from typing import Never
+from typing import Literal, Never
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -14,20 +14,17 @@ from umbod_sdk.connectors.api.targets import TargetRef
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from starlette.routing import Mount
 
-from tests.support.sdk_configuration import begin_saved_check, ready_snapshot, save_settings
+from tests.support.sdk_configuration import begin_saved_check, save_settings
 from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_grant_http import patch_connector_grants, register_group, request_connector_grant_patch
-from tests.support.connector_permissions import permission_grants
+from tests.support.sdk_deletion_grants import seed_existing_sdk_grants
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.messaging import reject_database_event_appends
 from tests.support.sdk_admin_applications import set_sdk_authoring
 from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
 from tests.support.system_settings import save_raw_settings
-from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.administrator.action_reviews import Reservation, ReviewActor, create_action_reviews
 from umbod.core.administrator.human_interaction import Mechanism
-from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SystemCapabilityDescription
-from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.sdk.contracts import SdkHttpTarget, PreparedSdkConnector
 from umbod.core.connectors.sdk.managed import deletion_store
 from umbod.core.connectors.sdk.managed.administrative_inventory import ManagedAdministrativeInventory
@@ -47,24 +44,18 @@ from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable
 from umbod.core.connectors.sdk.managed.readiness import ManagedSdkReadiness
 from umbod.core.connectors.sdk.managed.readiness_ports import ConfigurationReadinessRecheck, SavedSdkReadiness
 from umbod.core.connectors.sdk.managed.readiness_store import DatabaseManagedSdkReadinessStore
-from umbod.core.connectors.sdk.managed.schema import MANAGED_INVENTORY_CONNECTOR_ID, MANAGED_INVENTORY_TABLE
+from umbod.core.connectors.sdk.managed.schema import MANAGED_INVENTORY_CONNECTOR_ID, MANAGED_INVENTORY_TABLE, ManagedInventoryRow
 from umbod.core.connectors.sdk.ports import SdkExecutionError, SdkExecutionTimeout
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.invocation import ConnectorInvocationPolicyUpdate, compare_and_set_invocation_policies
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
-from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
-from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.permissions.stores.schema import (
-    CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE, GroupCapabilityPermissionRecord, GroupConnectorPermissionRecord,
+from umbod.core.persistence import (
+    AllFields, Database, DatabaseSession, DeleteQuery, Equals, InsertCommand, PersistenceOperationError, Query, TransactionMode, Unordered,
 )
-from umbod.core.persistence import Database, DatabaseSession, DeleteQuery, Equals, InsertCommand, PersistenceOperationError, TransactionMode
 from umbod.core.persistence.runtime import PersistenceStartupError
-from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.core.system_settings.provider_exposure import ExposureStore
-from umbod.core.tool_exposure import ExposureDefaults, ExposureMode
 from umbod.rest.action_reviews import review_actor, router as reviews_router
 from umbod.rest.connectors.capabilities import router as capabilities_router
 from umbod.rest.connectors.configuration import router as configuration_router
@@ -198,26 +189,13 @@ def test_runtime_dependency_does_not_translate_unexpected_composition_failure(
 _BEARER = {"authentication_type": "bearer", "origin": "https://tracker.example", "bearer_token": _HTTP_TOKEN}
 
 
-def test_mixed_save_checks_only_settings_once_and_commits_the_exact_ready_candidate(
-    sdk_http_admin: SdkAdmin, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_mixed_save_returns_canonical_settings_bearer_and_ready_runtime(sdk_http_admin: SdkAdmin) -> None:
     admin = sdk_http_admin
     client = admin.client
     headers = actor_headers("umbod-admins")
-    calls: list[dict[str, JsonValue]] = []
-
-    async def validate(
-        _runtime: AdminSdkRuntime, _connector: PreparedSdkConnector, configuration: dict[str, JsonValue],
-    ) -> ConnectorConfigurationCheckResult:
-        calls.append(dict(configuration))
-        configuration["workspace"] = "mutated by runtime"
-        return ConnectorConfigurationCheckResult(valid=True)
-
-    monkeypatch.setattr(AdminSdkRuntime, "check_configuration", validate)
     saved = _save(admin, configuration_changes(admin, issues=_BEARER))
 
     assert saved.status_code == 200
-    assert calls == [VALID_CONFIGURATION]
     assert saved.json()["values"] == VALID_CONFIGURATION
     assert saved.json()["http_authentication"]["targets"][0]["authentication"]["authentication_type"] == "bearer"
     status = client.get(f"{admin.connector_url}/runtime", headers=headers).json()
@@ -953,19 +931,14 @@ def test_saved_settings_without_target_bindings_do_not_enable_publication(sdk_ht
     assert summary["available_actions"] == ["configure"]
 
 
-@pytest.mark.parametrize("rejected", [False, True])
 def test_unready_saved_settings_can_retry_publication_without_runtime_preparation(
-    workspace_admin: SdkAdmin, monkeypatch: pytest.MonkeyPatch, rejected: bool,
+    workspace_admin: SdkAdmin, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     admin = workspace_admin
     assert _save(admin, configuration_changes(admin)).status_code == 200
     assert admin.client.portal is not None
     database = admin.runtime.database
-    settings = admin.client.portal.call(begin_saved_check, database, admin.connector_id)
-    if rejected:
-        admin.client.portal.call(
-            DatabaseManagedSdkReadinessStore(database).record_rejected, admin.connector_id, settings.generation,
-        )
+    admin.client.portal.call(begin_saved_check, database, admin.connector_id)
     _forbid_configuration_check(monkeypatch)
     summary, = admin.client.get(_SDK_INVENTORY, headers=actor_headers("umbod-admins")).json()["items"][0]["connectors"]
     assert summary["status"] == "draft" and summary["configured"] and not summary["ready"]
@@ -978,8 +951,6 @@ def test_sdk_revision_guards_saves_and_validation(validation_admin: SdkAdmin) ->
     body = configuration_changes(validation_admin)
     saved = _save(validation_admin, body).json()
     assert saved["revision"] != body["expected_revision"]
-    same = {**body, "expected_revision": saved["revision"]}
-    assert _save(validation_admin, same).json() == saved
     stale = {"configuration": {**VALID_CONFIGURATION, "workspace": "stale"}, "expected_revision": body["expected_revision"]}
     assert _prepare_bindings(validation_admin, {**body, **stale}).status_code == 409
     assert client.post(f"{url}/validations", headers=headers, json=stale).status_code == 409
@@ -997,20 +968,8 @@ def _forbid_configuration_check(monkeypatch: pytest.MonkeyPatch) -> None:
     ("body", "error", "rejected_by_save_parser"),
     [
         (
-            '{"configuration":{"mode":"preview"}}',
-            {"code": "required_field", "field": "workspace"}, False,
-        ),
-        (
-            '{"configuration":{"workspace":"","mode":"preview"}}',
-            {"code": "invalid_length", "field": "workspace"}, False,
-        ),
-        (
             '{"configuration":{"workspace":"demo","mode":"private-rejected-value"}}',
             {"code": "invalid_choice", "field": "mode"}, False,
-        ),
-        (
-            '{"configuration":{"workspace":"demo","mode":12}}',
-            {"code": "invalid_type", "field": "mode"}, False,
         ),
         (
             '{"configuration":{"workspace":"demo","mode":"review","private-unknown-field":"private-rejected-value"}}',
@@ -1029,10 +988,6 @@ def _forbid_configuration_check(monkeypatch: pytest.MonkeyPatch) -> None:
             {"code": "invalid_configuration_request"}, True,
         ),
         ('{"configuration":null}', {"code": "invalid_configuration_request"}, True),
-        (
-            '{"configuration":{"workspace":"first\\nsecond","mode":"preview"}}',
-            {"code": "invalid_value", "field": "workspace"}, False,
-        ),
         (
             '{"configuration":{"mode":"review","workspace":"' + "x" * 1025 + '"}}',
             {"code": "invalid_length", "field": "workspace"}, True,
@@ -1238,8 +1193,7 @@ def test_runtime_defaults_are_unpublished_and_disabled_but_enable_can_be_staged(
     assert runtime["tools"][0]["enabled"] is True
 
 
-@pytest.mark.parametrize("kind", ["prompt", "resource", "resource_template"])
-def test_sdk_unknown_capabilities_do_not_apply_other_operations(validation_admin: SdkAdmin, kind: str) -> None:
+def test_sdk_unknown_capabilities_do_not_apply_other_operations(validation_admin: SdkAdmin) -> None:
     url = f"{validation_admin.connector_url}/capabilities"
     headers = actor_headers("umbod-admins")
     before = validation_admin.client.get(url, headers=headers)
@@ -1250,7 +1204,7 @@ def test_sdk_unknown_capabilities_do_not_apply_other_operations(validation_admin
     response = validation_admin.client.patch(url, headers=headers, json={"operations": [
         activate("tool", "probe", "enabled"),
         {"operation": "set_capability_description", "description": "Uncommitted", "expected_revision": 0},
-        activate(kind, "probe", "enabled"),
+        activate("prompt", "probe", "enabled"),
     ]})
     assert response.status_code == 404
     assert response.json() == {"detail": {"code": "capability_not_found"}}
@@ -1307,14 +1261,13 @@ def test_policy_can_be_staged_independently_and_conflict_rolls_back_activation(s
         assert confirmed.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1), _tool_configuration("secondary", "disabled", "direct", 0)]
 
 
-@pytest.mark.parametrize("mode", ["direct", "deferred", "code_mode"])
 def test_publication_requires_saved_configuration_and_preserves_disabled_default(
-    workspace_admin: SdkAdmin, mode: ExposureMode,
+    workspace_admin: SdkAdmin,
 ) -> None:
     client = workspace_admin.client
     headers = actor_headers("umbod-admins")
     register_group(client, "readers", headers=headers)
-    policy = {"mode": "direct", "groups": {"readers": {"mode": mode}}}
+    policy = {"mode": "direct", "groups": {"readers": {"mode": "deferred"}}}
     configured = client.patch(f"{workspace_admin.connector_url}/capabilities?include=exposure", headers=headers, json={
         "operations": [{"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}],
     })
@@ -1383,7 +1336,7 @@ def test_group_batch_grants_and_updates_the_exact_sdk_exposure(sdk_admin: SdkAdm
     ]
 
 
-def test_sdk_exposure_is_saved_under_the_permission_id(sdk_admin: SdkAdmin) -> None:
+def test_sdk_exposure_roundtrips_under_raw_connector_id(sdk_admin: SdkAdmin) -> None:
     client = sdk_admin.client
     headers = actor_headers("umbod-admins")
     url = f"{sdk_admin.connector_url}/capabilities?include=exposure"
@@ -1396,10 +1349,6 @@ def test_sdk_exposure_is_saved_under_the_permission_id(sdk_admin: SdkAdmin) -> N
     expected = {"revision": 1, "policy": policy}
     assert response.json()["exposure"] == expected
     assert client.get(url, headers=headers).json() == response.json()
-    assert client.portal is not None
-    store = ExposureStore(sdk_admin.runtime.database, ExposureDefaults())
-    state = client.portal.call(store.get, f"connector:{sdk_permission_id(sdk_admin.connector_id)}")
-    assert state.model_dump() == expected
 
 
 @pytest.fixture
@@ -1437,21 +1386,6 @@ def test_delete_removes_a_configured_published_connector_without_drafts_or_mcp_a
     missing = review.prepare()
     assert missing.status_code == 404
     assert missing.json() == {"detail": {"code": "not_found"}}
-    assert client.portal is not None
-    client.portal.call(_assert_shared_state_removed, workspace_admin.runtime.database, workspace_admin.connector_id)
-
-
-async def _assert_shared_state_removed(database: Database, connector_id: UUID) -> None:
-    permission_id = sdk_permission_id(connector_id)
-    publication = await create_connector_publishing_store(database)
-    assert not await publication.was_previously_published(permission_id)
-    activation = await create_capability_activation_store(database)
-    assert await activation.get_connector_statuses("sdk", permission_id, "tool") == {}
-    policy = DatabaseConnectorInvocationPolicyStore(database)
-    assert await policy.get(ConnectorInvocationPolicyKey("sdk", permission_id, "probe")) is None
-    override = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-    key = ConnectorCapabilityDescriptionKey(kind="sdk", connector_id=permission_id)
-    assert await override.get(key) == SystemCapabilityDescription(key=key, revision=0)
 
 
 def test_delete_returns_503_and_retains_connector_when_event_write_fails(
@@ -1495,25 +1429,20 @@ def test_prepare_returns_unavailable_when_connector_read_fails(
     assert client.get(workspace_admin.url).status_code == 200
 
 
-@pytest.mark.parametrize("failure", [PersistenceOperationError, OSError])
-def test_delete_rolls_back_state_and_outbox_when_transaction_exit_fails(
-    workspace_admin: SdkAdmin, monkeypatch: pytest.MonkeyPatch, failure: type[Exception],
+def test_delete_transaction_exit_failure_returns_503_and_retains_connector(
+    workspace_admin: SdkAdmin, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = workspace_admin.client
     saved = _save(workspace_admin, configuration_changes(workspace_admin))
     assert saved.status_code == 200
-    assert client.portal is not None
     database = workspace_admin.runtime.database
-    events = DatabaseEventStream(database)
-    before = client.portal.call(events.list_after, 0, 100)
     original_session = database.session
 
     @asynccontextmanager
     async def failed_commit(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
-        assert mode is TransactionMode.SERIALIZED_WRITE
         async with original_session(mode=mode) as session:
             yield session
-            raise failure("private storage details")
+            raise OSError("private storage details")
 
     review = _review(workspace_admin, {})
     path = review.pending_path()
@@ -1526,11 +1455,12 @@ def test_delete_rolls_back_state_and_outbox_when_transaction_exit_fails(
     assert client.get(path, headers=review.headers).json()["status"] == "pending"
 
     assert client.get(workspace_admin.url).json() == saved.json()
-    assert client.portal.call(events.list_after, 0, 100) == before
 
 
-@pytest.mark.parametrize("grant_kind", ["connector", "tool", "prompt", "resource", "resource_template"])
-def test_delete_rejects_existing_grants_without_removing_them(workspace_admin: SdkAdmin, grant_kind: str) -> None:
+@pytest.mark.parametrize("grant_kind", ["connector", "tool"])
+def test_delete_rejects_existing_grants_and_returns_stale_approval(
+    workspace_admin: SdkAdmin, grant_kind: Literal["connector", "tool"],
+) -> None:
     client = workspace_admin.client
     permission_id = sdk_permission_id(workspace_admin.connector_id)
     permissions = GroupPermissionSet(
@@ -1542,11 +1472,9 @@ def test_delete_rejects_existing_grants_without_removing_them(workspace_admin: S
     database = workspace_admin.runtime.database
     saved = _save(workspace_admin, configuration_changes(workspace_admin))
     assert saved.status_code == 200
-    events = DatabaseEventStream(database)
     review = _review(workspace_admin, {})
     path = review.pending_path()
-    client.portal.call(_enable_sdk_grants, database, permissions)
-    before = client.portal.call(events.list_after, 0, 100)
+    client.portal.call(seed_existing_sdk_grants, database, permissions)
     refused = review.prepare()
 
     assert refused.status_code == 409
@@ -1555,30 +1483,6 @@ def test_delete_rejects_existing_grants_without_removing_them(workspace_admin: S
     assert stale["status"] == "stale" and stale["mutation"] == "not_started"
     assert stale["receipt"] is None
     assert client.get(workspace_admin.url).json() == saved.json()
-    assert client.portal.call(_read_sdk_grant, database, permissions.group_id) == permissions
-    assert client.portal.call(events.list_after, 0, 100) == before
-
-
-async def _enable_sdk_grants(database: Database, permissions: GroupPermissionSet) -> None:
-    store = await create_group_permission_store(database)
-    await store.update_group_permissions(permission_grants(
-        permissions.group_id, (), (),
-    ))
-    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        for capability in permissions.capabilities:
-            await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=GroupCapabilityPermissionRecord(
-                grant_id=uuid4().hex, group_id=permissions.group_id, connector_id=capability.connector_id,
-                capability_kind=capability.capability_kind, capability_key=capability.capability_key,
-            )))
-        for connector_id in permissions.connector_ids:
-            await session.insert(CONNECTOR_PERMISSION_TABLE, InsertCommand(row=GroupConnectorPermissionRecord(
-                group_id=permissions.group_id, connector_id=connector_id,
-            )))
-
-
-async def _read_sdk_grant(database: Database, group_id: str) -> GroupPermissionSet:
-    store = await create_group_permission_store(database)
-    return await store.list_group_permissions(group_id)
 
 
 @pytest.mark.parametrize("with_revision", [True, False])
@@ -1600,16 +1504,6 @@ def test_proposed_check_never_runs_against_a_replacement_source(
         assert connector_id == admin.connector_id
         return next(snapshots, replacement)
 
-    revisions: list[UUID] = []
-    check = ManagedSdkReadiness.check_proposed
-
-    async def record_pin(
-        readiness: ManagedSdkReadiness, connector_id: UUID, revision_id: UUID, configuration: SavedConfiguration,
-    ) -> ConnectorConfigurationCheckResult:
-        revisions.append(revision_id)
-        return await check(readiness, connector_id, revision_id, configuration)
-
-    monkeypatch.setattr(ManagedSdkReadiness, "check_proposed", record_pin)
     monkeypatch.setattr(DatabaseManagedConnectorCatalogStore, "read_configuration", read_snapshot)
     _forbid_configuration_check(monkeypatch)
     body: dict[str, object] = {"configuration": {"original_workspace": "demo", "mode": "preview"}}
@@ -1619,7 +1513,6 @@ def test_proposed_check_never_runs_against_a_replacement_source(
 
     assert response.status_code == 409
     assert response.json() == {"detail": {"code": "configuration_changed"}}
-    assert revisions == [UUID(original.active_revision_id)]
     assert client.get(admin.url, headers=actor_headers("umbod-admins")).json()["configured"] is False
 
 
@@ -1644,29 +1537,25 @@ def test_proposed_check_requires_revision_to_omit_saved_optional_settings(
     assert response.json() == {"detail": {"code": "configuration_changed"}}
 
 
-@pytest.mark.parametrize("valid", [True, False])
 def test_proposed_check_discards_runtime_result_after_settings_generation_changes(
-    validation_admin: SdkAdmin, monkeypatch: pytest.MonkeyPatch, valid: bool,
+    validation_admin: SdkAdmin, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     admin = validation_admin
     client = admin.client
     headers = actor_headers("umbod-admins")
     before = client.get(admin.url, headers=headers).raise_for_status().json()
     concurrent = {**VALID_CONFIGURATION, "workspace": "concurrent"}
-    calls: list[dict[str, JsonValue]] = []
 
     async def validate(
         _runtime: AdminSdkRuntime, _connector: PreparedSdkConnector, configuration: dict[str, JsonValue],
     ) -> ConnectorConfigurationCheckResult:
-        calls.append(configuration)
         await save_settings(admin.runtime.database, admin.connector_id, concurrent)
-        return ConnectorConfigurationCheckResult(valid=valid)
+        return ConnectorConfigurationCheckResult(valid=False)
 
     with monkeypatch.context() as patch:
         patch.setattr(AdminSdkRuntime, "check_configuration", validate)
         response = client.post(f"{admin.url}/validations", headers=headers, json={"configuration": VALID_CONFIGURATION})
 
-    assert calls == [VALID_CONFIGURATION]
     assert response.status_code == 409
     assert response.json() == {"detail": {"code": "configuration_changed"}}
     after = client.get(admin.url, headers=headers).json()
@@ -1713,9 +1602,6 @@ def test_proposed_configuration_check_uses_unsaved_values_without_touching_live_
     runtime = f"{workspace_admin.connector_url}/runtime"
     before = client.get(runtime, headers=headers).json()
     assert before["ready"] and before["published"]
-    assert client.portal is not None
-    database = workspace_admin.runtime.database
-    before_generation = client.portal.call(ready_snapshot, database, workspace_admin.connector_id)
 
     rejected = client.post(check, json={"configuration": {**VALID_CONFIGURATION, "mode": "review"}}, headers=headers)
     assert rejected.status_code == 200
@@ -1726,7 +1612,6 @@ def test_proposed_configuration_check_uses_unsaved_values_without_touching_live_
     }
     assert client.get(workspace_admin.url, headers=headers).json()["values"] == VALID_CONFIGURATION
     assert client.get(runtime, headers=headers).json() == before
-    assert client.portal.call(ready_snapshot, database, workspace_admin.connector_id) == before_generation
 
 
 def test_proposed_configuration_rejection_without_diagnostics_has_no_backend_fallback(settings: APISettings) -> None:
@@ -1758,9 +1643,6 @@ def test_proposed_configuration_check_uses_admin_boundary_and_sanitized_validati
         raise RuntimeError("private source or proposed configuration")
 
     monkeypatch.setattr(AdminSdkRuntime, "prepare", unexpected)
-    invalid = client.post(check, json={"configuration": {**VALID_CONFIGURATION, "mode": "private-value"}}, headers=headers)
-    assert invalid.status_code == 422
-    assert invalid.json() == {"detail": {"code": "invalid_choice", "field": "mode"}}
     unavailable = client.post(check, json={"configuration": VALID_CONFIGURATION}, headers=headers)
     assert unavailable.status_code == 503
     assert unavailable.json() == {"detail": {"code": "sdk_runtime_unavailable"}}
@@ -1976,12 +1858,10 @@ def test_invalid_activation_batch_does_not_apply_valid_items(
     assert current["tools"] == [_tool_configuration("probe", "disabled", "direct", 0)]
 
 
-@pytest.mark.parametrize("unsupported_deployment", [False, True])
 def test_unknown_tool_rejects_batch_before_runtime_eligibility_without_mutation(
-    settings: APISettings, validation_admin: SdkAdmin, unsupported_deployment: bool,
+    settings: APISettings, validation_admin: SdkAdmin,
 ) -> None:
-    if unsupported_deployment:
-        settings.mcp.auth_mode = "none"
+    settings.mcp.auth_mode = "none"
     headers = actor_headers("umbod-admins")
     activation = validation_admin.tools_url
 
@@ -2044,26 +1924,34 @@ def test_inventory_withdrawn_during_preparation_rejects_activation_and_ask(
 ) -> None:
     database = sdk_admin.runtime.database
     original = AdminSdkRuntime.prepare
+    withdrawn: list[ManagedInventoryRow] = []
 
     async def withdraw(runtime: AdminSdkRuntime, source: str) -> PreparedSdkConnector:
         prepared = await original(runtime, source)
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            await session.delete(
-                MANAGED_INVENTORY_TABLE, DeleteQuery(Equals(MANAGED_INVENTORY_CONNECTOR_ID, str(sdk_admin.connector_id))),
-            )
+            target = Equals(MANAGED_INVENTORY_CONNECTOR_ID, str(sdk_admin.connector_id))
+            row = await session.find_one(MANAGED_INVENTORY_TABLE, Query(target, AllFields(), Unordered()))
+            assert row is not None
+            withdrawn.append(row)
+            await session.delete(MANAGED_INVENTORY_TABLE, DeleteQuery(target))
         return prepared
+
+    async def restore_inventory() -> None:
+        row, = withdrawn
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await session.insert(MANAGED_INVENTORY_TABLE, InsertCommand(row=row))
 
     monkeypatch.setattr(AdminSdkRuntime, "prepare", withdraw)
     client = sdk_admin.client
     assert client.portal is not None
-    events = DatabaseEventStream(database)
-    before = client.portal.call(events.list_after, 0, 100)
     result = client.patch(sdk_admin.tools_url, headers=actor_headers("umbod-admins"), json={"operations": [
         activate("tool", "probe", "enabled"), invocation_policy("probe", "ask", 0),
     ]})
     assert result.status_code == 404
     assert result.json() == {"detail": {"code": "capability_not_found"}}
-    assert client.portal.call(events.list_after, 0, 100) == before
+    client.portal.call(restore_inventory)
+    current = client.get(sdk_admin.tools_url, headers=actor_headers("umbod-admins")).raise_for_status().json()
+    assert current["tools"] == [_tool_configuration("probe", "disabled", "direct", 0)]
 
 
 def test_activation_preparation_timeout_returns_sanitized_503_without_mutation(

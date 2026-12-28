@@ -18,7 +18,9 @@ from umbod.core.agent_tokens import (
     AgentCredentialService,
     AgentCredentialStatus,
     AgentGroupNotFound,
+    AgentNotFound,
     CreateAgent,
+    DeleteAgentCredential,
     InvalidAgentCredential,
     IssuedAgentCredential,
     RotateAgentCredential,
@@ -206,6 +208,50 @@ async def test_revocation_is_idempotent_and_retains_metadata(
         await service.verify_for_public_mcp(issued.token)
 
 
+def _delete_request(issued: IssuedAgentCredential) -> DeleteAgentCredential:
+    return DeleteAgentCredential(
+        agent_id=issued.metadata.agent_id, credential_id=issued.metadata.credential_id
+    )
+
+
+async def test_delete_rejects_a_stale_credential_even_when_its_replacement_is_revoked(
+    service: AgentCredentialService, administrator: AdministratorPrincipal, issued: IssuedAgentCredential,
+) -> None:
+    agent_id = issued.metadata.agent_id
+    replacement = await service.rotate(administrator, RotateAgentCredential(agent_id=agent_id, expires_at=None))
+    assert await service.revoke(administrator, agent_id)
+
+    with pytest.raises(AgentNotFound):
+        await service.delete_revoked(administrator, _delete_request(issued))
+
+    assert await service.list_agents(administrator) == (
+        replacement.metadata.model_copy(update={"status": AgentCredentialStatus.REVOKED}),
+    )
+
+
+async def test_delete_removes_only_the_current_revoked_credential(
+    service: AgentCredentialService, administrator: AdministratorPrincipal,
+    issued: IssuedAgentCredential, create_request: CreateAgent,
+) -> None:
+    other = await service.create(administrator, create_request)
+    assert await service.revoke(administrator, issued.metadata.agent_id)
+
+    await service.delete_revoked(administrator, _delete_request(issued))
+
+    assert not await service.revoke(administrator, issued.metadata.agent_id)
+    assert await service.list_agents(administrator) == (other.metadata,)
+
+
+async def test_delete_rejects_active_credential_without_invalidating_it(
+    service: AgentCredentialService, administrator: AdministratorPrincipal, issued: IssuedAgentCredential,
+) -> None:
+    with pytest.raises(AgentCredentialConflict):
+        await service.delete_revoked(administrator, _delete_request(issued))
+
+    assert await service.list_agents(administrator) == (issued.metadata,)
+    assert (await service.verify_for_public_mcp(issued.token)).agent_id == issued.metadata.agent_id
+
+
 @pytest.mark.parametrize("previous_state", ["active", "expired", "revoked"])
 async def test_rotation_replaces_the_bearer_without_changing_the_agent(
     service: AgentCredentialService,
@@ -301,7 +347,9 @@ async def test_rotation_cannot_rebind_an_agent_to_a_recreated_group(
     assert await service.list_agents(administrator) == (metadata,)
 
 
+@pytest.mark.parametrize("offset", [timedelta(0), timedelta(seconds=-1)], ids=["now", "past"])
 async def test_rotation_with_nonfuture_expiry_preserves_current_credential(
+    offset: timedelta,
     service: AgentCredentialService,
     administrator: AdministratorPrincipal,
     clock: MutableClock,
@@ -311,7 +359,7 @@ async def test_rotation_with_nonfuture_expiry_preserves_current_credential(
         await service.rotate(
             administrator,
             RotateAgentCredential(
-                agent_id=issued.metadata.agent_id, expires_at=clock.now()
+                agent_id=issued.metadata.agent_id, expires_at=clock.now() + offset
             ),
         )
     assert await service.list_agents(administrator) == (issued.metadata,)

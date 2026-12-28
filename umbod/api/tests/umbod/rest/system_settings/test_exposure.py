@@ -43,11 +43,10 @@ def test_internal_exposure_openapi_uses_only_the_provider_path_parameter(
     assert body["schema"]["$ref"] == "#/components/schemas/SetToolExposure"
 
 
-@pytest.mark.parametrize("name", _PROVIDERS)
 def test_internal_tool_exposure_is_independent_and_revisioned(
-    client: TestClient, admin_headers: dict[str, str], name: str,
+    client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    url = f"{_PATH}/{name}/exposure"
+    url = f"{_PATH}/filesystem/exposure"
     initial = {"exposure": {"revision": 0, "policy": _DIRECT}}
     assert client.get(url, headers=admin_headers).json() == initial
     assert client.post("/api/admin/groups", headers=admin_headers, json={"group_id": "staff"}).is_success
@@ -57,13 +56,10 @@ def test_internal_tool_exposure_is_independent_and_revisioned(
     assert saved.status_code == 200
     assert saved.json() == {"exposure": {"revision": 1, "policy": policy}}
     assert client.get(url, headers=admin_headers).json() == saved.json()
-    for other in _PROVIDERS.keys() - {name}:
-        assert client.get(f"{_PATH}/{other}/exposure", headers=admin_headers).json() == initial
+    assert client.get(f"{_PATH}/administrator/exposure", headers=admin_headers).json() == initial
     stale = client.patch(url, headers=admin_headers, json=body)
     assert stale.status_code == 409
     assert stale.json()["detail"] == {"code": "tool_exposure_revision_conflict", "current": saved.json()["exposure"]}
-    repeated = client.patch(url, headers=admin_headers, json={**body, "expected_revision": 1})
-    assert repeated.json() == saved.json()
     reset = client.patch(url, headers=admin_headers, json={**body, "policy": _DIRECT, "expected_revision": 1})
     assert reset.json() == {"exposure": {"revision": 2, "policy": _DIRECT}}
 

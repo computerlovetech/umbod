@@ -99,6 +99,7 @@ async def test_discovered_tool_rejects_json_incompatible_metadata(
     [
         "http://example.test/mcp",
         "ftp://example.test/mcp",
+        "not-a-url",
         "https://user:password@example.test/mcp",
         "https://example.test/mcp#fragment",
         "https://exa mple.test/mcp",

@@ -46,6 +46,7 @@ from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
     ConnectorPermissionUpdate,
+    GroupPermissionSet,
     UpdateGroupPermissionsRequest,
 )
 from umbod.core.permissions.factories import create_group_permission_store
@@ -318,6 +319,23 @@ async def test_connector_permissions_guard_shared_deletion(
     )
     await delete_group(database, "connector")
     assert await store.list_group_identifiers() == ()
+
+
+@pytest.mark.asyncio
+async def test_deleting_one_empty_group_does_not_affect_other_groups(database: Database) -> None:
+    management = create_group_management(database)
+    await management.register_group(RegisterGroup(group_id="future-team"))
+    await management.register_group(RegisterGroup(group_id="engineering"))
+    store = await create_group_permission_store(database)
+    tool = ConnectorCapabilityRef("test", "tool", "echo")
+    await store.update_group_permissions(permission_grants("engineering", (), (tool,)))
+
+    assert await delete_group(database, "future-team") == GroupDeleted()
+
+    assert tuple(group.group_id for group in await management.list_groups()) == ("engineering",)
+    assert await store.list_group_permissions("engineering") == GroupPermissionSet(
+        "engineering", (), (tool,)
+    )
 
 
 @pytest.mark.asyncio

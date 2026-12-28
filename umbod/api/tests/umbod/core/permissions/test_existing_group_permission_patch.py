@@ -261,6 +261,35 @@ async def test_patch_revokes_targets_no_longer_in_catalog(
     ]
 
 
+async def test_diff_update_shared_permissions_can_revoke_and_grant_tools(
+    database: Database, group: GroupInstance,
+) -> None:
+    original = ConnectorCapabilityRef("shared", "tool", "read_0")
+    replacement = ConnectorCapabilityRef("shared", "tool", "read_1")
+    store = await create_group_permission_store(database)
+    patcher = create_existing_group_permission_patcher(
+        database, _Catalog(("shared",), (original, replacement)), _Notifier(),
+    )
+    initial = ConnectorPermissionPatch((), (CapabilityPermissionUpdate(original, "enabled"),))
+    assert await patcher.patch_existing_group(group, initial) == "applied"
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id, (), (original,)
+    )
+    mixed = ConnectorPermissionPatch(
+        (ConnectorPermissionUpdate("shared", "enabled"),),
+        (
+            CapabilityPermissionUpdate(replacement, "enabled"),
+            CapabilityPermissionUpdate(original, "disabled"),
+        ),
+    )
+
+    assert await patcher.patch_existing_group(group, mixed) == "applied"
+
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id, ("shared",), (replacement,)
+    )
+
+
 async def test_repeated_patch_publishes_only_the_original_changes(
     database: Database,
     group: GroupInstance,

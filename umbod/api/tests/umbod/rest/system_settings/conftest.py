@@ -12,6 +12,14 @@ from umbod.rest.system_settings.routes import router as settings_router
 from umbod.rest.settings import APISettings
 
 
+class FailingReadiness:
+    def __init__(self, failure: Exception) -> None:
+        self._failure = failure
+
+    async def ensure_ready(self) -> None:
+        raise self._failure
+
+
 def jwt_headers(subject: str, membership: str) -> dict[str, str]:
     token = json.dumps(
         {

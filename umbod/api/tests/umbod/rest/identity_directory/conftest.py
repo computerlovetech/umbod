@@ -16,7 +16,27 @@ ISSUER = "https://identity.example.com/"
 
 
 @pytest.fixture
+def observation_settings() -> APISettings:
+    return APISettings(
+        runtime={"profile": "production", "auth": "auth0"},
+        rest={"metrics_enabled": False},
+        connector_store={"type": "inmemory"},
+        admin_authentication={
+            "mode": "jwt",
+            "environment": "production",
+            "jwks_url": ISSUER + "jwks",
+            "membership_claim": "admins",
+            "required_membership": "admin",
+        },
+        mcp={"permission_group_claim": "permissions"},
+        oidc={"issuer_url": ISSUER, "audience": "umbod-api", "client_id": "web-client"},
+        user_profile={"mode": "id_token"},
+    )
+
+
+@pytest.fixture
 def client(
+    observation_settings: APISettings,
     signing_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
     public_key = json.loads(
@@ -35,22 +55,7 @@ def client(
         return JwksOpener()
 
     monkeypatch.setattr(urllib.request, "build_opener", build_opener)
-    config = APISettings(
-        runtime={"profile": "production", "auth": "auth0"},
-        rest={"metrics_enabled": False},
-        connector_store={"type": "inmemory"},
-        admin_authentication={
-            "mode": "jwt",
-            "environment": "production",
-            "jwks_url": ISSUER + "jwks",
-            "membership_claim": "admins",
-            "required_membership": "admin",
-        },
-        mcp={"permission_group_claim": "permissions"},
-        oidc={"issuer_url": ISSUER, "audience": "umbod-api", "client_id": "web-client"},
-        user_profile={"mode": "id_token"},
-    )
-    with TestClient(create_app(config)) as transport:
+    with TestClient(create_app(observation_settings)) as transport:
         yield transport
 
 

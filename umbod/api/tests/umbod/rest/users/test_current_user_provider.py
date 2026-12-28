@@ -138,7 +138,12 @@ def test_jwt_provider_normalizes_unavailable_email(profile: dict[str, object]) -
     assert current_user.picture is None
 
 
-def test_jwt_provider_defaults_non_string_optional_claims() -> None:
+@pytest.mark.parametrize(
+    "picture",
+    [123, {"url": "https://example.com/alex.png"}, ["https://example.com/alex.png"]],
+    ids=["number", "object", "array"],
+)
+def test_jwt_provider_defaults_non_string_optional_claims(picture: object) -> None:
     provider = JwtCurrentUserProvider(
         "X-Forwarded-Access-Token",
         FakeJwtVerifier(
@@ -146,7 +151,7 @@ def test_jwt_provider_defaults_non_string_optional_claims() -> None:
                 "sub": "user-123",
                 "email": "alex@example.com",
                 "name": 123,
-                "picture": 456,
+                "picture": picture,
             },
             False,
         ),

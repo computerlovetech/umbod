@@ -24,6 +24,14 @@ async def test_first_publication_separates_criteria_from_collection(service: Age
     assert "Never send transcripts" in instructions.reporting_guidance
 
 
+async def test_identical_successful_save_increments_revision(service: AgentBehaviourService) -> None:
+    command = PublishConfiguration(expected_revision=1, reporting_enabled=False, patterns=(), playbooks=())
+    first = await service.publish_configuration(command)
+    assert first.revision == 2
+    second = await service.publish_configuration(command.model_copy(update={"expected_revision": first.revision}))
+    assert second.revision == 3
+
+
 async def test_concurrent_publication_does_not_overwrite_winner(service: AgentBehaviourService, publication: PublishConfiguration) -> None:
     results = await asyncio.gather(service.publish_configuration(publication), service.publish_configuration(publication), return_exceptions=True)
     assert sum(isinstance(result, RevisionConflict) for result in results) == 1
@@ -178,11 +186,31 @@ async def test_exact_expiry_hides_report_and_cleanup_keeps_original_receipt(serv
 
 
 async def test_filters_apply_status_and_pattern_to_same_assessment(service: AgentBehaviourService, publication: PublishConfiguration, caller: CallerContext, submission: SubmitDiagnosticReport) -> None:
-    await service.publish_configuration(publication)
-    await service.submit_report(caller, submission)
+    second = publication.patterns[0].model_copy(update={"id": "other"})
+    playbook = publication.playbooks[0].model_copy(update={"pattern_ids": ("missing-context", "other")})
+    await service.publish_configuration(publication.model_copy(update={
+        "patterns": (*publication.patterns, second), "playbooks": (playbook,),
+    }))
+    other = submission.assessments[0].model_copy(update={"pattern_id": "other", "status": "not_observed", "evidence": ()})
+    await service.submit_report(caller, submission.model_copy(update={"assessments": (*submission.assessments, other)}))
     assert (await service.list_reports(ReportQuery(pattern_id="missing-context", status="observed"))).total == 1
     assert (await service.list_reports(ReportQuery(pattern_id="other", status="observed"))).total == 0
     assert (await service.list_reports(ReportQuery(status="not_assessed"))).total == 0
+
+
+async def test_report_filters_and_total_before_pagination(
+    service: AgentBehaviourService, publication: PublishConfiguration, caller: CallerContext, submission: SubmitDiagnosticReport,
+) -> None:
+    await service.publish_configuration(publication)
+    assessment = submission.assessments[0].model_copy(update={"status": "not_assessed", "evidence": ()})
+    receipt = await service.submit_report(caller, submission.model_copy(update={"assessments": (assessment,)}))
+
+    matched = await service.list_reports(ReportQuery(playbook_id="task-review", status="not_assessed"))
+    assert [item.report_id for item in matched.items] == [receipt.report_id]
+    assert (await service.list_reports(ReportQuery(playbook_id="other"))).total == 0
+    page = await service.list_reports(ReportQuery(limit=1, offset=1))
+    assert page.total == 1
+    assert not page.items
 
 
 async def test_submission_rejects_extra_transcript_and_missing_assessment_summary(submission: SubmitDiagnosticReport) -> None:

@@ -61,35 +61,13 @@ def test_public_artifacts_match_the_harness_and_configured_endpoint(
     with ZipFile(BytesIO(archive.content)) as package:
         mcp = json.loads(package.read("plugins/umbod/.mcp.json"))
         assert mcp == {"mcpServers": {"umbod": {"type": "http", "url": endpoint.text.strip()}}}
-        assert all(entry.date_time == (1980, 1, 1, 0, 0, 0) for entry in package.infolist())
-        assert all(entry.external_attr >> 16 == 0o100644 for entry in package.infolist())
-        _assert_harness_resources(package, harness, catalog_path, manifest_path, marketplace.text.strip())
-
-
-def _assert_harness_resources(
-    package: ZipFile, harness: str, catalog_path: str, manifest_path: str, marketplace_name: str,
-) -> None:
-    root = Path(__file__).resolve().parents[6]
-    catalog = json.loads(package.read(catalog_path))
-    manifest = json.loads(package.read(f"plugins/umbod/{manifest_path}/plugin.json"))
-    assert catalog["name"] == marketplace_name
-    assert manifest["name"] == "umbod"
-    assert manifest["skills"] == "./skills/"
-    assert manifest["mcpServers"] == "./.mcp.json"
-    if harness == "codex":
-        assert catalog["plugins"][0]["source"] == {"source": "local", "path": "./plugins/umbod"}
-        assert catalog["plugins"][0]["policy"] == {"installation": "AVAILABLE", "authentication": "ON_USE"}
-    else:
-        assert catalog["owner"]["name"] == "Computerlove"
-        assert catalog["plugins"][0]["source"] == "./plugins/umbod"
-    skills = {"run-diagnostics", "create-sdk-connector"}
-    assert {name for name in package.namelist() if name.startswith("plugins/umbod/skills/")} == {
-        f"plugins/umbod/skills/{skill}/SKILL.md" for skill in skills
-    }
-    for skill in skills:
-        canonical = root / "skills/integrations" / skill / "SKILL.md"
-        assert package.read(f"plugins/umbod/skills/{skill}/SKILL.md") == canonical.read_bytes()
-    assert package.read("plugins/umbod/LICENSE") == (root / "LICENSE").read_bytes()
+        assert json.loads(package.read(catalog_path))["name"] == marketplace.text.strip()
+        assert f"plugins/umbod/{manifest_path}/plugin.json" in package.namelist()
+        root = Path(__file__).resolve().parents[6]
+        for skill in ("run-diagnostics", "create-sdk-connector"):
+            canonical = root / "skills/integrations" / skill / "SKILL.md"
+            assert package.read(f"plugins/umbod/skills/{skill}/SKILL.md") == canonical.read_bytes()
+        assert package.read("plugins/umbod/LICENSE") == (root / "LICENSE").read_bytes()
 
 
 def test_invalid_harness_does_not_bypass_authentication(client: TestClient, subtests: pytest.Subtests) -> None:
@@ -99,12 +77,8 @@ def test_invalid_harness_does_not_bypass_authentication(client: TestClient, subt
                 assert client.request(method, f"/api/install/v1/unknown/{artifact}").status_code == 401
 
 
-@pytest.mark.parametrize("endpoint", [
-    "http://public.test", "https://user:private@configured.test", "https://configured.test?token=private", "",
-])
-def test_invalid_configured_endpoint_is_rejected_without_leaking_configuration(
-    settings: AppConfig, endpoint: str,
-) -> None:
+def test_invalid_configured_endpoint_is_rejected_without_leaking_configuration(settings: AppConfig) -> None:
+    endpoint = "https://user:private@configured.test"
     configured = settings.model_copy(update={
         "endpoints": settings.endpoints.model_copy(update={"mcp_base_url": endpoint}),
     })

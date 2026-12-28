@@ -124,6 +124,24 @@ async def test_owner_revocation_deletes_token_and_validation_is_immediately_deni
         await service.validate(validation(issued.token))
 
 
+async def test_revocation_invalidates_another_audience_token(
+    service: PersonalAccessTokenService,
+    caller: CallerContext,
+    request_token: IssuePersonalAccessToken,
+) -> None:
+    command = request_token.model_copy(update={"audience": "another:audience"})
+    issued = await service.issue(caller, command)
+    check = ValidatePersonalAccessToken(
+        token=issued.token, audience=command.audience, required_scopes=command.scopes
+    )
+    assert await service.validate(check) == issued.metadata
+
+    assert await service.revoke(caller, issued.metadata.token_id)
+
+    with pytest.raises(InvalidPersonalAccessToken):
+        await service.validate(check)
+
+
 async def test_legacy_revoked_token_remains_readable_and_can_be_deleted(
     service: PersonalAccessTokenService,
     caller: CallerContext,

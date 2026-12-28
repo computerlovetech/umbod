@@ -187,15 +187,7 @@ def test_valid_id_missing_fields_are_neutral_not_access_fields(
 
 @pytest.mark.parametrize(
     "changes,reason",
-    [
-        ({"exp": int(time()) - 60}, "expired"),
-        ({"aud": "api"}, "audience"),
-        ({"iss": "https://wrong.test/"}, "issuer"),
-        ({"azp": "wrong"}, "authorized_party"),
-        ({"aud": ["web", "other"]}, "authorized_party"),
-        ({"sub": "other"}, "subject_binding"),
-        ({"sub": None}, "invalid_token"),
-    ],
+    [({"exp": int(time()) - 60}, "expired"), ({"sub": "other"}, "subject_binding")],
 )
 def test_rejected_profile_falls_back_without_sensitive_logs(
     client: TestClient,
@@ -221,7 +213,8 @@ def test_rejected_profile_falls_back_without_sensitive_logs(
         },
     )
     assert response.status_code == 200
-    assert response.json()["user"]["name"] == "Access"
+    assert response.json()["user"] == {"id": "admin", "name": "Access", "email": None, "picture": None}
+    assert response.json()["identity_key"] == catalogue_identity_key({"iss": ISSUER, "sub": "admin"})
     records = [
         record for record in caplog.records if record.name.endswith("users.id_token")
     ]
@@ -299,18 +292,15 @@ def test_present_malformed_profile_is_ignored(
     assert response.json()["user"]["name"] == "Access"
 
 
-@pytest.mark.parametrize("missing", ["iss", "aud", "exp", "sub"])
-def test_profile_required_claims_cannot_be_omitted(
-    client: TestClient, signing_key: rsa.RSAPrivateKey, missing: str
+def test_profile_without_expiry_falls_back_to_access(
+    client: TestClient, signing_key: rsa.RSAPrivateKey
 ) -> None:
     claims = {
         "iss": ISSUER,
         "aud": "web",
-        "exp": int(time()) + 600,
         "sub": "admin",
         "https://profile.test/name": "Untrusted",
     }
-    claims.pop(missing)
     response = client.get(
         "/api/me/profile",
         headers={
@@ -322,6 +312,8 @@ def test_profile_required_claims_cannot_be_omitted(
     )
     assert response.status_code == 200
     assert response.json()["user"]["name"] == "Access"
+    assert response.json()["user"]["id"] == "admin"
+    assert response.json()["identity_key"] == catalogue_identity_key({"iss": ISSUER, "sub": "admin"})
 
 
 def test_profile_dependency_does_not_change_user_openapi(

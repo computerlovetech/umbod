@@ -5,12 +5,15 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import Depends, Request
 
+from umbod.config import AppConfig
 from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, DeclaredIssuer, SubjectIdentity
 from umbod.core.filesystem import FilesystemCreation, InvalidName, NameCollision, NodeMetadata, StorageFailure, WrongNodeKind
 from umbod.core.filesystem.authorization import PermissionDenied
 from umbod.core.filesystem.browsing import FilesystemBrowsing
 from umbod.core.filesystem.browsing.exploration import FilesystemBrowser
 from umbod.core.filesystem.uploads import UploadService
+from umbod.core.persistence import PersistenceRuntime
+from umbod.rest.filesystem.runtime import FilesystemRestRuntime
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims
 from umbod.rest.authentication.membership import VerifiedCallerSnapshotStatus
@@ -123,15 +126,16 @@ def test_capture_reuses_accepted_state_once_and_never_promotes_provenance(filesy
     ({"first": 1, "second": 2}, ("first", "second")), (None, ()),
 ])
 def test_capture_preserves_shared_group_projection(
-    filesystem_http: FilesystemHttp, groups: object, expected: tuple[str, ...],
+    filesystem_settings: AppConfig, groups: object, expected: tuple[str, ...],
 ) -> None:
+    runtime = FilesystemRestRuntime(filesystem_settings, create_autospec(PersistenceRuntime, instance=True))
     claims = JwtClaims(claims={"filesystem_groups": groups, "groups": ["wrong"]})
     request = Request({"type": "http", "state": {"caller_context": CallerContext(
         authentication=AuthenticationProvenance.LOCAL_TEST,
         subject=SubjectIdentity(issuer=DeclaredIssuer(value="issuer"), subject="alice"),
     ), "verified_access_claims": claims}})
     captured = deps.get_filesystem_caller(
-        get_caller_context(request), get_verified_access_claims(request), filesystem_http.runtime,
+        get_caller_context(request), get_verified_access_claims(request), runtime,
         VerifiedCallerSnapshotStatus.NOT_APPLICABLE,
     )
     assert captured.groups.group_ids == expected

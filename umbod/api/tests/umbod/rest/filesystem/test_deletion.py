@@ -52,8 +52,6 @@ def test_file_etag_options_and_permanent_removal_without_content_io(
     assert client.get(path).status_code == 403
     assert client.delete(path, headers={"If-Match": etag}).status_code == 403
     assert client.options(path).status_code == 403
-    children = client.get(f"{BASE}/nodes/{published_file['parent_id']}/children").json()["nodes"]
-    assert children == []
 
 
 @pytest.mark.parametrize("revision", [
@@ -168,7 +166,6 @@ def test_completed_upload_retry_cannot_restore_deleted_file(filesystem_http: See
     missing = client.get(f"{BASE}/nodes/{uuid4()}")
     assert retry.status_code == missing.status_code == 403
     assert retry.json() == missing.json()
-    assert client.get(f"{BASE}/nodes/{root_id}/children").json() == {"nodes": []}
     inspected = client.get(f"{BASE}/uploads/{begun['id']}")
     assert inspected.status_code == 200
     assert inspected.json()["status"] == "completed"

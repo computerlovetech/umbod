@@ -87,12 +87,6 @@ def test_namespace_exists_independently_of_groups_and_supports_multiple_group_as
     assert saved["root_node_id"] == original["root_node_id"]
     assert saved["groups"] == grants
     assert namespace_client.get(PATH).json() == {"namespaces": [saved]}
-    revoked = namespace_client.put(PATH + "/" + saved["id"], json={
-        "expected_revision": saved["revision"], "name": saved["name"], "groups": [],
-    })
-    assert revoked.status_code == 200
-    assert revoked.json()["groups"] == []
-    assert namespace_client.get(PATH).json() == {"namespaces": [revoked.json()]}
 
 
 @pytest.mark.parametrize("body", [

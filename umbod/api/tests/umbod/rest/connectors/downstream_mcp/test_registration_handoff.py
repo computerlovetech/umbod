@@ -31,7 +31,6 @@ from umbod.core.connectors.downstream_mcp.setup import (
 from umbod.core.connectors.downstream_mcp.setup.authentication import NoAuthentication, StaticAuthentication
 from umbod.core.connectors.downstream_mcp.setup_identity import SetupActor
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
-from umbod.core.connectors.setup import SetupFailure
 from umbod.core.connectors.sdk.setup import schema as sdk
 from umbod.core.persistence import Database, InsertCommand, TransactionMode
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
@@ -55,12 +54,15 @@ class Workspace:
     database: Database
 
 
-@pytest.fixture(params=[True, False], ids=["packaged", "development"])
+both_modes = pytest.mark.parametrize("settings", [True, False], ids=["packaged", "development"], indirect=True)
+
+
+@pytest.fixture
 def settings(request: pytest.FixtureRequest) -> APISettings:
     return APISettings(
         rest={"metrics_enabled": False},
         runtime={"profile": "local", "auth": "dev"},
-        mcp={"packaged_local_mode": request.param},
+        mcp={"packaged_local_mode": getattr(request, "param", True)},
         endpoints={"site_base_url": _ORIGIN},
         admin_authentication={
             "mode": "simulation", "environment": "development", "simulated_admin": True,
@@ -111,6 +113,7 @@ def _payload(mode: str) -> dict[str, dict[str, str]]:
 
 
 @pytest.mark.parametrize(("path", "mode"), [(_PATH, "shared"), (_PATH + "/personal-oauth", "personal")])
+@both_modes
 def test_registration_associates_corrected_endpoint_without_publishing(
     workspace: Workspace, path: str, mode: str,
 ) -> None:
@@ -137,6 +140,7 @@ def test_registration_associates_corrected_endpoint_without_publishing(
 
 
 @pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel"), ("POST", "/reprepare")])
+@both_modes
 def test_unknown_proposal_is_hidden_before_body_validation(workspace: Workspace, method: str, suffix: str) -> None:
     response = workspace.client.request(
         method, f"/api/admin/connector-proposals/{uuid4()}{suffix}",
@@ -148,6 +152,7 @@ def test_unknown_proposal_is_hidden_before_body_validation(workspace: Workspace,
     assert response.headers["Referrer-Policy"] == "no-referrer"
 
 
+@both_modes
 def test_ambiguous_proposal_cannot_be_reviewed_or_changed(workspace: Workspace) -> None:
     identifier = workspace.pending.setup_id
 
@@ -172,6 +177,7 @@ def test_ambiguous_proposal_cannot_be_reviewed_or_changed(workspace: Workspace) 
     assert workspace.client.portal.call(workspace.service.status_by_id, identifier) == workspace.pending
 
 
+@both_modes
 def test_cancel_targets_the_proposal_uuid_not_the_registration_header(workspace: Workspace) -> None:
     client = workspace.client
     other = client.portal.call(
@@ -295,8 +301,6 @@ def test_review_preserves_credentials_and_rejects_stale_or_redirected_approvals(
     assert client.post(approve, json=body).json() == result.json()
     assert client.post(stale + "/approve", json=body).status_code == 409
     assert client.get(stale).json()["reason"] == "configuration_changed"
-    assert client.portal.call(workspace.service.prepare, replace(command, idempotency_key=uuid4())) == SetupFailure("ineligible")
-    assert isinstance(client.portal.call(workspace.service.prepare, command), RegisteredDownstreamSetup)
     snapshot = _snapshot(workspace, command.connector_id)
     assert snapshot.definition.display_name == "Corrected" and snapshot.credential_configured
     assert len(workspace.probe.commands) == 1
@@ -306,8 +310,6 @@ def test_replacement_and_removal_require_explicit_intent(workspace: Workspace) -
     command = _existing(workspace)
     client = workspace.client
     auth = StaticAuthentication(auth_type="static_bearer", header_type="custom", custom_header_name="X-Key")
-    for invalid in (replace(command, authentication=auth), replace(command, endpoint_url="https://different.example/mcp")):
-        assert client.portal.call(workspace.service.prepare, invalid) == SetupFailure("ineligible")
     path, body = _prepare_update(workspace, replace(command, authentication=auth, credential_action="replace"))
     assert client.post(path + "/approve", json=body).status_code == 422
     assert len(workspace.probe.commands) == 1
@@ -347,6 +349,10 @@ def test_failed_discovery_preserves_review_and_retry_commits_once(workspace: Wor
     assert failed.json()["detail"]["retryable"] == (reason == "timeout")
     assert _snapshot(workspace, command.connector_id) == before
     assert workspace.client.get(path).json()["status"] == "waiting_for_user"
+    assert [item.bearer_token.get_secret_value() for item in probe.commands] == ["failed-browser-secret"]
+    if reason != "timeout":
+        return
+
     corrected = {**body, "bearer_token": "corrected-browser-secret"}
     receipt = workspace.client.post(approve, json=corrected)
     assert receipt.status_code == 200 and "browser-secret" not in receipt.text
@@ -425,11 +431,6 @@ def test_corrected_update_survives_replay_and_http_503_until_explicit_retry(work
     assert reviewed.status_code == 200 and reviewed.headers["cache-control"] == "no-store"
     assert reviewed.json() == {**initial, **correction, "review_version": 1}
     assert len(workspace.probe.commands) == 1
-    replay = client.portal.call(workspace.service.prepare, command)
-    assert isinstance(replay, PendingDownstreamSetup) and replay.authentication == command.authentication
-    assert replay.endpoint_url == "" and str(replay.setup_id) == initial["setup_id"]
-    assert client.portal.call(workspace.service.status_by_key, command.idempotency_key) == replay
-    assert client.portal.call(workspace.service.prepare, replace(command, display_name="Other")) == SetupFailure("idempotency_conflict")
     assert client.get(path).json() == reviewed.json()
     assert _snapshot(workspace, command.connector_id) == before
 
@@ -551,19 +552,15 @@ def test_reprepare_rejects_non_updates_secrets_and_unsupported_transitions(works
         assert rejected.status_code == 422 and "browser-secret" not in rejected.text
         assert rejected.headers["cache-control"] == "no-store"
     assert client.post(route, json={key: value for key, value in _replacement().items() if key != "review_version"}).status_code == 422
-    for invalid in (
-        {"credential_action": "preserve", "authentication": body["authentication"]},
-        {"credential_action": "preserve", "endpoint_url": _ENDPOINT},
-        {"authentication": {"auth_type": "oauth", "authorization_mode": "shared"}},
-        {"authentication": {"auth_type": "oauth", "authorization_mode": "personal"}},
-    ):
-        assert client.post(route, json={**_replacement(), **invalid}).status_code == 409
+    redirected = {**_replacement(), "credential_action": "preserve", "authentication": body["authentication"]}
+    assert client.post(route, json=redirected).status_code == 409
     assert client.get(path).json()["review_version"] == 0
     assert client.post(path + "/cancel").status_code == 200
     assert client.post(route, json=_replacement()).status_code == 409
     assert len(workspace.probe.commands) == 1
 
 
+@both_modes
 def test_missing_origin_denies_handoff_before_probe(workspace: Workspace) -> None:
     del workspace.client.headers["Origin"]
     response = workspace.client.post(_PATH, json=_payload("shared"))

@@ -273,7 +273,6 @@ def test_metadata_roundtrip_conflict_and_missing(client: TestClient) -> None:
     conflict = client.put(path, json=payload)
     assert conflict.status_code == 409
     assert conflict.json() == {"detail": "Group metadata revision is stale"}
-    client.post("/api/admin/groups", json={"group_id": group_id})
     missing = client.put(path, json={**payload, "group_id": "missing"})
     assert missing.status_code == 404
     assert missing.json() == {"detail": "Group not found"}

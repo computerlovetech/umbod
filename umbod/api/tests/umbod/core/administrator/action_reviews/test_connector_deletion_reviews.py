@@ -3,12 +3,20 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from unittest.mock import Mock
-from uuid import uuid4
+from typing import Literal
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.sdk_deletion_grants import seed_existing_sdk_grants
+from tests.support.sdk_revision_application import RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
+from umbod.core.capabilities.domain import CapabilityKind
+from umbod.core.connectors.sdk.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.identity.sdk import sdk_permission_id
+from umbod.core.messaging import DatabaseEventStream
+from umbod.core.permissions.domain import GroupPermissionSet
 from tests.support.downstream_mcp_aggregates import AggregateHarness, command, database_harness
 from umbod.core.administrator.connectors.deletion import ConnectorDeletion, DeletionRejected, PreparedConnectorDeletion
 from umbod.core.administrator.action_reviews import (
@@ -347,3 +355,76 @@ async def test_new_services_recover_handoff_and_committed_receipt_without_deleti
     }
     assert await reviews.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector") == completed
     assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == replacement.target
+
+
+@pytest_asyncio.fixture
+async def sdk_connector() -> AsyncIterator[tuple[Database, UUID]]:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        receipt, _, _ = await prepare_apply_scenario(RevisionApplyScenario(runtime.database, RevisionTestRuntime()))
+        yield runtime.database, receipt.connector_id
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [PersistenceOperationError, OSError])
+async def test_sdk_delete_transaction_failure_preserves_pending_review_connector_and_outbox(
+    sdk_connector: tuple[Database, UUID], failure: type[Exception],
+) -> None:
+    database, connector = sdk_connector
+    permission_id = sdk_permission_id(connector)
+    reviews = create_action_reviews(database)
+    review = await reviews.prepare_workspace("sdk", permission_id, _INITIATOR)
+    assert isinstance(review, Review)
+    catalog = DatabaseManagedConnectorCatalogStore(database)
+    saved = await catalog.read_configuration(connector)
+    events = DatabaseEventStream(database)
+    before = await events.list_after(0, 100)
+
+    @asynccontextmanager
+    async def fail_before_commit(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        assert mode is TransactionMode.SERIALIZED_WRITE
+        async with database.session(mode=mode) as session:
+            yield session
+            raise failure("transaction aborted")
+
+    failing = Mock(spec=Database)
+    failing.session.side_effect = fail_before_commit
+    with pytest.raises(failure, match="transaction aborted"):
+        await create_action_reviews(failing).decide_gui(review.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
+
+    assert await reviews.inspect(review.interaction_id) == review
+    assert await catalog.read_configuration(connector) == saved
+    assert await events.list_after(0, 100) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["connector", "tool", "prompt", "resource", "resource_template"])
+async def test_existing_sdk_grants_block_deletion_and_stale_approval_without_events(
+    sdk_connector: tuple[Database, UUID], kind: CapabilityKind | Literal["connector"],
+) -> None:
+    database, connector = sdk_connector
+    permission_id = sdk_permission_id(connector)
+    reviews = create_action_reviews(database)
+    review = await reviews.prepare_workspace("sdk", permission_id, _INITIATOR)
+    assert isinstance(review, Review)
+    catalog = DatabaseManagedConnectorCatalogStore(database)
+    saved = await catalog.read_configuration(connector)
+    permissions = GroupPermissionSet(
+        group_id="operators", connector_ids=(permission_id,) if kind == "connector" else (),
+        capabilities=() if kind == "connector" else (ConnectorCapabilityRef(permission_id, kind, "greet"),),
+    )
+    await seed_existing_sdk_grants(database, permissions)
+    events = DatabaseEventStream(database)
+    before = await events.list_after(0, 100)
+
+    assert await reviews.prepare_workspace("sdk", permission_id, _INITIATOR) == DeletionRejected.HAS_GRANTS
+    result = await reviews.decide_gui(review.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
+
+    assert isinstance(result, Review)
+    assert result.status == "stale" and result.mutation == "not_started" and result.receipt is None
+    store = await create_group_permission_store(database)
+    assert await store.list_group_permissions(permissions.group_id) == permissions
+    assert await catalog.read_configuration(connector) == saved
+    assert await events.list_after(0, 100) == before

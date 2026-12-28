@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from tests.support.personal_oauth_metadata import InMemoryPersonalOAuthMetadataProvider
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_oauth_routes import (
     OAuthApi,
-    oauth_api as oauth_api,
+    unseeded_oauth_api as unseeded_oauth_api,
 )
 from umbod.core.connectors.downstream_mcp.endpoint_access import (
     AnonymousAccessRejected,
@@ -117,7 +117,7 @@ def test_check_access_rejects_invalid_body_without_echoing_it(
     assert validation_initialization.commands == []
 
 
-def test_check_access_is_admin_only(oauth_api: OAuthApi) -> None:
+def test_check_access_is_admin_only(unseeded_oauth_api: OAuthApi) -> None:
     body = {"endpoint_url": ENDPOINT}
     non_admin = {
         "X-Access": json.dumps(
@@ -125,17 +125,17 @@ def test_check_access_is_admin_only(oauth_api: OAuthApi) -> None:
         )
     }
 
-    assert oauth_api.client.post(URL, json=body).status_code == 401
-    assert oauth_api.client.post(URL, headers=non_admin, json=body).status_code == 403
+    assert unseeded_oauth_api.client.post(URL, json=body).status_code == 401
+    assert unseeded_oauth_api.client.post(URL, headers=non_admin, json=body).status_code == 403
     assert (
-        oauth_api.client.post(
+        unseeded_oauth_api.client.post(
             URL,
-            headers={**oauth_api.admin_headers, "Cookie": "session=fixture"},
+            headers={**unseeded_oauth_api.admin_headers, "Cookie": "session=fixture"},
             json=body,
         ).status_code
         == 403
     )
-    personal_response = oauth_api.client.post(
+    personal_response = unseeded_oauth_api.client.post(
         URL.replace("/admin/", "/me/"), headers={"X-Access": "alice"}, json=body
     )
     assert personal_response.status_code == 405

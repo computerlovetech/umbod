@@ -161,17 +161,41 @@ async def test_external_completion_checks_authorization_before_readback(
 
 
 @pytest.mark.asyncio
+async def test_external_completion_retry_verifies_once_without_signing_again(
+    uploads: UploadContext, filesystem_runtime: PersistenceRuntime,
+) -> None:
+    service, content = external_service(uploads, filesystem_runtime)
+    upload = await service.begin_transfer(caller(), uploads.content.root_id, "external", metadata(), 3, NoExpectedChecksum())
+    assert isinstance(upload.delegated_transfer, ExternalTransfer)
+    await service.transfer_instructions(upload)
+    content.objects[upload.delegated_transfer.storage_key] = (b"abc", "application/octet-stream")
+
+    first = await service.complete_verified(caller(), upload.id)
+    assert first.created and content.verifications == 1
+    retry = await service.complete_verified(caller(), upload.id)
+    assert not retry.created and retry.node == first.node
+    assert content.verifications == 1
+    assert (await service.transfer_instructions(await service.get(caller(), upload.id))).reason == "completed"
+    assert len(content.preparations) == 1
+
+
+@pytest.mark.asyncio
 async def test_transfer_deadline_is_fixed_and_internal_upload_still_uses_content_driver(
     uploads: UploadContext, filesystem_runtime: PersistenceRuntime,
 ) -> None:
     service, content = external_service(uploads, filesystem_runtime)
-    upload = await service.begin_transfer(caller(), uploads.content.root_id, "deadline", metadata(), 0, NoExpectedChecksum())
+    upload = await service.begin_transfer(caller(), uploads.content.root_id, "deadline", metadata(), 3, NoExpectedChecksum())
+    assert isinstance(upload.delegated_transfer, ExternalTransfer)
+    content.objects[upload.delegated_transfer.storage_key] = (b"abc", "application/octet-stream")
     await service.transfer_instructions(upload)
     uploads.clock.current += timedelta(minutes=10)
     await service.transfer_instructions(await service.get(caller(), upload.id))
     assert content.preparations[0].transfer.expires_at == content.preparations[1].transfer.expires_at
     uploads.clock.current += timedelta(minutes=5)
     assert (await service.transfer_instructions(await service.get(caller(), upload.id))).reason == "expired"
+    assert len(content.preparations) == 2
+    assert (await service.complete_verified(caller(), upload.id)).created
+    assert len(content.preparations) == 2
     internal = await service.begin(caller(), uploads.content.root_id, "inline", metadata(), 1)
     await service.put(caller(), internal.id, "application/octet-stream", stream(b"x"))
     assert (await service.complete_verified(caller(), internal.id)).created

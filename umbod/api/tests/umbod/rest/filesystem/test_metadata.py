@@ -7,16 +7,20 @@ from .test_content import upload_file
 from .test_http_contract import BASE
 
 
+def create_described_directory(http: SeededFilesystemHttp) -> dict[str, object]:
+    response = http.client.post(f"{BASE}/nodes/{http.home_id}/directories", json={
+        "name": "folder", "metadata": {"content_type": "text/plain", "attributes": {"description": "Initial", "team": "research"}},
+    })
+    assert response.status_code == 201
+    return response.json()
+
+
 @pytest.fixture(params=["file", "directory"])
 def described_node(filesystem_http: SeededFilesystemHttp, request: pytest.FixtureRequest) -> dict[str, object]:
-    client = filesystem_http.client
-    root = filesystem_http.home_id
-    if request.param == "file":
-        response = upload_file(client, f"{BASE}/nodes/{root}/uploads", "file", b"bytes")
-    else:
-        response = client.post(f"{BASE}/nodes/{root}/directories", json={
-            "name": "folder", "metadata": {"content_type": "text/plain", "attributes": {"description": "Initial", "team": "research"}},
-        })
+    if request.param == "directory":
+        return create_described_directory(filesystem_http)
+    path = f"{BASE}/nodes/{filesystem_http.home_id}/uploads"
+    response = upload_file(filesystem_http.client, path, "file", b"bytes")
     assert response.status_code == 201
     return response.json()
 
@@ -41,15 +45,13 @@ def test_description_options_update_clear_and_stale_revision(filesystem_http: Fi
     cleared = client.patch(f"{path}", json={"metadata": {"attributes": {"description": ""}}}, headers={"If-Match": updated.headers["etag"]})
     assert cleared.status_code == 200
     assert "description" not in cleared.json()["metadata"]["attributes"]
-    for key in ("name", "created_at", "kind", "parent_id"):
-        assert cleared.json()[key] == described_node[key]
-    assert cleared.json()["metadata"]["content_type"] == described_node["metadata"]["content_type"]
 
 
 @pytest.mark.parametrize("content_type", ["application/json", {}])
 def test_generic_metadata_patch_merges_attributes_and_replaces_content_type(
-    filesystem_http: FilesystemHttp, described_node: dict[str, object], content_type: object,
+    filesystem_http: SeededFilesystemHttp, content_type: object,
 ) -> None:
+    described_node = create_described_directory(filesystem_http)
     client = filesystem_http.client
     path = f"{BASE}/nodes/{described_node['id']}"
     attributes = described_node["metadata"]["attributes"]
@@ -63,20 +65,18 @@ def test_generic_metadata_patch_merges_attributes_and_replaces_content_type(
                                 headers={"If-Match": response.headers["etag"]})
     assert content_only.status_code == 200
     assert content_only.json()["metadata"]["attributes"] == updated["metadata"]["attributes"]
-    for key in ("name", "parent_id", "created_at", "kind"):
-        assert content_only.json()[key] == described_node[key]
 
 
 @pytest.mark.parametrize("body", [{}, {"metadata": {}}, {"metadata": {"attributes": {}}}, {"metadata": {"attributes": None}}, {"metadata": {"content_type": None}}, {"metadata": {"attributes": {"x": 1}}}, {"metadata": {"name": "new"}}, {"metadata": {"parent_id": "new"}}, {"name": {}, "metadata": {"content_type": "text/plain"}}, {"parent_id": "new"}, {"metadata": {"extra": True}}])
-def test_description_strict_body(filesystem_http: FilesystemHttp, described_node: dict[str, object], body: dict[str, object]) -> None:
-    path = f"{BASE}/nodes/{described_node['id']}"
-    response = filesystem_http.client.patch(path, json=body, headers={"If-Match": f'"{described_node["revision"]}"'})
+def test_description_strict_body(filesystem_http: SeededFilesystemHttp, body: dict[str, object]) -> None:
+    path = f"{BASE}/nodes/{filesystem_http.home_id}"
+    response = filesystem_http.client.patch(path, json=body, headers={"If-Match": '"1"'})
     assert response.status_code == 422
 
 
 @pytest.mark.parametrize("header,status", [(None, 428), ("*", 422), ('W/"1"', 422), ('"0"', 422), ('"1", "2"', 422)])
-def test_description_preconditions(filesystem_http: FilesystemHttp, described_node: dict[str, object], header: str | None, status: int) -> None:
-    path = f"{BASE}/nodes/{described_node['id']}"
+def test_description_preconditions(filesystem_http: SeededFilesystemHttp, header: str | None, status: int) -> None:
+    path = f"{BASE}/nodes/{filesystem_http.home_id}"
     headers = {} if header is None else {"If-Match": header}
     assert filesystem_http.client.patch(path, json={"metadata": {"attributes": {"description": "x"}}}, headers=headers).status_code == status
 

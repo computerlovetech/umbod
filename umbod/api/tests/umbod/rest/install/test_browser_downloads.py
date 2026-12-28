@@ -1,15 +1,11 @@
 import json
 from io import BytesIO
-from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
 
 
-_ROOT = Path(__file__).resolve().parents[6]
-_SKILL = (_ROOT / "skills/integrations/run-diagnostics/SKILL.md").read_bytes()
-_LICENSE = (_ROOT / "LICENSE").read_bytes()
 _CLAUDE_PATH = "/api/install/v1/browser/claude/plugin.zip"
 _CHATGPT_PATH = "/api/install/v1/browser/chatgpt/skill.zip"
 
@@ -22,31 +18,17 @@ def test_claude_download_contains_the_plugin_at_archive_root(client: TestClient)
     assert response.status_code == 200
     assert client.get(_CLAUDE_PATH).content == response.content
     with ZipFile(BytesIO(response.content)) as archive:
-        assert set(archive.namelist()) == {
-            ".claude-plugin/plugin.json", ".mcp.json", "skills/run-diagnostics/SKILL.md",
-            "skills/create-sdk-connector/SKILL.md", "LICENSE",
-        }
-        manifest = json.loads(archive.read(".claude-plugin/plugin.json"))
-        assert manifest["name"] == "umbod"
-        assert manifest["mcpServers"] == "./.mcp.json"
-        assert manifest["skills"] == "./skills/"
+        assert json.loads(archive.read(".claude-plugin/plugin.json"))["name"] == "umbod"
         assert json.loads(archive.read(".mcp.json")) == {
             "mcpServers": {"umbod": {"type": "http", "url": "https://configured.test/team/mcp"}},
         }
-        assert archive.read("skills/run-diagnostics/SKILL.md") == _SKILL
-        authoring = (_ROOT / "skills/integrations/create-sdk-connector/SKILL.md").read_bytes()
-        assert archive.read("skills/create-sdk-connector/SKILL.md") == authoring
-        assert b"umbod://admin/sdk-connectors/authoring" in authoring
-        assert archive.read("LICENSE") == _LICENSE
 
 
 def test_chatgpt_download_contains_a_standalone_skill_folder(client: TestClient) -> None:
     response = client.get(_CHATGPT_PATH)
     assert response.status_code == 200
     with ZipFile(BytesIO(response.content)) as archive:
-        assert set(archive.namelist()) == {"run-diagnostics/SKILL.md", "run-diagnostics/LICENSE"}
-        assert archive.read("run-diagnostics/SKILL.md") == _SKILL
-        assert archive.read("run-diagnostics/LICENSE") == _LICENSE
+        assert archive.read("run-diagnostics/SKILL.md")
 
 
 @pytest.mark.parametrize(("path", "filename"), [

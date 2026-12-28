@@ -65,11 +65,11 @@ def test_mounted_refresh_rejects_oversized_body(unseeded_refresh_api: PersonalAp
 
 
 @pytest.mark.parametrize("result,expected", [("success", 200), ("unavailable", 503), ("temporary", 503)])
-def test_mounted_refresh_returns_secret_free_response(refresh_api: PersonalApi, result: str, expected: int) -> None:
+def test_mounted_refresh_returns_secret_free_response(unseeded_refresh_api: PersonalApi, result: str, expected: int) -> None:
     service = ObservedRefreshService(result)
-    refresh_api.personal_app.dependency_overrides[get_personal_refresh_service] = lambda: service
-    response = refresh_api.client.post(
-        refresh_api.url + "/authorization/refresh", headers=refresh_api.headers("alice"), json={},
+    unseeded_refresh_api.personal_app.dependency_overrides[get_personal_refresh_service] = lambda: service
+    response = unseeded_refresh_api.client.post(
+        unseeded_refresh_api.url + "/authorization/refresh", headers=unseeded_refresh_api.headers("alice"), json={},
     )
     assert response.status_code == expected
     assert "secret-refresh-token" not in response.text
@@ -80,7 +80,7 @@ def test_mounted_refresh_returns_secret_free_response(refresh_api: PersonalApi, 
     )
     assert response.json() == expected_body
     assert response.headers["cache-control"] == "no-store"
-    assert service.calls == [refresh_api.connector_id]
+    assert service.calls == [unseeded_refresh_api.connector_id]
 
 
 @pytest.mark.parametrize("result", ["unsupported", "conflict", "changed", "reconnect_required"])

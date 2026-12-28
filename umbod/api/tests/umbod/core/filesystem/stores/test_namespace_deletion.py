@@ -3,8 +3,12 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from tests.umbod.core.filesystem.test_namespaces import shared
-from umbod.core.filesystem import Ownership, Principal, PrincipalType, SYSTEM_ROOT_OWNER
+from tests.umbod.core.filesystem.test_namespaces import metadata, shared
+from umbod.core.filesystem import NodeKind, Ownership, Principal, PrincipalType, SYSTEM_ROOT_OWNER
+from tests.umbod.core.filesystem.test_authorized_content import caller
+from umbod.core.filesystem.authorization import VerifiedIdentityResolver
+from umbod.core.filesystem.uploads import SystemUploadClock
+from umbod.infrastructure import InMemoryContentConfig, create_content_driver, create_filesystem_uploads
 from umbod.core.filesystem.namespace import ROOT_ID
 from umbod.core.filesystem.namespaces import (
     NamespaceDeletionCode, NamespaceDeletionRejection, NamespacePolicy, PreparedNamespaceDeletion,
@@ -32,6 +36,35 @@ async def test_personal_policy_cannot_be_prepared_or_loaded_as_a_deletion(filesy
             result = await prepare_delete_namespace_in_session(session, identifier, 1, 1, "issuer")
             assert result == NamespaceDeletionRejection(code="namespace_not_found")
     assert await registry.list() == [details]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,pending,stale,code", [
+    (NodeKind.FILE, False, False, "namespace_not_empty"),
+    (NodeKind.DIRECTORY, False, False, "namespace_not_empty"),
+    (None, True, False, "namespace_active_uploads"),
+    (NodeKind.FILE, True, False, "namespace_not_empty"),
+    (None, True, True, "namespace_root_revision_conflict"),
+    (NodeKind.FILE, True, True, "namespace_root_revision_conflict"),
+])
+async def test_deletion_checks_root_before_children_before_pending_uploads(
+    filesystem_runtime: PersistenceRuntime, kind: NodeKind | None, pending: bool, stale: bool,
+    code: NamespaceDeletionCode,
+) -> None:
+    database = filesystem_runtime.database
+    view = await shared(database)
+    if pending:
+        uploads = create_filesystem_uploads(
+            database=database, resolver=VerifiedIdentityResolver(), clock=SystemUploadClock(),
+            content=create_content_driver(InMemoryContentConfig(type="inmemory")), max_upload_bytes=10,
+        )
+        await uploads.begin(caller(), view.root_node_id, "pending", metadata(), 0)
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        if kind is not None:
+            await SessionNamespace(session).create_node(view.root_node_id, "stored", kind, metadata())
+        revision = view.root_revision + 1 if stale else view.root_revision
+        result = await prepare_delete_namespace_in_session(session, view.id, view.revision, revision, "issuer")
+        assert result == NamespaceDeletionRejection(code=code)
 
 
 async def _change_stored_facts(session: DatabaseSession, policy: NamespacePolicy, change: str) -> None:

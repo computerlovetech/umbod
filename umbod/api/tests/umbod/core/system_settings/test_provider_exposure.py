@@ -2,6 +2,8 @@ import pytest
 from pydantic import ValidationError
 
 from tests.support.system_settings import read_raw_settings, save_raw_settings
+from umbod.core.groups import RegisterGroup
+from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import Database, TransactionMode
 from umbod.core.system_settings import (
@@ -19,7 +21,7 @@ from umbod.core.system_settings.provider_exposure import (
     read_provider_exposure,
     save_exposure_state,
 )
-from umbod.core.tool_exposure import Exposure, ExposureDefaults, ExposureState, ProviderExposure
+from umbod.core.tool_exposure import Exposure, ExposureDefaults, ExposureState, InternalProvider, ProviderExposure
 
 pytestmark = pytest.mark.asyncio
 
@@ -81,6 +83,30 @@ async def test_stale_group_rules_are_pruned_on_edit_but_cannot_be_modified(datab
         edited = ProviderExposure(mode="deferred", groups=stale)
         prepared = await prepare_exposure(session, _KEY, 1, edited, "deferred")
         assert prepared == ExposureState(revision=2, policy=ProviderExposure(mode="deferred"))
+
+
+_PROVIDERS: tuple[InternalProvider, ...] = ("filesystem", "agent-behaviour", "administrator", "sdk-authoring")
+
+
+@pytest.mark.parametrize("provider", _PROVIDERS)
+async def test_internal_tool_exposure_is_independent_and_revisioned(database: Database, provider: InternalProvider) -> None:
+    await create_group_management(database).register_group(RegisterGroup(group_id="staff"))
+    settings = InternalExposureSettings(database, "direct")
+    initial = ExposureState.direct()
+    assert await settings.read(provider) == initial
+
+    policy = ProviderExposure(groups={"staff": Exposure(mode="deferred")})
+    saved = ExposureState(revision=1, policy=policy)
+    assert await settings.update(provider, 0, policy, group_instance="all") == saved
+    assert await settings.read(provider) == saved
+    for other in _PROVIDERS:
+        if other != provider:
+            assert await settings.read(other) == initial
+
+    assert await settings.update(provider, 1, policy, group_instance="all") == saved
+    reset = ExposureState(revision=2, policy=initial.policy)
+    assert await settings.update(provider, 1, initial.policy, group_instance="all") == reset
+    assert await settings.read(provider) == reset
 
 
 async def test_direct_reset_keeps_revision_and_other_provider_policy(database: Database) -> None:

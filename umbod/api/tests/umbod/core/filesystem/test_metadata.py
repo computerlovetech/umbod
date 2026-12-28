@@ -76,6 +76,35 @@ async def test_generic_patch_preserves_omitted_attributes_and_node_structure(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("content_type", ["application/json", UnspecifiedContentType()])
+async def test_directory_generic_then_content_only_patch_preserves_attributes_and_structure(
+    content_context: ContentContext, content_type: str | UnspecifiedContentType,
+) -> None:
+    context = content_context
+    attributes = {"description": "Initial", "team": "research"}
+    node = await context.creation.create_directory(
+        caller(), context.root_id, "folder", NodeMetadata(content_type="text/plain", attributes=attributes),
+    )
+    before = await context.namespace.get_node(node.id)
+    service = NodeUpdateService(VerifiedIdentityResolver(), context.transactions)
+    merged = await service.update_node(
+        caller(), node.id, NodePatch(name=Unchanged(), parent_id=Unchanged(), metadata=MetadataPatch(
+            attributes={"tag": ""}, content_type=content_type,
+        )), expected_revision=node.revision,
+    )
+    assert merged.metadata == NodeMetadata(content_type=content_type, attributes={**attributes, "tag": ""})
+    updated = await service.update_node(
+        caller(), node.id, NodePatch(name=Unchanged(), parent_id=Unchanged(), metadata=MetadataPatch(
+            attributes={}, content_type="text/plain",
+        )), expected_revision=merged.revision,
+    )
+    stored = await context.namespace.get_node(node.id)
+    assert stored.metadata == updated.metadata == NodeMetadata(content_type="text/plain", attributes=merged.metadata.attributes)
+    excluded = {"metadata", "revision", "updated_at"}
+    assert stored.model_dump(exclude=excluded) == before.model_dump(exclude=excluded)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("permissions", [set(), {Permission.DISCOVER}, {Permission.WRITE}, {Permission.DISCOVER, Permission.READ}])
 async def test_description_requires_discover_and_write_without_missing_node_leaks(
     content_context: ContentContext, permissions: set[Permission],

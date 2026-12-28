@@ -46,7 +46,6 @@ def test_local_setup_uses_only_configured_public_url_without_database_read(
 @pytest.mark.parametrize(
     "enabled,base_url,reason",
     [
-        (False, "", "disabled"),
         (False, "https://collector.example.test", "disabled"),
         (True, "", "not_configured"),
     ],

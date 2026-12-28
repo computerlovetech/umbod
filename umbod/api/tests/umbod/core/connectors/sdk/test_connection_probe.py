@@ -141,7 +141,8 @@ async def test_unsafe_probe_declarations_cannot_be_prepared(
 @pytest.mark.parametrize("reply", [
     HttpPolicyDenied("private policy"), TimeoutError("private timeout"), OSError("private failure"),
     RawHttpResponse(302, b"private redirect"), RawHttpResponse(403, b"private denial"),
-    RawHttpResponse(500, b"private failure"),
+    RawHttpResponse(500, b"private failure"), RawHttpResponse(401, b"private credentials"),
+    RawHttpResponse(503, b"private outage"),
 ])
 async def test_probe_exposes_only_failure_and_never_retries(
     runtime: SdkConnectorRuntime, transport: _Transport, reply: RawHttpResponse | Exception,

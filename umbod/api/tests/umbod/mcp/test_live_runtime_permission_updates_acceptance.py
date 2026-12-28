@@ -1,33 +1,38 @@
-from importlib import import_module
-
-from umbod.core.callers import GroupMembership
+from collections.abc import AsyncIterator
 
 import pytest
+import pytest_asyncio
 
+from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
+from umbod.core.callers import GroupMembership
+from umbod.core.groups import RegisterGroup
+from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.permissions import (
+    CapabilityPermissionUpdate,
+    ConnectorPermissionUpdate,
+    ConnectorToolPermission,
+    ConnectorToolRef,
+    InMemoryGroupConnectorToolPermissions,
+    UpdateGroupPermissionsRequest,
+)
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.persistence import Database
 from umbod.mcp.live_permission_updates import (
+    DatabaseGroupPermissionReader,
+    GroupPermissionStateReloader,
     PermissionRuntimeSyncResult,
     RuntimeGroupPermissionSynchronizer,
 )
-from umbod.core.permissions import ConnectorToolRef as PermissionToolRef
-from umbod.core.permissions import GroupPermissionSet
-from umbod.core.permissions import (
-    ConnectorToolPermission,
-    InMemoryGroupConnectorToolPermissions,
-)
 
 
-class RecordingGroupPermissionReader:
-    def __init__(self, permission_sets: tuple[GroupPermissionSet, ...]) -> None:
-        self.permission_sets = permission_sets
-
-    async def list_group_permissions(self, group_id: str) -> GroupPermissionSet:
-        for permission_set in self.permission_sets:
-            if permission_set.group_id == group_id:
-                return permission_set
-        return GroupPermissionSet(group_id=group_id, connector_ids=(), capabilities=())
-
-    async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]:
-        return self.permission_sets
+@pytest_asyncio.fixture
+async def database() -> AsyncIterator[Database]:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        yield runtime.database
+    finally:
+        await runtime.shutdown()
 
 
 class RecordingPermissionStateReloader:
@@ -59,53 +64,46 @@ class RecordingToolListChangeNotifier:
 
 
 @pytest.mark.asyncio
-async def test_group_permission_state_reloader_refreshes_runtime_permissions_for_filtering_and_direct_calls() -> (
-    None
-):
-    reader = RecordingGroupPermissionReader(permission_sets=(_engineering_github_permissions(),))
+async def test_sync_applies_tool_and_connector_grants_then_revokes_them_for_an_initially_empty_group(
+    database: Database,
+) -> None:
+    group_id = "engineering"
+    await create_group_management(database).register_group(RegisterGroup(group_id=group_id))
+    store = await create_group_permission_store(database)
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
-    module = import_module("umbod.mcp.live_permission_updates")
-    reloader = module.GroupPermissionStateReloader(
-        permission_reader=reader, runtime_permissions=permissions
+    reloader = GroupPermissionStateReloader(
+        permission_reader=DatabaseGroupPermissionReader(database), runtime_permissions=permissions,
     )
-    membership = GroupMembership(group_ids=("engineering",))
+    notifier = RecordingToolListChangeNotifier(notifications=0, notify_result=True)
+    synchronizer = RuntimeGroupPermissionSynchronizer(reloader, notifier)
+    membership = GroupMembership(group_ids=(group_id,))
+    tool = ConnectorToolRef("github", "create_issue").as_capability()
+    expected = {ConnectorToolPermission("github", "create_issue")}
 
-    await reloader.reload_group_permissions()
+    await synchronizer.sync_group_permissions()
+    assert permissions.allowed_connector_ids(membership) == set()
+    assert permissions.allowed_tools(membership) == set()
 
-    _assert_engineering_can_see_github_create_issue(permissions, membership)
-
-    reader.permission_sets = (_empty_engineering_permissions(),)
-    await reloader.reload_group_permissions()
-
-    _assert_engineering_cannot_see_github_create_issue(permissions, membership)
-
-
-def _engineering_github_permissions() -> GroupPermissionSet:
-    return GroupPermissionSet(
-        group_id="engineering",
-        connector_ids=("github",),
-        capabilities=(PermissionToolRef(connector_id="github", operation_name="create_issue").as_capability(),),
-    )
-
-
-def _empty_engineering_permissions() -> GroupPermissionSet:
-    return GroupPermissionSet(group_id="engineering", connector_ids=(), capabilities=())
-
-
-def _assert_engineering_can_see_github_create_issue(
-    permissions: InMemoryGroupConnectorToolPermissions,
-    membership: GroupMembership,
-) -> None:
+    await store.update_group_permissions(permission_grants(group_id, (), (tool,)))
+    await synchronizer.sync_group_permissions()
+    assert permissions.explicitly_granted_connector_ids(membership) == set()
     assert permissions.allowed_connector_ids(membership) == {"github"}
-    assert permissions.allowed_tools(membership) == {
-        ConnectorToolPermission(connector_id="github", operation_name="create_issue")
-    }
+    assert permissions.allowed_tools(membership) == expected
 
+    await store.update_group_permissions(permission_grants(group_id, ("github",), ()))
+    await synchronizer.sync_group_permissions()
+    assert permissions.explicitly_granted_connector_ids(membership) == {"github"}
+    assert permissions.allowed_connector_ids(membership) == {"github"}
+    assert permissions.allowed_tools(membership) == expected
 
-def _assert_engineering_cannot_see_github_create_issue(
-    permissions: InMemoryGroupConnectorToolPermissions,
-    membership: GroupMembership,
-) -> None:
+    await store.update_group_permissions(
+        UpdateGroupPermissionsRequest(
+            group_id,
+            (ConnectorPermissionUpdate("github", "disabled"),),
+            (CapabilityPermissionUpdate(tool, "disabled"),),
+        )
+    )
+    await synchronizer.sync_group_permissions()
     assert permissions.allowed_connector_ids(membership) == set()
     assert permissions.allowed_tools(membership) == set()
 

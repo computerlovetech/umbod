@@ -19,7 +19,7 @@ Tests prove observable behavior at the smallest suitable boundary with applicabl
 ## Rules
 
 - R1: Before writing or changing tests, identify behavior and boundary, then read the matching references; read multiple when applicable.
-- R2: Add a broader test only if it catches a failure the narrower test would miss.
+- R2: Broader tests must catch a distinct failure. Use FastAPI only when direct core or REST adapter tests cannot prove the HTTP behavior.
 - R3: Follow repository AGENTS.md verification requirements independently; a required suite does not imply every change needs a new integration test.
 
 ## Workflow
@@ -34,7 +34,7 @@ Tests prove observable behavior at the smallest suitable boundary with applicabl
 | Condition | Action |
 |---|---|
 | A business rule, state transition, or adapter contract | Focused unit or adapter test; keep the input matrix here. |
-| HTTP or MCP parsing, response shape, or error mapping | In-process HTTP or MCP test; assert the wire contract. |
+| HTTP or MCP parsing, response shape, or error mapping | Test pure mappings directly; verify wire contracts in process. |
 | Deployed routing, verified identity, or cross-worker state | Kind test; assert what needs running services. |
 | Rendering or interaction; layout or browser behavior | DOM test for rendering and controls; real browser for layout, navigation, or browser-specific behavior. |
 

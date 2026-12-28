@@ -215,14 +215,12 @@ def test_preview_exposes_safe_typed_failures(
         (SkillSourceReadFailure.UPSTREAM_TIMED_OUT, 504),
     ):
         with subtests.test(failure=failure.value):
-            reader.reads.clear()
             reader.outcome = failure
 
             response = client.post(previews, json=_VERSION)
 
             assert response.status_code == status
             assert response.json() == {"detail": {"code": failure.value}}
-            assert len(reader.reads) == 1
 
 
 @pytest.mark.parametrize(

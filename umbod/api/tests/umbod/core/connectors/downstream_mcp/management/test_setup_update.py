@@ -32,8 +32,11 @@ from umbod.core.connectors.downstream_mcp.models import (
     StaticBearerConnectorDefinition,
     StaticBearerCredentialState,
 )
-from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, ProbeCapabilities
+from umbod.core.connectors.downstream_mcp.probe import (
+    DiscoveredCapabilities, DownstreamConnectorValidationError, ProbeCapabilities, ProbeFailed,
+)
 from umbod.core.connectors.downstream_mcp.setup import (
+    ClosedDownstreamSetup, PendingDownstreamUpdate, RegisteredDownstreamSetup,
     DownstreamSetupConflict, DownstreamSetupService, PendingDownstreamSetup, PrepareDownstreamSetup, ReprepareDownstreamSetup,
 )
 from umbod.core.connectors.downstream_mcp.setup.authentication import StaticAuthentication
@@ -89,7 +92,10 @@ async def test_setup_prefix_change_preserves_connection_without_probe(current: C
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("changes", [{"endpoint_url": "https://other.test/mcp"}, {"header_type": "basic"}])
+@pytest.mark.parametrize("changes", [
+    {"endpoint_url": "https://other.test/mcp"}, {"endpoint_url": "https://example.test/other"},
+    {"header_type": "basic"}, {"header_type": "custom", "custom_header_name": "X-Token"},
+])
 async def test_setup_requires_new_token_before_probing_changed_destination(changes: dict[str, str]) -> None:
     work = AsyncMock(spec=DownstreamConnectorUnitOfWork)
     probe = AsyncMock()
@@ -158,7 +164,8 @@ async def test_detached_store_rejects_setup_edit_without_writing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_guard_rejects_stale_review_before_probe_and_expired_receipt_after_probe() -> None:
+@pytest.mark.parametrize("race", ["expire", "cancel", "reprepare"])
+async def test_guard_rejects_stale_review_before_probe_and_changed_review_after_probe(race: str) -> None:
     runtime = await prepared_inmemory_runtime()
     now = utc_now()
     phases: list[str] = []
@@ -188,15 +195,27 @@ async def test_guard_rejects_stale_review_before_probe_and_expired_receipt_after
             await update.update(before.definition, before.definition, "fresh", setup_id=pending.setup_id, review_version=0)
         probe.probe.assert_not_awaited()
 
-        async def expire_during_probe(_configuration: object) -> ProbeCapabilities:
+        async def change_during_probe(_configuration: object) -> ProbeCapabilities:
             nonlocal now
-            now = pending.expires_at
+            if race == "expire":
+                now = pending.expires_at
+            elif race == "cancel":
+                await setup.cancel(pending.setup_id)
+            else:
+                await setup.reprepare(pending.setup_id, correction.model_copy(update={"review_version": 1}))
             return ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=before.definition.endpoint_url)
 
-        probe.probe.side_effect = expire_during_probe
+        probe.probe.side_effect = change_during_probe
         with pytest.raises(DownstreamSetupConflict):
             await update.update(before.definition, before.definition, "fresh", setup_id=pending.setup_id, review_version=1)
         probe.probe.assert_awaited_once()
+        current = await setup.browser_review(pending.setup_id)
+        if race == "reprepare":
+            assert isinstance(current, PendingDownstreamUpdate)
+            assert current.review_version == 2
+        else:
+            assert isinstance(current, ClosedDownstreamSetup)
+            assert current.reason == ("cancelled" if race == "cancel" else "expired")
         assert phases == []
         assert await inspect_downstream_setup(runtime.database, "alpha") == before
     finally:
@@ -218,5 +237,55 @@ async def test_unknown_setup_conflicts_before_database_writes() -> None:
                 initial.definition, candidate, "", setup_id=uuid4(), review_version=0
             )
         assert phases == []
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["auth_rejected", "invalid_mcp_protocol", "timeout"])
+async def test_failed_setup_discovery_allows_one_corrected_commit(reason: str) -> None:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        phases: list[str] = []
+        harness = await database_harness(runtime.database, phases.append)
+        await harness.unit_of_work.create(aggregate_command())
+        phases.clear()
+        before = await inspect_downstream_setup(runtime.database, "alpha")
+        assert isinstance(before, DownstreamSnapshot)
+        setup = DownstreamSetupService(runtime.database, clock=utc_now)
+        request = PrepareDownstreamSetup(
+            "", "", uuid4(), "", "", "", connector_id="alpha", expected_revision=before.revision,
+            authentication=StaticAuthentication(auth_type="static_bearer"), credential_action="replace",
+        )
+        pending = await setup.prepare(request)
+        assert isinstance(pending, PendingDownstreamSetup)
+        probe = AsyncMock()
+        probe.probe.side_effect = [
+            ProbeFailed(code=reason),
+            ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=before.definition.endpoint_url),
+        ]
+        update = updater(harness.unit_of_work, probe)
+
+        async def submit(token: str) -> ConnectorDefinition:
+            return await update.update(
+                before.definition, before.definition, token, setup_id=pending.setup_id, review_version=0,
+            )
+
+        with pytest.raises(DownstreamConnectorValidationError) as failure:
+            await submit("failed-secret")
+        assert failure.value.code == reason
+        assert phases == []
+        assert await inspect_downstream_setup(runtime.database, "alpha") == before
+        assert await setup.status_by_id(pending.setup_id) == pending
+        assert await submit("corrected-secret") == before.definition
+        receipt = await setup.status_by_key(request.idempotency_key)
+        assert isinstance(receipt, RegisteredDownstreamSetup)
+        assert receipt.connector_id == "alpha"
+        with pytest.raises(DownstreamSetupConflict):
+            await submit("replayed-secret")
+        assert phases.count("credential") == 1
+        assert [call.args[0].bearer_token.get_secret_value() for call in probe.probe.await_args_list] == [
+            "failed-secret", "corrected-secret",
+        ]
     finally:
         await runtime.shutdown()

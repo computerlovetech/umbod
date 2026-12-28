@@ -1,11 +1,15 @@
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 
-from tests.persistence_runtime import create_inmemory_runtime
+from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory_runtime
 from tests.support.downstream_mcp_aggregates import command, database_harness
+from tests.umbod.core.connectors.downstream_mcp.management.test_setup_update import updater
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition, OAuthCredentialState
 from umbod.core.connectors.downstream_mcp.setup.authentication import NoAuthentication, OAuthAuthentication, StaticAuthentication
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
@@ -13,7 +17,7 @@ from umbod.core.connectors.setup import utc_now
 from umbod.core.connectors.downstream_setup_schema import Proposal
 from umbod.core.connectors.downstream_mcp.setup import (
     ClosedDownstreamSetup, DownstreamSetupConflict, DownstreamSetupService, PendingDownstreamSetup,
-    PendingDownstreamUpdate, PrepareDownstreamSetup, ReprepareDownstreamSetup, register_setup_in_session,
+    PendingDownstreamUpdate, PrepareDownstreamSetup, RegisteredDownstreamSetup, ReprepareDownstreamSetup, register_setup_in_session,
 )
 from umbod.core.connectors.sdk.setup import SetupFailure
 from umbod.core.persistence import TransactionMode
@@ -148,3 +152,119 @@ async def test_deadline_is_enforced_at_registration_even_without_an_intervening_
             await register_setup_in_session(session, pending.setup_id, "listings", "shared")
     now = pending.expires_at
     assert await service.cancel(pending.setup_id) == ClosedDownstreamSetup(pending.setup_id, pending.expires_at, "expired")
+
+
+@pytest_asyncio.fixture
+async def static_update() -> AsyncIterator[tuple[DownstreamSetupService, PrepareDownstreamSetup]]:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        harness = await database_harness(runtime.database, lambda _phase: None)
+        await harness.unit_of_work.create(command())
+        snapshot = await inspect_downstream_setup(runtime.database, "alpha")
+        assert isinstance(snapshot, DownstreamSnapshot)
+        yield DownstreamSetupService(runtime.database, clock=utc_now), PrepareDownstreamSetup(
+            "", "Proposed", uuid4(), "", "", "", connector_id="alpha", expected_revision=snapshot.revision,
+        )
+    finally:
+        await runtime.shutdown()
+
+
+async def test_registered_key_replays_while_new_key_rejects_stale_snapshot() -> None:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        harness = await database_harness(runtime.database, lambda _phase: None)
+        initial = command()
+        await harness.unit_of_work.create(initial)
+        snapshot = await inspect_downstream_setup(runtime.database, "alpha")
+        assert isinstance(snapshot, DownstreamSnapshot)
+        setup = DownstreamSetupService(runtime.database, clock=utc_now)
+        request = PrepareDownstreamSetup(
+            "", "Proposed", uuid4(), "", "", "", connector_id="alpha", expected_revision=snapshot.revision,
+        )
+        pending = await setup.prepare(request)
+        assert isinstance(pending, PendingDownstreamSetup)
+        corrected = initial.definition.model_copy(update={"display_name": "Corrected"})
+        await updater(harness.unit_of_work, AsyncMock()).update(
+            initial.definition, corrected, "", setup_id=pending.setup_id, review_version=0,
+        )
+        assert await setup.prepare(replace(request, idempotency_key=uuid4())) == SetupFailure("ineligible")
+        receipt = await setup.prepare(request)
+        assert isinstance(receipt, RegisteredDownstreamSetup)
+        assert receipt.connector_id == "alpha" and receipt.setup_id == pending.setup_id
+    finally:
+        await runtime.shutdown()
+
+
+async def test_static_destination_and_header_changes_require_explicit_replacement(
+    static_update: tuple[DownstreamSetupService, PrepareDownstreamSetup],
+) -> None:
+    setup, request = static_update
+    header = StaticAuthentication(auth_type="static_bearer", header_type="custom", custom_header_name="X-Key")
+    for invalid in (replace(request, authentication=header), replace(request, endpoint_url="https://different.example/mcp")):
+        assert await setup.prepare(invalid) == SetupFailure("ineligible")
+    assert await setup.status_by_key(request.idempotency_key) == SetupFailure("not_found")
+
+
+def _correction() -> ReprepareDownstreamSetup:
+    return ReprepareDownstreamSetup(
+        review_version=0, endpoint_url="https://new.example/mcp", credential_action="replace",
+        authentication=StaticAuthentication(auth_type="static_bearer", header_type="basic"),
+    )
+
+
+async def test_correction_keeps_original_prepare_identity_and_private_endpoint(
+    static_update: tuple[DownstreamSetupService, PrepareDownstreamSetup],
+) -> None:
+    setup, request = static_update
+    header = StaticAuthentication(auth_type="static_bearer", header_type="custom", custom_header_name="X-Key")
+    request = replace(request, authentication=header, credential_action="replace")
+    pending = await setup.prepare(request)
+    assert isinstance(pending, PendingDownstreamSetup)
+    corrected = await setup.reprepare(pending.setup_id, _correction())
+    assert isinstance(corrected, PendingDownstreamUpdate)
+    replay = await setup.prepare(request)
+    assert replay == pending
+    assert replay.authentication == header and replay.endpoint_url == ""
+    assert await setup.status_by_key(request.idempotency_key) == replay
+    assert await setup.prepare(replace(request, display_name="Other")) == SetupFailure("idempotency_conflict")
+    assert await setup.browser_review(pending.setup_id) == corrected
+
+
+async def test_reverting_settings_fences_both_stale_review_versions(
+    static_update: tuple[DownstreamSetupService, PrepareDownstreamSetup],
+) -> None:
+    setup, request = static_update
+    pending = await setup.prepare(request)
+    assert isinstance(pending, PendingDownstreamSetup)
+    original = await setup.browser_review(pending.setup_id)
+    assert isinstance(original, PendingDownstreamUpdate)
+    changed = await setup.reprepare(pending.setup_id, _correction())
+    assert isinstance(changed, PendingDownstreamUpdate) and changed.review_version == 1
+    reverted = await setup.reprepare(pending.setup_id, ReprepareDownstreamSetup(
+        review_version=1, endpoint_url=original.endpoint_url,
+        authentication=original.current_authentication, credential_action="preserve",
+    ))
+    assert reverted == replace(original, review_version=2)
+    for version in (0, 1):
+        stale = _correction().model_copy(update={"review_version": version})
+        assert await setup.reprepare(pending.setup_id, stale) == SetupFailure("ineligible")
+    assert await setup.browser_review(pending.setup_id) == reverted
+
+
+async def test_static_review_rejects_redirected_preservation_and_oauth_transitions(
+    static_update: tuple[DownstreamSetupService, PrepareDownstreamSetup],
+) -> None:
+    setup, request = static_update
+    pending = await setup.prepare(request)
+    assert isinstance(pending, PendingDownstreamSetup)
+    original = await setup.browser_review(pending.setup_id)
+    assert isinstance(original, PendingDownstreamUpdate)
+    for invalid in (
+        {"credential_action": "preserve", "authentication": original.current_authentication},
+        {"credential_action": "preserve", "endpoint_url": original.endpoint_url},
+        {"authentication": OAuthAuthentication(auth_type="oauth", authorization_mode="shared")},
+        {"authentication": OAuthAuthentication(auth_type="oauth", authorization_mode="personal")},
+    ):
+        correction = _correction().model_copy(update=invalid)
+        assert await setup.reprepare(pending.setup_id, correction) == SetupFailure("ineligible")
+    assert await setup.browser_review(pending.setup_id) == original

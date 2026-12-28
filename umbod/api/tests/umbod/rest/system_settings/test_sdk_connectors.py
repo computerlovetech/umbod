@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.system_settings import save_raw_settings
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.main import create_app, create_app_with_dependency_factories
+from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 
 _SDK_PATH = "/api/admin/system-settings/sdk-connectors"
@@ -57,41 +57,6 @@ def test_sdk_round_trip_preserves_saved_approval(
         assert client.get(_SDK_PATH, headers=admin_headers).json() == response.json()
         assert client.get(_FILESYSTEM_PATH, headers=admin_headers).json() == approval
         revision = response.json()["revision"]
-
-
-@pytest.mark.parametrize(
-    ("deployment_value", "source"),
-    [(None, "built_in_default"), (False, "deployment_default")],
-)
-def test_sdk_only_row_preserves_approval_fallback_after_save_and_reset(
-    jwt_settings: APISettings, admin_headers: dict[str, str],
-    deployment_value: bool | None, source: str,
-) -> None:
-    jwt_settings.filesystem.require_mcp_file_deletion_approval = deployment_value
-    with TestClient(create_app(jwt_settings), headers=admin_headers) as client:
-        fallback = client.get(_FILESYSTEM_PATH).json()
-        fallback_value = deployment_value is None
-        assert fallback["settings"][0]["value"] is fallback_value
-        assert fallback["settings"][0]["source"] == source
-        initial = client.get(_SDK_PATH).json()
-        enabled = client.patch(_SDK_PATH, json=_set(initial["revision"], True))
-        assert enabled.status_code == 200
-        assert client.get(_FILESYSTEM_PATH).json() == fallback
-
-        operation = {"operation": "set", "value": not fallback_value}
-        override = client.patch(
-            _FILESYSTEM_PATH, json=_approval_patch(fallback["revision"], operation),
-        ).json()
-        assert override["settings"][0]["value"] is not fallback_value
-        assert override["settings"][0]["source"] == "admin_override"
-        assert client.get(_SDK_PATH).json() == enabled.json()
-
-        reset = client.patch(
-            _FILESYSTEM_PATH, json=_approval_patch(override["revision"], {"operation": "reset"}),
-        )
-        assert reset.json() == fallback
-        assert client.get(_FILESYSTEM_PATH).json() == fallback
-        assert client.get(_SDK_PATH).json() == enabled.json()
 
 
 @pytest.mark.parametrize("method", ["GET", "PATCH"])

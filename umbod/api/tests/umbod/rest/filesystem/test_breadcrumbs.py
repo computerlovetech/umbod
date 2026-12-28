@@ -22,9 +22,6 @@ def test_breadcrumbs_return_minimal_ordered_items_and_no_store(filesystem_http: 
         "items": [{key: node[key] for key in ("id", "name", "kind")} for node in (root, directory)],
         "complete": True,
     }
-    assert client.get(f"{BASE}/nodes/{root['id']}/breadcrumbs").json() == {
-        "items": [{"id": root["id"], "name": root["name"], "kind": "directory"}], "complete": True,
-    }
 
 
 def test_namespace_breadcrumbs_do_not_expose_structural_root(filesystem_http: FilesystemHttp) -> None:

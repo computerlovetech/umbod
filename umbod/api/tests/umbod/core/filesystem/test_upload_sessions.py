@@ -96,13 +96,15 @@ async def test_begin_and_transfer_are_invisible_until_atomic_completion(uploads:
 async def test_begin_does_not_reserve_name_and_collision_preserves_completed_bytes(uploads: UploadContext) -> None:
     first = await uploads.service.begin(caller(), uploads.content.root_id, "same", metadata(), 1)
     second = await uploads.service.begin(caller(), uploads.content.root_id, "same", metadata(), 1)
-    for upload in (first, second):
-        await uploads.service.put(caller(), upload.id, "application/octet-stream", stream(b"x"))
+    await uploads.service.put(caller(), first.id, "application/octet-stream", stream(b"x"))
+    await uploads.service.put(caller(), second.id, "application/octet-stream", stream(b"y"))
     result = await uploads.service.complete(caller(), first.id)
     with pytest.raises(NameCollision):
         await uploads.service.complete(caller(), second.id)
     assert [node.id for node in await uploads.content.namespace.list_children(uploads.content.root_id)] == [result.node.id]
     assert (await uploads.service.get(caller(), second.id)).progress.status == "uploaded"
+    download = await uploads.content.service.open_download(caller(), result.node.id)
+    assert b"".join([chunk async for chunk in download.data]) == b"x"
 
 
 @pytest.mark.asyncio

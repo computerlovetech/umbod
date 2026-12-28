@@ -25,6 +25,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from tests.support.telemetry_authentication import TELEMETRY_OWNER, authorize_telemetry_token
+from tests.umbod.rest.telemetry.protobuf_exports import tool_called_export
 from umbod.config import AppConfig, OtlpReceiverConfig
 from umbod.core.personal_access_tokens import TokenOwner
 from umbod.rest.authentication.access_tokens import AccessTokenUnavailable, get_access_token_verifier
@@ -33,7 +34,6 @@ from umbod.core.telemetry.analytics import (
     ArchivedLogWriteBatch,
     ArchivedSignalBatch,
     LogAppendBatch,
-    LogDimension,
     LogWriteBatch,
     OwnedLog,
     analytics_owner_id,
@@ -128,18 +128,7 @@ def client(
 
 def export_request(signal: TelemetrySignal) -> Message:
     if signal == TelemetrySignal.LOGS:
-        request = ExportLogsServiceRequest()
-        resource = request.resource_logs.add()
-        resource.resource.attributes.add(
-            key="service.name"
-        ).value.string_value = "coding-agent"
-        record = resource.scope_logs.add().log_records.add(
-            severity_text="INFO", event_name="tool.called"
-        )
-        record.body.string_value = "private telemetry payload"
-        record.attributes.add(key="session.id").value.string_value = "session-1"
-        record.attributes.add(key="tool.name").value.string_value = "read-file"
-        return request
+        return tool_called_export()
     if signal == TelemetrySignal.METRICS:
         request = ExportMetricsServiceRequest()
         request.resource_metrics.add().scope_metrics.add().metrics.add(
@@ -204,7 +193,12 @@ def test_all_signals_accept_binary_exports_and_return_decodable_empty_success(
     assert len(sink.batches) == 1
     assert sink.batches[0].signal == signal
     assert sink.batches[0].item_count == 1
-    assert len(writer.batches) == (1 if signal == TelemetrySignal.LOGS else 0)
+    if signal == TelemetrySignal.LOGS:
+        batch, = writer.batches
+        assert isinstance(batch, LogWriteBatch)
+        assert len(batch.records) == 1
+    else:
+        assert not writer.batches
     assert not writer.signals
 
 
@@ -430,30 +424,6 @@ def test_analytics_failure_returns_safe_binary_unavailable(
         )
     assert_binary_error(response, 503, 14, "Telemetry analytics is unavailable")
     assert len(sink.batches) == 1
-
-
-def test_binary_logs_are_normalized_into_analytics_dimensions(
-    client: TestClient, writer: RecordingAnalyticsWriter
-) -> None:
-    response = client.post(
-        "/v1/logs",
-        content=export_request(TelemetrySignal.LOGS).SerializeToString(),
-        headers=headers(),
-    )
-    assert response.status_code == 200
-    assert len(writer.batches) == 1
-    assert isinstance(writer.batches[0], LogWriteBatch)
-    assert len(writer.batches[0].records) == 1
-    assert {
-        group.dimension: group.value.value
-        for group in writer.batches[0].records[0].dimensions
-    } == {
-        LogDimension.SOURCE: "coding-agent",
-        LogDimension.EVENT_NAME: "tool.called",
-        LogDimension.SESSION_ID: "session-1",
-        LogDimension.TOOL_NAME: "read-file",
-        LogDimension.SEVERITY: "INFO",
-    }
 
 
 @pytest.mark.parametrize("signal", list(TelemetrySignal))

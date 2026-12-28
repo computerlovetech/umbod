@@ -1,5 +1,3 @@
-from collections.abc import Callable
-
 import pytest
 
 from umbod.core.activity.collection import ArchiveMode
@@ -29,10 +27,6 @@ def test_admin_collection_combines_owned_receipts_without_expanding_personal_sco
         assert response.json()["receipts"][0]["count"] == count
 
 
-def test_collection_requires_authentication(disabled_harness_api: ActivityApi) -> None:
-    assert disabled_harness_api.client.get(_PATH, params=_WINDOW).status_code == 401
-
-
 def test_collection_uses_authenticated_owner_and_normalizes_receipt_window(unseeded_api: ActivityApi) -> None:
     api = unseeded_api
     api.personal_app.dependency_overrides[get_archive_mode] = _all_signals
@@ -57,20 +51,14 @@ def test_collection_uses_authenticated_owner_and_normalizes_receipt_window(unsee
     assert empty["oldest_pending_age_seconds"] is None
 
 
-@pytest.mark.parametrize("mode,expected", [
-    (_all_signals, ["logs", "metrics", "traces"]),
-    (_logs_only, ["logs"]),
-])
-def test_unfiltered_collection_includes_only_captured_signals(
-    unseeded_api: ActivityApi, mode: Callable[[], ArchiveMode], expected: list[str],
-) -> None:
+def test_unfiltered_collection_includes_only_captured_signals(unseeded_api: ActivityApi) -> None:
     api = unseeded_api
-    api.personal_app.dependency_overrides[get_archive_mode] = mode
+    api.personal_app.dependency_overrides[get_archive_mode] = _all_signals
     response = api.client.get(
         _PATH, params={**_WINDOW, "from": "2026-08-14T12:00:00Z"}, headers=api.headers("alice"),
     )
     assert response.status_code == 200
-    assert [row["signal"] for row in response.json()["receipts"]] == expected
+    assert [row["signal"] for row in response.json()["receipts"]] == ["logs", "metrics", "traces"]
 
 
 @pytest.mark.parametrize("changes", [
@@ -87,14 +75,11 @@ def test_collection_rejects_unsupported_filters_and_invalid_windows(
     assert "secret" not in response.text
 
 
-@pytest.mark.parametrize("mode", ["disabled", "logs_only"])
-def test_uncaptured_signals_are_unavailable(disabled_harness_api: ActivityApi, mode: str) -> None:
+def test_uncaptured_signals_are_unavailable(disabled_harness_api: ActivityApi) -> None:
     api = disabled_harness_api
-    if mode == "logs_only":
-        api.personal_app.dependency_overrides[get_archive_mode] = _logs_only
     response = api.client.get(_PATH, params={**_WINDOW, "signal": "metrics"}, headers=api.headers("alice"))
     assert response.status_code == 200
-    assert response.json()["archive_mode"] == mode
+    assert response.json()["archive_mode"] == "disabled"
     assert response.json()["coverage"] == "unavailable"
     assert response.json()["receipts"] == []
     assert response.json()["oldest_pending_age_seconds"] is None

@@ -193,14 +193,13 @@ def test_invalid_selected_forwarded_token_does_not_fall_back_to_bearer(
     _assert_unauthorized(client, subtests, headers, (*_PROTECTED_PATHS, "/api/probe", "/api/me/docs"))
 
 
-@pytest.mark.parametrize("profile", [{}, {"email": None}, {"email": 123}])
 @pytest.mark.parametrize("header", ["Authorization", "X-Auth-Request-Access-Token"])
 def test_verified_production_profile_without_email(
-    client: TestClient, signing_key: rsa.RSAPrivateKey, profile: dict[str, object], header: str
+    client: TestClient, signing_key: rsa.RSAPrivateKey, header: str
 ) -> None:
     claims = {
         "iss": "https://identity.example.com/", "aud": "umbod-api", "sub": "admin-123",
-        "groups": ["umbod-admins"], "exp": int(time()) + 600, **profile,
+        "groups": ["umbod-admins"], "exp": int(time()) + 600,
     }
     token = jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": "trusted-key"})
     response = client.get("/api/me/profile", headers={header: "Bearer " + token})

@@ -102,3 +102,17 @@ async def test_all_stale_policies_reported_without_persisting_other_changes_or_e
         ConnectorInvocationPolicyKey(key.kind, key.connector_id, name) for name in ("activation", "fresh", "first", "second")
     ))
     assert [item.revision if item else 0 for item in policies] == [0, 0, 1, 1]
+
+
+async def test_enabling_another_tool_preserves_omitted_activations(
+    database: Database, mutation: CapabilityMutation,
+) -> None:
+    key = ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id="connector")
+    activations = await create_capability_activation_store(database)
+    for name in ("lookup", "echo"):
+        await mutation.apply_and_read(
+            key, (_enable(name),), policy_revisions(key.kind, key.connector_id),
+            "not_required", publish_tool_events=True,
+        )
+        assert await activations.get_status(CapabilityRef(key.kind, key.connector_id, "tool", name)) == ActivationStatus.ENABLED
+    assert await activations.get_status(CapabilityRef(key.kind, key.connector_id, "tool", "lookup")) == ActivationStatus.ENABLED

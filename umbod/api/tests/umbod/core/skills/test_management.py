@@ -5,13 +5,17 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ConfigDict, Field
 
+from tests.support.skill_snapshot_persistence import skill_source_definition
+from umbod.core.persistence import Database
 from umbod.core.skills.configuration import (
+    ConfiguredSkillSource,
     GitHubSourceConfig,
     GitHubSourceDefinition,
     SkillSourceConfigurationFailure,
     SkillSourceVersionConflict,
 )
-from umbod.core.skills.management import SourceManagement
+from umbod.core.skills.management import SourceManagement, validate_source
+from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 from umbod.core.skills.source_types import (
     GITHUB_SOURCE,
     SKILL_SOURCE_TYPES,
@@ -177,6 +181,25 @@ async def test_stale_version_skips_access_and_write() -> None:
     assert result == SkillSourceVersionConflict(current_configuration_version=1)
     assert checker.checked == []
     assert store.writes == [original]
+
+
+@pytest.mark.asyncio
+async def test_replacement_does_not_overwrite_a_change_during_access_verification(database: Database) -> None:
+    store = DatabaseSkillSourceConfigurationStore(database)
+    original = await store.create(skill_source_definition("main"))
+    assert isinstance(original, ConfiguredSkillSource)
+    winner = skill_source_definition("winner")
+
+    class ConcurrentWriter:
+        async def verify_access(self, config: GitHubSourceConfig) -> Literal[True]:
+            await DatabaseSkillSourceConfigurationStore(database).replace(original.id, 1, winner)
+            return True
+
+    management = SourceManagement(store, ConcurrentWriter(), validate_source)
+    result = await management.replace(original.id, 1, skill_source_definition("loser"))
+
+    assert result == SkillSourceVersionConflict(current_configuration_version=2)
+    assert await store.get(original.id) == ConfiguredSkillSource(id=original.id, source=winner, configuration_version=2)
 
 
 @pytest.mark.asyncio

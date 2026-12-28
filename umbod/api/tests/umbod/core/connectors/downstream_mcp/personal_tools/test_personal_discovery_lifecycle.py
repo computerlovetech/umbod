@@ -30,6 +30,7 @@ async def test_refresh_projection_tracks_every_transition_and_preparing_deadline
         await refresh_store.release(command(runtime_case))
     elif phase != "preparing":
         await refresh_store.exchange(command(runtime_case))
+        assert await read_available(runtime_case.bundle, runtime_case.query) == ()
         if phase in ("refresh_uncertain", "refresh_denied"):
             await refresh_store.fail(FailPersonalRefresh(**command(runtime_case).model_dump(), reason=phase))
         elif phase == "complete":
@@ -82,3 +83,11 @@ async def test_projection_write_failure_rolls_back_connection_and_inventory_avai
         await store.set_enabled(SetPersonalConnectionEnabled(key=runtime_case.query.key, enabled=False))
     assert await runtime_case.bundle.personal_connections.get(runtime_case.query.key) == connection
     assert await read_available(runtime_case.bundle, runtime_case.query) == previous
+
+
+@pytest.mark.asyncio
+async def test_expired_grant_hides_private_inventory(runtime_case: RuntimeCase) -> None:
+    command = await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
+    assert len(await read_available(runtime_case.bundle, runtime_case.query)) == 1
+    expired = runtime_case.query.model_copy(update={"now": command.binding.inventory_expires_at})
+    assert await read_available(runtime_case.bundle, expired) == ()

@@ -1,6 +1,6 @@
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Never
 from uuid import uuid4
@@ -11,7 +11,10 @@ from fastapi.testclient import TestClient
 
 from tests.support.application_failures import CapturingApplicationFailures
 from tests.support.personal_oauth_setup import SuccessfulSetupProvider, enable_api_setup, install_setup_provider
-from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_oauth_routes import OAuthApi, oauth_api as oauth_api
+from tests.umbod.rest.connectors.downstream_mcp.personal_connections.connection_http import create_connector
+from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_oauth_routes import (
+    OAuthApi, oauth_api as oauth_api, unseeded_oauth_api as unseeded_oauth_api,
+)
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_oauth_diagnostics import discovery_responses, response
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.setup import DiscoveredPersonalOAuthSetupProvider
@@ -145,7 +148,6 @@ def test_issuer_mismatch_discovery_does_not_approve_issuer_scopes_or_publication
     assert body["setup"]["state"]["discovery"]["issuer_url"] == "https://issuer.example"
     assert body["policy"]["client"] == settings["client"]
     assert body["policy"]["requested_scopes"] == ["read"]
-    assert len(api.provider.discoveries) == len(api.provider.validations) == 1
     assert client.post(f'/api/admin/connectors/downstream_mcp/{body["connector"]["connector_id"]}/publish').status_code == 409
 
 
@@ -177,10 +179,16 @@ def test_provider_initialization_failure_after_commit_requires_refresh_without_r
     assert attempts == ["open"]
 
 
+@pytest.fixture
+def created_oauth_api(unseeded_oauth_api: OAuthApi) -> OAuthApi:
+    api = unseeded_oauth_api
+    return replace(api, connector_id=create_connector(api.client, api.admin_headers, "oauth-personal"))
+
+
 def test_explicit_check_provider_initialization_failure_is_private_and_reported_once(
-    oauth_api: OAuthApi, caplog: pytest.LogCaptureFixture,
+    created_oauth_api: OAuthApi, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    admin = next(route.app for route in oauth_api.app.routes if getattr(route, "path", "") == "/api/admin")
+    admin = next(route.app for route in created_oauth_api.app.routes if getattr(route, "path", "") == "/api/admin")
     captured = CapturingApplicationFailures()
     admin.dependency_overrides[get_oauth_application_failures]().connect("test.setup.capture", captured.send)
 
@@ -191,16 +199,16 @@ def test_explicit_check_provider_initialization_failure_is_private_and_reported_
         return fail
 
     admin.dependency_overrides[get_setup_provider] = unavailable
-    url = f"/api/admin/connectors/mcp/{oauth_api.connector_id}/personal-oauth"
-    revision = oauth_api.client.get(url, headers=oauth_api.admin_headers).json()["setup"]["revision"]
-    result = oauth_api.client.post(url + "/check", headers=oauth_api.admin_headers, json={"expected_revision": revision})
+    url = f"/api/admin/connectors/mcp/{created_oauth_api.connector_id}/personal-oauth"
+    revision = created_oauth_api.client.get(url, headers=created_oauth_api.admin_headers).json()["setup"]["revision"]
+    result = created_oauth_api.client.post(url + "/check", headers=created_oauth_api.admin_headers, json={"expected_revision": revision})
     assert result.status_code == 500
     assert result.headers["Cache-Control"] == "no-store"
     assert result.json() == {"detail": {"code": "personal_oauth_setup_failed"}}
     event, = captured.events
     attributes = dict(event.attributes)
     assert attributes["operation"] == "validate_setup"
-    assert attributes["connector.id_hash"] == sha256(oauth_api.connector_id.encode()).hexdigest()
+    assert attributes["connector.id_hash"] == sha256(created_oauth_api.connector_id.encode()).hexdigest()
     assert attributes["oauth.stage"] == "discovery"
     assert attributes["oauth.reason"] == "unexpected_failure"
     assert "sentinel-token" not in repr(event) + caplog.text + result.text
@@ -308,18 +316,18 @@ def test_setup_is_admin_only_and_not_mounted_on_personal_api(oauth_api: OAuthApi
     assert oauth_api.client.get(personal, headers={"X-Access": "alice"}).status_code == 404
 
 
-def test_real_provider_validation_checks_metadata_without_registration_or_warning(oauth_api: OAuthApi, caplog: pytest.LogCaptureFixture) -> None:
+def test_real_provider_validation_checks_metadata_without_registration_or_warning(created_oauth_api: OAuthApi, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING)
-    admin = next(route.app for route in oauth_api.app.routes if getattr(route, "path", "") == "/api/admin")
+    admin = next(route.app for route in created_oauth_api.app.routes if getattr(route, "path", "") == "/api/admin")
     transport = InMemoryOAuthHttpTransport(discovery_responses() + [response({"client_id": "sentinel-client", "scope": "candidate.read", "redirect_uris": ["http://localhost:18010/api/oauth/downstream-mcp/callback"], "token_endpoint_auth_method": "none", "grant_types": ["authorization_code"], "response_types": ["code"]}, status=201)])
     provider = DiscoveredPersonalOAuthSetupProvider(CallbackURLPolicy.LOCAL_DEVELOPMENT, transport)
 
     install_setup_provider(admin, provider)
     captured = CapturingApplicationFailures()
     admin.dependency_overrides[get_oauth_application_failures]().connect("test.setup.capture", captured.send)
-    url = f"/api/admin/connectors/mcp/{oauth_api.connector_id}/personal-oauth"
-    revision = oauth_api.client.get(url, headers=oauth_api.admin_headers).json()["setup"]["revision"]
-    result = oauth_api.client.post(url + "/check", headers=oauth_api.admin_headers, json={"expected_revision": revision})
+    url = f"/api/admin/connectors/mcp/{created_oauth_api.connector_id}/personal-oauth"
+    revision = created_oauth_api.client.get(url, headers=created_oauth_api.admin_headers).json()["setup"]["revision"]
+    result = created_oauth_api.client.post(url + "/check", headers=created_oauth_api.admin_headers, json={"expected_revision": revision})
     assert result.status_code == 200
     state = result.json()["setup"]["state"]
     assert state["status"] == "validated"

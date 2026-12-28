@@ -90,6 +90,14 @@ def test_unknown_key_refreshes_are_rate_bounded(key: PyJWK) -> None:
     assert source.fetch_count == 3
 
 
+def test_malformed_provider_keys_are_reported_as_unavailable(
+    malformed_resolver: CachedSigningKeyResolver,
+) -> None:
+    with pytest.raises(JwtVerificationError, match="Profile signing keys unavailable") as error:
+        malformed_resolver.resolve(token("known"))
+    assert "provider-key-secret" not in str(error.value)
+
+
 def test_failed_fetches_have_short_retry_cooldown(key: PyJWK) -> None:
     source = InMemoryKeySetSource((key,))
     source.fail = True

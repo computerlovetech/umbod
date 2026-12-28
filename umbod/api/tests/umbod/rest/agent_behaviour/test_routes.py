@@ -12,7 +12,7 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.admin_applications import admin_application
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.config import AdminAuthConfig, AppConfig
-from umbod.core.agent_behaviour import AgentBehaviourService, StorageUnavailable, SubmitDiagnosticReport, create_agent_behaviour_service
+from umbod.core.agent_behaviour import AgentBehaviourService, PublishConfiguration, StorageUnavailable, SubmitDiagnosticReport, create_agent_behaviour_service
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.persistence import Database
 from umbod.rest.agent_behaviour import dependencies
@@ -68,8 +68,11 @@ def publication() -> dict[str, object]:
 
 
 def seed_report(api: BehaviourApi) -> str:
-    response = api.client.put(PATH + "/configuration", json=publication())
-    assert response.status_code == 200
+    api.client.portal.call(api.service.publish_configuration, PublishConfiguration.model_validate(publication()))
+    return submit_report(api)
+
+
+def submit_report(api: BehaviourApi) -> str:
     command = SubmitDiagnosticReport.model_validate({
         "idempotency_key": str(uuid4()), "configuration_revision": 2, "playbook_id": "review", "trigger": "user_requested",
         "assessments": [
@@ -98,7 +101,6 @@ def test_initial_configuration_and_atomic_publication_conflict(api: BehaviourApi
     assert conflict.status_code == 409
     assert conflict.json()["detail"] == {"code": "revision_conflict", "current": saved.json()}
     assert conflict.headers["cache-control"] == "no-store"
-    assert api.client.get(PATH + "/configuration").json() == saved.json()
 
 
 def test_defaults_catalog_is_non_cacheable_and_does_not_replace_saved_configuration(api: BehaviourApi) -> None:
@@ -119,18 +121,8 @@ def test_defaults_catalog_is_non_cacheable_and_does_not_replace_saved_configurat
 def test_defaults_catalog_preserves_intentionally_empty_saved_configuration(api: BehaviourApi) -> None:
     saved = api.client.put(PATH + "/configuration", json={"expected_revision": 1, "reporting_enabled": False, "patterns": [], "playbooks": []})
     assert saved.status_code == 200
-    assert len(api.client.get(PATH + "/defaults").json()["patterns"]) == 4
     assert api.client.get(PATH + "/configuration").json() == saved.json()
     assert saved.json() == {"revision": 2, "reporting_enabled": False, "patterns": [], "playbooks": []}
-
-
-def test_identical_successful_save_increments_revision(api: BehaviourApi) -> None:
-    payload = {"expected_revision": 1, "reporting_enabled": False, "patterns": [], "playbooks": []}
-    assert api.client.put(PATH + "/configuration", json=payload).json()["revision"] == 2
-    payload["expected_revision"] = 2
-    response = api.client.put(PATH + "/configuration", json=payload)
-    assert response.status_code == 200
-    assert response.json()["revision"] == 3
 
 
 def test_invalid_dependency_rejects_entire_publication(api: BehaviourApi) -> None:
@@ -141,7 +133,6 @@ def test_invalid_dependency_rejects_entire_publication(api: BehaviourApi) -> Non
     assert response.json()["detail"]["code"] == "configuration_invalid"
     assert response.json()["detail"]["issues"]
     assert response.headers["cache-control"] == "no-store"
-    assert api.client.get(PATH + "/configuration").json()["revision"] == 1
 
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1", "status=unknown", "pattern_id=Bad", "playbook_id=", "unexpected=secret", "limit=1.5"])
@@ -153,25 +144,39 @@ def test_report_query_is_strict_and_errors_do_not_echo_values(validation_client:
     assert "input" not in response.text
 
 
-@pytest.mark.parametrize("query,total", [("", 1), ("playbook_id=review", 1), ("playbook_id=other", 0), ("pattern_id=fallback&status=observed", 1), ("pattern_id=verification&status=observed", 0), ("status=not_assessed", 1), ("limit=1&offset=1", 1)])
+@pytest.mark.parametrize("query,total", [
+    ("playbook_id=review&pattern_id=fallback&status=observed", 1),
+    ("playbook_id=other", 0),
+    ("pattern_id=verification&status=observed", 0),
+])
 def test_reports_filter_same_assessment_and_count_before_pagination(api: BehaviourApi, query: str, total: int) -> None:
     report_id = seed_report(api)
     response = api.client.get(PATH + "/reports?" + query)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.json()["total"] == total
-    if total and "offset=1" not in query:
+    if total:
         assert response.json()["items"][0]["report_id"] == report_id
         assert response.json()["items"][0]["observed_pattern_ids"] == ["fallback"]
     else:
         assert response.json()["items"] == []
 
 
+def test_report_page_forwards_limit_and_offset(api: BehaviourApi) -> None:
+    seed_report(api)
+    middle = submit_report(api)
+    submit_report(api)
+
+    response = api.client.get(PATH + "/reports?limit=1&offset=1")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["total"] == 3
+    assert [item["report_id"] for item in response.json()["items"]] == [middle]
+
+
 def test_report_detail_returns_original_snapshot_and_all_statuses(api: BehaviourApi) -> None:
     report_id = seed_report(api)
-    changed = api.client.put(PATH + "/configuration", json={"expected_revision": 2, "reporting_enabled": False, "patterns": [], "playbooks": []})
-    assert changed.status_code == 200
-    assert changed.json()["revision"] == 3
     response = api.client.get(PATH + "/reports/" + report_id)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"

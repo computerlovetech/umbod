@@ -6,7 +6,17 @@ import pytest
 from pydantic import ValidationError
 
 from umbod.rest.install import resources
-from umbod.rest.install.resources import BundledInstallerSourceReader
+from umbod.rest.install.resources import BundledInstallerSourceReader, BundledPackageResourceReader
+
+
+def test_bundled_package_resources_match_canonical_skills_and_license() -> None:
+    root = Path(__file__).resolve().parents[6]
+    skills = root / "skills/integrations"
+    bundled = BundledPackageResourceReader().read()
+    assert bundled.run_diagnostics_skill.encode() == (skills / "run-diagnostics/SKILL.md").read_bytes()
+    assert bundled.create_sdk_connector_skill.encode() == (skills / "create-sdk-connector/SKILL.md").read_bytes()
+    assert "umbod://admin/sdk-connectors/authoring" in bundled.create_sdk_connector_skill
+    assert bundled.license_text.encode() == (root / "LICENSE").read_bytes()
 
 
 @pytest.mark.parametrize(

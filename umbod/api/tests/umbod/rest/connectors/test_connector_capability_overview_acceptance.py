@@ -153,15 +153,3 @@ def test_exposure_requires_existing_target(downstream: tuple[TestClient, str], k
     url = f"/api/admin/connectors/{kind}/missing/capabilities?include=exposure"
     assert client.get(url).status_code == 404
     assert client.patch(url, json={"operations": [_exposure(0, _DIRECT)]}).status_code == 404
-
-
-def test_downstream_exposure_does_not_require_tool_inventory(downstream: tuple[TestClient, str]) -> None:
-    client, connector_id = downstream
-    capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
-    url = f"{capabilities}?include=exposure"
-    register_group(client, "team")
-    policy = {"mode": "direct", "groups": {"team": {"mode": "code_mode"}}}
-    saved = client.patch(url, json={"operations": [_exposure(0, policy)]})
-    assert saved.status_code == 200
-    assert saved.json()["exposure"] == {"revision": 1, "policy": policy}
-    assert client.get(url).json() == saved.json()

@@ -86,11 +86,27 @@ async def test_replacement_changes_selected_type_only_and_empty_clear_preserves_
     ))
     assert cleared.grants == ()
     remaining = await context.policies.list_grants(context.node.id)
+    assert len(remaining) == len(protected) + 1
     assert all(grant in remaining for grant in protected)
     other_type = PrincipalType.GROUP if selected_type == "user" else PrincipalType.USER
     other = next(grant for grant in remaining if grant.principal.type == other_type and grant.principal.id in ("team", " recipient ") and grant.principal.issuer == "issuer")
     assert other.permissions == (set(group.permissions) if selected_type == "user" else {Permission.READ})
     assert await context.namespace.get_node(context.node.id) == context.node
+
+
+@pytest.mark.asyncio
+async def test_user_replacement_stores_exact_observed_subject_and_scope(user_context: UserContext) -> None:
+    context = user_context
+    identifier = await observe(context.directory, "issuer", "bob")
+    before = await context.service.inspect(caller(), context.node.id, USER_SCOPE)
+    await context.service.replace(caller(), context.node.id, ReplaceNodePolicy(
+        recipient_type="user", expected_revision=before.revision,
+        grants=(user_command(identifier, Permission.DISCOVER, Permission.SHARE),),
+    ))
+    assert await context.policies.list_grants(context.node.id) == [AccessGrant(
+        node_id=context.node.id, principal=Principal(type=PrincipalType.USER, issuer="issuer", id="bob"),
+        permissions={Permission.DISCOVER, Permission.SHARE}, recursive=True,
+    )]
 
 
 @pytest.mark.asyncio
@@ -104,7 +120,14 @@ async def test_user_replacement_reports_and_rejects_known_protected_collisions(
         node_id=context.node.id, principal=Principal(type=PrincipalType.USER, issuer="issuer", id="recipient"),
         permissions=permissions, recursive=recursive,
     )
-    await context.policies.add_grant(grant)
+    protected = [grant]
+    for issuer, subject in (("foreign", "recipient"), ("issuer", "unobserved")):
+        protected.append(AccessGrant(
+            node_id=context.node.id, principal=Principal(type=PrincipalType.USER, issuer=issuer, id=subject),
+            permissions={Permission.READ}, recursive=False,
+        ))
+    for entry in protected:
+        await context.policies.add_grant(entry)
     view = await context.service.inspect(caller(), context.node.id, USER_SCOPE)
     assert view.grants == ()
     assert view.blocked_recipients == (UserSharingTarget(type="user", user_id=identifier),)
@@ -115,7 +138,9 @@ async def test_user_replacement_reports_and_rejects_known_protected_collisions(
     await context.service.replace(caller(), context.node.id, ReplaceNodePolicy(
         recipient_type="user", expected_revision=view.revision, grants=(),
     ))
-    assert await context.policies.list_grants(context.node.id) == [grant]
+    remaining = await context.policies.list_grants(context.node.id)
+    assert len(remaining) == len(protected)
+    assert all(entry in remaining for entry in protected)
 
 
 @pytest.mark.asyncio

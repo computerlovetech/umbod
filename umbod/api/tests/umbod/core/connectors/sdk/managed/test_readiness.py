@@ -4,10 +4,17 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from tests.support.sdk_inventory import http_inventory, tool_capabilities
+from tests.support.sdk_configuration import allow_commit, ready_snapshot
+from tests.support.sdk_revision_application import AUTHOR, CANDIDATE_SOURCE, RevisionApplyScenario, RevisionTestRuntime
+from umbod.core.connectors.sdk.managed import ManagedConnectorReceipt
+from umbod.core.connectors.sdk.managed.binding_batch import BindingBatch, BindingBatchService
+from umbod.core.connectors.sdk.managed.factory import create_managed_sdk_administration, create_target_readiness
+from umbod.core.connectors.sdk.managed.http_authentication import BearerSdkHttp
+from umbod.core.persistence import Database, TransactionMode
 from umbod.core.connectors.sdk.contracts import SdkManifest, PreparedSdkConnector
 from umbod.core.connectors.sdk.draft_validation.models import validated_manifest_snapshot
 from umbod.core.connectors.sdk.managed.configuration_schema import inactive_connector_snapshot
@@ -337,3 +344,40 @@ async def test_proposed_check_rejects_a_stale_revision_before_runtime_validation
     with pytest.raises(StaleConfiguration):
         await scenario.service().check_proposed(scenario.connector_id, uuid4(), SavedConfiguration({}))
     assert scenario.checks == []
+
+
+@pytest.mark.asyncio
+async def test_mixed_candidate_checks_only_settings_once_and_isolates_runtime_mutation(catalog_database: Database) -> None:
+    runtime = RevisionTestRuntime()
+    manifest = runtime.manifests[CANDIDATE_SOURCE]
+    runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update={"http_targets": {"issues": "Issues"}})
+    scenario = RevisionApplyScenario(catalog_database, runtime)
+    draft = await scenario.drafts.create(AUTHOR, CANDIDATE_SOURCE)
+    receipt = await scenario.submission.submit(AUTHOR, draft.draft_id, draft.revision_id)
+    assert isinstance(receipt, ManagedConnectorReceipt)
+    connector = receipt.connector_id
+    current = await scenario.catalog.read_configuration(connector)
+    bearer = BearerSdkHttp(authentication_type="bearer", origin="https://api.example.test", bearer_token=SecretStr("private"))
+    command = BindingBatch(
+        connector, draft.revision_id, current.revision, {"workspace": "original"}, {"issues": bearer}, {},
+        frozenset({"expected_active_revision_id", "expected_revision", "configuration", "http_targets", "expected_http_versions"}),
+    )
+    service = BindingBatchService(scenario.http, "review-key", create_target_readiness(catalog_database, scenario.http))
+    administration = await create_managed_sdk_administration(catalog_database, runtime, scenario.http, supported_deployment=True)
+
+    async def mutate_input() -> None:
+        assert runtime.checked == [{"workspace": "original"}]
+        runtime.checked[0]["workspace"] = "mutated by runtime"
+
+    runtime.after_check = mutate_input
+    async with catalog_database.read_session() as session:
+        target = await service.prepare_in_session(session, command, interaction_id=uuid4(), issuer="issuer", subject="subject")
+        prepared = await service.stage_in_session(session, target, command)
+
+    checked = await service.validate(prepared, administration.check_settings)
+    async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await service.apply_in_session(session, prepared, checked, guard=allow_commit)
+
+    assert runtime.checked == [{"workspace": "mutated by runtime"}]
+    assert (await ready_snapshot(catalog_database, connector)).values == {"workspace": "original"}
+    assert "issues" in (await scenario.http.read(connector)).configured

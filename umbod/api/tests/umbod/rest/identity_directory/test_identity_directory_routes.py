@@ -197,6 +197,7 @@ def test_invalid_profile_falls_back_without_losing_discovery(
 ) -> None:
     request_headers = headers(
         signing_key,
+        permissions=["access"],
         name="Access Name",
         email="access@example.test",
         email_verified=False,
@@ -216,6 +217,10 @@ def test_invalid_profile_falls_back_without_losing_discovery(
         "access@example.test",
         "unverified",
     )
+    groups = client.get(
+        "/api/admin/identity-directory/groups", headers=headers(signing_key)
+    ).json()["groups"]
+    assert [group["value"] for group in groups] == ["access"]
 
 
 def test_local_simulation_is_accepted_but_not_persisted() -> None:

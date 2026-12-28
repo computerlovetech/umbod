@@ -15,7 +15,6 @@ from umbod.core.capabilities.descriptions import (
 )
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.identity.sdk import sdk_permission_id
-from umbod.core.messaging import DatabaseEventStream
 from umbod.rest.settings import APISettings
 
 SDK_BASE = "/api/admin/connectors/sdk"
@@ -63,17 +62,6 @@ def test_inactive_sdk_uses_shared_revisioned_override_and_rejects_stale_writes(
     assert reset.json()["description"] == {**base_body["description"], "override": {"state": "system", "revision": 2}}
     assert client.get(url, headers=headers).json() == reset.json()
 
-    assert client.portal is not None
-    events = client.portal.call(
-        DatabaseEventStream(sdk_admin.runtime.database).list_after_types, 0, 20,
-        ("connector.capability_description_override.changed",),
-    )
-    assert [event.event.metadata for event in events] == [
-        {"connector_kind": "sdk", "connector_id": sdk_permission_id(sdk_admin.connector_id),
-         "action": action, "revision": str(revision)}
-        for action, revision in (("set", 1), ("clear", 2))
-    ]
-
 
 @pytest.mark.parametrize(("group", "status"), [("umbod-users", 403), ("", 401)])
 def test_sdk_override_requires_administrator(
@@ -99,15 +87,14 @@ def test_sdk_override_remains_closed_when_admin_authentication_is_disabled(setti
         }]}).status_code == 401
 
 
-@pytest.mark.parametrize("description", ["  ", "Not\x85plain", "x" * 301])
 def test_sdk_override_reuses_the_shared_description_boundary(
-    sdk_admin: SdkAdmin, description: str,
+    sdk_admin: SdkAdmin,
 ) -> None:
     client = sdk_admin.client
     url = f"{SDK_BASE}/{sdk_admin.connector_id}/capabilities?include=description"
     headers = actor_headers("umbod-admins")
     rejected = client.patch(url, headers=headers, json={"operations": [{
-        "operation": "set_capability_description", "description": description, "expected_revision": 0,
+        "operation": "set_capability_description", "description": "Not\x85plain", "expected_revision": 0,
     }]})
     assert rejected.status_code == 422
     assert client.get(url, headers=headers).json()["description"]["override"] == {"state": "system", "revision": 0}

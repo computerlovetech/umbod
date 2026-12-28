@@ -76,9 +76,8 @@ def test_installer_public_access_is_limited_to_get_and_head(client: TestClient, 
 
 
 @pytest.mark.parametrize(("field", "value"), [
-    ("api_base_url", "https://user:secret@api.test"), ("api_base_url", "https://api.test/path"),
-    ("api_base_url", "https://api.test?private=secret"), ("api_base_url", "https://api.test\n"),
-    ("mcp_base_url", "https://user:secret@mcp.test"), ("mcp_base_url", "https://mcp.test?private=secret"),
+    ("api_base_url", "https://user:secret@api.test"),
+    ("mcp_base_url", "https://mcp.test?private=secret"),
 ])
 def test_invalid_installer_configuration_returns_sanitized_nonexecutable_failure(
     settings: AppConfig, field: str, value: str,

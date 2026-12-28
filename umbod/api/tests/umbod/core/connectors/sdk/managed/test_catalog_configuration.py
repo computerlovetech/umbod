@@ -31,6 +31,7 @@ def test_unknown_field_result_does_not_capture_submitted_data() -> None:
 @pytest.mark.parametrize(("values", "code", "field_name"), [
     ({}, "required_field", "team"),
     ({"team": 1}, "invalid_type", "team"),
+    ({"team": "demo", "mode": 12}, "invalid_type", "mode"),
     ({"team": ""}, "invalid_length", "team"),
     ({"team": "demo", "mode": "not-a-choice"}, "invalid_choice", "mode"),
     ({"team": "line\nbreak"}, "invalid_value", "team"),

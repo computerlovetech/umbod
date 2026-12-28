@@ -55,15 +55,7 @@ def test_item_shares_and_owner_remain_independent_of_shared_namespace_baseline(
     assert client.get(path, headers=bob).json()["permissions"]["can_write"] is True
     assert client.get(path, headers=bob).json()["permissions"]["can_share"] is False
     initial = client.get(access_path)
-    narrowed = client.put(access_path, params={"recipient_type": "group"}, headers={"If-Match": initial.headers["etag"]}, json={
-        "grants": [{"recipient": {"type": "group", "group_id": "team"}, "permissions": ["discover", "read"]}],
-    })
-    assert narrowed.status_code == 200
-    assert client.get(path, headers=bob).json()["permissions"]["can_write"] is True
-    cleared = client.put(access_path, params={"recipient_type": "group"}, headers={"If-Match": narrowed.headers["etag"]}, json={"grants": []})
-    assert cleared.status_code == 200
-    assert client.get(path, headers=bob).json()["permissions"]["can_write"] is True
-    shared = client.put(access_path, params={"recipient_type": "user"}, headers={"If-Match": cleared.headers["etag"]}, json={
+    shared = client.put(access_path, params={"recipient_type": "user"}, headers={"If-Match": initial.headers["etag"]}, json={
         "grants": [{"recipient": {"type": "user", "user_id": observed_user}, "permissions": ["discover", "read"]}],
     })
     assert shared.status_code == 200

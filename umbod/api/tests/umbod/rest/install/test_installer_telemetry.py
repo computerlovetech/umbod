@@ -12,9 +12,11 @@ from pathlib import Path
 from threading import Thread
 
 import pytest
-from fastapi.testclient import TestClient
 
+from umbod.config import AppConfig
+from umbod.core.harness_plugins.installers import HarnessInstallerService, InstallerConfiguration
 from umbod.core.harness_plugins.rendering import Harness
+from umbod.rest.install.resources import BundledInstallerSourceReader
 
 from .conftest import BashInstallerAssets
 
@@ -764,6 +766,15 @@ def test_bash_telemetry_rechecks_settings_after_plugin_registration(installation
 
 
 @pytest.fixture
+def powershell_source(settings: AppConfig) -> str:
+    configuration = InstallerConfiguration(
+        api_origin=settings.endpoints.api_base_url, endpoint=settings.endpoints.mcp_base_url,
+    )
+    installer = HarnessInstallerService(configuration, BundledInstallerSourceReader())
+    return installer.render("claude-code", "ps1", "")
+
+
+@pytest.fixture
 def powershell(tmp_path: Path) -> list[str]:
     executable = next((path for name in ("pwsh", "pwsh.exe", "powershell.exe") if (path := shutil.which(name))), None)
     if executable:
@@ -776,9 +787,9 @@ def powershell(tmp_path: Path) -> list[str]:
 
 @pytest.mark.parametrize("payload", [PAYLOAD, encode('{"endpoint":null,"token":"' + TOKEN + '"}')], ids=["valid", "invalid"])
 def test_powershell_reads_private_payload_from_script_scope(
-    client: TestClient, tmp_path: Path, powershell: list[str], payload: str,
+    tmp_path: Path, powershell: list[str], powershell_source: str, payload: str,
 ) -> None:
-    source = client.get("/api/install/v1/claude-code/install.ps1").text.replace("\r\n", "\n")
+    source = powershell_source.replace("\r\n", "\n")
     source = source.replace("        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Unsupported platform. Use install.sh on macOS or Linux.' }\n", "")
     source = source.replace("            Update-ClaudeTelemetry $Telemetry $false", r"""            $Original = '{"theme":"dark","env":{"CUSTOM":"value"},"count":1.000000000000000001}'
             $Merged = [UmbodTelemetrySettings]::Merge($Original, $Telemetry)
@@ -805,7 +816,7 @@ def test_powershell_reads_private_payload_from_script_scope(
 @pytest.mark.skipif(os.name != "nt", reason="Windows settings publication requires native ACL and filesystem APIs")
 @pytest.mark.parametrize("existing", [False, True], ids=["new-settings", "existing-settings"])
 def test_windows_publishes_private_claude_settings(
-    client: TestClient, tmp_path: Path, powershell: list[str], existing: bool,
+    tmp_path: Path, powershell: list[str], powershell_source: str, existing: bool,
 ) -> None:
     profile = tmp_path / "profile"
     profile.mkdir()
@@ -813,8 +824,7 @@ def test_windows_publishes_private_claude_settings(
     if existing:
         settings.parent.mkdir()
         settings.write_text('{"theme":"dark","env":{"CUSTOM":"value"}}')
-    source = client.get("/api/install/v1/claude-code/install.ps1").text
-    source = source.replace("[Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)", "$env:USERPROFILE")
+    source = powershell_source.replace("[Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)", "$env:USERPROFILE")
     source = source.replace("            Update-ClaudeTelemetry $Telemetry $false", """            Update-ClaudeTelemetry $Telemetry $false
             Update-ClaudeTelemetry $Telemetry $true
             return""")

@@ -142,7 +142,7 @@ def test_service_returns_none_for_missing_entity() -> None:
 
 ## 7. Test edge cases and bad input
 
-Add tests for **boundaries and failure paths**: empty collections, missing IDs, invalid payloads, duplicate creates, wrong parent resource.
+Test domain edge cases directly in core. Use HTTP to verify how the API accepts input and presents outcomes, not to repeat every input that produces the same outcome.
 
 **Examples:**
 
@@ -186,6 +186,18 @@ def test_store_roundtrips_entity(store_factory: Callable[[], EntityStore]) -> No
 ## 9. Keep test responsibilities at the correct boundary
 
 Search for existing coverage before adding a case. Own business rules and their permutations at the smallest boundary that can detect the failure. At HTTP, MCP, or deployed boundaries, assert what that boundary adds: wire parsing, status or error mapping, authentication, wiring, or cross-process behavior. If two tests would catch the same failure for the same reason, keep the more focused one. If related tests each add a guarantee, preserve that guarantee instead of deleting based on similar assertions.
+
+### When to use FastAPI
+
+Before sending a request, ask: **What failure would a direct call to the core service or REST adapter miss?** If there is none, test directly.
+
+- **Core:** Exercise business rules, domain validation, authorization decisions, state changes, retries and concurrency through public services. Keep the full set of business cases here.
+- **REST without a client:** Test request models, command conversion and error mapping directly when they do not depend on routing, middleware or serialization by FastAPI.
+- **FastAPI:** Verify path, query, header and body binding, request validation, status codes, serialized responses, safe error details, headers and streaming. Check that the route passes the right caller and inputs to the service. Keep full-application coverage for the wiring and security risks in section 5.
+
+When a route test mixes responsibilities, keep the HTTP assertions. Move missing business cases to core before removing redundant checks. Avoid querying storage or calling a service after a request just to recheck a core rule. Keep a state check when it proves a distinct HTTP guarantee, such as a CSRF rejection preventing a write.
+
+### Subprocess boundaries
 
 Do not embed standalone linting or static-analysis rule validation in application pytest tests through subprocess wrappers.
 

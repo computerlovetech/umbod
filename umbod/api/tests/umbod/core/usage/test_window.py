@@ -56,3 +56,26 @@ async def test_ninety_day_window_spanning_ninety_one_dates_includes_empty_partia
     assert summary.daily[-1].date == AS_OF.date()
     assert summary.totals.total == 0
     assert summary.top_tools == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("start_hour", "expected"), [(0, 3), (11, 2)], ids=["daily-rollup", "partial-day"])
+async def test_admin_window_combines_the_same_tool_across_owners(start_hour: int, expected: int) -> None:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        store = DatabaseUsageStore(runtime.database)
+        await store.append_usage(UsageBatch(records=(
+            record(OWNER, AS_OF, UsageKind.TOOL, UsageOutcome.SUCCESS),
+            record(OTHER_OWNER, AS_OF, UsageKind.TOOL, UsageOutcome.SUCCESS),
+            record(OTHER_OWNER, AS_OF - timedelta(hours=2), UsageKind.TOOL, UsageOutcome.SUCCESS),
+        )))
+        summary = await store.count_window(OwnedUsageWindow(
+            owner_id=OWNER, all_owned=True, start=AS_OF.replace(hour=start_hour),
+            end=AS_OF.replace(hour=0) + timedelta(days=1), as_of=AS_OF,
+        ))
+    finally:
+        await runtime.shutdown()
+
+    assert summary.totals.tool.success == expected
+    assert [day.counts.total for day in summary.daily] == [expected]
+    assert [(tool.tool_name, tool.count) for tool in summary.top_tools] == [("Files", expected)]

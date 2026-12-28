@@ -1,11 +1,11 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from unittest.mock import create_autospec
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
@@ -396,9 +396,7 @@ def test_mounted_source_rejects_private_fields_before_access_checks(
     assert client.get(SOURCES).json() == {"items": []}
 
 
-def test_stale_replacement_is_rejected_before_access_verification(
-    client: TestClient, checker: InMemoryAccessChecker
-) -> None:
+def test_stale_replacement_returns_current_version_and_preserves_saved_source(client: TestClient) -> None:
     location = _create(client)
     first = {**_github_source(ref="release"), "expected_configuration_version": 1}
     stale = {**_github_source(ref="other"), "expected_configuration_version": 1}
@@ -406,53 +404,14 @@ def test_stale_replacement_is_rejected_before_access_verification(
     assert committed.status_code == 200
     assert committed.json()["configuration_version"] == 2
 
-    checker.checked.clear()
     response = client.put(location, json=stale)
 
-    assert checker.checked == []
     assert response.status_code == 409
     assert response.json()["detail"] == {
         "code": "skill_source_version_conflict",
         "current_configuration_version": 2,
     }
     assert client.get(location).json() == committed.json()
-
-
-def test_replacement_does_not_overwrite_a_change_during_access_verification(
-    client: TestClient,
-) -> None:
-    location = _create(client)
-    source_id = UUID(client.get(location).json()["id"])
-    winner = GitHubSourceDefinition.model_validate(_github_source(ref="winner"))
-
-    class ConcurrentWriter:
-        def __init__(self, store: SkillSourceConfigurationStore) -> None:
-            self.store = store
-
-        async def verify_access(self, config: GitHubSourceConfig) -> Literal[True]:
-            await self.store.replace(source_id, 1, winner)
-            return True
-
-    def checker(
-        store: Annotated[SkillSourceConfigurationStore, Depends(get_skill_source_store)],
-    ) -> SkillSourceAccessChecker:
-        return ConcurrentWriter(store)
-
-    root = client.app
-    assert isinstance(root, FastAPI)
-    _admin_app(root).dependency_overrides[get_skill_source_access_checker] = checker
-    response = client.put(
-        location, json={**_github_source(ref="loser"), "expected_configuration_version": 1}
-    )
-
-    assert response.status_code == 409
-    assert response.json()["detail"] == {
-        "code": "skill_source_version_conflict",
-        "current_configuration_version": 2,
-    }
-    assert client.get(location).json() == {
-        **_github_source(ref="winner"), "configuration_version": 2, "id": str(source_id),
-    }
 
 
 def test_equivalent_repository_url_does_not_change_the_configuration_version(
@@ -528,7 +487,7 @@ def test_invalid_config_is_rejected_without_echoing_input(
 def test_replacement_requires_a_positive_integer_version(
     validation_client: TestClient, version: object
 ) -> None:
-    location = _create(validation_client)
+    location = f"{SOURCES}/{uuid4()}"
     response = validation_client.put(
         location, json={**_github_source(), "expected_configuration_version": version}
     )

@@ -72,7 +72,7 @@ async def test_batch_lookup_preserves_missing_and_persisted_states(store: Connec
     missing = _connector_key('downstream_mcp', 'other')
     assert await store.get_many((_key(), missing)) == (OverriddenCapabilityDescription(key=_key(), description='first', revision=1), SystemCapabilityDescription(key=missing, revision=0))
 
-@pytest.mark.parametrize('description', ['', '   ', 'a' * 301, 'bad\ntext'])
+@pytest.mark.parametrize('description', ['', '   ', 'a' * 301, 'bad\ntext', 'Not\x85plain'])
 def test_description_validation_boundaries(description: str) -> None:
     with pytest.raises(ValidationError):
         SetCapabilityDescriptionOverride(key=_key(), description=description, expected_revision=0)

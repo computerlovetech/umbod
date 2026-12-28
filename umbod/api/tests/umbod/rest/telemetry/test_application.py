@@ -48,16 +48,20 @@ def collector_settings() -> AppConfig:
     )
 
 
+def test_standalone_receiver_exposes_health_and_readiness_without_admin_routes() -> None:
+    with TestClient(create_telemetry_app(collector_settings())) as client:
+        assert client.get("/health").json() == {"status": "ok"}
+        assert client.get("/ready").status_code == 200
+        assert client.get("/api/admin/connectors/inventory").status_code == 404
+
+
 @pytest.mark.parametrize("signal", ["logs", "metrics", "traces"])
-def test_standalone_receiver_serves_only_collection_and_health(signal: str) -> None:
+def test_standalone_receiver_requires_authentication_for_collection(signal: str) -> None:
     app = create_telemetry_app(collector_settings())
     authorize_telemetry_token(app, "collector-test")
     with TestClient(app) as client:
-        assert client.get("/health").json() == {"status": "ok"}
-        assert client.get("/ready").status_code == 200
         assert client.post(f"/v1/{signal}", json={}, headers={"Authorization": "Bearer collector-test"}).status_code == 200
         assert client.post(f"/v1/{signal}", json={}).status_code == 401
-        assert client.get("/api/admin/connectors/inventory").status_code == 404
 
 
 def test_receiver_can_be_mounted_with_explicit_lifespan() -> None:

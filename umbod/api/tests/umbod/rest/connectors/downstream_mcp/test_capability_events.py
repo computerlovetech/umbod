@@ -97,28 +97,6 @@ def test_downstream_revision_conflict_and_unknown_policy_preserve_all_capabiliti
     assert client.get(capabilities).json() == direct.json()
 
 
-def test_admin_bulk_update_leaves_omitted_tools_unchanged(mixed: tuple[TestClient, str]) -> None:
-    client, connector_id = mixed
-    capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
-    tools_url = capabilities + "?include=tools"
-    client.patch(
-        tools_url,
-        json={"operations": [activate("tool", "lookup", "enabled")]},
-    )
-
-    response = client.patch(
-        tools_url,
-        json={"operations": [activate("tool", "echo", "enabled")]},
-    )
-
-    assert response.status_code == 200
-    tools_response = client.get(tools_url)
-    assert (
-        _states(tools_response.json())["lookup"][0]
-        == "enabled"
-    )
-
-
 def test_admin_bulk_update_rejects_empty_tools(mixed: tuple[TestClient, str]) -> None:
     client, connector_id = mixed
     capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"

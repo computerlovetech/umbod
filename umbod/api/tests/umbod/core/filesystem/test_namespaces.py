@@ -404,6 +404,11 @@ async def test_grant_only_save_keeps_placement_and_multiple_groups_share_root(fi
     for group in ("first", "second"):
         namespaces = await listing.list(snapshot(group, "issuer", (group,)))
         assert [(entry.id, entry.root_node_id) for entry in namespaces if entry.kind == "shared"] == [(policy.id, root.id)]
+    cleared = await management.save(saved.id, SaveSharedNamespace(
+        name=saved.name, expected_revision=saved.revision, groups=[],
+    ))
+    assert not cleared.groups
+    assert await management.list() == [cleared]
 
 
 @pytest.mark.asyncio

@@ -422,3 +422,26 @@ async def test_personal_publication_checks_approved_names_but_allows_catalogue_f
     with pytest.raises(PublicToolNameConflictError):
         await publisher.publish("personal")
     assert not await bundle.publishing.is_published("personal")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalidity", ["foreign", "duplicate", "bad_schema", "remote_ref"])
+async def test_discovery_rejects_invalid_tool_documents_without_replacing_inventory(
+    runtime_case: RuntimeCase, invalidity: str,
+) -> None:
+    await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("existing"),)))
+    previous = await read_available(runtime_case.bundle, runtime_case.query)
+    tool = approved_tool("lookup")
+    invalid = {
+        "foreign": (tool.model_copy(update={"identity": ToolIdentity(connector_id="other", downstream_name="lookup")}),),
+        "duplicate": (tool, tool),
+        "bad_schema": (tool.model_copy(update={"input_schema": {"type": "not-a-json-type"}}),),
+        "remote_ref": (tool.model_copy(update={"input_schema": {"$ref": "https://private.example/schema"}}),),
+    }
+    service = PersonalToolDiscoveryService(
+        runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access,
+        InventoryTransport(invalid[invalidity]), lambda: runtime_case.query.now, renewal=UnsupportedRenewal(),
+    )
+    with pytest.raises(PersonalRuntimeUnavailable, match="Personal discovery unavailable"):
+        await service.discover(runtime_case.query)
+    assert await read_available(runtime_case.bundle, runtime_case.query) == previous

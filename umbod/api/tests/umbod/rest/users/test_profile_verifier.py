@@ -1,4 +1,5 @@
 import json
+from time import time
 
 import jwt
 import pytest
@@ -7,8 +8,23 @@ from jwt import PyJWK
 from jwt.exceptions import InvalidKeyError, PyJWTError
 
 from umbod.rest.authentication import JwtVerificationError, JwtVerifier
+from umbod.rest.users.id_token import OidcProfileJwtVerifier, ProfileTokenVerificationError
 from umbod.rest.users.jwks import JwksProfileJwtVerifier
 from umbod.rest.users.signing_keys import SigningKeyResolver
+
+
+@pytest.mark.parametrize("missing", ["iss", "aud", "exp", "sub"])
+def test_profile_required_claims_cannot_be_omitted(
+    profile_verifier: OidcProfileJwtVerifier, signing_key: rsa.RSAPrivateKey, missing: str
+) -> None:
+    claims = {"iss": "https://issuer.test/", "aud": "web", "exp": int(time()) + 600, "sub": "admin"}
+    valid = jwt.encode(claims, signing_key, algorithm="RS256")
+    assert profile_verifier.verify(valid).claims == claims
+    claims.pop(missing)
+    token = jwt.encode(claims, signing_key, algorithm="RS256")
+
+    with pytest.raises(ProfileTokenVerificationError, match="invalid_token"):
+        profile_verifier.verify(token)
 
 
 class InMemorySigningKeyResolver:

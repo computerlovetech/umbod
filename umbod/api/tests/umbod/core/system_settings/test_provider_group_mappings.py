@@ -5,6 +5,7 @@ from typing import Never, cast
 
 import pytest
 import pytest_asyncio
+from pydantic import ValidationError
 
 from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory_runtime
 from tests.support.provider_group_mappings import set_mappings
@@ -34,6 +35,13 @@ _ADMINISTRATOR = "administrator"
 _RULE = ProviderGroupMapping(external_value="staff", group_id="team")
 _SECOND = ProviderGroupMapping(external_value="staff", group_id="other")
 _THIRD = ProviderGroupMapping(external_value=" Ståff ", group_id="team")
+
+
+@pytest.mark.parametrize("revision", [None, 42, "a" * 63, "a" * 65, "A" * 64, "g" * 64, "a" * 64 + "\n"])
+def test_set_mappings_rejects_malformed_revision(revision: object) -> None:
+    with pytest.raises(ValidationError) as caught:
+        SetProviderGroupMappings.model_validate({"operation": "set", "expected_revision": revision, "mappings": []})
+    assert [error["loc"] for error in caught.value.errors()] == [("expected_revision",)]
 
 
 @pytest_asyncio.fixture

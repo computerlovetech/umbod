@@ -1,14 +1,14 @@
 from tests.support.capability_operations import activate, invocation_policy
-from tests.support.connector_grant_http import patch_connector_grants_async
+from tests.support.connector_permissions import permission_grants
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 import asyncio
-import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal
+from uuid import uuid4
 
 import httpx2
 import jwt
@@ -21,15 +21,26 @@ from umbod.core.connectors.downstream_mcp.probe import (
     ProbeCapabilities,
     ScriptedDownstreamMcpProbe,
 )
-from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.tools import ToolResult
 from starlette.applications import Starlette
-from starlette.types import Receive, Scope, Send
 
-from tests.support.admin_applications import admin_application
-from tests.support.fastapi_applications import FastApiTestApplicationFactory
-
+from umbod.core.activation import ActivationStatus, CapabilityRef
+from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
+from umbod.core.capabilities.descriptions.overrides import ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
+from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorCreator, DownstreamConnectorPreparation
+from umbod.core.connectors.downstream_mcp.models import StaticBearerCreateConnectorDefinition
+from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
+from umbod.core.groups import RegisterGroup
+from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.identity import AggregateConnectorIdentityCatalog
+from umbod.core.invocation import (
+    ConnectorInvocationPolicyKey,
+    ConnectorInvocationPolicyUpdate,
+    DatabaseConnectorInvocationPolicyStore,
+)
+from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.permissions.factories import create_group_permission_store
 from umbod.config import AppConfig, McpConfig
 from umbod.mcp import public_app
 from umbod.mcp.logging import McpAuditRecorder
@@ -40,13 +51,6 @@ from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from umbod.mcp.metrics import CompletedToolInvocation, InvocationOutcome, InvocationScope
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.mcp.context import PublicAppConfig
-from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.connectors import downstream_mcp_router
-from umbod.rest.connectors.capabilities import router as capabilities_router
-from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
-from umbod.rest.groups import router as groups_router
-from umbod.rest.mcp_permissions.grant_routes import router as group_grant_router
-from umbod.rest.settings import APISettings
 
 READ_TOOL = "admin_inspect"
 UPSERT_TOOL = "admin_apply"
@@ -205,63 +209,61 @@ def inventory_probe() -> ScriptedDownstreamMcpProbe:
     ))
 
 
+class InventoryIds:
+    def new_id(self) -> str:
+        return str(uuid4())
+
+
 async def create_inventory(
-    admin: httpx2.AsyncClient, name: str, mode: Literal["ask", "direct"],
+    config: PublicAppConfig, name: str, mode: Literal["ask", "direct"],
 ) -> ConnectorReference:
-    response = await admin.post(
-        "/api/admin/connectors/mcp",
-        json={
-            "metadata": {
-                "display_name": name,
-                "capability_description": "Read inventory",
-                "public_path": f"/mcp/proxies/{name}",
-            },
-            "configuration": {
-                "endpoint_url": "https://inventory.example.test/mcp",
-                "auth_mode": "static_bearer",
-                "bearer_token": "acceptance-secret-token",
-            },
-        },
+    database = config.persistence_runtime.database
+    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+    stores = await create_downstream_mcp_stores(
+        ciphers.downstream_mcp, database,
+        oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
     )
-    assert response.status_code == 201, response.text
-    connector = ConnectorReference("downstream_mcp", response.json()["connector_id"])
-    activation = await admin.patch(
-        f"/api/admin/connectors/downstream_mcp/{connector.connector_id}/capabilities?include=tools",
-        json={"operations": [
-            activate("tool", "listItems", "enabled"),
-            invocation_policy("listItems", mode, 0),
-        ]},
+    creator = DownstreamConnectorCreator(
+        stores.definitions, InventoryIds(), AggregateConnectorIdentityCatalog(()),
+        DownstreamConnectorPreparation(inventory_probe()), stores.unit_of_work,
     )
-    assert activation.status_code == 200
+    definition = await creator.create(StaticBearerCreateConnectorDefinition(
+        display_name=name,
+        capability_description="Read inventory",
+        public_path=f"/mcp/proxies/{name}",
+        endpoint_url="https://inventory.example.test/mcp",
+        bearer_token="acceptance-secret-token",
+    ))
+    connector_id = definition.connector_id
+    await stores.activations.set_status(CapabilityRef(
+        connector_kind="downstream_mcp", connector_id=connector_id,
+        capability_kind="tool", capability_key="listItems",
+    ), ActivationStatus.ENABLED)
+    policies = DatabaseConnectorInvocationPolicyStore(database)
+    result = await policies.compare_and_set_batch((ConnectorInvocationPolicyUpdate(
+        key=ConnectorInvocationPolicyKey("downstream_mcp", connector_id, "listItems"),
+        mode=mode, expected_revision=0,
+    ),))
+    assert isinstance(result, tuple) and len(result) == 1
+    return ConnectorReference("downstream_mcp", connector_id)
+
+
+async def prepare_connector(config: PublicAppConfig) -> ConnectorReference:
+    await config.persistence_runtime.readiness.ensure_ready()
+    database = config.persistence_runtime.database
+    connector = await create_inventory(config, "inventory", "ask")
+    descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+    await descriptions.set(SetCapabilityDescriptionOverride(
+        key=ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=connector.connector_id),
+        description="Custom inventory", expected_revision=0,
+    ))
+    await create_group_management(database).register_group(RegisterGroup(group_id="engineering"))
+    permissions = await create_group_permission_store(database)
+    await permissions.update_group_permissions(permission_grants(
+        "engineering", (connector.connector_id,),
+        (ConnectorCapabilityRef(connector.connector_id, "tool", "listItems"),),
+    ))
     return connector
-
-
-async def prepare_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
-    connector = await create_inventory(admin, "inventory", "ask")
-    description = await admin.patch(
-        f"/api/admin/connectors/downstream_mcp/{connector.connector_id}/capabilities?include=description",
-        json={"operations": [{"operation": "set_capability_description", "description": "Custom inventory", "expected_revision": 0}]},
-    )
-    assert description.status_code == 200
-    assert (await admin.post("/api/admin/groups", json={"group_id": "engineering"})).status_code == 204
-    await patch_connector_grants_async(admin, "engineering", {
-            "connectors": [
-                {"connector_id": connector.connector_id, "permission_status": "enabled"}
-            ],
-            "capabilities": [
-                {
-                    "connector_id": connector.connector_id,
-                    "capability_kind": "tool",
-                    "capability_key": "listItems",
-                    "permission_status": "enabled",
-                }
-            ],
-        })
-    return connector
-
-
-async def prepare_duplicate_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
-    return await create_inventory(admin, "second-inventory", "direct")
 
 
 @dataclass(frozen=True)
@@ -271,12 +273,8 @@ class ConnectorIsolationArrangement:
 
 
 class AdminConnectorConfigurationJourneyFactory:
-    def __init__(
-        self, stack: AsyncExitStack,
-        seed_routes: FastApiTestApplicationFactory,
-    ) -> None:
+    def __init__(self, stack: AsyncExitStack) -> None:
         self._stack = stack
-        self._seed_routes = seed_routes
 
     def prepare_settings(
         self,
@@ -307,32 +305,6 @@ class AdminConnectorConfigurationJourneyFactory:
             config = replace(config, telemetry=telemetry_bundles[0])
         return config
 
-    @asynccontextmanager
-    async def admin_client(self, config: PublicAppConfig) -> AsyncIterator[httpx2.AsyncClient]:
-        runtime = config.persistence_runtime
-        seed_settings = APISettings.model_validate(config.settings.model_dump())
-        seed_settings.admin_authentication.simulated_admin = True
-
-        @asynccontextmanager
-        async def seed_runtime(settings: APISettings) -> AsyncIterator[dict[str, object]]:
-            await runtime.readiness.ensure_ready()
-            factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
-            yield {DEPENDENCY_FACTORIES_STATE_KEY: factories}
-
-        admin = self._seed_routes.create()
-        admin.dependency_overrides[get_downstream_connector_probe] = inventory_probe
-        app = admin_application(admin, seed_settings, runtime=seed_runtime)
-        async with app.router.lifespan_context(app) as state:
-            assert state is not None
-
-            async def seed_app(scope: Scope, receive: Receive, send: Send) -> None:
-                await app({**scope, "state": dict(state)}, receive, send)
-
-            async with httpx2.AsyncClient(
-                transport=httpx2.ASGITransport(app=seed_app), base_url="http://testserver",
-            ) as client:
-                yield client
-
     async def __call__(
         self,
         principal: AdministratorPrincipal,
@@ -352,8 +324,7 @@ class AdminConnectorConfigurationJourneyFactory:
             }),
         })
         config = await self.prepare_config(app_settings, *telemetry_bundles)
-        async with self.admin_client(config) as admin:
-            connector = await prepare_connector(admin)
+        connector = await prepare_connector(config)
         return await self.start(config, token, connector)
 
     async def isolation(self) -> ConnectorIsolationArrangement:
@@ -364,9 +335,8 @@ class AdminConnectorConfigurationJourneyFactory:
             }),
         })
         config = await self.prepare_config(app_settings)
-        async with self.admin_client(config) as admin:
-            connector = await prepare_connector(admin)
-            duplicate_connector = await prepare_duplicate_connector(admin)
+        connector = await prepare_connector(config)
+        duplicate_connector = await create_inventory(config, "second-inventory", "direct")
         journey = await self.start(config, token, connector)
         return ConnectorIsolationArrangement(journey, duplicate_connector)
 
@@ -425,20 +395,10 @@ async def close_application_lifespan(
     await task
 
 
-@pytest.fixture(scope="module")
-def seed_routes() -> FastApiTestApplicationFactory:
-    return FastApiTestApplicationFactory(
-        downstream_mcp_router, capabilities_router, groups_router, group_grant_router,
-        reuse_routes=os.environ.get("UMBOD_TEST_DISABLE_ROUTE_REUSE") != "1",
-    )
-
-
 @pytest_asyncio.fixture
-async def create_journey(
-    seed_routes: FastApiTestApplicationFactory,
-) -> AsyncIterator[AdminConnectorConfigurationJourneyFactory]:
+async def create_journey() -> AsyncIterator[AdminConnectorConfigurationJourneyFactory]:
     async with AsyncExitStack() as stack:
-        yield AdminConnectorConfigurationJourneyFactory(stack, seed_routes)
+        yield AdminConnectorConfigurationJourneyFactory(stack)
 
 
 @pytest.mark.asyncio

@@ -11,8 +11,7 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import register_group, request_connector_grant_patch
 from tests.support.connector_permissions import connector_permissions_from_assignments
-from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp, SHARED_ICON_URL, discover_shared_tools
-from tests.umbod.rest.user_catalogue.test_catalogue_query_budget import seed_shared_tools
+from tests.umbod.rest.mcp_permissions.assignable_support import SHARED_ICON_URL, discover_shared_tools
 from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -157,7 +156,6 @@ def test_repeated_partial_update_is_idempotent_and_emits_only_effective_events(a
     events = api.list_system_events('mcp.group_permission.changed')
     assert first_status == 204
     assert second_status == 204
-    assert api.get_group('engineering')['capabilities'] == [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo'}]
     assert [event['event']['metadata'] for event in events] == [{'group_id': 'engineering', 'action': 'grant', 'target_kind': 'tool', 'connector_id': 'test', 'operation_name': 'echo', 'capability_kind': 'tool', 'capability_key': 'echo'}]
 
 def test_unknown_permission_targets_are_rejected(api: FastApiAdminMcpPermissionApi) -> None:
@@ -201,26 +199,6 @@ def test_diff_update_rejects_undiscovered_tool_then_succeeds_after_discovery(reg
     (enabled_status, _) = registered_group_api.update_group('engineering', {'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'permission_status': 'enabled'}]})
     assert enable_status == 200
     assert enabled_status == 204
-
-def test_diff_update_shared_permissions_can_revoke_and_grant_tools(admin_permission_http: AdminPermissionHttp) -> None:
-    client, _, factories, _ = admin_permission_http
-    client.portal.call(seed_shared_tools, factories, 2)
-    api = FastApiAdminMcpPermissionApi(client, factories.persistence_runtime)
-    register_group(client, 'engineering')
-    assert api.grant_tool('engineering', 'shared', 'read_0')[0] == 204
-    saved_status, _ = api.update_group('engineering', {
-        'connectors': [{'connector_id': 'shared', 'permission_status': 'enabled'}],
-        'capabilities': [
-            {'connector_id': 'shared', 'capability_kind': 'tool', 'capability_key': 'read_1', 'permission_status': 'enabled'},
-            {'connector_id': 'shared', 'capability_kind': 'tool', 'capability_key': 'read_0', 'permission_status': 'disabled'},
-        ],
-    })
-    assert saved_status == 204
-    assert api.get_group('engineering') == {
-        'group_id': 'engineering', 'connector_ids': ['shared'],
-        'capabilities': [{'connector_id': 'shared', 'capability_kind': 'tool', 'capability_key': 'read_1'}],
-    }
-
 
 def test_admin_can_list_assignable_permission_targets(unseeded_api: FastApiAdminMcpPermissionApi) -> None:
     initial_response = unseeded_api.client.get('/api/admin/permissions/assignable-targets')

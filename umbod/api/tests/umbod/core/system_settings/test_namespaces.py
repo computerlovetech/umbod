@@ -188,8 +188,44 @@ async def test_independent_revisions_survive_concurrent_runtime_gate_edits(datab
         assert await sdk_authoring_disabled_in_session(session)
 
 
-async def test_corrupt_storage_rejects_namespace_reads_and_writes(database: Database) -> None:
-    service = create_system_settings_service(database)
+@pytest.mark.parametrize(("deployment_value", "expected_source"), [
+    (None, SettingsSource.BUILT_IN_DEFAULT),
+    (False, SettingsSource.DEPLOYMENT_DEFAULT),
+])
+async def test_sdk_only_row_preserves_approval_fallback_after_save_and_reset(
+    database: Database, deployment_value: bool | None, expected_source: SettingsSource,
+) -> None:
+    config = AppConfig()
+    config.filesystem.require_mcp_file_deletion_approval = deployment_value
+    service = create_system_settings_service_with_defaults(database, defaults=ConfiguredSystemSettingsDefaults(config))
+    fallback = await service.get_namespace(_ADMIN, _FILESYSTEM)
+    assert fallback.settings[0].value is (deployment_value is None)
+    assert fallback.settings[0].source is expected_source
+
+    sdk = await service.get_namespace(_ADMIN, _SDK)
+    enabled = await service.patch_namespace(_ADMIN, _SDK, sdk.revision, (SetSetting(key="enabled", value=True),))
+    assert enabled.settings[0].value is True
+    assert enabled.settings[0].source is SettingsSource.ADMIN_OVERRIDE
+    assert await service.get_namespace(_ADMIN, _FILESYSTEM) == fallback
+
+    override = await service.patch_namespace(
+        _ADMIN, _FILESYSTEM, fallback.revision, (SetSetting(key=_APPROVAL, value=not fallback.settings[0].value),),
+    )
+    assert override.settings[0].value is not fallback.settings[0].value
+    assert override.settings[0].source is SettingsSource.ADMIN_OVERRIDE
+    assert await service.get_namespace(_ADMIN, _SDK) == enabled
+
+    reset = await service.patch_namespace(_ADMIN, _FILESYSTEM, override.revision, (ResetSetting(key=_APPROVAL),))
+    assert reset == fallback
+    assert await service.get_namespace(_ADMIN, _FILESYSTEM) == fallback
+    assert await service.get_namespace(_ADMIN, _SDK) == enabled
+
+
+@pytest.mark.parametrize("operation", [ResetSetting(key=_APPROVAL), SetSetting(key=_APPROVAL, value=False)])
+async def test_corrupt_storage_rejects_namespace_reads_and_writes(
+    database: Database, operation: ResetSetting | SetSetting,
+) -> None:
+    service = _configured(database, approval=False)
     saved = await service.get_namespace(_ADMIN, _FILESYSTEM)
     corrupt = {_APPROVAL: "false"}
     await save_raw_settings(database, corrupt)
@@ -197,7 +233,7 @@ async def test_corrupt_storage_rejects_namespace_reads_and_writes(database: Data
         await service.get_namespace(_ADMIN, _FILESYSTEM)
     with pytest.raises(SettingsStorageUnavailable):
         await service.patch_namespace(
-            _ADMIN, _FILESYSTEM, saved.revision, (ResetSetting(key=_APPROVAL),)
+            _ADMIN, _FILESYSTEM, saved.revision, (operation,)
         )
     assert await read_raw_settings(database) == [corrupt]
     assert await service.requires_mcp_file_deletion_approval() is True

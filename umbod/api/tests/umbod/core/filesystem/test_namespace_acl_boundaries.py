@@ -6,7 +6,8 @@ from pydantic import ValidationError
 from umbod.core.filesystem import AccessGrant, Ownership, Permission, Principal, PrincipalType
 from umbod.core.filesystem.authorization import AuthorizationService, PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.authorization.discovery import AuthorizationGrant, EffectivePermissionEvaluator
-from umbod.core.filesystem.sharing import ShareNodePolicy, GroupSharingTarget
+from umbod.core.filesystem.sharing import GroupSharingTarget, ReplaceNodePolicy, ShareNodePolicy
+from tests.support.filesystem.sharing_policy import GROUP_SCOPE
 from umbod.core.filesystem.stores import DatabaseFilesystemAuthorizationReader
 from umbod.core.filesystem.stores.namespaces import persist_policy
 from umbod.core.persistence import PersistenceRuntime, TransactionMode
@@ -124,6 +125,34 @@ async def test_group_baseline_and_direct_grants_are_additive_and_non_subtractive
     await access.remove_grant(child.id, guest)
     with pytest.raises(PermissionDenied):
         await metadata.enrich_nodes(caller, [child])
+
+
+@pytest.mark.asyncio
+async def test_group_item_replacement_and_clear_leave_namespace_write_intact(filesystem_runtime: PersistenceRuntime) -> None:
+    database = filesystem_runtime.database
+    root = await shared_directory(database)
+    owner = snapshot("alice", "issuer", ("team",))
+    member = snapshot("bob", "issuer", ("team",))
+    resolver = VerifiedIdentityResolver()
+    creation = create_filesystem_creation(database=database, resolver=resolver)
+    child = await creation.create_directory(owner, root.id, "child", root.metadata)
+    sharing = create_filesystem_sharing(database=database, resolver=resolver, issuer="issuer")
+    access = create_filesystem_access(database=database, resolver=resolver)
+    initial = await sharing.inspect(owner, child.id, GROUP_SCOPE)
+    read = ShareNodePolicy(
+        recipient=GroupSharingTarget(type="group", group_id="team"),
+        permissions=frozenset({Permission.DISCOVER, Permission.READ}),
+    )
+    narrowed = await sharing.replace(owner, child.id, ReplaceNodePolicy(
+        recipient_type="group", expected_revision=initial.revision, grants=(read,),
+    ))
+    assert narrowed.grants[0].permissions == read.permissions
+    assert (await access.enrich_nodes(member, [child]))[0].permissions.can_write
+    cleared = await sharing.replace(owner, child.id, ReplaceNodePolicy(
+        recipient_type="group", expected_revision=narrowed.revision, grants=(),
+    ))
+    assert not cleared.grants
+    assert (await access.enrich_nodes(member, [child]))[0].permissions.can_write
 
 
 def test_authorization_grants_freeze_and_detach_permission_inputs() -> None:

@@ -1,3 +1,11 @@
+from datetime import UTC, datetime
+
+from umbod.core.connectors.downstream_mcp.models import (
+    DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity,
+)
+from umbod.core.connectors.downstream_mcp.stores import (
+    DownstreamMcpStores, ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential,
+)
 from tests.support.sdk_revision_application import (
     BASELINE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, mixed_revision, prepare_apply_scenario,
 )
@@ -20,3 +28,21 @@ async def publish_managed_inventory(database: Database, with_upload: bool) -> st
     activations = await create_capability_activation_store(database)
     await activations.set_status(CapabilityRef("sdk", identity, "prompt", "greet"), ActivationStatus.ENABLED)
     return identity
+
+
+async def publish_colliding_tools(stores: DownstreamMcpStores, publish_alpha: bool) -> None:
+    for identifier, prefix, key in (("alpha", "collision", "extra_echo"), ("beta", "collision_extra", "echo")):
+        await stores.definitions.save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
+            connector_id=identifier, display_name=identifier, tool_name_prefix=prefix,
+            endpoint_url=f"https://{identifier}.example/mcp",
+        )))
+        await stores.credentials.save(SaveCredential(credential=NoAuthCredentialState(connector_id=identifier)))
+        await stores.catalogs.replace(ReplaceToolCatalog(snapshot=ToolCatalogSnapshot(
+            connector_id=identifier, discovered_at=datetime.now(UTC), tools=(DiscoveredToolWithoutOutputSchema(
+                identity=ToolIdentity(connector_id=identifier, downstream_name=key), title="Echo",
+                description="Echo", input_schema={"type": "object"},
+            ),),
+        )))
+        if identifier == "beta" or publish_alpha:
+            await stores.publishing.publish_connector(identifier)
+        await stores.activations.set_status(CapabilityRef("downstream_mcp", identifier, "tool", key), ActivationStatus.ENABLED)

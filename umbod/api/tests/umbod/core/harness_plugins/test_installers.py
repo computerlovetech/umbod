@@ -95,7 +95,7 @@ def test_powershell_binding_executes_exact_literal_values_without_injection(
 
 @pytest.mark.parametrize("origin", [
     "", "https:///", "http://public.test", "https://user:secret@api.test", "https://api.test?", "https://api.test#",
-    "https://api.test/path", "https://api.test:wrong", "https://api.test\n", "https://api.test\x7f",
+    "https://api.test?private=secret", "https://api.test/path", "https://api.test:wrong", "https://api.test\n", "https://api.test\x7f",
     "https://api.test;touch", "https://api.test'", "https://api.test/$(touch)", "https://api.test\\evil",
 ])
 def test_installer_configuration_rejects_nonliteral_or_nonorigin_api_urls(origin: str) -> None:

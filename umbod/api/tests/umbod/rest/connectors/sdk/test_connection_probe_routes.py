@@ -127,14 +127,14 @@ def test_explicit_saved_probe_sends_once_and_never_mutates_configuration(
     before = admin.client.get(admin.url).raise_for_status().json()
     assert before["connection_test"] and not before["published"]
     assert not network.lookups
-    for status, expected in [(204, "success"), (302, "failed"), (401, "failed"), (503, "failed")]:
+    for status, expected in [(204, "success"), (302, "failed")]:
         network.response = f"HTTP/1.1 {status} Private\r\nLocation: https://other.example/\r\n\r\nprivate".encode()
         response = admin.client.post(
             f"{admin.connector_url}/connection-test", headers=_HEADERS, json={"expected_revision": revision},
         )
         assert response.raise_for_status().json() == {"status": expected}
     check.assert_not_awaited()
-    assert [attempt.hostname for attempt in network.attempts] == ["api.example.test"] * 4
+    assert [attempt.hostname for attempt in network.attempts] == ["api.example.test"] * 2
     for writer in network.writers:
         request, = writer.writes
         assert request.startswith(b"GET /v1/health HTTP/1.1\r\n")

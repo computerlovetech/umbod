@@ -3,8 +3,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import JsonValue
 
+from tests.umbod.rest.telemetry.protobuf_exports import tool_called_export
+from umbod.core.telemetry import TelemetrySignal
 from umbod.core.telemetry.analytics import LogDimension, UnownedLog
 from umbod.rest.telemetry.normalization import normalize_analytics_logs
+from umbod.rest.telemetry.validation import parse_protobuf_export
 
 
 _RECEIVED = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -25,6 +28,19 @@ def test_timestamps_use_source_then_observed_then_receipt_without_float_rounding
 ) -> None:
     batch = normalize_analytics_logs(_export(record, {}), _RECEIVED, UnownedLog(kind="unowned"))
     assert batch.records[0].occurred_at == expected
+
+
+def test_binary_logs_are_normalized_into_analytics_dimensions() -> None:
+    export = parse_protobuf_export(TelemetrySignal.LOGS, tool_called_export().SerializeToString())
+    batch = normalize_analytics_logs(export.payload, _RECEIVED, UnownedLog(kind="unowned"))
+    record, = batch.records
+    assert {group.dimension: group.value.value for group in record.dimensions} == {
+        LogDimension.SOURCE: "coding-agent",
+        LogDimension.EVENT_NAME: "tool.called",
+        LogDimension.SESSION_ID: "session-1",
+        LogDimension.TOOL_NAME: "read-file",
+        LogDimension.SEVERITY: "INFO",
+    }
 
 
 def test_event_field_overrides_attribute_and_resource_controls_source() -> None:

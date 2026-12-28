@@ -127,9 +127,6 @@ def test_resolved_requests_create_fresh_stores_and_recheck_current_groups_and_gr
         assert len(response.json()["connectors"]) == expected_count
     assert len(recorded_stores) == 3
     assert recorded_stores[0] is not recorded_stores[1]
-    assert recorded_stores[0].personal_connections is not recorded_stores[1].personal_connections
-    api.client.portal.call(recorded_stores[0].publishing.publish_connector, "supplier-write")
-    assert api.client.portal.call(recorded_stores[1].publishing.is_published, "supplier-write")
     response = api.client.get("/api/me/connectors", headers=api.headers("unmapped"))
     assert response.status_code == 200
     assert response.json()["connectors"] == []

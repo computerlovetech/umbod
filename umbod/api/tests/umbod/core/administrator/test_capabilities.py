@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Never
 from uuid import uuid4
 
@@ -5,8 +6,15 @@ import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.explicit_group_grants import register_group_instance
-from tests.support.sdk_revision_application import RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
+from tests.support.sdk_revision_application import AUTHOR, BASELINE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from umbod.core.activation import create_capability_activation_store
+from umbod.core.administrator.connector_configuration import ConfigurationRejected, SetCapabilityActivation
+from umbod.core.capabilities.domain import CapabilityKind
+from umbod.core.connectors.sdk.managed import ManagedConnectorReceipt
+from umbod.core.connectors.sdk.managed.administration import ManagedSdkAdministration
+from umbod.core.connectors.sdk.managed.factory import create_managed_sdk_administration
+from umbod.core.identity.sdk import sdk_permission_id
+from umbod.core.messaging import DatabaseEventStream
 from umbod.core.administrator.connector_configuration.capabilities import (
     CapabilityManagement, CapabilitySelection, SdkConfigurationCapabilities, SdkConfigurationSelection,
 )
@@ -72,6 +80,8 @@ async def test_override_projection_skips_missing_authored_description_only_for_u
         assert isinstance(result, SdkConfigurationCapabilities)
         assert result.override == current.override
         assert result.exposure is not None and result.exposure.revision == 1
+        store = ExposureStore(database, ExposureDefaults())
+        assert await store.get(f"connector:{sdk_permission_id(receipt.connector_id)}") == result.exposure
         for change in (
             SetCapabilityDescription(operation="set_capability_description", expected_revision=0, description="New"),
             UseSystemCapabilityDescription(operation="use_system_capability_description", expected_revision=0),
@@ -83,5 +93,72 @@ async def test_override_projection_skips_missing_authored_description_only_for_u
             await management.read(CapabilitySelection("sdk", selection.connector_id, frozenset({"description"})))
         with pytest.raises(ManagedConnectorNotFound):
             await management.read(SdkConfigurationSelection(uuid4()))
+    finally:
+        await runtime.shutdown()
+
+
+async def _inactive_connector(scenario: RevisionApplyScenario) -> ManagedConnectorReceipt:
+    draft = await scenario.drafts.create(AUTHOR, BASELINE_SOURCE)
+    receipt = await scenario.submission.submit(AUTHOR, draft.draft_id, draft.revision_id)
+    assert isinstance(receipt, ManagedConnectorReceipt)
+    return receipt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["prompt", "resource", "resource_template"])
+async def test_unknown_sdk_identity_rejects_mixed_patch_atomically(kind: CapabilityKind) -> None:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        database = runtime.database
+        scenario = RevisionApplyScenario(database, RevisionTestRuntime())
+        receipt = await _inactive_connector(scenario)
+
+        async def administration() -> ManagedSdkAdministration:
+            return await create_managed_sdk_administration(database, scenario.runtime, scenario.http, supported_deployment=True)
+
+        management = replace(await _management(database), sdk=administration)
+        selection = CapabilitySelection("sdk", str(receipt.connector_id), frozenset({"tools", "description"}))
+        before = await management.read(selection)
+        patch = CapabilityPatch(operations=(
+            SetCapabilityActivation(
+                operation="set_capability_activation", capability_kind="tool", capability_key="disabled", activation_status="enabled",
+            ),
+            SetCapabilityDescription(operation="set_capability_description", expected_revision=0, description="Uncommitted"),
+            SetCapabilityActivation(
+                operation="set_capability_activation", capability_kind=kind, capability_key="disabled", activation_status="enabled",
+            ),
+        ))
+
+        result = await management.patch(selection, patch)
+
+        assert isinstance(result, ConfigurationRejected)
+        assert result.error.code == "capability_not_found"
+        assert await management.read(selection) == before
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_sdk_description_emits_only_committed_set_and_clear_with_permission_identity() -> None:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        database = runtime.database
+        receipt = await _inactive_connector(RevisionApplyScenario(database, RevisionTestRuntime()))
+        management = await _management(database)
+        selection = CapabilitySelection("sdk", str(receipt.connector_id), frozenset({"description"}))
+        change = SetCapabilityDescription(operation="set_capability_description", expected_revision=0, description="Curated")
+        reset = UseSystemCapabilityDescription(operation="use_system_capability_description", expected_revision=1)
+
+        await management.patch(selection, CapabilityPatch(operations=(change,)))
+        for stale in (change, reset.model_copy(update={"expected_revision": 0})):
+            assert isinstance(await management.patch(selection, CapabilityPatch(operations=(stale,))), ConfigurationRejected)
+        await management.patch(selection, CapabilityPatch(operations=(reset,)))
+
+        events = await DatabaseEventStream(database).list_after_types(0, 20, ("connector.capability_description_override.changed",))
+        assert [event.event.metadata for event in events] == [
+            {"connector_kind": "sdk", "connector_id": sdk_permission_id(receipt.connector_id),
+             "action": action, "revision": str(revision)}
+            for action, revision in (("set", 1), ("clear", 2))
+        ]
     finally:
         await runtime.shutdown()

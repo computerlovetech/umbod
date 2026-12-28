@@ -175,8 +175,10 @@ async def test_failed_read_keeps_current_publication_and_pending_candidate(
     published = await _publish(sync)
     pending = await _preview(sync)
     reader.result = failure
+    reader.calls.clear()
 
     assert await sync.prepare("team", 1) is failure
+    assert reader.calls == [_SOURCE]
     state = await store.read_source_state("team")
     assert state is not None and state.published == published
     assert isinstance(

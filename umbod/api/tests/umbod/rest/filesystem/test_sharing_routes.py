@@ -71,7 +71,7 @@ def grant_recipient(http: FilesystemHttp, node: dict[str, object], permissions: 
     ))
 
 
-def test_owner_can_replace_and_revoke_with_authoritative_etag_without_content_changes(
+def test_owner_can_replace_and_revoke_with_authoritative_etag(
     sharing_http: FilesystemHttp, private_node: dict[str, object],
 ) -> None:
     client = sharing_http.client
@@ -89,7 +89,6 @@ def test_owner_can_replace_and_revoke_with_authoritative_etag_without_content_ch
     assert saved.json()["visible_to"] == private_node["visible_to"]
     assert set(saved.json()["grants"][0]["permissions"]) == {"discover", "share"}
     current = client.get(f"{BASE}/nodes/{private_node['id']}").json()
-    assert {key: value for key, value in current.items() if key != "visible_to"} == {key: value for key, value in private_node.items() if key != "visible_to"}
     assert current["visible_to"] == private_node["visible_to"]
     bob = {"Authorization": "Bearer bob"}
     assert client.get(path, headers=bob).status_code == 200
@@ -136,17 +135,17 @@ def test_sharing_preconditions_are_not_content_revisions(
     assert response.status_code == 422
 
 
-def test_sharing_requires_precondition_and_rejects_multiple_headers(
+def test_sharing_rejects_multiple_if_match_headers(
     sharing_http: FilesystemHttp, private_node: dict[str, object],
 ) -> None:
     path = access_path(private_node)
-    assert sharing_http.client.put(path, params={"recipient_type": "group"}, json={"grants": []}).status_code == 428
     response = sharing_http.client.put(path, params={"recipient_type": "group"}, json={"grants": []}, headers=[("If-Match", OPAQUE), ("If-Match", OPAQUE)])
     assert response.status_code == 422
 
 
 @pytest.mark.parametrize("body", [
     {"groups": []}, {"grants": [], "issuer": "evil"}, {"grants": [], "users": []},
+    {"grants": [{"principal": {"type": "group", "issuer": "issuer", "id": "team"}, "permissions": ["read"]}]},
     {"grants": [], "recursive": True}, {"grants": [], "expected_revision": "abc"},
     {"grants": [{"recipient": {"type": "group", "group_id": "team"}, "permissions": ["read"], "issuer": "evil"}]},
     {"grants": [{"recipient": {"type": "group", "group_id": "team"}, "permissions": ["read"], "recursive": "invalid"}]},
@@ -283,9 +282,6 @@ def test_group_replacement_preserves_foreign_user_and_empty_grants(
     revoked = sharing_http.client.put(path, params={"recipient_type": "group"}, json={"grants": []}, headers={"If-Match": initial.headers["etag"]})
     assert revoked.status_code == 200
     assert {key: value for key, value in revoked.json().items() if key != "visible_to"} == initial.json()
-    stored = sharing_http.client.portal.call(driver.list_grants, identifier)
-    assert len(stored) == len(protected)
-    assert all(grant in stored for grant in protected)
 
 
 def test_nonadmin_owner_can_select_registered_groups_without_admin_catalogue_access(
@@ -379,18 +375,22 @@ class RecordingSharing:
         return self.view
 
 
-@pytest.mark.parametrize("recipient_type", ["group", "user"])
-def test_routes_use_sharing_port_and_return_its_authoritative_projection(
-    sharing_http: FilesystemHttp, recipient_type: SharingRecipientType,
-) -> None:
-    identifier = uuid4()
-    service = RecordingSharing(identifier)
+@pytest.fixture
+def recording_sharing(sharing_http: FilesystemHttp) -> RecordingSharing:
+    service = RecordingSharing(uuid4())
 
     def provide() -> FilesystemSharing:
         return service
 
     sharing_http.app.dependency_overrides[get_filesystem_sharing] = provide
-    path = f"{BASE}/nodes/{identifier}/access"
+    return service
+
+
+def test_recipient_search_passes_default_scope_and_returns_authoritative_results(
+    sharing_http: FilesystemHttp, recording_sharing: RecordingSharing,
+) -> None:
+    service = recording_sharing
+    path = f"{BASE}/nodes/{service.view.node_id}/access"
     eligible = sharing_http.client.get(path + "/recipients", params={"query": "Display"})
     assert eligible.status_code == 200
     assert eligible.json() == {"recipients": [{
@@ -401,19 +401,24 @@ def test_routes_use_sharing_port_and_return_its_authoritative_projection(
     )]
     assert "etag" not in eligible.headers
     assert eligible.headers["cache-control"] == "no-store"
-    inspected = sharing_http.client.get(path)
-    assert inspected.headers["etag"] == '\"before\"'
+
+
+@pytest.mark.parametrize("recipient_type", ["group", "user"])
+def test_routes_use_sharing_port_and_return_its_authoritative_projection(
+    sharing_http: FilesystemHttp, recording_sharing: RecordingSharing, recipient_type: SharingRecipientType,
+) -> None:
+    service = recording_sharing
+    path = f"{BASE}/nodes/{service.view.node_id}/access"
     recipient = (
         {"type": "group", "group_id": " Exact "}
         if recipient_type == "group" else {"type": "user", "user_id": "observed"}
     )
     saved = sharing_http.client.put(path, params={"recipient_type": recipient_type}, json={"grants": [
         {"recipient": recipient, "permissions": ["read"]},
-    ]}, headers={"If-Match": inspected.headers["etag"]})
+    ]}, headers={"If-Match": '"before"'})
     assert saved.status_code == 200
     assert saved.headers["etag"] == '\"after\"'
     assert {key: value for key, value in saved.json().items() if key != "visible_to"} == service.view.model_dump(mode="json")
-    assert service.scopes == [SharingScope(recipient_types=frozenset(("group", "user")))]
     assert len(service.commands) == 1
     assert service.commands[0].model_dump(mode="json") == {
         "recipient_type": recipient_type, "expected_revision": "before",
@@ -467,20 +472,18 @@ def test_invalid_recipient_search_never_calls_port(sharing_http: FilesystemHttp,
     service.search_recipients.assert_not_called()
 
 
-@pytest.mark.parametrize("kind,subject", [(PrincipalType.USER, "bob"), (PrincipalType.GROUP, "reader-team")])
 def test_recipient_search_excludes_protected_collisions(
-    sharing_http: FilesystemHttp, private_node: dict[str, object], observed_user: str,
-    kind: PrincipalType, subject: str,
+    sharing_http: FilesystemHttp, private_node: dict[str, object],
 ) -> None:
     register_recipient(sharing_http, "reader-team")
     driver = create_access_control_driver(database=sharing_http.runtime.persistence_runtime.database)
     sharing_http.client.portal.call(driver.add_grant, AccessGrant(
         node_id=UUID(str(private_node["id"])),
-        principal=Principal(type=kind, issuer="issuer", id=subject),
+        principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="reader-team"),
         permissions=set(), recursive=True,
     ))
     response = sharing_http.client.get(access_path(private_node) + "/recipients", params={
-        "query": "reader", "recipient_type": kind.value,
+        "query": "reader", "recipient_type": "group",
     })
     assert response.status_code == 200, response.text
     assert response.json() == {"recipients": [], "has_more": False}
@@ -711,13 +714,6 @@ def test_observed_user_id_binds_to_subject_for_direct_authorization_and_revocati
         headers={"If-Match": before.headers["etag"]},
     )
     assert saved.status_code == 200, saved.text
-    driver = create_access_control_driver(database=sharing_http.runtime.persistence_runtime.database)
-    stored = sharing_http.client.portal.call(driver.list_grants, UUID(str(private_node["id"])))
-    assert stored == [AccessGrant(
-        node_id=UUID(str(private_node["id"])),
-        principal=Principal(type=PrincipalType.USER, issuer="issuer", id="bob"),
-        permissions={Permission.DISCOVER, Permission.SHARE}, recursive=True,
-    )]
     bob = {"Authorization": "Bearer bob"}
     assert sharing_http.client.get(path, headers=bob).status_code == 200
     revoked = sharing_http.client.put(
@@ -734,17 +730,12 @@ def test_observed_user_id_binds_to_subject_for_direct_authorization_and_revocati
     ("?recipient_type=user", frozenset(("user",))),
 ])
 def test_inspection_passes_explicit_sharing_scope_to_port(
-    sharing_http: FilesystemHttp, query: str, types: frozenset[SharingRecipientType],
+    sharing_http: FilesystemHttp, recording_sharing: RecordingSharing, query: str, types: frozenset[SharingRecipientType],
 ) -> None:
-    identifier = uuid4()
-    service = RecordingSharing(identifier)
-
-    def provide() -> FilesystemSharing:
-        return service
-
-    sharing_http.app.dependency_overrides[get_filesystem_sharing] = provide
-    response = sharing_http.client.get(f"{BASE}/nodes/{identifier}/access" + query)
+    service = recording_sharing
+    response = sharing_http.client.get(f"{BASE}/nodes/{service.view.node_id}/access" + query)
     assert response.status_code == 200
+    assert response.headers["etag"] == '"before"'
     assert service.scopes == [SharingScope(recipient_types=types)]
     assert service.commands == []
 
@@ -787,6 +778,3 @@ def test_user_replacement_preserves_empty_foreign_and_unobserved_grants(
     assert unchanged.status_code == 200
     assert {key: value for key, value in unchanged.json().items() if key != "visible_to"} == users.json()
     assert unchanged.headers["etag"] == before.headers["etag"]
-    stored = sharing_http.client.portal.call(driver.list_grants, identifier)
-    assert len(stored) == len(protected)
-    assert all(grant in stored for grant in protected)

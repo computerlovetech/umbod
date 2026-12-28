@@ -58,25 +58,14 @@ class ExistingGroupPermissionManagement(Protocol):
     update_group_permissions: Callable[[UpdateGroupPermissionsRequest], PermissionGroupChangeResult]
 
 
-class McpPermissionRuntimeProbe(Protocol):
-    reload_permissions: Callable[[], None]
-    visible_tool_names_for_jwt_groups: Callable[[tuple[str, ...]], tuple[str, ...]]
-
-
-class RuntimePermissionLookup(Protocol):
-    get_permission_group: Callable[[str], GroupPermissionSet]
-
-
 class ApplicationPermissionGroupsDsl:
     def __init__(
         self,
         registry: PermissionGroupAdminPorts,
         permissions: ExistingGroupPermissionManagement,
-        runtime: McpPermissionRuntimeProbe,
     ) -> None:
         self.registry = registry
         self.permissions = permissions
-        self.runtime = runtime
 
     def register_empty_group(self, group_id: str) -> None:
         result = self.registry.registration.register_permission_group(group_id)
@@ -98,40 +87,6 @@ class ApplicationPermissionGroupsDsl:
             group_id=group_id, connector_ids=(tool.connector_id,), capabilities=(tool.as_capability(),)
         )
         assert group_id in _visible_group_ids(self.registry.listing)
-
-    def delete_unused_group(self, group_id: str) -> None:
-        self.register_empty_group(group_id)
-
-        result = self.registry.deletion.delete_permission_group(group_id)
-
-        assert result.status == "applied"
-        assert group_id not in _visible_group_ids(self.registry.listing)
-
-    def register_existing_group_idempotently(self, group_id: str) -> None:
-        self.register_empty_group(group_id)
-
-        result = self.registry.registration.register_permission_group(group_id)
-
-        assert result.status == "applied"
-        assert _visible_group_ids(self.registry.listing).count(group_id) == 1
-        assert self.registry.reader.get_permission_group(group_id) == GroupPermissionSet(
-            group_id=group_id, connector_ids=(), capabilities=()
-        )
-
-    def register_distinct_group_values(self, first_group_id: str, second_group_id: str) -> None:
-        self.register_empty_group(first_group_id)
-        self.register_empty_group(second_group_id)
-
-        assert first_group_id in _visible_group_ids(self.registry.listing)
-        assert self.registry.reader.get_permission_group(first_group_id) == GroupPermissionSet(
-            group_id=first_group_id, connector_ids=(), capabilities=()
-        )
-
-    def registered_empty_group_grants_no_tools(self, group_id: str) -> None:
-        self.register_empty_group(group_id)
-        self.runtime.reload_permissions()
-
-        assert self.runtime.visible_tool_names_for_jwt_groups((group_id,)) == ()
 
     def deletion_is_rejected_for_group_with_connector_permission(
         self, group_id: str, connector_id: str
@@ -160,33 +115,6 @@ class ApplicationPermissionGroupsDsl:
         assert self.registry.reader.get_permission_group(group_id) == GroupPermissionSet(
             group_id=group_id, connector_ids=(), capabilities=(tool.as_capability(),)
         )
-
-    def mcp_runtime_reflects_permission_changes(
-        self, group_id: str, tool: ConnectorToolRef, tool_name: str
-    ) -> None:
-        self.register_empty_group(group_id)
-        self.permissions.update_group_permissions(permission_grants(group_id, (), (tool.as_capability(),)))
-        self.runtime.reload_permissions()
-
-        assert tool_name in self.runtime.visible_tool_names_for_jwt_groups((group_id,))
-
-    def deleting_one_empty_group_preserves_other_groups(
-        self, empty_group_id: str, permission_group_id: str, tool: ConnectorToolRef
-    ) -> None:
-        self.register_empty_group(empty_group_id)
-        self.register_empty_group(permission_group_id)
-        self.permissions.update_group_permissions(
-            permission_grants(permission_group_id, (), (tool.as_capability(),))
-        )
-
-        result = self.registry.deletion.delete_permission_group(empty_group_id)
-
-        assert result.status == "applied"
-        assert empty_group_id not in _visible_group_ids(self.registry.listing)
-        assert self.registry.reader.get_permission_group(permission_group_id) == GroupPermissionSet(
-            group_id=permission_group_id, connector_ids=(), capabilities=(tool.as_capability(),)
-        )
-
 
 class FastApiPermissionGroupDriver:
     def __init__(self, client: TestClient) -> None:
@@ -261,62 +189,26 @@ class FastApiPermissionGroupAuthorizationDriver:
         return response.status_code != 404
 
 
-class FastApiMcpPermissionRuntimeDriver:
-    def __init__(self, permissions: RuntimePermissionLookup) -> None:
-        self.permissions = permissions
-
-    def reload_permissions(self) -> None:
-        return None
-
-    def visible_tool_names_for_jwt_groups(self, group_ids: tuple[str, ...]) -> tuple[str, ...]:
-        allowed_tools = []
-        for group_id in group_ids:
-            allowed_tools.extend(self.permissions.get_permission_group(group_id).tools)
-        return tuple(sorted(f"{tool.connector_id}_{tool.operation_name}" for tool in allowed_tools))
-
-
 def _visible_group_ids(registry: PermissionGroupListing) -> tuple[str, ...]:
     return tuple(group.group_id for group in registry.list_permission_groups())
 
 
 @pytest.fixture
-def registry_dsl(admin_driver: FastApiPermissionGroupDriver) -> ApplicationPermissionGroupsDsl:
+def dsl(
+    admin_driver: FastApiPermissionGroupDriver,
+    admin_factories: ConnectorApiDependencyFactories,
+) -> ApplicationPermissionGroupsDsl:
+    discover_shared_tools(admin_driver.client, admin_factories.persistence_runtime)
     return ApplicationPermissionGroupsDsl(
         registry=PermissionGroupAdminPorts(
             listing=admin_driver, reader=admin_driver, registration=admin_driver, deletion=admin_driver
         ),
         permissions=admin_driver,
-        runtime=FastApiMcpPermissionRuntimeDriver(admin_driver),
     )
-
-
-@pytest.fixture
-def dsl(
-    registry_dsl: ApplicationPermissionGroupsDsl, admin_driver: FastApiPermissionGroupDriver,
-    admin_factories: ConnectorApiDependencyFactories,
-) -> ApplicationPermissionGroupsDsl:
-    discover_shared_tools(admin_driver.client, admin_factories.persistence_runtime)
-    return registry_dsl
 
 
 def test_grant_to_registered_group(dsl: ApplicationPermissionGroupsDsl) -> None:
     dsl.grant_permissions_to_new_group("engineering", ConnectorToolRef("test", "echo"))
-
-
-def test_delete_unused_group(registry_dsl: ApplicationPermissionGroupsDsl) -> None:
-    registry_dsl.delete_unused_group("future-team")
-
-
-def test_register_existing_group_idempotently(registry_dsl: ApplicationPermissionGroupsDsl) -> None:
-    registry_dsl.register_existing_group_idempotently("engineering")
-
-
-def test_register_distinct_group_values(registry_dsl: ApplicationPermissionGroupsDsl) -> None:
-    registry_dsl.register_distinct_group_values("engineering", "Engineering")
-
-
-def test_empty_group_grants_no_tools(dsl: ApplicationPermissionGroupsDsl) -> None:
-    dsl.registered_empty_group_grants_no_tools("future-team")
 
 
 def test_deleting_a_group_with_connector_permissions_is_rejected(
@@ -333,13 +225,6 @@ def test_deleting_a_group_with_tool_permissions_is_rejected(
     )
 
 
-def test_registering_an_empty_group_value_is_rejected(registry_dsl: ApplicationPermissionGroupsDsl) -> None:
-    result = registry_dsl.registry.registration.register_permission_group("")
-
-    assert result.status == "rejected"
-    assert "" not in _visible_group_ids(registry_dsl.registry.listing)
-
-
 def test_non_admin_cannot_register_or_delete_permission_groups(
 ) -> None:
     settings = APISettings(
@@ -354,22 +239,6 @@ def test_non_admin_cannot_register_or_delete_permission_groups(
         authorization = FastApiPermissionGroupAuthorizationDriver(client)
         assert authorization.non_admin_can_register_permission_group("future-team") is False
         assert authorization.non_admin_can_delete_permission_group("future-team") is False
-
-
-def test_mcp_runtime_reflects_group_permission_changes_without_backend_restart(
-    dsl: ApplicationPermissionGroupsDsl,
-) -> None:
-    dsl.mcp_runtime_reflects_permission_changes(
-        "engineering", ConnectorToolRef("test", "echo"), "test_echo"
-    )
-
-
-def test_deleting_one_empty_group_does_not_affect_other_groups(
-    dsl: ApplicationPermissionGroupsDsl,
-) -> None:
-    dsl.deleting_one_empty_group_preserves_other_groups(
-        "future-team", "engineering", ConnectorToolRef("test", "echo")
-    )
 
 
 @pytest.fixture

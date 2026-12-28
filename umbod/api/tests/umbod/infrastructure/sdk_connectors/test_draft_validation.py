@@ -1,6 +1,7 @@
 from asyncio import Event, create_subprocess_exec, create_task, wait_for
 from asyncio.subprocess import Process
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from sys import executable
 from uuid import uuid4
@@ -8,8 +9,10 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from pydantic import JsonValue
-from pydantic_monty import AsyncMonty
+from pydantic_monty import AsyncMonty, MontyError
 
+from umbod.core.connectors.sdk.draft_validation.ports import DraftValidatorStartupUnavailable
+from umbod.infrastructure import sdk_connectors
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.connectors.sdk.draft_validation import (
     DraftValidationReport,
@@ -731,3 +734,28 @@ async def test_validation_rejects_excess_concurrency_without_queueing(author_dra
         validator.release.set()
         await running
     assert validator.sources == ["source"]
+
+
+@pytest.mark.parametrize("failure_type", [OSError, MontyError, RuntimeError])
+async def test_validator_startup_translates_private_pool_failures(
+    monkeypatch: pytest.MonkeyPatch, failure_type: type[Exception],
+) -> None:
+    private_detail = "private validator startup diagnostics"
+
+    @asynccontextmanager
+    async def fail(*, max_processes: int) -> AsyncIterator[None]:
+        assert max_processes == 1
+        if failure_type is MontyError:
+            async with AsyncMonty(max_processes=1) as pool, pool.checkout() as session:
+                await session.feed_run(f"def invalid(  # {private_detail}")
+        else:
+            raise failure_type(private_detail)
+        pytest.fail("the simulated pool must not open")
+        yield
+
+    monkeypatch.setattr(sdk_connectors, "AsyncMonty", fail)
+    with pytest.raises(DraftValidatorStartupUnavailable) as raised:
+        async with sdk_connectors.open_sdk_draft_validator(max_processes=1, deadline_seconds=8.0):
+            pytest.fail("startup failure must prevent validator access")
+    assert isinstance(raised.value.__cause__, failure_type)
+    assert private_detail not in repr(raised.value)

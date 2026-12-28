@@ -57,12 +57,6 @@ def test_catalogue_identity_is_stable_and_changes_between_verified_subjects(pers
     assert "alice" not in alice
 
 
-def test_personal_identity_mapping_failure_does_not_deny_general_catalogue(personal_api: PersonalApi) -> None:
-    response = personal_api.client.get("/api/me/connectors", headers=personal_api.headers("unmapped"))
-    assert response.status_code == 200
-    assert response.json()["connectors"] == []
-
-
 @pytest.mark.parametrize("output_schema", [
     AbsentCapabilityOutputSchema(),
     PresentCapabilityOutputSchema(schema={"type": "object", "properties": {"result": {"type": "string"}}}),

@@ -10,7 +10,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import JsonValue
-from pydantic_monty import AsyncMonty, MontyError
 from starlette.routing import Mount
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
@@ -643,10 +642,9 @@ def test_revision_operations_do_not_report_storage_failure_as_authoring_disabled
 
 
 @pytest.mark.parametrize("action", ["inspect", "apply"])
-@pytest.mark.parametrize("failure_type", [OSError, MontyError, RuntimeError])
 def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
     admin_client: tuple[TestClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch,
-    action: str, failure_type: type[Exception],
+    action: str,
 ) -> None:
     client, command = admin_client
     overrides = _admin_app(client).dependency_overrides
@@ -659,13 +657,8 @@ def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
 
     @asynccontextmanager
     async def fail(*, max_processes: int) -> AsyncIterator[None]:
-        assert max_processes == 1
-        if failure_type is MontyError:
-            async with AsyncMonty(max_processes=1) as pool, pool.checkout() as session:
-                await session.feed_run(f"def invalid(  # {private_detail}")
-        else:
-            raise failure_type(private_detail)
-        pytest.fail("the simulated pool must not open")
+        if max_processes == 1:
+            raise OSError(private_detail)
         yield
 
     async def open_failing_validator(_runtime: AdminSdkRuntime) -> BoundedDraftValidator:
@@ -689,22 +682,21 @@ def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
 
 
 @pytest.mark.parametrize("action", ["inspect", "apply"])
-@pytest.mark.parametrize("failure_type", [ValueError, RuntimeError])
 def test_revision_dependency_does_not_translate_unexpected_validator_defect(
     admin_client: tuple[TestClient, ApplySdkRevision], monkeypatch: pytest.MonkeyPatch,
-    action: str, failure_type: type[Exception],
+    action: str,
 ) -> None:
     client, command = admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = actor_headers("umbod-admins")
     set_sdk_authoring(client, True, headers)
-    failure = failure_type("unexpected validator construction defect")
+    failure = ValueError("unexpected validator construction defect")
 
     async def fail(_runtime: AdminSdkRuntime) -> BoundedDraftValidator:
         raise failure
 
     monkeypatch.setattr(AdminSdkRuntime, "draft_validator", fail)
-    with pytest.raises(failure_type) as raised:
+    with pytest.raises(ValueError, match="unexpected validator construction defect") as raised:
         client.post(f"{_revision_endpoint(command)}/{action}", headers=headers, json=_body(command))
 
     assert raised.value is failure

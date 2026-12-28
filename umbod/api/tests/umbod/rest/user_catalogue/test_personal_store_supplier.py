@@ -79,6 +79,8 @@ async def test_composed_supplier_returns_fresh_stores_over_application_database(
             endpoint_url="https://example.invalid/mcp",
         )
         await first.definitions.save(SaveConnectorDefinition(definition=definition))
+        await first.publishing.publish_connector(definition.connector_id)
+        assert await second.publishing.is_published(definition.connector_id)
         query = ConnectorIdQuery(connector_id=definition.connector_id)
         assert (await second.definitions.get(query)).definition == definition
         assert (await factories.downstream_mcp_definition_store.create().get(query)).definition == definition

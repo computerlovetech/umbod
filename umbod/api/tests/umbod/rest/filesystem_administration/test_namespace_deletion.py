@@ -149,21 +149,18 @@ def test_delete_requires_both_current_positive_integer_revisions(
     assert client.get(PATH).json() == {"namespaces": [target]}
 
 
-@pytest.mark.parametrize("child_kind", ["directory", "file", "invisible"])
+@pytest.mark.parametrize("visible", [True, False])
 def test_stored_children_block_admin_deletion_even_without_content_access(
-    namespace_http: FilesystemHttp, child_kind: str,
+    namespace_http: FilesystemHttp, visible: bool,
 ) -> None:
     client = namespace_http.client
     target = shared_for_user(namespace_http, "Team files")
     root_path = f"{BASE}/nodes/{target.root_node_id}"
-    if child_kind == "directory":
-        response = client.post(f"{root_path}/directories", json={"name": "empty", "metadata": {"content_type": {}, "attributes": {}}})
-    else:
-        response = upload_file(client, f"{root_path}/uploads", "empty", b"")
+    response = upload_file(client, f"{root_path}/uploads", "empty", b"")
     assert response.status_code == 201
     child_path = f"{BASE}/nodes/{response.json()['id']}"
-    headers = {"Authorization": "Bearer outsider"} if child_kind == "invisible" else {}
-    if child_kind == "invisible":
+    headers = {} if visible else {"Authorization": "Bearer outsider"}
+    if not visible:
         assert client.get(child_path, headers=headers).status_code == 403
 
     deleted = client.post(REVIEWS, json={**CURRENT, "namespace_id": str(target.id)}, headers={**WEB, **headers})
@@ -174,31 +171,17 @@ def test_stored_children_block_admin_deletion_even_without_content_access(
     assert client.get(root_path).status_code == 200
 
 
-@pytest.mark.parametrize("has_child,code", [
-    (False, "namespace_active_uploads"),
-    (True, "namespace_not_empty"),
-])
-def test_pending_upload_blocks_only_if_no_stored_child_already_blocks(
-    namespace_http: FilesystemHttp, has_child: bool, code: str,
-) -> None:
+def test_pending_upload_blocks_namespace_deletion(namespace_http: FilesystemHttp) -> None:
     client = namespace_http.client
     target = shared_for_user(namespace_http, "Team files")
     uploads_path = f"{BASE}/nodes/{target.root_node_id}/uploads"
     created = client.post(uploads_path, json={"name": "pending", "size_bytes": 0, "metadata": {"content_type": {}, "attributes": {}}})
     assert created.status_code == 201
 
-    if has_child:
-        child = upload_file(client, uploads_path, "stored", b"")
-        assert child.status_code == 201
-
     body = {**CURRENT, "namespace_id": str(target.id)}
-    stale = client.post(REVIEWS, headers=WEB, json={**body, "expected_root_revision": 99})
-    assert stale.status_code == 409
-    assert stale.json()["detail"]["code"] == "namespace_root_revision_conflict"
-
     deleted = client.post(REVIEWS, headers=WEB, json=body)
 
     assert deleted.status_code == 409
-    assert deleted.json() == {"detail": {"code": code}}
+    assert deleted.json() == {"detail": {"code": "namespace_active_uploads"}}
     assert deleted.headers["cache-control"] == "no-store"
     assert client.get(created.headers["location"]).status_code == 200

@@ -1,4 +1,8 @@
+from time import time
+
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from tests.support.user_profiles import InMemoryUserProfileProvider
 
@@ -8,8 +12,74 @@ from umbod.rest.users import (
     UserProfileInput,
     UserProfileProvider,
 )
-from umbod.rest.users.id_token import OidcIdTokenUserProfileProvider
-from umbod.rest.users.mapping import ClaimProfileMapper
+from umbod.rest.users.id_token import OidcIdTokenUserProfileProvider, OidcProfileJwtVerifier
+from umbod.rest.users.jwks import CachedSigningKeyResolver, JwksProfileJwtVerifier
+from umbod.rest.users.mapping import AccessClaimsUserProfileProvider, ClaimProfileMapper
+
+
+def _profile_after_verification(
+    verifier: OidcProfileJwtVerifier, signing_key: rsa.RSAPrivateKey, changes: dict[str, object]
+) -> tuple[UserProfile, str]:
+    issuer = "https://issuer.test/"
+    mapper = ClaimProfileMapper("name", "email", "picture")
+    provider = OidcIdTokenUserProfileProvider(verifier, mapper, AccessClaimsUserProfileProvider(mapper))
+    token = jwt.encode(
+        {
+            "iss": issuer, "aud": "web", "sub": "admin", "exp": int(time()) + 600,
+            "name": "SecretProfile", "email": "private@test", **changes,
+        },
+        signing_key,
+        algorithm="RS256",
+    )
+    access = JwtClaims(claims={"iss": issuer, "sub": "admin", "name": "Access", "email": "access@test"})
+    return provider.get_profile(
+        UserProfileInput(access_claims=access, token=token, header_present=True)
+    ), token
+
+
+@pytest.mark.parametrize(
+    "changes,reason",
+    [
+        ({"exp": int(time()) - 60}, "expired"),
+        ({"aud": "api"}, "audience"),
+        ({"iss": "https://wrong.test/"}, "issuer"),
+        ({"azp": "wrong"}, "authorized_party"),
+        ({"aud": ["web", "other"]}, "authorized_party"),
+        ({"sub": "other"}, "subject_binding"),
+        ({"sub": None}, "invalid_token"),
+    ],
+)
+def test_rejected_profile_falls_back_without_sensitive_logs(
+    profile_verifier: OidcProfileJwtVerifier, signing_key: rsa.RSAPrivateKey,
+    changes: dict[str, object], reason: str, caplog: pytest.LogCaptureFixture,
+) -> None:
+    profile, token = _profile_after_verification(profile_verifier, signing_key, changes)
+
+    assert profile == UserProfile(name="Access", email="access@test", picture="")
+    records = [record for record in caplog.records if record.name.endswith("users.id_token")]
+    assert [record.reason_category for record in records] == [reason]
+    logs = repr([record.__dict__ for record in caplog.records])
+    assert token not in logs
+    assert "private@test" not in logs
+    assert "SecretProfile" not in logs
+
+
+def test_malformed_provider_keys_fall_back_without_secret_logs(
+    malformed_resolver: CachedSigningKeyResolver, signing_key: rsa.RSAPrivateKey,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    verifier = OidcProfileJwtVerifier(
+        JwksProfileJwtVerifier(malformed_resolver, "https://issuer.test/", "web"), "web"
+    )
+    profile, token = _profile_after_verification(verifier, signing_key, {})
+
+    assert profile == UserProfile(name="Access", email="access@test", picture="")
+    records = [record for record in caplog.records if record.name.endswith("users.id_token")]
+    assert [record.reason_category for record in records] == ["invalid_token"]
+    logs = repr([record.__dict__ for record in caplog.records])
+    assert token not in logs
+    assert "provider-key-secret" not in logs
+    assert "provider-secret-document" not in logs
 
 
 class InMemoryClaimsVerifier:

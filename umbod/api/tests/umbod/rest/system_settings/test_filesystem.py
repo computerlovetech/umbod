@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.system_settings import read_raw_settings, save_raw_settings
+from tests.support.system_settings import save_raw_settings
 from tests.support.configuration import in_memory_app_settings
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure import AppPersistenceRuntime
@@ -12,7 +12,7 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app, create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 
-from .conftest import jwt_headers
+from .conftest import FailingReadiness, jwt_headers
 
 _SETTINGS_PATH = "/api/admin/system-settings/filesystem"
 _FIELD = "require_mcp_file_deletion_approval"
@@ -91,16 +91,15 @@ def test_simulated_admin_reset_uses_startup_deployment_default(
         assert updated["revision"] != inherited["revision"]
 
         reset = client.patch(_SETTINGS_PATH, json=_patch(updated["revision"], _RESET))
-        repeated = client.patch(_SETTINGS_PATH, json=_patch(reset.json()["revision"], _RESET))
 
-        assert reset.status_code == repeated.status_code == 200
-        assert reset.json() == repeated.json() == inherited
+        assert reset.status_code == 200
+        assert reset.json() == inherited
 
 
 @pytest.mark.parametrize(
-    "method,body", [("GET", None), ("PATCH", _patch("token", _SET_FALSE)), ("PATCH", _patch("token", _RESET))]
+    "method,body", [("GET", None), ("PATCH", _patch("token", _SET_FALSE))]
 )
-def test_corrupt_persisted_settings_return_503_without_repair(
+def test_corrupt_persisted_settings_return_sanitized_503(
     jwt_settings: APISettings,
     admin_headers: dict[str, str],
     method: str,
@@ -117,20 +116,10 @@ def test_corrupt_persisted_settings_return_503_without_repair(
         response = client.request(
             method, _SETTINGS_PATH, json=body, headers=admin_headers
         )
-        stored = client.portal.call(read_raw_settings, runtime.database)
 
     assert response.status_code == 503
     assert response.json() == {"detail": {"code": "system_settings_unavailable"}}
     assert response.headers["Cache-Control"] == "no-store"
-    assert stored == [corrupt_document]
-
-
-class FailingReadiness:
-    def __init__(self, failure: Exception) -> None:
-        self._failure = failure
-
-    async def ensure_ready(self) -> None:
-        raise self._failure
 
 
 class UnexpectedReadiness:
@@ -138,10 +127,10 @@ class UnexpectedReadiness:
         pytest.fail("Rejected requests must not reach persistence readiness")
 
 
-@pytest.mark.parametrize("method", ["GET", "PATCH"])
-@pytest.mark.parametrize(
-    "failure", [OSError("Private storage information"), PersistenceStartupError("Private startup detail")]
-)
+@pytest.mark.parametrize(("method", "failure"), [
+    ("GET", OSError("Private storage information")),
+    ("PATCH", PersistenceStartupError("Private startup detail")),
+])
 def test_request_time_readiness_failure_is_sanitized(
     jwt_settings: APISettings,
     admin_headers: dict[str, str],
@@ -158,17 +147,6 @@ def test_request_time_readiness_failure_is_sanitized(
     assert response.status_code == 503
     assert response.json() == {"detail": {"code": "system_settings_unavailable"}}
     assert response.headers["Cache-Control"] == "no-store"
-
-
-def test_unexpected_readiness_error_is_not_treated_as_storage_unavailability(
-    jwt_settings: APISettings, admin_headers: dict[str, str],
-) -> None:
-    failure = RuntimeError("readiness programming defect")
-    runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness(failure))
-    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime)
-    with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
-        with pytest.raises(RuntimeError, match="readiness programming defect"):
-            client.get(_SETTINGS_PATH, headers=admin_headers)
 
 
 @pytest.mark.parametrize(

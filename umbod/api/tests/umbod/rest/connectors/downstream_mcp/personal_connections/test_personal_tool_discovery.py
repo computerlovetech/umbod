@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from tests.support.connector_grant_http import patch_connector_grants, register_group
-from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support import read_available
 import json
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
@@ -18,7 +17,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import Ab
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeAuthorizationQuery, PersonalToolInventory
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationQuery
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
-from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, DownstreamMcpStores
+from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.personal_oauth import create_personal_oauth_app
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -114,6 +113,12 @@ def test_activation_can_select_a_previous_revision_after_empty_rediscovery(disco
     assert api.client.put(url, headers=non_admin, json=body).status_code == 403
     assert api.client.get(url, headers=api.admin_headers).json() == initial.json()
     checkpoint = api.client.get("/system/events?after_sequence=0&limit=100").json()[-1]["sequence"]
+    marker = "invalid-tool-secret-never-reflected"
+    forbidden = {**body, "tools": [{**candidate["contract"], "client_secret": marker}]}
+    rejected = api.client.put(url, headers=api.admin_headers, json=forbidden)
+    assert rejected.status_code == 422
+    assert marker not in rejected.text
+    assert api.client.get(url, headers=api.admin_headers).json() == initial.json()
     saved = api.client.put(url, headers=api.admin_headers, json=body)
     assert saved.status_code == 200
     assert saved.json()["candidates"] == [{**candidate, "activation_status": "enabled"}]
@@ -164,7 +169,7 @@ def test_activation_can_select_a_previous_revision_after_empty_rediscovery(disco
 def test_verified_discovery_is_private_and_does_not_approve_or_execute(discovery_api: DiscoveryApi) -> None:
     api = discovery_api
     policy_url = f"/api/admin/connectors/mcp/{api.connector_id}/personal-tools"
-    stores = api.client.portal.call(stores_with_grants, api)
+    api.client.portal.call(stores_with_grants, api)
     transport = InMemoryPersonalMcpTransport()
     observed = DiscoveredToolWithoutOutputSchema(identity=ToolIdentity(connector_id=api.connector_id, downstream_name="lookup"), title="Private Alice title", description="private-alice-description", input_schema={"type": "object", "properties": {"query": {"type": "string"}}})
     transport.inventories[query(api, "alice").key] = PersonalToolInventory(tools=(observed,))
@@ -177,10 +182,6 @@ def test_verified_discovery_is_private_and_does_not_approve_or_execute(discovery
     for subject in ("alice", "bob"):
         response = api.client.post(api.url + "/tools/discovery", headers=api.headers(subject), json={})
         assert response.status_code == 204
-    assert len(api.client.portal.call(read_available, stores, query(api, "alice"))) == 1
-    assert api.client.portal.call(read_available, stores, query(api, "bob")) == ()
-    catalogue = api.client.portal.call(stores.catalogs.get, ConnectorIdQuery(connector_id=api.connector_id))
-    assert not catalogue.found
     assert "private-alice" not in api.client.get(policy_url, headers=api.admin_headers).text
     assert transport.calls == []
     list_count = len(transport.list_requests)
@@ -190,5 +191,4 @@ def test_verified_discovery_is_private_and_does_not_approve_or_execute(discovery
         assert next(item for item in selections if item["connector_id"] == api.connector_id)["runtime_available"] is available
     assert len(transport.list_requests) == list_count
     patch_connector_grants(api.client, "team", {"connectors": [{"connector_id": api.connector_id, "permission_status": "disabled"}]}, headers=api.admin_headers)
-    assert len(api.client.portal.call(read_available, stores, query(api, "alice"))) == 1
     assert api.client.get(api.url, headers=api.headers("alice")).status_code == 404

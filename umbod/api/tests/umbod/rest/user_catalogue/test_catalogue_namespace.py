@@ -1,6 +1,24 @@
 import pytest
 
+from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
+from tests.umbod.rest.user_catalogue.managed_inventory import publish_colliding_tools, publish_managed_inventory
+from umbod.config import AppConfig
+from umbod.core.callers import AuthenticationProvenance, CallerContext, GroupMembership
 from umbod.core.capabilities import AbsentCapabilityOutputSchema
+from umbod.core.connectors.downstream_mcp.personal.connections import PersonalIdentityRejection, UnresolvedPersonalIdentity
+from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.persistence import TransactionMode
+from umbod.core.system_settings.models import SystemSettings
+from umbod.core.system_settings.store import save_settings_in_session
+from umbod.core.tool_exposure import Exposure, ExposureMode, ExposureState, ProviderExposure
+from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store
+from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import get_personal_oauth_policy
+from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.user_catalogue.caller import CatalogueCaller
+from umbod.rest.user_catalogue.dependencies import get_sdk_projection, get_user_catalogue
 
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.user_catalogue import PersonalNamespace
@@ -81,3 +99,68 @@ async def test_resource_and_resource_template_uri_collisions_are_not_advertised(
         InMemoryCatalogueSource((connector,)), names, PersonalNamespace(()), duplicate_names(names),
     )
     assert await source.list_connectors() == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("default_mode", "policy", "direct_only", "visible_during_collision"), [
+    pytest.param("direct", None, False, True, id="direct"),
+    pytest.param("direct", ProviderExposure(mode="code_mode"), False, True, id="legacy-mode"),
+    pytest.param("deferred", None, False, False, id="deferred"),
+    pytest.param("code_mode", None, False, False, id="code-mode"),
+    pytest.param("deferred", None, True, True, id="direct-only"),
+    pytest.param("direct", ProviderExposure(groups={"umbod-admins": Exposure(mode="deferred")}),
+                 False, False, id="granting-group-deferred"),
+    pytest.param("direct", ProviderExposure(mode="code_mode", groups={"other": Exposure(mode="deferred")}),
+                 False, True, id="other-group-deferred"),
+    pytest.param("code_mode", ProviderExposure(groups={"umbod-admins": Exposure(mode="direct")}),
+                 False, True, id="granting-group-direct"),
+    pytest.param("direct", ProviderExposure(groups={"umbod-admins": Exposure(mode="deferred")}),
+                 True, True, id="direct-only-overrides-group"),
+])
+@pytest.mark.parametrize("publish_alpha", [True, False], ids=["collision", "no-collision"])
+async def test_catalogue_gateway_collision_preserves_direct_tools_and_prompts(
+    policy: ProviderExposure | None, visible_during_collision: bool,
+    publish_alpha: bool, default_mode: ExposureMode, direct_only: bool,
+) -> None:
+    settings = AppConfig(
+        rest={"metrics_enabled": False},
+        mcp={"tool_exposure_default_mode": default_mode},
+        connector_security={"configuration_secret": "catalogue-collision-secret"},
+        connector_store={"type": "inmemory"},
+    )
+    runtime = await prepared_inmemory_runtime()
+    try:
+        factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
+        healthy_id = await publish_managed_inventory(runtime.database, direct_only)
+        if policy is not None:
+            overrides = SystemSettings(provider_exposure={
+                f"connector:{healthy_id}": ExposureState(revision=1, policy=policy),
+            })
+            async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+                await save_settings_in_session(session, overrides)
+        stores = await create_downstream_mcp_stores_for_test("catalogue-collision-secret", runtime.database)
+        await publish_colliding_tools(stores, publish_alpha)
+        permissions = await create_group_permission_store(runtime.database)
+        await permissions.update_group_permissions(permission_grants("umbod-admins", (), (
+            ConnectorCapabilityRef("beta", "tool", "echo"),
+            ConnectorCapabilityRef(healthy_id, "tool", "greet"),
+            ConnectorCapabilityRef(healthy_id, "prompt", "greet"),
+        )))
+        caller = CatalogueCaller(
+            caller=CallerContext(authentication=AuthenticationProvenance.LOCAL_TEST, subject={"kind": "unavailable"}),
+            groups=GroupMembership(group_ids=("umbod-admins",)), identity_key="identity",
+            personal_identity=UnresolvedPersonalIdentity(reason=PersonalIdentityRejection.AUTHENTICATION_DISABLED),
+        )
+        reader = await get_user_catalogue(
+            get_personal_oauth_policy(factories), factories, caller, factories.personal_catalogue_stores,
+            get_sdk_projection(factories), await get_connector_capability_description_override_store(factories),
+        )
+        by_id = {entry.connector_id: entry for entry in (await reader.read()).connectors}
+    finally:
+        await runtime.shutdown()
+
+    kinds = {capability.kind for capability in by_id[healthy_id].capabilities}
+    assert "prompt" in kinds
+    assert ("tool" in kinds) is (visible_during_collision or not publish_alpha)
+    assert ("beta" in by_id) is not publish_alpha
+    assert "alpha" not in by_id

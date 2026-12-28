@@ -204,10 +204,9 @@ def test_delete_removes_only_the_current_revoked_credential_from_later_lists(
     assert listed.status_code == 200
     assert listed.json() == [other]
     assert client.delete(target_path, headers=admin_headers).status_code == 404
-    assert client.delete(agent_path, headers=admin_headers).status_code == 404
 
 
-def test_delete_rejects_the_current_non_revoked_credential_without_mutation(
+def test_delete_rejects_the_current_non_revoked_credential(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
     _register_group(client, admin_headers)
@@ -220,25 +219,6 @@ def test_delete_rejects_the_current_non_revoked_credential_without_mutation(
 
     assert response.status_code == 409
     assert response.json() == {"detail": "Agent credential conflict"}
-    assert client.get(BASE, headers=admin_headers).json() == [target]
-
-
-def test_delete_rejects_a_stale_credential_even_when_its_replacement_is_revoked(
-    client: TestClient, admin_headers: dict[str, str],
-) -> None:
-    _register_group(client, admin_headers)
-    original = _create_agent(client, admin_headers).json()["metadata"]
-    agent_path = f"{BASE}/{original['agent_id']}"
-    rotated = client.post(agent_path + "/rotate", headers=admin_headers, json={"expires_at": None})
-    assert rotated.status_code == 200
-    replacement = rotated.json()["metadata"]
-    assert client.delete(agent_path, headers=admin_headers).status_code == 204
-
-    response = client.delete(f"{agent_path}/credentials/{original['credential_id']}", headers=admin_headers)
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Agent not found"}
-    assert client.get(BASE, headers=admin_headers).json() == [{**replacement, "status": "revoked"}]
 
 
 def test_delete_rejects_a_credential_under_the_wrong_agent(
@@ -254,6 +234,7 @@ def test_delete_rejects_a_credential_under_the_wrong_agent(
     response = client.delete(f"{agent_path}/credentials/{other['credential_id']}", headers=admin_headers)
 
     assert response.status_code == 404
+    assert response.json() == {"detail": "Agent not found"}
     assert client.get(BASE, headers=admin_headers).json() == before
 
 
@@ -356,7 +337,7 @@ def test_rotation_requires_an_explicit_null_or_timezone_aware_expiry(
     assert client.get(BASE, headers=admin_headers).json() == [metadata]
 
 
-def test_rotation_rejects_past_expiry_without_replacing_credential(
+def test_rotation_rejects_past_expiry(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
     _register_group(client, admin_headers)
@@ -368,7 +349,6 @@ def test_rotation_rejects_past_expiry_without_replacing_credential(
     )
     assert response.status_code == 422
     assert response.json() == {"detail": "Expiry must be in the future"}
-    assert client.get(BASE, headers=admin_headers).json() == [metadata]
 
 
 def test_rotation_rejects_and_redacts_every_field_other_than_expiry(

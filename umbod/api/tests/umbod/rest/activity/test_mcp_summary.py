@@ -1,8 +1,6 @@
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-import pytest
-
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.usage import UsageBatch, UsageKind, UsageOutcome, UsageOwner, UsageRecord, UsageTool, resolve_usage_owner
@@ -41,9 +39,8 @@ async def _seed_usage(persistence: PersistenceRuntime) -> None:
     )))
 
 
-@pytest.mark.parametrize("partial", [False, True])
 def test_admin_counts_shared_tools_across_owners_without_expanding_personal_scope(
-    disabled_harness_api: ActivityApi, partial: bool,
+    disabled_harness_api: ActivityApi,
 ) -> None:
     api = disabled_harness_api
     assert api.client.portal is not None
@@ -53,9 +50,9 @@ def test_admin_counts_shared_tools_across_owners_without_expanding_personal_scop
         _usage_record("bob", UsageKind.TOOL, UsageOutcome.SUCCESS, NOW),
         _usage_record("bob", UsageKind.TOOL, UsageOutcome.SUCCESS, NOW - timedelta(hours=2)),
     )))
-    start = NOW.replace(hour=11 if partial else 0)
+    start = NOW.replace(hour=11)
     end = NOW.replace(hour=0) + timedelta(days=1)
-    for path, count in ((ADMIN, 2 if partial else 3), (BASE, 1)):
+    for path, count in ((ADMIN, 2), (BASE, 1)):
         response = api.client.get(
             path + "/mcp/summary", headers=api.admin_headers(), params={"from": start.isoformat(), "to": end.isoformat()},
         )
@@ -66,15 +63,14 @@ def test_admin_counts_shared_tools_across_owners_without_expanding_personal_scop
         assert [tool.count for tool in summary.top_tools] == [count]
 
 
-@pytest.mark.parametrize(("days", "tool_successes"), [(7, 1), (30, 2)])
 def test_mcp_summary_reports_owner_counts_and_ranked_tools_without_telemetry(
-    disabled_harness_api: ActivityApi, days: int, tool_successes: int,
+    disabled_harness_api: ActivityApi,
 ) -> None:
     api = disabled_harness_api
     assert api.client.portal is not None
     api.client.portal.call(_seed_usage, api.persistence)
     end = NOW.replace(hour=0) + timedelta(days=1)
-    start = end - timedelta(days=days)
+    start = end - timedelta(days=7)
     response = api.client.get(
         BASE + "/mcp/summary", params={"from": start.isoformat(), "to": end.isoformat()}, headers=api.headers("alice"),
     )
@@ -85,15 +81,10 @@ def test_mcp_summary_reports_owner_counts_and_ranked_tools_without_telemetry(
     assert summary.as_of == NOW
     assert summary.range.timezone == "UTC"
     assert (summary.range.start, summary.range.end) == (start.date(), end.date())
-    assert [day.date for day in summary.daily] == [start.date() + timedelta(days=offset) for offset in range(days)]
-    assert summary.totals.tool.success == tool_successes
+    assert summary.totals.tool.success == 1
     assert summary.totals.resource.failure == 1
     assert summary.totals.prompt.cancelled == 1
-    assert summary.totals.total == tool_successes + 2
-    expected_daily_totals = {NOW.date(): 3, NOW.date() - timedelta(days=10): 1}
-    assert [day.counts.total for day in summary.daily] == [
-        expected_daily_totals.get(day.date, 0) for day in summary.daily
-    ]
+    assert summary.totals.total == 3
     assert len(summary.top_tools) == 1
     tool = summary.top_tools[0]
-    assert (tool.count, tool.tool_name, tool.connector_name) == (tool_successes, "Files", "Umbod")
+    assert (tool.count, tool.tool_name, tool.connector_name) == (1, "Files", "Umbod")

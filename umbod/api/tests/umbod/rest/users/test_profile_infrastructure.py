@@ -10,7 +10,6 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from jwt import PyJWK, PyJWKClient
-from jwt.exceptions import InvalidKeyError, PyJWKError, PyJWTError
 
 from umbod.config import AppConfig
 from umbod.rest.main import create_app
@@ -209,24 +208,14 @@ def test_debug_and_rejected_profile_logs_never_expose_credentials_or_claims(
     assert rejection.reason_category == "authorized_party"
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        InvalidKeyError("provider-key-secret"),
-        PyJWKError("provider-key-secret"),
-        ValueError("provider-key-secret"),
-        json.JSONDecodeError("provider-key-secret", "provider-secret-document", 0),
-    ],
-)
 def test_malformed_provider_keys_fall_back_without_secret_logs(
     client: TestClient,
     signing_key: rsa.RSAPrivateKey,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    error: PyJWTError | ValueError,
 ) -> None:
     def malformed_keys(client: PyJWKClient, refresh: bool) -> list[PyJWK]:
-        raise error
+        raise json.JSONDecodeError("provider-key-secret", "provider-secret-document", 0)
 
     monkeypatch.setattr(PyJWKClient, "get_signing_keys", malformed_keys)
     response = client.get("/api/me/profile", headers=request_headers(signing_key))

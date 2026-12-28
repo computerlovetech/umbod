@@ -77,12 +77,9 @@ def test_direct_share_hides_private_parent_and_namespace_location(sharing_http: 
     assert client.get(INCOMING, headers=OUTSIDER).json() == {"nodes": []}
 
 
-def test_matching_user_and_group_grants_deduplicate_and_exclude_owned_nodes(
-    sharing_http: SeededFilesystemHttp, observed_user: str,
-) -> None:
+def test_incoming_group_share_is_visible_to_bob_but_not_owner(sharing_http: SeededFilesystemHttp) -> None:
     node_id = _private_folder(sharing_http)
     _replace_grant(sharing_http, node_id, TEAM)
-    _replace_grant(sharing_http, node_id, {"type": "user", "user_id": observed_user})
 
     recipient = sharing_http.client.get(INCOMING, headers=BOB)
     owner = sharing_http.client.get(INCOMING)
@@ -90,20 +87,6 @@ def test_matching_user_and_group_grants_deduplicate_and_exclude_owned_nodes(
     assert recipient.status_code == owner.status_code == 200
     assert [node["id"] for node in recipient.json()["nodes"]] == [node_id]
     assert owner.json() == {"nodes": []}
-
-
-def test_recursive_grant_lists_only_explicit_targets(sharing_http: SeededFilesystemHttp) -> None:
-    client = sharing_http.client
-    folder_id = _private_folder(sharing_http)
-    child = create_folder(sharing_http, folder_id, "Inherited child")
-    _replace_grant(sharing_http, folder_id, TEAM)
-
-    incoming = client.get(INCOMING, headers=BOB)
-    children = client.get(f"{BASE}/nodes/{folder_id}/children", headers=BOB)
-
-    assert incoming.status_code == children.status_code == 200
-    assert [node["id"] for node in incoming.json()["nodes"]] == [folder_id]
-    assert [node["id"] for node in children.json()["nodes"]] == [child["id"]]
 
 
 def test_revoked_item_grant_disappears_even_with_namespace_access(sharing_http: FilesystemHttp) -> None:

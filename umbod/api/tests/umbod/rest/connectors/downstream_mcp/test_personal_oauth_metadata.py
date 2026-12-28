@@ -11,7 +11,7 @@ from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.metadata impor
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport import InMemoryOAuthHttpTransport, OAuthHttpResponse
 from umbod.core.connectors.downstream_mcp.personal.oauth.metadata import DiscoveredPersonalOAuthMetadata
 from umbod.rest.connectors.downstream_mcp.personal_oauth_metadata import get_metadata_provider
-from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_oauth_routes import OAuthApi, oauth_api as oauth_api
+from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_oauth_routes import OAuthApi, unseeded_oauth_api as unseeded_oauth_api
 from .personal_catalogue_http import client as client, validation_client as validation_client, payload
 
 
@@ -87,16 +87,16 @@ def test_preview_requires_personal_connections_registration(client: TestClient) 
     assert result.headers["Cache-Control"] == "no-store"
 
 
-def test_preview_is_admin_only_and_not_mounted_on_personal_api(oauth_api: OAuthApi) -> None:
-    result = oauth_api.client.post(URL, json=BODY)
+def test_preview_is_admin_only_and_not_mounted_on_personal_api(unseeded_oauth_api: OAuthApi) -> None:
+    result = unseeded_oauth_api.client.post(URL, json=BODY)
     assert result.status_code == 401
     assert result.headers["Cache-Control"] == "no-store"
     non_admin = {"X-Access": json.dumps({"signature": "trusted", "claims": {"sub": "alice", "groups": ["team"]}})}
-    result = oauth_api.client.post(URL, headers=non_admin, json=BODY)
+    result = unseeded_oauth_api.client.post(URL, headers=non_admin, json=BODY)
     assert result.status_code == 403
     assert result.headers["Cache-Control"] == "no-store"
-    assert oauth_api.client.post(URL.replace("/admin/", "/me/"), headers={"X-Access": "alice"}, json=BODY).status_code == 404
-    cookie_result = oauth_api.client.post(URL, headers={**oauth_api.admin_headers, "Cookie": "session=fixture"}, json=BODY)
+    assert unseeded_oauth_api.client.post(URL.replace("/admin/", "/me/"), headers={"X-Access": "alice"}, json=BODY).status_code == 404
+    cookie_result = unseeded_oauth_api.client.post(URL, headers={**unseeded_oauth_api.admin_headers, "Cookie": "session=fixture"}, json=BODY)
     assert cookie_result.status_code == 403
     assert cookie_result.headers["Cache-Control"] == "no-store"
 
