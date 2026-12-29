@@ -4,6 +4,8 @@ from dataclasses import replace
 
 from umbod.core.signals import SignalPublisher
 from umbod.http_metadata import HttpMetadataMiddleware
+from umbod.infrastructure.mcp.server.compatibility import DiscoveryAliases, ServerCompatibility
+from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
 from umbod.mcp.logging.disconnect import BodyDisconnect, ObserveBodyDisconnect
 
 from fastmcp import FastMCP
@@ -19,6 +21,12 @@ from starlette.requests import Request
 from starlette.routing import Route
 
 MAX_MCP_REQUEST_BODY_BYTES = 64 * 1024 * 1024
+
+
+def public_request(context: ServerRequestContext[object, Request]) -> bool:
+    return not current_request_connector_scope() and not (
+        context.request is not None and context.request.scope.get(CONNECTOR_SCOPED_HTTP_REQUEST)
+    )
 
 
 def validate_event_headers(context: ServerRequestContext[object, Request]) -> None:
@@ -73,11 +81,15 @@ def create_mcp_http_app(
         raise ValueError("MCP HTTP request body limit must be positive")
     app = mcp.http_app(path=path)
     original_lifespan = app.router.lifespan_context
+    compatibility: ServerCompatibility = getattr(mcp, "server_compatibility", ServerCompatibility())
+    discovery = DiscoveryAliases(compatibility.capabilities, public_request)
 
     @asynccontextmanager
     async def lifespan(application: Starlette) -> AsyncIterator[None]:
         async with original_lifespan(application):
             manager = configure_request_body_limit(app, path, max_request_body_bytes)
+            if discovery.keys and discovery not in manager.app.middleware:
+                manager.app.middleware.insert(0, discovery)
             if _preserve_http_trace not in manager.app.middleware:
                 manager.app.middleware.insert(0, _preserve_http_trace)
             yield

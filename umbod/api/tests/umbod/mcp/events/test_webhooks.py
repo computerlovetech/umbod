@@ -2,16 +2,13 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from time import time
-from typing import Any
 
-import httpx2
 import pytest
 from fastmcp.server.auth import AccessToken, TokenVerifier
 
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.provider_group_mappings import set_mappings
 from tests.support.system_settings import save_raw_settings
-from tests.umbod.mcp.test_http_transport import rpc_result
 from umbod.config import AppConfig
 from umbod.core.messaging import ChannelFeed
 from umbod.core.messaging.subscription_grants import ChannelSubscriptionService
@@ -22,7 +19,7 @@ from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 
 from .webhook_receiver import OTHER, Receiver, publish
 from .wire import (
-    CHANNEL, CLAIM, DELIVERY_INTERVAL, GROUP, INBOX, ISSUER, Replica, WebhookReplica, create_webhook_replica, poll, request,
+    CHANNEL, CLAIM, DELIVERY_INTERVAL, GROUP, INBOX, ISSUER, Replica, WebhookReplica, call as _call, create_webhook_replica, poll,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -152,8 +149,8 @@ async def test_default_delivery_rejects_unsafe_addresses(replica: Replica, recei
     async with replica() as client:
         for url, code in (
             (receiver.url.replace("https:", "http:"), -32602),
-            (receiver.url, -32027),
-            ("https://10.0.0.1/secret", -32027),
+            (receiver.url, -32015),
+            ("https://10.0.0.1/secret", -32015),
         ):
             error = (await receiver.subscribe(client, delivery={
                 "mode": "webhook", "url": url, "secret": receiver.secret,
@@ -166,9 +163,9 @@ async def test_default_delivery_rejects_unsafe_addresses(replica: Replica, recei
 
 @pytest.mark.parametrize("status", [302, 202])
 async def test_unverified_receiver_never_activates(
-    manual_replica: WebhookReplica, persistence: PersistenceRuntime, receiver: Receiver, status: int,
+    native_replica: WebhookReplica, persistence: PersistenceRuntime, receiver: Receiver, status: int,
 ) -> None:
-    async with manual_replica() as (client, events):
+    async with native_replica() as (client, events):
         receiver.status = status
         error = (await receiver.subscribe(client))["error"]
         assert error["code"] == -32027
@@ -177,11 +174,6 @@ async def test_unverified_receiver_never_activates(
         await events.deliver_webhooks()
         assert len(receiver.attempts) == 1
         assert [post.body["type"] for post in receiver.posts] == ["verification"]
-
-
-async def _call(client: httpx2.AsyncClient, tool: str, **arguments: object) -> dict[str, Any]:
-    response = await request(client, "tools/call", {"name": tool, "arguments": arguments}, **{"mcp-name": tool})
-    return rpc_result(response)["structuredContent"]
 
 
 async def test_filesystem_policy_outage_preserves_pending_delivery_and_disable_ends_subscription(

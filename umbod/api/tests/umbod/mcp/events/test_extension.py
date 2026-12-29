@@ -8,11 +8,12 @@ import httpx2
 import pytest
 from fastmcp.server.auth import AccessToken
 from fastmcp.utilities.json_schema import compress_schema
+from fastmcp.utilities.pagination import CursorState
 from jsonschema import Draft202012Validator, FormatChecker
 
 from tests.support.provider_group_mappings import reset_mappings, set_mappings
 from tests.support.system_settings import save_raw_settings
-from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
+from tests.umbod.mcp.test_http_transport import HEADERS, INITIALIZE, rpc_result
 from tests.umbod.mcp.test_public_group_membership import build_test_server
 from umbod.core.filesystem.events.declarations import FILESYSTEM_EVENTS
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
@@ -28,7 +29,10 @@ from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.connector_scope import reset_request_connector_scope, set_request_connector_scope
 
-from .wire import Replica, CHANNEL, FEED, GROUP, INBOX, ISSUER, http_client, request, poll
+from .wire import (
+    CHANNEL, FEED, GROUP, INBOX, ISSUER, MODERN, VERSIONS, Replica, call as _call, discover, event_rpc,
+    http_client, request, poll,
+)
 from tests.umbod.mcp.agent_session_support import agent_application
 
 
@@ -45,28 +49,32 @@ async def _poll(client: httpx2.AsyncClient, node: str, *, name: str = _CREATED, 
     return await poll(client, name, arguments, **params)
 
 
-async def _call(client: httpx2.AsyncClient, tool: str, **arguments: object) -> dict[str, Any]:
-    result = rpc_result(await request(client, "tools/call", {
-        "name": tool, "arguments": arguments,
-    }, **{"mcp-name": tool}))
-    return result["structuredContent"]
-
-
 @pytest.mark.asyncio
-async def test_public_discovery_and_static_catalogue_need_no_client_opt_in(replica: Replica) -> None:
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_public_discovery_and_static_catalogue_need_no_client_opt_in(replica: Replica, version: str) -> None:
     async with replica() as client:
-        discovery = rpc_result(await request(client, "server/discover", {}))
-        assert discovery["capabilities"]["extensions"][_EXTENSION] == {}
-        catalogue = rpc_result(await request(client, "events/list", {}))
+        discovery = await discover(client, version)
+        capabilities = discovery["capabilities"]
+        assert capabilities["events"] == {}
+        assert capabilities["tools"]["listChanged"] is True
+        if version == MODERN:
+            assert capabilities["extensions"][_EXTENSION] == {}
+            assert discovery["supportedVersions"] == [MODERN]
+            assert discovery["resultType"] == "complete"
+        else:
+            assert discovery["protocolVersion"] == version
+            assert discovery["serverInfo"]["name"] == "umbod"
+        catalogue = (await event_rpc(client, "events/list"))["result"]
         assert "nextCursor" not in catalogue
-        assert catalogue["resultType"] == "complete"
+        if version == MODERN:
+            assert catalogue["resultType"] == "complete"
         baseline = json.loads(Path(__file__).with_name("catalogue.json").read_text())
         definitions = {event.name: event for event in (*FILESYSTEM_EVENTS, *ROUTED_EVENTS)}
         assert [event["name"] for event in catalogue["events"]] == sorted(baseline) == sorted(definitions)
         for event in catalogue["events"]:
             name = event["name"]
             definition = definitions[name]
-            assert event["delivery"] == ["poll", "webhook"]
+            assert event["delivery"] == (["poll", "webhook"] if version == MODERN else ["webhook"])
             assert {key: event[key] for key in baseline[name]} == baseline[name]
             assert event["description"] == definition.description
             assert event["inputSchema"] == compress_schema(definition.arguments.model_json_schema(), prune_titles=True)
@@ -76,6 +84,10 @@ async def test_public_discovery_and_static_catalogue_need_no_client_opt_in(repli
             Draft202012Validator.check_schema(event["inputSchema"])
             assert event["inputSchema"]["additionalProperties"] is False
             Draft202012Validator.check_schema(event["payloadSchema"])
+        page = await event_rpc(client, "events/list", cursor=CursorState(offset=2).encode())
+        assert page["result"]["events"] == catalogue["events"]
+        assert "nextCursor" not in page["result"]
+        assert (await event_rpc(client, "events/list", cursor="invalid"))["error"]["code"] == -32602
 
 
 @pytest.mark.asyncio
@@ -108,10 +120,16 @@ async def test_webhook_methods_require_matching_name_header(replica: Replica, me
         if method == "events/subscribe":
             delivery["secret"] = "secret"
         params = {"name": INBOX, "arguments": {}, "delivery": delivery}
-        response = await request(client, method, params, **{"mcp-name": "other"})
-        assert response.status_code == 400
-        assert response.json()["error"]["code"] == -32020
-        assert "secret" not in response.text
+        for headers in ({}, {"mcp-name": "other"}):
+            response = await request(client, method, params, **headers)
+            assert response.status_code == 400
+            assert response.json()["error"]["code"] == -32020
+            assert "secret" not in response.text
+        await discover(client, "2025-11-25")
+        client.headers["mcp-name"] = "other"
+        error = (await event_rpc(client, method, **params))["error"]
+        assert error["code"] == -32020
+        assert "secret" not in str(error)
 
 
 @pytest.mark.asyncio
@@ -132,16 +150,6 @@ async def test_invalid_requests_do_not_echo_submitted_data(replica: Replica) -> 
         assert unknown.json()["error"]["code"] == -32023
         assert "unknown" not in str(unknown.json()["error"])
         assert (await request(client, "events/stream", {})).json()["error"]["code"] == -32601
-
-
-@pytest.mark.asyncio
-async def test_legacy_session_neither_advertises_nor_serves_events(replica: Replica) -> None:
-    async with replica() as client:
-        capabilities = rpc_result(await initialize_session(client))["capabilities"]
-        assert _EXTENSION not in capabilities.get("extensions", {})
-        for method in ("events/list", "events/poll", "events/subscribe", "events/unsubscribe"):
-            response = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 9, "method": method, "params": {}})
-            assert '"code":-32601' in response.text.replace(" ", "")
 
 
 @pytest.mark.asyncio
@@ -166,6 +174,7 @@ async def test_packaged_local_oauth_can_poll_but_raw_test_bearer_cannot(
         assert (await _poll(client, node))["error"]["code"] == -32024
         del client.headers["authorization"]
         assert (await request(client, "events/list", {})).status_code == 401
+        assert (await client.post("/mcp", json=INITIALIZE)).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -175,6 +184,8 @@ async def test_verified_agent_cannot_enter_event_scope(tmp_path: Path) -> None:
         assert (await request(http, "events/list", {})).json()["error"]["code"] == -32024
         assert (await _poll(http, str(uuid4())))["error"]["code"] == -32024
         assert (await poll(http, INBOX, {}))["error"]["code"] == -32024
+        await discover(http, "2025-11-25")
+        assert (await event_rpc(http, "events/list"))["error"]["code"] == -32024
 
 
 @pytest.mark.asyncio
@@ -299,9 +310,12 @@ async def test_connector_scope_blocks_both_providers(replica: Replica) -> None:
     async with replica() as client:
         token = set_request_connector_scope("connector")
         try:
+            assert "events" not in (await discover(client, MODERN))["capabilities"]
             assert (await request(client, "events/list", {})).json()["error"]["code"] == -32024
             assert (await poll(client, INBOX, {}))["error"]["code"] == -32024
             assert (await _poll(client, str(uuid4())))["error"]["code"] == -32024
+            assert "events" not in (await discover(client, "2025-11-25"))["capabilities"]
+            assert (await event_rpc(client, "events/list"))["error"]["code"] == -32024
         finally:
             reset_request_connector_scope(token)
 

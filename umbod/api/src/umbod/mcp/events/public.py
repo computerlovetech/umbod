@@ -15,9 +15,9 @@ from starlette.requests import Request
 from umbod.core.filesystem.events.declarations import FILESYSTEM_EVENTS
 from umbod.core.messaging.event_service import EventAccessDenied
 from umbod.core.messaging.routed_declarations import ROUTED_EVENTS
+from umbod.infrastructure.mcp.server.compatibility import ServerCompatibility
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
-from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
-from umbod.mcp.http_transport import validate_event_headers
+from umbod.mcp.http_transport import public_request, validate_event_headers
 from umbod.proxies import PydanticModel
 
 from .filesystem import FilesystemEvents
@@ -55,9 +55,10 @@ def _parameters(binding: MethodBinding, context: EventContext) -> PydanticModel:
 class PublicEvents(EventsExtension):
     def __init__(
         self, delivery: WebhookDelivery, snapshots: McpCallerSnapshotMiddleware,
-        filesystem: FilesystemEvents, routed: RoutedEvents,
+        filesystem: FilesystemEvents, routed: RoutedEvents, compatibility: ServerCompatibility,
     ) -> None:
         super().__init__(push=False, webhooks=delivery)
+        self._compatibility = compatibility
         self._identity = SubscriberIdentity(snapshots)
         self._filesystem = filesystem
         self._routed = routed
@@ -65,21 +66,22 @@ class PublicEvents(EventsExtension):
         routed.register(self, self._identity)
 
     def methods(self) -> tuple[MethodBinding, ...]:
-        return tuple(self._guard(binding) for binding in super().methods() if binding.method != "events/stream")
+        guarded = tuple(self._guard(binding) for binding in super().methods() if binding.method != "events/stream")
+        return self._compatibility.bindings(guarded)
 
     def _guard(self, binding: MethodBinding) -> MethodBinding:
+        handler = self._compatibility.adapt(binding.handler)
+
         async def guarded(context: EventContext, _: RequestParams) -> PydanticModel | dict[str, Any] | None:
             validate_event_headers(context)
             with event_errors():
-                if current_request_connector_scope() or (
-                    context.request is not None and context.request.scope.get(CONNECTOR_SCOPED_HTTP_REQUEST)
-                ):
+                if not public_request(context):
                     raise EventAccessDenied()
                 async with self._identity.foreground(context):
                     params = _parameters(binding, context)
                     if isinstance(params, UnsubscribeEventsParams):
                         await self._check_cancellation(params.name)
-                    result = await binding.handler(context, params)
+                    result = await handler(context, params)
                     if isinstance(result, ListEventsResult):
                         visible = await self._visible_names()
                         result.events = [item for item in result.events if item.name in visible]

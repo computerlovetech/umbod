@@ -5,6 +5,7 @@ import logging
 import random
 import secrets
 import time
+from typing import TypedDict, Unpack
 
 from umbod.core.access_logging.adapters.routing import DispatchRoute, select_access_route
 from umbod.core.diagnostics import ApplicationFailure, PublishingSignalFailureHandler
@@ -106,6 +107,8 @@ from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
 from umbod.core.messaging.event_reader import JournalReader
 from umbod.core.messaging.event_service import EventService
 from umbod.core.messaging.routed_provider import RoutedEventProvider
+from umbod.infrastructure.mcp.server.compatibility import ServerCompatibility
+from umbod.infrastructure.mcp.server.compatibility.openai import OPENAI_EVENTS
 from umbod.mcp.events import FilesystemEvents, PublicEvents, RoutedEvents
 from umbod.mcp.filesystem import (
     RuntimeFilesystemGroupClaimFields,
@@ -136,6 +139,7 @@ from umbod.mcp.messaging import McpMessagingAdapterFactory, RuntimeProjectionHea
 from umbod.mcp.messaging.lifecycle import (
     INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS, bootstrap_projection, projection_adapters, start_projection,
 )
+_PUBLIC_COMPATIBILITY = ServerCompatibility((OPENAI_EVENTS,))
 _CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
 _MCP_HTTP_PATH = '/mcp'
 _HEALTH_ROUTE = '/system/health'
@@ -196,6 +200,10 @@ def _webhook_delivery(store: AsyncKeyValue) -> WebhookDelivery:
     return WebhookDelivery(store=store)
 
 
+class _ServerOptions(TypedDict, total=False):
+    compatibility: ServerCompatibility
+
+
 async def build_mcp_with_events(
     settings: MCPAppSettings,
     authentication: McpTransportAuthentication,
@@ -206,6 +214,7 @@ async def build_mcp_with_events(
     downstream_client_factory: DownstreamClientFactory,
     ciphers: ConnectorCiphers,
     delivery_factory: Callable[[AsyncKeyValue], WebhookDelivery],
+    **options: Unpack[_ServerOptions],
 ) -> tuple[FastMCP, PublicEvents]:
     auth_provider = fastmcp_authentication_provider(authentication)
     if not isinstance(group_permission_runtime_state, (InMemoryGroupConnectorToolPermissions, GroupPermissionRuntime)):
@@ -285,12 +294,15 @@ async def build_mcp_with_events(
     filesystem_app.mount(mcp)
     event_service = EventService(persistence_runtime.database, approval_state_key)
     store = create_encrypted_webhook_store(persistence_runtime, encryption_key=approval_state_key)
+    compatibility = options.get("compatibility", _PUBLIC_COMPATIBILITY)
     events = PublicEvents(
         delivery_factory(store), caller_snapshots,
         FilesystemEvents(filesystem_app.visibility, JournalReader(event_service, filesystem_app.event_provider)),
         RoutedEvents(caller_snapshots, JournalReader(event_service, RoutedEventProvider(approval_state_key))),
+        compatibility,
     )
     mcp.add_extension(events)
+    mcp.server_compatibility = compatibility
     tools.mount(PublishedSkillCatalogProvider(
         mcp, membership_source, DatabasePublishedSkillReader(persistence_runtime.database),
     ))

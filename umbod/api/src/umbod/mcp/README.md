@@ -47,8 +47,8 @@ description: "MCP application composition, capability exposure, authentication a
 - [sdk_http.py](./sdk_http.py) — HTTP proposal fields, non-secret target summaries and browser setup guidance.
 - [sdk_setup_submission.py](./sdk_setup_submission.py) — Adds the active revision, declared target requirements and eligible target IDs to submission receipts.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
-- [http_transport.py](./http_transport.py) — Bounded HTTP bodies, authentication-preserving session setup and Events routing header validation.
-- [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, persistent runtime readers, local connector stores and native Events delivery.
+- [http_transport.py](./http_transport.py) — HTTP body limits, session setup, discovery aliases and Events routing header validation.
+- [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, persistent runtime readers, local connector stores and OpenAI Events compatibility.
 - [responses/](./responses/README.md) — Built-in outcome metadata, safe argument issues, and explicit operation progress.
 - [runtime_adapters.py](./runtime_adapters.py) — Explicit production construction for injected invocation adapters.
 - [settings.py](./settings.py) — MCP settings.

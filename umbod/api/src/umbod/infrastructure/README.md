@@ -11,7 +11,7 @@ description: "Concrete storage and metrics adapters with explicit infrastructure
 - [filesystem/](./filesystem/README.md) — Filesystem composition and content storage.
 - [http/](./http/README.md) — Shared asynchronous outbound HTTP clients.
 - [key_value/](./key_value/README.md) — Key-value drivers, request caches and encrypted webhook delivery state.
-- [mcp/](./mcp/README.md) — Outbound MCP sessions, endpoint checks, OAuth discovery and registry search.
+- [mcp/](./mcp/README.md) — MCP server compatibility, outbound sessions, endpoint checks, OAuth discovery and registry search.
 - [metrics/](./metrics/README.md) — Metrics exporters, vendor clients, and HTTP scrape listeners.
 - [persistence/](./persistence/README.md) — Database drivers, schema readiness and explicit personal-discovery preparation.
 - [sdk_connectors/](./sdk_connectors/README.md) — Isolated Monty adapter for SDK connector source.
