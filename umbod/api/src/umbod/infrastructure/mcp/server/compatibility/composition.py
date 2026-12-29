@@ -1,17 +1,27 @@
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from fastmcp.server.extensions import ExtensionRequestHandler, MethodBinding
-from mcp.server.context import ServerRequestContext
-from starlette.requests import Request
+from mcp.server.context import HandlerResult
+from mcp_types import RequestParams
+
+from .routing import Context, RoutedEvents, StaticEvents
 
 
-type DiscoverySelector = Callable[[ServerRequestContext[object, Request]], bool]
 type HandlerAdapter = Callable[[ExtensionRequestHandler], ExtensionRequestHandler]
 
 
-def control_discovery(_: ServerRequestContext[object, Request]) -> bool:
-    return False
+def routed_adapter(resolve: RoutedEvents, adapt: HandlerAdapter) -> HandlerAdapter:
+    def compose(handler: ExtensionRequestHandler) -> ExtensionRequestHandler:
+        adapted = adapt(handler)
+
+        async def dispatch(context: Context, params: RequestParams) -> HandlerResult:
+            selected = adapted if resolve(context).uses_adapted_handler else handler
+            return await selected(context, params)
+
+        return dispatch
+
+    return compose
 
 
 @dataclass(frozen=True)
@@ -24,7 +34,7 @@ class Contribution:
 @dataclass(frozen=True)
 class ServerCompatibility:
     contributions: tuple[Contribution, ...] = ()
-    original_discovery: DiscoverySelector = control_discovery
+    resolve: StaticEvents | RoutedEvents = field(default_factory=lambda: StaticEvents("native"))
 
     def __post_init__(self) -> None:
         capabilities: set[str] = set()

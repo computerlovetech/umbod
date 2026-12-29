@@ -14,18 +14,23 @@ from starlette.requests import Request
 
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.hosting.logging.mcp import configure_mcp_logging
+from umbod.infrastructure import ServerCompatibility, create_routed_events_compatibility
 from umbod.logging import configure_server_logging, create_application_failure_signal
-from umbod.mcp.http_transport import original_event_discovery, public_request
+from umbod.mcp.http_transport import public_request
 from umbod.mcp.logging.protocol import ObserveProtocol, ProtocolCompletion, create_protocol_signal
 
 pytestmark = pytest.mark.asyncio
 type Context = ServerRequestContext[object, Request]
+_STATIC = (("mcp.events.adapter", "native"), ("mcp.events.selection_source", "static"))
 
 
 def _context(method: str, agent: bytes = b"private-user-agent") -> Context:
     return ServerRequestContext(
         session=Mock(spec=ServerSession), lifespan_context=None, protocol_version="private-version",
-        method=method, request_id=0, request=Request({"type": "http", "headers": [(b"user-agent", agent)]}),
+        method=method, request_id=0, request=Request({
+            "type": "http", "query_string": b"private-query",
+            "headers": [(b"user-agent", agent), (b"authorization", b"Bearer private-token")],
+        }),
         params={"clientInfo": {"name": "private-client"}, "_meta": {"private-meta": "private-data"}},
     )
 
@@ -39,7 +44,7 @@ def facts() -> list[ProtocolCompletion]:
 def observe(facts: list[ProtocolCompletion]) -> ObserveProtocol:
     observations = create_protocol_signal(create_application_failure_signal())
     observations.connect("test.capture", facts.append)
-    return ObserveProtocol(observations, public_request, original_event_discovery)
+    return ObserveProtocol(observations, public_request, ServerCompatibility())
 
 
 @pytest.mark.parametrize(("result", "counts"), [
@@ -59,22 +64,24 @@ async def test_page_summaries_only_report_available_counts(
     assert await observe(_context("events/list"), page) is result
     fact, = facts
     assert fact.outcome == "success"
-    assert dict(fact.details) == counts
+    assert dict(fact.details) == {**counts, **dict(_STATIC)}
 
 
 async def test_selected_request_publishes_only_marker_and_bounded_failure(facts: list[ProtocolCompletion]) -> None:
     observations = create_protocol_signal(create_application_failure_signal())
     observations.connect("test.capture", facts.append)
-    observe = ObserveProtocol(observations, public_request, lambda context: True)
+    compatibility = create_routed_events_compatibility((("claude", "original"),), lambda context: True)
+    observe = ObserveProtocol(observations, public_request, compatibility)
 
     async def reject(_: Context) -> Never:
         raise MCPError(-32602, "private-message", {"cursor": "private-cursor"})
 
     with pytest.raises(MCPError, match="private-message"):
-        await observe(_context("events/list"), reject)
+        await observe(replace(_context("events/list", b"Claude-Code/private-agent"), protocol_version="2026-07-28"), reject)
     assert facts == [ProtocolCompletion(
-        "events/list", "public", "unknown", "unknown", "rpc_error",
-        (("mcp.rpc.error_code", -32602), ("mcp.events.original_discovery", True)),
+        "events/list", "public", "2026-07-28", "claude", "rpc_error",
+        (("mcp.rpc.error_code", -32602), ("mcp.events.adapter", "original"),
+         ("mcp.events.selection_source", "family"), ("mcp.events.original_discovery", True)),
     )]
 
 
@@ -95,7 +102,7 @@ async def test_initialize_uses_response_version_and_exact_client_name(
     assert fact.protocol_version == "2025-11-25"
     assert fact.client_family == "chatgpt"
     assert dict(fact.details) == {
-        "mcp.events.advertised": False, "mcp.events.extension": False, "mcp.tools.advertised": False,
+        **dict(_STATIC), "mcp.events.advertised": False, "mcp.events.extension": False, "mcp.tools.advertised": False,
     }
 
 
@@ -114,7 +121,7 @@ async def test_only_exact_product_hints_reach_facts_and_info_stdout(
     configure_mcp_logging("test", "INFO", configure_server_logging)
     ctx = replace(_context("events/subscribe", agent), request_id="private-id", params={
         "_meta": {CLIENT_INFO_META_KEY: {"name": name, "version": "private-client-version"}},
-        "callback": "https://private-url", "arguments": {"private-key": "private-data"},
+        "callback": "https://private-url", "secret": "private-secret", "arguments": {"private-key": "private-data"},
     })
 
     async def subscribe(_: Context) -> HandlerResult:
@@ -123,10 +130,12 @@ async def test_only_exact_product_hints_reach_facts_and_info_stdout(
     await observe(ctx, subscribe)
     output = capsys.readouterr().out
     assert "private-" not in output + repr(facts)
-    assert facts == [ProtocolCompletion("events/subscribe", "public", "unknown", family, "success", ())]
+    assert facts == [ProtocolCompletion("events/subscribe", "public", "unknown", family, "success", _STATIC)]
     record = json.loads(output)
     assert record["severity_text"] == "INFO"
     assert record["attributes"]["mcp.client.family"] == family
+    assert record["attributes"]["mcp.events.adapter"] == "native"
+    assert record["attributes"]["mcp.events.selection_source"] == "static"
     assert record["attributes"]["event.name"] == "mcp.protocol.completed"
 
 
@@ -163,7 +172,7 @@ async def test_rpc_failure_only_publishes_bounded_error_code(
         await observe(_context("events/list"), reject)
     assert caught.value is error
     assert facts == [ProtocolCompletion(
-        "events/list", "public", "unknown", "unknown", "rpc_error", (("mcp.rpc.error_code", expected),),
+        "events/list", "public", "unknown", "unknown", "rpc_error", (("mcp.rpc.error_code", expected), *_STATIC),
     )]
 
 
@@ -208,7 +217,7 @@ async def test_receiver_failure_preserves_dispatch_outcome_and_later_receivers(
 
     observations.connect("test.broken", broken)
     observations.connect("test.capture", facts.append)
-    observe = ObserveProtocol(observations, public_request, original_event_discovery)
+    observe = ObserveProtocol(observations, public_request, ServerCompatibility())
 
     async def handle(_: Context) -> HandlerResult:
         if isinstance(response, BaseException):
@@ -222,6 +231,6 @@ async def test_receiver_failure_preserves_dispatch_outcome_and_later_receivers(
     else:
         assert await observe(_context("tools/list"), handle) is response
     details = (("mcp.tools.count", 1),) if outcome == "success" else ()
-    assert facts == [ProtocolCompletion("tools/list", "public", "unknown", "unknown", outcome, details)]
+    assert facts == [ProtocolCompletion("tools/list", "public", "unknown", "unknown", outcome, details + _STATIC)]
     report, = reports
     assert report.kind is ApplicationFailureKind.SIGNAL_RECEIVER

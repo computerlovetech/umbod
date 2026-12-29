@@ -60,15 +60,20 @@ In the public MCP server's `INFO` logs or Loki, filter for `event.name=mcp.proto
 
 For `mcp.outcome=rpc_error`, check `mcp.rpc.error_code`: `-32015` indicates callback verification failure, `-32027` native callback verification failure, `-32023` an event or subscription not found, and `-32024` access denied. Codes outside the allowlist appear as `other`.
 
-Treat `mcp.client.family` as an untrusted hint for one request. Neither `chatgpt` nor timing proves identity; `openai_mcp` does not identify ChatGPT. Missing records cannot prove that no request was sent. Requests rejected before SDK dispatch produce no completion record. Check gateway logs and log collection before drawing conclusions.
+Missing records cannot prove that no request was sent. Requests rejected before SDK dispatch produce no completion record. Check gateway logs and log collection before drawing conclusions.
 
-#### Compare ChatGPT scans with original Events discovery
+#### Check which Events adapter ran
 
-1. Use the same account, permissions and public MCP host for two separate rescans. Record the start and end times (UTC) for each rescan and any subscription attempt. Start with `https://<host>/mcp` as the control, then try `https://<host>/mcp?event_discovery=original`. Remove the query to return to the control.
-2. Compare the completion records above for `mcp.route=public` and `mcp.protocol.version=2026-07-28`. The control normally advertises both Events capabilities. On the comparison URL, check for `mcp.events.original_discovery=true` on **each** relevant request, including errors. Only the exact query selects it; the server does not remember it between requests.
-3. On successful comparison discovery expect `mcp.events.advertised=false` and `mcp.events.extension=true`. With both event families visible, `events/list` returns seven events supporting polling and webhooks in one page. A non-null listing cursor returns `-32602`.
+Use `https://<host>/mcp` for every client. For each direct, authenticated MCP `2026-07-28` request, the public server applies its built-in policy. Compare the sanitized fields `mcp.client.family`, `mcp.events.adapter` and `mcp.events.selection_source` across discovery, listing and subscription records, including errors.
 
-ChatGPT may reject the URL or drop the query. A missing or false marker on a comparison request makes that comparison inconclusive. If only discovery or tool calls are recorded, you have not observed an Events catalogue scan. Even a successful listing does not establish subscription support or delivery.
+| Client family | Adapter | Selection source | Discovery and catalogue | Callback verification failure |
+| --- | --- | --- | --- | --- |
+| `chatgpt`, `openai_mcp` | `original` | `family` | Events extension, historical titles and order in one page; a non-null cursor returns `-32602` | `-32015` |
+| `claude`, `unknown` | `native` | `default` | Events extension, sorted and paginated catalogue | `-32027` |
+
+Both support polling and signed webhooks. Only `original` sets `mcp.events.original_discovery=true`. Legacy sessions using `initialize` retain the `openai` adapter (source `legacy`), top-level `events: {}` alias and webhook-only catalogue. Callback verification failures for these sessions return `-32015`.
+
+Treat `mcp.client.family` as an untrusted hint, never as an identity or permission. Umbod compares the exact client name and whitespace-separated User-Agent product names (before `/`), ignoring case. When hints disagree, `chatgpt` wins over `openai-mcp` (logged as `openai_mcp`), then `claude` (including `claude-code` and `claude-desktop`), then `unknown`. Neither the family nor a successful scan proves ChatGPT activated subscriptions.
 
 ### Investigate an interrupted MCP POST
 

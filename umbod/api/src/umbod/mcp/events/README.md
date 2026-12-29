@@ -7,7 +7,7 @@ description: FastMCP event readers for polling and signed webhook delivery of fi
 # Files
 
 - [__init__.py](./__init__.py) — Exports the public extension and both provider adapters.
-- [public.py](./public.py) — Guards native and compatibility methods, filters discovery by caller and normalizes subscription arguments.
+- [public.py](./public.py) — Guards all Events methods, selects the historical catalogue for the original adapter and filters listings by caller.
 - [original_catalogue.py](./original_catalogue.py) — Renders historical discovery schemas from Core event declarations with polling and webhook delivery.
 - [readers.py](./readers.py) — Derives FastMCP schemas from core declarations, binds authorized readers and translates pages and errors.
 - [subscriber.py](./subscriber.py) — Binds verified scope to the subscriber and validates principal and token expiry for background reads.

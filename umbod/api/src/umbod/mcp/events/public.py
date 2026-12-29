@@ -82,7 +82,7 @@ class PublicEvents(EventsExtension):
                     params = _parameters(binding, context)
                     if isinstance(params, UnsubscribeEventsParams):
                         await self._check_cancellation(params.name)
-                    if isinstance(params, ListEventsParams) and self._compatibility.original_discovery(context):
+                    if isinstance(params, ListEventsParams) and self._compatibility.resolve(context).uses_original_catalogue:
                         result = original_catalogue(params)
                     else:
                         result = await handler(context, params)

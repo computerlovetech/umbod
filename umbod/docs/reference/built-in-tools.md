@@ -59,14 +59,18 @@ Read bytes with `resources/read` at `umbod://filesystem/files/{node_id}`, not a 
 
 ## MCP Events
 
-MCP Events are methods, not tools. On the authenticated public `/mcp` endpoint, Umbod advertises `capabilities.events` as an empty object for [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events) compatibility. This signals server support, not permission to monitor a target. Connector-scoped requests, agent credentials and raw test bearer tokens cannot use Events.
+MCP Events are methods, not tools. Use the authenticated public `/mcp` endpoint for all clients. Discovery signals server support, not permission to monitor a target. Connector-scoped requests, agent credentials and raw test bearer tokens cannot use Events.
 
 | Negotiated protocol | Discovery | Delivery |
 | --- | --- | --- |
-| `2026-07-28` | `server/discover` also advertises `io.modelcontextprotocol/events` | Polling and webhooks |
-| Supported Streamable HTTP sessions using `initialize`, including `2025-03-26` and `2025-11-25` | Check the `initialize` result | Webhooks only |
+| `2026-07-28` | `server/discover` advertises `capabilities.extensions["io.modelcontextprotocol/events"]` | Polling and webhooks |
+| Supported Streamable HTTP sessions using `initialize`, including `2025-03-26` and `2025-11-25` | `initialize` advertises `capabilities.events: {}` | Webhooks only |
 
-Call `events/list` without `Mcp-Name` to see the event types available to you. Descriptors are sorted by name; pass any `nextCursor` back as `cursor` to continue listing. Use each descriptor’s `inputSchema`, `payloadSchema` and `delivery` rather than relying on list positions. Umbod does not support `events/stream`.
+For `2026-07-28`, the public server selects compatibility on each request. ChatGPT and `openai-mcp` receive historical `original` discovery and a single-page catalogue with the original ordering and schema titles. Claude and unrecognized clients receive the `native` catalogue, sorted by name with compressed schemas. Neither advertises a top-level `events` capability.
+
+Legacy sessions using `initialize` retain `openai` compatibility. Both `original` and `openai` use [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events) subscription and cancellation conventions. All webhook deliveries are signed.
+
+Call `events/list` without `Mcp-Name` to see the event types available to you; pass any `nextCursor` back as `cursor` to continue listing. Use each descriptor’s `inputSchema`, `payloadSchema` and `delivery` rather than relying on list positions. Umbod does not support `events/stream`.
 
 ChatGPT monitoring uses webhooks, not polling. After deployment, rescan the plugin in an eligible ChatGPT workspace and verify that monitoring delivers only matching changes and stops after cancellation.
 
@@ -79,13 +83,13 @@ Call `events/poll` with one `name`, an `arguments` object and a matching `Mcp-Na
 Use `events/subscribe` to receive changes without keeping an MCP connection open. Send the event `name` and an `arguments` object. For `events/subscribe` and `events/unsubscribe`, protocol `2026-07-28` requires a matching `Mcp-Name` header. Sessions using `initialize` can omit it. Set `delivery.mode` to `webhook`, `delivery.url` to a public HTTPS endpoint and `delivery.secret` to a shared signing secret (`whsec_` followed by standard base64 of 24–64 random bytes). Provision the secret at the receiver first. Private and loopback addresses are blocked and redirects are not followed.
 
 1. Verify every POST, including verification requests, using Standard Webhooks. Check `webhook-id`, `webhook-timestamp` and `webhook-signature` against the **raw request body** and secret before parsing. Reject stale timestamps and invalid signatures.
-2. For a signed `type: verification` request, return a 2xx JSON object echoing the `challenge` field unchanged. FastMCP can reuse verification for the same principal and URL. A failed challenge returns `-32015` with a reason and does not activate a new subscription.
+2. For a signed `type: verification` request, return a 2xx JSON object echoing the `challenge` field unchanged. FastMCP can reuse verification for the same principal and URL. A failed challenge returns `-32027` for native clients or `-32015` for OpenAI-compatible and legacy clients. It does not activate a new subscription.
 3. For an occurrence, process `name`, `eventId`, `timestamp` and `data` as for polling. Acknowledge with 2xx after durable acceptance. Deduplicate by `webhook-id` across retries and replicas, or by `eventId` when combining polling and callbacks. Several deliveries can share a `cursor`; it is not a message ID.
 4. On `type: gap` or a subscription result with `truncated: true`, refresh the underlying view. A `type: terminated` notification reports a terminal error; resolve the cause before subscribing again.
 
 Omit `cursor` or send `null` on first subscription to start at the current journal head. Supply a saved polling cursor to replay earlier changes, optionally bounded by `maxAgeMs`. Keep the returned `id`, `cursor` and `refreshBefore`. The optional `ttlMs` requests a lease of one minute to one hour (default one hour). Renew before `refreshBefore` by repeating `events/subscribe` with fresh credentials for the same client, issuer and subject, event name, arguments and URL. Renewal keeps the same `id` and resumes saved progress; inspect `deliveryStatus` for failures.
 
-To cancel, call `events/unsubscribe` with the same identity, `name` and `arguments`. Set `delivery.mode` to `webhook` and `delivery.url` to the original URL. Do not send the secret. Repeating this cancellation succeeds with an empty result. Native clients can still send only `url` in `delivery`.
+To cancel, call `events/unsubscribe` with the same identity, `name` and `arguments`. Send the original `url` in `delivery` without the secret. For OpenAI-compatible and legacy clients, include `delivery.mode: "webhook"` for idempotent cancellation. Native clients receive `-32023` if the subscription is already absent.
 
 **A lease does not extend credentials.** Renew before token expiry as well. After known expiry, event delivery requires a fresh authenticated subscription. Each read, including a retry, applies current Umbod rules within the subscriber’s selected groups. Changes at an external identity provider may not be visible until credentials refresh. Revocation takes effect at the next read and cannot recall an in-flight POST.
 

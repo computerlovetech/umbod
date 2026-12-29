@@ -30,7 +30,6 @@ from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 
 
 MODERN = "2026-07-28"
-ORIGINAL = "/mcp?event_discovery=original"
 VERSIONS = ("2025-03-26", "2025-11-25", MODERN)
 INBOX = "messaging.inbox.message_received"
 CHANNEL = "messaging.channel.message_received"

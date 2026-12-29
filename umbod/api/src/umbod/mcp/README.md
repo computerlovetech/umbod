@@ -26,12 +26,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [skills/](./skills/README.md) — Publish authorized SkillSource snapshots through the standard MCP Skills extension.
 - [listeners/](./listeners/README.md) — Invocation observation adapters.
 - [live_permission_updates.py](./live_permission_updates.py) — Permission synchronization.
-- [logging/](./logging/) — Invocation, audit and SDK logging.
-- [logging/audit/discovery.py](./logging/audit/discovery.py) — Sanitized client initialization and discovery facts and their debugging receiver.
-- [logging/auth.py](./logging/auth.py) — Maps FastMCP authentication templates to safe OAuth events without client, provider or credential text.
-- [logging/disconnect.py](./logging/disconnect.py) — Observes interrupted MCP POST bodies and correlates warnings without exposing payloads or raw identifiers.
-- [logging/protocol.py](./logging/protocol.py) — Sanitized protocol completions, including the original Events discovery marker.
-- [logging/sdk.py](./logging/sdk.py) — Translates SDK transport and session records into structured events without exposing session IDs.
+- [logging/](./logging/README.md) — Sanitized protocol, Events routing, invocation, audit and SDK observations.
 - [MCP ASGI entrypoint](../hosting/mcp_service.py) — Shared hosting via `umbod.hosting.mcp_service:app`.
 - [messaging/](./messaging/README.md) — Event replay and runtime synchronization.
 - [metrics/](./metrics/README.md) — Invocation and protocol metrics.
@@ -48,8 +43,8 @@ description: "MCP application composition, capability exposure, authentication a
 - [sdk_http.py](./sdk_http.py) — HTTP proposal fields, non-secret target summaries and browser setup guidance.
 - [sdk_setup_submission.py](./sdk_setup_submission.py) — Adds the active revision, declared target requirements and eligible target IDs to submission receipts.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
-- [http_transport.py](./http_transport.py) — HTTP body limits, session setup, authenticated Events discovery selection, aliases and routing header validation.
-- [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, persistent runtime readers, connector stores, OpenAI Events compatibility and original discovery registration.
+- [http_transport.py](./http_transport.py) — HTTP body limits, session setup, authenticated public Events routing eligibility, aliases and routing header validation.
+- [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, persistent runtime readers, connector stores and per-server Events compatibility policy.
 - [responses/](./responses/README.md) — Built-in outcome metadata, safe argument issues, and explicit operation progress.
 - [runtime_adapters.py](./runtime_adapters.py) — Explicit production construction for injected invocation adapters.
 - [settings.py](./settings.py) — MCP settings.

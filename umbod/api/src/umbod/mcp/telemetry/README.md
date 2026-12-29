@@ -15,5 +15,5 @@ description: Required application telemetry dependencies and configured listener
 
 - [Metrics](../metrics/README.md) — Backend-neutral invocation and protocol observation contracts.
 - [Infrastructure metrics](../../infrastructure/metrics/mcp/README.md) — Configured metrics recorder and scrape listener adapters.
-- [Logging](../logging/) — Invocation and audit recording.
+- [Logging](../logging/README.md) — Protocol, invocation and audit observations.
 - [Application composition](../public_app.py) — Injected telemetry consumption and listener lifetime.

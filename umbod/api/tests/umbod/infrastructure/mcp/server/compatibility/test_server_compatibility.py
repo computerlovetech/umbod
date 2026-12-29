@@ -12,6 +12,7 @@ from starlette.requests import Request
 
 from umbod.infrastructure.mcp.server.compatibility import (
     Contribution, DiscoveryAliases, ServerCompatibility, create_openai_events_compatibility,
+    create_routed_events_compatibility,
 )
 from umbod.infrastructure.mcp.server.compatibility.openai import OPENAI_EVENTS
 
@@ -74,7 +75,9 @@ async def test_discovery_copies_capabilities_without_overwriting_native_keys() -
     async def respond(context: Context) -> dict[str, object]:
         return original
 
-    aliases = DiscoveryAliases(frozenset({"events", "tools"}), lambda ctx: True)
+    plan = create_openai_events_compatibility()
+    extra = Contribution(frozenset({"tools"}), frozenset(), ())
+    aliases = DiscoveryAliases(replace(plan, contributions=(*plan.contributions, extra)), lambda ctx: True)
     assert await aliases(_context("server/discover"), respond) == {
         "capabilities": {"events": {}, "tools": {"listChanged": True}}, "resultType": "complete",
     }
@@ -84,9 +87,11 @@ async def test_discovery_copies_capabilities_without_overwriting_native_keys() -
 
 @pytest.mark.asyncio
 async def test_original_discovery_skips_only_the_contributed_events_alias() -> None:
-    plan = replace(create_openai_events_compatibility(), original_discovery=lambda ctx: True)
-    aliases = DiscoveryAliases(plan.capabilities | {"other"}, lambda ctx: True, plan.original_discovery)
-    ctx = _context("server/discover")
+    plan = create_routed_events_compatibility((("chatgpt", "original"),), lambda ctx: True)
+    extra = Contribution(frozenset({"other"}), frozenset(), ())
+    aliases = DiscoveryAliases(replace(plan, contributions=(*plan.contributions, extra)), lambda ctx: True)
+    request = Request({"type": "http", "headers": [(b"user-agent", b"ChatGPT")]})
+    ctx = replace(_context("server/discover"), request=request)
     native = {"tools": {"listChanged": True}}
 
     async def respond(context: Context) -> dict[str, object]:
@@ -95,8 +100,7 @@ async def test_original_discovery_skips_only_the_contributed_events_alias() -> N
     assert await aliases(ctx, respond) == {"capabilities": {"other": {}, **native}}
     native["events"] = {"native": True}
     assert await aliases(ctx, respond) == {"capabilities": {"other": {}, **native}}
-    assert not create_openai_events_compatibility().original_discovery(ctx)
-    assert not ServerCompatibility().original_discovery(ctx)
+    assert aliases.keys == {"events", "other"}
 
 
 @pytest.mark.asyncio

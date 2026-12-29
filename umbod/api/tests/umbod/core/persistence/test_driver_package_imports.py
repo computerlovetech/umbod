@@ -155,6 +155,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'DiscoveryAliases',
         'ServerCompatibility',
         'create_openai_events_compatibility',
+        'create_routed_events_compatibility',
         'create_encrypted_file_key_value',
         'create_encrypted_webhook_store',
         'create_github_app_private_key_store',

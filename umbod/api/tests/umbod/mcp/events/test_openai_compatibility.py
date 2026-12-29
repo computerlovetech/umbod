@@ -9,11 +9,13 @@ from jsonschema import Draft202012Validator, FormatChecker
 from tests.support.system_settings import save_raw_settings
 from umbod.config import AppConfig
 from umbod.core.persistence import PersistenceRuntime
+from umbod.infrastructure import create_openai_events_compatibility, create_routed_events_compatibility
+from umbod.mcp.http_transport import eligible_event_request
 
 from .webhook_receiver import Receiver, publish
 from .wire import (
-    CHANNEL, FEED, INBOX, MODERN, ORIGINAL, VERSIONS, Replica, WebhookReplica, WireVerifier, build_webhook_server,
-    call, discover, event_rpc, http_client,
+    CHANNEL, FEED, INBOX, MODERN, VERSIONS, Replica, WebhookReplica, WireVerifier, build_webhook_server,
+    call, create_webhook_replica, discover, event_rpc, http_client, request,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -47,6 +49,7 @@ async def test_legacy_negotiation_preserves_sdk_versions_without_poll_or_stream(
     replica: Replica, requested: str, negotiated: str,
 ) -> None:
     async with replica() as client:
+        client.headers["user-agent"] = "ChatGPT/1"
         handshake = await discover(client, requested)
         assert handshake["protocolVersion"] == negotiated
         assert handshake["capabilities"]["events"] == {}
@@ -54,14 +57,18 @@ async def test_legacy_negotiation_preserves_sdk_versions_without_poll_or_stream(
             assert (await event_rpc(client, method, name=INBOX, arguments={}))["error"]["code"] == -32601
 
 
-@pytest.mark.parametrize(("version", "path"), [*((version, "/mcp") for version in VERSIONS), (MODERN, ORIGINAL)])
+@pytest.mark.parametrize(("version", "product"), [
+    *((version, "ChatGPT/1") for version in VERSIONS), (MODERN, "openai-mcp/1"),
+])
 async def test_directory_webhook_refresh_filters_delivery_and_repeated_cancellation_stops_it(
-    manual_replica: WebhookReplica, receiver: Receiver, version: str, path: str,
+    manual_replica: WebhookReplica, receiver: Receiver, version: str, product: str,
 ) -> None:
     async with manual_replica() as (client, events), manual_replica() as (writer, _):
-        client.params = httpx2.URL(path).params
+        client.headers["user-agent"] = product
         capabilities = (await discover(client, version))["capabilities"]
-        assert ("events" in capabilities) is (path != ORIGINAL)
+        assert ("events" in capabilities) is (version != MODERN)
+        if version == MODERN:
+            assert capabilities["extensions"][_NATIVE] == {}
         catalogue = (await event_rpc(client, "events/list"))["result"]
         definition = next(event for event in catalogue["events"] if event["name"] == _CREATED)
         root = (await call(writer, "filesystem_browse", operation="home"))["result"]["node"]["id"]
@@ -100,11 +107,19 @@ async def test_directory_webhook_refresh_filters_delivery_and_repeated_cancellat
         assert receiver.attempts == ["/events", "/events"]
 
 
-@pytest.mark.parametrize("version", [_LEGACY, MODERN])
+@pytest.mark.parametrize(("version", "product", "code"), [
+    (_LEGACY, "other", -32015),
+    (MODERN, "ChatGPT/1", -32015),
+    (MODERN, "openai-mcp/1", -32015),
+    (MODERN, "claude/1", -32027),
+    (MODERN, "other", -32027),
+])
 async def test_invalid_inputs_and_failed_verification_never_activate_webhooks(
-    manual_replica: WebhookReplica, persistence: PersistenceRuntime, receiver: Receiver, version: str,
+    manual_replica: WebhookReplica, persistence: PersistenceRuntime, receiver: Receiver,
+    version: str, product: str, code: int,
 ) -> None:
     async with manual_replica() as (client, events):
+        client.headers["user-agent"] = product
         await discover(client, version)
         target = {"name": INBOX, "arguments": {}, "delivery": {"mode": "webhook", "url": receiver.url}}
         params = _subscription(receiver, target)
@@ -119,7 +134,7 @@ async def test_invalid_inputs_and_failed_verification_never_activate_webhooks(
         assert receiver.attempts == []
         receiver.status = 202
         error = (await event_rpc(client, "events/subscribe", **params))["error"]
-        assert error["code"] == -32015
+        assert error["code"] == code
         assert error["data"]["reason"] == "challenge_failed"
         assert receiver.secret not in str(error) and receiver.url not in str(error)
         await publish(persistence, "private")
@@ -135,6 +150,7 @@ async def test_inbox_webhook_can_be_refreshed_across_protocol_versions_but_not_c
         await discover(legacy, _LEGACY)
         target = {"name": INBOX, "arguments": {}, "delivery": {"mode": "webhook", "url": receiver.url}}
         subscribed = (await event_rpc(legacy, "events/subscribe", **_subscription(receiver, target)))["result"]
+        modern.headers["user-agent"] = "ChatGPT/1"
         refreshed = (await receiver.subscribe(modern))["result"]
         assert refreshed["id"] == subscribed["id"]
         assert (await receiver.cancel(modern, "outsider"))["error"]["code"] == -32023
@@ -153,7 +169,7 @@ async def test_legacy_owner_and_modern_outsider_keep_independent_access_after_re
         root = (await call(owner, "filesystem_browse", operation="home"))["result"]["node"]["id"]
         target = _target(receiver, root)
         outsider.headers["authorization"] = "Bearer outsider"
-        outsider.params = httpx2.URL(ORIGINAL).params
+        outsider.headers["user-agent"] = "ChatGPT/1"
         await discover(owner, _LEGACY)
         params = _subscription(receiver, target)
         subscribed, denied = await asyncio.gather(
@@ -174,18 +190,82 @@ async def test_legacy_owner_and_modern_outsider_keep_independent_access_after_re
         assert (await event_rpc(owner, "events/unsubscribe", **target))["error"]["code"] == -32024
 
 
+async def test_replacement_is_per_server_and_each_request_selects_its_own_adapter(
+    event_settings: AppConfig, persistence: PersistenceRuntime, receiver: Receiver,
+) -> None:
+    remapped = create_routed_events_compatibility((("claude", "openai"),), eligible_event_request)
+    empty = create_routed_events_compatibility((), eligible_event_request)
+    claude = {"user-agent": "claude/1"}
+    chatgpt = {"user-agent": "ChatGPT/1"}
+    async with (
+        create_webhook_replica(event_settings, persistence, receiver.ssl_context, compatibility=remapped) as (configured, _),
+        create_webhook_replica(event_settings, persistence, receiver.ssl_context, compatibility=empty) as (disabled, _),
+    ):
+        aliased, unmapped, disabled_chatgpt = await asyncio.gather(
+            request(configured, "server/discover", {}, **claude),
+            request(configured, "server/discover", {}, **chatgpt),
+            request(disabled, "server/discover", {}, **chatgpt),
+        )
+        assert aliased.json()["result"]["capabilities"]["events"] == {}
+        for response in (unmapped, disabled_chatgpt):
+            capabilities = response.json()["result"]["capabilities"]
+            assert "events" not in capabilities
+            assert capabilities["extensions"][_NATIVE] == {}
+
+        configured.headers.update(claude)
+        disabled.headers.update(chatgpt)
+        listing, replaced, plain = await asyncio.gather(
+            event_rpc(configured, "events/list"),
+            request(configured, "events/list", {}, **chatgpt),
+            event_rpc(disabled, "events/list"),
+        )
+        native = plain["result"]["events"]
+        assert native[0]["name"] == _CREATED
+        assert listing["result"]["events"] == replaced.json()["result"]["events"] == native
+
+
+async def test_remapped_and_native_clients_share_subscription_progress_but_not_error_translation(
+    event_settings: AppConfig, persistence: PersistenceRuntime, receiver: Receiver,
+) -> None:
+    remapped = create_routed_events_compatibility((("claude", "openai"),), eligible_event_request)
+    async with (
+        create_webhook_replica(event_settings, persistence, receiver.ssl_context, compatibility=remapped) as (configured, _),
+        create_webhook_replica(event_settings, persistence, receiver.ssl_context) as (native, _),
+    ):
+        configured.headers["user-agent"] = native.headers["user-agent"] = "claude/1"
+        receiver.status = 202
+        translated, unchanged = await asyncio.gather(receiver.subscribe(configured), receiver.subscribe(native))
+        assert translated["error"]["code"] == -32015
+        assert unchanged["error"]["code"] == -32027
+
+        receiver.status = 200
+        subscription = (await receiver.subscribe(configured))["result"]
+        assert (await receiver.subscribe(native))["result"]["id"] == subscription["id"]
+        target = {"name": INBOX, "arguments": {}, "delivery": {"mode": "webhook", "url": receiver.url}}
+        for _ in range(2):
+            assert (await event_rpc(configured, "events/unsubscribe", **target))["result"]["resultType"] == "complete"
+        assert (await receiver.cancel(native))["error"]["code"] == -32023
+
+
 async def test_legacy_session_neither_advertises_nor_serves_events_without_compatibility(
     native_replica: WebhookReplica, event_settings: AppConfig, persistence: PersistenceRuntime, receiver: Receiver,
 ) -> None:
-    enabled, _ = await build_webhook_server(event_settings, persistence, receiver.ssl_context)
+    enabled, _ = await build_webhook_server(
+        event_settings, persistence, receiver.ssl_context, compatibility=create_openai_events_compatibility(),
+    )
     async with native_replica() as (native, _):
-        for _ in range(2):
+        native.headers["user-agent"] = "ChatGPT/1"
+        for product in ("other", "ChatGPT/1"):
             async with http_client(enabled, "member", WireVerifier()) as client:
+                client.headers["user-agent"] = product
                 advertised, original = await asyncio.gather(discover(client, MODERN), discover(native, MODERN))
                 assert advertised["capabilities"]["events"] == {}
                 assert "events" not in original["capabilities"]
                 assert original["capabilities"]["extensions"][_NATIVE] == {}
                 assert {k: v for k, v in advertised["capabilities"].items() if k != "events"} == original["capabilities"]
+                listed = (await event_rpc(client, "events/list"))["result"]["events"]
+                assert listed == (await event_rpc(native, "events/list"))["result"]["events"]
+                assert listed[0]["name"] == _CREATED
                 assert (await discover(client, _LEGACY))["capabilities"]["events"] == {}
                 assert (await event_rpc(client, "events/list"))["result"]["events"]
         capabilities = (await discover(native, "2025-03-26"))["capabilities"]

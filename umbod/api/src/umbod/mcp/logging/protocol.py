@@ -5,15 +5,16 @@ from dataclasses import dataclass
 
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.shared.exceptions import MCPError
-from mcp_types import CLIENT_INFO_META_KEY, HEADER_MISMATCH
+from mcp_types import HEADER_MISMATCH
 from mcp_types.version import KNOWN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
 from starlette.requests import Request
 
 from umbod.core.diagnostics import ApplicationFailure, PublishingSignalFailureHandler
 from umbod.core.signals import Signal, SignalPublisher
+from umbod.infrastructure import ServerCompatibility
 from umbod.logging import LogSeverity, StructuredLogRecord, emit_structured_record
-from umbod.proxies import PydanticModel
+from umbod.proxies import PydanticModel, read_model_field
 
 _HANDSHAKES = frozenset({"initialize", "server/discover"})
 _METHODS = _HANDSHAKES | {"tools/list", "events/list", "events/subscribe", "events/unsubscribe"}
@@ -52,29 +53,6 @@ def create_protocol_signal(failures: SignalPublisher[ApplicationFailure]) -> Sig
     return signal
 
 
-def _field(value: object, key: str) -> object:
-    if isinstance(value, Mapping):
-        return value.get(key)
-    if isinstance(value, PydanticModel):
-        return vars(value).get(key, (value.model_extra or {}).get(key))
-    return None
-
-
-def _client_family(ctx: Context) -> str:
-    agent = ctx.request.headers.get("user-agent", "") if ctx.request is not None else ""
-    products = {token.partition("/")[0].lower() for token in agent.split()}
-    if ctx.method == "initialize":
-        info = _field(ctx.params, "clientInfo")
-    else:
-        info = _field(_field(ctx.params, "_meta"), CLIENT_INFO_META_KEY)
-    name = _field(info, "name")
-    if isinstance(name, str):
-        products.add(name.lower())
-    if "chatgpt" in products:
-        return "chatgpt"
-    return "openai_mcp" if "openai-mcp" in products else "unknown"
-
-
 def _version(version: object) -> str:
     if not version:
         return "absent"
@@ -84,25 +62,25 @@ def _version(version: object) -> str:
 def _advertisement(capabilities: object) -> Details:
     if not isinstance(capabilities, (Mapping, PydanticModel)):
         return ()
-    extensions = _field(capabilities, "extensions")
+    extensions = read_model_field(capabilities, "extensions")
     return (
-        ("mcp.events.advertised", _field(capabilities, "events") is not None),
+        ("mcp.events.advertised", read_model_field(capabilities, "events") is not None),
         ("mcp.events.extension", isinstance(extensions, Mapping) and "io.modelcontextprotocol/events" in extensions),
-        ("mcp.tools.advertised", _field(capabilities, "tools") is not None),
+        ("mcp.tools.advertised", read_model_field(capabilities, "tools") is not None),
     )
 
 
 def _summary(method: str, result: object) -> Details:
     if method in _HANDSHAKES:
-        return _advertisement(_field(result, "capabilities"))
-    if method == "tools/list" and isinstance(tools := _field(result, "tools"), list):
+        return _advertisement(read_model_field(result, "capabilities"))
+    if method == "tools/list" and isinstance(tools := read_model_field(result, "tools"), list):
         return (("mcp.tools.count", len(tools)),)
-    if method != "events/list" or not isinstance(events := _field(result, "events"), list):
+    if method != "events/list" or not isinstance(events := read_model_field(result, "events"), list):
         return ()
     count = ("mcp.events.count", len(events))
     webhooks = 0
     for event in events:
-        delivery = _field(event, "delivery")
+        delivery = read_model_field(event, "delivery")
         if not isinstance(delivery, list):
             return (count,)
         webhooks += "webhook" in delivery
@@ -124,9 +102,9 @@ def _failure() -> tuple[str, Details]:
 class ObserveProtocol:
     def __init__(
         self, observations: SignalPublisher[ProtocolCompletion], public_request: Callable[[Context], bool],
-        original_discovery: Callable[[Context], bool],
+        compatibility: ServerCompatibility,
     ) -> None:
-        self._original_discovery = original_discovery
+        self._compatibility = compatibility
         self._observations = observations
         self._public_request = public_request
 
@@ -134,8 +112,7 @@ class ObserveProtocol:
         if ctx.request_id is None or ctx.method not in _METHODS:
             return await call_next(ctx)
         route = "public" if self._public_request(ctx) else "proxy"
-        family = _client_family(ctx)
-        original = self._original_discovery(ctx)
+        decision = self._compatibility.resolve(ctx)
         result: object = ...
         try:
             result = await call_next(ctx)
@@ -146,8 +123,14 @@ class ObserveProtocol:
                 outcome, details = _failure()
             else:
                 if ctx.method == "initialize":
-                    version = _field(result, "protocolVersion" if isinstance(result, Mapping) else "protocol_version")
+                    version = read_model_field(result, "protocolVersion" if isinstance(result, Mapping) else "protocol_version")
                 outcome, details = "success", _summary(ctx.method, result)
-            if original:
+            details += (
+                ("mcp.events.adapter", decision.adapter),
+                ("mcp.events.selection_source", decision.source),
+            )
+            if decision.uses_original_catalogue:
                 details += (("mcp.events.original_discovery", True),)
-            self._observations.send(ProtocolCompletion(ctx.method, route, _version(version), family, outcome, details))
+            self._observations.send(ProtocolCompletion(
+                ctx.method, route, _version(version), decision.family, outcome, details,
+            ))

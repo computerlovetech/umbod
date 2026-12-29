@@ -147,6 +147,7 @@ async def test_expired_lease_stops_delivery(
 
 async def test_default_delivery_rejects_unsafe_addresses(replica: Replica, receiver: Receiver) -> None:
     async with replica() as client:
+        client.headers["user-agent"] = "ChatGPT/1"
         for url, code in (
             (receiver.url.replace("https:", "http:"), -32602),
             (receiver.url, -32015),

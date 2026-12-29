@@ -30,7 +30,7 @@ from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.connector_scope import reset_request_connector_scope, set_request_connector_scope
 
 from .wire import (
-    CHANNEL, FEED, GROUP, INBOX, ISSUER, MODERN, ORIGINAL, VERSIONS, Replica, call as _call, discover, event_rpc,
+    CHANNEL, FEED, GROUP, INBOX, ISSUER, MODERN, VERSIONS, Replica, call as _call, discover, event_rpc,
     http_client, request, poll,
 )
 from tests.umbod.mcp.agent_session_support import agent_application
@@ -55,13 +55,14 @@ async def test_public_discovery_and_static_catalogue_need_no_client_opt_in(repli
     async with replica() as client:
         discovery = await discover(client, version)
         capabilities = discovery["capabilities"]
-        assert capabilities["events"] == {}
         assert capabilities["tools"]["listChanged"] is True
         if version == MODERN:
+            assert "events" not in capabilities
             assert capabilities["extensions"][_EXTENSION] == {}
             assert discovery["supportedVersions"] == [MODERN]
             assert discovery["resultType"] == "complete"
         else:
+            assert capabilities["events"] == {}
             assert discovery["protocolVersion"] == version
             assert discovery["serverInfo"]["name"] == "umbod"
         catalogue = (await event_rpc(client, "events/list"))["result"]
@@ -96,26 +97,26 @@ async def test_original_listing_preserves_visibility_and_transport_guards(
 ) -> None:
     await save_raw_settings(persistence.database, {"mcp_filesystem_enabled": False})
     async with replica() as client:
-        listing = rpc_result(await request(client, "events/list", {}, path=ORIGINAL))
+        client.headers["user-agent"] = "ChatGPT/1"
+        listing = rpc_result(await request(client, "events/list", {}))
         assert [event["name"] for event in listing["events"]] == [INBOX, CHANNEL, FEED]
-        denied = await request(client, "events/list", {}, path=ORIGINAL, authorization="Bearer no-issuer")
+        denied = await request(client, "events/list", {}, authorization="Bearer no-issuer")
         assert denied.json()["error"]["code"] == -32024
-        mismatch = await request(client, "events/list", {}, path=ORIGINAL, **{"mcp-method": "tools/list"})
+        mismatch = await request(client, "events/list", {}, **{"mcp-method": "tools/list"})
         assert mismatch.status_code == 400
         assert mismatch.json()["error"]["code"] == -32020
-        client.params = httpx2.URL(ORIGINAL).params
         assert (await poll(client, INBOX, {}))["result"]["events"] == []
         assert (await _poll(client, str(uuid4())))["error"]["code"] == -32024
 
 
 @pytest.mark.asyncio
-async def test_original_query_preserves_authentication_challenge(replica: Replica) -> None:
+async def test_automatic_routing_preserves_authentication_challenge(replica: Replica) -> None:
     async with replica() as client:
         del client.headers["authorization"]
         challenge = await request(client, "events/list", {})
-        selected = await request(client, "events/list", {}, path=ORIGINAL)
-        assert selected.status_code == challenge.status_code == 401
-        assert selected.headers["www-authenticate"] == challenge.headers["www-authenticate"]
+        automatic = await request(client, "events/list", {}, **{"user-agent": "openai-mcp/1"})
+        assert automatic.status_code == challenge.status_code == 401
+        assert automatic.headers["www-authenticate"] == challenge.headers["www-authenticate"]
 
 
 @pytest.mark.asyncio
@@ -314,6 +315,8 @@ async def test_poll_revalidates_mapped_membership_and_replays_on_another_replica
         assert (await _poll(client, node, cursor=cursor))["result"]["events"] == [event]
         await reset_mappings(persistence.database, saved)
         assert (await _poll(client, node, cursor=cursor))["error"]["code"] == -32024
+        client.headers["user-agent"] = "openai-mcp/1"
+        assert (await _poll(client, node, cursor=cursor))["error"]["code"] == -32024
 
 
 @pytest.mark.asyncio
@@ -336,11 +339,10 @@ async def test_messaging_does_not_depend_on_filesystem_visibility(
 @pytest.mark.asyncio
 async def test_connector_scope_blocks_both_providers(replica: Replica) -> None:
     async with replica() as client:
+        client.headers["user-agent"] = "ChatGPT/1"
         token = set_request_connector_scope("connector")
         try:
             assert "events" not in (await discover(client, MODERN))["capabilities"]
-            selected = await request(client, "events/list", {}, path=ORIGINAL)
-            assert selected.json()["error"]["code"] == -32024
             assert (await request(client, "events/list", {})).json()["error"]["code"] == -32024
             assert (await poll(client, INBOX, {}))["error"]["code"] == -32024
             assert (await _poll(client, str(uuid4())))["error"]["code"] == -32024

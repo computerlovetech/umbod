@@ -32,12 +32,10 @@ def public_request(context: ServerRequestContext[object, Request]) -> bool:
     )
 
 
-def original_event_discovery(context: ServerRequestContext[object, Request]) -> bool:
+def eligible_event_request(context: ServerRequestContext[object, Request]) -> bool:
     request = context.request
     return (
         request is not None
-        and context.protocol_version == "2026-07-28"
-        and request.scope.get("query_string") == b"event_discovery=original"
         and request.scope.get("path") == "/mcp"
         and request.scope.get("raw_path", b"/mcp") == b"/mcp"
         and isinstance(request.scope.get("user"), AuthenticatedUser)
@@ -104,10 +102,10 @@ def create_mcp_http_app(
     app = mcp.http_app(path=path)
     original_lifespan = app.router.lifespan_context
     compatibility: ServerCompatibility = getattr(mcp, "server_compatibility", ServerCompatibility())
-    discovery = DiscoveryAliases(compatibility.capabilities, public_request, compatibility.original_discovery)
+    discovery = DiscoveryAliases(compatibility, public_request)
     observations = options.get("protocol_observations")
     observer = (
-        ObserveProtocol(observations, public_request, compatibility.original_discovery)
+        ObserveProtocol(observations, public_request, compatibility)
         if observations is not None else None
     )
 

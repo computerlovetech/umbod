@@ -35,12 +35,22 @@ def _historical_events_with_webhooks() -> list[dict[str, Any]]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("params", [{}, {"cursor": None}], ids=["absent", "null"])
+async def test_indirect_paths_and_obsolete_query_do_not_select_historical_catalogue(replica: Replica) -> None:
+    async with replica() as client:
+        native = rpc_result(await request(client, "events/list", {}))["events"]
+        assert "title" not in native[0]["inputSchema"]
+        for path, product in (("/%6dcp", "ChatGPT/1"), ("/mcp?event_discovery=original", "other")):
+            response = await request(client, "events/list", {}, path=path, **{"user-agent": product})
+            assert rpc_result(response)["events"] == native
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("product", "params"), [("ChatGPT/1", {}), ("openai-mcp/1", {"cursor": None})])
 async def test_original_catalogue_matches_historical_result_except_webhook_delivery(
-    replica: Replica, params: dict[str, object],
+    replica: Replica, product: str, params: dict[str, object],
 ) -> None:
     async with replica() as client:
-        response = await request(client, "events/list", params, path="/mcp?event_discovery=original")
+        response = await request(client, "events/list", params, **{"user-agent": product})
     result = rpc_result(response)
     result.pop("_meta", None)
     assert result == {"resultType": "complete", "events": _historical_events_with_webhooks()}

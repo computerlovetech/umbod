@@ -59,6 +59,7 @@ if TYPE_CHECKING:
         DiscoveryAliases,
         ServerCompatibility,
         create_openai_events_compatibility,
+        create_routed_events_compatibility,
     )
     from umbod.infrastructure.key_value.encrypted_file import create_encrypted_file_key_value
     from umbod.infrastructure.skills.composition import open_github_skill_reader
@@ -160,6 +161,7 @@ __all__ = [
     "DiscoveryAliases",
     "ServerCompatibility",
     "create_openai_events_compatibility",
+    "create_routed_events_compatibility",
     "create_encrypted_file_key_value",
     "create_encrypted_webhook_store",
     "create_github_app_private_key_store",
@@ -287,6 +289,7 @@ _EXPORTS: dict[str, str] = {
     "DiscoveryAliases": ".mcp.server.compatibility",
     "ServerCompatibility": ".mcp.server.compatibility",
     "create_openai_events_compatibility": ".mcp.server.compatibility",
+    "create_routed_events_compatibility": ".mcp.server.compatibility",
     "create_encrypted_file_key_value": ".key_value.encrypted_file",
     "create_github_app_private_key_store": ".skills.github_app_secrets",
     "open_github_skill_reader": ".skills.composition",

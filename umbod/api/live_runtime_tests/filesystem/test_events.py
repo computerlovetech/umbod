@@ -76,12 +76,14 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
 ) -> None:
     first, second = event_clients
     discovery = _request(first, "server/discover")
-    assert discovery["capabilities"]["events"] == {}
+    assert "events" not in discovery["capabilities"]
     assert discovery["capabilities"]["extensions"]["io.modelcontextprotocol/events"] == {}
     listing = _request(first, "events/list")
     assert listing["resultType"] == "complete"
     descriptor = next(event for event in listing["events"] if event["name"] == _CONTENT_CHANGED)
     assert descriptor["delivery"] == ["poll", "webhook"]
+    assert "title" not in descriptor["inputSchema"]
+    assert [event["name"] for event in listing["events"]] == sorted(event["name"] for event in listing["events"])
     arguments = {"node_id": watched_file["id"]}
     validate(arguments, descriptor["inputSchema"])
     subscription = {"name": _CONTENT_CHANGED, "arguments": arguments}
@@ -107,12 +109,13 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
     assert replay["events"][0]["eventId"] == event["eventId"]
     assert _request(first, "events/poll", **subscription, cursor=page["cursor"])["events"] == []
 
-    second.params = {"event_discovery": "original"}
-    capabilities = _request(second, "server/discover")["capabilities"]
-    assert "events" not in capabilities
-    assert capabilities["extensions"]["io.modelcontextprotocol/events"] == {}
-    original = _request(second, "events/list")
-    selected = next(event for event in original["events"] if event["name"] == _CONTENT_CHANGED)
+    first.headers["User-Agent"] = "openai-mcp/1"
+    automatic = _request(first, "server/discover")["capabilities"]
+    assert "events" not in automatic
+    assert automatic["extensions"]["io.modelcontextprotocol/events"] == {}
+    historical = _request(first, "events/list")
+    selected = historical["events"][0]
+    assert selected["name"] == _CONTENT_CHANGED
     assert selected["delivery"] == ["poll", "webhook"]
     assert selected["inputSchema"] == {
         "title": "Subscription", "type": "object", "additionalProperties": False,
