@@ -29,7 +29,9 @@ from umbod.core.connectors.downstream_mcp.stores.personal.tools.catalogue import
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.infrastructure import (
     ConfiguredPersistenceRuntimeProvider,
+    ServerCompatibility,
     create_encrypted_webhook_store,
+    create_openai_events_compatibility,
     open_sdk_tool_runtime,
 )
 
@@ -107,8 +109,6 @@ from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
 from umbod.core.messaging.event_reader import JournalReader
 from umbod.core.messaging.event_service import EventService
 from umbod.core.messaging.routed_provider import RoutedEventProvider
-from umbod.infrastructure.mcp.server.compatibility import ServerCompatibility
-from umbod.infrastructure.mcp.server.compatibility.openai import OPENAI_EVENTS
 from umbod.mcp.events import FilesystemEvents, PublicEvents, RoutedEvents
 from umbod.mcp.filesystem import (
     RuntimeFilesystemGroupClaimFields,
@@ -139,7 +139,7 @@ from umbod.mcp.messaging import McpMessagingAdapterFactory, RuntimeProjectionHea
 from umbod.mcp.messaging.lifecycle import (
     INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS, bootstrap_projection, projection_adapters, start_projection,
 )
-_PUBLIC_COMPATIBILITY = ServerCompatibility((OPENAI_EVENTS,))
+_PUBLIC_COMPATIBILITY = create_openai_events_compatibility()
 _CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
 _MCP_HTTP_PATH = '/mcp'
 _HEALTH_ROUTE = '/system/health'

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from umbod.core.signals import SignalPublisher
 from umbod.http_metadata import HttpMetadataMiddleware
-from umbod.infrastructure.mcp.server.compatibility import DiscoveryAliases, ServerCompatibility
+from umbod.infrastructure import DiscoveryAliases, ServerCompatibility
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
 from umbod.mcp.logging.disconnect import BodyDisconnect, ObserveBodyDisconnect
 

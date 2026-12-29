@@ -15,7 +15,7 @@ from starlette.requests import Request
 from umbod.core.filesystem.events.declarations import FILESYSTEM_EVENTS
 from umbod.core.messaging.event_service import EventAccessDenied
 from umbod.core.messaging.routed_declarations import ROUTED_EVENTS
-from umbod.infrastructure.mcp.server.compatibility import ServerCompatibility
+from umbod.infrastructure import ServerCompatibility
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.http_transport import public_request, validate_event_headers
 from umbod.proxies import PydanticModel

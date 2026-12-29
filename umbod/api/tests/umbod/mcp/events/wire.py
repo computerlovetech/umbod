@@ -18,7 +18,7 @@ from tests.umbod.mcp.test_http_transport import HEADERS, INITIALIZE, rpc_result
 from umbod.config import AppConfig, OperatorSettings, build_app_config
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.persistence import PersistenceRuntime
-from umbod.infrastructure.mcp.server.compatibility import ServerCompatibility
+from umbod.infrastructure import ServerCompatibility
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
 from umbod.mcp.events import PublicEvents

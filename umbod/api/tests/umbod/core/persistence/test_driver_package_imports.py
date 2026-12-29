@@ -152,6 +152,9 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'is_mcp_client_error',
         'open_anonymous_mcp_initialization',
         'open_official_mcp_registry',
+        'DiscoveryAliases',
+        'ServerCompatibility',
+        'create_openai_events_compatibility',
         'create_encrypted_file_key_value',
         'create_encrypted_webhook_store',
         'create_github_app_private_key_store',
@@ -393,7 +396,7 @@ def test_infrastructure_contains_only_approved_io_composition_and_drivers() -> N
 def test_infrastructure_mcp_contains_only_approved_adapters() -> None:
     mcp_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'infrastructure' / 'mcp'
     source_entries = {path.relative_to(mcp_root).parts[0] for path in mcp_root.rglob('*.py')}
-    assert source_entries == {'__init__.py', 'client', 'endpoint_access', 'oauth', 'registry'}
+    assert source_entries == {'__init__.py', 'client', 'endpoint_access', 'oauth', 'registry', 'server'}
 
 
 def test_driver_packages_export_adapter_types() -> None:

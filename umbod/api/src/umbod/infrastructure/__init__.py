@@ -55,6 +55,11 @@ if TYPE_CHECKING:
     from umbod.infrastructure.mcp.client.client import is_mcp_client_error
     from umbod.infrastructure.mcp.endpoint_access import open_anonymous_mcp_initialization
     from umbod.infrastructure.mcp.registry import open_official_mcp_registry
+    from umbod.infrastructure.mcp.server.compatibility import (
+        DiscoveryAliases,
+        ServerCompatibility,
+        create_openai_events_compatibility,
+    )
     from umbod.infrastructure.key_value.encrypted_file import create_encrypted_file_key_value
     from umbod.infrastructure.skills.composition import open_github_skill_reader
     from umbod.infrastructure.skills.github_app_secrets import create_github_app_private_key_store
@@ -152,6 +157,9 @@ __all__ = [
     "is_mcp_client_error",
     "open_anonymous_mcp_initialization",
     "open_official_mcp_registry",
+    "DiscoveryAliases",
+    "ServerCompatibility",
+    "create_openai_events_compatibility",
     "create_encrypted_file_key_value",
     "create_encrypted_webhook_store",
     "create_github_app_private_key_store",
@@ -276,6 +284,9 @@ _EXPORTS: dict[str, str] = {
     "is_mcp_client_error": ".mcp.client.client",
     "open_anonymous_mcp_initialization": ".mcp.endpoint_access",
     "open_official_mcp_registry": ".mcp.registry",
+    "DiscoveryAliases": ".mcp.server.compatibility",
+    "ServerCompatibility": ".mcp.server.compatibility",
+    "create_openai_events_compatibility": ".mcp.server.compatibility",
     "create_encrypted_file_key_value": ".key_value.encrypted_file",
     "create_github_app_private_key_store": ".skills.github_app_secrets",
     "open_github_skill_reader": ".skills.composition",
