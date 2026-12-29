@@ -122,7 +122,11 @@ def _failure() -> tuple[str, Details]:
 
 
 class ObserveProtocol:
-    def __init__(self, observations: SignalPublisher[ProtocolCompletion], public_request: Callable[[Context], bool]) -> None:
+    def __init__(
+        self, observations: SignalPublisher[ProtocolCompletion], public_request: Callable[[Context], bool],
+        original_discovery: Callable[[Context], bool],
+    ) -> None:
+        self._original_discovery = original_discovery
         self._observations = observations
         self._public_request = public_request
 
@@ -131,6 +135,7 @@ class ObserveProtocol:
             return await call_next(ctx)
         route = "public" if self._public_request(ctx) else "proxy"
         family = _client_family(ctx)
+        original = self._original_discovery(ctx)
         result: object = ...
         try:
             result = await call_next(ctx)
@@ -143,4 +148,6 @@ class ObserveProtocol:
                 if ctx.method == "initialize":
                     version = _field(result, "protocolVersion" if isinstance(result, Mapping) else "protocol_version")
                 outcome, details = "success", _summary(ctx.method, result)
+            if original:
+                details += (("mcp.events.original_discovery", True),)
             self._observations.send(ProtocolCompletion(ctx.method, route, _version(version), family, outcome, details))

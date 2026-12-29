@@ -21,6 +21,7 @@ from umbod.mcp.http_transport import public_request, validate_event_headers
 from umbod.proxies import PydanticModel
 
 from .filesystem import FilesystemEvents
+from .original_catalogue import original_catalogue
 from .readers import event_errors
 from .routed import RoutedEvents
 from .subscriber import SubscriberIdentity
@@ -81,7 +82,10 @@ class PublicEvents(EventsExtension):
                     params = _parameters(binding, context)
                     if isinstance(params, UnsubscribeEventsParams):
                         await self._check_cancellation(params.name)
-                    result = await handler(context, params)
+                    if isinstance(params, ListEventsParams) and self._compatibility.original_discovery(context):
+                        result = original_catalogue(params)
+                    else:
+                        result = await handler(context, params)
                     if isinstance(result, ListEventsResult):
                         visible = await self._visible_names()
                         result.events = [item for item in result.events if item.name in visible]

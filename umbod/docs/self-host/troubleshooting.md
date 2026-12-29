@@ -62,6 +62,14 @@ For `mcp.outcome=rpc_error`, check `mcp.rpc.error_code`: `-32015` indicates call
 
 Treat `mcp.client.family` as an untrusted hint for one request. Neither `chatgpt` nor timing proves identity; `openai_mcp` does not identify ChatGPT. Missing records cannot prove that no request was sent. Requests rejected before SDK dispatch produce no completion record. Check gateway logs and log collection before drawing conclusions.
 
+#### Compare ChatGPT scans with original Events discovery
+
+1. Use the same account, permissions and public MCP host for two separate rescans. Record the start and end times (UTC) for each rescan and any subscription attempt. Start with `https://<host>/mcp` as the control, then try `https://<host>/mcp?event_discovery=original`. Remove the query to return to the control.
+2. Compare the completion records above for `mcp.route=public` and `mcp.protocol.version=2026-07-28`. The control normally advertises both Events capabilities. On the comparison URL, check for `mcp.events.original_discovery=true` on **each** relevant request, including errors. Only the exact query selects it; the server does not remember it between requests.
+3. On successful comparison discovery expect `mcp.events.advertised=false` and `mcp.events.extension=true`. With both event families visible, `events/list` returns seven events supporting polling and webhooks in one page. A non-null listing cursor returns `-32602`.
+
+ChatGPT may reject the URL or drop the query. A missing or false marker on a comparison request makes that comparison inconclusive. If only discovery or tool calls are recorded, you have not observed an Events catalogue scan. Even a successful listing does not establish subscription support or delivery.
+
 ### Investigate an interrupted MCP POST
 
 Search for `event.name=mcp.transport.client_disconnected` at warning level. This event does not require HTTP access logging. Use `request.id` to find related records. When available, group by `mcp.client.id_hash` (authenticated client ID, keyed per MCP app instance and reset on restart) and match `mcp.session.id_hash` to session logs. A new session may not yet have a session header.

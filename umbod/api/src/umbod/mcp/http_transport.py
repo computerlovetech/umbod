@@ -13,6 +13,7 @@ from umbod.mcp.logging.protocol import ObserveProtocol, ProtocolCompletion
 from fastmcp import FastMCP
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from fastmcp.server.http import StarletteWithLifespan, StreamableHTTPASGIApp
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.streamable_http_manager import RequestBodyLimitMiddleware, StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
@@ -28,6 +29,19 @@ MAX_MCP_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 def public_request(context: ServerRequestContext[object, Request]) -> bool:
     return not current_request_connector_scope() and not (
         context.request is not None and context.request.scope.get(CONNECTOR_SCOPED_HTTP_REQUEST)
+    )
+
+
+def original_event_discovery(context: ServerRequestContext[object, Request]) -> bool:
+    request = context.request
+    return (
+        request is not None
+        and context.protocol_version == "2026-07-28"
+        and request.scope.get("query_string") == b"event_discovery=original"
+        and request.scope.get("path") == "/mcp"
+        and request.scope.get("raw_path", b"/mcp") == b"/mcp"
+        and isinstance(request.scope.get("user"), AuthenticatedUser)
+        and public_request(context)
     )
 
 
@@ -90,9 +104,12 @@ def create_mcp_http_app(
     app = mcp.http_app(path=path)
     original_lifespan = app.router.lifespan_context
     compatibility: ServerCompatibility = getattr(mcp, "server_compatibility", ServerCompatibility())
-    discovery = DiscoveryAliases(compatibility.capabilities, public_request)
+    discovery = DiscoveryAliases(compatibility.capabilities, public_request, compatibility.original_discovery)
     observations = options.get("protocol_observations")
-    observer = ObserveProtocol(observations, public_request) if observations is not None else None
+    observer = (
+        ObserveProtocol(observations, public_request, compatibility.original_discovery)
+        if observations is not None else None
+    )
 
     async def observe_app(ctx: ServerRequestContext[object, Request], call_next: CallNext) -> HandlerResult:
         if observer is None or ctx.request is None or ctx.request.scope.get("app") is not app:

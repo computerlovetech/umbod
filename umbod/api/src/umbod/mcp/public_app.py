@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from enum import Enum
 from functools import partial
 import logging
@@ -80,7 +81,7 @@ from umbod.mcp.connectors.sdk.request import SdkRequestCaller
 from umbod.core.connectors.sdk.managed.factory import create_target_readiness
 from umbod.sdk_runtime import create_sdk_http_store
 from umbod.core.connectors.sdk.managed.runtime_projection import DatabaseSdkProjection
-from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_observed_mcp_http_app
+from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_observed_mcp_http_app, original_event_discovery
 from umbod.mcp.logging.disconnect import create_disconnect_signal
 from umbod.mcp.logging.protocol import create_protocol_signal
 from umbod.hosting.servers.administrator import ADMINISTRATOR_SENSITIVE_TOOL_NAMES, register_configured_administrator_tools
@@ -140,7 +141,7 @@ from umbod.mcp.messaging import McpMessagingAdapterFactory, RuntimeProjectionHea
 from umbod.mcp.messaging.lifecycle import (
     INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS, bootstrap_projection, projection_adapters, start_projection,
 )
-_PUBLIC_COMPATIBILITY = create_openai_events_compatibility()
+_PUBLIC_COMPATIBILITY = replace(create_openai_events_compatibility(), original_discovery=original_event_discovery)
 _CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
 _MCP_HTTP_PATH = '/mcp'
 _HEALTH_ROUTE = '/system/health'

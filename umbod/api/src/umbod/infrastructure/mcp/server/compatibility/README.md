@@ -7,6 +7,6 @@ description: Per-server contributions to MCP discovery and guarded request handl
 # Files
 
 - [__init__.py](./__init__.py) — Exports the compatibility plan, contributions and discovery middleware.
-- [composition.py](./composition.py) — Checks for conflicting contributions and extends guarded method bindings.
-- [fastmcp.py](./fastmcp.py) — Adds capability aliases to eligible initialization and discovery results.
+- [composition.py](./composition.py) — Composes the request selector with capability aliases and guarded method adaptations.
+- [fastmcp.py](./fastmcp.py) — Adds eligible discovery aliases without replacing native capabilities or inserting the Events alias for original discovery.
 - [openai/](./openai/README.md) — OpenAI protocol adaptations for MCP Events.

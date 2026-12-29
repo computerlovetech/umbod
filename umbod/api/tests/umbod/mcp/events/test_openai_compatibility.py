@@ -12,7 +12,7 @@ from umbod.core.persistence import PersistenceRuntime
 
 from .webhook_receiver import Receiver, publish
 from .wire import (
-    CHANNEL, FEED, INBOX, MODERN, VERSIONS, Replica, WebhookReplica, WireVerifier, build_webhook_server,
+    CHANNEL, FEED, INBOX, MODERN, ORIGINAL, VERSIONS, Replica, WebhookReplica, WireVerifier, build_webhook_server,
     call, discover, event_rpc, http_client,
 )
 
@@ -54,12 +54,14 @@ async def test_legacy_negotiation_preserves_sdk_versions_without_poll_or_stream(
             assert (await event_rpc(client, method, name=INBOX, arguments={}))["error"]["code"] == -32601
 
 
-@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize(("version", "path"), [*((version, "/mcp") for version in VERSIONS), (MODERN, ORIGINAL)])
 async def test_directory_webhook_refresh_filters_delivery_and_repeated_cancellation_stops_it(
-    manual_replica: WebhookReplica, receiver: Receiver, version: str,
+    manual_replica: WebhookReplica, receiver: Receiver, version: str, path: str,
 ) -> None:
     async with manual_replica() as (client, events), manual_replica() as (writer, _):
-        await discover(client, version)
+        client.params = httpx2.URL(path).params
+        capabilities = (await discover(client, version))["capabilities"]
+        assert ("events" in capabilities) is (path != ORIGINAL)
         catalogue = (await event_rpc(client, "events/list"))["result"]
         definition = next(event for event in catalogue["events"] if event["name"] == _CREATED)
         root = (await call(writer, "filesystem_browse", operation="home"))["result"]["node"]["id"]
@@ -151,6 +153,7 @@ async def test_legacy_owner_and_modern_outsider_keep_independent_access_after_re
         root = (await call(owner, "filesystem_browse", operation="home"))["result"]["node"]["id"]
         target = _target(receiver, root)
         outsider.headers["authorization"] = "Bearer outsider"
+        outsider.params = httpx2.URL(ORIGINAL).params
         await discover(owner, _LEGACY)
         params = _subscription(receiver, target)
         subscribed, denied = await asyncio.gather(

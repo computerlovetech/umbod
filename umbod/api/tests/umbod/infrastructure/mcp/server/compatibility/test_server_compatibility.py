@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import cast
 
 import pytest
@@ -9,7 +10,9 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import RequestParams
 from starlette.requests import Request
 
-from umbod.infrastructure.mcp.server.compatibility import Contribution, DiscoveryAliases, ServerCompatibility
+from umbod.infrastructure.mcp.server.compatibility import (
+    Contribution, DiscoveryAliases, ServerCompatibility, create_openai_events_compatibility,
+)
 from umbod.infrastructure.mcp.server.compatibility.openai import OPENAI_EVENTS
 
 
@@ -77,6 +80,23 @@ async def test_discovery_copies_capabilities_without_overwriting_native_keys() -
     }
     assert original["capabilities"] == {"tools": {"listChanged": True}}
     assert await aliases(_context("tools/list"), respond) is original
+
+
+@pytest.mark.asyncio
+async def test_original_discovery_skips_only_the_contributed_events_alias() -> None:
+    plan = replace(create_openai_events_compatibility(), original_discovery=lambda ctx: True)
+    aliases = DiscoveryAliases(plan.capabilities | {"other"}, lambda ctx: True, plan.original_discovery)
+    ctx = _context("server/discover")
+    native = {"tools": {"listChanged": True}}
+
+    async def respond(context: Context) -> dict[str, object]:
+        return {"capabilities": native}
+
+    assert await aliases(ctx, respond) == {"capabilities": {"other": {}, **native}}
+    native["events"] = {"native": True}
+    assert await aliases(ctx, respond) == {"capabilities": {"other": {}, **native}}
+    assert not create_openai_events_compatibility().original_discovery(ctx)
+    assert not ServerCompatibility().original_discovery(ctx)
 
 
 @pytest.mark.asyncio

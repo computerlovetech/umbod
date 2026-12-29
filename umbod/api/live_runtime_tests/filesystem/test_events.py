@@ -76,6 +76,7 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
 ) -> None:
     first, second = event_clients
     discovery = _request(first, "server/discover")
+    assert discovery["capabilities"]["events"] == {}
     assert discovery["capabilities"]["extensions"]["io.modelcontextprotocol/events"] == {}
     listing = _request(first, "events/list")
     assert listing["resultType"] == "complete"
@@ -105,3 +106,16 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
     replay = _request(first, "events/poll", **subscription, cursor=start["cursor"])
     assert replay["events"][0]["eventId"] == event["eventId"]
     assert _request(first, "events/poll", **subscription, cursor=page["cursor"])["events"] == []
+
+    second.params = {"event_discovery": "original"}
+    capabilities = _request(second, "server/discover")["capabilities"]
+    assert "events" not in capabilities
+    assert capabilities["extensions"]["io.modelcontextprotocol/events"] == {}
+    original = _request(second, "events/list")
+    selected = next(event for event in original["events"] if event["name"] == _CONTENT_CHANGED)
+    assert selected["delivery"] == ["poll", "webhook"]
+    assert selected["inputSchema"] == {
+        "title": "Subscription", "type": "object", "additionalProperties": False,
+        "properties": {"node_id": {"title": "Node Id", "type": "string", "format": "uuid"}},
+        "required": ["node_id"],
+    }

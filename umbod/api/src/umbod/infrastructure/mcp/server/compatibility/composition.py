@@ -2,9 +2,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from fastmcp.server.extensions import ExtensionRequestHandler, MethodBinding
+from mcp.server.context import ServerRequestContext
+from starlette.requests import Request
 
 
+type DiscoverySelector = Callable[[ServerRequestContext[object, Request]], bool]
 type HandlerAdapter = Callable[[ExtensionRequestHandler], ExtensionRequestHandler]
+
+
+def control_discovery(_: ServerRequestContext[object, Request]) -> bool:
+    return False
 
 
 @dataclass(frozen=True)
@@ -17,6 +24,7 @@ class Contribution:
 @dataclass(frozen=True)
 class ServerCompatibility:
     contributions: tuple[Contribution, ...] = ()
+    original_discovery: DiscoverySelector = control_discovery
 
     def __post_init__(self) -> None:
         capabilities: set[str] = set()

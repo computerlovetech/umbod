@@ -15,7 +15,7 @@ from starlette.requests import Request
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.hosting.logging.mcp import configure_mcp_logging
 from umbod.logging import configure_server_logging, create_application_failure_signal
-from umbod.mcp.http_transport import public_request
+from umbod.mcp.http_transport import original_event_discovery, public_request
 from umbod.mcp.logging.protocol import ObserveProtocol, ProtocolCompletion, create_protocol_signal
 
 pytestmark = pytest.mark.asyncio
@@ -39,7 +39,7 @@ def facts() -> list[ProtocolCompletion]:
 def observe(facts: list[ProtocolCompletion]) -> ObserveProtocol:
     observations = create_protocol_signal(create_application_failure_signal())
     observations.connect("test.capture", facts.append)
-    return ObserveProtocol(observations, public_request)
+    return ObserveProtocol(observations, public_request, original_event_discovery)
 
 
 @pytest.mark.parametrize(("result", "counts"), [
@@ -60,6 +60,22 @@ async def test_page_summaries_only_report_available_counts(
     fact, = facts
     assert fact.outcome == "success"
     assert dict(fact.details) == counts
+
+
+async def test_selected_request_publishes_only_marker_and_bounded_failure(facts: list[ProtocolCompletion]) -> None:
+    observations = create_protocol_signal(create_application_failure_signal())
+    observations.connect("test.capture", facts.append)
+    observe = ObserveProtocol(observations, public_request, lambda context: True)
+
+    async def reject(_: Context) -> Never:
+        raise MCPError(-32602, "private-message", {"cursor": "private-cursor"})
+
+    with pytest.raises(MCPError, match="private-message"):
+        await observe(_context("events/list"), reject)
+    assert facts == [ProtocolCompletion(
+        "events/list", "public", "unknown", "unknown", "rpc_error",
+        (("mcp.rpc.error_code", -32602), ("mcp.events.original_discovery", True)),
+    )]
 
 
 async def test_initialize_uses_response_version_and_exact_client_name(
@@ -192,7 +208,7 @@ async def test_receiver_failure_preserves_dispatch_outcome_and_later_receivers(
 
     observations.connect("test.broken", broken)
     observations.connect("test.capture", facts.append)
-    observe = ObserveProtocol(observations, public_request)
+    observe = ObserveProtocol(observations, public_request, original_event_discovery)
 
     async def handle(_: Context) -> HandlerResult:
         if isinstance(response, BaseException):
