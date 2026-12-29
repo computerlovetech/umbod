@@ -30,6 +30,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [logging/audit/discovery.py](./logging/audit/discovery.py) — Sanitized client initialization and discovery facts and their debugging receiver.
 - [logging/auth.py](./logging/auth.py) — Maps FastMCP authentication templates to safe OAuth events without client, provider or credential text.
 - [logging/disconnect.py](./logging/disconnect.py) — Observes interrupted MCP POST bodies and correlates warnings without exposing payloads or raw identifiers.
+- [logging/protocol.py](./logging/protocol.py) — Public MCP request completion signals and structured logs for capability discovery, listing and Events subscriptions.
 - [logging/sdk.py](./logging/sdk.py) — Translates SDK transport and session records into structured events without exposing session IDs.
 - [MCP ASGI entrypoint](../hosting/mcp_service.py) — Shared hosting via `umbod.hosting.mcp_service:app`.
 - [messaging/](./messaging/README.md) — Event replay and runtime synchronization.

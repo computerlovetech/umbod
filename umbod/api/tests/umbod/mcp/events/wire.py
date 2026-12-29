@@ -19,10 +19,12 @@ from umbod.config import AppConfig, OperatorSettings, build_app_config
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import ServerCompatibility
+from umbod.logging import create_application_failure_signal
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
 from umbod.mcp.events import PublicEvents
 from umbod.mcp.http_transport import create_mcp_http_app
+from umbod.mcp.logging.protocol import create_protocol_signal
 from umbod.mcp.public_app import build_mcp, build_mcp_with_events, configured_mcp_connector_adapters
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 
@@ -109,7 +111,10 @@ async def http_client(
     provider = server.auth
     try:
         server.auth = verifier or provider
-        app = create_mcp_http_app(server, path="/mcp", max_request_body_bytes=4096)
+        app = create_mcp_http_app(
+            server, path="/mcp", max_request_body_bytes=4096,
+            protocol_observations=create_protocol_signal(create_application_failure_signal()),
+        )
     finally:
         server.auth = provider
     async with (
@@ -126,10 +131,10 @@ type Replica = Callable[[], AbstractAsyncContextManager[httpx2.AsyncClient]]
 
 
 async def request(
-    client: httpx2.AsyncClient, method: str, params: dict[str, Any], **headers: str,
+    client: httpx2.AsyncClient, method: str, params: dict[str, Any], *, path: str = "/mcp", **headers: str,
 ) -> httpx2.Response:
     meta = {"io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientCapabilities": {}}
-    return await client.post("/mcp", headers={
+    return await client.post(path, headers={
         "mcp-protocol-version": MODERN, "mcp-method": method, **headers,
     }, json={"jsonrpc": "2.0", "id": 7, "method": method, "params": {"_meta": meta, **params}})
 

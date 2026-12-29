@@ -1,12 +1,14 @@
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from typing import TypedDict, Unpack
 
 from umbod.core.signals import SignalPublisher
 from umbod.http_metadata import HttpMetadataMiddleware
 from umbod.infrastructure import DiscoveryAliases, ServerCompatibility
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
 from umbod.mcp.logging.disconnect import BodyDisconnect, ObserveBodyDisconnect
+from umbod.mcp.logging.protocol import ObserveProtocol, ProtocolCompletion
 
 from fastmcp import FastMCP
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
@@ -64,10 +66,15 @@ def configure_request_body_limit(app: Starlette, path: str, max_request_body_byt
     return manager
 
 
+class _ObservationOptions(TypedDict, total=False):
+    protocol_observations: SignalPublisher[ProtocolCompletion]
+
+
 def create_observed_mcp_http_app(
     mcp: FastMCP, *, path: str, max_request_body_bytes: int, disconnects: SignalPublisher[BodyDisconnect],
+    **options: Unpack[_ObservationOptions],
 ) -> StarletteWithLifespan:
-    app = create_mcp_http_app(mcp, path=path, max_request_body_bytes=max_request_body_bytes)
+    app = create_mcp_http_app(mcp, path=path, max_request_body_bytes=max_request_body_bytes, **options)
     for route in app.routes:
         if isinstance(route, Route) and route.path == path:
             route.app = ObserveBodyDisconnect(route.app, disconnects)
@@ -76,6 +83,7 @@ def create_observed_mcp_http_app(
 
 def create_mcp_http_app(
     mcp: FastMCP, *, path: str, max_request_body_bytes: int,
+    **options: Unpack[_ObservationOptions],
 ) -> StarletteWithLifespan:
     if max_request_body_bytes <= 0:
         raise ValueError("MCP HTTP request body limit must be positive")
@@ -83,6 +91,13 @@ def create_mcp_http_app(
     original_lifespan = app.router.lifespan_context
     compatibility: ServerCompatibility = getattr(mcp, "server_compatibility", ServerCompatibility())
     discovery = DiscoveryAliases(compatibility.capabilities, public_request)
+    observations = options.get("protocol_observations")
+    observer = ObserveProtocol(observations, public_request) if observations is not None else None
+
+    async def observe_app(ctx: ServerRequestContext[object, Request], call_next: CallNext) -> HandlerResult:
+        if observer is None or ctx.request is None or ctx.request.scope.get("app") is not app:
+            return await call_next(ctx)
+        return await observer(ctx, call_next)
 
     @asynccontextmanager
     async def lifespan(application: Starlette) -> AsyncIterator[None]:
@@ -92,7 +107,14 @@ def create_mcp_http_app(
                 manager.app.middleware.insert(0, discovery)
             if _preserve_http_trace not in manager.app.middleware:
                 manager.app.middleware.insert(0, _preserve_http_trace)
-            yield
+            if observer is None or observe_app in manager.app.middleware:
+                yield
+                return
+            manager.app.middleware.insert(0, observe_app)
+            try:
+                yield
+            finally:
+                manager.app.middleware.remove(observe_app)
 
     app.router.lifespan_context = lifespan
     app.middleware_stack = HttpMetadataMiddleware(app.build_middleware_stack())

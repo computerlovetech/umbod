@@ -82,6 +82,7 @@ from umbod.sdk_runtime import create_sdk_http_store
 from umbod.core.connectors.sdk.managed.runtime_projection import DatabaseSdkProjection
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_observed_mcp_http_app
 from umbod.mcp.logging.disconnect import create_disconnect_signal
+from umbod.mcp.logging.protocol import create_protocol_signal
 from umbod.hosting.servers.administrator import ADMINISTRATOR_SENSITIVE_TOOL_NAMES, register_configured_administrator_tools
 from umbod.mcp.auth.transport import AuthenticatedMcpTransport, McpTransportAuthentication, UnauthenticatedMcpTransport, configured_mcp_transport_authentication, fastmcp_authentication_provider
 from umbod.core.agent_tokens import create_agent_credential_verifier
@@ -455,6 +456,7 @@ async def create_runtime_context(config: PublicAppConfig, *, downstream_client_f
     http_app = create_observed_mcp_http_app(
         mcp, path=_MCP_HTTP_PATH, max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
         disconnects=create_disconnect_signal(config.telemetry.application_failures),
+        protocol_observations=create_protocol_signal(config.telemetry.application_failures),
     )
     return PublicAppRuntimeContext(
         mcp=mcp, http_app=http_app, telemetry=config.telemetry, settings=config.settings,

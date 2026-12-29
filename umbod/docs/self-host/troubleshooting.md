@@ -47,6 +47,21 @@ Rejected requests (validation, permissions) log at `WARNING`. Unexpected failure
 
 Do not repeat a write because its response failed. The write may have gone through.
 
+### Diagnose MCP Events discovery and subscriptions
+
+In the public MCP server's `INFO` logs or Loki, filter for `event.name=mcp.protocol.completed`. First confirm that a known authenticated scan produces the expected `mcp.method` records. Then note the times of a ChatGPT rescan and subscription attempt separately. Compare each window with that control on the same `mcp.route` (`public` for direct requests, `proxy` for connector-scoped requests). Check `mcp.protocol.version` and `mcp.outcome` on each record.
+
+| `mcp.method` | What to check on success |
+| --- | --- |
+| `initialize`, `server/discover` | `mcp.events.advertised` indicates the top-level Events capability, `mcp.events.extension` the native Events extension, and `mcp.tools.advertised` the tools capability. Advertisement does not mean the client listed events. |
+| `tools/list` | `mcp.tools.count` counts tools on the returned page. This confirms a tool scan only. |
+| `events/list` | `mcp.events.count` counts events on the returned page; `mcp.events.webhook_count` counts those supporting webhooks. |
+| `events/subscribe`, `events/unsubscribe` | The server handled a subscription or renewal, or a cancellation, respectively. Success does not prove client receipt or webhook delivery. |
+
+For `mcp.outcome=rpc_error`, check `mcp.rpc.error_code`: `-32015` indicates callback verification failure, `-32027` native callback verification failure, `-32023` an event or subscription not found, and `-32024` access denied. Codes outside the allowlist appear as `other`.
+
+Treat `mcp.client.family` as an untrusted hint for one request. Neither `chatgpt` nor timing proves identity; `openai_mcp` does not identify ChatGPT. Missing records cannot prove that no request was sent. Requests rejected before SDK dispatch produce no completion record. Check gateway logs and log collection before drawing conclusions.
+
 ### Investigate an interrupted MCP POST
 
 Search for `event.name=mcp.transport.client_disconnected` at warning level. This event does not require HTTP access logging. Use `request.id` to find related records. When available, group by `mcp.client.id_hash` (authenticated client ID, keyed per MCP app instance and reset on restart) and match `mcp.session.id_hash` to session logs. A new session may not yet have a session header.
