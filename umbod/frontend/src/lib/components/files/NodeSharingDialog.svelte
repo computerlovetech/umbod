@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Checkbox from '#lib/components/shared/Checkbox.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import Form from '#lib/components/admin/shared/Form.svelte';
@@ -20,7 +21,20 @@
     {#if state.phase === 'loading'}
       <p role="status">Loading sharing…</p>
     {:else if state.phase === 'ready' || state.refreshing}
-      <fieldset class="recipient-types" disabled={state.pending || state.confirmingSwitch || state.refreshing}>
+      {#if state.showInheritance}
+        <fieldset class="inheritance">
+          <legend class="visually-hidden">Folder permissions</legend>
+          <Checkbox id={id + '-inherit'} label="Use the same access as the parent folder" checked={state.inheritance === 'inherit'}
+            disabled={!state.canChangeInheritance} inline onchange={(event: Event & { currentTarget: HTMLInputElement }) => state.changeInheritance(event.currentTarget.checked)} />
+          <p>{state.inheritance === 'inherit' ? 'People with access to the parent folder also have access here.' : 'Manage access to this folder separately. Existing shares are kept.'}</p>
+          <p>Owners stay the same. Subfolders managed separately keep their own access settings.</p>
+          {#if state.restoring}
+            <Checkbox id={id + '-confirm'} label="I understand that more people may be able to view, edit or delete files in this folder."
+              checked={state.restoreConfirmed} disabled={!state.canChangeInheritance} onchange={(event: Event & { currentTarget: HTMLInputElement }) => state.confirmRestore(event.currentTarget.checked)} />
+          {/if}
+        </fieldset>
+      {/if}
+      <fieldset class="recipient-types" disabled={state.pending || state.confirmingSwitch || state.refreshing || state.changingInheritance}>
         <legend>Share with</legend>
         <Button type="button" variant={state.recipientType === 'group' ? 'primary' : 'secondary'} aria-pressed={state.recipientType === 'group'} onclick={() => { void state.selectRecipientType('group'); }}>Groups</Button>
         <Button type="button" variant={state.recipientType === 'user' ? 'primary' : 'secondary'} aria-pressed={state.recipientType === 'user'} onclick={() => { void state.selectRecipientType('user'); }}>Users</Button>
@@ -48,7 +62,7 @@
           <p class="search-status" role="status">{state.refreshing ? 'Loading sharing…' : state.search.loading ? 'Searching…' : state.search.hasMore ? 'Refine search for more matches.' : ''}</p>
           {#if state.search.error}<p class="error" role="alert">{state.search.error}</p>{#if !state.search.unavailable}<Button type="button" variant="secondary" disabled={!state.editable} onclick={() => { void state.search.refresh(); }}>Retry search</Button>{/if}{/if}
         </div>
-        <p class="search-status">Removing a direct grant may leave inherited access unchanged.</p>
+        {#if state.inheritance !== 'independent'}<p class="search-status">People you remove may still have access through a parent folder or the namespace.</p>{/if}
         {#each state.recipients as entry (entry.id)}
           <section class="recipient" aria-label={entry.label}>
             <div class="recipient-heading"><div><h3>{entry.label}</h3>{#if entry.label !== entry.id}<p class="provider-id">{entry.id}</p>{/if}</div><Button variant="quiet" size="compact" type="button" aria-label={`Remove ${entry.label}`} onclick={() => state.remove(entry.id)}>Remove</Button></div>
@@ -81,6 +95,8 @@
   p { margin: 0; line-height: 1.5; }
   .provider-id { font-size: 0.85rem; color: var(--admin-muted); }
   fieldset { display: grid; gap: 1rem; min-width: 0; border: 0; margin: 0; padding: 0; }
+  .inheritance { gap: 0.5rem; margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--admin-border); }
+  .inheritance p { color: var(--admin-muted); font-size: 0.85rem; }
   .recipient-picker { display: grid; gap: 0.5rem; }
   .search-status { min-block-size: 1.5em; font-size: 0.85rem; color: var(--admin-muted); }
   .recipient { padding: 1rem; border: 1px solid var(--admin-border); border-radius: var(--admin-radius); }

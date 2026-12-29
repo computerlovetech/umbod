@@ -45,7 +45,7 @@ class FilesystemBeginUploadTool(Tool):
             name="filesystem_begin_upload",
             description=(
                 "Begin an upload into the selected namespace using the configured server size limit. "
-                "A shared destination uses namespace-wide access, not private creator ownership. "
+                "Access follows the parent directory; do not assume privacy. "
                 "Follow the returned PUT instructions: S3 uses a presigned storage URL; other backends use an API capability. "
                 "Treat the whole returned URL as sensitive. Transfer raw bytes once, then call "
                 "filesystem_complete_upload. Never send MCP bearer credentials or follow redirects. "
@@ -114,8 +114,8 @@ class FilesystemCompleteUploadTool(Tool):
         super().__init__(
             name="filesystem_complete_upload",
             description=(
-                "Publish a staged file using the current authenticated caller and current destination namespace access. "
-                "Files in shared namespaces remain governed by namespace-wide access. "
+                "Publish a staged file using the current authenticated caller and current destination permissions. "
+                "Independent directories stop namespace permissions and ancestor grants. "
                 "Returns node metadata, verified byte count and SHA256, and a native MCP resource link. "
                 "view_url opens the authenticated Umbod browser view, not a public share, download, or MCP resource read. "
                 "Replay a known completed upload with the same upload ID to retrieve its persisted verified receipt "

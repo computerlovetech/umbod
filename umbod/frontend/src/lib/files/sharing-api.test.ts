@@ -5,10 +5,10 @@ import { InMemoryPublicConfigurationProvider } from '#lib/admin/infrastructure/p
 import { FilesApi } from './infrastructure/files-api';
 import { InMemoryNodeSharing } from './infrastructure/in-memory-sharing.test-support';
 import { fileId } from './fixtures.test-support';
-import { nodeAccessSchema, nodeAccessWriteSchema, replaceAccessSchema, type NodeAccessWrite, type NodeAccess, type ReplaceAccess, type SharingRecipientType, type SharingRecipient } from './domain/sharing';
+import { setInheritanceSchema, nodeAccessSchema, nodeAccessWriteSchema, replaceAccessSchema, type NodeAccessWrite, type NodeAccess, type ReplaceAccess, type SharingRecipientType, type SharingRecipient } from './domain/sharing';
 
 const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp' });
-const view: NodeAccess = { node_id: fileId, revision: 'opaque-abc123', grants: [{ recipient: { type: 'group', group_id: ' Team A ', label: 'Team A' }, recursive: false, permissions: ['discover', 'share'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }] };
+const view: NodeAccess = { inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'opaque-abc123', grants: [{ recipient: { type: 'group', group_id: ' Team A ', label: 'Team A' }, recursive: false, permissions: ['discover', 'share'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }] };
 
 describe('node sharing adapters', (): void => {
   test.each([undefined, null, 1, 'true'])('requires explicit persisted boolean scope rather than %s', (recursive): void => {
@@ -177,6 +177,36 @@ describe('node sharing adapters', (): void => {
     { ...view, blocked_recipients: [{ type: 'unknown', user_id: 'a' }] }
   ])('rejects legacy or malformed inbound views %j', (body): void => {
     expect(nodeAccessSchema.safeParse(body).success).toBe(false);
+  });
+
+  test('conditional inheritance changes return the whole policy and invalidate grant editors', async (): Promise<void> => {
+    const sharing = new InMemoryNodeSharing();
+    sharing.configure({ ...view, inheritance: 'inherit', can_edit_inheritance: true }, []);
+    const updated = await sharing.setInheritance(fileId, view.revision, { inheritance: 'independent' });
+    expect(updated).toMatchObject({ inheritance: 'independent', grants: view.grants, blocked_recipients: view.blocked_recipients });
+    await expect(sharing.replaceAccess(fileId, view.revision, { grants: [] }, 'group')).rejects.toMatchObject({ status: 412 });
+    const changed = await sharing.replaceAccess(fileId, updated.revision, { grants: [] }, 'group');
+    expect(changed.inheritance).toBe('independent');
+    await expect(sharing.setInheritance(fileId, updated.revision, { inheritance: 'inherit' })).rejects.toMatchObject({ status: 412 });
+    sharing.configure({ ...changed, can_edit_inheritance: false }, []);
+    await expect(sharing.setInheritance(fileId, updated.revision, { inheritance: 'inherit' })).rejects.toMatchObject({ status: 403 });
+  });
+
+  test('HTTP writes only inheritance without a recipient filter and validates the updated policy', async (): Promise<void> => {
+    const updated = { ...view, inheritance: 'independent', can_edit_inheritance: true, revision: 'new' };
+    const response = { ...updated, visible_to: { type: 'restricted' } };
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(response))
+      .mockResolvedValueOnce(Response.json({ ...response, inheritance: 'unknown' }));
+    const api = new FilesApi(browserTransport({ fetch, configuration }));
+    const body = { inheritance: 'independent' } as const;
+    expect(await api.sharing.setInheritance(fileId, view.revision, body)).toEqual(updated);
+    expect(fetch.mock.calls[0][0]).toBe('/api/me/filesystem/nodes/' + fileId + '/access/inheritance');
+    expect(fetch.mock.calls[0][1]).toMatchObject({
+      method: 'PUT', redirect: 'error', body: JSON.stringify(body), headers: { 'If-Match': '"opaque-abc123"' }
+    });
+    await expect(api.sharing.setInheritance(fileId, updated.revision, body)).rejects.toMatchObject({ direction: 'inbound' });
+    expect(setInheritanceSchema.safeParse({ ...body, grants: [] }).success).toBe(false);
+    expect(replaceAccessSchema.safeParse({ ...body, grants: [] }).success).toBe(false);
   });
 
   test('HTTP sends only groups with strong opaque conditional JSON and searches the node-scoped catalogue', async (): Promise<void> => {

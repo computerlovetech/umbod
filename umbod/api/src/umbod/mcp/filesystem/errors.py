@@ -58,7 +58,7 @@ _ERROR_MESSAGES: dict[type[Exception], str] = {
     UploadExpired: "filesystem_upload_expired: Filesystem upload expired. Begin a new upload, transfer the bytes, and complete it before expiry.",
     UploadLengthMismatch: "filesystem_upload_length_mismatch: Invalid upload length. Compute size_bytes from the original bytes and transfer exactly that many bytes.",
     UploadMediaTypeMismatch: "filesystem_upload_media_type_mismatch: Invalid upload content type. Send the Content-Type specified by the upload transfer instructions.",
-    InvalidMove: "filesystem_invalid_move: Invalid filesystem destination. Choose a directory in the same namespace, outside the node's own subtree.",
+    InvalidMove: "filesystem_invalid_move: Invalid filesystem destination. Choose a directory in the same namespace and permission boundary, outside the node's own subtree. Independent directories and their ancestors cannot be moved.",
     RootMutation: "filesystem_root_protected: Namespace roots cannot be renamed or moved. Select a non-root node.",
     InvalidName: "filesystem_invalid_name: Invalid filesystem name. Use a nonempty UTF-8 name other than . or .., without slashes, backslashes, or null characters.",
     NameCollision: "filesystem_name_collision: Filesystem name already exists. Inspect the existing node before retrying, or choose a different name.",

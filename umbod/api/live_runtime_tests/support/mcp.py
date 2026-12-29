@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import httpx2
 from fastmcp import Client
@@ -17,6 +18,21 @@ from fastmcp.client.transports import StreamableHttpTransport
 def checked(response: httpx2.Response, status: int = 200) -> dict[str, Any]:
     assert response.status_code == status, f"Unexpected HTTP status {response.status_code}"
     return response.json() if response.content else {}
+
+
+_PROTOCOL = "2026-07-28"
+
+
+def event_request(client: httpx2.Client, method: str, **params: Any) -> dict[str, Any]:
+    headers = {"Mcp-Method": method, "MCP-Protocol-Version": _PROTOCOL, "Accept": "application/json, text/event-stream"}
+    if "name" in params:
+        headers["Mcp-Name"] = params["name"]
+    params["_meta"] = {
+        "io.modelcontextprotocol/protocolVersion": _PROTOCOL,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    body = {"jsonrpc": "2.0", "id": uuid4().hex, "method": method, "params": params}
+    return checked(client.post(str(client.base_url).rstrip("/"), headers=headers, json=body))["result"]
 
 
 def proxy_token(

@@ -8,6 +8,7 @@ from pydantic import ConfigDict, Field, field_validator
 from umbod.proxies import Model
 from umbod.core.filesystem import NodeMetadata
 from umbod.core.filesystem.access import CallerNodeSummary
+from umbod.core.filesystem.models import DirectoryInheritance
 
 
 HTTP_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
@@ -40,6 +41,14 @@ class CreateNodeRequest(Model):
 
     name: str
     metadata: FilesystemNodeMetadata
+
+
+class CreateDirectoryRequest(CreateNodeRequest):
+    inheritance: DirectoryInheritance = DirectoryInheritance.INHERIT
+
+
+class CreatedDirectory(CallerNodeSummary):
+    inheritance: DirectoryInheritance
 
 
 class BeginUploadRequest(CreateNodeRequest):

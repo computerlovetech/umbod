@@ -26,7 +26,7 @@ afterEach(async (): Promise<void> => {
   vi.restoreAllMocks();
 });
 
-const view: NodeAccess = { node_id: fileId, revision: 'opaque', grants: [{ recipient: { type: 'group', group_id: ' Provider Team ', label: 'Design' }, recursive: false, permissions: ['write', 'share'] }, { recipient: { type: 'user', user_id: 'person-a', label: 'Hidden person' }, recursive: false, permissions: ['read'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }, { type: 'user', user_id: 'protected-person' }] };
+const view: NodeAccess = { inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'opaque', grants: [{ recipient: { type: 'group', group_id: ' Provider Team ', label: 'Design' }, recursive: false, permissions: ['write', 'share'] }, { recipient: { type: 'user', user_id: 'person-a', label: 'Hidden person' }, recursive: false, permissions: ['read'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }, { type: 'user', user_id: 'protected-person' }] };
 const recipients: SharingRecipient[] = [{ type: 'group', group_id: ' Provider Team ', label: 'Design' }, { type: 'group', group_id: 'second', label: 'Readers' }, { type: 'user', user_id: 'person-a', label: 'Hidden person' }, { type: 'user', user_id: 'person-b', label: 'New person' }];
 
 async function setup(id: string = folderId, configure = true): Promise<{ api: InMemoryFilesApi; state: FilesState; signIn: ReturnType<typeof vi.fn>; onSharingSaved: ReturnType<typeof vi.fn> }> {
@@ -95,6 +95,101 @@ async function search(query: string): Promise<HTMLInputElement> {
 
 function submit(): void { document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }
 
+function inheritanceControl(): HTMLInputElement {
+  const input = document.querySelector<HTMLInputElement>('dialog input[id$="-inherit"]');
+  expect(input).not.toBeNull();
+  return input!;
+}
+
+async function setupOwner(inheritance: 'inherit' | 'independent'): Promise<Awaited<ReturnType<typeof setup>>> {
+  const result = await setup();
+  result.api.sharing.configure({ ...view, node_id: folderId, inheritance, can_edit_inheritance: true }, recipients);
+  await open('Share “Projects”');
+  return result;
+}
+
+describe('Folder inheritance', (): void => {
+  test('an eligible owner stops inheritance independently of recursive grants and reloads the tree', async (): Promise<void> => {
+    const { api, state } = await setupOwner('inherit');
+    const browse = vi.spyOn(api.filesystem, 'browse');
+    const write = vi.spyOn(api.sharing, 'setInheritance');
+    const replace = vi.spyOn(api.sharing, 'replaceAccess');
+    expect(inheritanceControl().checked).toBe(true);
+    expect(document.querySelector('dialog')?.textContent).toContain('Use the same access as the parent folder');
+    expect(document.querySelector('dialog')?.textContent).toContain('People with access to the parent folder also have access here.');
+    inheritanceControl().click();
+    await tick();
+    expect(document.querySelector('dialog')?.textContent).toContain('Manage access to this folder separately. Existing shares are kept.');
+    expect(document.querySelector('dialog')?.textContent).toContain('Owners stay the same. Subfolders managed separately keep their own access settings.');
+    expect(document.querySelector('dialog')?.textContent).toContain('Include contents');
+    expect(write).not.toHaveBeenCalled();
+    button('Manage separately').click();
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(state.phase).toBe('ready'));
+    expect(browse).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledExactlyOnceWith(folderId, view.revision, { inheritance: 'independent' });
+    expect(replace).not.toHaveBeenCalled();
+    expect((await api.sharing.inspectAccess(folderId)).grants).toEqual(view.grants);
+  });
+
+  test('restoring broader access needs an explicit confirmation, even with native submit', async (): Promise<void> => {
+    const { api } = await setupOwner('independent');
+    const write = vi.spyOn(api.sharing, 'setInheritance');
+    expect(inheritanceControl().checked).toBe(false);
+    inheritanceControl().click();
+    await tick();
+    expect(document.querySelector('dialog')?.textContent).toContain('I understand that more people may be able to view, edit or delete files in this folder.');
+    expect(button('Restore parent access').disabled).toBe(true);
+    submit();
+    await tick();
+    expect(write).not.toHaveBeenCalled();
+    const confirm = document.querySelector<HTMLInputElement>('dialog input[id$="-confirm"]');
+    expect(confirm).not.toBeNull();
+    confirm!.click();
+    await tick();
+    button('Restore parent access').click();
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(write).toHaveBeenCalledExactlyOnceWith(folderId, view.revision, { inheritance: 'inherit' });
+  });
+
+  test('share permission alone never exposes owner controls', async (): Promise<void> => {
+    const { api } = await setup();
+    api.sharing.configure({ ...view, node_id: folderId, inheritance: 'inherit' }, recipients);
+    await open('Share “Projects”');
+    expect(document.querySelector('dialog input[id$="-inherit"]')).toBeNull();
+    expect(document.querySelector('dialog')?.textContent).toContain('Include contents');
+  });
+
+  test('a competing grant edit reloads the authoritative policy without retrying the mode change', async (): Promise<void> => {
+    const { api } = await setupOwner('inherit');
+    await api.sharing.replaceAccess(folderId, view.revision, { grants: [] }, 'group');
+    const write = vi.spyOn(api.sharing, 'setInheritance');
+    inheritanceControl().click();
+    await tick();
+    button('Manage separately').click();
+    await afterPendingUpdates(() => expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain('Access changed elsewhere'));
+    expect(document.querySelector('section.recipient')).toBeNull();
+    expect(inheritanceControl().checked).toBe(true);
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  test('revocation removes stale sharing controls and refreshes directory capabilities', async (): Promise<void> => {
+    const { api, state } = await setupOwner('inherit');
+    api.sharing.revoke(folderId);
+    const browse = await api.filesystem.browse(folderId);
+    vi.spyOn(api.filesystem, 'browse').mockResolvedValueOnce({
+      ...browse, entries: [], capabilities: [{ ...browse.capabilities[0], upload: false, create_directory: false }]
+    });
+    inheritanceControl().click();
+    await tick();
+    button('Manage separately').click();
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(state.sharing.available(folderId)).toBe(false);
+    expect(document.querySelector('#new-folder-button')).toBeNull();
+    expect(document.body.textContent).not.toContain('Notes.txt');
+  });
+});
+
 describe('Files group sharing UI', (): void => {
   test('renders truthful folder scopes, warns before widening and cancels without a write', async (): Promise<void> => {
     const { api, state } = await setup(rootId);
@@ -107,7 +202,7 @@ describe('Files group sharing UI', (): void => {
     checkbox.click();
     await tick();
     expect(document.querySelector('dialog')?.textContent).toContain('Saving will extend this sharing to existing and future contents.');
-    expect(document.querySelector('dialog')?.textContent).toContain('Removing a direct grant may leave inherited access unchanged.');
+    expect(document.querySelector('dialog')?.textContent).toContain('People you remove may still have access through a parent folder or the namespace.');
     expect(patch).not.toHaveBeenCalled();
     button('Cancel').click();
     await tick();

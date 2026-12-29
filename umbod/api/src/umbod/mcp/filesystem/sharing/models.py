@@ -34,7 +34,7 @@ class ShareNodeCommand(ShareNodePolicy):
 
 
 class ShareNodeGroupCommand(GroupPolicy):
-    recursive: bool = Field(default_factory=default_recursive_scope, strict=True, description="Directory grants apply to descendants when true. Omission preserves existing scope, defaults true for new directories; files always normalize false.")
+    recursive: bool = Field(default_factory=default_recursive_scope, strict=True, description="Directory grants apply to descendants when true, stopping at independent directories. Omission preserves existing scope, defaults true for new directories; files always normalize false.")
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 

@@ -2,7 +2,7 @@ import { tick } from 'svelte';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { NodeSharingApi } from '../api';
 import type { NodeSummary } from '../domain/schemas';
-import { nodeAccessSchema, replaceAccessSchema, sharingPermissions, type NodeAccess, type ReplaceAccess, type SharingRecipient, type SharingRecipientType, type SharingPermission } from '../domain/sharing';
+import { nodeAccessSchema, replaceAccessSchema, sharingPermissions, type NodeAccess, type SetInheritance, type ReplaceAccess, type SharingRecipient, type SharingRecipientType, type SharingPermission } from '../domain/sharing';
 import { RecipientSearchState } from './recipient-search-state.svelte';
 
 type DraftRecipient = { readonly recipient: Readonly<SharingRecipient>; readonly id: string; readonly label: string; readonly permissions: readonly SharingPermission[]; readonly recursive: boolean };
@@ -13,6 +13,10 @@ export class SharingDialogState {
   private target = $state.raw<NodeSummary>();
   private stage = $state<'closed' | 'loading' | 'refreshing' | 'ready' | 'error' | 'denied' | 'sign-in'>('closed');
   private saving = $state(false);
+  private originalMode = $state<NodeAccess['inheritance']>(null);
+  private owner = $state(false);
+  private proposedMode = $state<SetInheritance['inheritance']>();
+  private confirmed = $state(false);
   private scope = $state<SharingRecipientType>('group');
   private requestedScope = $state<SharingRecipientType>();
   private draft = $state.raw<readonly DraftRecipient[]>([]);
@@ -29,7 +33,7 @@ export class SharingDialogState {
   private disposed = false;
   readonly search: RecipientSearchState;
 
-  constructor(private readonly api: NodeSharingApi, private readonly revoke: (id: string) => void, private readonly recheck: (id: string) => void, private readonly label: (node: NodeSummary) => string = (node: NodeSummary): string => node.name || 'Files') {
+  constructor(private readonly api: NodeSharingApi, private readonly revoke: (id: string) => void, private readonly recheck: (id: string) => void, private readonly label: (node: NodeSummary) => string = (node: NodeSummary): string => node.name || 'Files', private readonly refresh?: () => void) {
     this.search = new RecipientSearchState(api, this.handleSearchAuthorityFailure);
   }
 
@@ -46,14 +50,27 @@ export class SharingDialogState {
   get error(): string { return this.banner; }
   get needsReload(): boolean { return this.recovery; }
   get filter(): string { return this.search.query; }
-  get editable(): boolean { return this.stage === 'ready' && !this.saving && !this.recovery && !this.confirmingSwitch && !this.search.unavailable; }
-  get canSave(): boolean { return this.editable && replaceAccessSchema.safeParse(this.body()).success; }
+  get inheritance(): NodeAccess['inheritance'] { return this.proposedMode ?? this.originalMode; }
+  get showInheritance(): boolean { return this.folder && this.owner && this.originalMode !== null; }
+  get changingInheritance(): boolean { return this.proposedMode !== undefined; }
+  get restoring(): boolean { return this.proposedMode === 'inherit'; }
+  get restoreConfirmed(): boolean { return this.confirmed; }
+  get canChangeInheritance(): boolean { return this.showInheritance && this.ready && !this.dirty; }
+  get editable(): boolean { return this.ready && !this.changingInheritance; }
+  private get ready(): boolean { return this.stage === 'ready' && !this.saving && !this.recovery && !this.confirmingSwitch && !this.search.unavailable; }
+  get canSave(): boolean {
+    if (this.changingInheritance) return this.canChangeInheritance && (!this.restoring || this.confirmed);
+    return this.editable && replaceAccessSchema.safeParse(this.body()).success;
+  }
   get dirty(): boolean { return JSON.stringify(this.body()) !== this.original; }
   get folder(): boolean { return this.target?.kind === 'directory'; }
   get wideningContents(): boolean { return this.folder && this.draft.some((entry) => entry.recursive && this.originalScopes.get(entry.id) === false); }
   get pickerLabel(): string { return this.scope === 'group' ? 'Add group' : 'Add user'; }
   get searchPlaceholder(): string { return this.scope === 'group' ? 'Search groups by name or ID' : 'Search users by name'; }
-  get saveLabel(): string { return this.scope === 'group' ? 'Save group sharing' : 'Save user sharing'; }
+  get saveLabel(): string {
+    if (this.changingInheritance) return this.restoring ? 'Restore parent access' : 'Manage separately';
+    return this.scope === 'group' ? 'Save group sharing' : 'Save user sharing';
+  }
   get availableRecipients(): readonly SharingRecipient[] {
     return this.search.recipients.filter((recipient) => recipient.type === this.scope && !this.blocked.includes(recipientId(recipient)) && !this.draft.some((entry) => entry.id === recipientId(recipient)));
   }
@@ -71,8 +88,19 @@ export class SharingDialogState {
     await this.reloadLatest();
   };
 
+  changeInheritance = (inherit: boolean): void => {
+    if (!this.canChangeInheritance) return;
+    const mode = inherit ? 'inherit' : 'independent';
+    this.proposedMode = mode === this.originalMode ? undefined : mode;
+    this.confirmed = false;
+  };
+
+  confirmRestore = (confirmed: boolean): void => {
+    if (this.restoring && this.canChangeInheritance) this.confirmed = confirmed;
+  };
+
   selectRecipientType = async (recipientType: SharingRecipientType): Promise<void> => {
-    if (this.saving || this.stage !== 'ready' || recipientType === this.scope || this.confirmingSwitch) return;
+    if (this.changingInheritance || this.saving || this.stage !== 'ready' || recipientType === this.scope || this.confirmingSwitch) return;
     if (this.dirty) {
       this.requestedScope = recipientType;
       return;
@@ -91,7 +119,7 @@ export class SharingDialogState {
 
   reloadLatest = async (): Promise<void> => { await this.loadLatest(this.scope); };
 
-  private loadLatest = async (recipientType: SharingRecipientType): Promise<void> => {
+  private loadLatest = async (recipientType: SharingRecipientType, notice = ''): Promise<void> => {
     if (!this.target || this.saving || this.disposed) return;
     const generation = ++this.generation;
     this.controller?.abort();
@@ -110,6 +138,7 @@ export class SharingDialogState {
       this.recovery = false;
       this.search.target(id, this.scope);
       this.stage = 'ready';
+      this.banner = notice;
     } catch (error) {
       if (this.current(generation)) this.failRead(error, id);
     }
@@ -143,18 +172,21 @@ export class SharingDialogState {
     if (!this.canSave || !this.target) return;
     const id = this.target.id;
     const generation = this.generation;
-    const body = replaceAccessSchema.parse(this.body());
+    const mode = this.proposedMode;
     this.saving = true;
     this.banner = '';
     this.search.reset();
     try {
-      const view = nodeAccessSchema.parse(await this.api.replaceAccess(id, this.revision, body, this.scope));
+      const view = nodeAccessSchema.parse(mode
+        ? await this.api.setInheritance(id, this.revision, { inheritance: mode })
+        : await this.api.replaceAccess(id, this.revision, replaceAccessSchema.parse(this.body()), this.scope));
       if (!this.current(generation)) return;
-      if (view.node_id !== id) throw new Error('Unexpected node access');
+      if (view.node_id !== id || mode && mode !== view.inheritance) throw new Error('Unexpected node access');
       this.accept(view);
       const message = `Sharing updated for “${this.nodeName}”.`;
       this.revoke(id);
-      this.recheck(id);
+      if (this.refresh) this.refresh();
+      else this.recheck(id);
       this.saving = false;
       await this.close();
       return message;
@@ -162,9 +194,15 @@ export class SharingDialogState {
       if (!this.current(generation)) return;
       if (error instanceof AuthenticationRequiredError || error instanceof HttpError && [401, 403, 404].includes(error.status)) this.failRead(error, id);
       else if (error instanceof HttpError && error.status === 412) {
+        this.refresh?.();
+        if (mode) {
+          this.saving = false;
+          await this.loadLatest(this.scope, 'Access changed elsewhere. Review the latest permissions before making changes.');
+          return;
+        }
         this.recovery = true;
         this.banner = 'Access changed elsewhere. Your changes have been kept. Reload latest to discard this draft and review current access.';
-      } else if (error instanceof HttpError && error.status === 422) {
+      } else if (!mode && error instanceof HttpError && error.status === 422) {
         this.recovery = true;
         this.banner = 'A recipient may no longer be available. Your changes have been kept. Reload latest to discard this draft and review current access.';
       } else {
@@ -203,6 +241,10 @@ export class SharingDialogState {
     this.blocked = [];
     this.revision = '';
     this.original = '';
+    this.originalMode = null;
+    this.owner = false;
+    this.proposedMode = undefined;
+    this.confirmed = false;
     this.originalScopes.clear();
   };
 
@@ -235,6 +277,10 @@ export class SharingDialogState {
   private current(generation: number): boolean { return !this.disposed && generation === this.generation && (typeof window === 'undefined' || window.location.href === this.location); }
 
   private accept(view: NodeAccess): void {
+    this.originalMode = view.inheritance;
+    this.owner = view.can_edit_inheritance;
+    this.proposedMode = undefined;
+    this.confirmed = false;
     this.revision = view.revision;
     this.blocked = view.blocked_recipients.flatMap((recipient) => recipient.type === this.scope ? [recipient.type === 'group' ? recipient.group_id : recipient.user_id] : []);
     this.draft = Object.freeze(view.grants.flatMap(({ recipient, permissions, recursive }) => recipient.type !== this.scope ? [] : [Object.freeze({ recipient: Object.freeze(recipient), id: recipientId(recipient), label: recipient.label || recipientId(recipient), permissions: Object.freeze([...permissions]), recursive })]));
@@ -246,7 +292,12 @@ export class SharingDialogState {
     if (error instanceof AuthenticationRequiredError || error instanceof HttpError && error.status === 401) {
       this.stage = 'sign-in'; this.banner = 'Sign in to manage sharing.'; this.revoke(id);
     } else if (error instanceof HttpError && [403, 404].includes(error.status)) {
-      this.stage = 'denied'; this.banner = 'You can no longer manage sharing for this item.'; this.revoke(id);
+      this.stage = 'denied'; this.banner = 'You can no longer manage sharing for this item.';
+      this.draft = [];
+      this.search.reset();
+      this.recovery = false;
+      this.revoke(id);
+      this.refresh?.();
     } else { this.stage = 'error'; this.banner = "Couldn't load sharing. Try loading latest access again."; }
   }
 }

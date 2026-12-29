@@ -47,6 +47,7 @@ def test_browse_omitted_target_returns_canonical_root_contract(filesystem_http: 
     body = response.json()
     assert set(body) == {"node", "breadcrumbs", "entries", "capabilities", "truncated"}
     assert body["node"] == root
+    assert folder.pop("inheritance") == "inherit"
     assert body["entries"] == [folder]
     assert body["truncated"] is False
     assert body["breadcrumbs"] == {"items": [{"id": root["id"], "name": root["name"], "kind": "directory"}], "complete": True}

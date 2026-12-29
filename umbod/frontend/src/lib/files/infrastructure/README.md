@@ -10,7 +10,7 @@ description: Filesystem session API, secure raw-byte transfers and in-memory per
 - [file-content-route.test.ts](./file-content-route.test.ts) — Content request, cancellation, size limit and outbound node validation tests.
 
 
-- [sharing-route.ts](./sharing-route.ts) — Node-scoped recipient search, filtered access reads and revision-safe per-item sharing writes.
+- [sharing-route.ts](./sharing-route.ts) — Recipient search, filtered access reads and conditional writes for grants and inheritance.
 - [in-memory-sharing.test-support.ts](./in-memory-sharing.test-support.ts) — Test-only scoped policy replacement, namespace-aware visibility and sharing authority checks.
 - [files-api.ts](./files-api.ts) — Browser composition and injectable transport, origin and external transfer fetch.
 - [filesystem-route.ts](./filesystem-route.ts) — Caller namespace listing, coherent browse snapshots, atomic PATCH, conditional deletion and uploads.

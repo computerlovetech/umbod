@@ -2,7 +2,7 @@ from ..group_policy import GroupPolicy
 from .errors import InvalidSharingPolicy, SharingPolicyUnavailable
 from .models import (
     EligibleSharingGroup, EligibleSharingGroups, GroupSharingRecipient, NodePolicyView,
-    NodeSharingSummaries, NodeSharingSummary, ReplaceNodePolicy,
+    NodeSharingSummaries, NodeSharingSummary, ReplaceNodePolicy, SetDirectoryInheritance,
     RestrictedNodeSharingSummary, ShareableNodeSharingSummary, ShareNodePolicy, ShareNodeResult,
     SharingGrantSummary, SharingRecipient, SharingTarget, GroupSharingTarget,
     UserSharingRecipient, UserSharingTarget, SharingRecipientType, SharingScope,
@@ -36,6 +36,7 @@ __all__ = [
     "InvalidSharingPolicy",
     "NodePolicyView",
     "ReplaceNodePolicy",
+    "SetDirectoryInheritance",
     "SharingPolicyUnavailable",
     "SharingService",
 ]

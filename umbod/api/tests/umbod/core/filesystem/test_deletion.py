@@ -201,6 +201,8 @@ class FailingCleanupTransactions:
             policies = create_autospec(AccessControlDriver, instance=True)
             policies.find_owner.side_effect = session.access_control.find_owner
             policies.list_namespace_policies.side_effect = session.access_control.list_namespace_policies
+            policies.get_inheritance.side_effect = session.access_control.get_inheritance
+            policies.list_grants.side_effect = session.access_control.list_grants
 
             async def clear_node(node_id: NodeId) -> None:
                 await session.access_control.clear_node(node_id)

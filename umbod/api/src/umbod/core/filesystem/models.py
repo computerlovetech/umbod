@@ -67,6 +67,11 @@ class AccessGrant(Model):
     recursive: bool
 
 
+class DirectoryInheritance(StrEnum):
+    INHERIT = "inherit"
+    INDEPENDENT = "independent"
+
+
 class NodeKind(StrEnum):
     FILE = "file"
     DIRECTORY = "directory"

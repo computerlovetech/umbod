@@ -15,7 +15,7 @@ const recipients: SharingRecipient[] = [
   { type: 'user', user_id: 'person-a', label: 'Hidden person' },
   { type: 'user', user_id: 'person-b', label: 'New person' }
 ];
-const access: NodeAccess = { node_id: fileId, revision: 'hash-1', grants: [{ recipient: { type: 'group', group_id: ' Team A ', label: 'Friendly team' }, recursive: false, permissions: ['write', 'share'] }, { recipient: { type: 'user', user_id: 'person-a', label: 'Hidden person' }, recursive: false, permissions: ['read'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }, { type: 'user', user_id: 'protected-person' }] };
+const access: NodeAccess = { inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'hash-1', grants: [{ recipient: { type: 'group', group_id: ' Team A ', label: 'Friendly team' }, recursive: false, permissions: ['write', 'share'] }, { recipient: { type: 'user', user_id: 'person-a', label: 'Hidden person' }, recursive: false, permissions: ['read'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }, { type: 'user', user_id: 'protected-person' }] };
 
 function fixture(): { api: InMemoryFilesApi; state: SharingDialogState; revoke: ReturnType<typeof vi.fn>; recheck: ReturnType<typeof vi.fn> } {
   const api = new InMemoryFilesApi(rootId, filesystemFixture);

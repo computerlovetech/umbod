@@ -71,6 +71,7 @@ async def test_local_personal_namespace_is_private_and_idempotent(
         })
         assert created.status_code == 201
         child = created.json()
+        assert child.pop("inheritance") == "inherit"
         assert (await client.get(BASE + "/browse")).json()["entries"] == [child]
     other_settings = AppConfig.model_validate({
         **local_filesystem_settings.model_dump(),

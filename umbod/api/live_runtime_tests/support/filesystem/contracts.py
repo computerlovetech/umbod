@@ -104,6 +104,8 @@ def checked_summary(response: httpx2.Response, status: int) -> dict[str, Any]:
     assert response.status_code == status, response.text
     assert response.headers["cache-control"] == "no-store"
     payload = response.json()
+    if status == 201 and payload["kind"] == "directory":
+        assert payload.pop("inheritance") == "inherit"
     assert set(payload) == {
         "id", "parent_id", "name", "kind", "metadata", "created_at", "updated_at", "revision",
         "permissions", "visible_to",

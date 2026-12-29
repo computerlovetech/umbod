@@ -16,7 +16,6 @@ from tests.support.system_settings import save_raw_settings
 from tests.umbod.mcp.test_http_transport import HEADERS, INITIALIZE, rpc_result
 from tests.umbod.mcp.test_public_group_membership import build_test_server
 from umbod.core.filesystem.events.declarations import FILESYSTEM_EVENTS
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.messaging.routed_declarations import ROUTED_EVENTS
@@ -25,13 +24,12 @@ from umbod.core.persistence import PersistenceRuntime
 from umbod.core.system_settings import UpdateMcpFilesystemSettings, create_system_settings_service
 from umbod.core.system_settings.provider_group_mappings import ProviderGroupMapping, create_provider_group_mappings_service
 from umbod.hosting.local.runtime import configure_local_runtime
-from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.connector_scope import reset_request_connector_scope, set_request_connector_scope
 
 from .wire import (
-    CHANNEL, FEED, GROUP, INBOX, ISSUER, MODERN, VERSIONS, Replica, call as _call, discover, event_rpc,
-    http_client, request, poll,
+    CHANNEL, FEED, GROUP, INBOX, MODERN, VERSIONS, Replica, call as _call, discover, event_rpc,
+    http_client, request, poll, shared_directory,
 )
 from tests.umbod.mcp.agent_session_support import agent_application
 
@@ -277,14 +275,6 @@ async def test_bootstrap_returns_a_complete_empty_page_and_rejects_bad_cursors(r
         assert (await _poll(client, node, cursor="bad"))["error"]["code"] == -32602
 
 
-async def _shared_directory(persistence: PersistenceRuntime) -> str:
-    management = create_filesystem_namespace_management(database=persistence.database, issuer=ISSUER)
-    namespace = await management.create(CreateSharedNamespace(
-        name="Shared", groups=[NamespaceGroupAccess(group_id=GROUP, access="read_write")],
-    ))
-    return str(namespace.root_node_id)
-
-
 @pytest.mark.asyncio
 async def test_poll_revalidates_mapped_membership_and_replays_on_another_replica(
     replica: Replica, persistence: PersistenceRuntime,
@@ -293,7 +283,7 @@ async def test_poll_revalidates_mapped_membership_and_replays_on_another_replica
         await create_group_management(persistence.database).register_group(RegisterGroup(group_id=GROUP))
         mappings = create_provider_group_mappings_service(persistence.database)
         saved = await set_mappings(mappings, (ProviderGroupMapping(external_value="external", group_id=GROUP),))
-        node = await _shared_directory(persistence)
+        node = await shared_directory(persistence)
         start, outsider = await asyncio.gather(
             _poll(client, node, cursor=None, maxAgeMs=1000),
             _poll(client, node, bearer="outsider"),

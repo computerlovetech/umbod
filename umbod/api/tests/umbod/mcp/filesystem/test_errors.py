@@ -206,7 +206,7 @@ ALL_STAGE_TOOL_OPERATIONS = [
         "parent_id": "00000000-0000-0000-0000-000000000001", "name": "empty",
         "metadata": {"content_type": {}, "attributes": {}},
     }, RuntimeError, "service"),
-    ("create_filesystem_directory", "create_directory", {
+    ("create_filesystem_directory", "create_directory_with_inheritance", {
         "parent_id": "00000000-0000-0000-0000-000000000001", "name": "empty",
         "metadata": {"content_type": {}, "attributes": {}},
     }, RuntimeError, "service"),
@@ -223,7 +223,7 @@ async def test_unmasked_tools_sanitize_all_operation_stages(
     service_type = {
         "check_delete_eligibility": FilesystemDeletion,
         "create_file": FilesystemCreation,
-        "create_directory": FilesystemCreation,
+        "create_directory_with_inheritance": FilesystemCreation,
     }.get(operation, FilesystemBrowsing)
     service = Mock(spec=service_type)
     setattr(service, operation, AsyncMock(side_effect=error))
@@ -231,7 +231,7 @@ async def test_unmasked_tools_sanitize_all_operation_stages(
     factory_method = {
         "check_delete_eligibility": factory.deletion,
         "create_file": factory.creation,
-        "create_directory": factory.creation,
+        "create_directory_with_inheritance": factory.creation,
     }.get(operation, factory.browsing)
     factory_method.return_value = service
     if stage == "capture":

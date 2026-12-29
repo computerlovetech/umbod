@@ -15,7 +15,7 @@ description: "Namespace browsing, per-item sharing, node details, folder creatio
 - [permission-label.test.ts](./permission-label.test.ts) — Read-only, editable, discover-only and custom permission label cases.
 - [node-details.dom.test.ts](./node-details.dom.test.ts) — Details eligibility, fields, live updates, access loss, navigation cleanup, personal root protection and focus restoration.
 - [node-details-inputs.svelte.test-support.ts](./node-details-inputs.svelte.test-support.ts) — Reactive live node inputs for isolated details interaction tests.
-- [NodeSharingDialog.svelte](./NodeSharingDialog.svelte) — Group/user recipient search, permission drafts, recursive scope and conditional sharing saves.
+- [NodeSharingDialog.svelte](./NodeSharingDialog.svelte) — Recipient drafts, recursive grant scope and owner controls for folder inheritance.
 - [node-sharing.dom.test.ts](./node-sharing.dom.test.ts) — Recipient selection, scope, switching, pending guards, focus and direct UUID access without namespace-root membership.
 - [NodeActionIcon.svelte](./NodeActionIcon.svelte) — Decorative icons for filesystem menu actions and recovery entries.
 - [node-actions.dom.test.ts](./node-actions.dom.test.ts) — Single row trigger, icon-labelled actions and deletion lifecycle interactions.
@@ -48,4 +48,4 @@ description: "Namespace browsing, per-item sharing, node details, folder creatio
 - [FilesPage.svelte](./FilesPage.svelte) — Files content with semantic route guards, frame-scoped identity and identity-fenced request lifetimes.
 - [FilesNavigation.svelte](./FilesNavigation.svelte) — Consistent home and child path rows, known-ancestor overflow and confirmed mobile parent links.
 - [files-navigation.test.ts](./files-navigation.test.ts) — Root, partial path, ancestor overflow, mobile parent markup and independent failure presentation tests.
-- [NewFolderForm.svelte](./NewFolderForm.svelte) — Inline folder creation with optional description guidance.
+- [NewFolderForm.svelte](./NewFolderForm.svelte) — Folder creation with description and shared folder inheritance options.

@@ -21,14 +21,16 @@ By default, on the ordinary MCP endpoint, eligible signed-in callers see the ful
 | `filesystem_browse` | `operation` and operation-specific fields (below). | `{operation, result}` in `structuredContent`, without file bytes. |
 | `get_filesystem_node` | `node_id`. | Node summary, with a resource link for a file. |
 | `list_filesystem_children` | `parent_id`. | `{nodes}` containing discoverable children, with resource links for files. |
-| `create_filesystem_directory` | `parent_id`, `name`, `metadata`. | Summary of the new empty directory. |
+| `create_filesystem_directory` | `parent_id`, `name`, `metadata`, optional `inheritance` (`inherit` by default or `independent`). | New empty directory summary with top-level `inheritance`. |
 | `create_filesystem_file` | `parent_id`, `name`, `metadata`. | Summary and resource link for the new empty file. |
-| `update_filesystem_node` | `node_id`, current `expected_revision`, and at least one of `name`, `parent_id`, or `metadata`. | Updated node summary. Omitted fields and file bytes are preserved. Moves stay within a namespace; namespace roots allow metadata changes only. |
+| `update_filesystem_node` | `node_id`, current `expected_revision`, and at least one of `name`, `parent_id`, or `metadata`. | Updated node summary. Omitted fields and file bytes are preserved. Moves cannot cross namespaces or independent folder boundaries, or move a tree containing an independent folder. Namespace roots allow metadata changes only. |
 | `filesystem_replace_content` | `node_id`, `expected_revision`, and complete `content` using the same UTF-8 or base64 shape as `filesystem_upload`. | Updated file summary, revision, and resource link. Empty content empties the file. The 10 MiB decoded limit and lower server limits apply. |
 | `filesystem_delete_file` | `node_id` and current `expected_revision`. | `{node_id, deleted: true}`. File only; no trash, restore, or secure erasure. Human confirmation is required by default. |
 | `filesystem_upload` | `parent_id`, `name`, `metadata`, and `content` with `encoding: utf-8` and `text`, or `encoding: base64` and `data` (canonical padded base64). | New file summary (without `sharing`) and resource link. The decoded size limit is 10 MiB, subject to lower server limits. |
 | `filesystem_begin_upload` | `parent_id`, `name`, `metadata`, exact `size_bytes`, and optional lowercase hexadecimal `expected_sha256`. | `upload_id`, `expires_at`, `transfer` instructions for HTTP PUT, and `complete_tool`. PUT alone does not publish. |
 | `filesystem_complete_upload` | `upload_id` from begin, called as the session owner after transferring the bytes. | `{node, size_bytes, sha256}` and a resource link for the published file. |
+
+An `independent` folder starts with the caller as owner and no other grants. This mode is available only inside shared namespaces. Pass `inheritance` as a top-level creation argument, not metadata. Neither `null` nor unknown modes are valid. To change an existing folder’s mode, the owner must use [Files](../use/files.md#stop-inheriting-permissions-in-a-shared-folder) or the [REST API](rest-api.md#folder-permissions).
 
 Creation and upload metadata contains `content_type` (a string or an empty object for unspecified) and `attributes` (a map of strings to strings). For larger uploads, follow the [HTTP transfer workflow](#reading-and-uploading-files). Inline upload and begin are not idempotent. Completion can return the original verified receipt while the published file exists.
 
@@ -116,7 +118,7 @@ When the filesystem is enabled, pass only the watched `node_id` UUID in `argumen
 - `filesystem.file.content_changed` reports content replacements. `filesystem.file.metadata_changed` reports metadata edits, renames and moves. Both return `node_id`, `revision` and the file resource `uri`, not file contents.
 - `filesystem.directory.child_created` and `filesystem.directory.child_removed` report direct additions and removals, including moves between directories. Both return `node_id` and `child_id`. Watches are not recursive.
 
-Both delivery modes require current discover and read access to the watched node. Additions require a still-readable direct child. Removals require namespace-wide discover and read access in the child's former namespace, which must still match the directory's namespace. A moved child must also remain readable. A direct folder grant alone therefore does not guarantee removal events.
+Both delivery modes require current discover and read access to the watched node. Additions require a still-readable direct child. For removals, Umbod checks current rights against the child's former location. Namespace access alone is not proof. If child access cannot be verified, the event is skipped and the cursor still advances.
 
 ## Filesystem sharing tools
 
@@ -143,7 +145,7 @@ Each result has `type`, `label`, and either `group_id` or `user_id`. Discovery n
 | `permissions` | Nonempty list drawn from `discover`, `read`, `write`, `delete`, and `share`. |
 | `recursive` | Optional boolean. Omission preserves existing scope, defaults true for new directories. Files always normalize to false. |
 
-For ordinary read access, request both `discover` and `read`. The tool adds permissions to the recipient’s existing manageable share. It does not remove permissions or change other recipients, and repeating a request does not add another share. It can extend a share to the contents of a folder (`recursive: true`), but cannot undo that with `false`. Extending the share counts as a change even when the permissions stay the same.
+For ordinary read access, request both `discover` and `read`. Recursive grants stop at nested independent folders. To share the contents of an independent folder, grant access on that folder with `recursive: true`. This does not change its inheritance mode. The tool adds permissions to the recipient’s existing manageable share. It does not remove permissions or change other recipients, and repeating a request does not add another share. It can extend a share to the contents of a folder (`recursive: true`), but cannot undo that with `false`. Extending the share counts as a change even when the permissions stay the same.
 
 The response contains `node_id`, `recipient`, `permissions`, required `recursive`, `changed`, `visible_to`, and `view_url`. The returned permissions are the recipient’s updated direct grant, not your own permissions or just the permissions you added. `visible_to` describes the storage area (namespace) containing the item. It does not list everyone with access or show direct grants.
 

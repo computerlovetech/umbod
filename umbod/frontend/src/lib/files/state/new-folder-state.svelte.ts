@@ -1,10 +1,23 @@
 import type { FilesApi } from '../api';
 import { createFolderSchema } from '../domain/schemas';
-import { folderFailure } from '../errors';
+import { folderFailure, readFailure } from '../errors';
 import type { FilesState } from './files-state.svelte';
 
 export class NewFolderState {
   open = $state(false);
+  inherit = $state(true);
+
+  get supportsInheritance(): boolean {
+    const visibility = this.files.node?.visible_to;
+    return this.files.createDirectoryAllowed && (visibility?.type === 'namespace'
+      ? visibility.kind === 'shared'
+      : this.files.selectedNamespace?.kind === 'shared');
+  }
+
+  changeInheritance = (inherit: boolean): void => {
+    if (!this.pending && this.supportsInheritance) this.inherit = inherit;
+  };
+
   name = $state('');
   private descriptionValue = $state('');
   get description(): string { return this.descriptionValue; }
@@ -34,6 +47,7 @@ export class NewFolderState {
   show = (): void => {
     const target = this.files.creationTarget();
     if (!target || this.disposed || !this.files.createDirectoryAllowed) return;
+    this.inherit = true;
     this.parentId = target.parentId;
     this.pending = this.pendingParents.has(target.parentId);
     this.uncertain = this.blockedParents.has(target.parentId);
@@ -59,7 +73,11 @@ export class NewFolderState {
   submit = async (): Promise<void> => {
     const target = this.files.creationTarget();
     if (this.disposed || !this.files.createDirectoryAllowed || !this.open || !target || this.parentId !== target.parentId || this.pendingParents.has(target.parentId) || this.blockedParents.has(target.parentId)) return;
-    const parsed = createFolderSchema.safeParse({ name: this.name, metadata: { content_type: {}, attributes: this.description ? { description: this.description } : {} } });
+    const parsed = createFolderSchema.safeParse({
+      name: this.name,
+      ...(this.supportsInheritance ? { inheritance: this.inherit ? 'inherit' : 'independent' } : {}),
+      metadata: { content_type: {}, attributes: this.description ? { description: this.description } : {} }
+    });
     if (!parsed.success) {
       this.error = 'Enter a folder name without path separators.';
       return;
@@ -69,7 +87,8 @@ export class NewFolderState {
     this.pending = true;
     this.error = '';
     try {
-      const node = await this.api.filesystem.createFolder(target.parentId, parsed.data);
+      const { inheritance, ...node } = await this.api.filesystem.createFolder(target.parentId, parsed.data);
+      if (node.kind !== 'directory' || node.parent_id !== target.parentId || inheritance !== (parsed.data.inheritance ?? 'inherit')) throw new Error('Unexpected folder creation result');
       if (!this.disposed) await this.files.acceptCreated(target.parentId, target.generation, node);
       if (this.disposed || generation !== this.generation) return;
       this.name = '';
@@ -84,6 +103,10 @@ export class NewFolderState {
       if (this.disposed || generation !== this.generation) return;
       this.error = failure.message;
       this.uncertain = failure.uncertain;
+      if (readFailure(error) === 'denied' && this.files.node?.id === target.parentId) {
+        await this.files.reload();
+        if (generation === this.generation && !this.files.createDirectoryAllowed) this.open = false;
+      }
     } finally {
       this.pendingParents.delete(target.parentId);
       if (!this.disposed && this.parentId === target.parentId) this.pending = false;

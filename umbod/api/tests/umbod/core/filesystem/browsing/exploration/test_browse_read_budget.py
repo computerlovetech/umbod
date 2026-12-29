@@ -27,10 +27,11 @@ ResultT = TypeVar("ResultT", bound=BaseModel)
 
 class ScopedReadAudit(CountingReadSession):
     async def find_many(self, table: Table[RowT, KeyT], query: Query[RowT, ResultT]) -> Sequence[ResultT]:
-        if table.name in {"filesystem_ownership", "filesystem_grants"}:
+        if table.name in {"filesystem_ownership", "filesystem_grants", "filesystem_directory_boundaries"}:
             assert isinstance(query.filter, OneOf)
             assert 0 < len(query.filter.values) <= 200
-            assert str(ROOT_ID) not in query.filter.values
+            if table.name != "filesystem_directory_boundaries":
+                assert str(ROOT_ID) not in query.filter.values
         return await super().find_many(table, query)
 
 
@@ -69,7 +70,7 @@ async def test_complete_listing_reads_scoped_acls_in_bounded_batches(
     assert not result.truncated
     assert counts.sessions == resolver.calls == 1
     batches = (count + 199) // 200
-    assert counts.reads == {"filesystem_nodes": 3, "filesystem_namespaces": 1, "filesystem_ownership": batches, "filesystem_grants": batches}
+    assert counts.reads == {"filesystem_nodes": 3, "filesystem_namespaces": 1, "filesystem_ownership": batches, "filesystem_grants": batches, "filesystem_directory_boundaries": batches + 1}
     assert counts.writes == {}
     assert counts.schema_calls == 0
 
@@ -99,7 +100,7 @@ async def test_namespace_boundary_hides_structural_ancestry_but_requires_complet
     assert result.capabilities[0].rename
     assert result.capabilities[0].move
     assert counts.sessions == resolver.calls == 1
-    assert counts.reads == {"filesystem_nodes": depth + (4 if kind == NodeKind.DIRECTORY else 3), "filesystem_namespaces": 1, "filesystem_ownership": 1, "filesystem_grants": 1}
+    assert counts.reads == {"filesystem_nodes": depth + (4 if kind == NodeKind.DIRECTORY else 3), "filesystem_namespaces": 1, "filesystem_ownership": 1, "filesystem_grants": 1, "filesystem_directory_boundaries": 1}
     assert counts.writes == {}
 
 

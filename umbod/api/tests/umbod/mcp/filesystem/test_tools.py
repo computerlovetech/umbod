@@ -191,7 +191,7 @@ async def test_discovery_schemas_validate_filesystem_argument_shapes(
         "get_filesystem_node": [{"node_id": identifier}],
         "list_filesystem_children": [{"parent_id": identifier}],
         "create_filesystem_file": [base],
-        "create_filesystem_directory": [base],
+        "create_filesystem_directory": [base, {**base, "inheritance": "inherit"}, {**base, "inheritance": "independent"}],
         "filesystem_upload": [
             {**base, "content": {"encoding": "utf-8", "text": ""}},
             {**base, "content": {"encoding": "base64", "data": "YQ=="}},
@@ -222,6 +222,10 @@ async def test_discovery_schemas_validate_filesystem_argument_shapes(
             for kind, key in (("group", "group_id"), ("user", "user_id"))
         ],
     }
+    directory = schemas["create_filesystem_directory"]
+    assert directory["properties"]["inheritance"]["default"] == "inherit"
+    for mode in (None, "unknown"):
+        assert not Draft202012Validator(directory).is_valid({**base, "inheritance": mode})
     assert set(valid) == set(schemas)
     for name, arguments in valid.items():
         validator = Draft202012Validator(schemas[name], format_checker=FormatChecker())
@@ -299,7 +303,10 @@ async def test_creation_is_observed_and_projects_no_storage_keys(
     async with Client(filesystem_invocation_mcp.server) as client:
         root = await root_id(client)
         result = await client.call_tool(tool, {"parent_id": root, "name": "empty", "metadata": METADATA})
-        assert set(result.structured_content) == {
+        payload = dict(result.structured_content)
+        if tool == "create_filesystem_directory":
+            assert payload.pop("inheritance") == "inherit"
+        assert set(payload) == {
             "id", "parent_id", "name", "kind", "metadata", "created_at", "updated_at", "revision", "sharing", "permissions", "visible_to", "view_url"
         }
     assert any(sample.labels["tool_name"] == tool and sample.labels["outcome"] == "success"

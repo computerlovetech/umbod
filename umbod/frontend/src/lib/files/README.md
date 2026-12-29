@@ -27,7 +27,7 @@ description: "Namespace browsing, per-item sharing, directory creation, uploads 
 - [state/namespaces-state.test.ts](./state/namespaces-state.test.ts) — Grouped locations, pending selection, direct UUID access, discovery recovery, revocation and identity response fences.
 - [state/personal-root-state.test.ts](./state/personal-root-state.test.ts) — Personal-root navigation, home lookup failures, renamed homes, creation targets and stale responses.
 - [api.ts](./api.ts) — Namespace and shared-item discovery, filesystem mutation and per-item recipient sharing ports.
-- [domain/sharing.ts](./domain/sharing.ts) — Typed recipient grants, scope, revisions and namespace-aware sharing write responses.
+- [domain/sharing.ts](./domain/sharing.ts) — Typed recipient grants, scope, inheritance controls and policy revisions.
 - [state/sharing-eligibility-state.svelte.ts](./state/sharing-eligibility-state.svelte.ts) — Browse-seeded sharing availability, bounded inspections and lifecycle fences.
 - [state/sharing-dialog-state.svelte.ts](./state/sharing-dialog-state.svelte.ts) — Group/user recipient drafts, explicit recursive scope, conflict recovery and recipient switching.
 - [state/recipient-search-state.svelte.ts](./state/recipient-search-state.svelte.ts) — Debounced scoped recipient lookup with cancellation and stale-result protection.

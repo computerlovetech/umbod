@@ -19,24 +19,11 @@ from live_runtime_tests.support.filesystem.contracts import (
     file_resource_uri,
     tool_payload,
 )
-from live_runtime_tests.support.mcp import checked, proxy_token
+from live_runtime_tests.support.mcp import checked, event_request, proxy_token
 
 pytestmark = pytest.mark.live_signed_identity
 
-_PROTOCOL = "2026-07-28"
 _CONTENT_CHANGED = "filesystem.file.content_changed"
-
-
-def _request(client: httpx2.Client, method: str, **params: Any) -> dict[str, Any]:
-    headers = {"Mcp-Method": method, "MCP-Protocol-Version": _PROTOCOL, "Accept": "application/json, text/event-stream"}
-    if "name" in params:
-        headers["Mcp-Name"] = params["name"]
-    params["_meta"] = {
-        "io.modelcontextprotocol/protocolVersion": _PROTOCOL,
-        "io.modelcontextprotocol/clientCapabilities": {},
-    }
-    body = {"jsonrpc": "2.0", "id": uuid4().hex, "method": method, "params": params}
-    return checked(client.post(str(client.base_url).rstrip("/"), headers=headers, json=body))["result"]
 
 
 @pytest.fixture
@@ -75,10 +62,10 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
     event_clients: tuple[httpx2.Client, httpx2.Client], watched_file: dict[str, Any], upload_client: Client[Any],
 ) -> None:
     first, second = event_clients
-    discovery = _request(first, "server/discover")
+    discovery = event_request(first, "server/discover")
     assert "events" not in discovery["capabilities"]
     assert discovery["capabilities"]["extensions"]["io.modelcontextprotocol/events"] == {}
-    listing = _request(first, "events/list")
+    listing = event_request(first, "events/list")
     assert listing["resultType"] == "complete"
     descriptor = next(event for event in listing["events"] if event["name"] == _CONTENT_CHANGED)
     assert descriptor["delivery"] == ["poll", "webhook"]
@@ -87,7 +74,7 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
     arguments = {"node_id": watched_file["id"]}
     validate(arguments, descriptor["inputSchema"])
     subscription = {"name": _CONTENT_CHANGED, "arguments": arguments}
-    start = _request(first, "events/poll", **subscription, cursor=None)
+    start = event_request(first, "events/poll", **subscription, cursor=None)
     assert start["events"] == []
     assert start["cursor"]
     assert start["nextPollMs"] == 5000
@@ -97,7 +84,7 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
         **arguments, "expected_revision": watched_file["revision"], "content": {"encoding": "utf-8", "text": "changed"},
     }))
 
-    page = _request(second, "events/poll", **subscription, cursor=start["cursor"])
+    page = event_request(second, "events/poll", **subscription, cursor=start["cursor"])
     assert page["resultType"] == "complete"
     assert page["cursor"]
     assert page["truncated"] is page["hasMore"] is False
@@ -105,15 +92,15 @@ async def test_file_change_can_be_replayed_on_another_mcp_replica(
     assert event["name"] == _CONTENT_CHANGED
     validate(event["data"], descriptor["payloadSchema"])
     assert event["data"] == {**arguments, "revision": updated["revision"], "uri": file_resource_uri(watched_file["id"])}
-    replay = _request(first, "events/poll", **subscription, cursor=start["cursor"])
+    replay = event_request(first, "events/poll", **subscription, cursor=start["cursor"])
     assert replay["events"][0]["eventId"] == event["eventId"]
-    assert _request(first, "events/poll", **subscription, cursor=page["cursor"])["events"] == []
+    assert event_request(first, "events/poll", **subscription, cursor=page["cursor"])["events"] == []
 
     first.headers["User-Agent"] = "openai-mcp/1"
-    automatic = _request(first, "server/discover")["capabilities"]
+    automatic = event_request(first, "server/discover")["capabilities"]
     assert "events" not in automatic
     assert automatic["extensions"]["io.modelcontextprotocol/events"] == {}
-    historical = _request(first, "events/list")
+    historical = event_request(first, "events/list")
     selected = historical["events"][0]
     assert selected["name"] == _CONTENT_CHANGED
     assert selected["delivery"] == ["poll", "webhook"]

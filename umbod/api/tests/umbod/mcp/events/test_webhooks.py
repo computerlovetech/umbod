@@ -2,24 +2,32 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from time import time
+from uuid import UUID
 
 import pytest
+import pytest_asyncio
 from fastmcp.server.auth import AccessToken, TokenVerifier
 
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.provider_group_mappings import set_mappings
+from tests.umbod.mcp.filesystem.conftest import caller_snapshot
 from tests.support.system_settings import save_raw_settings
 from umbod.config import AppConfig
+from umbod.core.callers import AuthenticationProvenance
+from umbod.core.filesystem import Principal, PrincipalType
+from umbod.core.filesystem.authorization import VerifiedIdentityResolver
+from umbod.core.filesystem.deletion import DeletionService
 from umbod.core.messaging import ChannelFeed
 from umbod.core.messaging.subscription_grants import ChannelSubscriptionService
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.system_settings.provider_group_mappings import ProviderGroupMapping, create_provider_group_mappings_service
+from umbod.infrastructure import create_access_control_driver, create_filesystem_transactions
 from umbod.mcp.auth.group_scope import OneMcpGroup
 from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 
 from .webhook_receiver import OTHER, Receiver, publish
 from .wire import (
-    CHANNEL, CLAIM, DELIVERY_INTERVAL, GROUP, INBOX, ISSUER, Replica, WebhookReplica, call as _call, create_webhook_replica, poll,
+    CHANNEL, CLAIM, DELIVERY_INTERVAL, GROUP, INBOX, ISSUER, Replica, WebhookReplica, call as _call, create_webhook_replica, poll, shared_directory,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -175,6 +183,77 @@ async def test_unverified_receiver_never_activates(
         await events.deliver_webhooks()
         assert len(receiver.attempts) == 1
         assert [post.body["type"] for post in receiver.posts] == ["verification"]
+
+
+@pytest_asyncio.fixture
+async def shared_parent(persistence: PersistenceRuntime) -> str:
+    await register_group_instance(persistence.database, GROUP)
+    await set_mappings(create_provider_group_mappings_service(persistence.database), (
+        ProviderGroupMapping(external_value="external", group_id=GROUP),
+    ))
+    return await shared_directory(persistence)
+
+
+async def test_signed_removal_delivery_filters_deleted_children_without_recursive_access(
+    manual_replica: WebhookReplica, persistence: PersistenceRuntime, receiver: Receiver, shared_parent: str,
+) -> None:
+    owner = caller_snapshot("member", ISSUER, (GROUP,), AuthenticationProvenance.UPSTREAM_VERIFIED)
+    deletion = DeletionService(VerifiedIdentityResolver(), create_filesystem_transactions(database=persistence.database))
+    metadata = {"content_type": {}, "attributes": {}}
+    async with manual_replica() as (client, events):
+        folder = await _call(client, "create_filesystem_directory", parent_id=shared_parent, name="watched",
+                             metadata=metadata, inheritance="independent")
+        arguments = {"node_id": folder["id"]}
+        await _call(client, "filesystem_share", **arguments, group_id=GROUP,
+                    permissions=["discover", "read"], recursive=False)
+        name = "filesystem.directory.child_removed"
+        subscription = (await receiver.subscribe(client, name, arguments=arguments, bearer="watcher"))["result"]
+        hidden = await _call(client, "create_filesystem_file", parent_id=folder["id"], name="hidden", metadata=metadata)
+        await deletion.delete_file(owner, UUID(hidden["id"]), expected_revision=hidden["revision"])
+        await events.deliver_webhooks()
+        assert [post.body["type"] for post in receiver.posts] == ["verification"]
+        await _call(client, "filesystem_share", **arguments, group_id=GROUP,
+                    permissions=["discover", "read"], recursive=True)
+        visible = await _call(client, "create_filesystem_file", parent_id=folder["id"], name="visible", metadata=metadata)
+        await deletion.delete_file(owner, UUID(visible["id"]), expected_revision=visible["revision"])
+        await events.deliver_webhooks()
+        _, delivered = receiver.posts
+        assert delivered.subscription_id == subscription["id"]
+        assert delivered.body["data"] == {**arguments, "child_id": visible["id"]}
+
+
+async def test_signed_directory_delivery_skips_hidden_children_and_rechecks_revoked_retries(
+    manual_replica: WebhookReplica, persistence: PersistenceRuntime, receiver: Receiver, shared_parent: str,
+) -> None:
+    parent = shared_parent
+    arguments = {"node_id": parent}
+    metadata = {"content_type": {}, "attributes": {}}
+    name = "filesystem.directory.child_created"
+    async with manual_replica() as (client, events):
+        subscription = (await receiver.subscribe(client, name, arguments=arguments, bearer="watcher"))["result"]
+        start = (await poll(client, name, arguments, bearer="watcher"))["result"]["cursor"]
+        protected = {"parent_id": parent, "metadata": metadata, "inheritance": "independent"}
+        await _call(client, "create_filesystem_directory", name="hidden", **protected)
+        folder = await _call(client, "create_filesystem_directory", name="temporary", **protected)
+        await _call(client, "filesystem_share", node_id=folder["id"], group_id=GROUP,
+                    permissions=["discover", "read"], recursive=True)
+        receiver.status = 503
+        await events.deliver_webhooks()
+        _, failed = receiver.posts
+        assert failed.body["data"] == {**arguments, "child_id": folder["id"]}
+        await create_access_control_driver(database=persistence.database).remove_grant(
+            UUID(folder["id"]), Principal(type=PrincipalType.GROUP, issuer=ISSUER, id=GROUP),
+        )
+        filtered = (await poll(client, name, arguments, bearer="watcher", cursor=start))["result"]
+        assert filtered["events"] == []
+        assert filtered["cursor"] != start
+        sibling = await _call(client, "create_filesystem_file", parent_id=parent, name="visible", metadata=metadata)
+        receiver.status = 200
+        await asyncio.sleep(DELIVERY_INTERVAL)
+        await events.deliver_webhooks()
+        _, _, delivered = receiver.posts
+        assert delivered.subscription_id == subscription["id"]
+        assert delivered.body["data"] == {**arguments, "child_id": sibling["id"]}
 
 
 async def test_filesystem_policy_outage_preserves_pending_delivery_and_disable_ends_subscription(

@@ -15,8 +15,8 @@ export class SharingEligibilityState {
   private disposed = false;
   readonly dialog: SharingDialogState;
 
-  constructor(private readonly api: NodeSharingApi, readonly label: (node: NodeSummary) => string = (node: NodeSummary): string => node.name || 'Files') {
-    this.dialog = new SharingDialogState(api, this.revoke, this.recheck, this.label);
+  constructor(private readonly api: NodeSharingApi, readonly label: (node: NodeSummary) => string = (node: NodeSummary): string => node.name || 'Files', refresh?: () => void) {
+    this.dialog = new SharingDialogState(api, this.revoke, this.recheck, this.label, refresh);
   }
 
   seed = (capabilities: readonly { node_id: string; share: boolean }[]): void => {
@@ -60,7 +60,7 @@ export class SharingEligibilityState {
     this.drain();
   };
 
-  reset = (): void => {
+  reset = (keepDialog = false): void => {
     ++this.generation;
     for (const controller of this.controllers.values()) controller.abort();
     this.controllers.clear();
@@ -69,7 +69,7 @@ export class SharingEligibilityState {
     this.submitted.clear();
     this.queue = [];
     this.active = 0;
-    this.dialog.reset();
+    if (!keepDialog) this.dialog.reset();
   };
 
   dispose = (): void => { this.disposed = true; this.reset(); this.dialog.dispose(); };

@@ -55,6 +55,7 @@ def _correction(kind: str, path: tuple[str, ...], fields: DeclaredArgumentFields
     if "uuid" in fields.fields.get(path, set()):
         return "Use a valid UUID returned by filesystem_browse."
     guidance = {
+        ("inheritance",): "Use inherit (default) or independent (shared namespaces only).",
         ("size_bytes",): "Use a nonnegative integer equal to the actual original byte count.",
         ("expected_sha256",): "Use the computed lowercase 64-character hexadecimal SHA256, or omit this field.",
         ("expected_revision",): "Use the positive integer revision from the current filesystem_browse result.",

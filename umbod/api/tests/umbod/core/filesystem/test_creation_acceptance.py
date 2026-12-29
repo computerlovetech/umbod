@@ -42,7 +42,9 @@ from umbod.core.filesystem.authorization import (
     VerifiedIdentityResolver,
 )
 from umbod.core.filesystem.browsing import NodeSummary
+from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.filesystem.namespace import ROOT_ID
+from umbod.core.messaging import DatabaseEventStream
 from umbod.core.persistence import Database, PersistenceRuntime
 from tests.support.filesystem.namespaces import shared_directory, set_shared_access
 from umbod.infrastructure import (
@@ -196,6 +198,7 @@ class FailingOwnershipTransactions:
             policies.list_namespace_policies.side_effect = session.access_control.list_namespace_policies
             policies.find_owner.side_effect = session.access_control.find_owner
             policies.list_grants.side_effect = session.access_control.list_grants
+            policies.get_inheritance.side_effect = session.access_control.get_inheritance
             policies.set_owner.side_effect = self._failure
             yield FilesystemSession(namespace=session.namespace, access_control=policies)
 
@@ -219,6 +222,41 @@ async def test_failure_and_cancellation_leave_no_orphan_node_or_owner(
         await context.policies.get_owner(recorded.created[0])
     child = await context.creation.create_file(snapshot("alice", "issuer", ("team",)), creation_context.root_id, "rolled-back", metadata())
     assert (await context.policies.get_owner(child.id)).owner == user("alice")
+
+
+class FailedBoundaryTransactions:
+    def __init__(self, transactions: FilesystemTransactions) -> None:
+        self._transactions = transactions
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[FilesystemSession]:
+        async with self._transactions.transaction() as session:
+            policies = Mock(spec=AccessControlDriver, wraps=session.access_control)
+
+            async def fail_after_write(node_id: NodeId, inheritance: DirectoryInheritance) -> None:
+                await session.access_control.set_inheritance(node_id, inheritance)
+                raise StorageFailure("Boundary not committed")
+
+            policies.set_inheritance.side_effect = fail_after_write
+            yield FilesystemSession(namespace=session.namespace, access_control=policies)
+
+
+@pytest.mark.asyncio
+async def test_failed_boundary_write_rolls_back_creation_and_discovery(creation_context: CreationContext) -> None:
+    context = creation_context
+    events = DatabaseEventStream(context.database)
+    before = await events.list_after(0, 100)
+    recorded = RecordingTransactions(FailedBoundaryTransactions(context.transactions))
+    creation = CreationService(VerifiedIdentityResolver(), recorded)
+    actor = snapshot("alice", "issuer", ("team",))
+    with pytest.raises(StorageFailure, match="Boundary not committed"):
+        await creation.create_directory_with_inheritance(actor, context.root_id, "private", metadata(), DirectoryInheritance.INDEPENDENT)
+    assert await context.namespace.list_children(context.root_id) == []
+    node_id, = recorded.created
+    with pytest.raises(OwnershipNotFound):
+        await context.policies.get_owner(node_id)
+    assert await context.policies.get_inheritance(node_id) == DirectoryInheritance.INHERIT
+    assert await events.list_after(0, 100) == before
 
 
 class ObservedResolver:

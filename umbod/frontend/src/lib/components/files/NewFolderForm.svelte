@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import Checkbox from '#lib/components/shared/Checkbox.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import type { NewFolderState } from '#lib/files/state/new-folder-state.svelte.js';
@@ -33,6 +34,11 @@
   <label for="folder-description">Description (optional)</label>
   <textarea id="folder-description" aria-describedby="folder-description-hint" value={state.description} oninput={(event) => state.changeDescription(event.currentTarget.value)} disabled={state.pending} onkeydown={handleEscape} rows="3"></textarea>
   <p id="folder-description-hint">What is here, and when should it be read?</p>
+  {#if state.supportsInheritance}
+    <Checkbox id="folder-inherit" label="Use the same access as the parent folder" checked={state.inherit}
+      disabled={state.pending} onchange={(event: Event & { currentTarget: HTMLInputElement }) => state.changeInheritance(event.currentTarget.checked)} />
+    <p class="hint">{state.inherit ? 'People with access to the parent folder also have access here.' : 'Manage access to this folder separately. You can share it after creation.'}</p>
+  {/if}
   <div class="actions">
     <Button variant="secondary" type="button" onkeydown={handleEscape} disabled={state.pending} onclick={cancel}>Cancel</Button>
     <Button variant="primary" type="submit" onkeydown={handleEscape} disabled={state.pending || state.uncertain || !state.name.trim()}>{state.pending ? 'Creating…' : 'Create folder'}</Button>
@@ -45,7 +51,7 @@
 <style>
   form { display: flex; flex-direction: column; gap: 0.6rem; padding-top: 1rem; overflow: auto; }
   .actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 0.4rem; }
-  #folder-description-hint { margin: 0; color: var(--admin-muted); font-size: 0.9rem; }
+  #folder-description-hint, .hint { margin: 0; color: var(--admin-muted); font-size: 0.9rem; }
   textarea { resize: vertical; }
   input, textarea { border: 1px solid var(--admin-border); background: var(--admin-panel); color: var(--admin-ink); border-radius: var(--admin-radius); padding: 0.6rem; font: inherit; }
   input { min-width: 0; }

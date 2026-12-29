@@ -23,6 +23,9 @@ async def test_creation_rejects_undeclared_fields_without_creating_nodes(
     fields = _undeclared_fields()
     if location == "metadata":
         fields["key"] = "/private/path"
+        fields["inheritance"] = "independent"
+    elif tool == "create_filesystem_file":
+        fields["inheritance"] = "independent"
 
     async with Client(filesystem_invocation_mcp.server) as client:
         parent = await root_id(client)
@@ -69,6 +72,19 @@ async def test_browsing_rejects_extras_before_invocation(
 
 
 @pytest.mark.asyncio
+async def test_independent_directory_is_rejected_in_personal_home(filesystem_invocation_mcp: FilesystemMcp) -> None:
+    async with Client(filesystem_invocation_mcp.server) as client:
+        arguments = {"parent_id": await root_id(client), "name": "folder", "metadata": METADATA}
+        denied = await client.call_tool("create_filesystem_directory", {
+            **arguments, "inheritance": "independent",
+        }, raise_on_error=False)
+        assert denied.is_error
+        assert denied.content[0].text.startswith("filesystem_invalid_sharing_policy:")
+        created = await client.call_tool("create_filesystem_directory", arguments)
+        assert created.structured_content["inheritance"] == "inherit"
+
+
+@pytest.mark.asyncio
 async def test_authority_named_metadata_attributes_are_only_data(filesystem_invocation_mcp: FilesystemMcp) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
         parent = await root_id(client)
@@ -90,6 +106,12 @@ async def test_authority_named_metadata_attributes_are_only_data(filesystem_invo
         "parent_id": NODE_ID, "name": "private",
         "metadata": {"content_type": {}, "attributes": {"SECRET_FIELD": {"nested": "SECRET_VALUE"}}},
     }, "metadata.attributes"),
+    *[
+        ("create_filesystem_directory", {
+            "parent_id": NODE_ID, "name": "folder", "metadata": METADATA, "inheritance": mode,
+        }, "inheritance")
+        for mode in ("SECRET_VALUE", None)
+    ],
     ("filesystem_browse", {"operation": "tree", "target": {"type": "path", "path": "SECRET_VALUE"}}, "target.path"),
     ("filesystem_browse", {"operation": "SECRET_VALUE"}, "operation"),
     ("filesystem_browse", {"operation": "stat", "target": {"type": "SECRET_VALUE"}}, "target.type"),

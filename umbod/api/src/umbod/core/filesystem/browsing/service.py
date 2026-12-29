@@ -8,7 +8,7 @@ from ..authorization import (
     UnresolvedIdentity, allows_resolved,
 )
 from ..errors import MissingNode, StorageFailure
-from ..models import Node, NodeId, Permission
+from ..models import Node, NodeId, Permission, RootParent
 from ..namespace import require_directory
 from ..ports import NamespaceDriver
 from ..transactions import FilesystemTransactions
@@ -74,6 +74,11 @@ class BrowsingService:
             node = await self._namespace.get_node(node_id)
         except MissingNode:
             raise discover_denied(node_id) from None
+        if not isinstance(node.parent_id, RootParent):
+            try:
+                await self._require_discover(caller, node.parent_id)
+            except PermissionDenied:
+                return summary(node).model_copy(update={"parent_id": RootParent()})
         return summary(node)
 
     async def list_children(

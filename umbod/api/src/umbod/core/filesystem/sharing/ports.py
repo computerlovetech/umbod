@@ -8,7 +8,7 @@ from umbod.core.identity_directory.ports import ObservedUserDirectory
 from ..models import AccessGrant, NodeId
 from ..ports import AccessControlDriver, NamespaceDriver
 from .models import (
-    NodePolicyView, NodeSharingSummaries, ReplaceNodePolicy,
+    NodePolicyView, NodeSharingSummaries, ReplaceNodePolicy, SetDirectoryInheritance,
     ShareNodePolicy, ShareNodeResult, SharingScope, SharingRecipientSearchQuery, SharingRecipientSearchResult,
 )
 
@@ -59,6 +59,10 @@ class FilesystemSharing(Protocol):
 
     async def inspect(
         self, snapshot: CallerSnapshot, node_id: NodeId, scope: SharingScope,
+    ) -> NodePolicyView: ...
+
+    async def set_inheritance(
+        self, snapshot: CallerSnapshot, node_id: NodeId, command: SetDirectoryInheritance,
     ) -> NodePolicyView: ...
 
     async def replace(

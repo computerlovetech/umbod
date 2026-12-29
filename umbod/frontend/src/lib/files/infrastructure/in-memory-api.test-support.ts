@@ -3,7 +3,7 @@ import { InMemoryPages } from '#lib/collection-page.test-support.js';
 import { InMemoryNodeSharing } from './in-memory-sharing.test-support';
 import { filesystemNode } from '../fixtures.test-support';
 import type { FilesApi, FilesystemApi } from '../api';
-import { browseResultSchema, type BrowseResult, updateNodeSchema, type UpdateNode, updateDescriptionSchema, type UpdateDescription, breadcrumbsSchema, type Breadcrumbs, type BreadcrumbItem, fileRevisionSchema, createFolderSchema, fileUploadSchema, nodeIdSchema, nodeSummarySchema, beginUploadSchema, uploadSessionSchema, rawUploadSchema, type BeginUpload, type UploadSession, type CreateFolder, type FileUpload, type NodeSummary } from '../domain/schemas';
+import { browseResultSchema, type BrowseResult, updateNodeSchema, type UpdateNode, updateDescriptionSchema, type UpdateDescription, breadcrumbsSchema, type Breadcrumbs, type BreadcrumbItem, fileRevisionSchema, createFolderSchema, createdFolderSchema, type CreatedFolder, fileUploadSchema, nodeIdSchema, nodeSummarySchema, beginUploadSchema, uploadSessionSchema, rawUploadSchema, type BeginUpload, type UploadSession, type CreateFolder, type FileUpload, type NodeSummary } from '../domain/schemas';
 import { UploadPhaseError } from '../errors';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 
@@ -246,7 +246,7 @@ export class InMemoryFilesystem implements FilesystemApi {
     }
   };
 
-  createFolder = async (parentId: string, input: CreateFolder): Promise<NodeSummary> => {
+  createFolder = async (parentId: string, input: CreateFolder): Promise<CreatedFolder> => {
     const body = createFolderSchema.parse(input);
     const children = await this.listChildren(parentId);
     if (children.some((node) => node.name === body.name)) throw new HttpError(409, 'Conflict', { detail: { code: 'filesystem_name_collision' } });
@@ -256,7 +256,7 @@ export class InMemoryFilesystem implements FilesystemApi {
       metadata: body.metadata, created_at: timestamp, updated_at: timestamp, revision: 1
     });
     this.nodes.set(node.id, node);
-    return this.summarize(node);
+    return createdFolderSchema.parse({ ...this.summarize(node), inheritance: body.inheritance ?? 'inherit' });
   };
 
   private summarize(node: NodeSummary): NodeSummary {

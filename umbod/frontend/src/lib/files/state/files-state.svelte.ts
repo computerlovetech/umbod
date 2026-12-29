@@ -108,7 +108,7 @@ export class FilesState {
     this.update = new NodeUpdateState(api.filesystem, this.acceptUpdate, this.reload, () => this.rootId);
     this.description = new DescriptionState(api.filesystem, this.acceptDescription, this.reload);
     this.rowEditing = new RowEditingState(api.filesystem, this.acceptUpdate, this.reload, () => this.rootId);
-    this.sharing = new SharingEligibilityState(api.sharing);
+    this.sharing = new SharingEligibilityState(api.sharing, undefined, this.refreshPolicy);
     this.navigation = new FilesNavigationState(api.filesystem, () => this.rootId, this.namespaceLabel, () => this.sharedEntry, this.childHref);
     const deletionOperations = new SvelteMap<string, symbol>();
     const leaveDeletedFile = (parentId: string): Promise<void> => {
@@ -158,7 +158,15 @@ export class FilesState {
     }
   };
 
-  load = async (target: string | null, sharedEntry: string | null = null): Promise<void> => {
+  private refreshPolicy = (): void => {
+    this.updatedNodes.clear();
+    void this.loadLocation(this.target, this.sharedEntry, true);
+  };
+
+  load = async (target: string | null, sharedEntry: string | null = null): Promise<void> =>
+    this.loadLocation(target, sharedEntry, false);
+
+  private loadLocation = async (target: string | null, sharedEntry: string | null, keepDialog: boolean): Promise<void> => {
     if (this.disposed) return;
     this.preview?.reset();
     this.dragMove.reset();
@@ -167,7 +175,7 @@ export class FilesState {
     this.deletion.reset();
     this.rowDeletion.reset();
     this.rowEditing.reset();
-    this.sharing.reset();
+    this.sharing.reset(keepDialog);
     const generation = ++this.generation;
     this.controller?.abort();
     this.controller = new AbortController();
@@ -204,6 +212,7 @@ export class FilesState {
       const known = this.updatedNodes.get(loadedNode.id)?.node;
       const node = known && known.revision > loadedNode.revision ? known : loadedNode;
       if (!node.permissions.can_discover) {
+        this.sharing.dialog.reset();
         this.clearContent();
         this.phase = 'missing';
         return;
@@ -221,6 +230,8 @@ export class FilesState {
       else this.navigation.acceptUpdatedNode(node);
       this.children = node.kind === 'directory' ? this.reconcileChildren(node.id, result.entries, listingStartSequence, true) : [];
       this.sharing.seed(result.capabilities.map((capability) => this.namespaceEntries.some((namespace) => namespace.root_node_id === capability.node_id) ? { ...capability, share: false } : capability));
+      const dialogTarget = this.sharing.dialog.node;
+      if (dialogTarget && !this.sharing.available(dialogTarget.id)) this.sharing.dialog.reset();
       this.sharing.select(this.children);
       this.phase = 'ready';
       void this.preview?.select(node);
@@ -236,6 +247,7 @@ export class FilesState {
       if (this.disposed || generation !== this.generation || signal.aborted) return;
       this.clearContent();
       if (!this.atSharedWithMe && this.discoveryPhase === 'loading') this.discoveryPhase = readFailure(error);
+      this.sharing.dialog.reset();
       this.phase = readFailure(error);
     }
   };

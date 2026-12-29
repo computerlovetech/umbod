@@ -6,7 +6,7 @@ from umbod.proxies import Model
 from umbod.core.groups.models import GroupDescription, RegisterGroup
 from umbod.core.identity_directory.user_models import SearchText, UserIdentifier
 
-from ..models import AccessGrant, Node, NodeId, Ownership, Permission
+from ..models import AccessGrant, DirectoryInheritance, Node, NodeId, Ownership, Permission
 
 
 class GroupSharingTarget(RegisterGroup):
@@ -154,11 +154,20 @@ class ReplaceNodePolicy(Model):
         return self
 
 
+class SetDirectoryInheritance(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    expected_revision: str
+    inheritance: DirectoryInheritance
+
+
 class NodePolicyView(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     node_id: NodeId
     revision: str
+    inheritance: DirectoryInheritance | Literal["ineligible"]
+    can_edit_inheritance: bool
     grants: tuple[SharingGrantSummary, ...]
     blocked_recipients: tuple[SharingTarget, ...]
 
@@ -168,5 +177,7 @@ class NodePolicyState(Model):
 
     node: Node
     ownership: Ownership
+    inheritance: DirectoryInheritance
+    supports_inheritance: bool
     grants: tuple[AccessGrant, ...]
     registered_group_ids: frozenset[str]

@@ -13,11 +13,11 @@ from umbod.core.persistence import (
 )
 
 from ..authorization import ResolvedIdentity
-from ..authorization.discovery import AuthorizationGrant, AuthorizationNode, EffectivePermissionEvaluator
+from ..authorization.discovery import AuthorizationNode, EffectivePermissionEvaluator, mark_boundaries
 from ..browsing.exploration.models import BrowseScope
 from ..browsing.service import discover_denied
 from ..errors import StorageFailure
-from ..models import Node, NodeId, NodeKind, Ownership, Permission, RootParent
+from ..models import Node, NodeId, NodeKind, Permission, RootParent
 from .authorization_facts import read_scoped_acls
 from .namespaces import namespace_policies
 from .schema import NODE_ID, NODE_PARENT, NODE_TABLE
@@ -47,25 +47,27 @@ class DatabaseBrowseScopeReader:
         return outcome
 
 
+async def _read_lineage(session: ReadSession, node_id: NodeId) -> dict[NodeId, Node]:
+    nodes: dict[NodeId, Node] = {}
+    while node_id not in nodes:
+        record = await session.find_one(
+            NODE_TABLE, Query(filter=Equals(NODE_ID, str(node_id)), projection=AllFields(), ordering=Unordered()),
+        )
+        if record is None or record.payload.id != node_id:
+            return {}
+        nodes[node_id] = record.payload
+        if isinstance(record.payload.parent_id, RootParent):
+            return nodes
+        node_id = record.payload.parent_id
+    return {}
+
+
 async def _read_browse_scope(
     session: ReadSession, node_id: NodeId, identity: ResolvedIdentity,
 ) -> BrowseScope | _DiscoveryDenied:
-    record = await session.find_one(
-        NODE_TABLE, Query(filter=Equals(NODE_ID, str(node_id)), projection=AllFields(), ordering=Unordered()),
-    )
-    if record is None:
+    nodes = await _read_lineage(session, node_id)
+    if not nodes:
         return _DiscoveryDenied()
-    target = record.payload
-    nodes: dict[NodeId, Node] = {target.id: target}
-    current = target
-    while not isinstance(current.parent_id, RootParent) and current.parent_id not in nodes:
-        record = await session.find_one(
-            NODE_TABLE, Query(filter=Equals(NODE_ID, str(current.parent_id)), projection=AllFields(), ordering=Unordered()),
-        )
-        if record is None:
-            break
-        current = record.payload
-        nodes[current.id] = current
     try:
         policies = tuple(await namespace_policies(session))
     except ValueError as error:
@@ -78,31 +80,33 @@ async def _read_browse_scope(
     policy = evaluator.namespace(node_id)
     if policy is None:
         return _DiscoveryDenied()
-    scoped_ids: list[NodeId] = []
-    for node in nodes.values():
-        if node.id == policy.root_node_id:
-            break
-        scoped_ids.append(node.id)
-    ownerships, grants = await read_scoped_acls(session, tuple(scoped_ids))
-    evaluator = EffectivePermissionEvaluator(identity.principals, ancestry, ownerships, grants, policies)
+    lineage = tuple(nodes)
+    scoped_ids = lineage[:lineage.index(policy.root_node_id)]
+    ownerships, grants, independent_ids = await read_scoped_acls(session, scoped_ids, marker_only=lineage[len(scoped_ids):])
+    evaluator = EffectivePermissionEvaluator(
+        identity.principals, mark_boundaries(ancestry, independent_ids), ownerships, grants, policies,
+    )
     if Permission.DISCOVER not in evaluator.permissions(node_id):
         return _DiscoveryDenied()
-    related_owners: tuple[Ownership, ...] = ()
-    related_grants: tuple[AuthorizationGrant, ...] = ()
-    if target.kind == NodeKind.DIRECTORY:
-        children = await session.find_many(
-            NODE_TABLE, Query(filter=Equals(NODE_PARENT, str(node_id)), projection=AllFields(), ordering=Unordered()),
-        )
-        namespace_roots = {policy.root_node_id for policy in policies}
-        related_owners, related_grants = await read_scoped_acls(
-            session,
-            tuple(
-                record.payload.id for record in children
-                if record.payload.id not in nodes and record.payload.id not in namespace_roots
-            ),
-        )
-        nodes.update((record.payload.id, record.payload) for record in children)
+    scope = BrowseScope(
+        nodes=tuple(nodes.values()), ownerships=ownerships, grants=grants,
+        namespaces=policies, independent_ids=independent_ids,
+    )
+    return await _include_children(session, nodes[node_id], scope)
+
+
+async def _include_children(session: ReadSession, target: Node, scope: BrowseScope) -> BrowseScope:
+    if target.kind != NodeKind.DIRECTORY:
+        return scope
+    children = await session.find_many(
+        NODE_TABLE, Query(filter=Equals(NODE_PARENT, str(target.id)), projection=AllFields(), ordering=Unordered()),
+    )
+    roots = {policy.root_node_id for policy in scope.namespaces}
+    ids = tuple(record.payload.id for record in children if record.payload.id not in roots)
+    child_roots = tuple(record.payload.id for record in children if record.payload.id in roots)
+    owners, grants, boundaries = await read_scoped_acls(session, ids, marker_only=child_roots)
     return BrowseScope(
-        nodes=tuple(nodes.values()), ownerships=ownerships + related_owners,
-        grants=grants + related_grants, namespaces=policies,
+        nodes=scope.nodes + tuple(record.payload for record in children),
+        ownerships=scope.ownerships + owners, grants=scope.grants + grants,
+        namespaces=scope.namespaces, independent_ids=scope.independent_ids | boundaries,
     )

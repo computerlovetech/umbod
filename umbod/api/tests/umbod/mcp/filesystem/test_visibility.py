@@ -33,7 +33,7 @@ from umbod.mcp.tools import McpObservedToolRegistrar
 
 from .conftest import FilesystemMcp, caller_snapshot
 from .test_browsing import create_node
-from .test_tools import root_id
+from .test_tools import METADATA, root_id
 
 
 def select_caller(filesystem: FilesystemMcp, subject: str, groups: tuple[str, ...] = ()) -> None:
@@ -273,6 +273,40 @@ async def test_revocation_blocks_cached_target_but_leaves_the_catalogue_intact(f
         assert {tool.name for tool in await client.list_tools()} == FILESYSTEM_TOOL_NAMES
         with pytest.raises(MCPError, match="filesystem_permission_denied"):
             await client.read_resource(file_resource_uri(node_id))
+
+
+@pytest.mark.asyncio
+async def test_independent_directory_hides_resources_from_namespace_writers_until_shared(filesystem_mcp: FilesystemMcp) -> None:
+    namespace = await shared_namespace(filesystem_mcp)
+    group = namespace.groups[0].group_id
+    select_caller(filesystem_mcp, "alice", (group,))
+    async with Client(filesystem_mcp.server) as client:
+        created = await client.call_tool("create_filesystem_directory", {
+            "parent_id": str(namespace.root_node_id), "name": "protected", "metadata": METADATA, "inheritance": "independent",
+        })
+        folder = created.structured_content
+        assert folder["inheritance"] == "independent"
+        assert folder["sharing"] == {"can_share": True, "grants": []}
+        child = await create_node(client, folder["id"], "draft", "file")
+        uri = file_resource_uri(UUID(child))
+        select_caller(filesystem_mcp, "bob", (group,))
+        listing = await client.call_tool("list_filesystem_children", {"parent_id": str(namespace.root_node_id)})
+        assert listing.structured_content == {"nodes": []}
+        with pytest.raises(MCPError, match="filesystem_permission_denied"):
+            await client.read_resource(uri)
+        select_caller(filesystem_mcp, "alice", (group,))
+        await client.call_tool("filesystem_share", {
+            "node_id": folder["id"], "group_id": group, "permissions": ["discover", "read"], "recursive": True,
+        })
+        select_caller(filesystem_mcp, "bob", (group,))
+        assert await client.read_resource(uri)
+        assert {tool.name for tool in await client.list_tools()} == FILESYSTEM_TOOL_NAMES
+        denied = await client.call_tool("create_filesystem_file", {
+            "parent_id": folder["id"], "name": "forbidden", "metadata": METADATA,
+        }, raise_on_error=False)
+        assert denied.is_error
+        assert "filesystem_permission_denied" in denied.content[0].text
+        await create_node(client, str(namespace.root_node_id), "sibling", "file")
 
 
 @pytest.mark.asyncio

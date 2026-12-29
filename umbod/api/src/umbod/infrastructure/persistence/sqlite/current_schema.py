@@ -2,6 +2,7 @@ from aiosqlite import Connection
 
 from umbod.core.administrator.action_reviews.schema import ACTION_REVIEWS
 from umbod.core.connectors.sdk.installed.schema import FENCE, INSTALLATIONS
+from umbod.core.filesystem.stores.schema import BOUNDARY_TABLE
 from umbod.core.group_grants.schema import GROUP_GRANT_TABLE
 from umbod.core.messaging.stores.subscription_grants import SUBSCRIPTION_GRANT_TABLE
 from umbod.core.persistence.runtime import PersistenceStartupError
@@ -55,7 +56,7 @@ async def validate_current_schema(
             raise PersistenceStartupError(
                 "SQLite application index is missing or incompatible"
             )
-    for table in (GROUP_GRANT_TABLE, SUBSCRIPTION_GRANT_TABLE, WEBHOOK_TABLE, ACTION_REVIEWS, FENCE, INSTALLATIONS):
+    for table in (GROUP_GRANT_TABLE, SUBSCRIPTION_GRANT_TABLE, WEBHOOK_TABLE, BOUNDARY_TABLE, ACTION_REVIEWS, FENCE, INSTALLATIONS):
         await _check_primary_key(
             connection, table.name, tuple(field.name for field in table.key_codec.fields)
         )

@@ -6,7 +6,7 @@ from pydantic import ConfigDict, model_validator
 
 from umbod.proxies import Model
 
-from ..models import AccessGrant, NodeId, NodeKind, Ownership, Permission, Principal, RootParent
+from ..models import AccessGrant, DirectoryInheritance, NodeId, NodeKind, Ownership, Permission, Principal, RootParent
 from ..namespace import ROOT_ID
 from ..namespaces.models import NamespacePolicy
 from .models import ResolvedIdentity
@@ -33,6 +33,17 @@ class AuthorizationNode(Model):
     node_id: NodeId
     kind: NodeKind
     parent_id: Union[NodeId, RootParent]
+    inheritance: DirectoryInheritance = DirectoryInheritance.INHERIT
+
+
+def mark_boundaries(
+    nodes: Iterable[AuthorizationNode], independent_ids: frozenset[NodeId],
+) -> tuple[AuthorizationNode, ...]:
+    return tuple(
+        node.model_copy(update={"inheritance": DirectoryInheritance.INDEPENDENT})
+        if node.node_id in independent_ids else node
+        for node in nodes
+    )
 
 
 class AuthorizationGrant(Model):
@@ -87,18 +98,22 @@ class EffectivePermissionEvaluator:
             if grant.recursive is True:
                 self._recursive[grant.node_id] = self._recursive.get(grant.node_id, frozenset()) | permissions
         self._inherited: dict[NodeId, frozenset[Permission]] = {}
+        self._managed_by: dict[NodeId, NamespacePolicy] = {}
         self._valid: set[NodeId] = set()
         self._invalid: set[NodeId] = set()
 
     def _resolve_lineage(self, node_id: NodeId) -> bool:
-        visited: set[NodeId] = set()
+        visited: dict[NodeId, AuthorizationNode] = {}
         current_id = node_id
         while current_id not in self._valid:
             if current_id in visited or current_id in self._invalid or current_id not in self._nodes:
                 self._invalid.update(visited)
                 return False
-            visited.add(current_id)
             current = self._nodes[current_id]
+            visited[current_id] = current
+            if current.kind not in (NodeKind.DIRECTORY, NodeKind.FILE):
+                self._invalid.update(visited)
+                return False
             if isinstance(current.parent_id, RootParent):
                 if current_id != ROOT_ID or current.kind != NodeKind.DIRECTORY:
                     self._invalid.update(visited)
@@ -109,21 +124,43 @@ class EffectivePermissionEvaluator:
                 self._invalid.update(visited)
                 return False
             current_id = parent.node_id
-        self._valid.update(visited)
+        for current in reversed(visited.values()):
+            if not self._register_node(current):
+                self._invalid.add(current.node_id)
+                return False
+            self._valid.add(current.node_id)
+        return True
+
+    def _register_node(self, node: AuthorizationNode) -> bool:
+        policy = self._namespaces.get(node.node_id)
+        if policy is not None:
+            if node.kind != NodeKind.DIRECTORY or node.inheritance is not DirectoryInheritance.INHERIT:
+                return False
+        elif not isinstance(node.parent_id, RootParent):
+            policy = self._managed_by.get(node.parent_id)
+        if node.inheritance is DirectoryInheritance.INDEPENDENT:
+            if policy is None or policy.kind != "shared" or node.kind != NodeKind.DIRECTORY:
+                return False
+        elif node.inheritance is not DirectoryInheritance.INHERIT:
+            return False
+        if policy is not None:
+            self._managed_by[node.node_id] = policy
         return True
 
     def namespace(self, node_id: NodeId) -> NamespacePolicy | None:
         if node_id == ROOT_ID or not self._resolve_lineage(node_id):
             return None
-        while node_id != ROOT_ID:
-            if node_id in self._namespaces:
-                policy = self._namespaces[node_id]
-                return policy if self._nodes[node_id].kind == NodeKind.DIRECTORY else None
-            parent = self._nodes[node_id].parent_id
-            if isinstance(parent, RootParent):
-                return None
-            node_id = parent
-        return None
+        return self._managed_by.get(node_id)
+
+    def zone(self, node_id: NodeId, policy: NamespacePolicy) -> NodeId:
+        while node_id != policy.root_node_id:
+            node = self._nodes[node_id]
+            if node.inheritance == DirectoryInheritance.INDEPENDENT:
+                return node_id
+            if isinstance(node.parent_id, RootParent):
+                raise ValueError("Invalid authorization lineage")
+            node_id = node.parent_id
+        return node_id
 
     def permissions(self, node_id: NodeId) -> frozenset[Permission]:
         policy = self.namespace(node_id)
@@ -136,9 +173,11 @@ class EffectivePermissionEvaluator:
             return frozenset(Permission)
         if policy.kind == "personal" and policy.owners.intersection(self._principals):
             baseline |= {Permission.SHARE}
-        return baseline | self._direct.get(node_id, frozenset()) | self._ancestor_permissions(node_id, policy.root_node_id)
+        return self._direct.get(node_id, frozenset()) | self._ancestor_permissions(node_id, policy.root_node_id, baseline)
 
-    def _ancestor_permissions(self, node_id: NodeId, namespace_root: NodeId) -> frozenset[Permission]:
+    def _ancestor_permissions(
+        self, node_id: NodeId, namespace_root: NodeId, baseline: frozenset[Permission],
+    ) -> frozenset[Permission]:
         path: list[NodeId] = []
         current_id = node_id
         while current_id != namespace_root and current_id not in self._inherited:
@@ -147,11 +186,13 @@ class EffectivePermissionEvaluator:
             if isinstance(parent, RootParent):
                 return frozenset()
             current_id = parent
-        inherited = self._inherited.get(current_id, frozenset())
+        inherited = self._inherited.get(current_id, baseline)
         if current_id != namespace_root and self._nodes[current_id].kind == NodeKind.DIRECTORY:
             inherited |= self._recursive.get(current_id, frozenset())
         for current_id in reversed(path):
             current = self._nodes[current_id]
+            if current.inheritance == DirectoryInheritance.INDEPENDENT:
+                inherited = frozenset()
             self._inherited[current_id] = inherited
             if current.kind == NodeKind.DIRECTORY:
                 inherited |= self._recursive.get(current_id, frozenset())

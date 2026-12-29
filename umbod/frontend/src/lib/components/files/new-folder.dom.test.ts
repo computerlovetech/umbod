@@ -31,8 +31,11 @@ function button(label: string): HTMLButtonElement {
   return found!;
 }
 
-async function setup(): Promise<InMemoryFilesApi> {
-  const api = new InMemoryFilesApi(rootId, filesystemFixture);
+async function setup(shared = false): Promise<InMemoryFilesApi> {
+  const nodes = shared ? filesystemFixture.map((node) => ({
+    ...node, visible_to: { type: 'namespace' as const, namespace_id: rootId, kind: 'shared' as const, name: 'Team' }
+  })) : filesystemFixture;
+  const api = new InMemoryFilesApi(rootId, nodes);
   const state = new FilesState(api);
   files = state;
   folder = new NewFolderState(api, state);
@@ -99,9 +102,32 @@ describe('new folder action buttons', (): void => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  test.each(['inherit', 'independent'])('shared folders submit %s atomically and reset on reopening', async (inheritance): Promise<void> => {
+    const api = await setup(true);
+    const create = vi.spyOn(api.filesystem, 'createFolder');
+    const checkbox = document.querySelector<HTMLInputElement>('#folder-inherit');
+    expect(checkbox?.checked).toBe(true);
+    expect(document.querySelector('dialog')?.textContent).toContain('Use the same access as the parent folder');
+    expect(document.querySelector('dialog')?.textContent).toContain('People with access to the parent folder also have access here.');
+    if (inheritance === 'independent') {
+      checkbox!.click();
+      await tick();
+      expect(document.querySelector('dialog')?.textContent).toContain('Manage access to this folder separately. You can share it after creation.');
+    }
+    button('Create folder').click();
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    expect(create).toHaveBeenCalledExactlyOnceWith(rootId, {
+      name: 'Created folder', inheritance, metadata: { content_type: {}, attributes: {} }
+    });
+    button('New folder').click();
+    await tick();
+    expect(document.querySelector<HTMLInputElement>('#folder-inherit')?.checked).toBe(true);
+  });
+
   test('native submit creates a folder and restores the invoking button', async (): Promise<void> => {
     const api = await setup();
     const create = vi.spyOn(api.filesystem, 'createFolder');
+    expect(document.querySelector('#folder-inherit')).toBeNull();
     const submit = button('Create folder');
     expect(submit.type).toBe('submit');
     expect(submit.form?.getAttribute('aria-label')).toBe('New folder');

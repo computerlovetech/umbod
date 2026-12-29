@@ -15,6 +15,7 @@ from umbod.core.filesystem.authorization import (
     FilesystemAuthorization, FilesystemIdentityResolver, PermissionDenied, ResolvedIdentity,
 )
 from umbod.core.filesystem.browsing import BreadcrumbItem, Breadcrumbs, BrowsingService
+from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.filesystem.namespace import ROOT_ID, initial_root
 from tests.umbod.core.filesystem.test_effective_permissions import policy
 from umbod.core.filesystem.transactions import FilesystemSession
@@ -54,6 +55,10 @@ def context() -> BreadcrumbMocks:
     resolver.resolve.return_value = ResolvedIdentity(user=user, groups=[])
     anchor = initial_root()
     root = anchor.model_copy(update={"id": uuid4(), "parent_id": anchor.id, "name": "namespace"})
+    async def inherited(node_id: NodeId) -> DirectoryInheritance:
+        return DirectoryInheritance.INHERIT
+
+    policies.get_inheritance = inherited
     policies.list_namespace_policies.return_value = [policy(root.id)]
     target = root.model_copy(update={"id": uuid4(), "parent_id": root.id, "name": "target", "kind": NodeKind.FILE})
     nodes = {anchor.id: anchor, root.id: root, target.id: target}

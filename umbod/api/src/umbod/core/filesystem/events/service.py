@@ -1,9 +1,9 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from umbod.core.callers import CallerSnapshot
 from umbod.core.messaging.event_service import EventRow, EventStream
-from umbod.core.persistence import ReadSession
+from umbod.core.persistence import PersistenceDecodingError, ReadSession
 
 from ..authorization import FilesystemIdentityResolver, PermissionDenied, ResolvedIdentity, UnresolvedIdentity
 from ..authorization.service import resolved_access
@@ -14,7 +14,8 @@ from ..stores.access_control import SessionAccessReader
 from ..stores.events import high_watermark, read_changes
 from ..stores.namespace import SessionNodeReader
 from .cursor import Subscription
-from .models import Change, ChangeKind
+from .models import Change, ChangeKind, NoEvidence, RemovalEvidence
+from .removal import RemovalLineage, removal_access
 
 __all__ = ["FilesystemEventProvider", "FilesystemEventRequest"]
 
@@ -44,24 +45,8 @@ class _Access:
             raise PermissionDenied()
         return policy
 
-    async def visible(self, change: Change, policy: NamespacePolicy) -> bool:
-        if change.kind in _FILE_CHANGES:
-            return True
-        if change.child_id is None:
-            return False
-        removed = change.kind == ChangeKind.CHILD_REMOVED
-        if removed and (
-            change.namespace_root_id != policy.root_node_id
-            or not _READ.issubset(policy.permissions(self.identity.principals))
-        ):
-            return False
-        try:
-            child = await self.nodes.get_node(change.child_id)
-        except MissingNode:
-            return removed
-        if not removed and child.parent_id != change.node_id:
-            return False
-        _, permissions = await resolved_access(self.identity, child.id, self.nodes, self.grants)
+    async def readable_child(self, child_id: UUID) -> bool:
+        _, permissions = await resolved_access(self.identity, child_id, self.nodes, self.grants)
         return _READ.issubset(permissions)
 
 
@@ -72,6 +57,7 @@ class _Stream:
     access: _Access
     policy: NamespacePolicy
     watermark: int
+    removals: dict[int, RemovalEvidence] = field(default_factory=dict, repr=False)
 
     @property
     def after_position(self) -> int:
@@ -85,10 +71,50 @@ class _Stream:
             self.session, kind=self.subscription.kind, node_id=self.subscription.node_id,
             after=after, through=through, limit=limit,
         )
-        return tuple(EventRow(change.sequence, change.occurred_at, change) for change in changes)
+        self.removals.clear()
+        rows = []
+        for change in changes:
+            if isinstance(change.removal, RemovalEvidence):
+                self.removals[change.sequence] = change.removal
+                change = replace(change, removal=NoEvidence())
+            rows.append(EventRow(change.sequence, change.occurred_at, change))
+        return tuple(rows)
 
     async def visible(self, value: Change) -> bool:
-        return await self.access.visible(value, self.policy)
+        if value.kind in _FILE_CHANGES:
+            return True
+        if value.child_id is None:
+            return False
+        try:
+            if value.kind == ChangeKind.CHILD_CREATED:
+                child = await self.access.nodes.get_node(value.child_id)
+                return child.parent_id == value.node_id and await self.access.readable_child(value.child_id)
+            return await self._removed(value, value.child_id)
+        except (MissingNode, PersistenceDecodingError):
+            return False
+
+    async def _removed(self, change: Change, child_id: UUID) -> bool:
+        proof = self.removals.get(change.sequence)
+        if proof is None or change.namespace_root_id != self.policy.root_node_id:
+            return False
+        if not proof.before.nodes or len(proof.before.namespaces) != 1:
+            return False
+        if any("inheritance" not in node.model_fields_set for node in proof.before.nodes):
+            return False
+        child = proof.before.nodes[0]
+        if child.node_id != child_id or child.parent_id != change.node_id:
+            return False
+        principals = self.access.identity.principals
+        prior = removal_access(proof.before, principals)
+        policy = prior.namespace(child_id)
+        if policy is None or policy.id != self.policy.id or not _READ.issubset(prior.permissions(child_id)):
+            return False
+        if not proof.deleted:
+            return await self.access.readable_child(child_id)
+        if child.kind != NodeKind.FILE:
+            return False
+        current = await RemovalLineage(self.session, self.access.nodes).snapshot(child, self.policy, surviving=True)
+        return _READ.issubset(removal_access(current, principals).permissions(child_id))
 
 
 class FilesystemEventProvider:

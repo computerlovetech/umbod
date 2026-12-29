@@ -3,8 +3,8 @@ from typing import Optional
 from umbod.core.callers import CallerSnapshot
 
 from ...authorization import FilesystemIdentityResolver, PermissionDenied, ResolvedIdentity, UnresolvedIdentity
-from ...authorization.discovery import AuthorizationNode, EffectivePermissionEvaluator
-from ...models import NodeId, NodeKind, Permission
+from ...authorization.discovery import AuthorizationNode, EffectivePermissionEvaluator, mark_boundaries
+from ...models import NodeId, NodeKind, Permission, RootParent
 from ...namespace import ROOT_ID
 from ..ancestry import discoverable_breadcrumbs
 from ..models import Breadcrumbs, NodeSummary
@@ -19,7 +19,11 @@ class ScopedBrowsing:
         self.nodes = {node.id: summary(node) for node in scope.nodes}
         ancestry = tuple(AuthorizationNode(node_id=node.id, kind=node.kind, parent_id=node.parent_id) for node in scope.nodes)
         self.namespace_roots = frozenset(policy.root_node_id for policy in scope.namespaces)
-        evaluator = EffectivePermissionEvaluator(identity.principals, ancestry, scope.ownerships, scope.grants, scope.namespaces)
+        self.independent_ids = scope.independent_ids
+        evaluator = EffectivePermissionEvaluator(
+            identity.principals, mark_boundaries(ancestry, scope.independent_ids),
+            scope.ownerships, scope.grants, scope.namespaces,
+        )
         self.permissions = {node_id: evaluator.permissions(node_id) for node_id in self.nodes}
 
     async def _discover(self, node_id: NodeId) -> Optional[NodeSummary]:
@@ -32,6 +36,8 @@ class ScopedBrowsing:
         node = await self._discover(node_id)
         if node is None:
             raise discover_denied(node_id)
+        if node.id not in self.namespace_roots and Permission.DISCOVER not in self.permissions.get(node.parent_id, ()):
+            return node.model_copy(update={"parent_id": RootParent()})
         return node
 
     async def get_breadcrumbs(self, caller: CallerSnapshot, node_id: NodeId) -> Breadcrumbs:
@@ -69,7 +75,7 @@ class ScopedBrowsingExplorer:
         editable = Permission.DISCOVER in permissions and Permission.WRITE in permissions
         parent_permissions = browsing.permissions.get(node.parent_id, frozenset())
         parent = browsing.nodes.get(node.parent_id)
-        movable = editable and node.id not in browsing.namespace_roots and node.id != ROOT_ID and parent is not None and parent.kind == NodeKind.DIRECTORY and {
+        movable = editable and node.id not in browsing.independent_ids and node.id not in browsing.namespace_roots and node.id != ROOT_ID and parent is not None and parent.kind == NodeKind.DIRECTORY and {
             Permission.DISCOVER, Permission.WRITE,
         }.issubset(parent_permissions)
         directory = node.kind == NodeKind.DIRECTORY

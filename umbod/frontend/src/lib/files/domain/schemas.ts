@@ -148,7 +148,11 @@ export const fileUploadSchema = z.strictObject({
   name: fileNameSchema,
   description: z.string().optional()
 });
+export const inheritanceSchema = z.enum(['inherit', 'independent']);
+export const createdFolderSchema = nodeSummarySchema.extend({ inheritance: inheritanceSchema });
+export type CreatedFolder = z.infer<typeof createdFolderSchema>;
 export const createFolderSchema = z.strictObject({
+  inheritance: inheritanceSchema.optional(),
   name: fileNameSchema,
   metadata: z.strictObject({ content_type: emptyObjectSchema, attributes: z.record(z.string(), z.string()) })
 });

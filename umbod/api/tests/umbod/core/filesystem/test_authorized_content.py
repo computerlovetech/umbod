@@ -31,6 +31,7 @@ from umbod.core.filesystem import (
     WrongNodeKind,
 )
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
+from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.filesystem.content import ContentService, FilesystemContent, UploadTooLarge
 from umbod.core.persistence import Database, PersistenceRuntime
 from tests.support.filesystem.namespaces import shared_directory, set_shared_access
@@ -249,7 +250,7 @@ class FailingPublicationTransactions:
             for method in ("get_node", "list_children", "create_node", "update_node"):
                 getattr(namespace, method).side_effect = getattr(session.namespace, method)
             policies = create_autospec(AccessControlDriver, instance=True)
-            for method in ("find_owner", "list_grants", "set_owner", "list_namespace_policies"):
+            for method in ("find_owner", "list_grants", "set_owner", "list_namespace_policies", "get_inheritance"):
                 getattr(policies, method).side_effect = getattr(session.access_control, method)
             target = policies.set_owner if self._stage == "owner" else namespace.update_node
             target.side_effect = StorageFailure("publication failed")
@@ -303,6 +304,25 @@ async def test_download_requires_discover_and_read(
     ))
     with pytest.raises(PermissionDenied):
         await context.service.open_download(snapshot("bob", "issuer", ()), node.id)
+
+
+@pytest.mark.asyncio
+async def test_independence_during_replacement_preserves_the_original_file(content_context: ContentContext) -> None:
+    context = content_context
+    folder = await context.creation.create_directory(caller(), context.root_id, "folder", metadata())
+    original = await context.service.upload(caller(), folder.id, "file", metadata(), stream(b"old"))
+
+    async def staged() -> ByteStream:
+        yield b"new"
+        await context.policies.set_inheritance(folder.id, DirectoryInheritance.INDEPENDENT)
+
+    with pytest.raises(PermissionDenied):
+        await context.service.replace_content(
+            snapshot("bob", "issuer", ("team",)), original.id, staged(), expected_revision=original.revision,
+        )
+    download = await context.service.open_download(caller(), original.id)
+    assert download.node == original
+    assert b"".join([chunk async for chunk in download.data]) == b"old"
 
 
 @pytest.mark.asyncio

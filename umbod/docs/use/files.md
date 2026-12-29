@@ -39,11 +39,27 @@ Administrators manage namespaces without seeing their contents. To browse one, y
 
 1. Open the item's actions and choose **Share**.
 2. Add groups or users and choose their permission.
-3. For a folder, **Include contents** also shares everything in it, now and later.
+3. For a folder, **Include contents** extends this share to existing and future contents, stopping at any independent folder.
 
 **Check:** the recipient finds the item under **Files → Shared with me**.
 
-Permissions add up. Removing a share does not remove access the person has through a namespace or another share.
+Permissions add up. A read-only share cannot take away write access from a namespace or another share.
+
+## Manage access to a shared folder separately
+
+To give colleagues read-only access to your work while they can still write elsewhere in the namespace:
+
+1. In **New folder**, turn off **Use the same access as the parent folder** before creating the folder. You own the folder and can share it after creation.
+2. Open **Share**, add each group, select only **Discover** and **Read**, and select **Include contents**. Create your files inside the folder.
+3. Check as a reader that you can open a file but cannot edit it or upload another one.
+
+Each person who needs to own a separate folder must create their own. Ownership gives full access to that item only, not automatically to its contents.
+
+Only the folder's owner can change **Use the same access as the parent folder** in **Share**. This option is available for folders inside shared namespaces, not namespace roots, files or **My files**. Turn it off and choose **Manage separately**. This stops permissions from the namespace and all folders above, including the right to share. It does not remove existing shares or owners on the folder or its contents. Review those separately, especially before assuming that others can no longer write.
+
+Removing the last share leaves the folder independent. To restore parent access, turn the option back on, check the confirmation box and choose **Restore parent access**. Current parent permissions apply again, potentially restoring write and delete access. Nested independent folders stay independent.
+
+Umbod checks permissions again before publishing uploads and replacements. A pending upload cannot bypass a loss of write access. Revoking access cannot recall data already delivered or stop requests already in flight.
 
 ## What you can do with files
 
@@ -51,7 +67,7 @@ Permissions add up. Removing a share does not remove access the person has throu
 | --- | --- |
 | Upload | One file at a time, 10 MiB by default. A name that already exists is rejected, not overwritten |
 | Preview | Markdown, PDF, and common image formats |
-| Rename and move | Within one namespace. Moving between namespaces is not supported |
+| Rename and move | Rename in place. Moves must stay in the same namespace and cannot cross an independent folder boundary. You cannot move an independent folder or a folder containing one |
 | Delete | Files only. Folders cannot be deleted. An administrator can delete an empty shared namespace with no active uploads |
 
 ## Agents and files

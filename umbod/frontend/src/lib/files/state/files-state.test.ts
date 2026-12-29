@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { AuthenticationRequiredError, HttpError, NetworkError } from '#lib/admin/infrastructure/transport.js';
 import { WorkspaceAccessState } from '#lib/workspace/workspace-access-state.svelte.js';
 import type { FilesApi } from '../api';
-import type { NodeSummary } from '../domain/schemas';
+import type { CreatedFolder, NodeSummary } from '../domain/schemas';
 import { deferred, fileId, filesystemFixture, filesystemNode, folderId, rootId } from '../fixtures.test-support';
 import { InMemoryFilesApi } from '../infrastructure/in-memory-api.test-support';
 import { FilesState } from './files-state.svelte';
@@ -330,7 +330,7 @@ describe('server-authoritative folder creation', () => {
 
   test('pending creation locks input and duplicate submits, and Escape cannot hide the write', async (): Promise<void> => {
     const { api, files, form } = fixture();
-    const result = deferred<NodeSummary>();
+    const result = deferred<CreatedFolder>();
     const create = vi.spyOn(api.filesystem, 'createFolder').mockImplementationOnce(() => result.promise);
     await files.load(null);
     form.show();
@@ -343,14 +343,14 @@ describe('server-authoritative folder creation', () => {
     expect(form.name).toBe('Waiting');
     expect(form.pending).toBe(true);
     expect(create).toHaveBeenCalledTimes(1);
-    result.resolve(filesystemNode({ id: fileId, parent_id: rootId, name: 'Waiting' }));
+    result.resolve({ ...filesystemNode({ id: fileId, parent_id: rootId, name: 'Waiting' }), inheritance: 'inherit' });
     await write;
     expect(form.pending).toBe(false);
   });
 
   test('late creation does not append to a different directory or clear its draft', async (): Promise<void> => {
     const { api, files, form } = fixture();
-    const result = deferred<NodeSummary>();
+    const result = deferred<CreatedFolder>();
     vi.spyOn(api.filesystem, 'createFolder').mockImplementationOnce(() => result.promise);
     await files.load(null);
     form.show();
@@ -360,7 +360,7 @@ describe('server-authoritative folder creation', () => {
     await files.load(folderId);
     form.show();
     form.changeName('New draft');
-    result.resolve(filesystemNode({ id: fileId, parent_id: rootId, name: 'Old' }));
+    result.resolve({ ...filesystemNode({ id: fileId, parent_id: rootId, name: 'Old' }), inheritance: 'inherit' });
     await write;
     expect(files.children.map((node) => node.name)).toEqual(['Notes.txt']);
     expect(form.name).toBe('New draft');
@@ -438,7 +438,7 @@ describe('server-authoritative folder creation', () => {
 
   test('confirmed creation leaves a different directory loading without refetching or injecting its result', async (): Promise<void> => {
     const { api, files, form } = fixture();
-    const result = deferred<NodeSummary>();
+    const result = deferred<CreatedFolder>();
     const create = vi.spyOn(api.filesystem, 'createFolder').mockImplementationOnce(() => result.promise);
     const list = vi.spyOn(api.filesystem, 'listChildren');
     await files.load(null);
@@ -451,7 +451,7 @@ describe('server-authoritative folder creation', () => {
     const loadingOther = files.load(folderId);
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     const signal = list.mock.calls[1][1];
-    result.resolve(filesystemNode({ id: fileId, parent_id: rootId, name: 'Root child' }));
+    result.resolve({ ...filesystemNode({ id: fileId, parent_id: rootId, name: 'Root child' }), inheritance: 'inherit' });
     await write;
     expect(files.phase).toBe('loading');
     expect(signal?.aborted).toBe(false);

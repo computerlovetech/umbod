@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from umbod.core.callers import CallerSnapshot
 from umbod.core.identity_directory.user_models import (
     ObservedUserNotFound, ObservedUserProfile, UserSearchDenied, UserSearchQuery, normalized_name,
@@ -9,18 +11,24 @@ from ..authorization import (
     UnresolvedIdentity,
 )
 from ..errors import RevisionConflict
-from ..authorization.service import resolved_permissions
+from ..authorization.service import resolved_access
 from ..models import AccessGrant, NodeId, NodeKind, Ownership, Permission, Principal, PrincipalType
 from .errors import InvalidSharingPolicy, SharingPolicyUnavailable
 from .models import (
     EligibleSharingGroup, EligibleSharingGroups, NodePolicyView, NodePolicyState,
-    NodeSharingSummaries, NodeSharingSummary, ReplaceNodePolicy,
+    NodeSharingSummaries, NodeSharingSummary, ReplaceNodePolicy, SetDirectoryInheritance,
     RestrictedNodeSharingSummary, ShareableNodeSharingSummary, ShareNodePolicy, ShareNodeResult,
     GroupSharingTarget, GroupSharingRecipient, UserSharingRecipient, SharingRecipient,
     SharingTarget, SharingScope, SharingRecipientSearchQuery, SharingRecipientSearchResult,
 )
 from .ports import SharingSession, SharingTransactions
 from .projection import PolicyProjection, manageable_direct_grant, project_policy
+
+
+@dataclass(frozen=True)
+class SharingTargetAccess:
+    ownership: Ownership
+    shared_namespace: bool
 
 
 class SharingService:
@@ -39,27 +47,36 @@ class SharingService:
             raise PermissionDenied()
         return identity
 
-    async def _can_share(
+    async def _target(
         self, session: SharingSession, identity: ResolvedIdentity, node_id: NodeId,
-    ) -> bool:
-        permissions = await resolved_permissions(identity, node_id, session.namespace, session.access_control)
-        if not {Permission.DISCOVER, Permission.SHARE}.issubset(permissions):
-            return False
-        return isinstance(await session.access_control.find_owner(node_id), Ownership)
+    ) -> SharingTargetAccess | None:
+        policy, permissions = await resolved_access(identity, node_id, session.namespace, session.access_control)
+        if policy is None or policy.root_node_id == node_id or not {Permission.DISCOVER, Permission.SHARE}.issubset(permissions):
+            return None
+        ownership = await session.access_control.find_owner(node_id)
+        if not isinstance(ownership, Ownership) or ownership.node_id != node_id:
+            return None
+        return SharingTargetAccess(ownership=ownership, shared_namespace=policy.kind == "shared")
 
     async def _observe(
         self, session: SharingSession, identity: ResolvedIdentity, node_id: NodeId,
     ) -> NodePolicyState:
-        if not await self._can_share(session, identity, node_id):
+        target = await self._target(session, identity, node_id)
+        if target is None:
             raise PermissionDenied()
-        return await self._state(session, node_id)
+        return await self._state(session, target, await session.groups.registered_group_ids())
 
-    async def _state(self, session: SharingSession, node_id: NodeId) -> NodePolicyState:
+    async def _state(
+        self, session: SharingSession, target: SharingTargetAccess, group_ids: frozenset[str],
+    ) -> NodePolicyState:
+        node_id = target.ownership.node_id
+        node = await session.namespace.get_node(node_id)
         return NodePolicyState(
-            node=await session.namespace.get_node(node_id),
-            ownership=await session.access_control.get_owner(node_id),
+            node=node, ownership=target.ownership,
+            inheritance=await session.access_control.get_inheritance(node_id),
+            supports_inheritance=target.shared_namespace and node.kind == NodeKind.DIRECTORY,
             grants=tuple(await session.access_control.list_grants(node_id)),
-            registered_group_ids=await session.groups.registered_group_ids(),
+            registered_group_ids=group_ids,
         )
 
     async def summarize_nodes(
@@ -70,22 +87,18 @@ class SharingService:
         if not unique_ids:
             return NodeSharingSummaries(nodes=())
         async with self._transactions.transaction() as session:
-            authorized: set[NodeId] = set()
+            authorized: dict[NodeId, SharingTargetAccess] = {}
             for node_id in unique_ids:
-                if await self._can_share(session, identity, node_id):
-                    authorized.add(node_id)
+                target = await self._target(session, identity, node_id)
+                if target is not None:
+                    authorized[node_id] = target
             groups = {
                 group.group_id: group
                 for group in await session.groups.registered_groups()
             } if authorized else {}
             states = {
-                node_id: NodePolicyState(
-                    node=await session.namespace.get_node(node_id),
-                    ownership=await session.access_control.get_owner(node_id),
-                    grants=tuple(await session.access_control.list_grants(node_id)),
-                    registered_group_ids=frozenset(groups),
-                )
-                for node_id in unique_ids if node_id in authorized
+                node_id: await self._state(session, target, frozenset(groups))
+                for node_id, target in authorized.items()
             }
             profiles = await self._profiles(session, snapshot, tuple(states.values()), False)
             summaries: list[NodeSharingSummary] = []
@@ -197,7 +210,29 @@ class SharingService:
         async with self._transactions.transaction() as session:
             state = await self._observe(session, identity, node_id)
             projection = await self._projection(session, snapshot, state, False)
-            return projection.view(state, scope)
+            return projection.view(state, scope, identity.user)
+
+    async def set_inheritance(
+        self, snapshot: CallerSnapshot, node_id: NodeId, command: SetDirectoryInheritance,
+    ) -> NodePolicyView:
+        identity = await self._identity(snapshot)
+        async with self._transactions.transaction() as session:
+            target = await self._target(session, identity, node_id)
+            if target is None or target.ownership.owner != identity.user:
+                raise PermissionDenied()
+            state = await self._state(session, target, await session.groups.registered_group_ids())
+            if not state.supports_inheritance:
+                raise PermissionDenied()
+            projection = await self._projection(session, snapshot, state, False)
+            if command.expected_revision != projection.revision:
+                raise RevisionConflict()
+            if state.inheritance != command.inheritance:
+                await session.access_control.set_inheritance(node_id, command.inheritance)
+                state = state.model_copy(update={"inheritance": command.inheritance})
+                projection = await self._projection(session, snapshot, state, False)
+            return projection.view(
+                state, SharingScope(recipient_types=frozenset({"group", "user"})), identity.user,
+            )
 
     def _group_principal(
         self, state: NodePolicyState, target: GroupSharingTarget,
@@ -281,15 +316,19 @@ class SharingService:
                         )
                     ),
                 ))
-            for principal in projection.editable_principals:
-                if principal.type.value == command.recipient_type:
-                    await session.access_control.remove_grant(node_id, principal)
+            existing = {
+                grant.principal: grant for grant in state.grants
+                if grant.principal in projection.editable_principals and grant.principal.type.value == command.recipient_type
+            }
+            for principal in existing.keys() - {grant.principal for grant in resolved}:
+                await session.access_control.remove_grant(node_id, principal)
             for grant in resolved:
-                await session.grants.upsert(grant)
-            updated = await self._state(session, node_id)
+                if existing.get(grant.principal) != grant:
+                    await session.grants.upsert(grant)
+            updated = state.model_copy(update={"grants": tuple(await session.access_control.list_grants(node_id))})
             authoritative = await self._projection(
                 session, snapshot, updated, command.recipient_type == "user",
             )
             return authoritative.view(
-                updated, SharingScope(recipient_types=frozenset({command.recipient_type})),
+                updated, SharingScope(recipient_types=frozenset({command.recipient_type})), identity.user,
             )

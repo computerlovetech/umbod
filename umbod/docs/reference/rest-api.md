@@ -299,10 +299,22 @@ Requests act with the current identity’s permissions. IDs are UUIDs: use the o
 | `POST` | `/api/me/filesystem/home` | Return your personal namespace, creating it if needed |
 | `GET` | `/api/me/filesystem/namespaces` | List the namespaces you can access |
 | `GET` | `/api/me/filesystem/shared-with-me` | List items shared directly with you |
+| `POST` | `/api/me/filesystem/nodes/{parent_id}/directories` | Create a folder. The returned node includes top-level `inheritance` |
 | `PATCH` | `/api/me/filesystem/nodes/{id}` | Rename, move, or change metadata. Send the current revision in `If-Match` |
 | `GET` | `/api/me/filesystem/nodes/{id}/access` | List an item's shares. Returns an `ETag` |
 | `PUT` | `/api/me/filesystem/nodes/{id}/access` | Replace an item's shares for `recipient_type=group` or `user`. Send the `ETag` in `If-Match` |
+| `PUT` | `/api/me/filesystem/nodes/{id}/access/inheritance` | Change inheritance as the folder owner. Send the policy `ETag` in `If-Match` |
 | `GET` | `/api/me/filesystem/nodes/{id}/access/recipients` | Search for groups and users to share with (`query`, optional `recipient_type`) |
+
+### Folder permissions
+
+On creation, send `inheritance` alongside `name`, not in metadata. Omission means `inherit`. Only folders inside shared namespaces can use `independent`. Unknown values and `null` are invalid. An independent folder is created with the caller as owner and no other grants. See [how inheritance affects access and moves](../use/files.md#stop-inheriting-permissions-in-a-shared-folder).
+
+Access policy responses include `inheritance` (`inherit` or `independent`, or `null` for ineligible items) and the boolean `can_edit_inheritance`. Only the exact folder owner can change the mode, even if another caller can manage shares. Send only `{"inheritance":"independent"}` or `{"inheritance":"inherit"}` to the inheritance endpoint. Success returns the authorized policy view and its `ETag`. Changing mode preserves explicit grants; replacing grants never changes mode.
+
+Both access writes require the strong `ETag` from the access policy, not the node revision. It covers inheritance and all grants across recipient filters. A change to either invalidates both kinds of editor. A no-op with a current tag preserves it. Missing `If-Match` returns `428`; malformed tags return `422`. Missing, hidden and unauthorized targets return `403`. On `412`, reload the policy and review the changes before retrying.
+
+### Shared namespace administration
 
 Administrators manage shared namespaces:
 
@@ -314,3 +326,9 @@ Administrators manage shared namespaces:
 To remove an empty shared namespace, use a [deletion review](#group-shared-namespace-and-skill-source-deletion).
 
 On `412` or a revision conflict, read the resource again and reapply your change. Add `?delivery=stream` to a content download to receive the bytes from Umbod instead of a redirect to S3.
+
+### Upgrading deployments
+
+Before enabling independent folder creation or mode changes, drain all incompatible API, MCP and event delivery processes, including workers handling webhook retries. Upgrade every reader and verify storage readiness before resuming traffic. Older readers can apply namespace permissions inside an independent folder. Existing folders continue to inherit on upgrade.
+
+Do not start incompatible readers against an upgraded database. Restoring inheritance can broaden access, and even restoring it on every folder does not undo the migration. Older versions reject the newer migration history. Do not bypass that check or edit migration records. Keep compatible readers running or, for a rollback, stop writes and restore a verified pre-upgrade backup with its matching application version, accounting for any changes since the backup.

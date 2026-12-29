@@ -75,7 +75,11 @@ def test_owner_can_replace_and_revoke_with_authoritative_etag(
     path = access_path(private_node)
     initial = client.get(path, params={"recipient_type": "group"})
     assert initial.status_code == 200, initial.text
-    assert set(initial.json()) == {"node_id", "revision", "grants", "blocked_recipients"}
+    assert set(initial.json()) == {
+        "node_id", "revision", "grants", "blocked_recipients", "inheritance", "can_edit_inheritance",
+    }
+    assert initial.json()["inheritance"] is None
+    assert initial.json()["can_edit_inheritance"] is False
     assert initial.json()["grants"] == []
     assert initial.headers["etag"] == '"' + initial.json()["revision"] + '"'
     grants = [{"recipient": {"type": "group", "group_id": "team"}, "permissions": ["discover", "share"]}]
@@ -155,7 +159,7 @@ def test_group_replacement_accepts_canonical_grant() -> None:
 @pytest.mark.parametrize("body,location,error_type", [
     pytest.param({"groups": []}, ("groups",), "extra_forbidden", id="obsolete-groups"),
     *[pytest.param({"grants": [], field: value}, (field,), "extra_forbidden", id=field)
-      for field, value in (("issuer", "evil"), ("users", []), ("recursive", True), ("expected_revision", "abc"))],
+      for field, value in (("issuer", "evil"), ("inheritance", "independent"), ("users", []), ("recursive", True), ("expected_revision", "abc"))],
     pytest.param(
         {"grants": [{"principal": {"type": "group", "issuer": "issuer", "id": "team"}, "permissions": ["read"]}]},
         ("grants", 0, "principal"), "extra_forbidden", id="obsolete-principal",
@@ -394,7 +398,7 @@ def test_recipient_search_requires_both_permissions_and_hides_missing_target(
 
 class RecordingSharing:
     def __init__(self, node_id: UUID) -> None:
-        self.view = NodePolicyView(node_id=node_id, revision="before", grants=(), blocked_recipients=())
+        self.view = NodePolicyView(node_id=node_id, revision="before", grants=(), blocked_recipients=(), inheritance="ineligible", can_edit_inheritance=False)
         self.commands: list[ReplaceNodePolicy] = []
         self.scopes: list[SharingScope] = []
         self.searches: list[SharingRecipientSearchQuery] = []
@@ -422,7 +426,7 @@ class RecordingSharing:
         assert snapshot.caller
         self.commands.append(command)
         self.view = NodePolicyView(
-            node_id=node_id, revision="after", grants=tuple(
+            node_id=node_id, revision="after", inheritance="ineligible", can_edit_inheritance=False, grants=tuple(
                 SharingGrantSummary.model_validate({
                     "recipient": {**grant.recipient.model_dump(), "label": "Authoritative label"},
                     "permissions": grant.permissions, "recursive": grant.recursive,
@@ -476,7 +480,7 @@ def test_routes_use_sharing_port_and_return_its_authoritative_projection(
     ]}, headers={"If-Match": '"before"'})
     assert saved.status_code == 200
     assert saved.headers["etag"] == '\"after\"'
-    assert {key: value for key, value in saved.json().items() if key != "visible_to"} == service.view.model_dump(mode="json")
+    assert {key: value for key, value in saved.json().items() if key != "visible_to"} == {**service.view.model_dump(mode="json"), "inheritance": None}
     assert len(service.commands) == 1
     assert service.commands[0].model_dump(mode="json") == {
         "recipient_type": recipient_type, "expected_revision": "before",
@@ -619,7 +623,7 @@ def test_get_returns_canonical_labeled_recipients_with_one_global_revision(
     policy = complete.json()
     assert policy == {
         "node_id": mixed_policy["id"], "revision": policy["revision"],
-        "grants": expected, "blocked_recipients": [],
+        "grants": expected, "blocked_recipients": [], "inheritance": None, "can_edit_inheritance": False,
     }
     assert complete.headers["etag"] == '"' + policy["revision"] + '"'
     assert complete.headers["cache-control"] == "no-store"

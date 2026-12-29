@@ -12,7 +12,7 @@ description: "Authenticated namespace filesystem browsing, item sharing, creatio
 - [access.py](./access.py) — Shared caller metadata dependency and enriched browse response schemas.
 - [deps.py](./deps.py) — Request-local caller and service composition.
 - [errors.py](./errors.py) — Safe domain error translation.
-- [sharing.py](./sharing.py) — Typed group/user recipient search and revision-safe item access inspection and replacement.
+- [sharing.py](./sharing.py) — Recipient search, policy views and conditional writes for grants and directory inheritance.
 - [deletion.py](./deletion.py) — Authorized permanent file DELETE requiring one strong quoted positive numeric If-Match revision.
 - [metadata.py](./metadata.py) — Per-operation node OPTIONS and atomic revision-checked metadata, rename and move PATCH for files and directories.
 - [downloads.py](./downloads.py) — Private temporary storage redirects and streamed attachments with deterministic source cleanup.

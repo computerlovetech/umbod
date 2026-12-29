@@ -40,6 +40,7 @@ POSTGRESQL_REVISIONS: tuple[Revision, ...] = (
     Revision(version=9, name="postgresql_capability_grant_ids"),
     Revision(version=10, name="postgresql_sdk_connectors"),
     Revision(version=11, name="postgresql_messaging_webhooks"),
+    Revision(version=12, name="postgresql_filesystem_directory_boundaries"),
 )
 _FILESYSTEM_PARENT_HASH = ApplicationIndex(
     "__umbod_filesystem_parent_hash", "filesystem_nodes", ("parent_id",), False
@@ -157,6 +158,20 @@ V11_WEBHOOKS = (
 )
 
 
+V12_BOUNDARIES = (
+    "filesystem_directory_boundaries",
+    sql.SQL(
+        '"node_id" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"inheritance" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_6e3f785a2b5d70a8ad53608cd4c3474d" PRIMARY KEY ("node_id")'
+    ),
+)
+
+
+async def _create_boundaries(connection: AsyncConnection[DictRow], schema: str) -> None:
+    await connection.execute(create_table(schema, *V12_BOUNDARIES))
+
+
 async def _create_webhooks(connection: AsyncConnection[DictRow], schema: str) -> None:
     await connection.execute(create_table(schema, *V11_WEBHOOKS))
     await ensure_index(connection, schema, _WEBHOOK_EXPIRY, method="btree", create=True)
@@ -214,7 +229,7 @@ async def _create_subscription_grants(
 
 
 def postgresql_migrations(connection: AsyncConnection[DictRow], schema: str) -> tuple[Migration, ...]:
-    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks = POSTGRESQL_REVISIONS
+    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks, boundaries = POSTGRESQL_REVISIONS
     return (
         Migration(
             baseline, partial(ensure_baseline, connection, schema, create=True)
@@ -241,6 +256,7 @@ def postgresql_migrations(connection: AsyncConnection[DictRow], schema: str) -> 
         Migration(grant_ids, partial(_add_grant_ids, connection, schema)),
         Migration(sdk, partial(migrate_sdk_connectors, connection, schema)),
         Migration(webhooks, partial(_create_webhooks, connection, schema)),
+        Migration(boundaries, partial(_create_boundaries, connection, schema)),
     )
 
 
@@ -263,6 +279,7 @@ async def migrate_postgresql_schema(
         await check_grant_key(connection, schema, "sdk_installed_fence", ["singleton"])
         await check_grant_key(connection, schema, "sdk_installed_connectors", ["name", "directory"])
         await ensure_index(connection, schema, _REVIEW_TARGET, method="btree", create=False)
+        await check_grant_key(connection, schema, V12_BOUNDARIES[0], ["node_id"])
         await check_grant_key(connection, schema, _WEBHOOK_EXPIRY.table, ["address"])
         await ensure_index(connection, schema, _WEBHOOK_EXPIRY, method="btree", create=False)
         if setups not in applied:

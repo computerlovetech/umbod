@@ -28,9 +28,11 @@ class PolicyProjection:
     editable_principals: frozenset[Principal]
     revision: str
 
-    def view(self, state: NodePolicyState, scope: SharingScope) -> NodePolicyView:
+    def view(self, state: NodePolicyState, scope: SharingScope, actor: Principal) -> NodePolicyView:
         return NodePolicyView(
             node_id=state.node.id, revision=self.revision,
+            inheritance=state.inheritance if state.supports_inheritance else "ineligible",
+            can_edit_inheritance=state.supports_inheritance and state.ownership.owner == actor,
             grants=tuple(grant for grant in self.grants if grant.recipient.type in scope.recipient_types),
             blocked_recipients=tuple(target for target in self.blocked if target.type in scope.recipient_types),
         )
@@ -81,6 +83,7 @@ def project_policy(
         "node": state.node.model_dump(mode="json"),
         "ownership": state.ownership.model_dump(mode="json"),
         "grants": canonical_grants(state.grants),
+        "inheritance": state.inheritance,
         "managed_issuer": issuer,
         "editable_group_ids": sorted(principal.id for principal in editable if principal.type == PrincipalType.GROUP),
         "user_bindings": sorted(

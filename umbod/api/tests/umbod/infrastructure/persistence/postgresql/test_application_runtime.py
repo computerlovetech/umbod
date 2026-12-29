@@ -23,6 +23,7 @@ from tests.umbod.infrastructure.persistence.postgresql.support import (
     PostgreSQLNamespace,
 )
 from umbod.config import PostgreSQLConnectorStoreConfig
+from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.groups import GroupDeleted, GroupInUse
 from umbod.core.messaging import DatabaseEventCheckpointStore, DatabaseEventStream
 from umbod.core.messaging.stores.subscription_grants import (
@@ -34,7 +35,7 @@ from umbod.core.persistence import PersistenceRuntime, TransactionMode
 from umbod.core.skills import SkillRef
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
-from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
+from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider, create_access_control_driver
 from umbod.infrastructure.persistence.postgresql.database import PostgreSQLDatabase
 
 
@@ -42,6 +43,27 @@ def _configured_runtime(dsn: str, schema: str) -> PersistenceRuntime:
     return ConfiguredPersistenceRuntimeProvider(
         PostgreSQLConnectorStoreConfig(dsn=SecretStr(dsn), schema=schema)
     ).create()
+
+
+@pytest.mark.asyncio
+async def test_directory_boundary_survives_postgresql_restart(namespace: PostgreSQLNamespace) -> None:
+    node_id = uuid4()
+    initial = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        await initial.readiness.ensure_ready()
+        access = create_access_control_driver(database=initial.database)
+        assert await access.get_inheritance(node_id) == DirectoryInheritance.INHERIT
+        await access.set_inheritance(node_id, DirectoryInheritance.INDEPENDENT)
+    finally:
+        await initial.shutdown()
+
+    reopened = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        await reopened.readiness.ensure_ready()
+        access = create_access_control_driver(database=reopened.database)
+        assert await access.get_inheritance(node_id) == DirectoryInheritance.INDEPENDENT
+    finally:
+        await reopened.shutdown()
 
 
 @pytest.mark.asyncio
@@ -57,7 +79,7 @@ async def test_independent_configured_runtimes_share_events_and_reopen_cleanly(
             )
         ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
         history = await namespace.control.execute(sql.SQL("SELECT version, name FROM {} ORDER BY version").format(ledger))
-        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants"), (4, "postgresql_skill_source_setups"), (5, "postgresql_personal_tool_catalogue"), (6, "postgresql_connector_deletion_reviews"), (7, "postgresql_administrator_action_reviews"), (8, "postgresql_installed_connectors"), (9, "postgresql_capability_grant_ids"), (10, "postgresql_sdk_connectors"), (11, "postgresql_messaging_webhooks")]
+        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants"), (4, "postgresql_skill_source_setups"), (5, "postgresql_personal_tool_catalogue"), (6, "postgresql_connector_deletion_reviews"), (7, "postgresql_administrator_action_reviews"), (8, "postgresql_installed_connectors"), (9, "postgresql_capability_grant_ids"), (10, "postgresql_sdk_connectors"), (11, "postgresql_messaging_webhooks"), (12, "postgresql_filesystem_directory_boundaries")]
         appended = await DatabaseEventStream(first.database).append(
             MessagingEvent(
                 event_type="connector.publication.changed", subject="connector:shared"
@@ -95,7 +117,7 @@ async def test_future_revision_blocks_postgresql_readiness_without_creating_appl
 ) -> None:
     ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
     await namespace.control.execute(sql.SQL("CREATE TABLE {} (version INTEGER PRIMARY KEY, name TEXT)").format(ledger))
-    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'postgresql_skill_source_setups'), (5, 'postgresql_personal_tool_catalogue'), (6, 'postgresql_connector_deletion_reviews'), (7, 'postgresql_administrator_action_reviews'), (8, 'postgresql_installed_connectors'), (9, 'postgresql_capability_grant_ids'), (10, 'postgresql_sdk_connectors'), (11, 'postgresql_messaging_webhooks'), (12, 'future')").format(ledger))
+    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'postgresql_skill_source_setups'), (5, 'postgresql_personal_tool_catalogue'), (6, 'postgresql_connector_deletion_reviews'), (7, 'postgresql_administrator_action_reviews'), (8, 'postgresql_installed_connectors'), (9, 'postgresql_capability_grant_ids'), (10, 'postgresql_sdk_connectors'), (11, 'postgresql_messaging_webhooks'), (12, 'postgresql_filesystem_directory_boundaries'), (13, 'future')").format(ledger))
     runtime = _configured_runtime(namespace.dsn, namespace.schema)
     try:
         with pytest.raises(RuntimeError, match="migration history is newer"):

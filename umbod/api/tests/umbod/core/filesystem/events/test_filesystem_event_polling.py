@@ -11,8 +11,8 @@ from umbod.core.filesystem.events.cursor import Subscription
 from umbod.core.filesystem.events.declarations import FILESYSTEM_EVENTS
 from umbod.core.filesystem.events.models import Change, ChangeKind
 from umbod.core.filesystem.events.service import FilesystemEventProvider, FilesystemEventRequest
-from umbod.core.filesystem.models import NodeUpdate
-from umbod.core.filesystem.stores.events import append_change
+from umbod.core.filesystem.models import DirectoryInheritance, NodeUpdate
+from umbod.core.filesystem.stores.events import append_change, high_watermark, read_changes
 from umbod.core.messaging import journal
 from umbod.core.messaging.event_cursor import CursorCodec, InvalidCursor, Position
 from umbod.core.messaging.event_reader import EventOccurrence, EventReader, JournalReader
@@ -96,7 +96,15 @@ async def test_public_reader_projects_only_watched_changes(
         expected = event.payload(node_id=directory, child_id=file_id)
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await append_change(session, Change(0, uuid4(), now, _CONTENT, uuid4(), 3, None, None))
-        await append_change(session, change)
+        if kind != _EXIT:
+            await append_change(session, change)
+    if kind == _EXIT:
+        await namespace.delete_node(file_id, expected_revision=1)
+        async with database.read_session() as session:
+            [removed] = await read_changes(
+                session, kind=kind, node_id=directory, after=0, through=await high_watermark(session), limit=1,
+            )
+        identifier, now = removed.event_id, removed.occurred_at
     page = await reader.read(_READER, event, arguments, cursor=start.cursor)
     assert page.changes == (EventOccurrence(str(identifier), now, expected),)
     with pytest.raises(PermissionDenied):
@@ -477,6 +485,73 @@ async def test_namespace_reader_sees_proven_deletions_and_readable_moves_but_not
     assert [row.child_id for row in removed.changes] == [deleted.id, readable.id]
 
 
+async def test_created_replay_rechecks_an_independent_child_without_hiding_allowed_siblings(
+    database: Database, namespace: NamespaceDriver, service: EventService, provider: FilesystemEventProvider,
+    directory: UUID,
+) -> None:
+    request = FilesystemEventRequest(_ENTRY, directory)
+    start = await service.poll(provider, _READER, request)
+    hidden = await namespace.create_node(directory, "private", NodeKind.DIRECTORY, _METADATA)
+    sibling = await namespace.create_node(directory, "public", NodeKind.FILE, _METADATA)
+    policies = create_access_control_driver(database=database)
+    await policies.set_inheritance(hidden.id, DirectoryInheritance.INDEPENDENT)
+    await _grant(database, hidden.id, Permission.READ, Permission.DISCOVER)
+    initial = await service.poll(provider, _READER, request, cursor=start.cursor)
+    assert [change.child_id for change in initial.changes] == [hidden.id, sibling.id]
+    await policies.remove_grant(hidden.id, _USER)
+    retry = await service.poll(provider, _READER, request, cursor=start.cursor)
+    assert [change.child_id for change in retry.changes] == [sibling.id]
+
+
+async def test_removal_requires_both_former_child_access_and_current_recursive_access(
+    database: Database, namespace: NamespaceDriver, service: EventService, provider: FilesystemEventProvider,
+    directory: UUID,
+) -> None:
+    policies = create_access_control_driver(database=database)
+    await policies.set_inheritance(directory, DirectoryInheritance.INDEPENDENT)
+    await _grant(database, directory, Permission.READ, Permission.DISCOVER)
+    request = FilesystemEventRequest(_EXIT, directory)
+    start = await service.poll(provider, _READER, request)
+    hidden = await namespace.create_node(directory, "secret", NodeKind.FILE, _METADATA)
+    await namespace.delete_node(hidden.id, expected_revision=1)
+    await _grant(database, directory, Permission.READ, Permission.DISCOVER, recursive=True)
+    visible = await namespace.create_node(directory, "allowed", NodeKind.FILE, _METADATA)
+    await namespace.delete_node(visible.id, expected_revision=1)
+    page = await service.poll(provider, _READER, request, cursor=start.cursor)
+    assert [change.child_id for change in page.changes] == [visible.id]
+    await _grant(database, directory, Permission.READ, Permission.DISCOVER)
+    retry = await service.poll(provider, _READER, request, cursor=start.cursor)
+    assert not retry.changes and not retry.has_more
+    await policies.set_inheritance(directory, DirectoryInheritance.INHERIT)
+    resumed = await service.poll(provider, _READER, request, cursor=retry.cursor)
+    assert not resumed.changes
+
+
+async def test_incomplete_or_corrupt_removal_evidence_suppresses_only_that_change(
+    database: Database, namespace: NamespaceDriver, service: EventService, provider: FilesystemEventProvider,
+    directory: UUID, file_id: UUID,
+) -> None:
+    await namespace.delete_node(file_id, expected_revision=1)
+    request = FilesystemEventRequest(_EXIT, directory)
+    start = await service.poll(provider, _READER, request)
+    topic = f"{_EXIT.value}:{directory}"
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        [entry] = await journal.read(
+            session, stream="filesystem", topic=topic, after=0, through=await high_watermark(session), limit=1,
+        )
+        document = json.loads(entry.document)
+        parent = document["details"]["evidence"]["before"]["nodes"][1]
+        del parent["inheritance"]
+        await journal.append(session, stream="filesystem", topics=(topic,), document=json.dumps(document))
+        parent["inheritance"] = "invalid"
+        await journal.append(session, stream="filesystem", topics=(topic,), document=json.dumps(document))
+    allowed = await namespace.create_node(directory, "visible", NodeKind.FILE, _METADATA)
+    await namespace.delete_node(allowed.id, expected_revision=1)
+    page = await service.poll(provider, _READER, request, cursor=start.cursor, max_events=1)
+    assert [change.child_id for change in page.changes] == [allowed.id]
+    assert not page.has_more
+
+
 async def test_exits_without_root_proof_or_with_unreadable_survivors_are_suppressed(
     database: Database, namespace: NamespaceDriver, service: EventService, provider: FilesystemEventProvider,
     directory: UUID,
@@ -488,7 +563,7 @@ async def test_exits_without_root_proof_or_with_unreadable_survivors_are_suppres
     assert isinstance(root_id, UUID)
     start = await service.poll(provider, _READER, request)
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        for child_id, former_root in ((uuid4(), None), (uuid4(), private.id), (hidden.id, root_id)):
+        for child_id, former_root in ((uuid4(), None), (uuid4(), root_id), (uuid4(), private.id), (hidden.id, root_id)):
             await append_change(session, Change(0, uuid4(), datetime.now(UTC), _EXIT, directory, None, child_id, former_root))
     page = await service.poll(provider, _READER, request, cursor=start.cursor, max_events=1)
     assert not page.changes and not page.has_more and not page.truncated

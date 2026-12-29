@@ -1,7 +1,7 @@
 import { HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import type { NodeSharingApi } from '../api';
 import type { NodeSummary } from '../domain/schemas';
-import { nodeAccessSchema, nodeAccessWriteSchema, replaceAccessSchema, sharingRecipientSchema, sharingRecipientSearchSchema, sharingRecipientSearchResultSchema, sharingRecipientTypeSchema, type SharingRecipientType, type NodeAccess, type ReplaceAccess, type SharingRecipient, type SharingRecipientSearchResult } from '../domain/sharing';
+import { nodeAccessSchema, savedAccessSchema, setInheritanceSchema, type SetInheritance, replaceAccessSchema, sharingRecipientSchema, sharingRecipientSearchSchema, sharingRecipientSearchResultSchema, sharingRecipientTypeSchema, type SharingRecipientType, type NodeAccess, type ReplaceAccess, type SharingRecipient, type SharingRecipientSearchResult } from '../domain/sharing';
 
 export class InMemoryNodeSharing implements NodeSharingApi {
   private readonly access = new Map<string, NodeAccess>();
@@ -41,6 +41,17 @@ export class InMemoryNodeSharing implements NodeSharingApi {
 
   private normalizeSearchText(value: string): string { return value.trim().replace(/\s+/g, ' ').toLowerCase(); }
 
+  setInheritance = async (id: string, revision: string, body: SetInheritance): Promise<NodeAccess> => {
+    const current = await this.inspectAccess(id);
+    if (!current.can_edit_inheritance || current.inheritance === null) throw new HttpError(403, 'Forbidden', {});
+    if (revision !== current.revision) throw new HttpError(412, 'Conflict', {});
+    const { inheritance } = setInheritanceSchema.parse(body);
+    if (inheritance === current.inheritance) return current;
+    const updated = nodeAccessSchema.parse({ ...current, inheritance, revision: current.revision + '-next' });
+    this.access.set(id, updated);
+    return updated;
+  };
+
   replaceAccess = async (id: string, revision: string, body: ReplaceAccess, recipientType: SharingRecipientType): Promise<NodeAccess> => {
     sharingRecipientTypeSchema.parse(recipientType);
     const current = await this.inspectAccess(id);
@@ -54,7 +65,7 @@ export class InMemoryNodeSharing implements NodeSharingApi {
     });
     const result = nodeAccessSchema.parse({ ...current, grants: [...current.grants.filter((grant) => grant.recipient.type !== recipientType), ...grants], revision: current.revision + '-next' });
     this.access.set(id, result);
-    return nodeAccessWriteSchema.transform(({ node_id, revision, grants, blocked_recipients }) => ({ node_id, revision, grants, blocked_recipients })).parse({
+    return savedAccessSchema.parse({
       ...await this.inspectAccess(id, recipientType),
       visible_to: this.visibility(id)
     });

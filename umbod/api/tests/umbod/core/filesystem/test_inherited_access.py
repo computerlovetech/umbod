@@ -93,7 +93,7 @@ async def test_guest_move_replaces_outer_inheritance_and_can_lose_discovery(
     assert not updated.permissions.can_read
     assert updated.permissions.can_write == destination_recursive
     assert updated.permissions.can_share == preserve_direct
-    assert updated.visible_to.type == ("namespace" if updated.permissions.can_discover else "restricted")
+    assert updated.visible_to.type == "restricted"
     if not updated.permissions.can_discover:
         with pytest.raises(PermissionDenied):
             await AccessMetadataService(VerifiedIdentityResolver(), context.transactions).enrich_nodes(actor, [updated])

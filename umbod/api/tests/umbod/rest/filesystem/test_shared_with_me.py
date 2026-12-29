@@ -68,7 +68,7 @@ def test_direct_share_hides_private_parent_and_namespace_location(sharing_http: 
     assert response.headers["cache-control"] == "no-store"
     assert client.get(f"{BASE}/nodes/{parent_id}", headers=BOB).status_code == 403
     direct = client.get(f"{BASE}/nodes/{node_id}", headers=BOB).json()
-    assert direct["parent_id"] == parent_id
+    assert direct["parent_id"] == {}
     assert direct["visible_to"]["type"] == "namespace"
     assert response.json() == {"nodes": [{**direct, "parent_id": {}, "visible_to": {"type": "restricted"}}]}
     assert parent_id not in response.text
@@ -130,6 +130,7 @@ def test_share_in_inaccessible_shared_namespace_hides_its_location(sharing_http:
     assert root_id not in response.text
     assert str(namespace.id) not in response.text
     assert namespace.name not in response.text
+    assert client.get(f"{BASE}/nodes/{node_id}", headers=BOB).json() == node
 
 
 def test_candidates_require_matching_principal_and_effective_discover(sharing_http: SeededFilesystemHttp) -> None:

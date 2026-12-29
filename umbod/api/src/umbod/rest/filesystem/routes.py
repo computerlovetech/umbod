@@ -25,7 +25,7 @@ from .deletion import router as deletion_router
 from .metadata import router as metadata_router
 from .downloads import DOWNLOAD_RESPONSES, download_response
 from .errors import filesystem_errors
-from .models import ChildrenResponse, CreateNodeRequest
+from .models import ChildrenResponse, CreateDirectoryRequest, CreatedDirectory
 from .uploads import router as uploads_router
 from .sharing import router as sharing_router
 
@@ -150,13 +150,16 @@ async def get_content(
     return await download_response(download)
 
 
-@router.post("/nodes/{parent_id}/directories", response_model=CallerNodeSummary, status_code=201)
+@router.post("/nodes/{parent_id}/directories", response_model=CreatedDirectory, status_code=201)
 async def create_directory(
-    parent_id: UUID, body: CreateNodeRequest, caller: Caller, creation: Creation, access: Access,
-) -> CallerNodeSummary:
+    parent_id: UUID, body: CreateDirectoryRequest, caller: Caller, creation: Creation, access: Access,
+) -> CreatedDirectory:
     with filesystem_errors():
-        node = await creation.create_directory(caller, parent_id, body.name, body.metadata.to_core_metadata())
-        return (await access.enrich_nodes(caller, [node]))[0]
+        node = await creation.create_directory_with_inheritance(
+            caller, parent_id, body.name, body.metadata.to_core_metadata(), body.inheritance,
+        )
+        created = (await access.enrich_nodes(caller, [node]))[0]
+        return CreatedDirectory(**created.model_dump(), inheritance=body.inheritance)
 
 
 @router.post("/home", response_model=CallerNodeSummary)

@@ -29,7 +29,7 @@ OPERATIONS = [
     ("GET", "/nodes/{id}/children", "list_children"),
     ("GET", "/nodes/{id}/breadcrumbs", "get_breadcrumbs"),
     ("POST", "/nodes/{id}/uploads", "begin_transfer"),
-    ("POST", "/nodes/{id}/directories", "create_directory"),
+    ("POST", "/nodes/{id}/directories", "create_directory_with_inheritance"),
 ]
 
 
@@ -37,7 +37,7 @@ def override_filesystem_service(http: FilesystemHttp, operation: str) -> Mock:
     services = {
         "browse_node": (deps.get_filesystem_explorer, FilesystemBrowser),
         "begin_transfer": (deps.get_filesystem_uploads, UploadService),
-        "create_directory": (deps.get_filesystem_creation, FilesystemCreation),
+        "create_directory_with_inheritance": (deps.get_filesystem_creation, FilesystemCreation),
     }
     dependency, interface = services.get(operation, (deps.get_filesystem_browsing, FilesystemBrowsing))
     service = create_autospec(interface, instance=True)

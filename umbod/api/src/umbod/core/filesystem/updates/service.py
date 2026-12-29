@@ -2,13 +2,13 @@ from umbod.core.callers import CallerSnapshot
 
 from ..authorization import (
     FilesystemIdentityResolver, PermissionDenied, ResolvedIdentity, UnresolvedIdentity,
-    allows_resolved,
 )
+from ..authorization.service import resolved_authority
 from ..access import CallerNodeSummary
 from ..access.service import project_mutation_result_access
 from ..browsing import summary
-from ..errors import RootMutation, WrongNodeKind
-from ..models import Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, Permission, RootParent, UnchangedContentType
+from ..errors import InvalidMove, RootMutation, WrongNodeKind
+from ..models import DirectoryInheritance, Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, Permission, RootParent, UnchangedContentType
 from ..transactions import FilesystemSession, FilesystemTransactions
 from .models import NodePatch, Unchanged
 
@@ -28,12 +28,11 @@ class NodeUpdateService:
 
     async def _require_write(
         self, session: FilesystemSession, identity: ResolvedIdentity, node_id: NodeId,
-    ) -> None:
-        for permission in (Permission.DISCOVER, Permission.WRITE):
-            if not await allows_resolved(
-                identity, node_id, permission, session.namespace, session.access_control,
-            ):
-                raise PermissionDenied()
+    ) -> NodeId:
+        authority = await resolved_authority(identity, node_id, session.namespace, session.access_control)
+        if authority is None or not {Permission.DISCOVER, Permission.WRITE}.issubset(authority.permissions):
+            raise PermissionDenied()
+        return authority.zone
 
     async def check_update_eligibility(self, snapshot: CallerSnapshot, node_id: NodeId) -> None:
         identity = await self._identity(snapshot)
@@ -45,12 +44,29 @@ class NodeUpdateService:
     ) -> None:
         if isinstance(node.parent_id, RootParent):
             raise RootMutation()
-        await self._require_write(session, identity, node.parent_id)
-        await self._require_write(session, identity, destination)
+        source_zone = await self._require_write(session, identity, node.parent_id)
+        destination_zone = await self._require_write(session, identity, destination)
         source = await session.namespace.get_node(node.parent_id)
         target = await session.namespace.get_node(destination)
         if source.kind != NodeKind.DIRECTORY or target.kind != NodeKind.DIRECTORY:
             raise WrongNodeKind()
+        if destination == node.parent_id:
+            return
+        if source_zone != destination_zone:
+            raise InvalidMove()
+        if node.kind == NodeKind.DIRECTORY:
+            await self._require_movable_tree(session, node.id)
+
+    async def _require_movable_tree(self, session: FilesystemSession, node_id: NodeId) -> None:
+        pending = [node_id]
+        visited: set[NodeId] = set()
+        while pending:
+            current_id = pending.pop()
+            if current_id in visited or await session.access_control.get_inheritance(current_id) is not DirectoryInheritance.INHERIT:
+                raise InvalidMove()
+            visited.add(current_id)
+            children = await session.namespace.list_children(current_id)
+            pending.extend(child.id for child in children if child.kind == NodeKind.DIRECTORY)
 
     def _metadata(self, node: Node, patch: NodePatch) -> NodeMetadata:
         if isinstance(patch.metadata, Unchanged):

@@ -1,5 +1,5 @@
 from datetime import timezone
-from typing import Self, cast
+from typing import Literal, Self, cast
 
 from pydantic import ConfigDict, model_validator
 
@@ -15,7 +15,7 @@ from umbod.core.persistence import (
     TableIdentity,
     TextCodec,
 )
-from ..models import AccessGrant, EmptyContent, Node, NodeKind, Ownership, RootParent
+from ..models import AccessGrant, DirectoryInheritance, EmptyContent, Node, NodeKind, Ownership, RootParent
 from ..namespace import ROOT_ID, valid_name
 
 
@@ -69,6 +69,10 @@ class OwnershipRecord(NodeKey):
         if self.node_id != str(self.payload.node_id):
             raise ValueError("Ownership index mismatch")
         return self
+
+
+class BoundaryRecord(NodeKey):
+    inheritance: Literal[DirectoryInheritance.INDEPENDENT]
 
 
 class GrantKey(NodeKey):
@@ -127,6 +131,17 @@ OWNER_TABLE = Table(
         cast(tuple[Field[OwnershipRecord, object], ...], (OWNER_NODE, OWNER_PAYLOAD)),
     ),
     KeyCodec(NodeKey, cast(tuple[Field[OwnershipRecord, object], ...], (OWNER_NODE,))),
+)
+BOUNDARY_IDENTITY = TableIdentity("filesystem_directory_boundaries")
+BOUNDARY_NODE = Field[BoundaryRecord, str](BOUNDARY_IDENTITY, "node_id", TextCodec())
+BOUNDARY_MODE = Field[BoundaryRecord, str](BOUNDARY_IDENTITY, "inheritance", TextCodec())
+BOUNDARY_TABLE = Table(
+    BOUNDARY_IDENTITY,
+    RowCodec(
+        BoundaryRecord,
+        cast(tuple[Field[BoundaryRecord, object], ...], (BOUNDARY_NODE, BOUNDARY_MODE)),
+    ),
+    KeyCodec(NodeKey, cast(tuple[Field[BoundaryRecord, object], ...], (BOUNDARY_NODE,))),
 )
 GRANT_IDENTITY = TableIdentity("filesystem_grants")
 GRANT_NODE = Field[GrantRecord, str](GRANT_IDENTITY, "node_id", TextCodec())

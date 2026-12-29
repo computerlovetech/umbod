@@ -47,7 +47,8 @@ async def test_configured_issuer_is_exact_and_independent_of_caller_issuer(conte
     grants = await context.policies.list_grants(context.node.id)
     assert grants[0].principal == Principal(type=PrincipalType.GROUP, issuer=" Exact Issuer ", id=" Team ")
     exact = snapshot("bob", " Exact Issuer ", (" Team ",))
-    assert await service.inspect(exact, context.node.id, GROUP_SCOPE) == saved
+    assert saved.can_edit_inheritance
+    assert await service.inspect(exact, context.node.id, GROUP_SCOPE) == saved.model_copy(update={"can_edit_inheritance": False})
     for actor in (snapshot("bob", "Exact Issuer", (" Team ",)), snapshot("bob", " Exact Issuer ", ("Team",))):
         with pytest.raises(PermissionDenied):
             await service.inspect(actor, context.node.id, GROUP_SCOPE)

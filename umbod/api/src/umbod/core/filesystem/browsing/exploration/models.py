@@ -83,6 +83,7 @@ class BrowseScope(ExplorationModel):
     ownerships: tuple[Ownership, ...]
     grants: tuple[AuthorizationGrant, ...]
     namespaces: tuple[NamespacePolicy, ...]
+    independent_ids: frozenset[NodeId] = frozenset()
 
 
 class TreeEntry(ExplorationModel):

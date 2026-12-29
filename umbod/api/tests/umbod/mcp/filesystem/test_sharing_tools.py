@@ -163,7 +163,7 @@ async def test_invalid_arguments_rejected_before_caller_capture(
 ) -> None:
     patches = (
         {"node_id": "invalid"}, {"node_id": None},
-        *[{field: "SECRET"} for field in ("caller", "owner", "issuer", "recursive", "revision", "principal")],
+        *[{field: "SECRET"} for field in ("caller", "owner", "issuer", "recursive", "revision", "principal", "inheritance")],
     )
     async with Client(sharing_validation_mcp.server) as client:
         for patch in patches:

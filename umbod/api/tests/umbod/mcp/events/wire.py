@@ -16,9 +16,10 @@ from key_value.aio.protocols import AsyncKeyValue
 
 from tests.umbod.mcp.test_http_transport import HEADERS, INITIALIZE, rpc_result
 from umbod.config import AppConfig, OperatorSettings, build_app_config
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.persistence import PersistenceRuntime
-from umbod.infrastructure import ServerCompatibility
+from umbod.infrastructure import ServerCompatibility, create_filesystem_namespace_management
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
@@ -38,6 +39,14 @@ GROUP = "internal"
 CLAIM = "permission_groups"
 ISSUER = "https://login.microsoftonline.com/tenant/v2.0"
 DELIVERY_INTERVAL = 0.05
+
+
+async def shared_directory(persistence: PersistenceRuntime) -> str:
+    management = create_filesystem_namespace_management(database=persistence.database, issuer=ISSUER)
+    namespace = await management.create(CreateSharedNamespace(
+        name="Shared", groups=[NamespaceGroupAccess(group_id=GROUP, access="read_write")],
+    ))
+    return str(namespace.root_node_id)
 
 
 @pytest.fixture

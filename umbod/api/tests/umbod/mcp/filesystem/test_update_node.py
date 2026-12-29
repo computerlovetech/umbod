@@ -86,7 +86,9 @@ async def test_node_update_schema_description_browsing_and_clearing(
         assert descriptor.annotations.idempotent_hint is False
         assert descriptor.annotations.open_world_hint is False
         assert "Moves must stay within the same namespace" in descriptor.description
-        assert "preserve its baseline policy and direct item grants" in descriptor.description
+        assert "same namespace and permission boundary" in descriptor.description
+        assert "Independent directories and their ancestors cannot be moved" in descriptor.description
+        assert "Direct grants are preserved" in descriptor.description
         assert "recursive folder access" in descriptor.description
         assert "can_discover=false" in descriptor.description
         arguments = {

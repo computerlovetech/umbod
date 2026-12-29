@@ -34,7 +34,7 @@ class FilesystemUpdateNodeTool(Tool):
                 "Provide at least one of name, parent_id or metadata; empty updates are invalid. "
                 "Omitted fields and bytes are preserved. Requires discover and write on the item; "
                 "moving also requires discover and write on both current and destination directories. "
-                "Moves must stay within the same namespace and preserve its baseline policy and direct item grants. "
+                "Moves must stay within the same namespace and permission boundary. Independent directories and their ancestors cannot be moved. Direct grants are preserved. "
                 "Before moving, warn that recursive folder access follows the destination and may change the audience. "
                 "Namespace root metadata may change, but roots cannot be renamed or moved. "
                 "An empty attributes.description clears the description. Returns file resource links when discover access remains. "

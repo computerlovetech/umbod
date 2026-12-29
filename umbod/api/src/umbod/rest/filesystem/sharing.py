@@ -1,15 +1,16 @@
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import ConfigDict, ValidationError
+from pydantic import ConfigDict, ValidationError, field_serializer
 
 from umbod.proxies import Model
 from umbod.core.callers import CallerSnapshot
 from umbod.core.identity_directory.user_models import SearchText
+from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.filesystem.sharing import (
-    FilesystemSharing, NodePolicyView, ReplaceNodePolicy,
+    FilesystemSharing, NodePolicyView, ReplaceNodePolicy, SetDirectoryInheritance,
     ShareNodePolicy, SharingRecipientSearchQuery, SharingRecipientSearchResult,
     SharingRecipientType, SharingScope,
 )
@@ -31,7 +32,31 @@ RECIPIENT_QUERY = {
 }
 
 
-class NodePolicyWriteView(NodePolicyView):
+SHARING_REVISION_HEADER = {
+    "name": "If-Match", "in": "header", "required": True,
+    "schema": {"type": "string"},
+    "description": "One strong quoted opaque whole-policy revision, not a node content revision.",
+}
+SHARING_WRITE_RESPONSES = {
+    403: {"description": "Missing, undiscoverable or unauthorized node."},
+    412: {"description": "Sharing revision no longer matches If-Match."},
+    428: {"description": "If-Match is required."},
+}
+
+
+class SetDirectoryInheritanceRequest(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    inheritance: DirectoryInheritance
+
+
+class NodePolicyResponse(NodePolicyView):
+    @field_serializer("inheritance", when_used="json")
+    def serialize_inheritance(self, value: DirectoryInheritance | Literal["ineligible"]) -> DirectoryInheritance | None:
+        return value if isinstance(value, DirectoryInheritance) else None
+
+
+class NodePolicyWriteView(NodePolicyResponse):
     visible_to: Visibility
 
 
@@ -95,7 +120,7 @@ async def search_recipients(
 
 
 @router.get(
-    "/nodes/{node_id}/access", response_model=NodePolicyView,
+    "/nodes/{node_id}/access", response_model=NodePolicyResponse,
     openapi_extra={"parameters": [{
         **RECIPIENT_QUERY, "required": False,
         "description": "Filter the access view by recipient type; omitted returns both types.",
@@ -104,11 +129,11 @@ async def search_recipients(
 async def inspect_access(
     node_id: UUID, caller: Caller, sharing: Sharing, response: Response,
     scope: Annotated[SharingScope, Depends(sharing_scope)],
-) -> NodePolicyView:
+) -> NodePolicyResponse:
     with filesystem_errors():
         view = await sharing.inspect(caller, node_id, scope)
     response.headers["ETag"] = f'"{view.revision}"'
-    return view
+    return NodePolicyResponse(**view.model_dump())
 
 
 @router.put(
@@ -116,16 +141,8 @@ async def inspect_access(
     openapi_extra={"parameters": [{
         **RECIPIENT_QUERY, "required": True,
         "description": "Replace only this recipient type; preserve all other and protected grants.",
-    }, {
-        "name": "If-Match", "in": "header", "required": True,
-        "schema": {"type": "string"},
-        "description": "One strong quoted opaque whole-policy revision, not a node content revision.",
-    }]},
-    responses={
-        403: {"description": "Missing, undiscoverable or unauthorized node."},
-        412: {"description": "Sharing revision no longer matches If-Match."},
-        428: {"description": "If-Match is required."},
-    },
+    }, SHARING_REVISION_HEADER]},
+    responses=SHARING_WRITE_RESPONSES,
 )
 async def replace_access(
     node_id: UUID, body: ReplaceNodeAccessRequest, caller: Caller, sharing: Sharing,
@@ -144,11 +161,34 @@ async def replace_access(
         }]) from None
     with filesystem_errors():
         view = await sharing.replace(caller, node_id, command)
-        try:
-            node = await browsing.get_node(caller, node_id)
-            visible_to = (await access.enrich_nodes(caller, [node]))[0].visible_to
-        except PermissionDenied:
-            visible_to = RestrictedVisibility(type="restricted")
-        view = NodePolicyWriteView(**view.model_dump(), visible_to=visible_to)
+        return await _write_response(view, caller, response, access, browsing)
+
+
+@router.put(
+    "/nodes/{node_id}/access/inheritance", response_model=NodePolicyWriteView,
+    openapi_extra={"parameters": [SHARING_REVISION_HEADER]},
+    responses=SHARING_WRITE_RESPONSES,
+)
+async def set_directory_inheritance(
+    node_id: UUID, body: SetDirectoryInheritanceRequest, caller: Caller, sharing: Sharing,
+    response: Response, revision: Annotated[str, Depends(expected_sharing_revision)],
+    access: Access, browsing: Annotated[FilesystemBrowsing, Depends(get_filesystem_browsing)],
+) -> NodePolicyWriteView:
+    with filesystem_errors():
+        view = await sharing.set_inheritance(caller, node_id, SetDirectoryInheritance(
+            expected_revision=revision, inheritance=body.inheritance,
+        ))
+        return await _write_response(view, caller, response, access, browsing)
+
+
+async def _write_response(
+    view: NodePolicyView, caller: CallerSnapshot, response: Response,
+    access: Access, browsing: FilesystemBrowsing,
+) -> NodePolicyWriteView:
+    try:
+        node = await browsing.get_node(caller, view.node_id)
+        visible_to = (await access.enrich_nodes(caller, [node]))[0].visible_to
+    except PermissionDenied:
+        visible_to = RestrictedVisibility(type="restricted")
     response.headers["ETag"] = f'"{view.revision}"'
-    return view
+    return NodePolicyWriteView(**view.model_dump(), visible_to=visible_to)

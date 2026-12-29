@@ -4,7 +4,7 @@ from pydantic import ConfigDict, Field
 
 from umbod.proxies import Model
 from umbod.core.filesystem.access import CallerNodeSummary
-from umbod.core.filesystem.models import NodeMetadata
+from umbod.core.filesystem.models import DirectoryInheritance, NodeMetadata
 from umbod.core.filesystem.sharing import SharingGrantSummary
 
 
@@ -38,6 +38,10 @@ class FilesystemNodeSummary(FilesystemViewNodeSummary):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     sharing: SharingMetadata
+
+
+class FilesystemCreatedDirectory(FilesystemNodeSummary):
+    inheritance: DirectoryInheritance
 
 
 class FilesystemNodeMetadata(NodeMetadata):

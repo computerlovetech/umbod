@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { nodeIdSchema, nodeVisibilitySchema } from './schemas';
+import { inheritanceSchema, nodeIdSchema, nodeVisibilitySchema } from './schemas';
 
 export const sharingRevisionSchema = z.string().regex(/^[\x21\x23-\x2b\x2d-\x7e]+$/);
 const sharingPermissionSchema = z.enum(['discover', 'read', 'write', 'delete', 'share']);
@@ -17,8 +17,12 @@ export const sharingRecipientSchema = z.discriminatedUnion('type', [
 const outboundGrantSchema = z.strictObject({ recipient: sharingRecipientTargetSchema, permissions: permissionsSchema, recursive: z.boolean() });
 const inboundGrantSchema = z.strictObject({ recipient: sharingRecipientSchema, permissions: permissionsSchema, recursive: z.boolean() });
 export const replaceAccessSchema = z.strictObject({ grants: z.array(outboundGrantSchema) }).refine((body) => new Set(body.grants.map(({ recipient }) => JSON.stringify(recipient))).size === body.grants.length);
-export const nodeAccessSchema = z.strictObject({ node_id: nodeIdSchema, revision: sharingRevisionSchema, grants: z.array(inboundGrantSchema), blocked_recipients: z.array(sharingRecipientTargetSchema) });
+export const setInheritanceSchema = z.strictObject({ inheritance: inheritanceSchema });
+export type SetInheritance = z.infer<typeof setInheritanceSchema>;
+export const nodeAccessSchema = z.strictObject({ inheritance: inheritanceSchema.nullable(), can_edit_inheritance: z.boolean(), node_id: nodeIdSchema, revision: sharingRevisionSchema, grants: z.array(inboundGrantSchema), blocked_recipients: z.array(sharingRecipientTargetSchema) });
 export const nodeAccessWriteSchema = nodeAccessSchema.extend({ visible_to: nodeVisibilitySchema });
+export const savedAccessSchema = nodeAccessWriteSchema.transform(({ node_id, revision, grants, blocked_recipients, inheritance, can_edit_inheritance }) =>
+  ({ node_id, revision, grants, blocked_recipients, inheritance, can_edit_inheritance }));
 export type NodeAccessWrite = z.infer<typeof nodeAccessWriteSchema>;
 export type SharingRecipientType = z.infer<typeof sharingRecipientTypeSchema>;
 const sharingRecipientSearchQuerySchema = z.string().trim().min(1).max(200);

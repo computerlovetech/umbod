@@ -64,7 +64,7 @@ from umbod.core.skills.snapshot_schema import (
 from umbod.core.system_settings.schema import SYSTEM_SETTINGS_TABLE
 from umbod.core.usage.schema import USAGE_TABLES
 from .group_reconciliation import reconcile_group_catalogue
-from umbod.core.filesystem.stores.schema import NODE_TABLE, OWNER_TABLE, GRANT_TABLE
+from umbod.core.filesystem.stores.schema import BOUNDARY_TABLE, NODE_TABLE, OWNER_TABLE, GRANT_TABLE
 from umbod.core.filesystem.stores.uploads import UPLOAD_TABLE
 from umbod.core.filesystem.stores.homes import HOME_TABLE
 from umbod.core.filesystem.stores.namespaces import NAMESPACE_TABLE, adopt_existing_homes
@@ -136,6 +136,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     FENCE,
     INSTALLATIONS,
     WEBHOOK_TABLE,
+    BOUNDARY_TABLE,
 )
 
 def validate_application_columns(columns: set[tuple[str, str]]) -> None:

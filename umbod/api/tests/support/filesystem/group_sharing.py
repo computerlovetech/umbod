@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from umbod.core.groups.models import Group
-from umbod.core.filesystem.models import NoOwnership
+from umbod.core.filesystem.models import DirectoryInheritance, NoOwnership
 from umbod.core.filesystem.namespace import ROOT_ID, initial_root
 from umbod.core.filesystem.namespaces import NamespacePolicy
 from umbod.core.identity_directory.ports import ObservedUserDirectory
@@ -66,10 +66,17 @@ class SharingNamespace:
 class SharingPolicies:
     def __init__(self, ownership: Ownership, grants: tuple[AccessGrant, ...]) -> None:
         self.owners = {ownership.node_id: ownership}
+        self.inheritance: dict[NodeId, DirectoryInheritance] = {}
         self.grants = {(grant.node_id, grant.principal): grant for grant in grants}
 
     async def list_namespace_policies(self) -> list[NamespacePolicy]:
         return [sharing_namespace_policy()]
+
+    async def get_inheritance(self, node_id: NodeId) -> DirectoryInheritance:
+        return self.inheritance.get(node_id, DirectoryInheritance.INHERIT)
+
+    async def set_inheritance(self, node_id: NodeId, inheritance: DirectoryInheritance) -> None:
+        self.inheritance[node_id] = inheritance
 
     async def find_owner(self, node_id: NodeId) -> Ownership | NoOwnership:
         return self.owners.get(node_id, NoOwnership())
@@ -97,6 +104,7 @@ class SharingPolicies:
 
     async def clear_node(self, node_id: NodeId) -> None:
         self.owners.pop(node_id, None)
+        self.inheritance.pop(node_id, None)
         self.grants = {key: grant for key, grant in self.grants.items() if key[0] != node_id}
 
 
@@ -140,6 +148,7 @@ class InMemorySharingTransactions:
     async def transaction(self) -> AsyncIterator[SharingSession]:
         async with self._lock:
             previous = self.policies.grants.copy()
+            inheritance = self.policies.inheritance.copy()
             try:
                 yield InMemorySharingSession(
                     namespace=self.namespace, access_control=self.policies,
@@ -147,4 +156,5 @@ class InMemorySharingTransactions:
                 )
             except BaseException:
                 self.policies.grants = previous
+                self.policies.inheritance = inheritance
                 raise

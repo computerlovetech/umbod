@@ -28,7 +28,9 @@ describe('filesystem port', () => {
     expect((await api.filesystem.listChildren(rootId)).map((node) => node.id)).toEqual([folderId]);
     const created = await api.filesystem.createFolder(rootId, input);
     expect(created).toMatchObject({ parent_id: rootId, kind: 'directory', metadata: input.metadata });
-    expect(await api.filesystem.listChildren(rootId)).toContainEqual(created);
+    const { inheritance, ...summary } = created;
+    expect(inheritance).toBe('inherit');
+    expect(await api.filesystem.listChildren(rootId)).toContainEqual(summary);
     await expect(api.filesystem.createFolder(rootId, input)).rejects.toMatchObject({ status: 409 });
     await expect(api.filesystem.listChildren(fileId)).rejects.toMatchObject({ status: 400 });
     await expect(api.filesystem.getNode('00000000-0000-4000-8000-000000000099')).rejects.toMatchObject({ status: 404 });
@@ -196,7 +198,7 @@ describe('filesystem HTTP boundary', () => {
       .mockResolvedValueOnce(Response.json(await new InMemoryFilesApi(rootId, filesystemFixture).filesystem.browse(null)))
       .mockResolvedValueOnce(Response.json(filesystemFixture[1]))
       .mockResolvedValueOnce(Response.json({ nodes: [filesystemFixture[1]] }))
-      .mockResolvedValueOnce(Response.json(filesystemNode({ id: fileId, parent_id: rootId, name: input.name }), { status: 201 }));
+      .mockResolvedValueOnce(Response.json({ ...filesystemNode({ id: fileId, parent_id: rootId, name: input.name }), inheritance: 'inherit' }, { status: 201 }));
     const api: FilesApi = new HttpFilesApi(browserTransport({ origin: () => 'https://umbod.test', fetch: request, configuration }), () => 'https://umbod.test');
     await api.filesystem.browse(null);
     await api.filesystem.getNode(folderId);
@@ -209,6 +211,19 @@ describe('filesystem HTTP boundary', () => {
     expect(request.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET', 'GET', 'POST']);
     expect(request.mock.calls[3][1]?.body).toBe(JSON.stringify(input));
     expect(request.mock.calls[3][1]?.credentials).toBe('same-origin');
+  });
+
+  test('validates independent creation and rejects unknown or null modes', async (): Promise<void> => {
+    const response = { ...filesystemFixture[1], inheritance: 'independent' };
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(response, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ ...response, inheritance: null }, { status: 201 }));
+    const api: FilesApi = new HttpFilesApi(browserTransport({ origin: () => 'https://umbod.test', fetch: request, configuration }), () => 'https://umbod.test');
+    const body = { ...input, inheritance: 'independent' } as const;
+    expect(await api.filesystem.createFolder(rootId, body)).toEqual(response);
+    expect(request.mock.calls[0][1]?.body).toBe(JSON.stringify({ inheritance: 'independent', ...input }));
+    expect(createFolderSchema.safeParse({ ...input, inheritance: null }).success).toBe(false);
+    expect(createFolderSchema.safeParse({ ...input, inheritance: 'unknown' }).success).toBe(false);
+    await expect(api.filesystem.createFolder(rootId, body)).rejects.toMatchObject({ direction: 'inbound' });
   });
 
   test('rejects outbound data before a network call and malformed inbound nodes', async (): Promise<void> => {

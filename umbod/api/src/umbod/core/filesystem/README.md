@@ -24,7 +24,7 @@ description: "Storage-independent filesystem operations with separate authorizat
 - [namespaces/](./namespaces/README.md) — Authoritative personal and administrator-managed shared namespaces.
 - [ports.py](./ports.py) — Namespace, content and policy contracts.
 - [service.py](./service.py) — Raw filesystem coordination.
-- [sharing/](./sharing/README.md) — Individual item sharing with registered groups and observed users.
+- [sharing/](./sharing/README.md) — Item grants and owner-managed directory inheritance.
 - [stores/](./stores/README.md) — Database-neutral namespace and policy stores.
 - [transactions.py](./transactions.py) — Combined namespace and policy transactions.
 - [uploads/](./uploads/README.md) — Persisted upload lifecycle and atomic publication.

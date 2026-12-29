@@ -1,13 +1,14 @@
 from copy import deepcopy
 from functools import cache
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastmcp.tools import FunctionTool
 from fastmcp.tools.base import ToolResult
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
-from umbod.core.filesystem.models import InputName
+from umbod.core.filesystem.models import DirectoryInheritance, InputName
 from umbod.core.tool_exposure import BuiltinProvider
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import tool_result_is_error
@@ -21,7 +22,7 @@ from umbod.mcp.responses.progress import operation_completed
 
 from .errors import filesystem_operation
 from .nodes.links import file_link_result
-from .nodes.models import FilesystemChildren, FilesystemNodeMetadata, FilesystemNodeSummary
+from .nodes.models import FilesystemChildren, FilesystemCreatedDirectory, FilesystemNodeMetadata, FilesystemNodeSummary
 from .ports import FilesystemCallerCapture, FilesystemServiceFactory
 from .deletion.ports import FilesystemDeletionApproval
 from .nodes.enrichment import enrich_nodes
@@ -89,19 +90,32 @@ def register_filesystem_tools(
             return file_link_result(result, [result], result.model_dump_json(), services.read_max_bytes())
 
     async def create_filesystem_directory(
-        parent_id: UUID, name: InputName, metadata: FilesystemNodeMetadata
-    ) -> FilesystemNodeSummary:
+        parent_id: UUID, name: InputName, metadata: FilesystemNodeMetadata,
+        inheritance: Annotated[DirectoryInheritance, Field(
+            default=DirectoryInheritance.INHERIT,
+            description="Inherit parent permissions or start an independent directory in a shared namespace.",
+        )],
+    ) -> FilesystemCreatedDirectory:
         with filesystem_operation():
             snapshot = callers.capture()
-            node = await services.creation().create_directory(snapshot, parent_id, name, metadata)
+            node = await services.creation().create_directory_with_inheritance(
+                snapshot, parent_id, name, metadata, inheritance,
+            )
             operation_completed()
-            return (await enrich_nodes(services.sharing(), snapshot, [node], services.access(), services.view_url))[0]
+            summary = (await enrich_nodes(services.sharing(), snapshot, [node], services.access(), services.view_url))[0]
+            return FilesystemCreatedDirectory(**summary.model_dump(), inheritance=inheritance)
 
     for function, description, readonly, output_model in (
         (get_filesystem_node, "Get a filesystem node by UUID with an MCP resource link for files.", True, FilesystemNodeSummary),
         (list_filesystem_children, "List discoverable children with MCP resource links for files.", True, FilesystemChildren),
-        (create_filesystem_file, "Create an empty file in the selected namespace and return its MCP resource link. Shared namespace access is not private to the creator.", False, FilesystemNodeSummary),
-        (create_filesystem_directory, "Create an empty directory governed by its namespace's access policy.", False, FilesystemNodeSummary),
+        (create_filesystem_file, "Create an empty file in the selected namespace and return its MCP resource link. Access follows the parent directory; do not assume privacy.", False, FilesystemNodeSummary),
+        (
+            create_filesystem_directory,
+            "Create an empty directory. Omit inheritance or use 'inherit' to follow parent permissions. "
+            "In shared namespaces only, 'independent' stops namespace and ancestor permissions at this directory. "
+            "The creator owns it and can share it explicitly.",
+            False, FilesystemCreatedDirectory,
+        ),
     ):
         tool = FunctionTool.from_function(
             function, name=function.__name__, description=description + " view_url opens the authenticated Umbod browser view, not a public share, download, or MCP resource read.",

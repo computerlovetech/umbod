@@ -2,11 +2,11 @@ from datetime import datetime, timedelta
 from typing import Self
 from uuid import UUID
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, Field, JsonValue, model_validator
 
 from umbod.proxies import Model
 
-from ..events.models import Change, ChangeKind
+from ..events.models import Change, ChangeKind, NoEvidence, RemovalEvidence
 
 
 class FileRevision(Model):
@@ -25,6 +25,10 @@ class ManagedChild(Child):
     namespace_root_id: UUID
 
 
+class RemovedChild(ManagedChild):
+    evidence: RemovalEvidence | JsonValue = Field(union_mode="left_to_right")
+
+
 class ChangeDocument(Model):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
@@ -32,7 +36,7 @@ class ChangeDocument(Model):
     node_id: UUID
     event_id: UUID
     occurred_at: datetime
-    details: FileRevision | ManagedChild | Child
+    details: FileRevision | RemovedChild | ManagedChild | Child
 
     @model_validator(mode="after")
     def validate_change(self) -> Self:
@@ -41,6 +45,8 @@ class ChangeDocument(Model):
         file_change = self.kind in (ChangeKind.CONTENT_CHANGED, ChangeKind.METADATA_CHANGED)
         if file_change != isinstance(self.details, FileRevision):
             raise ValueError("Change kind does not match details")
+        if isinstance(self.details, RemovedChild) and self.kind != ChangeKind.CHILD_REMOVED:
+            raise ValueError("Invalid removal details")
         return self
 
     @classmethod
@@ -55,6 +61,13 @@ class ChangeDocument(Model):
                 details = Child(child_id=child_id)
             case _:
                 raise ValueError("Invalid change details")
+        if isinstance(change.removal, RemovalEvidence):
+            if not isinstance(details, ManagedChild):
+                raise ValueError("Invalid removal details")
+            details = RemovedChild(
+                child_id=details.child_id, namespace_root_id=details.namespace_root_id,
+                evidence=change.removal,
+            )
         return cls(
             kind=change.kind,
             node_id=change.node_id,
@@ -73,6 +86,10 @@ class ChangeDocument(Model):
             occurred_at=self.occurred_at,
             kind=self.kind,
             node_id=self.node_id,
+            removal=(
+                details.evidence if isinstance(details, RemovedChild) and isinstance(details.evidence, RemovalEvidence)
+                else NoEvidence()
+            ),
             revision=details.revision if isinstance(details, FileRevision) else None,
             child_id=details.child_id if isinstance(details, Child) else None,
             namespace_root_id=details.namespace_root_id if isinstance(details, ManagedChild) else None,

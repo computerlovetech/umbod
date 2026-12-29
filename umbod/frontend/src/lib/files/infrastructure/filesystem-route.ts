@@ -3,7 +3,7 @@ import { HttpError, SchemaValidationError, type Transport } from '#lib/admin/inf
 import { filesystemNamespacesSchema, type FilesystemNamespace } from '../domain/schemas';
 import { UploadPhaseError } from '../errors';
 import type { FilesystemApi, UploadTransferPort } from '../api';
-import { browseResultSchema, type BrowseResult, updateDescriptionSchema, updateNodeSchema, type UpdateNode, nodeCapabilitiesSchema, type UpdateDescription, breadcrumbsSchema, type Breadcrumbs, fileRevisionSchema, childrenSchema, createFolderSchema, fileUploadSchema, nodeIdSchema, nodeSummarySchema, beginUploadSchema, uploadSessionSchema, type BeginUpload, type UploadSession, type CreateFolder, type FileUpload, type NodeSummary } from '../domain/schemas';
+import { browseResultSchema, type BrowseResult, updateDescriptionSchema, updateNodeSchema, type UpdateNode, nodeCapabilitiesSchema, type UpdateDescription, breadcrumbsSchema, type Breadcrumbs, fileRevisionSchema, childrenSchema, createFolderSchema, createdFolderSchema, type CreatedFolder, fileUploadSchema, nodeIdSchema, nodeSummarySchema, beginUploadSchema, uploadSessionSchema, type BeginUpload, type UploadSession, type CreateFolder, type FileUpload, type NodeSummary } from '../domain/schemas';
 
 export class FilesystemRoute implements FilesystemApi {
   constructor(private readonly transport: Transport, private readonly transfer: UploadTransferPort) {}
@@ -53,10 +53,10 @@ export class FilesystemRoute implements FilesystemApi {
     return requestPage(this.transport, this.nodePath(parent.data) + '/children', nodeSummarySchema, request, signal);
   };
 
-  createFolder = (parentId: string, input: CreateFolder): Promise<NodeSummary> =>
+  createFolder = (parentId: string, input: CreateFolder): Promise<CreatedFolder> =>
     this.transport.request({
       method: 'POST', path: this.nodePath(parentId) + '/directories',
-      body: input, inputSchema: createFolderSchema, outputSchema: nodeSummarySchema
+      body: input, inputSchema: createFolderSchema, outputSchema: createdFolderSchema
     });
 
   checkUpdateEligibility = (id: string, signal?: AbortSignal): Promise<void> =>

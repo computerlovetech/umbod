@@ -1,5 +1,5 @@
 import type { CollectionPage, PageRequest } from '#lib/collection-page.js';
-import type { BrowseResult, UpdateNode, UpdateDescription, Breadcrumbs, CreateFolder, FileUpload, NodeSummary, BeginUpload, UploadSession, UploadTransfer } from './domain/schemas';
+import type { BrowseResult, UpdateNode, UpdateDescription, Breadcrumbs, CreatedFolder, CreateFolder, FileUpload, NodeSummary, BeginUpload, UploadSession, UploadTransfer } from './domain/schemas';
 
 export interface FilesystemApi {
   listNamespaces(signal?: AbortSignal): Promise<import('./domain/schemas').FilesystemNamespace[]>;
@@ -11,7 +11,7 @@ export interface FilesystemApi {
   getBreadcrumbs(id: string, signal?: AbortSignal): Promise<Breadcrumbs>;
   listChildren(parentId: string, signal?: AbortSignal): Promise<NodeSummary[]>;
   listChildrenPage(parentId: string, request: PageRequest, signal?: AbortSignal): Promise<CollectionPage<NodeSummary>>;
-  createFolder(parentId: string, input: CreateFolder): Promise<NodeSummary>;
+  createFolder(parentId: string, input: CreateFolder): Promise<CreatedFolder>;
   checkUpdateEligibility(id: string, signal?: AbortSignal): Promise<void>;
   updateNode(id: string, revision: number, input: UpdateNode): Promise<NodeSummary>;
   checkDescriptionEligibility(id: string, signal?: AbortSignal): Promise<void>;
@@ -30,6 +30,7 @@ export interface UploadTransferPort {
 
 export interface NodeSharingApi {
   inspectAccess(id: string, recipientType?: import('./domain/sharing').SharingRecipientType, signal?: AbortSignal): Promise<import('./domain/sharing').NodeAccess>;
+  setInheritance(id: string, revision: string, body: import('./domain/sharing').SetInheritance): Promise<import('./domain/sharing').NodeAccess>;
   replaceAccess(id: string, revision: string, body: import('./domain/sharing').ReplaceAccess, recipientType: import('./domain/sharing').SharingRecipientType): Promise<import('./domain/sharing').NodeAccess>;
   searchRecipients(id: string, query: string, recipientType?: import('./domain/sharing').SharingRecipientType, signal?: AbortSignal): Promise<import('./domain/sharing').SharingRecipientSearchResult>;
 }

@@ -26,6 +26,7 @@ from umbod.infrastructure.persistence.sqlite.schema_preparation import (
     V6_CONNECTOR_DELETION_REVIEWS,
     V8_INSTALLED_CONNECTORS,
     V11_WEBHOOKS,
+    V12_BOUNDARIES,
     SQLiteCurrentSchemaPreparation,
     sqlite_migrations,
 )
@@ -48,7 +49,7 @@ def test_migrations_match_compiled_application_tables_except_sqlite_specific_def
     reviews = V6_CONNECTOR_DELETION_REVIEWS.replace(
         "connector_deletion_reviews", "administrator_action_reviews"
     ).replace("connector_id", "target_key")
-    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, reviews, *V8_INSTALLED_CONNECTORS, V11_WEBHOOKS}
+    statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, reviews, *V8_INSTALLED_CONNECTORS, V11_WEBHOOKS, V12_BOUNDARIES}
     grants = next(statement for statement in statements if '"mcp_group_capability_permissions"' in statement)
     statements.remove(grants)
     statements.add(grants.replace('PRIMARY KEY', '"grant_id" TEXT NOT NULL, PRIMARY KEY'))

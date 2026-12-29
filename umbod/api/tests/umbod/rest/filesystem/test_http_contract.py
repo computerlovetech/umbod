@@ -97,6 +97,7 @@ def test_personal_namespace_creation_and_private_children(filesystem_http: Files
     assert response.status_code == 201
     child = response.json()
     assert child["kind"] == "directory"
+    assert child.pop("inheritance") == "inherit"
     assert set(child) == {"id", "parent_id", "name", "kind", "metadata", "created_at", "updated_at", "revision", "permissions", "visible_to"}
     assert child["metadata"] == METADATA
     assert client.get(f"{BASE}/nodes/{child['id']}").json() == child

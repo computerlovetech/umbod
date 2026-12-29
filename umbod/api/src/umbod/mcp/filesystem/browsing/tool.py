@@ -58,7 +58,7 @@ class FilesystemBrowseTool(Tool):
                 "Inspect permissions.can_write and visible_to, begin an original-byte upload, transfer and complete it, "
                 "then report the receipt and visibility. Never invent paths, UUIDs or hashes. "
                 "Use targetless operation namespaces to list your personal namespace and accessible shared namespaces. "
-                "Shared namespace access applies to every descendant; uploads there are not private to the creator. "
+                "Independent directories stop namespace permissions and grants from above. Check the permissions of each node. "
                 "Declare ls for immediate entries, tree for a bounded recursive overview, "
                 "or stat for node details. Target root or an absolute path within your personal namespace, "
                 "or use a returned namespace root_node_id as a node UUID to browse shared files. "

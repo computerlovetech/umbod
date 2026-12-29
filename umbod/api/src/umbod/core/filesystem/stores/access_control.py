@@ -16,8 +16,11 @@ from umbod.core.persistence import (
 )
 from ..namespaces.models import NamespacePolicy
 from ..errors import OwnershipNotFound, PolicyDecodingFailure
-from ..models import AccessGrant, NodeId, NoOwnership, Ownership, Principal, PrincipalType
+from ..models import AccessGrant, DirectoryInheritance, NodeId, NoOwnership, Ownership, Principal, PrincipalType
 from .schema import (
+    BOUNDARY_NODE,
+    BOUNDARY_TABLE,
+    BoundaryRecord,
     GRANT_ISSUER,
     GRANT_NODE,
     GRANT_PRINCIPAL,
@@ -90,6 +93,14 @@ class DatabaseAccessControl:
         async with storage_session(self._database, TransactionMode.READ_WRITE) as session:
             return await SessionAccessControl(session).get_owner(node_id)
 
+    async def get_inheritance(self, node_id: NodeId) -> DirectoryInheritance:
+        async with storage_session(self._database, TransactionMode.READ_WRITE) as session:
+            return await SessionAccessReader(session).get_inheritance(node_id)
+
+    async def set_inheritance(self, node_id: NodeId, inheritance: DirectoryInheritance) -> None:
+        async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
+            await SessionAccessControl(session).set_inheritance(node_id, inheritance)
+
     async def set_owner(self, ownership: Ownership) -> None:
         async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
             return await SessionAccessControl(session).set_owner(ownership)
@@ -142,6 +153,20 @@ class SessionAccessReader:
             raise OwnershipNotFound(str(node_id))
         return ownership
 
+    async def get_inheritance(self, node_id: NodeId) -> DirectoryInheritance:
+        try:
+            record = await self._reader.find_one(
+                BOUNDARY_TABLE,
+                Query(
+                    filter=Equals(BOUNDARY_NODE, str(node_id)),
+                    projection=AllFields(),
+                    ordering=Unordered(),
+                ),
+            )
+        except PersistenceDecodingError as error:
+            raise PolicyDecodingFailure("Stored filesystem policy cannot be decoded") from error
+        return DirectoryInheritance.INHERIT if record is None else record.inheritance
+
     async def list_grants(self, node_id: NodeId) -> list[AccessGrant]:
         try:
             records = await self._reader.find_many(
@@ -166,8 +191,25 @@ class SessionAccessControl(SessionAccessReader):
         self._session = session
 
     async def clear_node(self, node_id: NodeId) -> None:
+        await self._session.delete(BOUNDARY_TABLE, DeleteQuery(filter=Equals(BOUNDARY_NODE, str(node_id))))
         await self._session.delete(GRANT_TABLE, DeleteQuery(filter=Equals(GRANT_NODE, str(node_id))))
         await self._session.delete(OWNER_TABLE, DeleteQuery(filter=Equals(OWNER_NODE, str(node_id))))
+        await append_discovery_changed(self._session)
+
+    async def set_inheritance(self, node_id: NodeId, inheritance: DirectoryInheritance) -> None:
+        if await self.get_inheritance(node_id) == inheritance:
+            return
+        key = NodeKey(node_id=str(node_id))
+        if inheritance == DirectoryInheritance.INHERIT:
+            await self._session.delete(BOUNDARY_TABLE, DeleteQuery(filter=Equals(BOUNDARY_NODE, key.node_id)))
+        else:
+            await self._session.upsert(
+                BOUNDARY_TABLE,
+                UpsertCommand(
+                    key=key,
+                    row=BoundaryRecord(node_id=key.node_id, inheritance=inheritance),
+                ),
+            )
         await append_discovery_changed(self._session)
 
     async def set_owner(self, ownership: Ownership) -> None:

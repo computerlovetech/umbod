@@ -9,7 +9,7 @@ from umbod.core.filesystem.access import AccessMetadataService
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.browsing import summary
 from umbod.core.filesystem.models import (
-    AccessGrant, NodeKind, NodeMetadata, Ownership, Permission, Principal, PrincipalType,
+    AccessGrant, DirectoryInheritance, NodeKind, NodeMetadata, Ownership, Permission, Principal, PrincipalType,
 )
 from umbod.core.filesystem.namespace import ROOT_ID, initial_root, new_node
 from tests.umbod.core.filesystem.test_effective_permissions import policy
@@ -44,6 +44,7 @@ async def test_direct_policy_representability_is_irrelevant_to_namespace_authori
     node = node.model_copy(update={"parent_id": namespace_root.id})
     namespace.get_node = AsyncMock(side_effect=lambda node_id: initial_root() if node_id == ROOT_ID else namespace_root if node_id == namespace_root.id else node)
     policies.list_namespace_policies = AsyncMock(return_value=[policy(namespace_root.id)])
+    policies.get_inheritance = AsyncMock(return_value=DirectoryInheritance.INHERIT)
     policies.get_owner = AsyncMock(return_value=Ownership(node_id=node.id, owner=owner))
     grant = AccessGrant(
         node_id=node.id, principal=Principal(type=PrincipalType.USER, issuer="foreign", id="unknown"),

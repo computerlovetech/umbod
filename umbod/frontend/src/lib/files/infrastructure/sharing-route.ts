@@ -1,7 +1,7 @@
 import { SchemaValidationError, type Transport } from '#lib/admin/infrastructure/transport.js';
 import type { NodeSharingApi } from '../api';
 import { nodeIdSchema } from '../domain/schemas';
-import { sharingRecipientTypeSchema, type SharingRecipientType, nodeAccessSchema, nodeAccessWriteSchema, replaceAccessSchema, sharingRevisionSchema, sharingRecipientSearchSchema, sharingRecipientSearchResultSchema, type NodeAccess, type ReplaceAccess, type SharingRecipientSearchResult } from '../domain/sharing';
+import { sharingRecipientTypeSchema, type SharingRecipientType, nodeAccessSchema, savedAccessSchema, setInheritanceSchema, type SetInheritance, replaceAccessSchema, sharingRevisionSchema, sharingRecipientSearchSchema, sharingRecipientSearchResultSchema, type NodeAccess, type ReplaceAccess, type SharingRecipientSearchResult } from '../domain/sharing';
 
 export class NodeSharingRoute implements NodeSharingApi {
   constructor(private readonly transport: Transport) {}
@@ -17,12 +17,22 @@ export class NodeSharingRoute implements NodeSharingApi {
     return this.transport.request({ method: 'GET', path: this.path(id) + '/recipients?' + parameters.toString(), outputSchema: sharingRecipientSearchResultSchema, signal });
   };
 
-  replaceAccess = (id: string, revision: string, body: ReplaceAccess, recipientType: SharingRecipientType): Promise<NodeAccess> => {
+  private condition(revision: string): { 'If-Match': string } {
     const parsed = sharingRevisionSchema.safeParse(revision);
     if (!parsed.success) throw new SchemaValidationError('outbound', parsed.error.issues);
+    return { 'If-Match': '"' + parsed.data + '"' };
+  }
+
+  setInheritance = (id: string, revision: string, body: SetInheritance): Promise<NodeAccess> =>
+    this.transport.request({
+      method: 'PUT', path: this.path(id) + '/inheritance', body, inputSchema: setInheritanceSchema,
+      conditionalHeaders: this.condition(revision), outputSchema: savedAccessSchema, redirect: 'error'
+    });
+
+  replaceAccess = (id: string, revision: string, body: ReplaceAccess, recipientType: SharingRecipientType): Promise<NodeAccess> => {
     const scope = sharingRecipientTypeSchema.safeParse(recipientType);
     if (!scope.success) throw new SchemaValidationError('outbound', scope.error.issues);
-    return this.transport.request({ method: 'PUT', path: this.accessPath(id, scope.data), body, inputSchema: replaceAccessSchema.refine((input) => input.grants.every((grant) => grant.recipient.type === recipientType)), conditionalHeaders: { 'If-Match': '"' + parsed.data + '"' }, outputSchema: nodeAccessWriteSchema.transform(({ node_id, revision, grants, blocked_recipients }) => ({ node_id, revision, grants, blocked_recipients })), redirect: 'error' });
+    return this.transport.request({ method: 'PUT', path: this.accessPath(id, scope.data), body, inputSchema: replaceAccessSchema.refine((input) => input.grants.every((grant) => grant.recipient.type === recipientType)), conditionalHeaders: this.condition(revision), outputSchema: savedAccessSchema, redirect: 'error' });
   };
 
   private accessPath(id: string, recipientType: SharingRecipientType | undefined): string {

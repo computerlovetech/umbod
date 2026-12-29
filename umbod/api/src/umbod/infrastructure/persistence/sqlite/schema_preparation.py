@@ -41,6 +41,7 @@ SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=9, name="sqlite_capability_grant_ids"),
     Revision(version=10, name="sqlite_sdk_connectors"),
     Revision(version=11, name="sqlite_messaging_webhooks"),
+    Revision(version=12, name="sqlite_filesystem_directory_boundaries"),
 )
 
 
@@ -125,6 +126,16 @@ V11_WEBHOOKS = (
 )
 
 
+V12_BOUNDARIES = (
+    'CREATE TABLE IF NOT EXISTS "filesystem_directory_boundaries" ('
+    '"node_id" TEXT NOT NULL, "inheritance" TEXT NOT NULL, PRIMARY KEY ("node_id"))'
+)
+
+
+async def _create_boundaries(connection: Connection) -> None:
+    await connection.execute(V12_BOUNDARIES)
+
+
 async def _create_webhooks(connection: Connection) -> None:
     await connection.execute(V11_WEBHOOKS)
     await connection.execute(_WEBHOOK_EXPIRY.statement)
@@ -174,7 +185,7 @@ async def _establish_baseline(connection: Connection) -> None:
 
 
 def sqlite_migrations(connection: Connection) -> tuple[Migration, ...]:
-    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks = SQLITE_REVISIONS
+    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks, boundaries = SQLITE_REVISIONS
     return (
         Migration(baseline, lambda: _establish_baseline(connection)),
         Migration(
@@ -191,6 +202,7 @@ def sqlite_migrations(connection: Connection) -> tuple[Migration, ...]:
         Migration(grant_ids, lambda: _add_grant_ids(connection)),
         Migration(sdk, lambda: migrate_sdk_connectors(connection)),
         Migration(webhooks, lambda: _create_webhooks(connection)),
+        Migration(boundaries, lambda: _create_boundaries(connection)),
     )
 
 

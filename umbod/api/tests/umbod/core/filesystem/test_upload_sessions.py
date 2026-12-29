@@ -14,6 +14,7 @@ from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdenti
 from umbod.core.filesystem.content import ContentService, UploadTooLarge
 from umbod.core.filesystem.deletion import DeletionService
 from umbod.core.filesystem.errors import MissingNode
+from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.filesystem.stores.uploads import DatabaseUploadTransactions
 from umbod.core.filesystem.uploads import UploadService, UploadSession, UploadStore, UploadTransactions
 from umbod.core.filesystem.uploads.ports import UploadTransaction
@@ -46,6 +47,27 @@ async def test_completed_upload_cannot_republish_a_deleted_file(uploads: "Upload
     assert replacement.id != completed.node.id
     with pytest.raises(PermissionDenied):
         await uploads.service.complete(caller(), upload.id)
+
+
+@pytest.mark.asyncio
+async def test_another_worker_cannot_publish_staged_upload_after_parent_becomes_independent(
+    uploads: "UploadContext",
+) -> None:
+    context = uploads.content
+    folder = await context.creation.create_directory(caller(), context.root_id, "folder", metadata())
+    writer = snapshot("bob", "issuer", ("team",))
+    upload = await uploads.service.begin(writer, folder.id, "pending", metadata(), 1)
+    await uploads.service.put(writer, upload.id, "application/octet-stream", stream(b"x"))
+    await context.policies.set_inheritance(folder.id, DirectoryInheritance.INDEPENDENT)
+    replica = UploadService(
+        VerifiedIdentityResolver(), DatabaseUploadTransactions(context.database),
+        context.content, 6, uploads.clock, timedelta(hours=1),
+    )
+    with pytest.raises(PermissionDenied):
+        await replica.complete_verified(writer, upload.id)
+    assert await context.namespace.list_children(folder.id) == []
+    await context.policies.set_inheritance(folder.id, DirectoryInheritance.INHERIT)
+    assert (await replica.complete_verified(writer, upload.id)).created
 
 
 class Clock:

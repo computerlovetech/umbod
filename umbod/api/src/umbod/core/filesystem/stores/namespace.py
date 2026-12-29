@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Self
+from typing import Literal, Self
 from uuid import uuid4
 
 from umbod.core.persistence import (
@@ -19,7 +19,9 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 from ..errors import RootMutation, InvalidMove, MissingNode, NameCollision, RevisionConflict, StorageFailure, WrongNodeKind
-from ..events.models import Change, ChangeKind
+from ..authorization.discovery import AuthorizationNode
+from ..events.models import Change, ChangeKind, NoEvidence, RemovalEvidence
+from ..events.removal import RemovalLineage
 from ..models import ContentRef, Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, RootParent
 from ..namespace import (
     ROOT_ID,
@@ -34,6 +36,7 @@ from ..namespace import (
 from .schema import (
     NODE_ID, NODE_KEY_PROJECTION, NODE_NAME, NODE_PARENT, NODE_TABLE, NodeKey, NodeRecord,
 )
+from .access_control import SessionAccessReader
 from .events import append_change
 from .session import storage_session
 from .discovery_events import append_discovery_changed
@@ -156,13 +159,31 @@ async def _file_change(session: DatabaseSession, node: Node, kind: ChangeKind) -
     ))
 
 
-async def _child_change(session: DatabaseSession, node: Node, kind: ChangeKind, root: NodeId | _Unmanaged) -> None:
+async def _removal_evidence(
+    session: DatabaseSession, node: Node, root: NodeId | _Unmanaged, *, deleted: bool,
+) -> RemovalEvidence | NoEvidence:
+    if isinstance(root, _Unmanaged):
+        return NoEvidence()
+    policies = await SessionAccessReader(session).list_namespace_policies()
+    for policy in policies:
+        if policy.root_node_id == root:
+            child = AuthorizationNode(node_id=node.id, kind=node.kind, parent_id=node.parent_id)
+            before = await RemovalLineage(session, SessionNodeReader(session)).snapshot(child, policy, surviving=False)
+            return RemovalEvidence(deleted=deleted, before=before)
+    return NoEvidence()
+
+
+async def _child_change(
+    session: DatabaseSession, node: Node, root: NodeId | _Unmanaged, action: Literal["entry", "move_out", "delete"],
+) -> None:
     if isinstance(node.parent_id, RootParent):
         raise RootMutation()
+    kind = ChangeKind.CHILD_CREATED if action == "entry" else ChangeKind.CHILD_REMOVED
+    removal = NoEvidence() if action == "entry" else await _removal_evidence(session, node, root, deleted=action == "delete")
     await append_change(session, Change(
         sequence=0, event_id=uuid4(), occurred_at=datetime.now(timezone.utc),
         kind=kind, node_id=node.parent_id, revision=None,
-        child_id=node.id, namespace_root_id=None if isinstance(root, _Unmanaged) else root,
+        child_id=node.id, removal=removal, namespace_root_id=None if isinstance(root, _Unmanaged) else root,
     ))
 
 
@@ -229,10 +250,11 @@ class SessionNamespace(SessionNodeReader):
             existing = await _named_child(self._session, node.parent_id, node.name)
             if existing is not None and existing.payload.id != node_id:
                 raise NameCollision(node.name)
+            if node.parent_id != previous.parent_id:
+                await _child_change(self._session, previous, source_namespace, "move_out")
             await _save_details(self._session, previous, node)
             if node.parent_id != previous.parent_id:
-                await _child_change(self._session, previous, ChangeKind.CHILD_REMOVED, source_namespace)
-                await _child_change(self._session, node, ChangeKind.CHILD_CREATED, source_namespace)
+                await _child_change(self._session, node, source_namespace, "entry")
             await append_discovery_changed(self._session)
         return node.model_copy(deep=True)
 
@@ -280,8 +302,8 @@ class SessionNamespace(SessionNodeReader):
         if node.revision != expected_revision:
             raise RevisionConflict(str(node_id))
         root = await self._managed_root(node_id)
+        await _child_change(self._session, node, root, "delete")
         await self._session.delete(NODE_TABLE, DeleteQuery(filter=Equals(NODE_ID, str(node_id))))
-        await _child_change(self._session, node, ChangeKind.CHILD_REMOVED, root)
         await append_discovery_changed(self._session)
 
     async def initialize_root(self) -> None:
@@ -329,7 +351,7 @@ class SessionNamespace(SessionNodeReader):
         ):
             raise NameCollision(name)
         if not self._provisioning:
-            await _child_change(self._session, node, ChangeKind.CHILD_CREATED, await self._managed_root(parent_id))
+            await _child_change(self._session, node, await self._managed_root(parent_id), "entry")
         if kind == NodeKind.FILE:
             self._new_files.add(node.id)
         await append_discovery_changed(self._session)

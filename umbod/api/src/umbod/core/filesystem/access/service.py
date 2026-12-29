@@ -7,7 +7,7 @@ from ..authorization.service import allows_resolved, resolved_access
 from ..browsing import NodeSummary
 from ..browsing.service import summary
 from ..errors import MissingNode
-from ..models import Node, NodeId, NodeKind, Ownership, Permission, RootParent
+from ..models import NodeId, NodeKind, Ownership, Permission, RootParent
 from ..namespaces.models import NamespacePolicy
 from ..transactions import FilesystemReadSession, FilesystemSession, FilesystemTransactions
 from .models import CallerNodeSummary, CallerPermissions, NamespaceVisibility, RestrictedVisibility, Visibility
@@ -16,7 +16,7 @@ from .models import CallerNodeSummary, CallerPermissions, NamespaceVisibility, R
 async def project_node_access(
     session: FilesystemSession, identity: ResolvedIdentity, node: NodeSummary,
 ) -> CallerNodeSummary:
-    result = await project_mutation_result_access(session, identity, node)
+    result = await _current_access(session, identity, node)
     if not result.permissions.can_discover:
         raise PermissionDenied()
     return result
@@ -25,14 +25,26 @@ async def project_node_access(
 async def project_mutation_result_access(
     session: FilesystemSession, identity: ResolvedIdentity, node: NodeSummary,
 ) -> CallerNodeSummary:
+    visible = await _redact_parent(session, identity, node)
+    return await _current_access(session, identity, visible)
+
+
+async def _current_access(
+    session: FilesystemSession, identity: ResolvedIdentity, node: NodeSummary,
+) -> CallerNodeSummary:
     try:
         current = await session.namespace.get_node(node.id)
     except MissingNode:
         raise PermissionDenied() from None
     policy, permissions = await resolved_access(identity, node.id, session.namespace, session.access_control)
     visibility: Visibility = RestrictedVisibility(type="restricted")
-    if policy is not None and Permission.DISCOVER in permissions:
+    if (
+        policy is not None and Permission.DISCOVER in permissions
+        and (policy.kind == "personal" or Permission.DISCOVER in policy.permissions(identity.principals))
+    ):
         visibility = _namespace_visibility(policy)
+    if policy is not None and policy.root_node_id == node.id:
+        node = node.model_copy(update={"parent_id": RootParent()})
     return _project_access(node, current.kind, visibility, permissions)
 
 
@@ -61,13 +73,15 @@ async def _is_user_owned(session: FilesystemReadSession, identity: ResolvedIdent
     return isinstance(ownership, Ownership) and ownership.owner == identity.user
 
 
-async def _shared_summary(session: FilesystemReadSession, identity: ResolvedIdentity, node: Node) -> NodeSummary:
+async def _redact_parent(
+    session: FilesystemReadSession | FilesystemSession, identity: ResolvedIdentity, node: NodeSummary,
+) -> NodeSummary:
     parent_id = node.parent_id
     if isinstance(parent_id, RootParent) or await allows_resolved(
         identity, parent_id, Permission.DISCOVER, session.namespace, session.access_control,
     ):
-        return summary(node)
-    return summary(node).model_copy(update={"parent_id": RootParent()})
+        return node
+    return node.model_copy(update={"parent_id": RootParent()})
 
 
 class AccessMetadataService:
@@ -92,7 +106,7 @@ class AccessMetadataService:
                 visibility: Visibility = RestrictedVisibility(type="restricted")
                 if Permission.DISCOVER in policy.permissions(identity.principals):
                     visibility = _namespace_visibility(policy)
-                node_summary = await _shared_summary(session, identity, node)
+                node_summary = await _redact_parent(session, identity, summary(node))
                 nodes.append(_project_access(node_summary, node.kind, visibility, permissions))
             return nodes
 
