@@ -31,7 +31,11 @@ def server_for(filesystem: FilesystemState, services: FilesystemServiceFactory) 
 
 @pytest.mark.asyncio
 async def test_lower_configured_limit_rejects_without_storage(filesystem_state: FilesystemState) -> None:
-    services = DatabaseFilesystemServiceFactory(filesystem_state.database, filesystem_state.content, 3, "https://issuer", "https://api.example", max_read_bytes=1_048_576, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver())
+    services = DatabaseFilesystemServiceFactory(
+        filesystem_state.database, filesystem_state.content, 3, "https://issuer", "https://api.example",
+        max_read_bytes=1_048_576, site_base_url="https://admin.example",
+        resolver=VerifiedIdentityResolver(), download_issuer=filesystem_state.services.download_issuer(),
+    )
     async with Client(server_for(filesystem_state, services)) as client:
         result = await upload(client, await root_id(client), {"encoding": "utf-8", "text": "four"})
     assert result.is_error

@@ -26,6 +26,8 @@ class FilesystemContent(Protocol):
         self, snapshot: CallerSnapshot, node_id: NodeId,
     ) -> ContentDownload | ExternalDownloadInstructions: ...
 
-    async def open_download(
-        self, snapshot: CallerSnapshot, node_id: NodeId,
+    async def open_download(self, snapshot: CallerSnapshot, node_id: NodeId) -> ContentDownload: ...
+
+    async def open_revision_download(
+        self, snapshot: CallerSnapshot, node_id: NodeId, *, expected_revision: int,
     ) -> ContentDownload: ...

@@ -1,4 +1,5 @@
 from pathlib import Path
+from secrets import token_urlsafe
 
 from umbod.config import defaults
 from umbod.config.app import (
@@ -297,6 +298,7 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
             raw_archive_retention_days=operator.telemetry_analytics_raw_archive_retention_days,
         ),
         filesystem=FilesystemRuntimeConfig(
+            download_secret=_purpose_secret(operator.root_secret, "filesystem-download-v1") or token_urlsafe(),
             require_mcp_file_deletion_approval=operator.require_mcp_file_deletion_approval,
             content=_filesystem_content(operator),
             upload_max_bytes=operator.filesystem_upload_max_bytes,

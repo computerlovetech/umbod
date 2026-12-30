@@ -8,7 +8,7 @@ from fastmcp.tools.base import ToolResult
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from umbod.core.filesystem.models import DirectoryInheritance, InputName
+from umbod.core.filesystem.models import DirectoryInheritance, InputName, NodeKind
 from umbod.core.tool_exposure import BuiltinProvider
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import tool_result_is_error
@@ -22,7 +22,7 @@ from umbod.mcp.responses.progress import operation_completed
 
 from .errors import filesystem_operation
 from .nodes.links import file_link_result
-from .nodes.models import FilesystemChildren, FilesystemCreatedDirectory, FilesystemNodeMetadata, FilesystemNodeSummary
+from .nodes.models import FilesystemChildren, FilesystemCreatedDirectory, FilesystemDownload, FilesystemGetNode, FilesystemNodeMetadata, FilesystemNodeSummary
 from .ports import FilesystemCallerCapture, FilesystemServiceFactory
 from .deletion.ports import FilesystemDeletionApproval
 from .nodes.enrichment import enrich_nodes
@@ -30,7 +30,7 @@ from .sharing.tools import FilesystemSearchSharingRecipientsTool, FilesystemShar
 from .replace_content import FilesystemReplaceContentTool
 from .update import FilesystemUpdateNodeTool
 from .uploads.one_shot import FilesystemUploadTool
-from .uploads.sessions import FilesystemBeginUploadTool, FilesystemCompleteUploadTool
+from .uploads.sessions import FilesystemBeginUploadTool, FilesystemCompleteUploadTool, validated_api_origin
 
 
 @cache
@@ -69,6 +69,16 @@ def register_filesystem_tools(
             node = await services.browsing().get_node(snapshot, node_id)
             operation_completed()
             result = (await enrich_nodes(services.sharing(), snapshot, [node], services.access(), services.view_url))[0]
+            if result.kind == NodeKind.FILE and result.permissions.can_discover and result.permissions.can_read:
+                origin = validated_api_origin(services.transfer_api_origin())
+                grant = services.download_issuer().issue(snapshot, result.id, result.revision)
+                result = FilesystemGetNode(
+                    **result.model_dump(),
+                    download=FilesystemDownload(
+                        url=f"{origin}/api/filesystem/downloads/{result.id}/transfer?token={grant.token}",
+                        expires_at=grant.expires_at,
+                    ),
+                )
             return file_link_result(result, [result], result.model_dump_json(), services.read_max_bytes())
 
     async def list_filesystem_children(parent_id: UUID) -> ToolResult:
@@ -106,7 +116,14 @@ def register_filesystem_tools(
             return FilesystemCreatedDirectory(**summary.model_dump(), inheritance=inheritance)
 
     for function, description, readonly, output_model in (
-        (get_filesystem_node, "Get a filesystem node by UUID with an MCP resource link for files.", True, FilesystemNodeSummary),
+        (
+            get_filesystem_node,
+            "Get a filesystem node by UUID with an MCP resource link for files. Readable files include a sensitive "
+            "download.url for raw bytes, including files above the resource read limit. Anyone with the URL can "
+            "GET it repeatedly without credentials until download.expires_at (five minutes). Never send cookies or "
+            "Authorization headers or follow redirects. Call get_filesystem_node again to renew.",
+            True, FilesystemGetNode,
+        ),
         (list_filesystem_children, "List discoverable children with MCP resource links for files.", True, FilesystemChildren),
         (create_filesystem_file, "Create an empty file in the selected namespace and return its MCP resource link. Access follows the parent directory; do not assume privacy.", False, FilesystemNodeSummary),
         (

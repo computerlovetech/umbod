@@ -1,6 +1,6 @@
 from typing import Annotated, Literal, Union
 
-from pydantic import ConfigDict, Field
+from pydantic import MISSING, AwareDatetime, ConfigDict, Field
 
 from umbod.proxies import Model
 from umbod.core.filesystem.access import CallerNodeSummary
@@ -38,6 +38,17 @@ class FilesystemNodeSummary(FilesystemViewNodeSummary):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     sharing: SharingMetadata
+
+
+class FilesystemDownload(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    url: str = Field(repr=False, description="Sensitive bearer URL for an HTTP GET without credentials.")
+    expires_at: AwareDatetime = Field(description="UTC expiry. Fetch the node again for a new URL.")
+
+
+class FilesystemGetNode(FilesystemNodeSummary):
+    download: FilesystemDownload | MISSING = MISSING
 
 
 class FilesystemCreatedDirectory(FilesystemNodeSummary):

@@ -47,7 +47,7 @@ async def test_mutation_return_marks_completed_before_result_processing(
 ) -> None:
     callers = Mock(spec=FilesystemCallerCapture)
     services = Mock(spec=FilesystemServiceFactory)
-    services.upload_api_origin.return_value = "https://api.example.test"
+    services.transfer_api_origin.return_value = "https://api.example.test"
     service = Mock()
     service.supports_external_transfer = mutation == "begin_transfer"
     service.transfer_instructions = AsyncMock(side_effect=RuntimeError("SECRET instruction rendering failure"))

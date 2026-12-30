@@ -11,6 +11,7 @@ from umbod.core.callers import CallerContext, CallerSnapshot, LegacyGroupClaimPo
 from umbod.core.callers.groups import resolve_legacy_group_membership
 from umbod.core.filesystem import ContentDriver, FilesystemCreation, Principal, PrincipalType
 from umbod.core.filesystem.content import ContentService, FilesystemContent
+from umbod.core.filesystem.content.grants import DownloadGrants
 from umbod.core.filesystem.deletion import DeletionService, FilesystemDeletion
 from umbod.core.filesystem.updates import NodeUpdateService, FilesystemNodeUpdates
 from umbod.core.filesystem.authorization import (
@@ -109,6 +110,10 @@ def get_filesystem_browsing(
     resolver: Annotated[FilesystemIdentityResolver, Depends(get_filesystem_identity_resolver)],
 ) -> FilesystemBrowsing:
     return create_filesystem_browsing(database=database, resolver=resolver)
+
+
+def get_download_grants(runtime: RequestFilesystemRuntime) -> DownloadGrants:
+    return DownloadGrants.production(runtime.settings.filesystem.download_secret)
 
 
 def get_filesystem_download_delivery(request: Request) -> Literal["auto", "stream"]:

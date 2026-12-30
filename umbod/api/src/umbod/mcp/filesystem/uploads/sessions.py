@@ -31,7 +31,7 @@ def validated_api_origin(value: str) -> str:
             parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")
         ))
     ):
-        raise ValueError("Upload requires a configured HTTPS or localhost API origin")
+        raise ValueError("Transfer requires a configured HTTPS or localhost API origin")
     _ = parsed.port
     return value.rstrip("/")
 
@@ -86,7 +86,7 @@ class FilesystemBeginUploadTool(Tool):
                     transfer=CapabilityTransfer(url=instructions.url, headers=instructions.headers),
                 )
                 return ToolResult(structured_content=response.model_dump(mode="json"))
-            origin = validated_api_origin(self._services.upload_api_origin())
+            origin = validated_api_origin(self._services.transfer_api_origin())
             result = await uploads.begin_delegated(
                 self._callers.capture(), command.parent_id, command.name, command.metadata,
                 command.size_bytes, expected,

@@ -13,6 +13,7 @@ from mcp.types import ResourceLink
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import AppConfig
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
+from umbod.core.filesystem.content.grants import DownloadGrants
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem import AccessGrant, ByteStream, Permission, Principal, PrincipalType
 from umbod.infrastructure import (
@@ -109,7 +110,10 @@ async def test_shared_inmemory_local_storage_mcp_begin_capability_only_rest_put_
             transport=httpx2.ASGITransport(app), base_url="http://localhost", follow_redirects=False,
         ))
         services = DatabaseFilesystemServiceFactory(
-            runtime.database, create_content_driver(content_config), 20_971_520, "https://issuer", "http://localhost", max_read_bytes=1_048_576, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver())
+            runtime.database, create_content_driver(content_config), 20_971_520, "https://issuer", "http://localhost",
+            max_read_bytes=1_048_576, site_base_url="https://admin.example",
+            resolver=VerifiedIdentityResolver(), download_issuer=DownloadGrants.production("test-download-secret-for-mcp-only"),
+        )
         callers = ScopedCallerCapture()
         callers.current.set(caller_snapshot("alice", "https://issuer", (), AuthenticationProvenance.UPSTREAM_VERIFIED))
         home = await services.homes().get_or_provision(callers.current.get())

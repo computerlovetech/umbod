@@ -19,7 +19,7 @@ By default, on the ordinary MCP endpoint, eligible signed-in callers see the ful
 | Tool | Main inputs | Successful result |
 | --- | --- | --- |
 | `filesystem_browse` | `operation` and operation-specific fields (below). | `{operation, result}` in `structuredContent`, without file bytes. |
-| `get_filesystem_node` | `node_id`. | Node summary, with a resource link for a file. |
+| `get_filesystem_node` | `node_id`. | Node summary, with a resource link for a file and `download: {url, expires_at}` only for readable files. |
 | `list_filesystem_children` | `parent_id`. | `{nodes}` containing discoverable children, with resource links for files. |
 | `create_filesystem_directory` | `parent_id`, `name`, `metadata`, optional `inheritance` (`inherit` by default or `independent`). | New empty directory summary with top-level `inheritance`. |
 | `create_filesystem_file` | `parent_id`, `name`, `metadata`. | Summary and resource link for the new empty file. |
@@ -48,12 +48,13 @@ Creation and upload metadata contains `content_type` (a string or an empty objec
 
 When deletion requires confirmation, a client may receive a nonterminal input-required result. Return the opaque `requestState` unchanged with the user’s explicit decision. Clients without supported confirmation cannot complete an approval-required deletion.
 
-Read bytes with `resources/read` at `umbod://filesystem/files/{node_id}`, not a filesystem tool call. The URI identifies current content and does not grant access. Reads require current discover and read permission and return complete UTF-8 text or a base64 blob within the configured preview limit (default 1 MiB). Use authenticated HTTP download for larger files.
+Read bytes with `resources/read` at `umbod://filesystem/files/{node_id}`, not a filesystem tool call. The URI identifies current content and does not grant access. Reads require current discover and read permission and return complete UTF-8 text or a base64 blob within the configured preview limit (default 1 MiB). For larger files, use the download URL from `get_filesystem_node` or authenticated HTTP download.
 
 ### Reading and uploading files
 
 - **Find a destination:** `filesystem_browse` with operation `namespaces` lists the personal and shared namespaces. Operation `home` returns the personal default. Use the returned UUIDs as `parent_id`, never invented paths, and check `permissions.can_write`.
-- **Read:** files have the URI `umbod://filesystem/files/{node_id}`. Read them with MCP `resources/read`. Text types return UTF-8 text, other types return base64. Reads are never truncated: a file above the preview limit fails, so download it over [REST](rest-api.md#files).
+- **Read:** files have the URI `umbod://filesystem/files/{node_id}`. Read them with MCP `resources/read`. Text types return UTF-8 text, other types return base64. Reads are never truncated: a file above the preview limit fails, so use HTTP instead.
+- **Download raw bytes:** Call `get_filesystem_node` and GET `download.url` without an Authorization header or cookies. Do not follow redirects. Anyone with the URL can use it repeatedly for five minutes, until `download.expires_at` (UTC). Keep the entire URL secret and suppress query strings in client and proxy logs. Each request checks current permissions using the caller and group claims captured at issuance. A revision change invalidates the URL. Fetch the node again to renew it. The authenticated [REST download](rest-api.md#files) remains available.
 - **Edit an existing file:** Read the file and use the revision associated with that read as `expected_revision` when calling `filesystem_replace_content`. If your client hides the read revision, inspect the node before reading and use that earlier revision. Replacement requires discover and write permission on the file. If the revision is stale, reread the current file and reapply the intended edit before saving.
 - **Upload a small file:** `filesystem_upload` with inline content.
 - **Upload a large file:** call `filesystem_begin_upload` with the exact byte count, `PUT` the bytes to the returned URL with the returned headers and nothing else, then call `filesystem_complete_upload`. The file exists only after completion. Treat the URL as a secret. Sessions expire after one hour.

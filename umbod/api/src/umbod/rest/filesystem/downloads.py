@@ -1,12 +1,13 @@
 import re
 from collections.abc import AsyncIterator, Mapping
 
+from anyio import CancelScope
 from starlette.types import Receive, Scope, Send
 from urllib.parse import quote
 
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
 
-from umbod.core.filesystem import ByteStream
+from umbod.core.filesystem import ByteStream, StorageFailure
 from umbod.core.filesystem.content import ContentDownload, ExternalDownloadInstructions
 
 from .errors import filesystem_errors
@@ -25,13 +26,17 @@ DOWNLOAD_RESPONSES = {
 async def close_stream(stream: ByteStream) -> None:
     close = getattr(stream, "aclose", None)
     if close is not None:
-        await close()
+        with CancelScope(shield=True):
+            await close()
 
 
 async def download_chunks(first: bytes, stream: ByteStream) -> AsyncIterator[bytes]:
     yield first
-    async for chunk in stream:
-        yield chunk
+    try:
+        async for chunk in stream:
+            yield chunk
+    except StorageFailure:
+        raise StorageFailure("Filesystem operation failed.") from None
 
 
 class AttachmentResponse(StreamingResponse):

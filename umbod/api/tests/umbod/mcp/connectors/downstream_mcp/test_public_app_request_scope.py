@@ -2,6 +2,7 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
+from umbod.core.filesystem.content.grants import DownloadGrants
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.factories import create_connector_publishing_store
 from tests.support.administrator_configuration import policy_revisions
@@ -126,7 +127,8 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
     monkeypatch.setattr(CurrentFilesystemCallerCapture, 'capture', Mock(return_value=snapshot))
     services = DatabaseFilesystemServiceFactory(
         persistence_runtime.database, create_content_driver(InMemoryContentConfig(type="inmemory")),
-        1024, "https://issuer", "https://api.example", 1024, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver(),
+        1024, "https://issuer", "https://api.example", 1024, site_base_url="https://admin.example",
+        resolver=VerifiedIdentityResolver(), download_issuer=DownloadGrants.production("test-download-secret-for-mcp-only"),
     )
     home = await services.homes().get_or_provision(snapshot)
     browsing = services.browsing()

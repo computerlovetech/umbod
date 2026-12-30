@@ -47,6 +47,33 @@ async def test_failed_asgi_send_closes_prefetched_content_stream(failed_message:
 
 
 @pytest.mark.asyncio
+async def test_midstream_storage_failure_aborts_without_leaking_details() -> None:
+    closed: list[bool] = []
+    sent: list[Message] = []
+
+    async def chunks() -> ByteStream:
+        try:
+            yield b"a"
+            raise StorageFailure("Private storage details")
+        finally:
+            closed.append(True)
+
+    async def receive() -> Message:
+        return {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    response = await download_response(download(chunks()))
+    scope: Scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
+    with pytest.raises(StorageFailure, match=r"^Filesystem operation failed\.$"):
+        await response(scope, receive, send)
+    assert sent[0]["status"] == 200
+    assert sent[1:] == [{"type": "http.response.body", "body": b"a", "more_body": True}]
+    assert closed == [True]
+
+
+@pytest.mark.asyncio
 async def test_first_read_storage_failure_returns_safe_error_and_closes_stream() -> None:
     from fastapi import HTTPException
 

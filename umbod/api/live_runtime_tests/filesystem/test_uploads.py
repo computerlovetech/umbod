@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 from uuid import uuid4
 
 import httpx2
@@ -217,6 +218,17 @@ async def test_native_upload_cannot_write_another_callers_directory(
     assert "filesystem_permission_denied" in result.content[0].text
 
 
+async def _forwarded_download_url(runtime: NativeUploadRuntime, node_id: str) -> httpx2.URL:
+    result = await runtime.client.call_tool("get_filesystem_node", {"node_id": node_id})
+    download = tool_payload(result)["download"]
+    parsed = urlsplit(download["url"])
+    assert (parsed.scheme, parsed.netloc) == ("https", "umbod-runtime.kind.invalid")
+    assert parsed.path == f"/api/filesystem/downloads/{node_id}/transfer"
+    assert not parsed.fragment
+    assert [name for name, _ in parse_qsl(parsed.query, keep_blank_values=True)] == ["token"]
+    return runtime.api.base_url.join(f"{parsed.path}?{parsed.query}")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("data", [
     b"", b"\x00\xff\x80\r\n" * 1000, b"x" * 10_485_761,
@@ -253,6 +265,19 @@ async def test_upload_session_transfers_original_bytes_without_oauth_credentials
     assert downloaded.content == data
     repeated = tool_payload(await runtime.client.call_tool("filesystem_complete_upload", {"upload_id": begun["upload_id"]}))
     assert repeated == receipt
+    url = await _forwarded_download_url(runtime, node["id"])
+    for _ in range(2):
+        attachment = httpx2.get(url, timeout=60, follow_redirects=False)
+        assert attachment.status_code == 200
+        assert not {"authorization", "cookie"} & attachment.request.headers.keys()
+        assert "location" not in attachment.headers
+        assert attachment.headers["content-disposition"].startswith("attachment;")
+        assert attachment.headers["content-length"] == str(len(data))
+        assert attachment.headers["content-type"] == "application/octet-stream"
+        assert attachment.headers["cache-control"] == "no-store"
+        assert attachment.headers["referrer-policy"] == "no-referrer"
+        assert attachment.headers["x-content-type-options"] == "nosniff"
+        assert attachment.content == data
     assert other_upload_api.get(FILESYSTEM + "/nodes/" + node["id"]).status_code == 403
     if len(data) <= filesystem_preview_max_bytes:
         resources = await runtime.client.read_resource(uri)
@@ -438,6 +463,10 @@ async def test_mcp_replacement_is_visible_at_original_rest_url_on_another_worker
     await wait_for_filesystem_tools(runtime.client, {"filesystem_replace_content"})
     uri = file_resource_link(upload, node["id"])
     original, = await runtime.client.read_resource(uri)
+    original_url = await _forwarded_download_url(runtime, node["id"])
+    initial = httpx2.get(original_url, timeout=30, follow_redirects=False)
+    assert initial.status_code == 200
+    assert initial.content == b"Monday"
     replaced = await runtime.client.call_tool("filesystem_replace_content", {
         "node_id": node["id"], "expected_revision": original.meta["revision"],
         "content": {"encoding": "utf-8", "text": "Tuesday"},
@@ -448,3 +477,9 @@ async def test_mcp_replacement_is_visible_at_original_rest_url_on_another_worker
     download = runtime.api.get(path + "/content?delivery=stream")
     assert download.status_code == 200
     assert download.content == b"Tuesday"
+    stale = httpx2.get(original_url, timeout=30, follow_redirects=False)
+    assert stale.status_code == 404
+    renewed_url = await _forwarded_download_url(runtime, node["id"])
+    renewed = httpx2.get(renewed_url, timeout=30, follow_redirects=False)
+    assert renewed.status_code == 200
+    assert renewed.content == b"Tuesday"

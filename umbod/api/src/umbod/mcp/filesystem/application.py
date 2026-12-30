@@ -11,6 +11,7 @@ from umbod.config import AppConfig
 from umbod.config.identity_policy import filesystem_managed_issuer
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.filesystem.content.grants import DownloadGrants
 from umbod.core.filesystem.events.service import FilesystemEventProvider
 from umbod.core.invocation import DatabaseApprovalNonceStore
 from umbod.core.persistence import Database
@@ -55,6 +56,7 @@ def create_filesystem_mcp_app(
         database, content, filesystem.upload_max_bytes,
         filesystem_managed_issuer(settings), settings.endpoints.api_base_url,
         filesystem.preview_max_bytes, site_base_url=settings.endpoints.site_base_url, resolver=resolver,
+        download_issuer=DownloadGrants.production(filesystem.download_secret),
     )
     register_filesystem_tools(
         registrar, callers, services, visibility,

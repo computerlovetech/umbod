@@ -8,9 +8,18 @@ def within_namespace(path: str, namespace: str) -> bool:
     return path == namespace or path.startswith(namespace + "/")
 
 
+_TRANSFER_ID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+
+def delegated_download_request(scope: Scope) -> bool:
+    return scope["method"] == "GET" and re.fullmatch(
+        rf"/api/filesystem/downloads/{_TRANSFER_ID}/transfer", get_route_path(scope),
+    ) is not None
+
+
 def delegated_upload_request(scope: Scope) -> bool:
     return scope["method"] == "PUT" and re.fullmatch(
-        r"/api/filesystem/uploads/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/transfer",
+        rf"/api/filesystem/uploads/{_TRANSFER_ID}/transfer",
         get_route_path(scope),
     ) is not None
 

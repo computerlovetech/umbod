@@ -1,5 +1,6 @@
 from pytest import MonkeyPatch
 
+from umbod.config import FilesystemRuntimeConfig
 from tests.umbod.config.operator_config import build_config_from_env as _config
 
 _ROOT_SECRET = "production-root-secret-with-sufficient-entropy"
@@ -114,16 +115,31 @@ def test_root_secret_derives_independent_backend_security_keys(
         config.oauth_storage.encryption_key,
         config.connector_security.configuration_secret,
         config.connector_security.approval_state_key,
+        config.filesystem.download_secret,
     )
     repeated_secrets = (
         repeated.oidc.jwt_signing_key,
         repeated.oauth_storage.encryption_key,
         repeated.connector_security.configuration_secret,
         repeated.connector_security.approval_state_key,
+        repeated.filesystem.download_secret,
     )
-    assert len(set(secrets)) == 4
+    assert config.filesystem.download_secret not in repr(config)
+    assert "download_secret" not in config.filesystem.model_dump()
+    assert len(set(secrets)) == 5
     assert all(secrets)
     assert secrets == repeated_secrets
+
+
+def test_rootless_settings_use_independent_ephemeral_download_keys(monkeypatch: MonkeyPatch) -> None:
+    secrets = {
+        FilesystemRuntimeConfig().download_secret,
+        FilesystemRuntimeConfig().download_secret,
+        _config(monkeypatch, UMBOD_ROOT_SECRET="").filesystem.download_secret,
+        _config(monkeypatch, UMBOD_ROOT_SECRET="").filesystem.download_secret,
+    }
+    assert len(secrets) == 4
+    assert all(secrets)
 
 
 def test_removed_purpose_secret_environment_variables_have_no_effect(

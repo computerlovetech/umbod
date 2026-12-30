@@ -51,7 +51,9 @@ def test_environment_derives_exact_s3_payload_and_roundtrips_discriminator(
     infrastructure = TypeAdapter(ContentConfig).validate_python(restored.model_dump())
     assert isinstance(infrastructure, S3ContentConfig)
     assert infrastructure.model_dump() == s3_payload
-    assert AppConfig.model_validate_json(config.model_dump_json()) == config
+    roundtripped = AppConfig.model_validate_json(config.model_dump_json())
+    assert roundtripped.model_dump() == config.model_dump()
+    assert roundtripped.filesystem.download_secret != config.filesystem.download_secret
 
 
 @pytest.mark.parametrize("content", [{"type": "inmemory"}, {"type": "local", "directory": "/data"}])

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem.browsing import FilesystemBrowsing
+from umbod.core.filesystem.content.grants import IssuedDownload
 from umbod.core.filesystem.creation import FilesystemCreation
 from umbod.core.filesystem.content import FilesystemContent
 from umbod.core.filesystem.updates import FilesystemNodeUpdates
@@ -27,7 +28,13 @@ class FilesystemCallerCapture(Protocol):
     def capture(self) -> CallerSnapshot: ...
 
 
+class DownloadIssuer(Protocol):
+    def issue(self, snapshot: CallerSnapshot, node_id: UUID, revision: int) -> IssuedDownload: ...
+
+
 class FilesystemServiceFactory(Protocol):
+    def download_issuer(self) -> DownloadIssuer: ...
+
     def view_url(self, node_id: UUID) -> str: ...
 
     def read_max_bytes(self) -> int: ...
@@ -47,7 +54,7 @@ class FilesystemServiceFactory(Protocol):
 
     def upload_sessions(self) -> UploadService: ...
 
-    def upload_api_origin(self) -> str: ...
+    def transfer_api_origin(self) -> str: ...
 
     def updates(self) -> FilesystemNodeUpdates: ...
 

@@ -152,6 +152,7 @@ def test_local_runtime_reuses_its_secret_across_restarts(tmp_path: Path) -> None
         tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False, log_level="warning",
     )
 
+    assert first.filesystem.download_secret == restarted.filesystem.download_secret
     assert first.connector_security.approval_state_key
     assert first.connector_security.approval_state_key == restarted.connector_security.approval_state_key
 
@@ -821,6 +822,14 @@ async def test_packaged_local_mcp_oauth_and_files_rest_share_the_same_private_ho
                 })
                 assert uploaded.structured_content is not None
                 file_id = uploaded.structured_content["id"]
+                result = await mcp.call_tool("get_filesystem_node", {"node_id": file_id})
+                assert result.structured_content is not None
+                url = result.structured_content["download"]["url"]
+                assert url.startswith(f"{origin}/api/filesystem/downloads/{file_id}/transfer?token=")
+                async with httpx2.AsyncClient(follow_redirects=False) as anonymous:
+                    attachment = await anonymous.get(url)
+                assert attachment.status_code == 200
+                assert attachment.content == b"Uploaded by MCP"
                 browser_home = (await rest.get(f"{_FILESYSTEM}/browse")).raise_for_status().json()
                 assert browser_home["node"]["id"] == home_id
                 assert file_id in {entry["id"] for entry in browser_home["entries"]}

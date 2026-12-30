@@ -10,9 +10,10 @@ from umbod.rest.errors import personal_internal_error
 from umbod.rest.factories import SubApiAppFactory
 from umbod.rest.filesystem_administration import router as administration_router
 
+from .download_transfers import router as download_router
 from .routes import router as personal_router
 from .runtime import FilesystemRestRuntime, get_filesystem_runtime
-from .upload_transfers import router as transfer_router
+from .upload_transfers import router as upload_router
 
 
 FILESYSTEM_PREFIX = "/filesystem"
@@ -53,7 +54,8 @@ class FilesystemRestAppFactory:
         parent.routes.append(FilesystemMount(FILESYSTEM_PREFIX, app=app))
 
     def mount_transfer(self, parent: FastAPI) -> None:
-        app = SubApiAppFactory(title="umbod-filesystem-transfer-api", router=transfer_router).create()
+        app = SubApiAppFactory(title="umbod-filesystem-transfer-api", router=upload_router).create()
+        app.include_router(download_router)
         app.dependency_overrides[get_filesystem_runtime] = self._provide_runtime
         parent.mount(TRANSFER_MOUNT_PATH, app)
 

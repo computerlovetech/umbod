@@ -177,12 +177,14 @@ def test_rest_cli_uses_supervised_api_host(monkeypatch: pytest.MonkeyPatch) -> N
     from umbod.cli import api
 
     run = Mock()
-    monkeypatch.setattr(api, "load_server_app_config", Mock(return_value=AppConfig()))
+    settings = AppConfig()
+    monkeypatch.setattr(api, "load_server_app_config", Mock(return_value=settings))
     monkeypatch.setattr(api, "configure_server_logging", Mock())
     monkeypatch.setattr(api, "run_api_server", run)
     result = CliRunner().invoke(api.app, [])
     assert result.exit_code == 0, result.output
-    assert run.call_args.args == (AppConfig(),)
+    supplied, = run.call_args.args
+    assert supplied is settings
     assert run.call_args.kwargs == {"host": "0.0.0.0", "port": 8000, "reload": False}
 
 

@@ -133,10 +133,16 @@ class ContentService:
             return ContentDownload(node=node, data=empty_stream(), size=0)
         return ContentDownload(node=node, data=self._content.get(content.key), size=content.size)
 
-    async def open_download(
-        self, snapshot: CallerSnapshot, node_id: NodeId,
+    async def open_download(self, snapshot: CallerSnapshot, node_id: NodeId) -> ContentDownload:
+        node, content = await self._download_source(snapshot, node_id)
+        return self._stream_download(node, content)
+
+    async def open_revision_download(
+        self, snapshot: CallerSnapshot, node_id: NodeId, *, expected_revision: int,
     ) -> ContentDownload:
         node, content = await self._download_source(snapshot, node_id)
+        if node.revision != expected_revision:
+            raise RevisionConflict(str(node_id))
         return self._stream_download(node, content)
 
     async def prepare_download(

@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from umbod.core.filesystem import AccessGrant, NodeMetadata, Permission, Principal, PrincipalType, WrongNodeKind
+from umbod.core.filesystem import AccessGrant, NodeMetadata, Permission, Principal, PrincipalType, RevisionConflict, WrongNodeKind
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.content import ContentDownload, ContentService, ExternalDownloadInstructions
 from tests.support.filesystem.downloads import DirectDownloadContent
@@ -58,6 +58,24 @@ async def test_external_backend_keeps_embedded_reads_and_unstored_empty_files_st
     assert isinstance(prepared, ContentDownload)
     assert prepared.size == 0
     assert b"".join([part async for part in prepared.data]) == b""
+    assert driver.download_requests == []
+
+
+@pytest.mark.asyncio
+async def test_revision_bound_read_keeps_original_bytes_and_rejects_reuse_after_replacement(
+    content_context: ContentContext,
+) -> None:
+    driver = DirectDownloadContent()
+    service = ContentService(VerifiedIdentityResolver(), content_context.transactions, driver, 6)
+    node = await service.upload(caller(), content_context.root_id, "notes", metadata(), stream(b"before"))
+    admitted = await service.open_revision_download(caller(), node.id, expected_revision=node.revision)
+
+    await service.replace_content(caller(), node.id, stream(b"after"), expected_revision=node.revision)
+
+    assert b"".join([part async for part in admitted.data]) == b"before"
+    with pytest.raises(RevisionConflict):
+        await service.open_revision_download(caller(), node.id, expected_revision=node.revision)
+    assert len(driver.read_keys) == 1
     assert driver.download_requests == []
 
 

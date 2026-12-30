@@ -35,6 +35,7 @@ from umbod.infrastructure import (
     InMemoryContentConfig, create_content_driver, create_filesystem_transactions,
 )
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
+from umbod.core.filesystem.content.grants import DownloadGrants
 from umbod.core.persistence import Database
 from umbod.core.system_settings import create_system_settings_service
 from umbod.core.groups import RegisterGroup
@@ -151,7 +152,11 @@ async def _prepare_state(database: Database) -> FilesystemState:
     ))
     metrics = InMemoryMcpMetricsRecorder()
     content = RecordingContent(create_content_driver(InMemoryContentConfig(type="inmemory")))
-    services = DatabaseFilesystemServiceFactory(database, content, 20_971_520, "https://issuer", "https://api.example", max_read_bytes=1_048_576, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver())
+    services = DatabaseFilesystemServiceFactory(
+        database, content, 20_971_520, "https://issuer", "https://api.example",
+        max_read_bytes=1_048_576, site_base_url="https://admin.example",
+        resolver=VerifiedIdentityResolver(), download_issuer=DownloadGrants.production("test-download-secret-for-mcp-only"),
+    )
     files = ContentService(
         VerifiedIdentityResolver(), create_filesystem_transactions(database=database),
         content, 20_971_520,

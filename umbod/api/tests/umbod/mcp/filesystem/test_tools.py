@@ -44,6 +44,13 @@ async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: Fi
         "filesystem_begin_upload", "filesystem_complete_upload", "filesystem_share", "filesystem_search_sharing_recipients",
     }
     assert "Provide at least one of name, parent_id or metadata" in descriptors["update_filesystem_node"].description
+    get_node = descriptors["get_filesystem_node"]
+    for instruction in ("sensitive", "GET", "without credentials", "expires_at", "five minutes", "get_filesystem_node again"):
+        assert instruction in get_node.description
+    assert "download" not in get_node.output_schema["required"]
+    assert {
+        name for name, tool in descriptors.items() if '"download"' in json.dumps(tool.output_schema)
+    } == {"get_filesystem_node"}
     replacement = descriptors["filesystem_replace_content"]
     assert set(replacement.input_schema["required"]) == {"node_id", "expected_revision", "content"}
     assert replacement.annotations.destructive_hint

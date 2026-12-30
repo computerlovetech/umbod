@@ -15,6 +15,7 @@ description: "Authenticated namespace filesystem browsing, item sharing, creatio
 - [sharing.py](./sharing.py) — Recipient search, policy views and conditional writes for grants and directory inheritance.
 - [deletion.py](./deletion.py) — Authorized permanent file DELETE requiring one strong quoted positive numeric If-Match revision.
 - [metadata.py](./metadata.py) — Per-operation node OPTIONS and atomic revision-checked metadata, rename and move PATCH for files and directories.
+- [download_transfers.py](./download_transfers.py) — Capability-only GET streams a revision-bound attachment after checking current access for the issuing caller.
 - [downloads.py](./downloads.py) — Private temporary storage redirects and streamed attachments with deterministic source cleanup.
 - [uploads.py](./uploads.py) — Authorized S3-direct or API-transfer begin, no-store session instructions and idempotent verified completion.
 - [upload_transfers.py](./upload_transfers.py) — Capability-only PUT under /api/filesystem; request-local services and no-store success/error responses.

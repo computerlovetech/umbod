@@ -13,7 +13,9 @@ from umbod.rest.authentication.local import local_rest_identity_enabled
 from umbod.rest.authentication.middleware import JwtVerifierFactory
 from umbod.rest.authentication.tokens import extract_request_jwt_token
 from umbod.rest.authentication.verifiers import SimulatedJwtVerifier
-from umbod.rest.authentication.rest_paths import delegated_upload_request, protected_rest_request, within_namespace
+from umbod.rest.authentication.rest_paths import (
+    delegated_download_request, delegated_upload_request, protected_rest_request, within_namespace,
+)
 
 
 class RestAuthenticationMiddleware(BaseHTTPMiddleware):
@@ -44,6 +46,12 @@ class RestAuthenticationMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = get_route_path(request.scope)
+        if delegated_download_request(request.scope):
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            return response
         if delegated_upload_request(request.scope):
             response = await call_next(request)
             response.headers["Cache-Control"] = "no-store"

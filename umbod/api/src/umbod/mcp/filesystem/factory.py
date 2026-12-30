@@ -20,6 +20,7 @@ from umbod.infrastructure import (
     create_filesystem_transactions, create_filesystem_uploads,
 )
 
+from .ports import DownloadIssuer
 from .nodes.links import FilesystemViewUrls
 from .inline_content import MAX_UPLOAD_BYTES
 
@@ -28,8 +29,10 @@ class DatabaseFilesystemServiceFactory:
     def __init__(
         self, database: Database, content: ContentDriver, max_upload_bytes: int, managed_issuer: str,
         api_base_url: str, max_read_bytes: int, site_base_url: str, *, resolver: FilesystemIdentityResolver,
+        download_issuer: DownloadIssuer,
     ) -> None:
         self._resolver = resolver
+        self._download_issuer = download_issuer
         self._view_urls = FilesystemViewUrls(site_base_url)
         self._database = database
         self._managed_issuer = managed_issuer
@@ -58,7 +61,10 @@ class DatabaseFilesystemServiceFactory:
             database=self._database, resolver=self._resolver, issuer=self._managed_issuer,
         )
 
-    def upload_api_origin(self) -> str:
+    def download_issuer(self) -> DownloadIssuer:
+        return self._download_issuer
+
+    def transfer_api_origin(self) -> str:
         return self._api_base_url
 
     def upload_sessions(self) -> UploadService:
